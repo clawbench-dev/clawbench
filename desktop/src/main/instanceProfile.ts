@@ -2,30 +2,53 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 
 /**
- * Which instance a launch belongs to.
+ * Where a desktop install keeps its own data.
  *
- * The desktop shell holds ONE instance per userData directory: that is the key
- * Electron's `requestSingleInstanceLock` uses, and it also holds the settings,
- * the Chromium profile (cookies, localStorage, the single-tab lock) and the
- * shell log. So "copy the installation folder and open both" only works when a
- * copied folder resolves to its own userData — otherwise the second launch
- * simply raises the first window, which is what made a copy look inert.
+ * The install directory IS the identity. Every install owns a data folder next
+ * to itself (`<dir>/profile` on Windows/Linux, `<name>.profile` beside the
+ * `.app` on macOS), and Electron is pointed at it as both `userData` (the
+ * electron-store settings file, the shell log) and `sessionData` (the Chromium
+ * profile: cookies, localStorage where every per-device preference — theme,
+ * panel layout, the single-tab lock — lives).
  *
- * The installation directory is the identity. On first run the app records
- * which directory is the primary install (`~/.clawbench-desktop/primary-install
- * .json`); every other directory is a copy and gets its own profile. The
- * distinction between a COPY and a MOVE is made from the recorded directory:
+ * Why: the previous design kept everything in the shared `appData` directory
+ * and decided per launch whether a directory was "the primary install" or "a
+ * copy" from a recorded marker (`~/.clawbench-desktop/primary-install.json`).
+ * That guess was wrong in both directions:
  *
- *   - recorded directory still exists  → this one is a copy
- *   - recorded directory is gone       → the installation was moved; keep its
- *                                        settings instead of starting empty
+ *   - two installs downloaded side by side fought over the default profile —
+ *     the second one to launch either raised the first window or came up on a
+ *     blank profile;
+ *   - when the recorded primary directory was momentarily absent (renamed,
+ *     reinstalled, a different download folder), the OTHER directory was read
+ *     as "the primary moved here" and took the default profile; the original
+ *     then looked like a copy with an empty profile — the user's layout was
+ *     gone.
+ *
+ * With the data inside the install directory there is nothing to guess: copy
+ * the folder and its profile comes along, move it and the profile follows,
+ * delete one and the other is untouched. The legacy profile directories in
+ * appData are only read once, to migrate an older install's data into its new
+ * home (see `instance.ts`).
  *
  * The rule lives here, with no Electron imports, so it can be unit-tested;
  * `instance.ts` is the glue that reads argv and calls `app.setPath`.
  */
 
-export const DEFAULT_INSTANCE = 'default'
+/** Flag carrying the install directory across a self-upgrade handoff. */
+export const INSTANCE_ROOT_FLAG = '--instance-root'
+
+/**
+ * Old flag naming a profile id (`--instance <id>`). Understood only so a shell
+ * from before the portable layout can hand off to this version without losing
+ * a copy's data; this version never writes it any more.
+ */
 export const INSTANCE_FLAG = '--instance'
+
+export const DEFAULT_INSTANCE = 'default'
+
+/** Name of the data folder inside a Windows / Linux install directory. */
+export const PROFILE_DIR_NAME = 'profile'
 
 /**
  * Instance ids end up in a directory name, so they are restricted to a safe
@@ -41,28 +64,37 @@ function apiFor(platform: string): PathApi {
   return platform === 'win32' ? path.win32 : path.posix
 }
 
-/**
- * The instance id given on the command line, or ''.
- *
- * Both spellings are accepted (`--instance work` and `--instance=work`) because
- * the flag is only ever passed by the app itself (self-upgrade handoff) and by
- * a user-made shortcut. An invalid value is ignored rather than sanitized: a
- * malformed id is a mistake, and falling back to the default instance is the
- * safe reading.
- */
-export function parseInstanceFlag(argv: readonly string[]): string {
+/** Value after `--flag <value>` or `--flag=<value>` in argv, or ''. */
+function flagValue(argv: readonly string[], flag: string): string {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === INSTANCE_FLAG) {
-      const value = argv[i + 1] ?? ''
-      return SAFE_ID.test(value) ? value : ''
-    }
-    if (arg.startsWith(`${INSTANCE_FLAG}=`)) {
-      const value = arg.slice(INSTANCE_FLAG.length + 1)
-      return SAFE_ID.test(value) ? value : ''
-    }
+    if (arg === flag) return argv[i + 1] ?? ''
+    if (arg.startsWith(`${flag}=`)) return arg.slice(flag.length + 1)
   }
   return ''
+}
+
+/**
+ * The install directory given on the command line, or ''.
+ *
+ * Only the app itself passes this (self-upgrade handoff). Both spellings are
+ * accepted; an empty value is ignored.
+ */
+export function parseInstanceRootFlag(argv: readonly string[]): string {
+  const value = flagValue(argv, INSTANCE_ROOT_FLAG).trim()
+  return value || ''
+}
+
+/**
+ * The legacy profile id given on the command line, or ''.
+ *
+ * Both spellings are accepted (`--instance work` and `--instance=work`). An
+ * invalid value is ignored rather than sanitized: a malformed id is a mistake,
+ * and falling back to the default instance is the safe reading.
+ */
+export function parseInstanceFlag(argv: readonly string[]): string {
+  const value = flagValue(argv, INSTANCE_FLAG)
+  return SAFE_ID.test(value) ? value : ''
 }
 
 /**
@@ -71,8 +103,7 @@ export function parseInstanceFlag(argv: readonly string[]): string {
  * On macOS that is the `ClawBench.app` bundle itself — two copies usually sit
  * side by side in `/Applications`, so the directory holding them is the same
  * and cannot be the identity. For every other platform it is the directory the
- * executable sits in. A version unpacked by the self-upgrade lives in the
- * shared store and is handled separately by the caller.
+ * executable sits in.
  */
 export function appRootFor(execPath: string, platform: string): string {
   const p = apiFor(platform)
@@ -110,91 +141,159 @@ export function isInsideDir(child: string, parent: string, platform: string): bo
   return c === d || c.startsWith(d.endsWith(p.sep) ? d : d + p.sep)
 }
 
-/** Stable, filesystem-safe id for a copy. */
+/** Stable, filesystem-safe id for an install directory (legacy profile names). */
 export function instanceIdFor(root: string, platform: string): string {
   return createHash('sha256').update(normalizeRoot(root, platform)).digest('hex').slice(0, 8)
 }
 
-/** userData directory for a profile. The default one is left untouched. */
+/** userData directory for a legacy profile id. The default one is untouched. */
 export function profileUserData(defaultUserData: string, id: string): string {
   return id === DEFAULT_INSTANCE ? defaultUserData : `${defaultUserData}-${id}`
 }
 
+/**
+ * The data folder belonging to an install directory.
+ *
+ * Windows / Linux: a `profile` folder inside the install directory.
+ * macOS: the `.app` is a signed bundle, so the folder sits beside it —
+ * `ClawBench.profile` next to `ClawBench.app` — which keeps copies apart and
+ * still travels with the folder the user actually copies.
+ */
+export function profileDirFor(root: string, platform: string): string {
+  const p = apiFor(platform)
+  if (platform === 'darwin') {
+    const trimmed = root.replace(/\.app$/i, '')
+    return `${trimmed}.profile`
+  }
+  return p.join(root, PROFILE_DIR_NAME)
+}
+
 export interface InstanceInput {
-  /** Id from `--instance`, or '' when the launch has none. */
-  flagId: string
+  /** Install directory from `--instance-root`, or '' when the launch has none. */
+  rootFlag: string
+  /** Legacy id from `--instance`, or '' when the launch has none. */
+  legacyIdFlag: string
   /** False for a development run (`electron .`), which is never an install. */
   isPackaged: boolean
   execPath: string
   platform: string
-  /** `app.getPath('userData')` BEFORE any override. */
+  /** `app.getPath('userData')` BEFORE any override (the shared appData dir). */
   defaultUserData: string
   /** Shared version store (`~/.clawbench-desktop`). */
   installRoot: string
-  /** Recorded primary install root, or '' when nothing has been recorded. */
+  /** Recorded pre-portable primary install root, or '' when nothing was recorded. */
   primaryRoot: string
-  /** Whether the recorded root still exists on disk. */
+  /** Whether that recorded root still exists on disk. */
   primaryRootExists: boolean
 }
 
 export interface InstanceProfile {
-  id: string
-  userData: string
-  /** Installation directory this launch was resolved from. */
+  /** Installation directory this launch belongs to ('' for a legacy id run). */
   root: string
+  /** Where this profile's data lives. */
+  userData: string
+  /** True when `userData` is the install directory's own folder. */
+  portable: boolean
+  /**
+   * Display name for a second install (its folder basename), or '' for the
+   * main one — the original download keeps the plain window title and tray
+   * tooltip.
+   */
+  label: string
   /** Non-empty when this launch should record itself as the primary install. */
   claimPrimaryRoot: string
-  isCopy: boolean
+  /**
+   * Where this directory's data lived before the portable layout (an older
+   * version's appData folder), or '' when there is nothing to migrate from.
+   */
+  legacyUserData: string
+}
+
+/** Pre-portable appData folder this directory would have been assigned. */
+function legacyUserDataFor(input: InstanceInput, root: string): string {
+  const primary = input.primaryRoot
+  if (!primary) return input.defaultUserData
+  if (normalizeRoot(primary, input.platform) === normalizeRoot(root, input.platform)) {
+    return input.defaultUserData
+  }
+  // The recorded install is still on disk, so this directory was a copy under
+  // the old rules and its data lives in the hashed folder. A vanished primary
+  // means it was read as "moved", i.e. the default folder.
+  return input.primaryRootExists
+    ? profileUserData(input.defaultUserData, instanceIdFor(root, input.platform))
+    : input.defaultUserData
 }
 
 /**
- * Decide the profile for this launch.
+ * Decide where this launch keeps its data.
  *
- * Order matters: an explicit id (a self-upgrade handoff) wins, because that
- * process runs from the shared version store where the path says nothing about
- * which copy it belongs to.
+ * Order: an explicit install directory (a self-upgrade handoff runs from the
+ * shared version store, where the path no longer says which install it is)
+ * wins; a legacy id keeps using the old appData folder; a development run and
+ * a binary started directly from the shared store stay on the default profile;
+ * everything else is portable.
  */
 export function resolveInstanceProfile(input: InstanceInput): InstanceProfile {
-  const root = appRootFor(input.execPath, input.platform)
-  const at = (id: string): InstanceProfile => ({
-    id,
-    userData: profileUserData(input.defaultUserData, id),
-    root,
+  const platform = input.platform
+  const plain = (userData: string): InstanceProfile => ({
+    root: '',
+    userData,
+    portable: false,
+    label: '',
     claimPrimaryRoot: '',
-    isCopy: id !== DEFAULT_INSTANCE,
+    legacyUserData: '',
   })
 
-  if (input.flagId) return at(input.flagId)
+  if (input.legacyIdFlag) return plain(profileUserData(input.defaultUserData, input.legacyIdFlag))
 
-  // A development run is not an installation: it must never claim the primary
-  // slot or fork a profile, or every `npm start` would look like a copy.
-  if (!input.isPackaged) return at(DEFAULT_INSTANCE)
+  const root = input.rootFlag
+    ? normalizeRoot(input.rootFlag, platform)
+    : appRootFor(input.execPath, platform)
 
-  // Versions unpacked by the self-upgrade live in the shared store. Starting
-  // one directly (instead of through the install that handed off) is still the
-  // same installation.
-  if (isInsideDir(root, input.installRoot, input.platform)) return at(DEFAULT_INSTANCE)
+  // A development run is not an installation: it must never create a data
+  // folder in the repo or fork a profile between launches.
+  if (!input.isPackaged) return plain(input.defaultUserData)
 
-  const primary = input.primaryRoot
-  if (!primary) return { ...at(DEFAULT_INSTANCE), claimPrimaryRoot: root }
-  if (normalizeRoot(primary, input.platform) === normalizeRoot(root, input.platform)) {
-    return at(DEFAULT_INSTANCE)
+  // A version started directly from the shared version store (instead of
+  // through the install that handed off) cannot say which install it belongs
+  // to, so it stays on the default profile.
+  if (!input.rootFlag && isInsideDir(root, input.installRoot, platform)) return plain(input.defaultUserData)
+
+  const samePrimary =
+    !!input.primaryRoot && normalizeRoot(input.primaryRoot, platform) === normalizeRoot(root, platform)
+  const claimPrimaryRoot =
+    samePrimary ? '' : input.primaryRoot === '' || !input.primaryRootExists ? root : ''
+  const displayName = apiFor(platform).basename(root).replace(/\.app$/i, '') || instanceIdFor(root, platform)
+
+  return {
+    root,
+    userData: profileDirFor(root, platform),
+    portable: true,
+    label: claimPrimaryRoot || samePrimary ? '' : displayName,
+    claimPrimaryRoot,
+    legacyUserData: legacyUserDataFor(input, root),
   }
-  // The recorded install is still on disk, so this directory is a COPY: give it
-  // its own settings instead of fighting the original over one profile.
-  if (input.primaryRootExists) return at(instanceIdFor(root, input.platform))
-  // The recorded install is gone — the folder was moved, not copied. Keeping
-  // the default profile is what makes the move carry the user's settings.
-  return { ...at(DEFAULT_INSTANCE), claimPrimaryRoot: root }
 }
 
 /**
- * Id of the profile this process runs as. Read by `install.ts` when it starts
- * the next version: that process lives in the shared store, so it must be told
- * which copy it belongs to.
+ * State carried across a self-upgrade handoff.
+ *
+ * Read by `install.ts` when it starts the next version: that process lives in
+ * the shared version store, so it must be told which install directory it
+ * belongs to or it cannot find the profile.
  */
+let activeRoot = ''
 let activeId: string = DEFAULT_INSTANCE
 
+export function setActiveRoot(root: string): void {
+  activeRoot = root
+}
+
+export function activeInstanceRoot(): string {
+  return activeRoot
+}
+
+/** Legacy seam, kept for the pre-portable `--instance` path. */
 export function setActiveInstanceId(id: string): void {
   activeId = id
 }
@@ -205,10 +304,13 @@ export function activeInstanceId(): string {
 
 /** Arguments to add when starting another copy of this executable. */
 export function currentInstanceArgs(): string[] {
-  return activeId === DEFAULT_INSTANCE ? [] : [INSTANCE_FLAG, activeId]
+  if (activeRoot) return [INSTANCE_ROOT_FLAG, activeRoot]
+  if (activeId !== DEFAULT_INSTANCE) return [INSTANCE_FLAG, activeId]
+  return []
 }
 
 /** Test seam: forget the id a previous test set. */
 export function _resetInstanceForTests(): void {
+  activeRoot = ''
   activeId = DEFAULT_INSTANCE
 }

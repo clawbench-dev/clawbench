@@ -161,7 +161,7 @@ import {
   assetNameFromUrl,
   sha256Hex,
 } from './install'
-import { _resetInstanceForTests, setActiveInstanceId } from './instanceProfile'
+import { _resetInstanceForTests, setActiveInstanceId, setActiveRoot } from './instanceProfile'
 import { app } from 'electron'
 
 /**
@@ -981,6 +981,22 @@ describe('restartInto', () => {
 
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(app.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('carries the install directory into the new process', async () => {
+    // The upgraded binary lives in the shared version store, so its path no
+    // longer says which install's profile folder to open.
+    installVersion('1.2.3')
+    writePointer('1.2.3')
+    setActiveRoot('/opt/ClawBench 副本')
+
+    try {
+      await restartInto('1.2.3')
+    } finally {
+      _resetInstanceForTests()
+    }
+
+    expect(spawnMock.mock.calls[0]?.[1]).toEqual(['--instance-root', '/opt/ClawBench 副本'])
   })
 
   it('carries the instance id into the new process', async () => {

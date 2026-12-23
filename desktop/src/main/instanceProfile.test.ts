@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import {
   DEFAULT_INSTANCE,
   INSTANCE_FLAG,
+  INSTANCE_ROOT_FLAG,
   _resetInstanceForTests,
   appRootFor,
   currentInstanceArgs,
@@ -9,9 +10,12 @@ import {
   isInsideDir,
   normalizeRoot,
   parseInstanceFlag,
+  parseInstanceRootFlag,
+  profileDirFor,
   profileUserData,
   resolveInstanceProfile,
   setActiveInstanceId,
+  setActiveRoot,
   type InstanceInput,
 } from './instanceProfile'
 
@@ -39,6 +43,19 @@ describe('parseInstanceFlag', () => {
     expect(parseInstanceFlag(['exe', '--instance', '../evil'])).toBe('')
     expect(parseInstanceFlag(['exe', '--instance', 'a/b'])).toBe('')
     expect(parseInstanceFlag(['exe', '--instance', 'x'.repeat(33)])).toBe('')
+  })
+})
+
+describe('parseInstanceRootFlag', () => {
+  it('accepts both spellings and trims', () => {
+    expect(parseInstanceRootFlag(['exe', '--instance-root', '/opt/ClawBench 副本'])).toBe('/opt/ClawBench 副本')
+    expect(parseInstanceRootFlag(['exe', '--instance-root=/opt/ClawBench 副本'])).toBe('/opt/ClawBench 副本')
+  })
+
+  it('is empty when absent or blank', () => {
+    expect(parseInstanceRootFlag(['exe'])).toBe('')
+    expect(parseInstanceRootFlag(['exe', '--instance-root'])).toBe('')
+    expect(parseInstanceRootFlag(['exe', '--instance-root', '  '])).toBe('')
   })
 })
 
@@ -108,7 +125,8 @@ describe('profileUserData', () => {
 })
 
 const base: InstanceInput = {
-  flagId: '',
+  rootFlag: '',
+  legacyIdFlag: '',
   isPackaged: true,
   execPath: '/opt/ClawBench/clawbench-desktop',
   platform: 'linux',
@@ -118,92 +136,90 @@ const base: InstanceInput = {
   primaryRootExists: false,
 }
 
+describe('profileDirFor', () => {
+  it('puts the data folder inside the install directory on Windows and Linux', () => {
+    expect(profileDirFor('/opt/ClawBench', 'linux')).toBe('/opt/ClawBench/profile')
+    expect(profileDirFor('C:\\Apps\\ClawBench', 'win32')).toBe('C:\\Apps\\ClawBench\\profile')
+  })
+
+  it('puts it beside the bundle on macOS, where the .app cannot be written', () => {
+    expect(profileDirFor('/Applications/ClawBench.app', 'darwin')).toBe('/Applications/ClawBench.profile')
+    expect(profileDirFor('/Applications/ClawBench 副本.app', 'darwin')).toBe('/Applications/ClawBench 副本.profile')
+  })
+})
+
 describe('resolveInstanceProfile', () => {
-  it('claims the primary slot on the first run of an install', () => {
+  it('uses a profile folder inside the install on the first run', () => {
     const p = resolveInstanceProfile(base)
-    expect(p.id).toBe(DEFAULT_INSTANCE)
-    expect(p.userData).toBe(base.defaultUserData)
+    expect(p.portable).toBe(true)
+    expect(p.userData).toBe('/opt/ClawBench/profile')
+    expect(p.root).toBe('/opt/ClawBench')
     expect(p.claimPrimaryRoot).toBe('/opt/ClawBench')
-    expect(p.isCopy).toBe(false)
+    expect(p.label).toBe('')
   })
 
-  it('keeps the default profile for the recorded primary install', () => {
-    const p = resolveInstanceProfile({
-      ...base,
-      primaryRoot: '/opt/ClawBench',
-      primaryRootExists: true,
-    })
-    expect(p.id).toBe(DEFAULT_INSTANCE)
-    expect(p.claimPrimaryRoot).toBe('')
-  })
-
-  it('gives a copied directory its own profile', () => {
-    const p = resolveInstanceProfile({
+  it('gives every install its own folder — no shared profile, nothing to guess', () => {
+    const a = resolveInstanceProfile({ ...base, primaryRoot: '/opt/ClawBench', primaryRootExists: true })
+    const b = resolveInstanceProfile({
       ...base,
       execPath: '/opt/ClawBench - 副本/clawbench-desktop',
       primaryRoot: '/opt/ClawBench',
       primaryRootExists: true,
     })
-    expect(p.id).toBe(instanceIdFor('/opt/ClawBench - 副本', 'linux'))
-    expect(p.userData).toBe(`${base.defaultUserData}-${p.id}`)
-    expect(p.isCopy).toBe(true)
-    expect(p.claimPrimaryRoot).toBe('')
+    expect(a.userData).toBe('/opt/ClawBench/profile')
+    expect(b.userData).toBe('/opt/ClawBench - 副本/profile')
+    expect(b.userData).not.toBe(a.userData)
+    // A second install is named after its folder so two windows/trays differ.
+    expect(b.label).toBe('ClawBench - 副本')
   })
 
-  it('treats a vanished primary directory as a MOVE, keeping the settings', () => {
+  it('keeps the folder with the install when it is renamed or moved', () => {
     const p = resolveInstanceProfile({
       ...base,
       execPath: '/opt/Moved/clawbench-desktop',
       primaryRoot: '/opt/ClawBench',
       primaryRootExists: false,
     })
-    expect(p.id).toBe(DEFAULT_INSTANCE)
-    expect(p.userData).toBe(base.defaultUserData)
+    expect(p.portable).toBe(true)
+    expect(p.userData).toBe('/opt/Moved/profile')
     expect(p.claimPrimaryRoot).toBe('/opt/Moved')
   })
 
-  it('treats the shared version store as the same installation', () => {
-    const p = resolveInstanceProfile({
-      ...base,
-      execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
-      primaryRoot: '/opt/ClawBench',
-      primaryRootExists: true,
-    })
-    expect(p.id).toBe(DEFAULT_INSTANCE)
-    expect(p.claimPrimaryRoot).toBe('')
-  })
-
-  it('never forks a profile for a development run', () => {
-    const p = resolveInstanceProfile({
-      ...base,
-      isPackaged: false,
-      primaryRoot: '/opt/ClawBench',
-      primaryRootExists: true,
-    })
-    expect(p.id).toBe(DEFAULT_INSTANCE)
-    expect(p.claimPrimaryRoot).toBe('')
-  })
-
-  it('lets an explicit id win — a handoff runs from the shared store', () => {
-    const p = resolveInstanceProfile({
-      ...base,
-      flagId: 'abcd1234',
-      execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
-    })
-    expect(p.id).toBe('abcd1234')
-    expect(p.userData).toBe(`${base.defaultUserData}-abcd1234`)
-    expect(p.claimPrimaryRoot).toBe('')
-    expect(p.isCopy).toBe(true)
-  })
-
-  it('treats --instance default as the default profile', () => {
-    const p = resolveInstanceProfile({ ...base, flagId: DEFAULT_INSTANCE })
-    expect(p.id).toBe(DEFAULT_INSTANCE)
+  it('never creates a profile for a development run', () => {
+    const p = resolveInstanceProfile({ ...base, isPackaged: false })
+    expect(p.portable).toBe(false)
     expect(p.userData).toBe(base.defaultUserData)
-    expect(p.isCopy).toBe(false)
   })
 
-  it('resolves a macOS copy from its own .app bundle', () => {
+  it('leaves a binary started directly from the shared version store on the default profile', () => {
+    const p = resolveInstanceProfile({
+      ...base,
+      execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
+    })
+    expect(p.portable).toBe(false)
+    expect(p.userData).toBe(base.defaultUserData)
+  })
+
+  it('follows an explicit install directory — a handoff runs from the shared store', () => {
+    const p = resolveInstanceProfile({
+      ...base,
+      rootFlag: '/opt/ClawBench - 副本',
+      execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
+      primaryRoot: '/opt/ClawBench',
+      primaryRootExists: true,
+    })
+    expect(p.portable).toBe(true)
+    expect(p.userData).toBe('/opt/ClawBench - 副本/profile')
+    expect(p.label).toBe('ClawBench - 副本')
+  })
+
+  it('keeps a legacy --instance id on its old appData folder', () => {
+    const p = resolveInstanceProfile({ ...base, legacyIdFlag: 'abcd1234' })
+    expect(p.portable).toBe(false)
+    expect(p.userData).toBe(`${base.defaultUserData}-abcd1234`)
+  })
+
+  it('resolves a macOS install from its .app bundle', () => {
     const p = resolveInstanceProfile({
       ...base,
       platform: 'darwin',
@@ -211,17 +227,38 @@ describe('resolveInstanceProfile', () => {
       primaryRoot: '/Applications/ClawBench.app',
       primaryRootExists: true,
     })
-    expect(p.isCopy).toBe(true)
-    expect(p.userData).toBe(`${base.defaultUserData}-${p.id}`)
+    expect(p.portable).toBe(true)
+    expect(p.userData).toBe('/Applications/ClawBench 副本.profile')
+    expect(p.root).toBe('/Applications/ClawBench 副本.app')
+  })
+
+  it('names the old appData folder this install used before the portable layout', () => {
+    // The main install used the default folder; a copy used its hashed folder.
+    const main = resolveInstanceProfile({ ...base, primaryRoot: '/opt/ClawBench', primaryRootExists: true })
+    expect(main.legacyUserData).toBe(base.defaultUserData)
+    const copy = resolveInstanceProfile({
+      ...base,
+      execPath: '/opt/ClawBench - 副本/clawbench-desktop',
+      primaryRoot: '/opt/ClawBench',
+      primaryRootExists: true,
+    })
+    expect(copy.legacyUserData).toBe(
+      `${base.defaultUserData}-${instanceIdFor('/opt/ClawBench - 副本', 'linux')}`,
+    )
   })
 })
 
 describe('currentInstanceArgs', () => {
-  it('adds nothing for the default instance', () => {
+  it('adds nothing for a run without an install directory', () => {
     expect(currentInstanceArgs()).toEqual([])
   })
 
-  it('carries a copy id into the next process', () => {
+  it('carries the install directory into the next process', () => {
+    setActiveRoot('/opt/ClawBench - 副本')
+    expect(currentInstanceArgs()).toEqual([INSTANCE_ROOT_FLAG, '/opt/ClawBench - 副本'])
+  })
+
+  it('still carries a legacy id', () => {
     setActiveInstanceId('abcd1234')
     expect(currentInstanceArgs()).toEqual([INSTANCE_FLAG, 'abcd1234'])
   })
