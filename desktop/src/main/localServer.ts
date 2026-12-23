@@ -770,6 +770,19 @@ export async function startEmbeddedServer(): Promise<string> {
 }
 
 /**
+ * Restart the embedded server: stop, then start again.
+ *
+ * Used by the in-app switcher's 重启 button. Returns the URL the server came up
+ * on (normally the same port, since the last port is preferred).
+ */
+export async function restartEmbeddedServer(): Promise<string> {
+  await stopEmbeddedServer()
+  const url = await startEmbeddedServer()
+  setEmbeddedServerActive(true)
+  return url
+}
+
+/**
  * Stop the embedded server: graceful signal (SIGTERM / taskkill), wait for the
  * drain, then force it if it overstays. Also works for a server adopted from a
  * previous launch, where there is no child handle.

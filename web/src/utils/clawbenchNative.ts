@@ -442,6 +442,16 @@ export interface ClawBenchNative {
   getEmbeddedServer?(): Promise<string>
   /** Stop that server without quitting the app (desktop only). */
   stopEmbeddedServer?(): Promise<string>
+  /** Start it again after a stop (desktop only). JSON `{ ok, url?, error? }`. */
+  startEmbeddedServer?(): Promise<string>
+  /** Stop then start the built-in server (desktop only). JSON `{ ok, url?, error? }`. */
+  restartEmbeddedServer?(): Promise<string>
+  /**
+   * Whether the server at `url` answers. Desktop runs the probe in the main
+   * process (no CORS, tolerates self-signed certs); the browser fallback probes
+   * the address itself.
+   */
+  probeServerOnline?(url: string): Promise<boolean>
   getSavedServerConfig(): Promise<string>
   getServerUrl(): Promise<string>
   getPassword(): Promise<string>

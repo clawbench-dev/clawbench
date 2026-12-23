@@ -11,7 +11,8 @@ import {
   getPassword, savePassword, savePasswordFor, getPasswordFor, removePasswordFor,
   migratePasswords, getServersForRenderer, saveServerName,
 } from './secrets'
-import { getEmbeddedServerInfo, isEmbeddedServerUrl, setEmbeddedServerActive, startEmbeddedServer, stopEmbeddedServer } from './localServer'
+import { getEmbeddedServerInfo, isEmbeddedServerUrl, restartEmbeddedServer, setEmbeddedServerActive, startEmbeddedServer, stopEmbeddedServer } from './localServer'
+import { probeServerOnline } from './serverProbe'
 import { embeddedServerLabels, resolveNativeLanguage } from './labels'
 import { sameServerUrl } from './localServerPolicy'
 import { addForwardedPort, removeForwardedPort as rmFwd, addReverseForwardedPort, removeReverseForwardedPort as rmReverseFwd,
@@ -160,6 +161,31 @@ export function registerBridge(): void {
     await stopEmbeddedServer()
     return JSON.stringify({ ok: true })
   })
+  // Start / restart for the in-app switcher's built-in server row. The login
+  // page only needed stop; the switcher can bring a stopped server back and
+  // restart a running one (e.g. after changing its config).
+  ipcMain.handle('native:start-embedded-server', async () => {
+    try {
+      const url = await startEmbeddedServer()
+      setEmbeddedServerActive(true)
+      return JSON.stringify({ ok: true, url })
+    } catch (err) {
+      recordError('LocalServer', err)
+      return JSON.stringify({ ok: false, error: embeddedServerLabels(resolveNativeLanguage()).startFailedMessage })
+    }
+  })
+  ipcMain.handle('native:restart-embedded-server', async () => {
+    try {
+      const url = await restartEmbeddedServer()
+      return JSON.stringify({ ok: true, url })
+    } catch (err) {
+      recordError('LocalServer', err)
+      return JSON.stringify({ ok: false, error: embeddedServerLabels(resolveNativeLanguage()).startFailedMessage })
+    }
+  })
+  // Online dot for the switcher: the renderer cannot probe other origins
+  // itself (CORS + self-signed certificates), so the main process does it.
+  ipcMain.handle('native:probe-server-online', (_e, url: string) => probeServerOnline(url))
   ipcMain.handle('native:get-saved-server-config', () => {
     const u = getStore().get('serverUrl')
     if (!u) return '{}'
