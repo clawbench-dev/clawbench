@@ -18,7 +18,7 @@ import (
 
 // deviceWSCommand is one server → device command frame.
 type deviceWSCommand struct {
-	Type      string `json:"type"` // "probe" | "scan"
+	Type      string `json:"type"` // "probe" | "scan" | "list_interfaces"
 	ID        string `json:"id"`
 	ServiceID string `json:"service_id,omitempty"`
 	Host      string `json:"host,omitempty"`

@@ -58,6 +58,9 @@ async function mountHost() {
         ClocStatsPanel: stubChild('cloc-panel'),
         GitCodeStatsPanel: stubChild('git-panel'),
         AsyncComponentLoader: { template: '<span />' },
+        // The tab bar is the shared PanelTabBar; render it for real so the
+        // tests exercise the actual tabs rather than a stub.
+        PanelTabBar: false,
         RefreshButton: { template: '<button class="refresh-stub" @click="$emit(\'click\')" />' },
       },
     },
@@ -77,7 +80,7 @@ describe('StatsTabHost', () => {
 
   it('renders three page tabs and defaults to the usage panel active', async () => {
     const wrapper = await mountHost()
-    const btns = wrapper.findAll('.stats-tab').map(b => b.text())
+    const btns = wrapper.findAll('.panel-tab').map(b => b.text())
     expect(btns).toEqual(['用量统计', '代码存量', '代码增量'])
     const usage = wrapper.findComponent({ name: 'usage-panel' })
     const cloc = wrapper.findComponent({ name: 'cloc-panel' })
@@ -89,7 +92,7 @@ describe('StatsTabHost', () => {
 
   it('switches to the cloc panel when its tab is clicked', async () => {
     const wrapper = await mountHost()
-    const clocTab = wrapper.findAll('.stats-tab').find(b => b.text() === '代码存量')
+    const clocTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码存量')
     expect(clocTab).toBeTruthy()
     await clocTab!.trigger('click')
     await nextTick()
@@ -103,7 +106,7 @@ describe('StatsTabHost', () => {
 
   it('switches to the git delta panel when its tab is clicked', async () => {
     const wrapper = await mountHost()
-    const gitTab = wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')
+    const gitTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')
     expect(gitTab).toBeTruthy()
     await gitTab!.trigger('click')
     await nextTick()
@@ -117,12 +120,12 @@ describe('StatsTabHost', () => {
 
   it('marks the clicked tab as active (accent indicator)', async () => {
     const wrapper = await mountHost()
-    let activeTabs = wrapper.findAll('.stats-tab.active')
+    let activeTabs = wrapper.findAll('.panel-tab.active')
     expect(activeTabs.map(b => b.text())).toEqual(['用量统计'])
-    const gitTab = wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')
+    const gitTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')
     await gitTab!.trigger('click')
     await nextTick()
-    activeTabs = wrapper.findAll('.stats-tab.active')
+    activeTabs = wrapper.findAll('.panel-tab.active')
     expect(activeTabs.map(b => b.text())).toEqual(['代码增量'])
   })
 
@@ -151,7 +154,7 @@ describe('StatsTabHost', () => {
     expect(countUsage()).toBeGreaterThan(usageBefore)
 
     // Switch to cloc tab → refresh issues a /api/git/cloc request.
-    const clocTab = wrapper.findAll('.stats-tab').find(b => b.text() === '代码存量')
+    const clocTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码存量')
     await clocTab!.trigger('click')
     await nextTick()
     const clocBefore = countCloc()
@@ -160,7 +163,7 @@ describe('StatsTabHost', () => {
     expect(countCloc()).toBeGreaterThan(clocBefore)
 
     // Switch to git delta tab → refresh issues a /api/git/stats request.
-    const gitTab = wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')
+    const gitTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')
     await gitTab!.trigger('click')
     await nextTick()
     const gitBefore = countGit()
@@ -201,9 +204,10 @@ describe('StatsTabHost tab strip scrolling', () => {
   it('routes the wheel to horizontal scrolling', () => {
     // Vue compiles @wheel into an attached listener, not an onwheel attribute,
     // so this is asserted at the source; the behaviour lives in the shared
-    // onHorizontalWheel util, which has its own tests.
+    // onHorizontalWheel util, which has its own tests. The strip now lives in
+    // the shared PanelTabBar, so the wiring is asserted there.
     const src = readFileSync(
-      join(__dirname, '..', 'StatsTabHost.vue'),
+      join(__dirname, '..', '..', 'common', 'PanelTabBar.vue'),
       'utf8',
     )
     expect(src).toContain('@wheel="onHorizontalWheel"')
@@ -213,26 +217,26 @@ describe('StatsTabHost tab strip scrolling', () => {
 
   it('stays inert while the tabs fit (no grab cursor, no drag handler)', async () => {
     const wrapper = await mountHost()
-    const strip = wrapper.find('.stats-tab-list')
+    const strip = wrapper.find('.panel-tab-list')
     expect(strip.classes()).not.toContain('is-overflowing')
   })
 
   it('turns on drag scrolling only once the strip really overflows', async () => {
     const ro = stubResizeObserver()
     const wrapper = await mountHost()
-    const strip = wrapper.find('.stats-tab-list')
+    const strip = wrapper.find('.panel-tab-list')
 
     // Fits → inert.
     stubStripSize(strip.element, 300, 300)
     ro.fire()
     await nextTick()
-    expect(wrapper.find('.stats-tab-list').classes()).not.toContain('is-overflowing')
+    expect(wrapper.find('.panel-tab-list').classes()).not.toContain('is-overflowing')
 
     // Narrowed panel → overflowing → grab affordance appears.
     stubStripSize(strip.element, 420, 300)
     ro.fire()
     await nextTick()
-    expect(wrapper.find('.stats-tab-list').classes()).toContain('is-overflowing')
+    expect(wrapper.find('.panel-tab-list').classes()).toContain('is-overflowing')
 
     wrapper.unmount()
     vi.unstubAllGlobals()
@@ -304,7 +308,7 @@ describe('StatsTabHost — configured defaults', () => {
     localConfig.statsDefaultTab = 'usage'
     const wrapper = await mountHost()
 
-    await wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')!.trigger('click')
+    await wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')!.trigger('click')
     await nextTick()
     expect(activePanel(wrapper)).toBe('git')
 
@@ -318,7 +322,7 @@ describe('StatsTabHost — configured defaults', () => {
     localConfig.statsRememberLast = true
     const wrapper = await mountHost()
 
-    await wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')!.trigger('click')
+    await wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')!.trigger('click')
     await nextTick()
 
     await wrapper.setProps({ active: false })
@@ -400,7 +404,7 @@ describe('StatsTabHost — 记住上次选择 persistence', () => {
     localConfig.statsRememberLast = true
     const wrapper = await mountHost()
 
-    await wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')!.trigger('click')
+    await wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')!.trigger('click')
     await nextTick()
 
     expect(readPanelState<string | null>('statsTab')).toBe('git')
@@ -414,7 +418,7 @@ describe('StatsTabHost — 记住上次选择 persistence', () => {
     // The configured default wins over a leftover stored value.
     expect(activePanel(wrapper)).toBe('usage')
 
-    await wrapper.findAll('.stats-tab').find(b => b.text() === '代码增量')!.trigger('click')
+    await wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')!.trigger('click')
     await nextTick()
     // Nothing new was written: the stale 'git' is still the only record.
     expect(readPanelState<string | null>('statsTab')).toBe('git')

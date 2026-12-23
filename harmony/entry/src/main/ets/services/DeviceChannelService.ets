@@ -404,6 +404,13 @@ export class DeviceChannelService {
         } catch (error) {
           reply = JSON.stringify({ id, ok: false, error: error instanceof Error ? error.message : 'scan failed' });
         }
+      } else if (cmd.type === 'list_interfaces') {
+        try {
+          const result = await this.lanScan.listInterfaces();
+          reply = JSON.stringify({ id, ok: true, result });
+        } catch (error) {
+          reply = JSON.stringify({ id, ok: false, error: error instanceof Error ? error.message : 'interfaces failed' });
+        }
       } else if (cmd.type === 'probe') {
         const reachable = await probeTcp(cmd.host || '', cmd.port || 0);
         reply = JSON.stringify({ id, ok: true, reachable });

@@ -308,10 +308,8 @@ html.wallpaper-active .forge-detail-footer {
 html.wallpaper-active .terminal-tab-bar,
 html.wallpaper-active .terminal-empty-header,
 html.wallpaper-active .mail-empty-header,
-html.wallpaper-active .stats-tab-bar,
-html.wallpaper-active .manage-tabs,
-html.wallpaper-active .toc-dock,
-html.wallpaper-active .forge-tabs {
+html.wallpaper-active .panel-tab-bar,
+html.wallpaper-active .toc-dock {
     background: color-mix(in srgb, var(--bg-secondary) var(--panel-alpha), transparent);
 }
 html.wallpaper-active .dir-toolbar {

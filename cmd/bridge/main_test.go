@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -251,5 +252,26 @@ func TestRunOnceDialsAndClosesResponseBody(t *testing.T) {
 
 	if err := runOnce(ctx, config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}, wsURL); err == nil {
 		t.Fatal("expected a read error after the server closed the connection")
+	}
+}
+
+// list_interfaces is a read-only command: the server asks which NICs this
+// machine has so the UI can let the user pick one before any scan.
+func TestListInterfacesCommandReturnsThisMachinesNICs(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "li", Type: "list_interfaces"})
+	if !reply.OK {
+		t.Fatalf("list_interfaces must succeed: %+v", reply)
+	}
+	var ifaces []map[string]any
+	if err := json.Unmarshal(reply.Result, &ifaces); err != nil {
+		t.Fatalf("result must be a JSON array of interfaces: %v (%s)", err, string(reply.Result))
+	}
+	for _, it := range ifaces {
+		if _, ok := it["cidr"].(string); !ok {
+			t.Fatalf("interface without cidr: %v", it)
+		}
+		if _, ok := it["name"].(string); !ok {
+			t.Fatalf("interface without name: %v", it)
+		}
 	}
 }

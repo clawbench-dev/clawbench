@@ -458,6 +458,8 @@ func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // man
 			"never an arbitrary range. The user is asked to confirm " +
 			"before every scan (403 = declined, 409 = no client / timeout). Returns devices with the ports they " +
 			"answered on; a `truncated` result means the time budget ran out or the subnet is wider than /24. " +
+			"Scanning opens TCP connections to many addresses on that subnet, which some network security policies " +
+			"block or alert on — make sure it is the user's own network. " +
 			"To expose a discovered device through a mapping, add a REVERSE mapping (target_kind=local for a client, " +
 			"or target_kind=bridge + that bridge's device_id).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args scanLanDevicesArgs) (*mcp.CallToolResult, any, error) {

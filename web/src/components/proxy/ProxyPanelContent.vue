@@ -34,6 +34,18 @@
     </ActionBar>
 
     <div class="proxy-panel">
+      <!-- Page tabs — the shared PanelTabBar every panel with sub-tabs uses
+           (rectangular tabs, tinted active + bottom accent line). Pinned under
+           the header: only the pane below scrolls, like the stats panel. -->
+      <PanelTabBar
+        class="proxy-tabs"
+        :model-value="activeTab"
+        :tabs="tabItems"
+        @select="activeTab = $event"
+      >
+        <template #icon><PortForwardIcon :size="16" /></template>
+      </PanelTabBar>
+
       <div class="proxy-scroll">
         <!-- App mode: tunnel status banners -->
         <template v-if="isNativeApp && !tunnelUnavailable">
@@ -134,46 +146,6 @@
         </div>
 
         <!-- Three independent tabs: server (default) / bridges / mappings -->
-        <div class="seg proxy-tabs" id="pmTabs" role="tablist">
-          <button
-            type="button"
-            class="seg-btn proxy-tab"
-            role="tab"
-            :class="{ active: activeTab === 'server' }"
-            :aria-selected="activeTab === 'server'"
-            data-tab="server"
-            data-action="proxy-tab-server"
-            @click="activeTab = 'server'"
-          >
-            <span>{{ t('proxy.tabServer') }}</span>
-          </button>
-          <button
-            type="button"
-            class="seg-btn proxy-tab"
-            role="tab"
-            :class="{ active: activeTab === 'bridges' }"
-            :aria-selected="activeTab === 'bridges'"
-            data-tab="bridges"
-            data-action="proxy-tab-bridges"
-            @click="activeTab = 'bridges'"
-          >
-            <span>{{ t('proxy.tabBridges') }}</span>
-            <span class="count-badge">{{ bridges.length }}</span>
-          </button>
-          <button
-            type="button"
-            class="seg-btn proxy-tab"
-            role="tab"
-            :class="{ active: activeTab === 'maps' }"
-            :aria-selected="activeTab === 'maps'"
-            data-tab="maps"
-            data-action="proxy-tab-maps"
-            @click="activeTab = 'maps'"
-          >
-            <span>{{ t('proxy.tabMaps') }}</span>
-            <span class="count-badge">{{ ports.length }}</span>
-          </button>
-        </div>
 
         <!-- ═══ Tab 1: server ═══ -->
         <div v-if="activeTab === 'server'" class="proxy-pane" data-pane="server">
@@ -213,7 +185,7 @@
               v-for="b in bridges"
               :key="b.id"
               :bridge="b"
-              :expanded="expandedBridges.has(b.id)"
+              :expanded="!collapsedBridges.has(b.id)"
               :scan="bridgeScans[b.id] || null"
               :mappings="ports"
               @toggle="toggleBridge"
@@ -344,7 +316,7 @@
 </template>
 
 <script setup>
-import { XCircle, AlertTriangle, Info, Plus, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Settings as SettingsIcon } from 'lucide-vue-next'
+import { XCircle, AlertTriangle, Info, Plus, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Settings as SettingsIcon, Server as ServerIcon, Network as NetworkIcon, Link as LinkIcon } from 'lucide-vue-next'
 import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'
@@ -354,6 +326,7 @@ import ProxyScanDrawer from './ProxyScanDrawer.vue'
 import ProxyMapFormModal from './ProxyMapFormModal.vue'
 import ProxyPairModal from './ProxyPairModal.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
+import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -439,32 +412,39 @@ const installContext = computed(() => sshInstallHint({
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
 const activeTab = ref('server')
+const tabItems = computed(() => [
+  { key: 'server', label: t('proxy.tabServer'), icon: ServerIcon },
+  { key: 'bridges', label: t('proxy.tabBridges'), icon: NetworkIcon, count: bridges.value.length },
+  { key: 'maps', label: t('proxy.tabMaps'), icon: LinkIcon, count: ports.value.length },
+])
 
 // ── Bridges (GET /api/connections/devices) ────────────────────────────────
 const bridges = ref([])
 const bridgesLoading = ref(false)
 
-const EXPANDED_STORAGE_KEY = 'clawbench-proxy-bridges-expanded'
-function loadExpandedBridges() {
+// Cards are expanded by default (they are short); only the ones the user
+// folded away are remembered, so a fresh list shows everything.
+const COLLAPSED_STORAGE_KEY = 'clawbench-proxy-bridges-collapsed'
+function loadCollapsedBridges() {
   try {
-    const raw = localStorage.getItem(EXPANDED_STORAGE_KEY)
+    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY)
     const parsed = raw ? JSON.parse(raw) : []
     return new Set(Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [])
   } catch {
     return new Set()
   }
 }
-const expandedBridges = ref(loadExpandedBridges())
+const collapsedBridges = ref(loadCollapsedBridges())
 
 function toggleBridge(id) {
-  const next = new Set(expandedBridges.value)
+  const next = new Set(collapsedBridges.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
-  expandedBridges.value = next
+  collapsedBridges.value = next
   try {
-    localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...next]))
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]))
   } catch {
-    // Storage unavailable — the in-memory expansion still works this session.
+    // Storage unavailable — the in-memory collapse state still works this session.
   }
 }
 
@@ -1189,18 +1169,6 @@ onMounted(() => {
   font-family: var(--font-mono);
   color: var(--text-muted, #999);
   word-break: break-all;
-}
-
-/* Page tabs — the shared .seg control (components.css) with the shared
-   .count-badge; only the inline layout and the tab-specific spacing live here. */
-.proxy-tabs {
-  align-self: flex-start;
-}
-
-.proxy-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .proxy-pane {

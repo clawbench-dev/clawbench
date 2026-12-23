@@ -28,9 +28,12 @@ test('bootstrap 暴露设备配对相关方法', () => {
   }
 });
 
-test('设备通道只处理 probe 与 scan（外加 tcp_stream 流帧），不执行任意命令', () => {
+test('设备通道只处理 probe、scan 与 list_interfaces（外加 tcp_stream 流帧），不执行任意命令', () => {
   assert.ok(service.includes("cmd.type === 'scan'"));
   assert.ok(service.includes("cmd.type === 'probe'"));
+  // 只读列网卡：界面在发扫描前先让用户选网卡。
+  assert.ok(service.includes("cmd.type === 'list_interfaces'"));
+  assert.ok(service.includes('this.lanScan.listInterfaces()'));
   assert.ok(service.includes("'unsupported command'"));
   // The stream data plane: only `tcp_stream` (TCP dial to a registered service);
   // HarmonyOS does NOT declare `serial` (design §7), so a serial open is refused.

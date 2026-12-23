@@ -304,9 +304,25 @@ func handleCommand(ctx context.Context, cmd wsCommand) wsReply {
 		return probeTarget(ctx, cmd)
 	case "scan":
 		return scanOwnNetwork(ctx, cmd)
+	case "list_interfaces":
+		return listOwnInterfaces(cmd)
 	default:
 		return wsReply{ID: cmd.ID, OK: false, Error: "unsupported command"}
 	}
+}
+
+// listOwnInterfaces 列出本机可扫描的网卡（只读、不探测）：界面先让用户选网段，
+// 再发 scan。形状与 /api/proxy/lan-interfaces 同一份 Interface JSON。
+func listOwnInterfaces(cmd wsCommand) wsReply {
+	ifaces := lanscan.Interfaces()
+	if ifaces == nil {
+		ifaces = []lanscan.Interface{}
+	}
+	raw, err := json.Marshal(ifaces)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode interfaces"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
 }
 
 func probeTarget(ctx context.Context, cmd wsCommand) wsReply {

@@ -678,6 +678,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// installation-wide; target/tests are keyed by the mapping's local port.
 	register("/api/connections/devices", ServeConnectionDevices)
 	register("/api/connections/devices/reconnect", ServeConnectionDeviceReconnect)
+	register("/api/connections/devices/interfaces", ServeConnectionDeviceInterfaces)
 	registerRaw("/api/connections/device/heartbeat", ServeConnectionDeviceHeartbeat)
 	registerRaw("/api/connections/device/ws", ServeConnectionDeviceWS)
 	register("/api/connections/test", ServeConnectionTest)

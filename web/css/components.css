@@ -1992,7 +1992,7 @@
     .mail-empty-header,
     .mail-reader__head,
     .mail-compose__head,
-    .stats-tab-bar,
+    .panel-tab-bar:not(.panel-tab-bar--embedded),
     .terminal-tab-bar,
     .terminal-empty-header,
     .browser-header,

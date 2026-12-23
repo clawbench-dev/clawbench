@@ -105,6 +105,77 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	})
 }
 
+type connectionInterfacesRequest struct {
+	DeviceID string `json:"device_id"`
+}
+
+// ServeConnectionDeviceInterfaces asks one bridge device to report its own
+// scannable network interfaces, so the UI can let the user pick which subnet
+// to scan before any probing starts. Read-only: it never scans and needs no
+// scan gate. The device itself enumerates its NICs (none of it is trusted from
+// here); the same lan_scan capability that gates scanning gates this.
+func ServeConnectionDeviceInterfaces(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req connectionInterfacesRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.DeviceID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	devices, err := deviceaccess.ListDevices()
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	var target *deviceaccess.Device
+	for i := range devices {
+		if devices[i].ID == req.DeviceID {
+			target = &devices[i]
+			break
+		}
+	}
+	if target == nil || target.Revoked {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	if !target.HasCapability("lan_scan") {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": capabilityLabel(r, "lan_scan")})
+		return
+	}
+	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	res, err := deviceaccess.DefaultBroker().Dispatch(ctx, req.DeviceID, deviceaccess.DeviceCommand{
+		Type: "list_interfaces",
+	}, 10*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": dispatchErrorMessage(r, err),
+		})
+		return
+	}
+	if !res.OK {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": res.Error,
+		})
+		return
+	}
+	interfaces := res.Result
+	if len(interfaces) == 0 {
+		interfaces = json.RawMessage(`[]`)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_id": req.DeviceID, "ok": true, "interfaces": interfaces,
+	})
+}
+
 // capabilityLabel 把能力位（闭合集合的标识符）翻成当前语言的显示名，
 // 用在「这台设备不具备某能力」这类报错里——模型/用户看到的应该是中文，不是 `tcp_probe`。
 // 未知值原样返回（新客户端声明了服务端还不认识的能力位时不至于显示空）。

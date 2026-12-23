@@ -14,7 +14,7 @@
  * already decided to command; the scan uses the existing lanScan module.
  */
 import { getStore } from './store'
-import { scanLan } from './lanScan'
+import { scanLan, listLanInterfaces } from './lanScan'
 import { record } from './clientLog'
 import { getCookieHeaderForUrl } from './clientLog'
 import { trustedFingerprintFor } from './certificateTrust'
@@ -43,7 +43,7 @@ export function deviceName(): string {
 }
 
 type Command = {
-  type: 'probe' | 'scan'
+  type: 'probe' | 'scan' | 'list_interfaces'
   id: string
   service_id?: string
   host?: string
@@ -282,6 +282,15 @@ async function handle(cmd: Command): Promise<Reply> {
     try {
       const res = await scanLan(cmd.cidr || '')
       return { id: cmd.id, ok: true, result: res }
+    } catch (e) {
+      return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  if (cmd.type === 'list_interfaces') {
+    // Read-only: the server asks which NICs this machine has so the UI can let
+    // the user pick a subnet before any probing starts.
+    try {
+      return { id: cmd.id, ok: true, result: listLanInterfaces() }
     } catch (e) {
       return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
     }

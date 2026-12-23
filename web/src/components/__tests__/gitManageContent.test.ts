@@ -107,7 +107,7 @@ function findWorktreeList(wrapper: ReturnType<typeof mount>) {
 
 // Helper: switch to the worktrees tab so GitWorktreeList is rendered
 async function openWorktreesTab(wrapper: ReturnType<typeof mount>) {
-  const tabBtn = wrapper.findAll('.manage-tab').find(b => b.text().includes('工作树'))
+  const tabBtn = wrapper.findAll('.panel-tab').find(b => b.text().includes('工作树'))
   await tabBtn!.trigger('click')
   await flush()
 }

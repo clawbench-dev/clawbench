@@ -70,29 +70,34 @@ describe('stats tab bar with icons', () => {
     }
   })
 
-  it('renders the icon through the registry, not a hard-coded tag', () => {
-    expect(src).toContain(':is="s.icon"')
+  it('hands every section icon to the shared PanelTabBar', () => {
+    // The tab bar itself is the shared PanelTabBar now; the panel only supplies
+    // the icon per section through the registry.
+    expect(src).toContain('icon: s.icon')
+    expect(src).toContain('PanelTabBar')
   })
 
   it('scrolls the strip sideways instead of squeezing or overflowing it', () => {
     // A narrow panel used to let the row overflow its box, painting the last
-    // tab over the refresh button and under the window controls. The strip now
-    // owns the overflow: it clips at its own edge and scrolls.
-    const list = baseRule(src, 'stats-tab-list')
-    expect(list, '.stats-tab-list rule must exist').not.toBeNull()
+    // tab over the refresh button and under the window controls. The shared
+    // bar now owns the overflow: it clips at its own edge and scrolls.
+    const bar = readWebFile('src/components/common/PanelTabBar.vue')
+    const list = baseRule(bar, 'panel-tab-list')
+    expect(list, '.panel-tab-list rule must exist').not.toBeNull()
     expect(list).toMatch(/overflow-x:\s*auto/)
     expect(list).toMatch(/overflow-y:\s*hidden/)
     expect(list).toMatch(/scrollbar-width:\s*none/)
-    expect(src).toContain('.stats-tab-list::-webkit-scrollbar')
+    expect(bar).toContain('.panel-tab-list::-webkit-scrollbar')
 
     // Tabs keep their natural width — shrinking is what squeezed the labels.
-    const tab = baseRule(src, 'stats-tab')
-    expect(tab, '.stats-tab rule must exist').not.toBeNull()
+    const tab = baseRule(bar, 'panel-tab')
+    expect(tab, '.panel-tab rule must exist').not.toBeNull()
     expect(tab).toMatch(/flex:\s*0 0 auto/)
     expect(tab).toMatch(/white-space:\s*nowrap/)
   })
 
   it('keeps the tab icon from being squeezed', () => {
-    expect(src).toMatch(/\.stats-tab\s*>\s*:deep\(svg\)[^}]*flex-shrink:\s*0/)
+    const bar = readWebFile('src/components/common/PanelTabBar.vue')
+    expect(bar).toMatch(/\.panel-tab\s*>\s*svg[^}]*flex-shrink:\s*0/)
   })
 })

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -584,6 +585,14 @@ public final class DeviceChannel {
                     reply.put("result", res.optJSONObject("result"));
                 } else {
                     reply.put("error", res.optString("error", "scan failed"));
+                }
+            } else if ("list_interfaces".equals(type)) {
+                reply.put("ok", true);
+                try {
+                    reply.put("result", new JSONArray(LanScan.listInterfacesJson()));
+                } catch (Exception e) {
+                    reply.put("ok", false);
+                    reply.put("error", "interfaces failed");
                 }
             } else {
                 reply.put("ok", false);
