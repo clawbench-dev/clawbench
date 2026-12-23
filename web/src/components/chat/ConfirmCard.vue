@@ -1,6 +1,12 @@
 <template>
   <div class="confirm-card">
-    <p v-if="card.detail" class="confirm-card__detail">{{ card.detail }}</p>
+    <!-- 正文是 AI 输出的 Markdown（技能简介/正文、记忆内容、权限命令…），按 Markdown 渲染。 -->
+    <div
+      v-if="card.detail"
+      class="confirm-card__detail markdown-body"
+      v-html="detailHtml"
+      @click="handleDetailClick"
+    ></div>
     <div v-if="remaining >= 0" class="confirm-card__meta">
       <span class="confirm-card__chip" :class="{ 'confirm-card__chip--expired': remaining === 0 }">
         <Clock :size="11" />
@@ -34,6 +40,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Clock } from 'lucide-vue-next'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer.ts'
+import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
 import type { PendingCard, PendingCardOption } from '@/composables/useCardPending'
 
 const props = defineProps<{
@@ -45,6 +53,25 @@ const props = defineProps<{
 const { t } = useI18n()
 const busy = ref(false)
 const error = ref('')
+
+/**
+ * 正文按 Markdown 渲染（AI 写的技能正文、记忆内容等都是 Markdown）。
+ * breaks: true 让「字段：值」这类单换行逐行显示；skipEnhancements 跳过文件路径
+ * 标注等聊天增强（弹窗里不需要点击跳转，也不该依赖项目上下文）。
+ */
+const detailHtml = computed(() =>
+  props.card?.detail ? renderMarkdownHtml(props.card.detail, { skipEnhancements: true, breaks: true }) : '',
+)
+
+/**
+ * 正文里的代码块 / 表格块头部按钮（复制、换行、全屏）是渲染管线注入的 HTML，
+ * 点击走统一的事件委托——和其它 Markdown 展示面（聊天、任务概览、/btw 抽屉）
+ * 同一套接法，否则按钮点下去只会抛到弹窗外面。
+ */
+function handleDetailClick(event: MouseEvent): void {
+  if (handleCodeBlockClick(event)) return
+  handleTableBlockClick(event)
+}
 
 const options = computed<PendingCardOption[]>(() => {
   const raw = props.card?.data?.options
@@ -120,10 +147,25 @@ async function choose(optionId: string): Promise<void> {
   min-width: 0;
 }
 
+/* 复用全局 .markdown-body 的排版，但抵消它作为面板根节点的那套几何
+   （max-width / 居中 / 自己的滚动）；弹窗主体 .modal-body 已经负责滚动。 */
 .confirm-card__detail {
+  flex: 0 0 auto;
+  max-width: none;
   margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  padding: 0;
+  width: auto;
+  overflow: visible;
+  min-height: 0;
+  font-size: var(--font-size-md);
+}
+
+.confirm-card__detail > :first-child {
+  margin-top: 0;
+}
+
+.confirm-card__detail > :last-child {
+  margin-bottom: 0;
 }
 
 .confirm-card__meta {
