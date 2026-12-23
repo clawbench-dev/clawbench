@@ -33,6 +33,7 @@ vi.mock('@/composables/useGlobalEvents', () => ({
 import BrowserPanel from '@/components/browser/BrowserPanel.vue'
 import { _resetBrowserPanelForTesting } from '@/composables/useBrowserPanel'
 import { _resetBrowserOpenForTest, parkBrowserUrl } from '@/composables/useBrowserOpen'
+import { _resetDrawerStack, nextDrawerId, pushDrawer, removeDrawer } from '@/utils/drawerStack'
 
 const i18n = createI18n({
   legacy: false,
@@ -104,6 +105,9 @@ afterEach(() => {
   // 要用的网址先取走（真实应用里只有一个面板，不会这样）。
   for (const w of mounted.splice(0)) w.unmount()
   localStorage.removeItem('clawbench_client_id')
+  _resetDrawerStack()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('BrowserPanel', () => {
@@ -148,6 +152,78 @@ describe('BrowserPanel', () => {
     expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(false)
   })
 
+})
+
+describe('Android browser with drawers', () => {
+  function installNativeBrowser() {
+    const bridge = {
+      browserShow: vi.fn(),
+      browserHide: vi.fn(),
+      browserLoad: vi.fn(),
+      browserCloseTab: vi.fn(),
+    }
+    vi.stubGlobal('ClawBenchNative', bridge)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(10, 20, 300, 400),
+    )
+    return bridge
+  }
+
+  it('hides the page throughout nested drawers and restores the same tab without reloading', async () => {
+    const bridge = installNativeBrowser()
+    parkBrowserUrl('https://example.com/')
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(bridge.browserShow).toHaveBeenCalled()
+    const [tabId] = bridge.browserShow.mock.lastCall!
+    bridge.browserHide.mockClear()
+    bridge.browserShow.mockClear()
+
+    const first = nextDrawerId()
+    const second = nextDrawerId()
+    pushDrawer(first)
+    expect(bridge.browserHide).toHaveBeenCalled()
+    pushDrawer(second)
+    removeDrawer(first)
+    // Returning to the browser panel while a drawer is still open must not show it.
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true })
+    expect(bridge.browserShow).not.toHaveBeenCalled()
+
+    // Simulate a layout change while the page was covered.
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(
+      new DOMRect(20, 30, 400, 300),
+    )
+    removeDrawer(second)
+    await nextTick()
+    expect(bridge.browserShow).toHaveBeenCalledWith(tabId, JSON.stringify({
+      x: 20, y: 30, w: 400, h: 300, dpr: window.devicePixelRatio || 1,
+    }))
+    expect(bridge.browserLoad).toHaveBeenCalledTimes(1)
+    expect(bridge.browserCloseTab).not.toHaveBeenCalled()
+  })
+
+  it('keeps the blank page hidden, and does not reveal a page on an inactive panel', async () => {
+    const bridge = installNativeBrowser()
+    const drawer = nextDrawerId()
+    const wrapper = mountPanel()
+    pushDrawer(drawer)
+    removeDrawer(drawer)
+    await nextTick()
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(bridge.browserShow).not.toHaveBeenCalled()
+
+    pushDrawer(drawer)
+    parkBrowserUrl('https://example.com/')
+    await nextTick()
+    expect(bridge.browserShow).not.toHaveBeenCalled()
+    await wrapper.setProps({ active: false })
+    removeDrawer(drawer)
+    await nextTick()
+    expect(bridge.browserShow).not.toHaveBeenCalled()
+    await wrapper.setProps({ active: true })
+    expect(bridge.browserShow).toHaveBeenCalled()
+  })
 })
 
 describe('loading state', () => {
