@@ -1958,8 +1958,6 @@ export default {
     singleChat: '单聊',
     groupChat: '群聊',
     workflowChat: '工作流',
-    // 会话列表里工作流运行的标签（按 session_type 特判，不按 backend 找智能体）
-    workflowTag: '工作流',
     setAsDefaultAgent: '设为默认专家',
     configAgent: '专家配置',
     noSessions: '暂无会话',

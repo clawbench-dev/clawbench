@@ -426,6 +426,16 @@
                       :groupRunning="sessionIdentity.runningSessions.value.has(sessionIdentity.currentSessionId.value)"
                       @changed="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
                     />
+                    <!-- Workflow run sessions: the same stacked-agent preview the
+                         group header shows, over the agents the run's graph uses.
+                         The run has no agent of its own (its rows are per-node
+                         node sessions), so this replaces the single-agent entry
+                         rather than sitting beside it. -->
+                    <WorkflowAvatarStack
+                      v-else-if="isWorkflowSession"
+                      :agentIds="workflowRunAgentIds"
+                      size="md"
+                    />
                     <!-- Single-agent sessions: the agent's icon AND name together
                          form the entry point to its config page (same target as
                          the speaker avatar on a bubble and the big glyph in the
@@ -2161,6 +2171,8 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 const sessionIdentity = useSessionIdentity()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
+import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
+import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
 import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
 
 /**
@@ -2231,6 +2243,11 @@ const {
   refresh: refreshGroupMembers,
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
+const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow')
+const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
+  sessionIdentity.currentSessionId,
+  isWorkflowSession,
+)
 
 /**
  * 工作流运行会话的发言人：消息上的 `agentId` 是节点会话 id，群成员名单里没有
