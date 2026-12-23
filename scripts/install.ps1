@@ -479,9 +479,13 @@ Write-Info '这一步要下载约 150MB：国内镜像通常一两分钟，期�
 Write-Info '若长时间无任何输出，可以按 Ctrl+C 中断后重试本脚本（已下载的内容会缓存复用）。'
 New-Item -ItemType Directory -Path $NpmPrefix -Force | Out-Null
 
+Write-Info "npm 下载源：$NpmRegistry（下面会显示请求及重试日志）"
 & $npmCmd install -g $npmSpec `
   --prefix $NpmPrefix `
   --registry $NpmRegistry `
+  --loglevel verbose `
+  --fetch-retries 1 `
+  --fetch-timeout 300000 `
   --no-fund `
   --no-audit
 
