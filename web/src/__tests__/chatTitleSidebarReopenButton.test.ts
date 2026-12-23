@@ -73,14 +73,20 @@ describe('chat title bar session-sidebar re-open button', () => {
     expect(src).toMatch(/import\s*\{[^}]*\bPanelLeftOpen\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('takes the push-to-the-right even when the pencil is absent', () => {
+  it('takes the push-to-the-right whether or not the pencil is present', () => {
     const src = readWebFile(APP)
     const start = src.indexOf('.chat-title-sidebar-btn {')
     expect(start, '.chat-title-sidebar-btn rule must exist').toBeGreaterThan(-1)
     const end = src.indexOf('}', start)
 
     expect(src.slice(start, end)).toContain('margin-left: auto')
-    // With both present the pencil must not open a gap between the two icons.
-    expect(src).toContain('.chat-title-edit-btn + .chat-title-sidebar-btn {')
+    // It is the ONLY right-edge control: the title button follows the content,
+    // so there is no override rule cancelling the push when both are present.
+    const nameBtn = src.indexOf('.chat-title-name-btn {')
+    const nameBtnEnd = src.indexOf('}', nameBtn)
+    expect(src.slice(nameBtn, nameBtnEnd)).not.toContain('margin-left: auto')
+    // The old separate pencil button box (which shared the sidebar button's
+    // class) is gone.
+    expect(src).not.toContain('chat-title-edit-btn')
   })
 })

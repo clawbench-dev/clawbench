@@ -2,11 +2,11 @@ import { describe, it, expect } from 'vitest'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * Guard: the chat header must expose an explicit "rename session" icon.
- *
- * The session title in the chat title bar was already clickable, but that is a
- * hidden affordance — especially on touch, where there is no hover tooltip to
- * reveal it. This adds a visible pencil button at the right end of the bar.
+ * Guard: the chat header's session title + rename pencil is ONE button, same
+ * pattern as the workflow canvas name button (WorkflowCanvas.vue .wf-name-btn):
+ * title text and a 12dp pencil inside the same clickable row, hover/focus adds a
+ * 1px border + light fill, and the pencil sits right after the text (not pushed
+ * to the right edge).
  *
  * App.vue is the whole application and has no mount test, and the icon is a
  * component tag rather than a literal in the bundle, so this is asserted at the
@@ -14,6 +14,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  */
 describe('chat title bar rename button', () => {
   const APP = 'src/App.vue'
+  const CANVAS = 'src/components/workflow/WorkflowCanvas.vue'
 
   /** Slice the `.chat-title-bar` block out of the template so the assertions
    *  cannot accidentally match a button elsewhere in App.vue. The title bar is
@@ -26,81 +27,126 @@ describe('chat title bar rename button', () => {
     return src.slice(open, close)
   }
 
+  /** The single title+pencil button block. */
+  function nameButtonBlock(src: string): string {
+    const block = titleBarBlock(src)
+    const start = block.indexOf('class="chat-title-name-btn"')
+    expect(start, '.chat-title-name-btn must exist').toBeGreaterThan(-1)
+    const btnStart = block.lastIndexOf('<button', start)
+    const btnEnd = block.indexOf('</button>', start)
+    expect(btnStart).toBeGreaterThan(-1)
+    expect(btnEnd).toBeGreaterThan(start)
+    return block.slice(btnStart, btnEnd)
+  }
+
   it('renders a rename button in the chat title bar', () => {
     const block = titleBarBlock(readWebFile(APP))
 
     expect(block).toContain('data-action="rename-session"')
-    expect(block).toContain('class="chat-title-edit-btn"')
+    expect(block).toContain('class="chat-title-name-btn"')
   })
 
   it('wires the button to the existing rename handler', () => {
-    const block = titleBarBlock(readWebFile(APP))
+    const block = nameButtonBlock(readWebFile(APP))
 
-    expect(block).toContain('@click.stop="handleRenameSession"')
+    expect(block).toContain('@click="handleRenameSession"')
   })
 
-  it('uses the pencil icon and labels it for accessibility', () => {
+  it('puts the title text and the 12dp pencil in the same button, text first', () => {
     const src = readWebFile(APP)
-    const block = titleBarBlock(src)
+    const block = nameButtonBlock(src)
 
-    expect(block).toContain('<PencilLine')
-    // The icon alone is not a label — a title is required for screen readers
-    // and desktop hover. Reuses the same tooltip key as the clickable title.
-    expect(block).toContain(':title="t(\'chat.sessionRename.tooltip\')"')
+    // Same icon and size as the workflow name button.
+    expect(block).toContain('<Pencil :size="12" />')
+    const textAt = block.indexOf('class="chat-title-name-text"')
+    const pencilAt = block.indexOf('<Pencil')
+    expect(textAt, 'the title text must be inside the button').toBeGreaterThan(-1)
+    expect(pencilAt, 'the pencil must be inside the button').toBeGreaterThan(textAt)
+    // No separate pencil-only button left behind.
+    expect(titleBarBlock(src)).not.toContain('chat-title-edit-btn')
     // …and the icon must actually be imported, or the template fails to render.
-    expect(src).toMatch(/import\s*\{[^}]*\bPencilLine\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+    expect(src).toMatch(/import\s*\{[^}]*\bPencil\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('uses the same tooltip key as the workflow rename affordance', () => {
+    const src = readWebFile(APP)
+    const block = nameButtonBlock(src)
+
+    expect(block).toContain(':title="t(\'chat.sessionRename.tooltip\')"')
+    expect(readWebFile(CANVAS)).toContain("t('workflow.list.renamePrompt')")
   })
 
   it('only shows the button when a session is selected', () => {
-    const block = titleBarBlock(readWebFile(APP))
+    const block = nameButtonBlock(readWebFile(APP))
 
     // Hidden during a session switch too: the title it acts on is a skeleton
     // at that point, so the affordance would target nothing.
     expect(block).toContain('v-if="sessionIdentity.currentSessionId.value && !switching"')
   })
 
-  /**
-   * The button is intentionally low-key: the clickable title text next to it is
-   * the primary affordance, so the icon must NOT compete for attention at rest.
-   * It takes the accent colour only on hover/focus.
-   */
-  describe('visual restraint', () => {
-    /** The `.chat-title-edit-btn` base rule (up to its first closing brace). */
-    function baseRule(src: string): string {
-      const start = src.indexOf('.chat-title-edit-btn {')
-      expect(start, '.chat-title-edit-btn base rule must exist').toBeGreaterThan(-1)
+  describe('workflow-style sizing and hover', () => {
+    /** A rule's declarations, up to its first closing brace. */
+    function rule(src: string, selector: string): string {
+      const start = src.indexOf(selector + ' {')
+      expect(start, `${selector} rule must exist`).toBeGreaterThan(-1)
       const end = src.indexOf('}', start)
       expect(end).toBeGreaterThan(start)
       return src.slice(start, end)
     }
 
-    it('is muted at rest rather than accent-coloured', () => {
-      const rule = baseRule(readWebFile(APP))
+    it('sizes the button to its content with an 80dp floor', () => {
+      const decls = rule(readWebFile(APP), '.chat-title-name-btn')
 
-      expect(rule).toContain('color: var(--text-muted')
-      expect(rule, 'rest state must not use the accent colour').not.toContain('color: var(--accent-color')
+      expect(decls).toMatch(/flex:\s*0 1 auto/)
+      expect(decls).toMatch(/min-width:\s*calc\(80 \* var\(--dp\)\)/)
+      expect(decls).not.toContain('margin-left: auto')
     })
 
-    it('takes the accent colour on hover', () => {
+    it('keeps the pencil unshrinkable while the title text is the part that truncates', () => {
       const src = readWebFile(APP)
-      const hover = src.indexOf('.chat-title-edit-btn:hover')
+      const text = rule(src, '.chat-title-name-text')
+
+      expect(text).toContain('text-overflow: ellipsis')
+      expect(text).toMatch(/min-width:\s*0/)
+      // The pencil svg must never be squashed.
+      expect(src).toMatch(/\.chat-title-name-btn\s*>\s*svg\s*\{[^}]*flex:\s*none/)
+    })
+
+    it('uses the workflow hover treatment: border + light fill, no underline or colour change', () => {
+      const src = readWebFile(APP)
+      const hover = src.indexOf('.chat-title-name-btn:hover')
 
       expect(hover, 'hover rule must exist').toBeGreaterThan(-1)
       const end = src.indexOf('}', hover)
-      expect(src.slice(hover, end)).toContain('color: var(--accent-color')
+      const decl = src.slice(hover, end)
+      expect(decl).toContain('border-color: var(--border-color)')
+      expect(decl).toContain('color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary))')
+      expect(decl).not.toContain('text-decoration')
+      // The old clickable-title underline / accent colour hover is gone.
+      expect(src).not.toContain('bs-header-title-editable')
     })
 
-    // Without this the button stays permanently low-contrast for keyboard users,
-    // who never trigger :hover.
-    it('reveals itself on keyboard focus too', () => {
+    it('shows the border + fill on keyboard focus too', () => {
       const src = readWebFile(APP)
-      const focus = src.indexOf('.chat-title-edit-btn:focus-visible')
+      const focus = src.indexOf('.chat-title-name-btn:focus-visible')
 
       expect(focus, 'focus-visible rule must exist').toBeGreaterThan(-1)
       const end = src.indexOf('}', focus)
-      const rule = src.slice(focus, end)
-      expect(rule).toContain('color: var(--accent-color')
-      expect(rule).toContain('outline')
+      const decl = src.slice(focus, end)
+      expect(decl).toContain('border-color: var(--border-color)')
+      expect(decl).toContain('color-mix(')
+      expect(decl).toContain('outline')
+    })
+
+    it('matches the workflow name button metrics (sm font, 4px gap, 3/2 padding)', () => {
+      const chat = rule(readWebFile(APP), '.chat-title-name-btn')
+      const workflow = rule(readWebFile(CANVAS), '.wf-name-btn')
+
+      for (const decl of ['gap: 4px', 'font-size: var(--font-size-sm)', 'font-weight: var(--font-weight-medium)',
+        'padding: calc(3 * var(--dp)) var(--space-2)', 'border: 1px solid transparent']) {
+        expect(workflow, `workflow rule must contain ${decl}`).toContain(decl)
+        expect(chat, `chat rule must contain ${decl}`).toContain(decl)
+      }
     })
   })
 })

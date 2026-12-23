@@ -453,7 +453,7 @@
                          dead gap between them and the hit area matches what
                          looks clickable. This does NOT collide with renaming:
                          renaming lives on the session title row below and on
-                         the pencil at the right edge, which is exactly why the
+                         the pencil right after that title, which is exactly why the
                          agent name was made clickable and the session title was
                          not reused for this. -->
                     <span v-else-if="sessionIdentity.currentAgentId.value" class="bs-header-title">
@@ -469,25 +469,24 @@
                         <span class="chat-title-agent-name">{{ sessionIdentity.agentHeaderTitle.value }}</span>
                       </button>
                     </span>
-                    <!-- Session title: click = rename (unchanged). Kept a
-                         SEPARATE element from the agent button above, because
-                         the two clicks do different things. -->
-                    <div v-if="sessionIdentity.currentSessionTitle.value" class="bs-header-description bs-header-title-editable" :title="t('chat.sessionRename.tooltip')" @click="handleRenameSession">
-                      <HeaderMarquee :text="sessionIdentity.currentSessionTitle.value">{{ sessionIdentity.currentSessionTitle.value }}</HeaderMarquee>
-                    </div>
-                    </template>
-                    <!-- Explicit rename affordance. The title text above is also
-                         clickable, but that is undiscoverable on touch; this icon
-                         surfaces the same action on the right of the header. -->
+                    <!-- Session title + rename pencil: one button, same pattern
+                         as the workflow name button (text + 12px pencil inside
+                         one clickable control). Kept a SEPARATE element from the
+                         agent button above, because the two clicks do different
+                         things. The title text is the shrinkable part; the
+                         button keeps an 80dp floor and the pencil never shrinks. -->
                     <button
                       v-if="sessionIdentity.currentSessionId.value && !switching"
-                      class="chat-title-edit-btn"
+                      type="button"
+                      class="chat-title-name-btn"
                       data-action="rename-session"
                       :title="t('chat.sessionRename.tooltip')"
-                      @click.stop="handleRenameSession"
+                      @click="handleRenameSession"
                     >
-                      <PencilLine :size="16" />
+                      <span class="chat-title-name-text">{{ sessionIdentity.currentSessionTitle.value || t('chat.sessionRename.untitled') }}</span>
+                      <Pencil :size="12" />
                     </button>
+                    </template>
                     <!-- Re-open affordance for the session sidebar, right-most in
                          the bar. ONLY rendered while the sidebar is collapsed on
                          a wide screen: when it is open, its own header carries
@@ -499,7 +498,7 @@
                          "open the left panel". -->
                     <button
                       v-if="isWideScreen && !sessionSidebar.open.value"
-                      class="chat-title-edit-btn chat-title-sidebar-btn"
+                      class="chat-title-sidebar-btn"
                       data-action="open-session-sidebar"
                       :title="t('session.openSidebar')"
                       :aria-label="t('session.openSidebar')"
@@ -881,7 +880,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -919,7 +918,6 @@ import SessionSidebar from './components/session/SessionSidebar.vue'
 import SessionSearchDrawer from './components/session/SessionSearchDrawer.vue'
 import AcpSessionDrawer from './components/chat/AcpSessionDrawer.vue'
 import QuoteQuestionBar from './components/common/QuoteQuestionBar.vue'
-import HeaderMarquee from './components/common/HeaderMarquee.vue'
 import AgentIcon from './components/common/AgentIcon.vue'
 import GroupAvatarStack from './components/chat/GroupAvatarStack.vue'
 import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
@@ -5895,13 +5893,6 @@ onUnmounted(() => {
 
 <style scoped>
 /* SPA hot project switch: fade transition to mask intermediate state */
-.bs-header-title-editable {
-    cursor: pointer;
-}
-.bs-header-title-editable:hover {
-    color: var(--accent-color, #4a90d9);
-    text-decoration: underline;
-}
 .app-container {
     transition: opacity var(--duration-base) ease;
 }
@@ -6211,11 +6202,11 @@ onUnmounted(() => {
    hit area a little padding without growing the row. `flex: 0 1 auto` (NOT
    `flex-shrink: 1` with `max-width: 100%`) caps the button at its content width
    so it can never grow across the divider into the session title — the two have
-   different click actions, so their hit areas must not overlap. The name's
-   ellipsis keeps a long agent name from pushing the session title (and the
-   rename pencil) off the header. */
+   different click actions, so their hit areas must not overlap. It does not
+   shrink either: when the bar is narrow the session title is what gives way
+   (see .chat-title-name-btn), never the agent entry or the pencil. */
 .chat-title-agent-btn {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
     display: inline-flex;
     align-items: center;
@@ -6244,11 +6235,53 @@ onUnmounted(() => {
 .chat-title-agent-btn:active {
     opacity: 0.6;
 }
-/* Rename-session icon at the right end of the chat title bar. Pushed to the
-   edge with margin-left:auto so it stays put when the title is short.
-   Deliberately muted at rest (the title text next to it is the primary
-   affordance) and only takes the accent colour on hover/focus. */
-.chat-title-edit-btn {
+/* Session title + rename pencil, same pattern and look as the workflow
+   canvas name button (.wf-name-btn in WorkflowCanvas.vue): one clickable row
+   holding the title text and a 12dp pencil right after it; hover/focus adds
+   a 1px border + light fill + rounded corners, the text colour stays. The
+   button is sized to its content with an 80dp floor — the title text is the
+   only part that shrinks (ellipsis), the pencil is flex:none so it stays even
+   when the bar is tight. */
+.chat-title-name-btn {
+    flex: 0 1 auto;
+    min-width: calc(80 * var(--dp));
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    padding: calc(3 * var(--dp)) var(--space-2);
+    cursor: pointer;
+    min-height: 0;
+}
+.chat-title-name-btn:hover,
+.chat-title-name-btn:focus-visible {
+    border-color: var(--border-color);
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+    outline: none;
+}
+.chat-title-name-btn:focus-visible {
+    outline: 2px solid var(--accent-color, #0066cc);
+    outline-offset: 1px;
+}
+.chat-title-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-title-name-btn > svg {
+    flex: none;
+}
+/* Re-open button for the collapsed session sidebar, right-most in the bar.
+   Icon-only box, muted at rest, accent on hover/focus; owns `margin-left: auto`
+   so it is the only control pushed to the right edge. */
+.chat-title-sidebar-btn {
     margin-left: auto;
     flex-shrink: 0;
     width: calc(24 * var(--dp));
@@ -6265,25 +6298,12 @@ onUnmounted(() => {
     transition: background var(--duration-base), color var(--duration-base);
 }
 @media (hover: hover) {
-    .chat-title-edit-btn:hover {
+    .chat-title-sidebar-btn:hover {
         color: var(--accent-color, #0066cc);
         background: rgba(0, 102, 204, 0.1);
     }
 }
-/* Re-open button for the collapsed session sidebar, right-most in the bar.
-   Shares the pencil's muted look but owns `margin-left: auto`: the pencil only
-   shows when a session is selected, this one does not depend on that, so the
-   push-to-the-right has to live on whichever control is last. With both
-   present the pencil must not open an extra gap between the two icons. */
-.chat-title-sidebar-btn {
-    margin-left: auto;
-}
-.chat-title-edit-btn + .chat-title-sidebar-btn {
-    margin-left: 0;
-}
-/* Keyboard users get the same reveal as hover — otherwise the button is
-   permanently low-contrast while tabbing through it. */
-.chat-title-edit-btn:focus-visible {
+.chat-title-sidebar-btn:focus-visible {
     color: var(--accent-color, #0066cc);
     background: rgba(0, 102, 204, 0.1);
     outline: 2px solid var(--accent-color, #0066cc);

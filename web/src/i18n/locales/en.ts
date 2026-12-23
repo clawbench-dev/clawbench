@@ -1905,6 +1905,7 @@ export default {
       success: 'Session renamed',
       failed: 'Failed to rename session',
       tooltip: 'Click to rename session',
+      untitled: 'Untitled session',
       generate: 'Auto-generate',
       generateFailed: 'Failed to generate a title. Check the general helper model config.',
     },
