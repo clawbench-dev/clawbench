@@ -71,10 +71,12 @@ describe('WorkflowRunPanel', () => {
   it('renders the chat slot once a node is selected', () => {
     const wrapper = mountPanel({
       enabled: true,
-      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1', iteration: 0, rounds: [{ iteration: 0, sessionId: 'ns1' }] },
+      nodeChat: { nodeId: 'n1', name: '步骤一', sessionIds: ['ns1'] },
     })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(true)
+    // 节点视图没有轮次下拉：一个节点就一条对话。
+    expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
   })
 
   it('keeps a pause button while running and calls pauseRun', async () => {

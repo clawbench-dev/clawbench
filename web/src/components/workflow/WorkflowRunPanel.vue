@@ -8,17 +8,6 @@
           <span>{{ t('workflow.run.backToOverview') }}</span>
         </button>
         <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
-        <select
-          v-if="nodeChat.rounds && nodeChat.rounds.length > 1"
-          class="wf-run-round-select"
-          data-role="workflow-node-round"
-          :value="nodeChat.sessionId"
-          @change="onRoundChange"
-        >
-          <option v-for="r in nodeChat.rounds" :key="r.sessionId" :value="r.sessionId">
-            {{ t('workflow.run.round', { n: r.iteration + 1 }) }}
-          </option>
-        </select>
       </template>
       <template v-else>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
@@ -137,9 +126,8 @@ const props = defineProps<{
   nodeChat?: {
     nodeId: string
     name: string
-    sessionId: string
-    iteration: number
-    rounds: Array<{ iteration: number; sessionId: string; status?: string }>
+    /** 该节点在本运行里用过的全部节点会话 id（正常只有一条；自动失败重试才会多一条）。 */
+    sessionIds: string[]
   } | null
 }>()
 
@@ -155,7 +143,6 @@ const emit = defineEmits<{
   'refresh-history': []
   'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string }]
-  'select-round': [sessionId: string]
   'close-node': []
   'run-change': [run: WorkflowRun | null]
 }>()
@@ -304,10 +291,6 @@ async function pause() {
 
 function onOpenNode(payload: { nodeId: string; name: string }) {
   emit('open-node', payload)
-}
-
-function onRoundChange(e: Event) {
-  emit('select-round', (e.target as HTMLSelectElement).value)
 }
 
 /**
@@ -472,15 +455,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-footer-text {
   color: var(--text-secondary);
-}
-
-.wf-run-round-select {
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  padding: 1px 4px;
 }
 
 .wf-run-node-back {

@@ -21,7 +21,6 @@
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
       @close-node="closeWorkflowNode"
-      @select-round="selectWorkflowNodeRound"
       @run-change="workflowRun = $event"
     >
     <ChatMessageList
@@ -502,7 +501,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { filterMessagesForNode, nodeRounds } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 
 const WorkflowRunPanel = defineAsyncComponent(
@@ -832,15 +831,15 @@ const workflowWaiting = ref(false)
 const workflowRun = ref(null)
 const workflowNode = ref(null)
 
-/** 某节点历次执行的轮次列表（每轮一个节点会话）。 */
-function workflowNodeRounds(nodeId) {
-  return nodeRounds(workflowRun.value, nodeId)
+/** 该节点在本运行里用过的全部节点会话 id（正常只有一条，自动失败重试才多一条）。 */
+function workflowNodeSessions(nodeId) {
+  return nodeSessions(workflowRun.value, nodeId)
 }
 
 /** 节点会话视图只显示这个节点的对话；整条运行视图显示全部消息。 */
 const visibleMessages = computed(() => {
   if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
-  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionId)
+  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionIds)
 })
 
 const workflowInputPlaceholder = computed(() => {
@@ -849,25 +848,13 @@ const workflowInputPlaceholder = computed(() => {
 })
 
 function openWorkflowNode(payload) {
-  const rounds = workflowNodeRounds(payload.nodeId)
-  if (!rounds.length) return
-  const latest = rounds[rounds.length - 1]
+  const sessionIds = workflowNodeSessions(payload.nodeId)
+  if (!sessionIds.length) return
   workflowNode.value = {
     nodeId: payload.nodeId,
     name: payload.name,
-    sessionId: latest.sessionId,
-    iteration: latest.iteration,
-    rounds,
+    sessionIds,
   }
-  void nextTick(() => scrollBottom(true))
-}
-
-/** 在节点视图顶部切换循环轮次（历史轮次也能看、能追问）。 */
-function selectWorkflowNodeRound(sessionId) {
-  if (!workflowNode.value) return
-  const round = (workflowNode.value.rounds || []).find((r) => r.sessionId === sessionId)
-  if (!round) return
-  workflowNode.value = { ...workflowNode.value, sessionId: round.sessionId, iteration: round.iteration }
   void nextTick(() => scrollBottom(true))
 }
 
@@ -3044,7 +3031,8 @@ async function sendWorkflowAnswer(text) {
         .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
         .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
     : null
-  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.sessionId === waitingRow.sessionId)
+  // 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），追问直接发给它。
+  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.nodeId === waitingRow.nodeId)
   if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
@@ -3077,7 +3065,7 @@ async function sendWorkflowAnswer(text) {
     return
   }
   try {
-    await chatWithNode(run.id, targetNode.nodeId, raw, targetNode.iteration)
+    await chatWithNode(run.id, targetNode.nodeId, raw)
     inputBarRef.value?.clearAll?.()
     await session.loadHistory(false, false, true)
     scrollBottom(true)
