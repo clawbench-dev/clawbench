@@ -22,6 +22,12 @@
     </div>
   </div>
   <Handle type="source" :position="Position.Right" class="wf-handle wf-handle-out" />
+  <Handle
+    type="source"
+    :position="Position.Bottom"
+    :id="SELF_LOOP_CONDITION_HANDLE"
+    class="wf-handle wf-handle-loop"
+  />
 </template>
 
 <script setup lang="ts">
@@ -41,6 +47,7 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
 import type { FlowNodeData } from './graphAdapter'
+import { SELF_LOOP_CONDITION_HANDLE } from './graphAdapter'
 
 const props = defineProps<{
   data: FlowNodeData

@@ -247,6 +247,34 @@ export function ancestorsOf(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, nodeI
   return seen
 }
 
+/**
+ * 只拿边列表判回边：反向从源出发能走到目标 / 源就是目标。
+ * 画布连线组件里没有完整图，只要一份边列表就能用它。
+ */
+export function isBackEdgeFromEdges(
+  edges: Array<{ from: string; to: string }>,
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return true
+  const parents = new Map<string, string[]>()
+  for (const e of edges) {
+    const list = parents.get(e.to) ?? []
+    list.push(e.from)
+    parents.set(e.to, list)
+  }
+  const seen = new Set<string>()
+  const stack = [...(parents.get(from) ?? [])]
+  while (stack.length) {
+    const cur = stack.pop()!
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    if (cur === to) return true
+    for (const p of parents.get(cur) ?? []) stack.push(p)
+  }
+  return false
+}
+
 /** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
 export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
   if (edge.from === edge.to) return true
