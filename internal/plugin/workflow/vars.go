@@ -3,7 +3,9 @@ package workflow
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // vars.go 是提示词变量替换（规格 11.3）。
@@ -11,6 +13,10 @@ import (
 //	{{input}}        运行输入，上限 8000
 //	{{prev}}         所有「走了」的入边源节点最新产出，按节点 id 分段，每个 4000
 //	{{step:节点id}}  指定节点最新非 stale 产出，4000
+//	{{now}}          解析提示词时的本地时间（2006-01-02 15:04）
+//	{{round}}        这个节点当前是第几轮（1 起；回边重新激活 +1）
+//	{{trigger}}      这次运行怎么开始的（手动 / 定时触发）
+//	{{project.path}} 这次运行所属项目的目录（绝对路径）
 //
 // 引用不存在的节点直接失败，不静默替换；超长截断并标注原文长度。
 
@@ -19,6 +25,9 @@ const (
 	maxStepChars   = 4000
 	maxManualChars = 8000
 )
+
+// nowLayout 是 {{now}} 的日期时间格式（服务器本地时区）。
+const nowLayout = "2006-01-02 15:04"
 
 // stepVarRe 匹配 {{step:节点id}}。节点 id 允许字母数字、下划线、连字符、点。
 var stepVarRe = regexp.MustCompile(`\{\{\s*step:([^\s{}]+)\s*\}\}`)
@@ -33,7 +42,30 @@ type varResolver struct {
 	incoming []string
 	// manual 是人工补充（打回意见 / 回答），单独一段拼在最后。
 	manual string
+	// round 是节点当前轮次（1 起，{{round}} 用）。
+	round int
+	// trigger 是运行触发方式（manual / cron，{{trigger}} 用）。
+	trigger string
+	// projectPath 是运行所属项目的目录（{{project.path}} 用）。
+	projectPath string
+	// now 是解析提示词时的时刻（{{now}} 用）。
+	now time.Time
 }
+
+// triggerLabel 把触发方式翻成提示词里的白话（{{trigger}} 用）。
+func triggerLabel(t string) string {
+	switch t {
+	case TriggerCron:
+		return "定时触发"
+	case TriggerManual:
+		return "手动"
+	default:
+		return t
+	}
+}
+
+// weekdayLabels 是 {{now}} 里附带的星期名（Go 的 1=Monday）。
+var weekdayLabels = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
 // resolvePrompt 替换模板里的全部变量。
 func resolvePrompt(tpl string, r varResolver) (string, error) {
@@ -41,6 +73,40 @@ func resolvePrompt(tpl string, r varResolver) (string, error) {
 	seen := map[string]bool{}
 	out = strings.ReplaceAll(out, "{{input}}", clipText(r.input, maxInputChars))
 	out = strings.ReplaceAll(out, "{{ input }}", clipText(r.input, maxInputChars))
+
+	// {{now}}：解析提示词这一刻的服务器本地时间，带星期（写日报、按日期归档用）。
+	if strings.Contains(out, "{{now}}") || strings.Contains(out, "{{ now }}") {
+		now := r.now
+		if now.IsZero() {
+			now = clockNow()
+		}
+		stamp := now.Format(nowLayout) + " " + weekdayLabels[now.Weekday()]
+		out = strings.ReplaceAll(out, "{{now}}", stamp)
+		out = strings.ReplaceAll(out, "{{ now }}", stamp)
+	}
+
+	// {{round}}：这个节点当前第几轮（1 起，被回边重新激活/打回后变 2、3…）。
+	if strings.Contains(out, "{{round}}") || strings.Contains(out, "{{ round }}") {
+		round := r.round
+		if round < 1 {
+			round = 1
+		}
+		out = strings.ReplaceAll(out, "{{round}}", strconv.Itoa(round))
+		out = strings.ReplaceAll(out, "{{ round }}", strconv.Itoa(round))
+	}
+
+	// {{trigger}}：这次运行怎么开始的（手动 / 定时触发）。
+	if strings.Contains(out, "{{trigger}}") || strings.Contains(out, "{{ trigger }}") {
+		label := triggerLabel(r.trigger)
+		out = strings.ReplaceAll(out, "{{trigger}}", label)
+		out = strings.ReplaceAll(out, "{{ trigger }}", label)
+	}
+
+	// {{project.path}}：运行所属项目的目录。
+	if strings.Contains(out, "{{project.path}}") || strings.Contains(out, "{{ project.path }}") {
+		out = strings.ReplaceAll(out, "{{project.path}}", r.projectPath)
+		out = strings.ReplaceAll(out, "{{ project.path }}", r.projectPath)
+	}
 
 	// {{step:id}}：每个都要引用真实存在的节点。
 	var bad []string

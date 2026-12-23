@@ -136,7 +136,9 @@ describe('NodeInspector prompt field (markdown preview + drawer editor)', () => 
     // 面板里没有变量清单，只在抽屉工具栏里
     expect(wrapper.findAll('.wf-var-row').length).toBeGreaterThan(0)
     const rows = wrapper.findAll('.wf-var-row')
-    expect(rows.map((r) => r.find('.wf-var-token').text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
+    expect(rows.map((r) => r.find('.wf-var-token').text())).toEqual([
+      '{{input}}', '{{prev}}', '{{step:n0}}', '{{now}}', '{{round}}', '{{trigger}}', '{{project.path}}',
+    ])
     expect(rows[1].classes()).toContain('is-used')
     expect(rows[0].classes()).not.toContain('is-used')
     // 每行的说明走项目自己的气泡（v-tip），不是浏览器原生 title。
@@ -149,5 +151,36 @@ describe('NodeInspector prompt field (markdown preview + drawer editor)', () => 
     ;(drawer.vm as unknown as { insertText: typeof insertText }).insertText = insertText
     await rows[0].find('.wf-var-insert').trigger('click')
     expect(insertText).toHaveBeenCalled()
+  })
+
+  it('opens a help dialog by clicking anywhere on a variable row, while Insert only inserts', async () => {
+    const { wrapper } = mountPromptInspector('写法 {{step:n0}}')
+    const rows = wrapper.findAll('.wf-var-row')
+    // 整行就是帮助入口（原生 button 语义的 role="button"），行内不再单独放问号
+    expect(rows.every((r) => r.attributes('data-action') === 'workflow-var-help')).toBe(true)
+    expect(wrapper.find('.wf-var-help').exists()).toBe(false)
+    const help = wrapper.findAllComponents({ name: 'PromptVarHelpDialog' })
+    expect(help.length).toBe(1)
+    expect(help[0].props('open')).toBe(false)
+
+    await rows[2].trigger('click')
+    expect(help[0].props('open')).toBe(true)
+    expect((help[0].props('row') as { kind: string; name: string })).toMatchObject({ kind: 'step', name: '准备' })
+
+    await help[0].vm.$emit('close')
+    expect(help[0].props('open')).toBe(false)
+  })
+
+  it('keeps the Insert button from opening the help dialog', async () => {
+    const { wrapper } = mountPromptInspector('开头 {{prev}}')
+    const help = wrapper.findAllComponents({ name: 'PromptVarHelpDialog' })[0]
+    const drawer = wrapper.findAllComponents({ name: 'CodeEditorModal' })
+      .find((c) => c.props('language') === 'markdown')!
+    const insertText = vi.fn()
+    ;(drawer.vm as unknown as { insertText: typeof insertText }).insertText = insertText
+
+    await wrapper.findAll('.wf-var-row')[0].find('.wf-var-insert').trigger('click')
+    expect(insertText).toHaveBeenCalled()
+    expect(help.props('open')).toBe(false)
   })
 })

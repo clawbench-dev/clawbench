@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
@@ -493,6 +494,55 @@ func TestResolvePrompt_ManualAppendedOnce(t *testing.T) {
 	require.Equal(t, 1, stringsCount(out, "请再检查一遍"))
 }
 
+func TestResolvePrompt_NowRoundTrigger(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	now := time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC)
+
+	out, err := resolvePrompt("时间 {{now}}，第 {{round}} 轮，来源 {{trigger}}", varResolver{
+		idx:     idx,
+		outputs: map[string]string{},
+		round:   2,
+		trigger: TriggerCron,
+		now:     now,
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "2026-12-20 10:30")
+	require.Contains(t, out, weekdayLabels[now.Weekday()])
+	require.Contains(t, out, "第 2 轮")
+	require.Contains(t, out, "定时触发")
+}
+
+func TestResolvePrompt_RoundDefaultsToOne(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	out, err := resolvePrompt("第 {{round}} 轮，{{trigger}}", varResolver{idx: idx, outputs: map[string]string{}, trigger: TriggerManual})
+	require.NoError(t, err)
+	require.Contains(t, out, "第 1 轮")
+	require.Contains(t, out, "手动")
+}
+
+func TestResolvePrompt_NowIsNotClipped(t *testing.T) {
+	// {{now}} 不能被当成长文本截断，也不该带上截断标记。
+	idx := newNodeIndex(lineGraph("a").normalized())
+	now := time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC)
+	out, err := resolvePrompt("{{now}}", varResolver{idx: idx, outputs: map[string]string{}, now: now})
+	require.NoError(t, err)
+	require.Equal(t, "2026-12-20 10:30 "+weekdayLabels[now.Weekday()], out)
+}
+
+func TestResolvePrompt_ProjectPath(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	out, err := resolvePrompt("在 {{project.path}} 里改代码，{{ project.path }} 和 {{now}} 不冲突", varResolver{
+		idx:         idx,
+		outputs:     map[string]string{},
+		projectPath: "/home/me/proj",
+		now:         time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "在 /home/me/proj 里改代码")
+	require.Equal(t, 2, stringsCount(out, "/home/me/proj"))
+	require.NotContains(t, out, "{{project.path}}")
+}
+
 // ---------------------------------------------------------------------------
 // 测试辅助
 // ---------------------------------------------------------------------------
@@ -548,4 +598,26 @@ func TestBuildPrompt_IncludesManual(t *testing.T) {
 
 	// 没有补充的节点不受影响。
 	require.NotContains(t, prompt, "人工补充：\n\n")
+}
+
+// 引擎必须把轮次、触发方式和当前时间真的传进变量解析器（不只是 resolvePrompt 单元可用）。
+func TestBuildPrompt_NowRoundTriggerWired(t *testing.T) {
+	useFixtureDB(t)
+	g := lineGraph("a").normalized()
+	g.Nodes[0].Prompt = "第 {{round}} 轮 / {{trigger}} / {{now}} / {{project.path}}"
+	run := &Run{ID: "rt", WorkflowID: "wf", Snapshot: g, Status: RunRunning, Trigger: TriggerCron}
+	e := newEngine(run, "/tmp/proj", "sess")
+	run.State.ensure()
+	run.State.Rounds["a"] = 2 // 第三轮
+
+	old := clockNow
+	clockNow = func() time.Time { return time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC) }
+	t.Cleanup(func() { clockNow = old })
+
+	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
+	require.NoError(t, err)
+	require.Contains(t, prompt, "第 3 轮")
+	require.Contains(t, prompt, "定时触发")
+	require.Contains(t, prompt, "2026-12-20 10:30")
+	require.Contains(t, prompt, "/tmp/proj")
 }

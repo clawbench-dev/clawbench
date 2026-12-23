@@ -9,6 +9,13 @@
         :class="{ 'is-used': v.used }"
         v-tip="v.hint"
         :data-tip="v.hint"
+        role="button"
+        tabindex="0"
+        :aria-label="t('workflow.node.varHelpAria', { token: v.token })"
+        data-action="workflow-var-help"
+        @click="$emit('help', v)"
+        @keydown.enter.prevent="$emit('help', v)"
+        @keydown.space.prevent="$emit('help', v)"
       >
         <code class="wf-var-token">{{ v.token }}</code>
         <span class="wf-var-desc">{{ v.desc }}</span>
@@ -18,7 +25,7 @@
           class="fbtn wf-var-insert"
           :disabled="disabled"
           data-action="workflow-var-insert"
-          @click="$emit('insert', v.token)"
+          @click.stop="$emit('insert', v.token)"
         >{{ t('workflow.node.insertVar') }}</button>
       </div>
     </div>
@@ -27,18 +34,23 @@
 
 <script setup lang="ts">
 /**
- * 提示词可插入的变量清单：三类变量（本次输入 / 上一步产出 / 指定前序节点）
- * 同一个样式、同一个层级，已用到的行打勾。面板与编辑抽屉复用这一份。
+ * 提示词可插入的变量清单：本次输入 / 上一步产出 / 指定前序节点 / 当前时间 /
+ * 第几轮 / 触发方式 / 项目目录，同一个样式、同一个层级，已用到的行打勾。
+ * 面板与编辑抽屉复用这一份。点整行弹出详细说明；行末的「插入」按钮只负责插入。
  */
 import { useI18n } from 'vue-i18n'
 import { Check } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 
 export interface PromptVarRow {
+  /** 变量的种类（说明弹窗按它选文案）。 */
+  kind: 'input' | 'prev' | 'step' | 'now' | 'round' | 'trigger' | 'project'
   token: string
   desc: string
   hint: string
   used: boolean
+  /** step 变量对应的节点名（说明文案里当例子用）。 */
+  name?: string
 }
 
 defineProps<{
@@ -47,7 +59,7 @@ defineProps<{
   disabled: boolean
 }>()
 
-defineEmits<{ insert: [token: string] }>()
+defineEmits<{ insert: [token: string]; help: [row: PromptVarRow] }>()
 
 const { t } = useI18n()
 </script>
@@ -84,6 +96,13 @@ const { t } = useI18n()
   min-width: 0;
   padding: calc(4 * var(--dp)) var(--space-2);
   border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wf-var-row:hover,
+.wf-var-row:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  outline: none;
 }
 
 .wf-var-row + .wf-var-row {

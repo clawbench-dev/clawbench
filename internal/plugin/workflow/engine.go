@@ -766,11 +766,15 @@ func (e *engine) buildPrompt(run *Run, n Node, state *runState) (string, error) 
 		}
 	}
 	return resolvePrompt(n.Prompt, varResolver{
-		idx:      e.idx,
-		input:    run.Input,
-		outputs:  outputs,
-		incoming: incoming,
-		manual:   run.Manual[n.ID],
+		idx:         e.idx,
+		input:       run.Input,
+		outputs:     outputs,
+		incoming:    incoming,
+		manual:      run.Manual[n.ID],
+		round:       state.Rounds[n.ID] + 1,
+		trigger:     run.Trigger,
+		projectPath: e.projectPath,
+		now:         clockNow(),
 	})
 }
 
