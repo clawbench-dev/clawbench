@@ -98,12 +98,15 @@ export function graphToFlow(graph: WorkflowGraph): { nodes: Node<FlowNodeData>[]
       data: normalizeNodeData({ id: n.id, type: n.type, name: n.name, ...data }),
     }
   })
+  const sourceType = new Map((graph.nodes ?? []).map((n) => [n.id, n.type]))
   const edges: Edge[] = (graph.edges ?? []).map((e) => ({
     id: e.id,
     source: e.from,
     target: e.to,
     type: 'workflowEdge',
-    data: normalizeEdgeData(e),
+    // 只有智能体节点会收到「按条件输出标记」的注入说明；脚本为起点的连线
+    // 配了条件也不生效（也没入口可改），加载时直接归一成无条件。
+    data: normalizeEdgeData(e, sourceType.get(e.from) !== 'script'),
   }))
   return { nodes, edges }
 }
@@ -182,11 +185,13 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
   }
 }
 
-export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
+export function normalizeEdgeData(e: WorkflowEdge, conditionSupported = true): WorkflowEdge {
   // 旧版「标签匹配」在界面里统一呈现为「条件提示词」：把原来的标签拼成一句
   // 可编辑的条件，保存后就是新的 prompt 条件。
   let condition: WorkflowEdge['condition']
-  if (e.condition?.type === 'route') {
+  if (!conditionSupported) {
+    condition = { type: 'none', prompt: '' }
+  } else if (e.condition?.type === 'route') {
     condition = { type: 'prompt', prompt: (e.condition.values ?? []).join(' 或 ') }
   } else if (e.condition?.type === 'prompt') {
     condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }

@@ -33,28 +33,17 @@
       />
     </div>
 
-    <div class="wf-field">
+    <div v-if="conditionSupported" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }}</label>
-      <MenuSelect
-        :model-value="edge.condition.type === 'prompt' ? 'prompt' : 'none'"
-        :options="[
-          { value: 'none', label: t('workflow.edge.condNone') },
-          { value: 'prompt', label: t('workflow.edge.condPrompt') },
-        ]"
-        block
-        :disabled="readonly"
-        @update:model-value="onConditionChange"
-      />
       <textarea
-        v-if="edge.condition.type === 'prompt'"
-        v-model="edge.condition.prompt"
+        :value="edge.condition.prompt"
         class="wf-input wf-condition-prompt"
         rows="3"
         :disabled="readonly"
         :placeholder="t('workflow.edge.condPromptPlaceholder')"
-        @input="emit('change')"
+        @input="onConditionPromptInput(($event.target as HTMLTextAreaElement).value)"
       ></textarea>
-      <p v-if="edge.condition.type === 'prompt'" class="wf-hint">{{ t('workflow.edge.condPromptHint') }}</p>
+      <p class="wf-hint">{{ t('workflow.edge.condPromptHint') }}</p>
     </div>
 
     <label class="wf-switch-row">
@@ -83,7 +72,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
-import MenuSelect from '@/components/common/MenuSelect.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import type { EdgeWhen, WorkflowEdge } from './api'
 
@@ -93,6 +81,8 @@ const props = defineProps<{
   toName: string
   /** 目标在上游 ⇒ 回边，才显示循环上限。 */
   isBackEdge: boolean
+  /** 起点节点支持条件提示词（只有智能体节点会收到注入的说明；脚本站点不显示）。 */
+  conditionSupported: boolean
   readonly: boolean
 }>()
 
@@ -102,14 +92,10 @@ const { t } = useI18n()
 
 const edge = computed(() => props.edge)
 
-function onConditionChange(v: unknown) {
-  props.edge.condition.type = String(v) === 'prompt' ? 'prompt' : 'none'
-  if (props.edge.condition.type === 'none') {
-    props.edge.condition.prompt = ''
-    props.edge.condition.values = []
-  } else if (props.edge.condition.prompt === undefined) {
-    props.edge.condition.prompt = ''
-  }
+/** 文本框留空 = 无条件；填了文字 = 条件提示词。 */
+function onConditionPromptInput(v: string) {
+  props.edge.condition.prompt = v
+  props.edge.condition.type = v.trim() ? 'prompt' : 'none'
   emit('change')
 }
 </script>

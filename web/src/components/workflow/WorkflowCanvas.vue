@@ -226,9 +226,15 @@ const nodeNameById = computed(() => {
   return m
 })
 
-function nodeName(id: string): string {
-  return nodeNameById.value.get(id) || id
-}
+const nodeName = (id: string) => nodeNameById.value.get(id) || id
+
+// 起点是不是智能体节点——只有智能体节点才会收到「按条件输出标记」的注入说明，
+// 脚本为起点的连线不显示「条件提示词」框。
+const edgeConditionSupported = computed(() => {
+  const e = selectedEdge.value
+  if (!e) return false
+  return currentGraph.value.nodes.some((n) => n.id === e.from && n.type === 'agent')
+})
 
 function isBackEdge(e: WorkflowEdge): boolean {
   const g: WorkflowGraph = currentGraph.value
@@ -902,6 +908,7 @@ function onDrop(e: DragEvent) {
           :from-name="nodeName(selectedEdge.from)"
           :to-name="nodeName(selectedEdge.to)"
           :is-back-edge="isBackEdge(selectedEdge)"
+          :condition-supported="edgeConditionSupported"
           :readonly="locked"
           @delete="deleteSelected"
           @change="onEdgeChanged"
