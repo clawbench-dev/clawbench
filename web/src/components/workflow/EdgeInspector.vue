@@ -22,15 +22,19 @@
 
     <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.when') }}</label>
-      <SegmentedTabs
-        :model-value="edge.when || 'success'"
-        :options="[
-          { value: 'success', label: t('workflow.edge.whenSuccess') },
-          { value: 'failure', label: t('workflow.edge.whenFailure') },
-          { value: 'always', label: t('workflow.edge.whenAlways') },
-        ]"
-        @update:model-value="(v: string) => { edge.when = v as EdgeWhen; emit('change') }"
-      />
+      <!-- 设置页那套分段控件（.seg/.seg-btn）：选中实心主题色 + 白字，按文字宽收紧，
+           不被 column 布局拉满整行。 -->
+      <div class="seg wf-seg">
+        <button
+          v-for="opt in whenOptions"
+          :key="opt.value"
+          type="button"
+          class="seg-btn"
+          :class="{ active: (edge.when || 'success') === opt.value }"
+          data-action="workflow-edge-when"
+          @click="setWhen(opt.value as EdgeWhen)"
+        >{{ opt.label }}</button>
+      </div>
     </div>
 
     <div v-if="conditionSupported" class="wf-field">
@@ -72,7 +76,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
-import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import type { EdgeWhen, WorkflowEdge } from './api'
 
 const props = defineProps<{
@@ -91,6 +94,18 @@ const emit = defineEmits<{ delete: []; change: [] }>()
 const { t } = useI18n()
 
 const edge = computed(() => props.edge)
+
+const whenOptions = computed<Array<{ value: EdgeWhen; label: string }>>(() => [
+  { value: 'success', label: t('workflow.edge.whenSuccess') },
+  { value: 'failure', label: t('workflow.edge.whenFailure') },
+  { value: 'always', label: t('workflow.edge.whenAlways') },
+])
+
+function setWhen(value: EdgeWhen) {
+  if ((props.edge.when || 'success') === value) return
+  props.edge.when = value
+  emit('change')
+}
 
 /** 文本框留空 = 无条件；填了文字 = 条件提示词。 */
 function onConditionPromptInput(v: string) {
@@ -148,10 +163,15 @@ function onConditionPromptInput(v: string) {
   color: var(--text-secondary);
 }
 
+/* 分段控件按文字宽收紧，不被 .wf-field 的 column 布局拉满整行. */
+.wf-seg {
+  align-self: flex-start;
+}
+
 .wf-readonly {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-md);
   color: var(--text-primary);
-  padding: calc(4 * var(--dp)) var(--space-3);
+  padding: calc(8 * var(--dp)) calc(10 * var(--dp));
   border-radius: var(--radius-sm);
   background: var(--bg-hover);
 }
@@ -169,8 +189,16 @@ function onConditionPromptInput(v: string) {
   border-radius: var(--radius-sm);
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  padding: calc(4 * var(--dp)) var(--space-3);
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  line-height: var(--input-line-height);
+  padding: calc(8 * var(--dp)) calc(10 * var(--dp));
+}
+
+/* 与 NodeInspector 同一套：下拉框和输入框同高同圆角 */
+.wf-inspector :deep(.menu-select) {
+  min-height: calc(36 * var(--dp));
+  border-radius: var(--radius-sm);
 }
 
 .wf-switch-row {

@@ -20,6 +20,9 @@ vi.mock('@/composables/useAgents', () => ({
     getAgent: () => ({ id: 'a1', backend: 'claude', mcpServers: { mode: 'all' } }),
     getAgentThinkingEffortLevelsIncludingACP: () => ['low', 'high'],
     getAgentAvailableModes: () => [{ id: 'plan', name: 'Plan' }],
+    getDefaultModelId: () => 'mock-pro',
+    getEffectiveThinkingEffortForModel: () => 'high',
+    getEffectiveModeId: () => 'plan',
   }),
 }))
 vi.mock('@/composables/useSettingsConfig', () => ({
@@ -106,20 +109,42 @@ describe('NodeInspector', () => {
     wrapper.unmount()
   })
 
-  it('offers thinking effort, mode and MCP/skills capabilities', () => {
+  it('splits the panel into a basic and an advanced tab', async () => {
     const wrapper = mountInspector()
-    const html = wrapper.html()
-    expect(html).toContain('workflow.node.thinkingEffort')
-    expect(html).toContain('workflow.node.mode')
-    expect(html).toContain('workflow.node.capabilities')
+    const tabs = wrapper.findAll('.segmented-tab')
+    expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问
+    const basic = wrapper.html()
+    expect(basic).toContain('workflow.node.thinkingEffort')
+    expect(basic).toContain('workflow.node.mode')
+    expect(basic).toContain('workflow.node.allowQuestion')
+    // 能力与执行设置不在基础页
+    expect(basic).not.toContain('workflow.node.capabilities')
+    expect(basic).not.toContain('workflow.node.execSection')
+
+    await tabs[1].trigger('click')
+    const advanced = wrapper.html()
+    expect(advanced).toContain('workflow.node.capabilities')
+    expect(advanced).toContain('workflow.node.execSection')
+    expect(advanced).not.toContain('workflow.node.allowQuestion')
   })
 
-  it('shows the knowledge-base capability row next to MCP and skills', () => {
+  it('shows the knowledge-base capability row next to MCP and skills', async () => {
     const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
     const rows = wrapper.findAll('.wf-cap-row')
     // MCP / 技能 / 知识库 三行，知识库那行复用设置页的抽屉。
     expect(rows.length).toBe(3)
     expect(rows[2].text()).toContain('settings.items.kbAgentSection')
     expect(rows[2].text()).toContain('settings.items.kbAgentCount')
+  })
+
+  it('puts the capability rows in their own card', async () => {
+    const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const card = wrapper.find('.wf-cap-card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('workflow.node.capabilities')
+    expect(card.findAll('.wf-cap-row').length).toBe(3)
   })
 })
