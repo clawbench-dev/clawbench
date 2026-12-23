@@ -1225,6 +1225,11 @@ function onDrop(e: DragEvent) {
   background: var(--bg-secondary);
   min-height: 0;
   overflow: hidden;
+  /* position: relative 只为了让 z-index 生效（static 元素上的 z-index 不起作用）：
+     宽屏并排排布时面板也要压住画布上的悬浮按钮（.wf-add-fab 是 z-index: 1），
+     左栏被压窄、面板挤到按钮上方时，按钮不能画到面板上。 */
+  position: relative;
+  z-index: 2;
 }
 
 .wf-inspector-slot.is-overlay {
