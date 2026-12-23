@@ -504,6 +504,23 @@ func (a *Agent) DefaultModelID() string {
 			return a.PreferredModel
 		}
 	}
+	if models := a.SelectableProviderModels(); len(models) > 0 {
+		// A backend that calls the endpoint itself (the built-in agent) needs
+		// no provider BINDING: the provider travels in the model id (issue
+		// #753), so its settings page offers no binding at all. With no
+		// preferred model there is still a provider configured, and refusing
+		// here left DefaultModelID empty — a turn started without an explicit
+		// model (a session created in the background, a background task) then
+		// failed with "no model provider configured" even though the picker
+		// showed models. Same pick as the picker's own default: the first
+		// model flagged default, else the first one listed.
+		for _, m := range models {
+			if m.Default {
+				return m.ID
+			}
+		}
+		return models[0].ID
+	}
 	return a.BaseModelID()
 }
 
