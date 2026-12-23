@@ -206,8 +206,8 @@ const statusText = computed(() => {
 .proxy-port-item {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5) calc(14 * var(--dp));
+  gap: var(--space-4);
+  padding: var(--space-6) calc(16 * var(--dp));
   border-radius: var(--radius-md);
   background: var(--bg-secondary, #f8f9fa);
   border: 1px solid var(--border-color, #e5e5e5);
@@ -221,10 +221,6 @@ const statusText = computed(() => {
     border-color: var(--accent-color, #0066cc);
     box-shadow: 0 calc(2 * var(--dp)) calc(8 * var(--dp)) rgba(0, 0, 0, 0.04);
   }
-}
-
-.proxy-port-item.offline {
-  border-color: color-mix(in srgb, var(--color-red, #ef4444) 40%, var(--border-color, #e5e5e5));
 }
 
 /* Header row: badges left, toggle right */
@@ -384,7 +380,7 @@ const statusText = computed(() => {
 .port-info {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
   padding-left: var(--space-1);
 }
@@ -449,7 +445,7 @@ const statusText = computed(() => {
   gap: var(--space-1);
   align-items: center;
   border-top: 1px solid var(--border-color, #e5e5e5);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
 }
 
 .port-actions-spacer {

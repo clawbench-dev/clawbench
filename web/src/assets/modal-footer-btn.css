@@ -179,7 +179,9 @@
 .ad-footer-actions,
 .ug-footer,
 .detail-footer-row,
-.queued-bar-footer {
+.queued-bar-footer,
+.proxy-footer,
+.wf-run-footer {
   scrollbar-width: none;
 }
 
@@ -195,6 +197,8 @@
 .ad-footer-actions::-webkit-scrollbar,
 .ug-footer::-webkit-scrollbar,
 .detail-footer-row::-webkit-scrollbar,
-.queued-bar-footer::-webkit-scrollbar {
+.queued-bar-footer::-webkit-scrollbar,
+.proxy-footer::-webkit-scrollbar,
+.wf-run-footer::-webkit-scrollbar {
   display: none;
 }

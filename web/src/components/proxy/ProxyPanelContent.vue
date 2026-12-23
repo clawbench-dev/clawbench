@@ -162,19 +162,6 @@
 
         <!-- ═══ Tab 2: bridges ═══ -->
         <div v-else-if="activeTab === 'bridges'" class="proxy-pane" data-pane="bridges">
-          <div class="proxy-action-row">
-            <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
-              {{ t('proxy.addBridge') }}
-            </button>
-            <button
-              type="button"
-              class="fbtn"
-              data-action="bridge-download"
-              @click="openBridgeDownloadPage"
-            >
-              {{ t('proxy.bridgeDownloadPage') }}
-            </button>
-          </div>
           <!-- No intro paragraphs above the list: the bridge card, the add
                button and the empty state already say what they do. -->
           <div v-if="bridgesLoading && bridges.length === 0" class="proxy-skeleton">
@@ -213,18 +200,6 @@
         <!-- ═══ Tab 3: mappings ═══ -->
         <div v-else class="proxy-pane" data-pane="maps">
           <div class="proxy-hint">{{ t('proxy.mapsHint') }}</div>
-          <div class="proxy-action-row">
-            <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
-              {{ t('proxy.addMapping') }}
-            </button>
-            <button
-              type="button"
-              class="fbtn fbtn-danger"
-              data-action="maps-clear-all"
-              :disabled="clearingAll || ports.length === 0"
-              @click="handleClearAll"
-            >{{ t('proxy.clearAll') }}</button>
-          </div>
 
           <div v-if="loading" class="proxy-skeleton">
             <PanelSkeleton variant="list" :rows="5" :meta="true" :label="t('common.loading')" />
@@ -273,6 +248,32 @@
             </template>
           </EmptyState>
         </div>
+      </div>
+
+      <!-- Fixed bottom action bar, the same recipe the task pages use
+           (.form-footer): one row of pills pinned under the scroll area.
+           Bridges tab: download page + add bridge; mappings tab: clear all +
+           add mapping. Same slots, so the primary action sits bottom-right on
+           both tabs. -->
+      <div v-if="activeTab === 'bridges'" class="proxy-footer">
+        <button type="button" class="fbtn" data-action="bridge-download" @click="openBridgeDownloadPage">
+          {{ t('proxy.bridgeDownloadPage') }}
+        </button>
+        <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
+          {{ t('proxy.addBridge') }}
+        </button>
+      </div>
+      <div v-else-if="activeTab === 'maps'" class="proxy-footer">
+        <button
+          type="button"
+          class="fbtn fbtn-danger"
+          data-action="maps-clear-all"
+          :disabled="clearingAll || ports.length === 0"
+          @click="handleClearAll"
+        >{{ t('proxy.clearAll') }}</button>
+        <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
+          {{ t('proxy.addMapping') }}
+        </button>
       </div>
 
       <!-- Scan drawer: server host / this host's subnet / a bridge's scan result -->
@@ -1306,6 +1307,23 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+/* Fixed bottom bar for the bridges tab — same recipe as the task form footer:
+   one nowrap row of pills that scrolls horizontally instead of wrapping. */
+.proxy-footer {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  justify-content: safe flex-end;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-primary, #ffffff);
+  border-top: 1px solid var(--border-color, #e5e5e5);
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .proxy-bridge-list,
 .proxy-list {
   display: flex;
@@ -1314,8 +1332,8 @@ onMounted(() => {
 }
 
 .proxy-skeleton {
-  /* 14dp is `.proxy-port-item`'s inset. */
-  --panel-skeleton-inset: calc(14 * var(--dp));
+  /* 16dp is `.proxy-port-item`'s inset. */
+  --panel-skeleton-inset: calc(16 * var(--dp));
   padding: var(--space-2) 0;
 }
 </style>
