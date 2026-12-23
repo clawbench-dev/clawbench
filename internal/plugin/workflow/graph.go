@@ -187,9 +187,10 @@ func validateNodes(g Graph, issues *[]Issue) map[string]bool {
 	return seen
 }
 
-// validateEdges 校验边 id 唯一、端点存在与边自身字段。
+// validateEdges 校验边 id 唯一、端点存在、同一对节点之间不重复与边自身字段。
 func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 	seenEdge := map[string]bool{}
+	seenPair := map[[2]string]string{} // 端点对 → 已经占用这条线的边 id
 	for _, e := range g.Edges {
 		if e.ID == "" {
 			*issues = append(*issues, Issue{Message: "边缺少 id"})
@@ -199,6 +200,16 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 			*issues = append(*issues, Issue{EdgeID: e.ID, Message: "边 id 重复：" + e.ID})
 		}
 		seenEdge[e.ID] = true
+		// 两个节点之间同方向只允许一条边（A→B 不能画两条；B→A 是另一条）。
+		pair := [2]string{e.From, e.To}
+		if prev, ok := seenPair[pair]; ok {
+			*issues = append(*issues, Issue{
+				NodeID: e.From, EdgeID: e.ID,
+				Message: fmt.Sprintf("从 %s 到 %s 已经有边 %s 了，同一对节点之间只能有一条同方向的线", e.From, e.To, prev),
+			})
+		} else {
+			seenPair[pair] = e.ID
+		}
 		if !seenNode[e.From] {
 			*issues = append(*issues, Issue{NodeID: e.From, EdgeID: e.ID, Message: "边的起点不存在：" + e.From})
 		}

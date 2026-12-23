@@ -264,6 +264,30 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 				assert.Empty(t, issues)
 			},
 		},
+		{
+			name: "同一对节点之间同方向重复连线",
+			g: func() Graph {
+				g := lineGraph("a", "b", "c")
+				g.Edges = append(g.Edges, edge("e_dup", "a", "b"))
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				require.NotEmpty(t, issues)
+				assert.Contains(t, issues[0].Message, "只能有一条同方向的线")
+				assert.Equal(t, "e_dup", issues[0].EdgeID)
+			},
+		},
+		{
+			name: "来回两条边不算重复",
+			g: func() Graph {
+				g := lineGraph("s", "a", "b")
+				g.Edges = append(g.Edges, edge("e_back", "b", "a"))
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				assert.Empty(t, issues)
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

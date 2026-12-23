@@ -8193,6 +8193,7 @@ export default {
       refresh: 'Refresh',
       autoApprove: 'Auto-approve',
       autoApproveHint: 'When on, agents in this flow auto-approve permission requests instead of waiting',
+      duplicateEdge: 'These two nodes are already linked in this direction — click that connection to edit it',
       refreshDirtyConfirm: 'Refreshing will discard unsaved changes. Continue?',
     },
     check: {
@@ -8202,6 +8203,7 @@ export default {
       structure: 'Structure',
       config: 'Config',
       noEntry: 'At least one entry node is required (a node with no incoming edge)',
+      duplicateEdge: '“{from}” → “{to}” already has a connection — only one edge per direction is allowed',
       missingAgent: '"{name}" has no agent selected',
       missingPrompt: '"{name}" has an empty prompt',
       missingScript: '"{name}" has an empty script',
