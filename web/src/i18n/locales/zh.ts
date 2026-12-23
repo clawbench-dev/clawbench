@@ -8143,6 +8143,9 @@ export default {
     list: {
       title: '流程',
       new: '新建流程',
+      searchPlaceholder: '搜索流程标题或描述…',
+      searchNoMatch: '没有匹配的流程',
+      searchNoMatchDesc: '没有标题或描述包含「{query}」的流程，换个关键词试试。',
       empty: '还没有流程',
       emptyDesc: '画一张多步骤流程，交给不同的专家按顺序、分支或循环执行。',
       nodeCount: '{n} 个节点',

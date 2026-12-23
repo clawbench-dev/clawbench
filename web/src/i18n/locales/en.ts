@@ -8130,6 +8130,9 @@ export default {
     list: {
       title: 'Flows',
       new: 'New flow',
+      searchPlaceholder: 'Search flow title or description…',
+      searchNoMatch: 'No matching flows',
+      searchNoMatchDesc: 'No flow title or description contains "{query}". Try another keyword.',
       empty: 'No flows yet',
       emptyDesc: 'Draw a multi-step flow and let different agents run it in sequence, branches or loops.',
       nodeCount: '{n} node | {n} nodes',

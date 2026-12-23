@@ -5,7 +5,7 @@
     <div class="wf-list-header">
       <div class="wf-list-title-line">
         <Network :size="14" class="panel-header-icon" />
-        <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
+        <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
       <span class="wf-list-spacer" />
@@ -18,6 +18,15 @@
         <Plus :size="14" />
         <span>{{ t('workflow.list.new') }}</span>
       </button>
+    </div>
+
+    <!-- 搜索框固定在这条横条下面，不跟着卡片滚：卡片区滚动时还能改关键词。 -->
+    <div class="wf-search-row">
+      <SearchInput
+        v-model="query"
+        class="wf-search"
+        :placeholder="t('workflow.list.searchPlaceholder')"
+      />
     </div>
 
     <!-- 只有这一块滚动：头部固定，卡片在它下面滚。 -->
@@ -39,9 +48,16 @@
         </template>
       </EmptyState>
 
+      <EmptyState
+        v-else-if="filtered.length === 0 && query.trim()"
+        :icon="Search"
+        :title="t('workflow.list.searchNoMatch')"
+        :desc="t('workflow.list.searchNoMatchDesc', { query: query.trim() })"
+      />
+
       <div v-else class="workflow-cards">
         <article
-          v-for="wf in items"
+          v-for="wf in filtered"
           :key="wf.id"
           class="workflow-card"
           :data-workflow-id="wf.id"
@@ -161,10 +177,12 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Square } from 'lucide-vue-next'
+import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import { filterWorkflows } from './filterWorkflows'
 import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format'
@@ -198,6 +216,10 @@ const items = ref<WorkflowSummary[]>([])
 const loading = ref(true)
 const creating = ref(false)
 const busy = ref(false)
+
+/** 标题 / 描述关键词过滤（不区分大小写，输入即生效）。 */
+const query = ref('')
+const filtered = computed(() => filterWorkflows(items.value, query.value))
 
 const pickerOpen = ref(false)
 
@@ -476,6 +498,16 @@ defineExpose({ reload: load })
 
 .wf-list-spacer {
   flex: 1;
+}
+
+/* 搜索行固定不滚，左右内缩和卡片区对齐（见 .workflow-list-body padding）。 */
+.wf-search-row {
+  flex: none;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.wf-search-row :deep(.search-pill input) {
+  font-size: var(--font-size-sm);
 }
 
 .wf-list-count {
