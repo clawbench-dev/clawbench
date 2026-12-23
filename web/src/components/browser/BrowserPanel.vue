@@ -220,6 +220,7 @@ import {
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
 import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
 import { browserErrorReason, normalizeAddressInput } from '@/utils/browserAddress'
+import { hasOpenDrawer } from '@/utils/drawerStack'
 import {
   createAndroidBrowserView,
   hideAndroidBrowser,
@@ -410,7 +411,7 @@ function reportViewRect(): void {
   if (!nativeBrowser) return
   const host = viewHostRef.value
   const tab = activeTab()
-  if (!host || !tab || !tabHasPage(tab) || !props.active) {
+  if (!host || !tab || !tabHasPage(tab) || !props.active || hasOpenDrawer.value) {
     hideAndroidBrowser()
     return
   }
@@ -840,6 +841,13 @@ watch(
     }
   },
 )
+
+// 安卓原生网页盖在 DOM 遮罩之上，抽屉打开时立即藏起，全部关闭后再量位置恢复。
+watch(hasOpenDrawer, (open) => {
+  if (!nativeBrowser) return
+  if (open) hideAndroidBrowser()
+  else void nextTick(() => reportViewRect())
+}, { flush: 'sync' })
 
 // 端口映射的「沙箱打开」与网页里的「新窗口打开」：面板可能早就挂载着（切页签
 // 只是 v-show），所以除了挂载时取一次，还要 watch 停放的请求——值一变就去
