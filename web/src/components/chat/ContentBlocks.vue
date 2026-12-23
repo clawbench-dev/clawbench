@@ -499,7 +499,7 @@
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -511,7 +511,7 @@
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -520,13 +520,13 @@
         <AlertCircle :size="14" class="warning-icon" />
         <span class="warning-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
-        <button v-if="block.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
+        <button v-if="block.reason === 'restart' && !readOnly && !hideSessionActions" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
           {{ t('chat.contentBlocks.continue') }}
         </button>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -1125,6 +1125,10 @@ const props = defineProps({
   // The group orchestrator owns member lifecycle. Hides the reset button only;
   // the "continue" button (a plain message into the group) stays.
   isGroupSession: { type: Boolean, default: false },
+  // Workflow run session (forwarded from ChatMessageItem): the reset-session and
+  // restart-continue buttons act on the session's own agent connection, which a
+  // run session does not have. Hidden there.
+  hideSessionActions: { type: Boolean, default: false },
   // Message role ('user' | 'assistant' | ...). Only user messages get the
   // slash / #skill command badges: those badges replace the whole text block
   // with "chip + rest", which is only truthful for a message the user actually

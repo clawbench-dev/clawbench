@@ -82,6 +82,12 @@ func serveBtwAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 工作流运行会话不支持 /btw（时间线是节点消息的聚合，旁路提问挂上去没有
+	// 归属可言）。界面已隐藏入口，这里同步拒绝。
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+		return
+	}
+
 	// The answer comes from the built-in agent. A missing provider or model is
 	// NOT checked here: the built-in agent is the only thing /btw can run on, so
 	// if it cannot run, nothing else in the app can either — the failure is

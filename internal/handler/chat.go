@@ -337,6 +337,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A workflow run session takes no direct chat messages: its timeline is
+	// written by the workflow engine (node outputs / cards), and answers to an
+	// ask card go through POST /api/workflow-runs/{id}/answer. A plain message
+	// here would start a turn on the run row, which has no agent of its own.
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+		return
+	}
+
 	// Decode request body BEFORE the running check so we can enqueue when busy
 	var req struct {
 		Message        string            `json:"message"`
