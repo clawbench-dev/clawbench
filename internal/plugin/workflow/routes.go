@@ -550,12 +550,13 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 			NodeID      string            `json:"nodeId"`
 			Action      string            `json:"action"`
 			Comment     string            `json:"comment"`
+			RejectTo    string            `json:"rejectTo"`
 			Attachments []model.FileEntry `json:"attachments"`
 		}
 		if !httpx.DecodeJSON(w, r, &in) {
 			return
 		}
-		if _, err := ConfirmNode(run.ID, in.NodeID, in.Action, in.Comment, in.Attachments); err != nil {
+		if _, err := ConfirmNode(run.ID, in.NodeID, in.Action, in.Comment, in.RejectTo, in.Attachments); err != nil {
 			writeWorkflowError(w, r, err)
 			return
 		}

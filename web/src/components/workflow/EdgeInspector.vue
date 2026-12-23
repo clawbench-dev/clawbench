@@ -38,7 +38,7 @@
     </div>
 
     <div v-if="conditionSupported" class="wf-field">
-      <label class="wf-label">{{ t('workflow.edge.condition') }}</label>
+      <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
         class="wf-input wf-condition-prompt"
@@ -47,7 +47,6 @@
         :placeholder="t('workflow.edge.condPromptPlaceholder')"
         @input="onConditionPromptInput(($event.target as HTMLTextAreaElement).value)"
       ></textarea>
-      <p class="wf-hint">{{ t('workflow.edge.condPromptHint') }}</p>
     </div>
 
     <label class="wf-switch-row">
@@ -56,13 +55,12 @@
         <span class="wf-switch-track"></span>
       </span>
       <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
+      <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
     </label>
-    <p class="wf-hint">{{ t('workflow.edge.isDefaultHint') }}</p>
 
     <div v-if="isBackEdge" class="wf-field">
-      <label class="wf-label">{{ t('workflow.edge.maxLoops') }}</label>
+      <label class="wf-label">{{ t('workflow.edge.maxLoops') }} <FieldHelp :text="t('workflow.edge.maxLoopsHint')" /></label>
       <input v-model.number="edge.maxLoops" type="number" class="wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
-      <p class="wf-hint">{{ t('workflow.edge.maxLoopsHint') }}</p>
     </div>
     <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
@@ -76,6 +74,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
+import FieldHelp from './FieldHelp.vue'
 import type { EdgeWhen, WorkflowEdge } from './api'
 
 const props = defineProps<{

@@ -15699,7 +15699,34 @@ paths:
     post:
       tags: [Workflows]
       summary: 通过 / 打回 / 终止
+      description: 打回时 rejectTo 是用户当场选的上游专家节点 id（必填，见确认卡片 input 的 rejectTargets）。
       operationId: workflowRunsConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId, action]
+              properties:
+                nodeId:
+                  type: string
+                  description: 停在确认点的节点 id
+                action:
+                  type: string
+                  enum: [approve, reject, abort]
+                  description: 通过 / 打回 / 终止
+                comment:
+                  type: string
+                  description: 修改意见（action=reject 时必填）
+                rejectTo:
+                  type: string
+                  description: 打回目标节点 id（action=reject 时必填；必须是本节点的上游专家节点）
+                attachments:
+                  type: array
+                  items:
+                    type: object
+                  description: 附件
       responses:
         "200":
           description: 已处理

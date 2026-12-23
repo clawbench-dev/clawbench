@@ -223,7 +223,7 @@ test.describe('the panel title bar is a row of its own', () => {
           y: 120,
           agentId: '',
           prompt: 'do it',
-          confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+          confirm: { enabled: false },
         },
       ],
       edges: [],

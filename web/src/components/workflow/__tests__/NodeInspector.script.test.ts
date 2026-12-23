@@ -67,7 +67,7 @@ function makeScriptNode(extra: Record<string, unknown> = {}) {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 900,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
     ...extra,
   }
 }
@@ -75,7 +75,7 @@ function makeScriptNode(extra: Record<string, unknown> = {}) {
 function mountInspector(extra: Record<string, unknown> = {}, readonly = false) {
   const node = makeScriptNode(extra)
   const wrapper = mount(NodeInspector, {
-    props: { node, upstreamAgents: [], prevNodes: [], readonly },
+    props: { node, prevNodes: [], readonly },
   })
   return { wrapper, node }
 }

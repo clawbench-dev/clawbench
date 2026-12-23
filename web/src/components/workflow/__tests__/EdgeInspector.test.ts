@@ -64,6 +64,17 @@ describe('EdgeInspector', () => {
     expect(wrapper.text()).not.toContain('workflow.edge.condition')
   })
 
+  // 「设为默认边」的说明收进问号里：开关行上只剩文字 + 问号，不再有展开的小字。
+  it('puts the default-edge explanation behind a question mark', () => {
+    const { wrapper } = mountEdge()
+    const row = wrapper.find('.wf-switch-row')
+    expect(row.find('.wf-switch-label').text()).toBe('workflow.edge.isDefault')
+    const help = row.find('.field-help')
+    expect(help.exists()).toBe(true)
+    expect(help.attributes('data-tip')).toBe('workflow.edge.isDefaultHint')
+    expect(wrapper.findAll('p.wf-hint').map((x) => x.text())).not.toContain('workflow.edge.isDefaultHint')
+  })
+
   it('renders the name field at the very top', () => {
     const { wrapper } = mountEdge()
     const firstField = wrapper.findAll('.wf-field')[0]

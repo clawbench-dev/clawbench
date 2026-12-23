@@ -208,14 +208,6 @@ const currentGraph = computed((): WorkflowGraph => {
 })
 
 
-const upstreamAgents = computed(() => {
-  if (!selectedNodeId.value) return []
-  const anc = ancestorsOf(currentGraph.value, selectedNodeId.value)
-  return currentGraph.value.nodes
-    .filter((n) => n.type === 'agent' && anc.has(n.id))
-    .map((n) => ({ id: n.id, name: n.name }))
-})
-
 const prevNodes = computed(() => {
   if (!selectedNodeId.value) return []
   const g: WorkflowGraph = currentGraph.value
@@ -975,7 +967,6 @@ function onDrop(e: DragEvent) {
         <NodeInspector
           v-else-if="selectedNodeData"
           :node="selectedNodeData"
-          :upstream-agents="upstreamAgents"
           :prev-nodes="prevNodes"
           :readonly="locked"
           @delete="deleteSelected"
