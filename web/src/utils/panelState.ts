@@ -85,6 +85,7 @@ export type PanelId =
   | 'mailSplitRatio'
   | 'kbSplitRatio'
   | 'gitSplitRatio'
+  | 'workflowInspectorWidth'
   | 'gitFileViewMode'
   | 'fileTreeExpanded'
   | 'gitBranchCollapsed'
@@ -123,6 +124,8 @@ export const DEFAULT_MAIL_SPLIT_RATIO = 0.42
 /** Share of the knowledge-base panel taken by the collection list when it is
  *  wide enough for list + detail side by side. */
 export const DEFAULT_KB_SPLIT_RATIO = 0.4
+/** Workflow canvas: width of the right-hand inspector pane (draggable divider). */
+export const DEFAULT_WORKFLOW_INSPECTOR_WIDTH = 280
 export const DEFAULT_GIT_MANAGE_TAB = 'branches'
 /** Changed-file list: directory tree or flat list. Device-level view preference. */
 export const DEFAULT_GIT_FILE_VIEW_MODE = 'tree'
@@ -448,6 +451,13 @@ const entries: PanelEntry<unknown>[] = [
   {
     id: 'gitSplitRatio', key: 'git-split-ratio', scope: 'global', default: 0.38,
     ...numberCodec(0.38),
+  },
+  // Workflow canvas: width of the right-hand inspector pane, draggable via the
+  // shared SplitDivider. Only the wide-screen inline layout reads it.
+  {
+    id: 'workflowInspectorWidth', key: 'workflow-inspector-width', scope: 'global',
+    default: DEFAULT_WORKFLOW_INSPECTOR_WIDTH,
+    ...numberCodec(DEFAULT_WORKFLOW_INSPECTOR_WIDTH),
   },
   // Whether the docked preview pane is expanded. Distinct from
   // `fmPreviewRatio` (how the split is divided) and from the `filePreviewMode`

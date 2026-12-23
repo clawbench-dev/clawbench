@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * 画布头部的三条约定（jsdom 没有布局，按源码钉）：
+ *  1. 图标动作统一走公共 ActionBar，每个按钮有悬停气泡（v-tip），没有可见文字；
+ *  2. 名称区宽度跟着内容走（不再写死 flex-basis），但留最小宽度；
+ *  3. 名称区和右侧工具块之间有一条分隔 + 工具块自己的底色，挤在一起也能分开看；
+ *  4. 节点创建入口挪进 header 的 ＋ 按钮（原来的左侧节点条已删除）。
+ */
+function readWebFile(relPath: string): string {
+  for (const base of [process.cwd(), join(process.cwd(), 'web')]) {
+    try {
+      return readFileSync(join(base, relPath), 'utf8')
+    } catch {
+      // try the next candidate root
+    }
+  }
+  throw new Error(`${relPath} not found from cwd: ` + process.cwd())
+}
+
+const canvasSfc = readWebFile('src/components/workflow/WorkflowCanvas.vue')
+
+function rule(sfc: string, cls: string): string {
+  const css = sfc.replace(/<script[\s\S]*?<\/script>/, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const m = css.match(new RegExp(`\\.${cls}\\s*\\{([^}]*)\\}`))
+  return m ? m[1] : ''
+}
+
+describe('workflow canvas header', () => {
+  it('uses the shared ActionBar for its icon row', () => {
+    expect(canvasSfc).toMatch(/import ActionBar from '@\/components\/common\/ActionBar\.vue'/)
+    expect(canvasSfc).toMatch(/<ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>/)
+  })
+
+  it('gives every header action an icon-only button with a tooltip', () => {
+    for (const action of ['workflow-refresh', 'workflow-check', 'workflow-save', 'workflow-run']) {
+      expect(canvasSfc, `${action} must be an icon button`).toMatch(
+        new RegExp(`data-action="${action}"[\\s\\S]{0,400}?<[A-Z][A-Za-z0-9]* :size="14" />`),
+      )
+      expect(canvasSfc, `${action} must carry a tooltip`).toMatch(
+        new RegExp(`data-action="${action}"[\\s\\S]{0,400}?:title="[^"]+"`),
+      )
+    }
+    // 头部不再出现带文字标签的旧按钮。
+    const header = canvasSfc.slice(canvasSfc.indexOf('wf-canvas-header'), canvasSfc.indexOf('<PanelSkeleton'))
+    expect(header).not.toMatch(/class="wf-btn"/)
+  })
+
+  it('names the auto-approve switch with a different glyph per state and reports it', () => {
+    expect(canvasSfc).toMatch(/<ShieldCheck v-if="autoApprove" :size="14" \/>/)
+    expect(canvasSfc).toMatch(/<ShieldOff v-else :size="14" \/>/)
+    expect(canvasSfc).toMatch(/autoApprove\.value \? 'workflow\.canvas\.autoApproveOn' : 'workflow\.canvas\.autoApproveOff'/)
+  })
+
+  it('sizes the name area to its content with a floor instead of a fixed basis', () => {
+    const decls = rule(canvasSfc, 'wf-name-btn')
+    expect(decls, '.wf-name-btn rule must exist').not.toBe('')
+    expect(decls).toMatch(/flex:\s*0 1 auto/)
+    expect(decls).toMatch(/min-width:\s*calc\(80 \* var\(--dp\)\)/)
+    expect(decls).not.toMatch(/flex:\s*0 1 calc\(/)
+  })
+
+  it('separates the title from the action block visually', () => {
+    const decls = rule(canvasSfc, 'wf-header-toolbar')
+    expect(decls, '.wf-header-toolbar rule must exist').not.toBe('')
+    expect(decls).toMatch(/border:\s*1px solid var\(--border-color/)
+    expect(decls).toMatch(/background:\s*var\(--bg-secondary\)/)
+  })
+
+  it('floats node creation as a round ＋ button on the canvas, outside the ActionBar', () => {
+    expect(canvasSfc).not.toMatch(/NodePalette/)
+    // 悬浮按钮在画布区、不在 header 的 ActionBar 里。
+    const barEnd = canvasSfc.indexOf('</ActionBar>')
+    const fabAt = canvasSfc.indexOf('class="wf-add-fab"')
+    expect(fabAt).toBeGreaterThan(barEnd)
+    expect(canvasSfc).toMatch(/data-action="workflow-add-node"/)
+    expect(canvasSfc).toMatch(/<PopupMenu v-model:show="addMenuOpen"/)
+    expect(canvasSfc).toMatch(/data-node-type="agent"[\s\S]*?addNodeFromMenu\('agent'\)/)
+    expect(canvasSfc).toMatch(/data-node-type="script"[\s\S]*?addNodeFromMenu\('script'\)/)
+  })
+
+  it('styles the add button as a round floating button in the top-left', () => {
+    const decls = canvasSfc.match(/\.wf-add-fab\s*\{([^}]*)\}/)
+    expect(decls, '.wf-add-fab rule must exist').not.toBeNull()
+    expect(decls![1]).toMatch(/position:\s*absolute/)
+    expect(decls![1]).toMatch(/top:/)
+    expect(decls![1]).toMatch(/left:/)
+    expect(decls![1]).toMatch(/border-radius:\s*var\(--radius-full\)/)
+  })
+
+  it('never uses the translucent --bg-hover on an opaque surface (it turns the button see-through)', () => {
+    const css = canvasSfc.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).not.toMatch(/background:\s*var\(--bg-hover\)/)
+  })
+})
