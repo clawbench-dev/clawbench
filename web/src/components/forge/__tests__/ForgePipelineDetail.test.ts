@@ -7,8 +7,10 @@ const detailState = {
   run: { value: null as unknown },
   jobs: { value: [] as unknown[] },
   loading: { value: false },
+  refreshing: { value: false },
   error: { value: null as unknown },
   open: vi.fn(),
+  refresh: vi.fn(),
   close: vi.fn(),
 }
 
@@ -22,6 +24,7 @@ function makeI18n() {
     locale: 'en',
     messages: {
       en: {
+        common: { refresh: 'Refresh' },
         forge: {
           loading: 'Loading',
           error: { generic: 'Failed', auth: 'Auth', rateLimit: 'Rate', network: 'Net' },
@@ -66,6 +69,7 @@ describe('ForgePipelineDetail', () => {
     detailState.run.value = null
     detailState.jobs.value = []
     detailState.loading.value = false
+    detailState.refreshing.value = false
     detailState.error.value = null
   })
 
@@ -154,7 +158,10 @@ describe('ForgePipelineDetail', () => {
     const wrapper = mount(ForgePipelineDetail, { props: { runId: 42 }, global: globalOpts })
     await wrapper.vm.$nextTick()
 
-    await wrapper.find('.forge-detail-actions button').trigger('click')
+    const quoteBtn = wrapper.findAll('.forge-detail-actions button')
+      .find((b) => b.attributes('title') === 'Quote in chat')
+    expect(quoteBtn).toBeTruthy()
+    await quoteBtn!.trigger('click')
 
     expect(wrapper.emitted('quote')?.[0][0]).toMatchObject({ id: 42, name: 'CI' })
   })
@@ -167,6 +174,38 @@ describe('ForgePipelineDetail', () => {
     const link = wrapper.find('.forge-detail-actions a')
     expect(link.attributes('href')).toBe('https://ci/run/42')
     expect(link.attributes('target')).toBe('_blank')
+  })
+
+  it('refreshes the run in place from the header', async () => {
+    detailState.run.value = run()
+    detailState.refresh.mockResolvedValue(true)
+    const wrapper = mount(ForgePipelineDetail, { props: { runId: 42 }, global: globalOpts })
+    await wrapper.vm.$nextTick()
+
+    const refreshBtn = wrapper.findAll('.forge-detail-actions button')
+      .find((b) => b.attributes('title') === 'Refresh')
+    expect(refreshBtn).toBeTruthy()
+    await refreshBtn!.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(detailState.refresh).toHaveBeenCalledTimes(1)
+    // The in-place refresh must not re-open (that blanks the page behind a skeleton).
+    expect(detailState.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries the initial load from the refresh button after a failure', async () => {
+    // Nothing rendered yet: the only useful action is to re-open.
+    detailState.error.value = { message: 'boom', code: 'ForgeError' }
+    const wrapper = mount(ForgePipelineDetail, { props: { runId: 42 }, global: globalOpts })
+    await wrapper.vm.$nextTick()
+
+    const refreshBtn = wrapper.findAll('.forge-detail-actions button')
+      .find((b) => b.attributes('title') === 'Refresh')
+    await refreshBtn!.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(detailState.open).toHaveBeenCalledTimes(2)
+    expect(detailState.refresh).not.toHaveBeenCalled()
   })
 
   it('emits back from the header', async () => {

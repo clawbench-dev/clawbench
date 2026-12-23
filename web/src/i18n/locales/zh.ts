@@ -642,6 +642,7 @@ export default {
       translation: '译文',
       retranslate: '重新翻译',
       translateFailed: '翻译失败，请稍后重试',
+      refreshFailed: '刷新失败，请稍后重试',
     },
     error: {
       auth: '认证失败',

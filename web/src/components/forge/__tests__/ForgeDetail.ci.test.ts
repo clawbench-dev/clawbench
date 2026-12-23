@@ -25,10 +25,12 @@ const mockDetail = {
   comments: ref<unknown[]>([]),
   loading: ref(false),
   loadingComments: ref(false),
+  refreshing: ref(false),
   error: ref<unknown>(null),
   hasMoreComments: ref(false),
   open: vi.fn(),
   loadOlderComments: vi.fn(),
+  refresh: vi.fn().mockResolvedValue(true),
   close: vi.fn(),
 }
 
@@ -56,6 +58,7 @@ vi.mock('lucide-vue-next', () => {
     AlertCircle: stub('AlertCircle'),
     Activity: stub('Activity'),
     Languages: stub('Languages'),
+    RefreshCw: stub('RefreshCw'),
   }
 })
 

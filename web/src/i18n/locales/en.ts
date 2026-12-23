@@ -640,6 +640,7 @@ export default {
       translation: 'Translation',
       retranslate: 'Translate again',
       translateFailed: 'Translation failed. Try again in a moment.',
+      refreshFailed: 'Refresh failed. Try again in a moment.',
     },
     error: {
       auth: 'Authentication failed',

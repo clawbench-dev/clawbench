@@ -44,6 +44,7 @@ vi.mock('lucide-vue-next', () => {
     AlertCircle: stub('AlertCircle'),
     Activity: stub('Activity'),
     Languages: stub('Languages'),
+    RefreshCw: stub('RefreshCw'),
   }
 })
 
@@ -116,10 +117,12 @@ const { mockDetail } = vi.hoisted(() => ({
     comments: null as unknown,
     loading: null as unknown,
     loadingComments: null as unknown,
+    refreshing: null as unknown,
     error: null as unknown,
     hasMoreComments: null as unknown,
     open: vi.fn(),
     loadOlderComments: vi.fn(),
+    refresh: vi.fn().mockResolvedValue(true),
   },
 }))
 
@@ -130,6 +133,7 @@ vi.mock('@/composables/useForge', async () => {
     comments: ref([]),
     loading: ref(false),
     loadingComments: ref(false),
+    refreshing: ref(false),
     error: ref(null),
     hasMoreComments: ref(false),
   })
