@@ -29,5 +29,5 @@ func spawnHooks() *ai.ACPSpawnHooks {
 }
 
 func spawnEnv(ai.ACPSpawnContext) []string {
-	return []string{"OPENCODE_PERMISSION=" + permissionEnvValue}
+	return append([]string{"OPENCODE_PERMISSION=" + permissionEnvValue}, serviceConfigEnv()...)
 }
