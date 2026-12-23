@@ -45,7 +45,7 @@ function runWith(nodeStatus: string) {
 
 function mountStructure(nodeStatus: string) {
   return mount(RunStructure, {
-    props: { run: runWith(nodeStatus), active: false },
+    props: { run: runWith(nodeStatus) },
     global: { stubs: { RunGraph: true } },
   })
 }
@@ -75,12 +75,15 @@ describe('RunStructure retry hint', () => {
 })
 
 describe('RunStructure progress', () => {
-  // 进度条删掉了：运行中它只是个与真实进度无关的滑动块，旁边已有计数与分解文案。
-  it('keeps the numeric count but draws no progress bar', () => {
+  // 进度 / 分解 / 状态 / 操作统一收在面板顶部的吸顶状态条里，结构视图不再重复一份。
+  it('renders no status head, progress count or breakdown of its own', () => {
     const wrapper = mountStructure('running')
-    expect(wrapper.find('.wf-progress-text').text()).toBe('0/1')
-    expect(wrapper.find('.wf-progress-bar').exists()).toBe(false)
-    expect(wrapper.find('.wf-progress-fill').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-head').exists()).toBe(false)
+    expect(wrapper.find('.wf-progress-text').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-progress').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-breakdown').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
   })
 })
 
@@ -95,7 +98,7 @@ describe('RunStructure row layout', () => {
 
   it('keeps the actions in the head row and the output outside it', () => {
     const wrapper = mount(RunStructure, {
-      props: { run: runWithOutput('succeeded'), active: false },
+      props: { run: runWithOutput('succeeded') },
       global: { stubs: { RunGraph: true } },
     })
     const row = wrapper.find('.wf-structure-row')
@@ -126,5 +129,98 @@ describe('RunStructure row layout', () => {
     expect(smallBtnRule).toContain('min-height: calc(28 * var(--dp))')
     expect(smallBtnRule).toContain('font-size: var(--font-size-sm)')
     expect(smallBtnRule).toContain('padding: 0 var(--space-5)')
+  })
+})
+
+describe('RunStructure output rendering', () => {
+  function runWithOutput(text: string) {
+    const run = runWith('succeeded')
+    run.nodes[0].output = text
+    return run
+  }
+
+  function mountOutput(text: string) {
+    return mount(RunStructure, {
+      props: { run: runWithOutput(text) },
+      global: { stubs: { RunGraph: true } },
+    })
+  }
+
+  // 节点产出按 Markdown 渲染，不是整段纯文本：列表、粗体、代码块都要成形。
+  it('renders the step output as markdown, not as escaped plain text', () => {
+    const wrapper = mountOutput('- 第一条\n- **第二条**\n\n```js\nconsole.log(1)\n```')
+    const md = wrapper.find('.wf-structure-row-output .wf-output-md')
+    expect(md.exists()).toBe(true)
+    expect(md.classes()).toContain('markdown-body')
+    expect(md.find('ul').exists()).toBe(true)
+    expect(md.find('li').exists()).toBe(true)
+    expect(md.find('strong').text()).toBe('第二条')
+    expect(md.find('pre code').exists()).toBe(true)
+    // 原文里的 markdown 标记不应原样露出来
+    expect(md.text()).not.toContain('**第二条**')
+  })
+
+  // 短产出直接全显示，不给展开/收起按钮。
+  it('shows a short output in full with no expand toggle', () => {
+    const wrapper = mountOutput('一小段结果')
+    expect(wrapper.find('.wf-output-toggle').exists()).toBe(false)
+    expect(wrapper.find('.wf-output-box').classes()).not.toContain('is-collapsed')
+  })
+
+  // 长产出默认折叠，点「展开」看全文、再点「收起」折回去。
+  it('collapses a long output by default and toggles it open and closed', async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
+    const wrapper = mountOutput(long)
+    const box = () => wrapper.find('.wf-output-box')
+    expect(box().classes()).toContain('is-collapsed')
+    const toggle = () => wrapper.find('[data-action="workflow-toggle-output"]')
+    expect(toggle().exists()).toBe(true)
+    expect(toggle().text()).toBe('workflow.run.expandOutput')
+
+    await toggle().trigger('click')
+    expect(box().classes()).not.toContain('is-collapsed')
+    expect(toggle().text()).toBe('workflow.run.collapseOutput')
+    // 展开/收起不触发「进入节点会话」
+    expect(wrapper.emitted('open-node')).toBeUndefined()
+
+    await toggle().trigger('click')
+    expect(box().classes()).toContain('is-collapsed')
+    expect(toggle().text()).toBe('workflow.run.expandOutput')
+  })
+
+  // 点卡片本身 = 展开/收起产出，不再直接跳进节点会话；只有「进入会话」按钮才发 open-node。
+  it('toggles the output on card click instead of opening the node chat', async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
+    const wrapper = mountOutput(long)
+    const box = () => wrapper.find('.wf-output-box')
+    expect(box().classes()).toContain('is-collapsed')
+
+    await wrapper.find('.wf-structure-row').trigger('click')
+    expect(box().classes()).not.toContain('is-collapsed')
+    expect(wrapper.emitted('open-node')).toBeUndefined()
+
+    await wrapper.find('.wf-structure-row').trigger('click')
+    expect(box().classes()).toContain('is-collapsed')
+    expect(wrapper.emitted('open-node')).toBeUndefined()
+
+    await wrapper.find('[data-action="workflow-open-node"]').trigger('click')
+    expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '执行' }]])
+  })
+
+  // 折叠态用行尾省略号（line-clamp），不再铺渐变色遮罩。
+  it('clamps the collapsed output with an ellipsis instead of a gradient mask', () => {
+    const sfc = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    expect(sfc).toContain('-webkit-line-clamp: 4')
+    expect(sfc).not.toContain('linear-gradient')
+    expect(sfc).not.toContain('.wf-output-box.is-collapsed::after')
+  })
+
+  // 折叠只靠 line-clamp，不再给外面套 max-height —— 那会把第 5 行原地切一半，
+  // 看起来像「被截了一半的行」而不是省略号。
+  it('does not hard-clip the collapsed box with a fixed max-height', () => {
+    const sfc = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    expect(sfc).toMatch(/\.wf-output-box\.is-collapsed \.wf-output-md \{[\s\S]*?-webkit-line-clamp: 4[\s\S]*?\}/)
+    expect(sfc).toContain('max-height: none')
+    expect(sfc).not.toMatch(/\.wf-output-box\.is-collapsed \{/)
   })
 })

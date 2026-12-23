@@ -41,16 +41,16 @@ function runWith(status: string) {
   }
 }
 
-function mountStructure(status: string, active: boolean) {
+function mountStructure(status: string) {
   return mount(RunStructure, {
-    props: { run: runWith(status), active },
+    props: { run: runWith(status) },
     global: { stubs: { RunGraph: true } },
   })
 }
 
 describe('workflow run structure row motion', () => {
   it('paints the running row with the shared surface class and the sheen band', () => {
-    const wrapper = mountStructure('running', true)
+    const wrapper = mountStructure('running')
     const row = wrapper.find('.wf-structure-row')
     expect(row.classes()).toContain('wf-running-surface')
     expect(row.find('.wf-running-sheen').exists()).toBe(true)
@@ -58,7 +58,7 @@ describe('workflow run structure row motion', () => {
 
   it('leaves other statuses motion-free', () => {
     for (const status of ['pending', 'succeeded', 'failed']) {
-      const wrapper = mountStructure(status, false)
+      const wrapper = mountStructure(status)
       const row = wrapper.find('.wf-structure-row')
       expect(row.classes(), status).not.toContain('wf-running-surface')
       expect(wrapper.find('.wf-running-sheen').exists(), status).toBe(false)

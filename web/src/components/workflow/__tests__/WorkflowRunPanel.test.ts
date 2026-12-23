@@ -82,4 +82,27 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
   })
 
+  // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次（底部操作栏在
+  // WorkflowRunFooter，那里不再有结论句，见 WorkflowRunFooter.test.ts）。
+  it('keeps the progress breakdown in the sticky status bar only', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'succeeded',
+      totalNodes: 4,
+      doneNodes: 4,
+      skippedNodes: 1,
+      round: 2,
+      nodes: [],
+      counts: { succeeded: 3, skipped: 1, failed: 0, pending: 0 },
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const bar = wrapper.find('[data-role="workflow-statusbar"]')
+    expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
+    expect(wrapper.findAll('.wf-run-breakdown').length).toBe(1)
+    wrapper.unmount()
+  })
 })

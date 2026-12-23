@@ -66,7 +66,7 @@ function rowRun(status: string) {
 
 function mountRow(status: string) {
   return mount(RunStructure, {
-    props: { run: rowRun(status), active: false },
+    props: { run: rowRun(status) },
     global: { stubs: { RunGraph: true } },
   })
 }
