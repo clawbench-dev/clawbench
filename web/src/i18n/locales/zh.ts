@@ -330,6 +330,9 @@ export default {
     hideLeftPane: '隐藏左侧面板',
     hideChat: '隐藏聊天区域',
     showChat: '显示聊天区域',
+    // Short label painted vertically on the collapsed-chat rail (App.vue).
+    // Not `nav.chat` ('会话'): the rail names the pane, not a session tab.
+    chatLabel: '聊天',
     minimizePanel: '最小化面板',
     maximizePanel: '最大化面板',
     restorePanel: '还原面板',

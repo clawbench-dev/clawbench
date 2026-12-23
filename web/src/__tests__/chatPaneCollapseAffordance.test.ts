@@ -4,14 +4,14 @@ import { readWebFile } from '@/testUtils/readWebFile'
 /**
  * Guard: the two wide-screen panes are collapsed from the split divider — one
  * hover handle on each side of the line — and the chat pane comes back from a
- * 24px rail left at the right edge.
+ * 30px rail left at the right edge.
  *
  * Evolution of the return path, so nobody re-litigates it by accident:
  *  1. A chat toggle pinned to the bottom of the vertical dock. Rejected: it was
  *     the sixth identical pill in the rail and read as just another tab.
  *  2. A bottom-right floating button. Rejected: it left no trace of the pane's
  *     former position, so a collapsed chat looked like a missing feature.
- *  3. A 24px rail on the right edge (current). It keeps the boundary the user
+ *  3. A 30px rail on the right edge (current). It keeps the boundary the user
  *     just collapsed, so the pane reads as "pushed aside", and it has room for
  *     the unread count while the conversation is out of sight.
  *
@@ -65,7 +65,7 @@ describe('chat pane collapse affordance', () => {
   })
 
   it('keeps the unread badge inside the rail', () => {
-    // The rail is 24px wide and flush against the viewport edge, so the dock's
+    // The rail is 30px wide and flush against the viewport edge, so the dock's
     // convention (`right: -6dp`, hanging off the icon) would clip. Neither may
     // it grow leftwards: that spills over the panel the rail sits beside.
     const src = readWebFile(APP)
@@ -76,7 +76,7 @@ describe('chat pane collapse affordance', () => {
     expect(rule).toContain('transform: translateX(-50%)')
     expect(rule, 'must not hang off the icon horizontally').not.toContain('right: 100%')
     expect(rule, 'must not hang off the icon horizontally').not.toContain('left: 100%')
-    // Tightened padding: the widest case ("99+") has to fit in 24px.
+    // Tightened padding: the widest case ("99+") has to fit in the rail.
     expect(rule).toContain('padding: 0 1px')
   })
 
@@ -103,18 +103,49 @@ describe('chat pane collapse affordance', () => {
     expect(src).toMatch(/import\s*\{[^}]*\bMessageSquare\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('sizes the rail at 24 design px, capped so it does not eat the editor', () => {
+  it('paints a vertical pane label (聊天 / Chat) under the icon', () => {
+    const src = readWebFile(APP)
+    const start = src.indexOf('class="chat-rail"')
+    const block = src.slice(start, src.indexOf('</button>', start))
+    // The label is an i18n key, not a hard-coded word: the rail names the pane,
+    // so it must follow the UI language like everything else.
+    expect(block).toContain('chat-rail-label')
+    expect(block).toContain('chatRailLabelChars')
+    expect(src).toMatch(/t\('nav\.chatLabel'\)/)
+    // CJK must be stacked one character per line — NOT `writing-mode:
+    // vertical-rl`, which collapses CJK to a few px tall on some Chromium
+    // builds (missing vertical font metrics) and overlaps the glyphs.
+    expect(src).toContain('.chat-rail-label--stack')
+    expect(src).toMatch(/\.chat-rail-label--stack\s*\{[^}]*flex-direction:\s*column/)
+    // Latin text lies sideways instead.
+    expect(src).toMatch(/\.chat-rail-label--sideways\s*\{[^}]*text-orientation:\s*sideways/)
+    // The glyph and the label stack vertically; the badge stays absolute.
+    expect(src).toMatch(/\.chat-rail-icon\s*\{[^}]*flex-direction:\s*column/)
+  })
+
+  it('gives the rail a raised edge (shadow + rim highlight) instead of a flat band', () => {
+    const src = readWebFile(APP)
+    const start = src.indexOf('.chat-rail {')
+    const rule = src.slice(start, src.indexOf('}', start))
+    expect(rule, 'the rail must cast a shadow onto the pane').toMatch(/box-shadow:[^;]*color-mix\(in srgb, #000 22%, transparent\)/)
+    expect(rule, 'and carry a 1px inner highlight on its left rim').toMatch(/inset 1px 0 0 color-mix\(in srgb, var\(--text-primary\) 10%, transparent\)/)
+    // Light bases halve the black or it smudges a near-white pane.
+    const light = src.slice(src.indexOf('[data-theme-base="light"] .chat-rail'))
+    expect(light.slice(0, light.indexOf('}')), 'light base must soften the shadow').toContain('color-mix(in srgb, #000 10%, transparent)')
+  })
+
+  it('sizes the rail at 30 design px, capped so it does not eat the editor', () => {
     const src = readWebFile(APP)
     const start = src.indexOf('.chat-rail {')
     expect(start).toBeGreaterThan(-1)
     const rule = src.slice(start, src.indexOf('}', start))
-    expect(rule).toContain('width: min(calc(24 * var(--dp)), 30px)')
+    expect(rule).toContain('width: min(calc(30 * var(--dp)), 36px)')
     expect(rule).toContain('position: absolute')
     expect(rule).toContain('right: 0')
     // It is an overlay, so the pane beneath must give up exactly its width —
-    // otherwise the rail covers the left pane's last 24px.
+    // otherwise the rail covers the left pane's last 30px.
     expect(src).toContain('.content-area.has-chat-rail')
-    expect(src).toMatch(/\.content-area\.has-chat-rail\s*\{[^}]*padding-right:\s*min\(calc\(24 \* var\(--dp\)\), 30px\)/)
+    expect(src).toMatch(/\.content-area\.has-chat-rail\s*\{[^}]*padding-right:\s*min\(calc\(30 \* var\(--dp\)\), 36px\)/)
     const areaTag = src.match(/<div class="content-area"[^>]*>/)
     expect(areaTag, 'the content area must be tagged for the rail').not.toBeNull()
     expect(areaTag![0]).toContain("'has-chat-rail': isWideScreen && chatCollapsed")
