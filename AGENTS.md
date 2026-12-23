@@ -2,7 +2,7 @@
 
 ## 这是什么
 
-ClawBench 是多端 AI 工作台：把一批 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder、Kimi、Cursor、豆包等 25 个）封装成 Web 平台。Go 后端调 CLI，WebSocket 推流，Vue 3 前端实时渲染。另有群聊、会议与 AI 听记、SSH 隧道、任务系统、邮件、RAG 等模块。
+ClawBench 是多端 AI 工作台：把一批 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder、Kimi、Cursor、豆包等 25 个）封装成 Web 平台。Go 后端调 CLI，WebSocket 推流，Vue 3 前端实时渲染。另有群聊、画布编排的工作流、会议与 AI 听记、SSH 隧道与桥接器、任务系统、邮件、RAG 等模块。
 
 **规格文档在 `docs/spec/`（索引：[`docs/spec/README.md`](docs/spec/README.md)）。本文件只写「不写就会做错事」的内容，凡是可以从代码或 spec 查到的，一律不给。**
 
@@ -50,7 +50,13 @@ npm test                                # Vitest
 - **排队消息存独立表 `queued_messages`**，出队才落 `chat_history`，claim 在同一事务里 DELETE + INSERT——这是「历史行 id 顺序恒等于对话顺序」的唯一保证。
 - **群成员是隐藏的 `chat_sessions` 行**，消息只存群会话。
 
-**AI 后端**在 `internal/ai/` + `backends/`（26 个后端子包）。改之前**必读** [`docs/spec/core/ai-backend.md`](docs/spec/core/ai-backend.md)（77KB，是这个项目最复杂的一块）。四条最容易踩：MCP 注入有**四条**建会话路径（new/load/resume/SyncLoadSession），漏一条表现为「进程重启后工具消失」；**不做帧级内容去重**（wire 上「重试」和「模型又输出一遍」字节相同，误删过真实内容，已整体移除）；后端差异用**能力位**表达，不要写 `if backend == "xxx"`；ACP 连接缓存用 leaf lock `stateMu`，**绝不在 RPC 期间持有**。
+**AI 后端（智能体运行框架 / Harness）**在 `internal/ai/` + `backends/`（26 个后端子包）。改之前**必读** [`docs/spec/core/ai-backend.md`](docs/spec/core/ai-backend.md)（77KB，是这个项目最复杂的一块）。四条最容易踩：MCP 注入有**四条**建会话路径（new/load/resume/SyncLoadSession），漏一条表现为「进程重启后工具消失」；**不做帧级内容去重**（wire 上「重试」和「模型又输出一遍」字节相同，误删过真实内容，已整体移除）；后端差异用**能力位**表达，不要写 `if backend == "xxx"`；ACP 连接缓存用 leaf lock `stateMu`，**绝不在 RPC 期间持有**。
+
+**AI 侧事实已从专家拆到 `harnesses` 表**（2026-12-21 拆分，迁移 `MigrateHarnessSplit`）：厂商、ACP 命令、模型清单、能力快照都属于框架行，**专家（agents）只留人设与偏好并通过 `harness_id` 引用**；接口在 `internal/handler/harnesses.go`（`/api/harnesses`）。别把后端事实写回 agent 行，也别在界面文案里把「专家」和「智能体运行框架」混为一谈——中文里「专家」= agent，「智能体运行框架」= harness。
+
+**工作流**在 `internal/plugin/workflow/`（前端 `web/src/plugins/workflow/` + `web/src/components/workflow/`）。三条边界改了会坏：**本包不自己执行 AI**，只调 `internal/service` 的会话入口；**运行态只有一份**（`workflows` / `workflow_runs` / `workflow_run_nodes` 三张表），会话消息只在 `chat_history`，本包不复制；**一次运行就是一条会话**（`session_type = workflow`），复用聊天消息流、卡片与重连恢复。`service` 不许引本包，定时任务触发走窄钩子 `service.SetWorkflowTaskRunner`（`hooks.go`）。规格见 [`docs/spec/features/workflow.md`](docs/spec/features/workflow.md)。
+
+**连接管理与桥接器**在 `internal/deviceaccess/`（设备通道）与 `internal/proxy/`（端口映射）。旧的「网络 → 设备 → 服务」模型已整体删除：**一条端口映射就是目标登记**（`target_kind` = local / bridge + 可选串口规格），不要新增服务表或网络层。原生客户端（桌面 / 安卓 / 鸿蒙）按登录会话 + `local_id` 自动登记为 `native` 桥接器、不可撤销；独立桥接器（`cmd/bridge`，五平台交叉编译）用配对码登记为 `connector`。桥接器映射由**服务端自己绑 `127.0.0.1` 并经设备命令通道直推 `stream_*`**；`allowed_ports` 只管服务端自己监听的端口。规格见 [`docs/spec/features/connection-manager.md`](docs/spec/features/connection-manager.md) 与 [`docs/spec/infra/proxy.md`](docs/spec/infra/proxy.md)。
 
 **内置专家**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
 

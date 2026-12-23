@@ -98,6 +98,7 @@ sequenceDiagram
   `/api/terminal/ws?session=<id>&kind=serial`；映射停用/桥接器离线/串口被占用时通过错误码或错误行报回。
 - **SSH 连接保存与主机指纹 TOFU**：设置 → 功能 →「SSH 连接」一页管理（新建 / 编辑 / 测试 / 删除 /
   从 `~/.ssh/config` 导入）；终端面板的 SSH 对话框顶部有「已保存的连接」列表，选一条直接连。
+  保存的连接还可选一条**桥接器映射作为出口**（`via_mapping_local_port`）：服务端经该映射拨号，用来连服务端自己到不了的内网；出口离线或不可用直接报错，**不回落直连**。
   记录在 `ssh_connections` 表（**安装实例全局、无 `project_id`**），凭据加密存 `secretstore`
   （名字 `SSH_CONN_<ID>`），接口只写不回显，删连接一并删凭据。**主机指纹 TOFU**：首次连上记下指纹，
   之后不一致就拒绝并返回 `ssh_host_key_changed` + 两个指纹（上次记下的 / 这次看到的），
