@@ -96,7 +96,7 @@ describe('workflow run footer carries the session-list pill', () => {
   // 所以底部操作栏自己给一个同功能的入口：打开会话抽屉。之前它在标题栏
   // 右边，现在照定时任务详情页的底部操作栏来，用共享的 .fbtn 胶囊。
   it('renders the session-list pill in the run footer', () => {
-    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     const start = src.indexOf('data-action="open-session-list"')
     expect(start).toBeGreaterThan(-1)
     const btnStart = src.lastIndexOf('<button', start)
@@ -118,7 +118,7 @@ describe('workflow run footer carries the session-list pill', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
     expect(panel).toContain(`@open-session-list="identity.openSessionTab()"`)
 
-    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     expect(src).toContain('import \'@/assets/modal-footer-btn.css\'')
     expect(src).toMatch(/class="fbtn fbtn-primary"\s+data-action="workflow-run-resume"/)
     expect(src).toMatch(/class="fbtn fbtn-danger"\s+data-action="workflow-run-pause"/)
@@ -127,5 +127,22 @@ describe('workflow run footer carries the session-list pill', () => {
     const app = readWebFile('src/App.vue')
     expect(app).not.toContain('data-action="open-session-list"')
     expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('sits BELOW the composer: the footer renders after ChatInputBar', () => {
+    // 用户明确说过：「输入框应该在那个 Footer 的上面」——运行会话也是
+    // 「上面是对话，下面是输入框，最下面是操作栏」。底栏从 WorkflowRunPanel 里
+    // 拆出来之后，必须挂在 ChatPanelContent 的 ChatInputBar 之后、聊天消息区
+    // 的最后，不能塞回面板里（面板是输入框上面的东西）。
+    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+    const inputEnd = panel.indexOf('/>', panel.indexOf('<ChatInputBar'))
+    expect(inputEnd, 'ChatInputBar must exist').toBeGreaterThan(-1)
+    const footerStart = panel.indexOf('<WorkflowRunFooter')
+    expect(footerStart, 'WorkflowRunFooter must exist in the panel').toBeGreaterThan(inputEnd)
+
+    // 底栏不再长在运行面板里（那会让它跑到输入框上面）。
+    const runPanel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(runPanel).not.toContain('data-role="workflow-run-footer"')
+    expect(runPanel).not.toContain('wf-run-footer')
   })
 })

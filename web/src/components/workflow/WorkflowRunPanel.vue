@@ -37,55 +37,6 @@
       <slot />
     </div>
 
-    <!-- 底部：会话列表胶囊 + 状态提示 + 始终可用的停止 / 继续入口。
-         外观照定时任务详情页的底部操作栏（.detail-actions + .fbtn 胶囊）。 -->
-    <div v-if="enabled" class="wf-run-footer" data-role="workflow-run-footer">
-      <button
-        class="fbtn"
-        data-action="open-session-list"
-        :title="t('chat.actions.actionSession')"
-        :aria-label="t('chat.actions.actionSession')"
-        @click="$emit('open-session-list')"
-      >
-        <List :size="14" />
-        <span class="action-text">{{ t('chat.actions.actionSession') }}</span>
-      </button>
-      <span class="wf-run-footer-hint">
-      <template v-if="waitingHint">
-        <MessageCircleQuestion v-if="isWaiting" :size="14" class="wf-run-footer-icon" />
-        <span class="wf-run-footer-text">{{ waitingHint }}</span>
-      </template>
-      <template v-else-if="run && run.status === 'paused'">
-        <span class="wf-run-footer-text">{{ t('workflow.run.pausedHint') }}</span>
-      </template>
-      <template v-else-if="run && isActive">
-        <LoadingIndicator size="sm" inline />
-        <span class="wf-run-footer-text">{{ t('workflow.run.working') }}</span>
-      </template>
-      <template v-else-if="run && run.status === 'interrupted'">
-        <AlertTriangle :size="14" class="wf-run-footer-icon" />
-        <span class="wf-run-footer-text">{{ t('workflow.run.interruptedHint') }}</span>
-      </template>
-      <template v-else-if="run">
-        <span class="wf-run-footer-text">{{ endText }}</span>
-      </template>
-      <template v-else>
-        <span class="wf-run-footer-text">{{ t('workflow.run.noRun') }}</span>
-      </template>
-      </span>
-      <button
-        v-if="showContinue"
-        class="fbtn fbtn-primary"
-        data-action="workflow-run-resume"
-        @click="resume"
-      >{{ t('workflow.run.resume') }}</button>
-      <button
-        v-if="showStop"
-        class="fbtn fbtn-danger"
-        data-action="workflow-run-pause"
-        @click="pause"
-      >{{ t('workflow.run.pause') }}</button>
-    </div>
   </div>
 </template>
 
@@ -104,9 +55,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ArrowLeft, List, MessageCircleQuestion } from 'lucide-vue-next'
-import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import '@/assets/modal-footer-btn.css'
+import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
 import RunStructure from './RunStructure.vue'
@@ -116,8 +65,6 @@ import {
   computeProgress,
   getRunBySession,
   isActiveRun,
-  pauseRun,
-  resumeRun,
   runStatusKey,
   runStatusTone,
   type WorkflowRun,
@@ -158,7 +105,6 @@ const emit = defineEmits<{
   'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string }]
   'close-node': []
-  'open-session-list': [],
   'run-change': [run: WorkflowRun | null]
 }>()
 
@@ -229,80 +175,11 @@ const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
 const isActive = computed(() => (run.value ? isActiveRun(run.value.status) : false))
 const isWaiting = computed(() => run.value?.status === 'waiting_input' || run.value?.status === 'waiting_approval')
-const showContinue = computed(() => run.value?.status === 'paused' || run.value?.status === 'interrupted')
-const showStop = computed(() => !!run.value && (['pending', 'running', 'waiting_input', 'waiting_approval'].includes(run.value.status) || (run.value.status === 'paused' && !!props.nodeChat)))
 
 const statusLabel = computed(() => {
   if (!run.value) return resolveError.value ? t('workflow.run.loadFailed') : t('workflow.run.loading')
   return t(`workflow.status.${runStatusKey(run.value.status)}`)
 })
-
-/**
- * 等待提示：说明卡在哪一步、要怎么继续。
- * 提问/确认卡片本身由消息内容渲染（P3/P5 再接交互），这里只说明入口。
- */
-const waitingHint = computed(() => {
-  const r = run.value
-  if (!r) return ''
-  if (r.status === 'waiting_input') {
-    if (!props.nodeChat) {
-      return r.currentNode
-        ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
-        : t('workflow.run.waitingInputOverviewNoNode')
-    }
-    return r.currentNode
-      ? t('workflow.run.waitingInputAt', { node: r.currentNode })
-      : t('workflow.run.waitingInput')
-  }
-  if (r.status === 'waiting_approval') {
-    if (!props.nodeChat) {
-      return r.currentNode
-        ? t('workflow.run.waitingApprovalOverview', { node: r.currentNode })
-        : t('workflow.run.waitingApprovalOverviewNoNode')
-    }
-    return r.currentNode
-      ? t('workflow.run.waitingApprovalAt', { node: r.currentNode })
-      : t('workflow.run.waitingApproval')
-  }
-  return ''
-})
-
-const endText = computed(() => {
-  const r = run.value
-  if (!r) return ''
-  switch (r.status) {
-    case 'succeeded':
-      return t('workflow.run.finished', { done: r.doneNodes, skipped: r.skippedNodes })
-    case 'failed':
-      return r.error ? t('workflow.run.failedWith', { error: r.error }) : t('workflow.run.failed')
-    case 'cancelled':
-      return t('workflow.run.cancelled')
-    default:
-      return ''
-  }
-})
-
-async function resume() {
-  const r = run.value
-  if (!r) return
-  try {
-    await resumeRun(r.id)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'resume failed', err)
-  }
-}
-
-async function pause() {
-  const r = run.value
-  if (!r) return
-  try {
-    await pauseRun(r.id)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'pause failed', err)
-  }
-}
 
 function onOpenNode(payload: { nodeId: string; name: string }) {
   emit('open-node', payload)
@@ -440,53 +317,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   justify-content: center;
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-}
-
-.wf-run-footer {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--space-3);
-  flex: none;
-  /* Same bar as the task detail page's .detail-actions: one row of .fbtn pills
-     above a top border that scrolls horizontally instead of wrapping.
-     Guarded by chatContentMeasure.css.test.ts (composer gutter) and
-     footerScroll.test.ts (nowrap scroller). */
-  padding: var(--space-3) var(--chat-content-gutter);
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-primary, #ffffff);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.wf-run-footer-icon {
-  flex: none;
-  color: var(--color-warning, #e08a00);
-}
-
-/* The hint takes the slack between the session pill and the action pills; it is
-   the only shrinkable child and must not push the buttons off the row. */
-.wf-run-footer-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.wf-run-footer-text {
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.action-text {
-  line-height: 1;
 }
 
 .wf-run-node-back {
