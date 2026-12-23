@@ -2843,6 +2843,20 @@ func SetWorkflowTaskRunner(fn func(ctx context.Context, req WorkflowTaskRequest)
 	WorkflowTaskRunner = fn
 }
 
+// WorkflowRunCancelHook 取消某条运行会话对应的未结束运行。
+//
+// 归档/删除一条运行会话后，那条运行再也收不到回答或取消操作，却仍是非终态
+// （例如 waiting_input）——工作流的「有未结束运行就只读」判断会一直成立，
+// 流程就再也编不了。会话离开可见列表时必须把运行结束掉，这件事在工作流
+// 插件里（引擎与运行表只在那边），service 只暴露这个窄钩子，与
+// SetWorkflowTaskRunner 同一套做法。
+var WorkflowRunCancelHook func(sessionID string)
+
+// SetWorkflowRunCancelHook installs the hook from the workflow plugin's init().
+func SetWorkflowRunCancelHook(fn func(sessionID string)) {
+	WorkflowRunCancelHook = fn
+}
+
 // HasActiveWorkflowRun reports whether this task already has an unfinished
 // workflow run. taskRunning is an in-memory flag released when executeTask
 // returns, and a workflow trigger returns as soon as the run is created, so the

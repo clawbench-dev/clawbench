@@ -771,6 +771,27 @@ func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 	return out, rows.Err()
 }
 
+// activeRunIDsForSession 返回某条运行会话对应的未结束运行 id（会话归档/删除时取消）。
+func activeRunIDsForSession(sessionID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // nodesWithSession 返回某次运行里所有用过的节点会话（取消用，规格 9.6）。
 func nodesWithSession(runID string) ([]*RunNode, error) {
 	rows, err := readDB().Query(
