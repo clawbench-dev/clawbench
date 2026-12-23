@@ -20,7 +20,7 @@ import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ArrowLeft, ListChecks, Maximize, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
+import { ArrowLeft, ListChecks, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { appLog } from '@/utils/appLog'
@@ -722,9 +722,6 @@ function onDrop(e: DragEvent) {
           <Background :gap="18" :size="1" />
           <Controls position="bottom-right" :show-interactive="false" />
         </VueFlow>
-        <button class="wf-fit-btn" :title="t('workflow.canvas.fitView')" @click="fitView({ padding: 0.2 })">
-          <Maximize :size="14" />
-        </button>
       </div>
 
       <!-- 窄屏（手机）不给空属性面板留一列：它会把画布挤成 0 宽。选中节点后
@@ -950,19 +947,6 @@ function onDrop(e: DragEvent) {
 .wf-vueflow {
   width: 100%;
   height: 100%;
-}
-
-.wf-fit-btn {
-  position: absolute;
-  right: var(--space-3);
-  bottom: calc(var(--space-3) + calc(90 * var(--dp)));
-  z-index: 5;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  padding: 4px;
-  cursor: pointer;
 }
 
 .wf-inspector-slot {
