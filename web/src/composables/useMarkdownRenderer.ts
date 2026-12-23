@@ -30,6 +30,11 @@ export interface MarkdownRenderOptions {
     skipEnhancements?: boolean
     /** 跳过KaTeX渲染，流式模式用（公式可能不完整）。默认false */
     skipKatex?: boolean
+    /**
+     * 单个换行渲染成 <br>（marked 的 breaks 选项）。默认 false（CommonMark 里
+     * 单换行只是软换行）。确认卡正文这类 `字段：值\n字段：值` 的短行文本要逐行显示。
+     */
+    breaks?: boolean
     /** Label for web citation markers whose source URLs were not sent with the chat text. */
     webCitationLabel?: string
     /** 图片路径修复函数，MarkdownPreview 用 */
@@ -325,6 +330,7 @@ export function renderMarkdown(
         wrapTables = true,
         skipEnhancements = false,
         skipKatex,
+        breaks = false,
         webCitationLabel,
         fixImagePaths,
         unresolvedLocalImages = false,
@@ -352,7 +358,7 @@ export function renderMarkdown(
 
     // 1. Parse markdown (reset heading ID counter for deduplication)
     resetHeadingIds()
-    let html = marked.parse(protectedMarkdown) as string
+    let html = (breaks ? marked.parse(protectedMarkdown, { breaks: true }) : marked.parse(protectedMarkdown)) as string
 
     // 2. KaTeX rendering — restore math placeholders and render
     //    skipKatex=true: strip placeholders to escaped raw math (streaming, formulas incomplete)
