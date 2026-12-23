@@ -506,6 +506,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
@@ -865,6 +866,15 @@ function closeWorkflowNode() {
   workflowNode.value = null
   void nextTick(() => scrollBottom(true))
 }
+
+// 节点会话是全景图的下钻页：内滑 / 安卓返回退回全景。只在聊天栏是当前在用的栏
+// 时拦（宽屏左侧也能返回时，谁的栏在前谁先响应），并有节点视图才拦。
+useFeatureBackHandler(
+  'workflow-node',
+  () => props.keyboardActive && isWorkflowSession.value && !!workflowNode.value,
+  () => closeWorkflowNode(),
+  PRIORITY_PAGE,
+)
 
 // 切换会话时清掉节点视图与运行缓存。
 watch(

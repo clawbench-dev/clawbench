@@ -735,6 +735,10 @@ function onDrop(e: DragEvent) {
   const type = e.dataTransfer?.getData('application/workflow-node')
   if (type === 'agent' || type === 'script') addNode(type as NodeType)
 }
+
+// 返回箭头的动作交给宿主（WorkflowTab）的返回处理复用：内滑返回和点箭头走同一套
+// 「有未保存修改先问保存/放弃」的离开守卫。
+defineExpose({ requestBack })
 </script>
 
 <template>
