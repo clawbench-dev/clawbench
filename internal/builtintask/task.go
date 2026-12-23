@@ -56,7 +56,10 @@ func BuiltinAgentForModel(modelOverride string) (*model.Agent, error) {
 	if _, _, scoped := model.ParseProviderScopedModelID(strings.TrimSpace(modelOverride)); scoped {
 		return agent, nil
 	}
-	if agent.Provider() == nil {
+	// The built-in agent's default model already names a provider (a scoped id
+	// from the configured providers, see Agent.DefaultModelID), so a binding is
+	// not required — only an absence of both is "nothing to call".
+	if agent.Provider() == nil && agent.DefaultModelID() == "" {
 		return nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	return agent, nil
@@ -258,15 +261,16 @@ func BuiltinAgentClient(agent *model.Agent) (llm.Client, string, error) {
 // belong to the endpoint rather than to the model id (the output budget).
 func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.Client, string, *model.Provider, error) {
 	override := strings.TrimSpace(modelOverride)
-	// A scoped override names its own provider, so the agent's binding is not
-	// required: the run calls the provider the user picked for that task.
-	_, _, scoped := model.ParseProviderScopedModelID(override)
-	if !scoped && agent.Provider() == nil {
-		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
-	}
 	modelID := agent.DefaultModelID()
 	if override != "" {
 		modelID = override
+	}
+	// A scoped model id names its own provider, so the agent's binding is not
+	// required: the built-in agent has none (issue #753) and its default model
+	// already carries the provider it was picked from.
+	_, _, scoped := model.ParseProviderScopedModelID(modelID)
+	if !scoped && agent.Provider() == nil {
+		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	if modelID == "" {
 		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoModel"))
