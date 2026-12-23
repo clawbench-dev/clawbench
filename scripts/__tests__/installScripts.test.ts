@@ -164,6 +164,14 @@ describe('install.ps1', () => {
     expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)/)
   })
 
+  it('npm 安装显示网络日志并限制请求超时和重试次数', () => {
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    const install = src.match(/& \$npmCmd install -g \$npmSpec[^]*?--no-audit/)?.[0]
+    expect(install).toContain('--loglevel verbose')
+    expect(install).toContain('--fetch-retries 1')
+    expect(install).toContain('--fetch-timeout 300000')
+  })
+
   it('走用户级 PATH，不碰系统环境变量', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
     expect(src).toContain("[Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'User')")
