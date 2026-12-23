@@ -702,7 +702,7 @@ function onAgentChange(v: unknown) {
 }
 
 .wf-inspector-delete:hover {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-inspector-run {
@@ -712,7 +712,7 @@ function onAgentChange(v: unknown) {
 
 .wf-inspector-run[data-tone='running'],
 .wf-inspector-run[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-inspector-run[data-tone='ok'] {
@@ -720,7 +720,7 @@ function onAgentChange(v: unknown) {
 }
 
 .wf-inspector-run[data-tone='bad'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-field {
@@ -742,7 +742,7 @@ function onAgentChange(v: unknown) {
 }
 
 .wf-required {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 /* 与 MenuSelect 同一套尺寸（字号 md、内边距 8/10、圆角 sm），否则同一个
@@ -933,7 +933,7 @@ function onAgentChange(v: unknown) {
 }
 
 .wf-hint-warn {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-section-title {

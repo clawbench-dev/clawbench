@@ -2198,7 +2198,7 @@ onUnmounted(() => {
 
 .session-item-workflow-meta[data-tone='running'],
 .session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .session-item-workflow-meta[data-tone='ok'] {
@@ -2206,7 +2206,7 @@ onUnmounted(() => {
 }
 
 .session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .session-wf-dot {
@@ -2248,8 +2248,8 @@ onUnmounted(() => {
 }
 
 .session-wf-node[data-state='failed'] {
-  border-color: var(--color-danger, #d33);
-  background: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
+  background: var(--color-red, #d33);
 }
 
 .session-wf-track[data-tone='ok'] .session-wf-node[data-state='done'] {

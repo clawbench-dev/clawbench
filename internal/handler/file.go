@@ -133,9 +133,8 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.Query().Get("path")
 	isExternal := filepath.IsAbs(rawPath)
 
-	var absPath string
-	var virtualArchive, virtualInner string
-	var isVirtual bool
+	absPath := ""
+	virtualArchive, virtualInner, isVirtual := "", "", false
 	if isExternal {
 		// Project-external absolute directory: /api/dir only resolves inside the
 		// project, so an absolute path is validated against the configured roots
@@ -148,12 +147,6 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 		}
 		absPath = resolved
 		virtualArchive, virtualInner, isVirtual = resolveAnyVirtualArchive(absPath)
-		if !isVirtual {
-			if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
-				writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
-				return
-			}
-		}
 	} else {
 		relPath := strings.TrimPrefix(rawPath, "/")
 		virtualArchive, virtualInner, isVirtual = resolveProjectVirtualArchive(basePath, relPath)
@@ -163,10 +156,12 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
-				writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
-				return
-			}
+		}
+	}
+	if !isVirtual {
+		if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
+			return
 		}
 	}
 

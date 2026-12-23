@@ -147,7 +147,7 @@ function onConditionPromptInput(v: string) {
 }
 
 .wf-inspector-delete:hover {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-field {
@@ -261,6 +261,6 @@ function onConditionPromptInput(v: string) {
 }
 
 .wf-hint-warn {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 </style>

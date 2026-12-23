@@ -10,26 +10,55 @@
 import { createUnhandledRejectionHandler } from '@/utils/unhandledRejectionGuard'
 
 // ── localStorage guard for Node 25+/26 ──
-// Node 25+/26 expose `globalThis.localStorage` even without `--localstorage-file`,
-// but it is an incomplete object whose `getItem` is undefined. Modules that read
-// it at import time (i18n, useSettingsConfig, useGlobalEvents) would crash before
-// a single test runs. Replace it with an in-memory Storage so the test
-// environment is deterministic. Browsers and Electron always have a real one, so
-// this branch never runs there.
-if (typeof globalThis.localStorage === 'undefined' || typeof globalThis.localStorage.getItem !== 'function') {
-  const store = new Map<string, string>()
-  const shim: Storage = {
-    get length() { return store.size },
-    key: (i: number) => Array.from(store.keys())[i] ?? null,
-    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
-    setItem: (k: string, v: string) => { store.set(k, String(v)) },
-    removeItem: (k: string) => { store.delete(k) },
-    clear: () => { store.clear() },
+// Node 25+/26 expose `globalThis.localStorage` even without `--localstorage-file`
+// (Node 26.15 implements it for real). That object is NOT jsdom's Storage: its
+// prototype is plain Object, so `localStorage instanceof Storage` is false, its
+// stored keys are not enumerable (`Object.keys(localStorage)` is wrong — the
+// panel-state migration scans exactly that), and
+// `vi.spyOn(Storage.prototype, 'setItem')` cannot intercept it, so the tests
+// that simulate quota errors silently write through. Replace it with an
+// in-memory Storage that behaves like jsdom's: methods on the prototype (so
+// prototype spies work), stored entries as own enumerable properties (so
+// Object.keys sees them). Browsers and Electron always have a real one, so this
+// branch never runs there.
+if (
+  typeof globalThis.localStorage === 'undefined' ||
+  typeof globalThis.localStorage.getItem !== 'function' ||
+  !(globalThis.localStorage instanceof Storage)
+) {
+  const backing = new WeakMap<object, Map<string, string>>()
+  const storeOf = (self: object) => {
+    let m = backing.get(self)
+    if (!m) { m = new Map(); backing.set(self, m) }
+    return m
   }
+  class MemoryStorage {
+    get length() { return storeOf(this).size }
+    key(i: number) { return Array.from(storeOf(this).keys())[i] ?? null }
+    getItem(k: string) { const m = storeOf(this); return m.has(String(k)) ? m.get(String(k))! : null }
+    setItem(k: string, v: string) {
+      const key = String(k), val = String(v)
+      storeOf(this).set(key, val)
+      // Own enumerable property, like jsdom's Storage proxy: the app's
+      // migration enumerates Object.keys(localStorage).
+      Object.defineProperty(this, key, { value: val, enumerable: true, configurable: true, writable: true })
+    }
+    removeItem(k: string) {
+      storeOf(this).delete(String(k))
+      delete (this as Record<string, unknown>)[String(k)]
+    }
+    clear() {
+      for (const k of storeOf(this).keys()) delete (this as Record<string, unknown>)[k]
+      storeOf(this).clear()
+    }
+  }
+  Object.defineProperty(globalThis, 'Storage', { value: MemoryStorage, configurable: true, writable: true })
+  const shim = new MemoryStorage()
   Object.defineProperty(globalThis, 'localStorage', { value: shim, configurable: true, writable: true })
   // In vitest's jsdom environment `window === globalThis`; only touch window
   // separately when it is a distinct object.
   if (typeof window !== 'undefined' && window !== globalThis) {
+    Object.defineProperty(window, 'Storage', { value: MemoryStorage, configurable: true, writable: true })
     Object.defineProperty(window, 'localStorage', { value: shim, configurable: true, writable: true })
   }
 }

@@ -246,7 +246,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-statusbar[data-tone='running'] .wf-run-dot,
 .wf-run-statusbar[data-tone='waiting'] .wf-run-dot {
-  background: var(--color-warning, #e08a00);
+  background: var(--color-yellow, #e08a00);
 }
 
 .wf-run-statusbar[data-tone='waiting'] .wf-run-dot.pulse {
@@ -258,7 +258,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
 }
 
 .wf-run-statusbar[data-tone='bad'] .wf-run-dot {
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
 }
 
 @keyframes wf-pulse {
@@ -280,7 +280,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-statusbar[data-tone='running'] .wf-run-status-text,
 .wf-run-statusbar[data-tone='waiting'] .wf-run-status-text {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-run-statusbar[data-tone='ok'] .wf-run-status-text {
@@ -288,7 +288,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
 }
 
 .wf-run-statusbar[data-tone='bad'] .wf-run-status-text {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-run-meta {

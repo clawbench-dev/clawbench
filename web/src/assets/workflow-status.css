@@ -20,7 +20,7 @@
 
 .wf-node.is-failed.is-failed,
 .wf-structure-row.wf-structure-row[data-status='failed'] {
-    background: color-mix(in srgb, var(--color-danger, #d33) 12%, var(--bg-secondary));
+    background: color-mix(in srgb, var(--color-red, #d33) 12%, var(--bg-secondary));
 }
 
 /* 跳过的不算「执行过」：保持虚线 + 变淡（各处原有的削弱规则），只补底色区分。 */
@@ -41,5 +41,5 @@
 }
 
 .wf-status-icon[data-tone='bad'] {
-    color: var(--color-danger, #d33);
+    color: var(--color-red, #d33);
 }

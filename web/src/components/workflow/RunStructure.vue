@@ -305,7 +305,7 @@ async function retry(nodeId: string) {
 
 .wf-status-dot[data-tone='running'],
 .wf-status-dot[data-tone='waiting'] {
-  background: var(--color-warning, #e08a00);
+  background: var(--color-yellow, #e08a00);
 }
 
 .wf-status-dot[data-tone='ok'] {
@@ -313,18 +313,18 @@ async function retry(nodeId: string) {
 }
 
 .wf-status-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
 }
 
 .wf-status-dot[data-tone='muted'] {
-  background: var(--border-strong, #999);
+  background: var(--border-color, #999);
 }
 
 .wf-structure-error {
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
   background: var(--bg-secondary);
-  border: 1px solid var(--color-danger, #d33);
+  border: 1px solid var(--color-red, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
@@ -357,7 +357,7 @@ async function retry(nodeId: string) {
 }
 
 .wf-overview-node.is-current {
-  border-color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
   background: var(--bg-hover);
 }
 
@@ -502,7 +502,7 @@ async function retry(nodeId: string) {
 .wf-structure-row-error {
   margin-top: 3px;
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-structure-row-actions {

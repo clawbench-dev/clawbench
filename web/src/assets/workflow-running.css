@@ -26,7 +26,7 @@
         box-shadow: 0 0 0 0 transparent;
     }
     50% {
-        box-shadow: 0 0 0 calc(3 * var(--dp)) color-mix(in srgb, var(--color-warning, #e08a00) 38%, transparent);
+        box-shadow: 0 0 0 calc(3 * var(--dp)) color-mix(in srgb, var(--color-yellow, #e08a00) 38%, transparent);
     }
 }
 
@@ -42,7 +42,7 @@
     background: linear-gradient(
         90deg,
         transparent,
-        color-mix(in srgb, var(--color-warning, #e08a00) 28%, transparent),
+        color-mix(in srgb, var(--color-yellow, #e08a00) 28%, transparent),
         transparent
     );
     transform: translateX(-120%);

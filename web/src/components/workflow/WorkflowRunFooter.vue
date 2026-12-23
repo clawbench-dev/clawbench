@@ -183,7 +183,7 @@ async function cancel() {
 
 .wf-run-footer-icon {
   flex: none;
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 /* The hint takes the slack between the session pill and the action pills; it is

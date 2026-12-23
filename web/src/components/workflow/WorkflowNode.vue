@@ -127,11 +127,11 @@ function avatarOf(id: string) {
 }
 
 .wf-node.has-error {
-  border-color: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
 }
 
 .wf-node.is-running {
-  border-color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
 }
 
 .wf-node.is-succeeded {
@@ -139,7 +139,7 @@ function avatarOf(id: string) {
 }
 
 .wf-node.is-failed {
-  border-color: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
 }
 
 .wf-node.is-skipped {
@@ -191,7 +191,7 @@ function avatarOf(id: string) {
   line-height: calc(13 * var(--dp));
   text-align: center;
   border-radius: 50%;
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
   color: #fff;
   font-size: calc(9 * var(--dp));
   font-weight: 700;
@@ -231,7 +231,7 @@ function avatarOf(id: string) {
 
 .wf-node-status[data-tone='running'],
 .wf-node-status[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-node-status[data-tone='ok'] {
@@ -239,7 +239,7 @@ function avatarOf(id: string) {
 }
 
 .wf-node-status[data-tone='bad'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-node-badge {

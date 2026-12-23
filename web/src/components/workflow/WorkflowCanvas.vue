@@ -1099,7 +1099,7 @@ defineExpose({ requestBack })
 
 .wf-run-banner {
   font-size: var(--font-size-xs);
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
   white-space: nowrap;
   flex: none;
 }
@@ -1138,7 +1138,7 @@ defineExpose({ requestBack })
 }
 
 .wf-badge-count {
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
   color: #fff;
   border-radius: var(--radius-full);
   font-size: calc(9 * var(--dp));

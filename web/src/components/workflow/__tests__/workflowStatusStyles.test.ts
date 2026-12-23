@@ -74,7 +74,7 @@ function mountRow(status: string) {
 describe('executed node status styling', () => {
   it('declares the tinted background recipe once, globally, for both hosts', () => {
     expect(css).toMatch(/\.wf-node\.is-succeeded\.is-succeeded,\s*\.wf-structure-row\.wf-structure-row\[data-status='succeeded'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-success/)
-    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger/)
+    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-red/)
     // 不透明混合进 --bg-secondary，不是铺半透明色
     expect(css).toMatch(/var\(--color-success[^)]*\)\s*\d+%,\s*var\(--bg-secondary\)\)/)
     expect(css).not.toMatch(/background:\s*color-mix\(in srgb, var\(--color-success[^;]*transparent/)

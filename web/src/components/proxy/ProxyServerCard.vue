@@ -214,8 +214,8 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 }
 
 .srv-pill.kind {
-  background: color-mix(in srgb, var(--color-blue, #2563eb) 12%, transparent);
-  color: var(--color-blue, #2563eb);
+  background: color-mix(in srgb, var(--color-info, #2563eb) 12%, transparent);
+  color: var(--color-info, #2563eb);
 }
 
 .srv-pill.mono {

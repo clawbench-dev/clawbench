@@ -195,7 +195,7 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-card:not(.is-done) {
-  border-color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-head {
@@ -207,7 +207,7 @@ async function submit(action: ConfirmAction) {
 
 .wf-confirm-icon {
   flex: none;
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-title {
@@ -227,7 +227,7 @@ async function submit(action: ConfirmAction) {
   padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--bg-hover);
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-done[data-action='approve'] {
@@ -235,7 +235,7 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-done[data-action='abort'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-confirm-preview {
@@ -327,12 +327,12 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-btn-reject {
-  border-color: var(--color-warning, #e08a00);
-  color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-error {
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 </style>

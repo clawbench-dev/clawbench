@@ -125,10 +125,10 @@ const selected = computed(() => !!props.selected)
 // stroke 盖掉,所以选中态由自己画——主题色 + 加粗。
 const edgeStroke = computed(() =>
   hasError.value
-    ? 'var(--color-danger, #d33)'
+    ? 'var(--color-red, #d33)'
     : selected.value || traversed.value
       ? 'var(--accent-color)'
-      : 'var(--border-strong, #999)',
+      : 'var(--border-color, #999)',
 )
 
 const edgeStyle = computed(() => ({
@@ -171,8 +171,8 @@ const labelY = computed(() => pathInfo.value.labelY)
 }
 
 .wf-edge-label.is-error {
-  border-color: var(--color-danger, #d33);
-  color: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-edge-label.is-selected {

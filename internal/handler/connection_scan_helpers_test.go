@@ -9,9 +9,9 @@ import (
 	"github.com/coder/websocket"
 )
 
-func timeNowPlusSeconds(s int) time.Time { return time.Now().Add(time.Duration(s) * time.Second) }
-func timeNowAfter(t time.Time) bool      { return time.Now().After(t) }
-func sleepMillis(ms int)                 { time.Sleep(time.Duration(ms) * time.Millisecond) }
+func timeNowPlusSeconds() time.Time { return time.Now().Add(2 * time.Second) }
+func timeNowAfter(t time.Time) bool { return time.Now().After(t) }
+func sleepMillis()                  { time.Sleep(5 * time.Millisecond) }
 
 // answerOneScan reads one scan command from the device WS connection and
 // replies with a fixed scan result.
