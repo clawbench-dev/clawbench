@@ -1937,7 +1937,6 @@ export default {
     singleChat: 'Single chat',
     groupChat: 'Group chat',
     workflowChat: 'Flow',
-    workflowTag: 'Workflow',
     setAsDefaultAgent: 'Set as default agent',
     configAgent: 'Agent settings',
     noSessions: 'No sessions',

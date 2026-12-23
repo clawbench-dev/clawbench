@@ -42,6 +42,7 @@ import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import NodeInspector from './NodeInspector.vue'
+import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import IssuePanel from './IssuePanel.vue'
 import {
@@ -239,6 +240,15 @@ function isBackEdge(e: WorkflowEdge): boolean {
 }
 
 const issueCount = computed(() => issues.value.length)
+
+/** Agent ids the current graph uses (dedupe, node order) — the header stack. */
+const graphAgentIds = computed(() => {
+  const seen = new Set<string>()
+  for (const n of currentGraph.value.nodes) {
+    if (n.type === 'agent' && n.agentId) seen.add(n.agentId)
+  }
+  return [...seen]
+})
 
 const canRun = computed(() => {
   if (issues.value.length === 0) return true
@@ -736,6 +746,9 @@ function onDrop(e: DragEvent) {
       <button class="wf-icon-btn" :title="t('common.back')" :aria-label="t('common.back')" data-action="workflow-back" @click="requestBack" v-tip>
         <ArrowLeft :size="16" />
       </button>
+      <!-- Same stacked-agent preview as the group chat header: the agents this
+           flow's graph uses, recomputed live as nodes are added/removed. -->
+      <WorkflowAvatarStack :agentIds="graphAgentIds" size="md" />
       <button
         class="wf-name-btn"
         :disabled="locked"
