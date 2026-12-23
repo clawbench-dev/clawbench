@@ -87,6 +87,7 @@ export const TOOL_NAME_KEYS: Readonly<Record<string, string>> = Object.freeze({
   wecomreply: 'tool.name.weComReply',
   save_memory: 'tool.name.saveMemory',
   deepthink: 'tool.name.deepThink',
+  contextcompaction: 'tool.name.contextCompaction',
   structuredoutput: 'tool.name.structuredOutput',
   skillmanage: 'tool.name.skillManage',
   monitor: 'tool.name.monitor',

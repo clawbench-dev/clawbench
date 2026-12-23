@@ -2,10 +2,12 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/ai/acptest"
 	"clawbench/internal/model"
@@ -220,4 +222,100 @@ func TestMapACPSessionUpdate_NoCompactionOnNormalTurn(t *testing.T) {
 	}, ch, context.Background(), conn, nil)
 
 	assert.Equal(t, 0, drainCompactionEvents(t, ch))
+}
+
+// TestMapACPSessionUpdate_CompactionToolIsNotDeepThink replays the frames the
+// installed adapters send to an AIR client (claude-agent-acp 0.119.2, codex-acp
+// 2.17.0). Both use kind=think, which used to surface as "DeepThink". The
+// terminal frame must close the same call.
+func TestMapACPSessionUpdate_CompactionToolIsNotDeepThink(t *testing.T) {
+	airMeta := `"_meta":{"jetbrains":{"air":{"version":1,"contextCompaction":{"version":1}}}}`
+	tests := []struct {
+		name, backend, start, end, wantStatus string
+	}{
+		{
+			"claude AIR", "claude",
+			`{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Compact conversation","kind":"think","status":"in_progress",` + airMeta + `}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed",` + airMeta + `}`,
+			"success",
+		},
+		{
+			"claude upstream", "claude",
+			`{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Compact conversation","kind":"think","status":"in_progress","_meta":{"claudeCode":{"toolName":"compact"}}}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed","_meta":{"claudeCode":{"toolName":"compact"}}}`,
+			"error",
+		},
+		{
+			"codex", "codex",
+			`{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Compact conversation","kind":"think","status":"in_progress"}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}`,
+			"success",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := newACPConn(&model.Agent{ID: tt.backend, Backend: tt.backend}, "s1")
+			ch := make(chan StreamEvent, 64)
+			for _, frame := range []string{tt.start, tt.end} {
+				var update acp.SessionUpdate
+				require.NoError(t, json.Unmarshal([]byte(frame), &update))
+				mapACPSessionUpdate(update, ch, context.Background(), conn, nil)
+			}
+			close(ch)
+
+			var blocks []model.ContentBlock
+			detected := 0
+			for ev := range ch {
+				if ev.Type == "compact_detected" {
+					detected++
+					continue
+				}
+				AccumulateBlock(&blocks, ev)
+			}
+			assert.Equal(t, 1, detected)
+			require.Len(t, blocks, 1)
+			assert.Equal(t, CompactionToolName, blocks[0].Name)
+			assert.True(t, blocks[0].Done)
+			assert.Equal(t, tt.wantStatus, blocks[0].Status)
+		})
+	}
+
+	// An ordinary think tool keeps its name.
+	ev := mapACPToolCall(acp.SessionUpdateToolCall{ToolCallId: "t1", Title: "Thinking it over", Kind: acp.ToolKindThink}, "codex", nil)
+	assert.Equal(t, "DeepThink", ev.Tool.Name)
+}
+
+// TestMapACPSessionUpdate_AIRCompactionUpdateRetries pins the AIR retry path:
+// when the opening frame's signal cannot be delivered, the update frame carries
+// only the AIR _meta (no title, no claudeCode tool name) and must still retry.
+func TestMapACPSessionUpdate_AIRCompactionUpdateRetries(t *testing.T) {
+	conn := newACPConn(&model.Agent{ID: "claude", Backend: "claude"}, "s1")
+	airMeta := map[string]any{
+		"jetbrains": map[string]any{
+			"air": map[string]any{"version": 1, "contextCompaction": map[string]any{"version": 1}},
+		},
+	}
+
+	full := make(chan StreamEvent, 1)
+	full <- StreamEvent{Type: "filler"}
+	mapACPSessionUpdate(acp.SessionUpdate{
+		ToolCall: &acp.SessionUpdateToolCall{
+			ToolCallId: "c1",
+			Title:      "Compact conversation",
+			Kind:       acp.ToolKindThink,
+			Meta:       acptest.Meta(airMeta),
+		},
+	}, full, context.Background(), conn, nil)
+	require.False(t, conn.compactReported.Load(), "a dropped signal must not latch")
+
+	ch := make(chan StreamEvent, 64)
+	mapACPSessionUpdate(acp.SessionUpdate{
+		ToolCallUpdate: &acp.SessionToolCallUpdate{
+			ToolCallId: "c1",
+			Status:     acptest.Patch(acp.ToolCallStatusCompleted),
+			Meta:       acptest.PatchMeta(airMeta),
+		},
+	}, ch, context.Background(), conn, nil)
+	assert.Equal(t, 1, drainCompactionEvents(t, ch), "the AIR update must retry the signal")
+	assert.True(t, conn.compactReported.Load())
 }
