@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { LOOP_LANE_GAP, LOOP_MARGIN, loopPath, roundedPolyline } from '../edgePath'
+import { LOOP_LANE_GAP, LOOP_MARGIN, arrowPoints, loopPath, roundedPolyline } from '../edgePath'
 import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeFromEdges } from '../graphAdapter'
 
 /**
@@ -116,6 +116,34 @@ describe('loop edge routing', () => {
   })
 })
 
+describe('edge arrow head', () => {
+  it('points right into a left-side target handle', () => {
+    const pts = arrowPoints(100, 50, 'left').split(' ').map((p) => p.split(',').map(Number))
+    // 顶点（第一点）就在目标句柄上
+    expect(pts[0]).toEqual([100, 50])
+    // 底边在顶点左边（-11），上下各撕开一个半宽
+    for (const p of pts.slice(1)) expect(p[0]).toBe(91)
+    expect(Math.abs(pts[1][1] - 50)).toBeCloseTo(4.5)
+    expect(Math.abs(pts[2][1] - 50)).toBeCloseTo(4.5)
+    expect(pts[1][1]).not.toBe(pts[2][1])
+  })
+
+  it('mirrors for the other three handle sides', () => {
+    const x = (d: 'left'|'right'|'top'|'bottom') => arrowPoints(10, 10, d).split(' ').map((p) => p.split(',').map(Number))
+    expect(x('right').slice(1).every((p) => p[0] === 19)).toBe(true)
+    expect(x('top').slice(1).every((p) => p[1] === 1)).toBe(true)
+    expect(x('bottom').slice(1).every((p) => p[1] === 19)).toBe(true)
+  })
+
+  it('draws the arrow at the target handle and colours it like the line', () => {
+    const sfc = readWebFile('src/components/workflow/WorkflowEdge.vue')
+    expect(sfc).toContain('<polygon class="wf-edge-arrow" :points="arrowPointsAttr" :fill="edgeStroke" />')
+    expect(sfc).toMatch(/arrowPoints\(props\.targetX, props\.targetY, props\.targetPosition as EdgeEndDirection\)/)
+    // 箭头不再用图库自带的 marker（颜色固定、和选中/回边颜色对不上）
+    expect(sfc).not.toContain(':marker-end=')
+  })
+})
+
 describe('back-edge classification feeding the router', () => {
   // 画布用的是「近似」判据：目标是源的上游祖先就算回边（与 EdgeInspector 决定
   // 要不要显示「循环上限」用同一套，见 graphAdapter.ancestorsOf）。比引擎的
@@ -148,7 +176,7 @@ describe('canvas wiring for loop edges', () => {
   const nodeSfc = readWebFile('src/components/workflow/WorkflowNode.vue')
 
   it('uses the loop router for back edges instead of the standard bezier', () => {
-    expect(edgeSfc).toContain("import { loopPath } from './edgePath'")
+    expect(edgeSfc).toContain('loopPath')
     expect(edgeSfc).toMatch(/if \(isBackEdge\.value && props\.sourceNode && props\.targetNode\)/)
   })
 
