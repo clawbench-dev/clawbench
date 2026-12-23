@@ -837,9 +837,11 @@
       </Transition>
     </Teleport>
 
-    <!-- Download progress. Floats just under the app header and is taken out
-         of flow, so a download never pushes the layout around. Sits at the
-         root (not inside .app-container) because the login page downloads the
+    <!-- Download progress. Floats at the very top of the screen (on top of
+         the app header) and is taken out of flow, so a download never pushes
+         the layout around; the user can drag it and the position is
+         remembered. Sits at the root (not inside .app-container) because the
+         login page downloads the
          APK before the user is signed in — inside the authenticated branch the
          bar never mounted there and the click looked dead (#698). -->
     <DownloadProgressBar
