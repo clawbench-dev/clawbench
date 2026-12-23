@@ -1,8 +1,8 @@
 <template>
-  <ModalDialog :open="open" :title="title" size="wide" :z-index="2600" @close="cancel">
+  <BottomSheet :open="open" auto maximized size="wide" @close="cancel">
     <template #header>
-      <Code :size="16" class="modal-header-icon" />
-      <span class="modal-title">{{ title }}</span>
+      <Code :size="16" class="bs-header-icon" />
+      <span class="bs-header-title">{{ title }}</span>
     </template>
 
     <div class="cem-body">
@@ -18,12 +18,15 @@
       <button type="button" class="fbtn" @click="cancel">{{ t('common.cancel') }}</button>
       <button type="button" class="fbtn fbtn-primary" @click="confirm">{{ t('common.save') }}</button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 /**
- * 「点开一个代码框 → 在独立弹窗里编辑 → 确定写回」的通用弹窗。
+ * 「点开一个代码框 → 在独立面板里编辑 → 确定写回」的通用编辑器。
+ *
+ * 用 BottomSheet 而不是 ModalDialog：移动端是底部抽屉，桌面端（宽屏）自动
+ * 呈现为居中的模态卡片（同一个组件、同一套外观），与其它编辑面板一致。
  *
  * 编辑面直接复用 `TaskScriptEditor`（CodeMirror，语法高亮 + 撤销重做 + 语音输入），
  * 这里只负责草稿：打开时拷贝一份，编辑期间不改外面的值 —— 取消就是真的取消。
@@ -31,7 +34,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Code } from 'lucide-vue-next'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 
 const props = withDefaults(defineProps<{
@@ -69,19 +72,33 @@ function confirm() {
 </script>
 
 <style scoped>
-/* modal-body 不带内边距，内容方自己加（见 modal-card.css） */
+/* .bs-body 不带内边距，内容方自己加（见 BottomSheet 的注释）。 */
 .cem-body {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   padding: var(--space-4) var(--space-5);
+}
+
+/* 编辑区铺满整个抽屉/卡片，内容区做成直角矩形：带圆角时边框在左上角
+   会缺一块（CodeMirror 自己画的圆角边框和滚动区叠在一起）。 */
+.cem-body :deep(.task-script-editor),
+.cem-body :deep(.tse-host) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-height: 0;
 }
 
-.cem-body :deep(.cm-content) {
-  min-height: 40vh;
+.cem-body :deep(.cm-editor) {
+  flex: 1;
+  min-height: calc(40 * var(--dp));
+  max-height: none;
+  border-radius: 0;
 }
 
-.cem-body :deep(.cm-editor) {
-  max-height: 60vh;
+.cem-body :deep(.cm-scroller) {
+  overflow: auto;
 }
 </style>
