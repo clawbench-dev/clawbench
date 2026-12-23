@@ -962,21 +962,15 @@ export function usePortForward() {
   /** 这台宿主能不能扫局域网（网页端不能：发不出裸 TCP、也读不到网卡）。 */
   const lanScanSupported = computed(() => supportsLanScan())
 
-  /** 读一遍本机可扫描的网卡；没选过网段时跟宿主的自动选择对齐。 */
+  /** 读一遍本机可扫描的网卡；已选网段不在了就清空（空串 = 扫本机所有网卡）。 */
   async function loadLanInterfaces() {
     lanInterfaces.value = await nativeListLanInterfaces()
-    if (!lanSubnet.value) {
-      const def = lanInterfaces.value.find(i => i.default)
-      if (def) lanSubnet.value = def.cidr
-    }
-    // 选中的网段没了（换了 Wi-Fi）就跟回默认那张。
     if (lanSubnet.value && !lanInterfaces.value.some(i => i.cidr === lanSubnet.value)) {
-      const def = lanInterfaces.value.find(i => i.default)
-      lanSubnet.value = def ? def.cidr : ''
+      lanSubnet.value = ''
     }
   }
 
-  /** 选中的网段（下拉）。空串表示让宿主自己挑。 */
+  /** 选中的网段（下拉）。空串表示扫这台设备的所有网卡。 */
   function setLanSubnet(cidr: string) {
     lanSubnet.value = cidr
   }

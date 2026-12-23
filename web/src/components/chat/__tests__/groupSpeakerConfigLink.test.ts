@@ -95,7 +95,7 @@ describe('header icon / empty-state glyph → agent config wiring', () => {
   it('the chat header agent icon AND name open the config page for the session agent', () => {
     // Scoped to the single-agent header branch: a bare `openAgentConfig(` search
     // would also match the handler definition and the ChatPanelContent binding.
-    const region = app.slice(app.indexOf('class="bs-header-title"'), app.indexOf('bs-header-title-editable'))
+    const region = app.slice(app.indexOf('class="bs-header-title"'), app.indexOf('class="chat-title-name-btn"'))
     expect(region, 'the header icon block must exist').toContain('chat-title-agent-btn')
     expect(region).toMatch(/@click\.stop="openAgentConfig\(\s*sessionIdentity\.currentAgentId\.value\s*\)"/)
     // The name is INSIDE the same button, so clicking it hits the button. A
@@ -115,10 +115,10 @@ describe('header icon / empty-state glyph → agent config wiring', () => {
     // opens config, the session title renames. Folding the title into the agent
     // button (or dropping its `@click`) silently changes what a click does, so
     // both halves of that contract are pinned here.
-    const region = app.slice(app.indexOf('class="bs-header-title"'), app.indexOf('class="chat-title-edit-btn"'))
-    const titleStart = region.indexOf('bs-header-title-editable')
-    expect(titleStart, 'the session title row must exist').toBeGreaterThan(-1)
-    const titleTag = region.slice(titleStart, region.indexOf('>', titleStart))
+    const region = app.slice(app.indexOf('class="bs-header-title"'), app.indexOf('class="chat-title-sidebar-btn"'))
+    const titleStart = region.indexOf('class="chat-title-name-btn"')
+    expect(titleStart, 'the session title button must exist').toBeGreaterThan(-1)
+    const titleTag = region.slice(region.lastIndexOf('<button', titleStart), region.indexOf('>', titleStart))
     expect(titleTag).toMatch(/@click="handleRenameSession"/)
     expect(titleTag, 'renaming must not be routed into openAgentConfig').not.toContain('openAgentConfig')
     // The title must live OUTSIDE the agent button, otherwise the button's click

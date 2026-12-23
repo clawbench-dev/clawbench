@@ -163,6 +163,26 @@ public class LanScanTest {
         assertEquals("192.168.1.0/24", LanScan.resolveScanCidr("192.168.1.77/24", list));
     }
 
+
+    @Test
+    public void resolveAllScanCidrsDefaultFirstDeduplicated() {
+        List<LanScan.Iface> list = ifaces(
+                new LanScan.Iface("docker0", "172.17.0.1", "172.17.0.0/16"),
+                new LanScan.Iface("eth0", "192.168.1.5", "192.168.1.0/24"),
+                new LanScan.Iface("eth0:0", "192.168.1.6", "192.168.1.0/24"),
+                new LanScan.Iface("wg0", "10.8.0.2", "10.8.0.0/24"));
+        list.get(1).def = true;
+        assertEquals(
+                Arrays.asList("192.168.1.0/24", "172.17.0.0/16", "10.8.0.0/24"),
+                LanScan.resolveAllScanCidrs(list));
+        try {
+            LanScan.resolveAllScanCidrs(new ArrayList<LanScan.Iface>());
+            fail("没有网卡时要报清楚");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("no scannable network interface"));
+        }
+    }
+
     @Test
     public void resolveScanCidrRejectsForeignSubnet() {
         List<LanScan.Iface> list = ifaces(new LanScan.Iface("eth0", "192.168.1.5", "192.168.1.0/24"));

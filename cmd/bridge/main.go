@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"clawbench/internal/lanscan"
+	"clawbench/internal/localports"
 
 	"github.com/coder/websocket"
 )
@@ -304,9 +305,42 @@ func handleCommand(ctx context.Context, cmd wsCommand) wsReply {
 		return probeTarget(ctx, cmd)
 	case "scan":
 		return scanOwnNetwork(ctx, cmd)
+	case "list_interfaces":
+		return listOwnInterfaces(cmd)
+	case "listen_ports":
+		return listOwnListeningPorts(cmd)
 	default:
 		return wsReply{ID: cmd.ID, OK: false, Error: "unsupported command"}
 	}
+}
+
+// listOwnListeningPorts 列出本机正在监听的 TCP 端口（端口 + 进程名 + 协议）。
+// 只读、只读本机自己的系统套接字表（Linux /proc、macOS lsof、Windows netstat），
+// 与服务器的 /api/proxy/detect 共用 internal/localports 这一份检测实现。
+func listOwnListeningPorts(cmd wsCommand) wsReply {
+	ports := localports.Detect(0)
+	if ports == nil {
+		ports = []localports.DetectedPort{}
+	}
+	raw, err := json.Marshal(ports)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode ports"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
+}
+
+// listOwnInterfaces 列出本机可扫描的网卡（只读、不探测）：界面先让用户选网段，
+// 再发 scan。形状与 /api/proxy/lan-interfaces 同一份 Interface JSON。
+func listOwnInterfaces(cmd wsCommand) wsReply {
+	ifaces := lanscan.Interfaces()
+	if ifaces == nil {
+		ifaces = []lanscan.Interface{}
+	}
+	raw, err := json.Marshal(ifaces)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode interfaces"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
 }
 
 func probeTarget(ctx context.Context, cmd wsCommand) wsReply {

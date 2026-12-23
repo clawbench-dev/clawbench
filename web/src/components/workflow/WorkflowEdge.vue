@@ -3,13 +3,13 @@
     :id="id"
     :path="path"
     :style="edgeStyle"
-    :marker-end="markerEnd"
     :interaction-width="18"
   />
+  <polygon class="wf-edge-arrow" :points="arrowPointsAttr" :fill="edgeStroke" />
   <EdgeLabelRenderer v-if="showLabel">
     <div
       class="wf-edge-label"
-      :class="{ 'is-traversed': traversed, 'is-error': hasError }"
+      :class="{ 'is-traversed': traversed, 'is-error': hasError, 'is-selected': selected }"
       :style="{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }"
     >
       {{ data.label || fallbackLabel }}
@@ -26,44 +26,128 @@
  * Run colour is applied by the canvas through `data.traversed`: the engine only
  * writes the edges it actually walked (spec 11.2), so a non-traversed edge stays
  * grey — the canvas must never guess which branch "looks" taken.
+ *
+ * 回边（指回上游 / 自环）不走标准 S 形：源在右边、目标在左边，两个口方向相反，
+ * 标准曲线只能折回来压在节点上。回边改成从源节点底部出发的绕行路线，见 edgePath.ts。
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@vue-flow/core'
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow, type EdgeProps } from '@vue-flow/core'
 import type { WorkflowEdge } from './api'
-import { edgeDisplayLabel } from './graphAdapter'
+import { edgeDisplayLabel, isBackEdgeToDraw, isLoopEdge } from './graphAdapter'
+import { arrowPoints, loopPath, type EdgeEndDirection } from './edgePath'
 
 const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorText?: string }>>()
 
 const { t } = useI18n()
+const { getEdges } = useVueFlow()
 
-const path = computed(() => {
+const allEdgePairs = computed(() =>
+  (getEdges.value ?? []).map((e) => ({ from: e.source, to: e.target })),
+)
+
+/**
+ * 这条边要不要画成「绕下面回去」的回边：图上算回边 + 目标确实在源上游一侧。
+ * 只看图上判据的话，二元互指的两条边都会被绕行、画虚线（往下的普通边也中招）。
+ */
+const isBackEdge = computed(() => {
+  const s = props.sourceNode
+  const tn = props.targetNode
+  return isBackEdgeToDraw(
+    allEdgePairs.value,
+    { from: props.source, to: props.target },
+    {
+      fromX: s?.computedPosition?.x,
+      fromY: s?.computedPosition?.y,
+      toX: tn?.computedPosition?.x,
+      toY: tn?.computedPosition?.y,
+    },
+  )
+})
+
+/** 这条回边在全部回边里的序号（按边 id 排序定死），用来给多条回边分道。 */
+const laneIndex = computed(() => {
+  const back = (getEdges.value ?? [])
+    .filter((e) => isLoopEdge(allEdgePairs.value, e.source, e.target))
+    .map((e) => e.id)
+    .sort()
+  const i = back.indexOf(props.id)
+  return i < 0 ? 0 : i
+})
+
+const pathInfo = computed(() => {
+  // 先把 Vue Flow 算好的四个端点读出来：读 props 会让这个 computed 在节点移动
+  // 时重新求值（节点坐标/尺寸本身不是普通响应式属性，不能只盯着它）。
+  const px = { sourceX: props.sourceX, sourceY: props.sourceY, targetX: props.targetX, targetY: props.targetY }
+  if (isBackEdge.value && props.sourceNode && props.targetNode) {
+    const s = props.sourceNode
+    const tn = props.targetNode
+    const sw = s.dimensions?.width ?? 0
+    const sh = s.dimensions?.height ?? 0
+    const th = tn.dimensions?.height ?? 0
+    if (sw > 0 && sh > 0 && th > 0) {
+      return loopPath({
+        // 回边从节点底部中点出发（不从左右句柄走：那两个方向正好相反）。
+        sourceX: s.computedPosition.x + sw / 2,
+        sourceY: s.computedPosition.y + sh,
+        sourceBottom: s.computedPosition.y + sh,
+        targetX: props.targetX,
+        targetY: props.targetY,
+        targetBottom: tn.computedPosition.y + th,
+        targetLeft: tn.computedPosition.x,
+        laneIndex: laneIndex.value,
+      })
+    }
+  }
   const [d] = getBezierPath({
-    sourceX: props.sourceX,
-    sourceY: props.sourceY,
-    targetX: props.targetX,
-    targetY: props.targetY,
+    sourceX: px.sourceX,
+    sourceY: px.sourceY,
+    targetX: px.targetX,
+    targetY: px.targetY,
     sourcePosition: props.sourcePosition,
     targetPosition: props.targetPosition,
     curvature: 0.3,
   })
-  return d
+  return {
+    path: d,
+    labelX: px.sourceX + (px.targetX - px.sourceX) / 2 + 16,
+    labelY: px.sourceY + (px.targetY - px.sourceY) / 2,
+  }
 })
+
+const path = computed(() => pathInfo.value.path)
 
 const traversed = computed(() => !!props.data?.traversed)
 const hasError = computed(() => !!props.data?.errorText)
+const selected = computed(() => !!props.selected)
+
+// 选中必须看得出来:Vue Flow 默认的 .selected 只描一条 #555,还会被这里的行内
+// stroke 盖掉,所以选中态由自己画——主题色 + 加粗。
+const edgeStroke = computed(() =>
+  hasError.value
+    ? 'var(--color-red, #d33)'
+    : selected.value || traversed.value
+      ? 'var(--accent-color)'
+      : 'var(--border-color, #999)',
+)
 
 const edgeStyle = computed(() => ({
-  stroke: hasError.value ? 'var(--color-danger, #d33)' : traversed.value ? 'var(--accent-color)' : 'var(--border-strong, #999)',
-  strokeWidth: traversed.value ? 2.2 : 1.4,
-  strokeDasharray: props.data?.when === 'failure' ? '5 4' : undefined,
+  stroke: edgeStroke.value,
+  strokeWidth: selected.value ? 2.6 : traversed.value ? 2.2 : 1.4,
+  // 失败分支与回边都用虚线：回边靠绕行形状 + 虚线辨认，不再另配色。
+  strokeDasharray: props.data?.when === 'failure' || isBackEdge.value ? '5 4' : undefined,
 }))
+
+/** 箭头方向 = 连线进入节点时走的方向，由目标句柄的位置决定。 */
+const arrowPointsAttr = computed(() =>
+  arrowPoints(props.targetX, props.targetY, props.targetPosition as EdgeEndDirection),
+)
 
 const fallbackLabel = computed(() => (props.data ? edgeDisplayLabel(props.data, t) : ''))
 const showLabel = computed(() => !!fallbackLabel.value || props.selected)
 
-const labelX = computed(() => props.sourceX + (props.targetX - props.sourceX) / 2 + 16)
-const labelY = computed(() => props.sourceY + (props.targetY - props.sourceY) / 2)
+const labelX = computed(() => pathInfo.value.labelX)
+const labelY = computed(() => pathInfo.value.labelY)
 </script>
 
 <style scoped>
@@ -87,7 +171,12 @@ const labelY = computed(() => props.sourceY + (props.targetY - props.sourceY) / 
 }
 
 .wf-edge-label.is-error {
-  border-color: var(--color-danger, #d33);
-  color: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
+  color: var(--color-red, #d33);
+}
+
+.wf-edge-label.is-selected {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
 }
 </style>

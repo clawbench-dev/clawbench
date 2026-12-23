@@ -2144,6 +2144,9 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 		slog.Warn("archive: failed to cancel scheduled messages",
 			slog.String("session", sessionID), slog.String("error", cancelErr.Error()))
 	}
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
+	}
 	return nil
 }
 
@@ -2216,6 +2219,9 @@ func DeleteSession(projectPath, sessionID string) error {
 	)
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
 	}
 	return nil
 }
@@ -3741,7 +3747,13 @@ func HardDeleteSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
+	}
+	return nil
 }
 
 // ReplayMessage is a single message from a LoadSession replay, ready to persist.

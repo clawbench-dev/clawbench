@@ -335,6 +335,12 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   getEmbeddedServer: () => invoke('native:get-embedded-server'),
   /** Stop that server without quitting the app (it outlives a plain quit). */
   stopEmbeddedServer: () => invoke('native:stop-embedded-server'),
+  /** Start it again after a stop (the switcher's 启动 button). */
+  startEmbeddedServer: () => invoke('native:start-embedded-server'),
+  /** Stop + start (the switcher's 重启 button). */
+  restartEmbeddedServer: () => invoke('native:restart-embedded-server'),
+  /** Main-process reachability probe for the switcher's online dot. */
+  probeServerOnline: (url: string) => invoke('native:probe-server-online', url),
   getSavedServerConfig: () => invoke('native:get-saved-server-config'),
   getServerUrl: () => invoke('native:get-server-url'),
   getPassword: () => invoke('native:get-password'),

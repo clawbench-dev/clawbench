@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { joinPath } from '@/utils/path'
+import { buildDirListUrl } from '@/utils/dirList'
 import { appLog } from '@/utils/appLog'
 
 /**
@@ -118,7 +119,13 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
   }
 
   async function fetchLevel(dirPath: string, basePath: string): Promise<LazyTreeNode[]> {
-    const resp = await fetch('/api/dir?path=' + encodeURIComponent(dirPath))
+    // Same endpoint selection as the flat list view (see utils/dirList.ts):
+    // an ABSOLUTE path is a project-external directory and must go through
+    // /api/projects, which /api/dir refuses (it only resolves inside the
+    // project root and answers 400/403 for anything else). Tree mode used to
+    // always hit /api/dir, so browsing outside the project loaded fine in
+    // list mode and failed in tree mode.
+    const resp = await fetch(buildDirListUrl(dirPath))
     if (!resp.ok) throw new Error('list failed')
     const data = await resp.json()
     const items: DirItem[] = Array.isArray(data.items) ? data.items : []

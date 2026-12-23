@@ -75,4 +75,18 @@ describe('terminal header row without a tab bar', () => {
     // Surface comes from the shared rule; a per-panel colour would drift again.
     expect(decls!).not.toMatch(/background:/)
   })
+
+  it('carries the tab bar\'s two action icons (new tab + connection list)', () => {
+    const header = terminalPanel.match(
+      /<div v-if="platformUnsupported \|\| tabs\.length === 0" class="terminal-empty-header">([\s\S]*?)\n    <\/div>/,
+    )
+    expect(header, 'the terminal empty header must exist').not.toBeNull()
+    // Same data-action hooks as the tab bar so one selector covers both states.
+    expect(header![1]).toContain('data-action="new-tab"')
+    expect(header![1]).toContain('data-action="conn-list"')
+    expect(header![1]).toContain("openAddMenu($event)")
+    expect(header![1]).toContain("openConnList($event)")
+    // Never shown on a platform with no terminal at all.
+    expect(header![1]).toMatch(/<template v-if="!platformUnsupported">/)
+  })
 })

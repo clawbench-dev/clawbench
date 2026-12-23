@@ -43,7 +43,7 @@ func IsSupportedFile(name string) bool {
 // ones (see excalidrawExts). Package-level rather than a per-call literal so the
 // slice is not rebuilt on every call.
 var textExts = []string{
-	".md", ".markdown",
+	".md", ".markdown", ".mdx", ".mdc",
 	".json", ".jsonc", ".json5",
 	".yaml", ".yml",
 	".toml",

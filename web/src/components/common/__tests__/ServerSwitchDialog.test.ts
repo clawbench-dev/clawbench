@@ -15,7 +15,7 @@ const i18n = createI18n({
   locale: 'en',
   messages: {
     en: {
-      common: { loading: 'Loading...', cancel: 'Cancel', copied: 'Copied' },
+      common: { loading: 'Loading...', cancel: 'Cancel', copied: 'Copied', edit: 'Edit', delete: 'Delete' },
       login: {
         logout: 'Logout',
         passwordPlaceholder: 'Password',
@@ -42,7 +42,6 @@ const i18n = createI18n({
         running: 'Running',
         stopped: 'Not running',
         configure: 'Server setup',
-        manageLead: 'Add, rename or remove server addresses here.',
         addServer: 'Add server',
         keepPassword: 'Leave blank to keep the current password',
         deleteConfirm: 'Delete the server "{name}"?',
@@ -50,6 +49,12 @@ const i18n = createI18n({
         addressExists: 'That address is already in the list',
         copyAddress: 'Copy address',
         copyFailed: 'Failed to copy the address',
+        embeddedBadge: 'Built-in',
+        online: 'Online',
+        offline: 'Offline',
+        start: 'Start',
+        restart: 'Restart',
+        startFailed: 'Failed to start the built-in server',
       },
     },
   },
@@ -63,7 +68,10 @@ function mountDialog() {
     props: { open: true },
     global: {
       plugins: [i18n],
-      stubs: { ChevronRight: true, Copy: true, LogOut: true, Pencil: true, Plus: true, Server: true, Settings: true, Trash2: true },
+      stubs: {
+        Copy: true, LogOut: true, MonitorSmartphone: true, Pencil: true, Play: true,
+        Plus: true, RotateCw: true, Server: true, Trash2: true,
+      },
     },
   })
 }
@@ -78,6 +86,7 @@ function installNative(overrides: Record<string, unknown> = {}) {
     saveServerNamed: vi.fn(),
     removeServer: vi.fn(),
     showServerDialog: vi.fn(),
+    probeServerOnline: vi.fn(async () => true),
     ...overrides,
   }
   ;(window as unknown as { ClawBenchNative: unknown }).ClawBenchNative = native
@@ -133,7 +142,7 @@ describe('ServerSwitchDialog', () => {
     wrapper.unmount()
   })
 
-  it('asks for a password only when the entry has none, then saves and connects', async () => {
+  it('asks for a password inside the row when the entry has none, then saves and connects', async () => {
     const native = installNative({
       getServerList: () => JSON.stringify([
         { url: currentUrl, password: 'current-pass' },
@@ -148,16 +157,40 @@ describe('ServerSwitchDialog', () => {
 
     const input = document.body.querySelector('.server-switch__password-input') as HTMLInputElement
     expect(input).toBeTruthy()
+    // The ask lives inside the row itself, not in a form at the bottom.
+    expect(input.closest('.server-switch__row')).toBeTruthy()
     expect(native.connectToServer).not.toHaveBeenCalled()
 
     input.value = 'typed-pass'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    ;(document.body.querySelector('.server-switch__password button') as HTMLButtonElement).click()
+    ;(document.body.querySelector('.server-switch__row--auth .server-switch__connect') as HTMLButtonElement).click()
     await flushPromises()
 
     expect(native.saveServerNamed).toHaveBeenCalledWith(otherUrl, 'typed-pass', 'Other')
     expect(native.connectToServer).toHaveBeenCalledWith(otherUrl, 'typed-pass')
+    wrapper.unmount()
+  })
+
+  it('can cancel the in-row password prompt', async () => {
+    const native = installNative({
+      getServerList: () => JSON.stringify([
+        { url: currentUrl, password: 'current-pass' },
+        { url: otherUrl, password: '', name: 'Other' },
+      ]),
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    ;(document.body.querySelectorAll('.server-switch__row')[1] as HTMLButtonElement).click()
+    await flushPromises()
+    expect(document.body.querySelector('.server-switch__password-input')).toBeTruthy()
+
+    ;(document.body.querySelector('.server-switch__row--auth .fbtn') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(document.body.querySelector('.server-switch__password-input')).toBeNull()
+    expect(native.connectToServer).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -202,37 +235,32 @@ describe('ServerSwitchDialog', () => {
       wrapper.unmount()
     })
 
-    it('does not switch when the click merely ends a text selection', async () => {
-      const native = installNative()
+    it('puts the copy button beside the edit button, not at the address', async () => {
+      installNative()
       const wrapper = mountDialog()
       await flushPromises()
 
-      const urlEl = document.body.querySelectorAll('.server-switch__url')[1]
-      const range = document.createRange()
-      range.selectNodeContents(urlEl)
-      const selection = window.getSelection()!
-      selection.removeAllRanges()
-      selection.addRange(range)
-
-      const row = document.body.querySelectorAll('.server-switch__row')[1] as HTMLElement
-      row.click()
-      await flushPromises()
-
-      expect(native.connectToServer).not.toHaveBeenCalled()
-      selection.removeAllRanges()
+      const row = document.body.querySelectorAll('.server-switch__row')[1]
+      // The address line holds only the text — no button inside it.
+      const address = row.querySelector('.server-switch__address')!
+      expect(address.querySelectorAll('button')).toHaveLength(0)
+      // Copy is the first of the three row actions (before copy/edit? order:
+      // copy, edit, delete).
+      const actions = row.querySelectorAll('.server-switch__action')
+      expect(actions).toHaveLength(3)
+      expect(actions[0].classList.contains('server-switch__copy')).toBe(true)
       wrapper.unmount()
     })
 
-    it('does not switch when the address itself is clicked', async () => {
+    it('switches when the address text itself is clicked', async () => {
       const native = installNative()
       const wrapper = mountDialog()
       await flushPromises()
 
-      window.getSelection()?.removeAllRanges()
       ;(document.body.querySelectorAll('.server-switch__url')[1] as HTMLElement).click()
       await flushPromises()
 
-      expect(native.connectToServer).not.toHaveBeenCalled()
+      expect(native.connectToServer).toHaveBeenCalledWith(otherUrl, 'other-pass')
       wrapper.unmount()
     })
 
@@ -250,16 +278,77 @@ describe('ServerSwitchDialog', () => {
     })
   })
 
-  describe('managing servers in the dialog', () => {
+  describe('online status dot', () => {
+    it('shows a green dot for answers and an amber one for no answer, with the wording on hover', async () => {
+      installNative({
+        probeServerOnline: vi.fn(async (url: string) => url !== otherUrl),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const dots = document.body.querySelectorAll('.server-switch__online')
+      expect(dots).toHaveLength(2)
+      expect(dots[0].classList.contains('is-online')).toBe(true)
+      expect(dots[0].getAttribute('title')).toBe('Online')
+      expect(dots[1].classList.contains('is-offline')).toBe(true)
+      expect(dots[1].getAttribute('title')).toBe('Offline')
+      wrapper.unmount()
+    })
+
+    it('sits right in front of the row text, not among the row actions', async () => {
+      installNative()
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const rows = document.body.querySelectorAll('.server-switch__row')
+      // Named entry: dot leads the name line.
+      const name = rows[1].querySelector('.server-switch__name')!
+      expect(name.firstElementChild!.classList.contains('server-switch__online')).toBe(true)
+      // Unnamed entry: dot leads the address line instead.
+      const address = rows[0].querySelector('.server-switch__address')!
+      expect(address.firstElementChild!.classList.contains('server-switch__online')).toBe(true)
+      // Nothing beside the buttons any more.
+      expect(rows[1].querySelector(':scope > .server-switch__online')).toBeNull()
+      expect(rows[0].querySelector(':scope > .server-switch__online')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('leads the built-in row name too, before the 内嵌 badge', async () => {
+      installNative({
+        getEmbeddedServer: () => JSON.stringify({
+          url: 'http://127.0.0.1:20000',
+          password: 'built-in-pass',
+          running: true,
+        }),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const row = document.body.querySelector('.server-switch__row--embedded')!
+      const name = row.querySelector('.server-switch__name')!
+      expect(name.firstElementChild!.classList.contains('server-switch__online')).toBe(true)
+      expect(name.querySelector('.server-switch__name-text')).toBeTruthy()
+      expect(row.querySelector(':scope > .server-switch__online')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('uses the own probe in the main process when the host provides one', async () => {
+      const probe = vi.fn(async () => true)
+      installNative({ probeServerOnline: probe })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      expect(probe).toHaveBeenCalledWith(currentUrl)
+      expect(probe).toHaveBeenCalledWith(otherUrl)
+      wrapper.unmount()
+    })
+  })
+
+  describe('row editing without a separate manage screen', () => {
     beforeEach(() => {
       confirmMock.mockClear()
       confirmMock.mockResolvedValue(true)
     })
-
-    async function openManage() {
-      ;(document.body.querySelector('.server-switch__configure') as HTMLElement).click()
-      await flushPromises()
-    }
 
     async function typeInto(selector: string, index: number, value: string) {
       const input = document.body.querySelectorAll(selector)[index] as HTMLInputElement
@@ -268,68 +357,50 @@ describe('ServerSwitchDialog', () => {
       await flushPromises()
     }
 
-    // 设置 › 关于 › 服务器配置 进来时直接在管理屏：用户来的是「配置」，
-    // 不是「切换」，先让他多点一次「配置」按钮是多余的一步。
-    it('opens straight on the manage screen when manageOnOpen is set', async () => {
+    function editRow(index: number) {
+      const row = document.body.querySelectorAll('.server-switch__row')[index]
+      ;(row.querySelector('.server-switch__action--edit') as HTMLElement).click()
+    }
+
+    it('has no separate configure screen: the edit pencil is on each row', async () => {
       installNative()
-      const wrapper = mount(ServerSwitchDialog, {
-        props: { open: true, manageOnOpen: true },
-        global: {
-          plugins: [i18n],
-          stubs: { ChevronRight: true, Copy: true, LogOut: true, Pencil: true, Plus: true, Server: true, Settings: true, Trash2: true },
-        },
-      })
+      const wrapper = mountDialog()
       await flushPromises()
 
-      expect(document.body.querySelector('.server-switch__manage')).toBeTruthy()
-      expect(document.body.querySelectorAll('.server-switch__row--manage')).toHaveLength(2)
       expect(document.body.querySelector('.server-switch__configure')).toBeNull()
+      expect(document.body.querySelector('.server-switch__manage')).toBeNull()
+      const rows = document.body.querySelectorAll('.server-switch__row')
+      // copy + edit + delete
+      expect(rows[1].querySelectorAll('.server-switch__action')).toHaveLength(3)
       wrapper.unmount()
     })
 
-    it('switches to the editor without leaving the app, and back', async () => {
+    it('expands the row being edited in place', async () => {
+      installNative()
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      editRow(1)
+      await flushPromises()
+
+      const rows = document.body.querySelectorAll('.server-switch__row')
+      expect(rows).toHaveLength(2)
+      expect(rows[1].classList.contains('is-editing')).toBe(true)
+      expect(rows[1].querySelectorAll('.server-switch__input')).toHaveLength(3)
+      expect((rows[1].querySelectorAll('.server-switch__input')[1] as HTMLInputElement).value).toBe(otherUrl)
+      expect(rows[0].classList.contains('is-editing')).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('clicking the pencil does not switch servers', async () => {
       const native = installNative()
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-
-      expect(document.body.querySelector('.server-switch__manage')).toBeTruthy()
-      expect(document.body.querySelectorAll('.server-switch__row--manage')).toHaveLength(2)
-      // No native page is asked for: the editing happens right here.
-      expect(native.showServerDialog).not.toHaveBeenCalled()
-
-      ;(document.body.querySelector('.server-switch__done') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
-      expect(document.body.querySelector('.server-switch__manage')).toBeNull()
-      expect(document.body.querySelectorAll('.server-switch__row')).toHaveLength(2)
-      wrapper.unmount()
-    })
-
-    it('expands the row being edited instead of drawing a second card', async () => {
-      installNative()
-      const wrapper = mountDialog()
-      await flushPromises()
-
-      await openManage()
-      expect(document.body.querySelectorAll('.server-switch__row--manage')).toHaveLength(2)
-
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
-      await flushPromises()
-
-      // Still two cards: the second one IS the editor, not an extra panel below it.
-      const rows = document.body.querySelectorAll('.server-switch__row--manage')
-      expect(rows).toHaveLength(2)
-      expect(rows[1].classList.contains('is-editing')).toBe(true)
-      expect(rows[1].querySelectorAll('.server-switch__input')).toHaveLength(3)
-      // The row being edited keeps showing which server it is: its address is
-      // the field's own value.
-      expect((rows[1].querySelectorAll('.server-switch__input')[1] as HTMLInputElement).value).toBe(otherUrl)
-      // The untouched row stays read-only and keeps its buttons.
-      expect(rows[0].classList.contains('is-editing')).toBe(false)
-      expect(rows[0].querySelectorAll('.server-switch__action')).toHaveLength(2)
-      expect(rows[1].querySelectorAll('.server-switch__action')).toHaveLength(0)
+      expect(native.connectToServer).not.toHaveBeenCalled()
       wrapper.unmount()
     })
 
@@ -338,12 +409,11 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 0, 'Renamed')
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 0, 'Renamed')
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).toHaveBeenCalledWith(otherUrl, 'other-pass', 'Renamed')
@@ -355,12 +425,11 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 2, 'new-pass')
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 2, 'new-pass')
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).toHaveBeenCalledWith(otherUrl, 'new-pass', 'Other')
@@ -372,18 +441,14 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
       const moved = 'https://192.168.1.50:20000'
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, moved)
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, moved)
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
-      // Written at the new address (name and credential carried over), old
-      // address dropped — and no navigation, since this is not the server we
-      // are connected to.
       expect(native.saveServerNamed).toHaveBeenCalledWith(moved, 'other-pass', 'Other')
       expect(native.removeServer).toHaveBeenCalledWith(otherUrl)
       expect(native.connectToServer).not.toHaveBeenCalled()
@@ -395,21 +460,37 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
       // Row 0 is the server this window is served from.
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[0].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(0)
       await flushPromises()
 
       const moved = 'https://192.168.1.60:20000'
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, moved)
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, moved)
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).toHaveBeenCalledWith(moved, 'current-pass', '')
       expect(native.removeServer).toHaveBeenCalledWith(currentUrl)
-      // The shell's active pointer has to move too, or every later launch dials
-      // the abandoned address.
       expect(native.connectToServer).toHaveBeenCalledWith(moved, 'current-pass')
+      wrapper.unmount()
+    })
+
+    it('connects to the edited server from inside the editor', async () => {
+      const native = installNative()
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      editRow(1)
+      await flushPromises()
+
+      const moved = 'https://192.168.1.70:20000'
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, moved)
+      const actions = Array.from(document.body.querySelectorAll('.server-switch__row.is-editing .server-switch__editor-actions button')) as HTMLButtonElement[]
+      actions.find(b => b.textContent?.includes('Connect'))!.click()
+      await flushPromises()
+
+      expect(native.saveServerNamed).toHaveBeenCalledWith(moved, 'other-pass', 'Other')
+      expect(native.connectToServer).toHaveBeenCalledWith(moved, 'other-pass')
       wrapper.unmount()
     })
 
@@ -418,12 +499,11 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, currentUrl)
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, currentUrl)
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).not.toHaveBeenCalled()
@@ -436,12 +516,11 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelector('.server-switch__action') as HTMLElement).click()
+      editRow(1)
       await flushPromises()
 
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, 'not a url')
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, 'not a url')
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).not.toHaveBeenCalled()
@@ -454,15 +533,14 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
       ;(document.body.querySelector('.server-switch__add') as HTMLElement).click()
       await flushPromises()
 
       const url = 'http://192.168.1.9:20000'
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 0, 'Office')
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, url)
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 2, 'office-pass')
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 0, 'Office')
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, url)
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 2, 'office-pass')
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).toHaveBeenCalledWith(url, 'office-pass', 'Office')
@@ -474,14 +552,11 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
       ;(document.body.querySelector('.server-switch__add') as HTMLElement).click()
       await flushPromises()
 
-      // A bare IPv6 literal has nowhere to attach a port, so it is refused
-      // rather than saved as an address the shell could never open.
-      await typeInto('.server-switch__row--manage.is-editing .server-switch__input', 1, '240e:390:1234:5678::123')
-      ;(document.body.querySelector('.server-switch__row--manage.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
+      await typeInto('.server-switch__row.is-editing .server-switch__input', 1, '240e:390:1234:5678::123')
+      ;(document.body.querySelector('.server-switch__row.is-editing') as HTMLFormElement).dispatchEvent(new Event('submit'))
       await flushPromises()
 
       expect(native.saveServerNamed).not.toHaveBeenCalled()
@@ -494,8 +569,8 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelectorAll('.server-switch__action')[1] as HTMLElement).click()
+      const row = document.body.querySelectorAll('.server-switch__row')[1]
+      ;(row.querySelector('.server-switch__action--delete') as HTMLElement).click()
       await flushPromises()
 
       expect(confirmMock).toHaveBeenCalledWith('Delete the server "Other"?', { dangerous: true })
@@ -509,8 +584,8 @@ describe('ServerSwitchDialog', () => {
       const wrapper = mountDialog()
       await flushPromises()
 
-      await openManage()
-      ;(document.body.querySelectorAll('.server-switch__row--manage')[1].querySelectorAll('.server-switch__action')[1] as HTMLElement).click()
+      const row = document.body.querySelectorAll('.server-switch__row')[1]
+      ;(row.querySelector('.server-switch__action--delete') as HTMLElement).click()
       await flushPromises()
 
       expect(native.removeServer).not.toHaveBeenCalled()
@@ -535,7 +610,6 @@ describe('ServerSwitchDialog', () => {
       const rows = document.body.querySelectorAll('.server-switch__row')
       expect(rows).toHaveLength(3)
       expect(rows[0].textContent).toContain('This device')
-      expect(rows[0].textContent).toContain('Running')
 
       ;(rows[0] as HTMLButtonElement).click()
       await flushPromises()
@@ -563,14 +637,107 @@ describe('ServerSwitchDialog', () => {
       const builtInRows = builtInSection.querySelectorAll('.server-switch__row')
       expect(builtInRows).toHaveLength(1)
       expect(builtInRows[0].classList.contains('server-switch__row--embedded')).toBe(true)
+      // The badge marks it as the server the app ships with.
+      expect(builtInRows[0].textContent).toContain('Built-in')
 
-      // The saved rows stay in the ordinary list; the built-in one is not there.
       const savedList = document.body.querySelector('.server-switch__list')!
       expect(savedList.querySelectorAll('.server-switch__row')).toHaveLength(2)
       expect(savedList.textContent).not.toContain('This device')
       expect(document.body.querySelector('.server-switch__section-title')).toBeTruthy()
       expect(document.body.querySelector('.server-switch__divider')).toBeTruthy()
 
+      wrapper.unmount()
+    })
+
+    it('offers restart only on the built-in server row', async () => {
+      installNative({
+        getEmbeddedServer: () => JSON.stringify({
+          url: builtInUrl,
+          password: 'built-in-pass',
+          running: true,
+        }),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const rows = document.body.querySelectorAll('.server-switch__row')
+      expect(rows[0].querySelector('.server-switch__power')?.textContent).toContain('Restart')
+      expect(rows[1].querySelector('.server-switch__power')).toBeNull()
+      expect(rows[2].querySelector('.server-switch__power')).toBeNull()
+      // No pencil/trash on the built-in row either — only its copy button.
+      expect(rows[0].querySelector('.server-switch__action--edit')).toBeNull()
+      expect(rows[0].querySelector('.server-switch__action--delete')).toBeNull()
+      expect(rows[0].querySelectorAll('.server-switch__action')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('offers start when the built-in server is stopped, and starts it', async () => {
+      let running = false
+      const native = installNative({
+        getEmbeddedServer: () => JSON.stringify({
+          url: builtInUrl,
+          password: 'built-in-pass',
+          running,
+        }),
+        startEmbeddedServer: vi.fn(async () => {
+          running = true
+          return JSON.stringify({ ok: true, url: builtInUrl })
+        }),
+        restartEmbeddedServer: vi.fn(),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const powerBtn = document.body.querySelector('.server-switch__row .server-switch__power') as HTMLButtonElement
+      expect(powerBtn.textContent).toContain('Start')
+      powerBtn.click()
+      await flushPromises()
+
+      expect(native.startEmbeddedServer).toHaveBeenCalled()
+      expect(native.restartEmbeddedServer).not.toHaveBeenCalled()
+
+      const after = document.body.querySelector('.server-switch__row .server-switch__power') as HTMLButtonElement
+      expect(after.textContent).toContain('Restart')
+      wrapper.unmount()
+    })
+
+    it('restarts the built-in server when it is running', async () => {
+      const native = installNative({
+        getEmbeddedServer: () => JSON.stringify({
+          url: builtInUrl,
+          password: 'built-in-pass',
+          running: true,
+        }),
+        startEmbeddedServer: vi.fn(),
+        restartEmbeddedServer: vi.fn(async () => JSON.stringify({ ok: true, url: builtInUrl })),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      ;(document.body.querySelector('.server-switch__row .server-switch__power') as HTMLElement).click()
+      await flushPromises()
+
+      expect(native.restartEmbeddedServer).toHaveBeenCalled()
+      expect(native.startEmbeddedServer).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('talks the failure message when the start is refused', async () => {
+      installNative({
+        getEmbeddedServer: () => JSON.stringify({
+          url: builtInUrl,
+          password: 'built-in-pass',
+          running: false,
+        }),
+        startEmbeddedServer: vi.fn(async () => JSON.stringify({ ok: false, error: 'nope' })),
+      })
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      ;(document.body.querySelector('.server-switch__row .server-switch__power') as HTMLElement).click()
+      await flushPromises()
+
+      expect(document.body.querySelector('.server-switch__error')?.textContent).toBe('nope')
       wrapper.unmount()
     })
 
@@ -588,7 +755,6 @@ describe('ServerSwitchDialog', () => {
       await flushPromises()
 
       const rows = document.body.querySelectorAll('.server-switch__row')
-      expect(rows[0].textContent).toContain('Not running')
 
       ;(rows[0] as HTMLButtonElement).click()
       await flushPromises()
@@ -605,7 +771,7 @@ describe('ServerSwitchDialog', () => {
 
       const rows = document.body.querySelectorAll('.server-switch__row')
       expect(rows).toHaveLength(2)
-      expect(document.body.querySelector('.server-switch__status')).toBeNull()
+      expect(document.body.querySelector('.server-switch__section--embedded')).toBeNull()
       wrapper.unmount()
     })
   })

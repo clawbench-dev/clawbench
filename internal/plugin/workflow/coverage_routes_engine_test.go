@@ -212,7 +212,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 确认中止。
 	abortRun := &Run{
-		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmScriptGraph(), Status: RunWaitingApproval,
 		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
 	}
 	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}

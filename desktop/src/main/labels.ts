@@ -334,6 +334,7 @@ export interface ScreenshotLabels {
   arrow: string
   pen: string
   text: string
+  number: string
   mosaic: string
   undo: string
   /** Label for the brush-width control and the wheel HUD. */
@@ -364,6 +365,13 @@ export interface ScreenshotLabels {
   hotkeyTakenTitle: string
   hotkeyTakenMessage: string
   hotkeyInvalid: string
+  /** Hint while the pointer is picking a window / a control inside it. */
+  pickWindowHint: string
+  pickElementHint: string
+  /** Toolbar button that (re)starts element picking inside the picked window. */
+  pickElement: string
+  /** No window under the pointer (the desktop itself). */
+  pickNothing: string
 }
 
 /** Resolve the screenshot strings from a raw locale string. */
@@ -377,6 +385,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       arrow: '箭头',
       pen: '画笔',
       text: '文字',
+      number: '编号',
       mosaic: '马赛克',
       undo: '撤销',
       brushSize: '粗细',
@@ -403,6 +412,10 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       hotkeyTakenTitle: '快捷键不可用',
       hotkeyTakenMessage: '这个组合已被其他程序占用，请换一个。',
       hotkeyInvalid: '这个快捷键无法使用，请换一个。',
+      pickWindowHint: '移到窗口上单击选中 · Tab 选控件 · Esc 取消',
+      pickElementHint: '单击选中控件 · Tab 换窗口 · Esc 取消',
+      pickElement: '选控件',
+      pickNothing: '这里没有窗口',
     }
   }
   return {
@@ -413,6 +426,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     arrow: 'Arrow',
     pen: 'Pen',
     text: 'Text',
+    number: 'Number',
     mosaic: 'Mosaic',
     undo: 'Undo',
     brushSize: 'Size',
@@ -439,6 +453,10 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     hotkeyTakenTitle: 'Shortcut unavailable',
     hotkeyTakenMessage: 'Another program already uses this combination. Choose another.',
     hotkeyInvalid: 'This shortcut cannot be used. Choose another.',
+    pickWindowHint: 'Click a window to select it · Tab for controls · Esc to cancel',
+    pickElementHint: 'Click a control to select it · Tab for another window · Esc to cancel',
+    pickElement: 'Pick controls',
+    pickNothing: 'No window here',
   }
 }
 

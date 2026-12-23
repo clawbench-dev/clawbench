@@ -76,7 +76,9 @@ const TAB_HEADER_GLYPHS: Record<string, string[]> = {
   browser: ['src/components/browser/BrowserPanel.vue'],
   tasks: ['src/components/task/TaskBreadcrumb.vue'],
   terminal: ['src/components/terminal/TerminalPanelContent.vue'],
-  stats: ['src/components/stats/StatsTabHost.vue'],
+  // The stats tab's header row is the shared PanelTabBar (it renders the glyph
+  // wrapper itself); StatsTabHost only supplies the glyph through the slot.
+  stats: ['src/components/common/PanelTabBar.vue'],
   mail: [
     'src/components/mail/MailPanel.vue',
     'src/components/mail/MailFolderBar.vue',
@@ -96,6 +98,7 @@ const TAB_HEADER_GLYPHS: Record<string, string[]> = {
   proxy: ['src/components/proxy/ProxyPanelContent.vue'],
   workflow: ['src/components/workflow/WorkflowList.vue'],
   notifications: ['src/components/notifications/NotificationsPanelContent.vue'],
+  workflow: ['src/components/workflow/WorkflowList.vue'],
   settings: [
     'src/components/settings/SettingsPage.vue',
     'src/components/settings/SettingsBreadcrumb.vue',

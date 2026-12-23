@@ -164,3 +164,41 @@ func TestModelListState_KeepsABarePickWhenTheNameIsAmbiguous(t *testing.T) {
 		t.Fatalf("currentModelId = %q, want the bare pick kept as-is", state.CurrentModelID)
 	}
 }
+
+// An UNBOUND built-in agent (issue #753 removed the binding — the provider
+// travels in the model id) with no preferred model must still run: the default
+// comes from the configured providers. This is the exact shape of the reported
+// failure — a session created in the background carries no model id, so the
+// turn falls back to the agent default and used to fail with "no model
+// provider configured".
+func TestBuildClient_UnboundAgentWithNoPreferredModelUsesAConfiguredProvider(t *testing.T) {
+	var hits int32
+	srv := sseServer(t, &hits)
+
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 1, Name: "A-gateway", Protocol: model.ProviderProtocolOpenAI,
+		WireAPI: model.ProviderWireChat,
+		BaseURL: srv.URL, APIKey: "k1", Models: []string{"gw-default", "gw-other"}, DefaultModel: "gw-default",
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	agent := &model.Agent{ID: "builtin-unbound", Backend: BackendID, BuiltinBackend: true}
+	client, modelID, err := buildClient(agent, "", "")
+	require.NoError(t, err, "an unbound agent with configured providers must not refuse the turn")
+	assert.Equal(t, "gw-default", modelID, "the provider's own default model is what runs")
+
+	drain(t, client)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hits), "the configured provider must serve the turn")
+}
+
+// With no configured provider at all the message must stay the "no provider"
+// one — that is the only case where it is actually true.
+func TestBuildClient_UnboundAgentWithNoProvidersStillRefuses(t *testing.T) {
+	model.ReplaceProviders(nil)
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	agent := &model.Agent{ID: "builtin-unbound-none", Backend: BackendID, BuiltinBackend: true}
+	_, _, err := buildClient(agent, "", "")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errNoProvider)
+}

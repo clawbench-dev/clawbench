@@ -685,6 +685,96 @@ describe('SessionList', () => {
     expect(wrapper.vm.visibleRows[0].running).toBe(true)
   })
 
+  describe('workflow rows', () => {
+    const workflowSession = {
+      id: 'w1',
+      title: 'Flow run',
+      createdAt: '2025-01-01',
+      updatedAt: '2025-01-05',
+      agentId: 'agent-host',
+      backend: 'cli',
+      sessionType: 'workflow',
+      model: 'gpt-4',
+    }
+
+    it('puts the workflow stack in the meta row where the agent chip sits, styled like a group row', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const wfRow = wrapper.find('[data-session-id="w1"]')
+      // Same slot and same chip as a group row: the meta line, after the time.
+      const meta = wfRow.find('.session-item-meta')
+      expect(meta.find('.session-item-group').exists()).toBe(true)
+      expect(meta.element.firstElementChild.className).toContain('session-item-time')
+      // No "工作流" text tag any more — the stack alone identifies the row.
+      expect(wfRow.find('.session-item-workflow').exists()).toBe(false)
+      expect(wfRow.text()).not.toContain('session.workflowTag')
+      // Neither the title line nor the meta line carries an agent chip.
+      expect(wfRow.find('.session-item-header .session-item-group').exists()).toBe(false)
+      expect(wfRow.find('.session-item-agent').exists()).toBe(false)
+      // The model chip is suppressed for workflow rows too.
+      expect(wfRow.find('.session-item-model').exists()).toBe(false)
+
+      // Plain row keeps its agent chip in the meta row.
+      const plainRow = wrapper.find('[data-session-id="s1"]')
+      expect(plainRow.find('.session-item-meta .session-item-agent').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('replaces the workflow glyph with the stacked-agent preview of the flow graph', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: ['agent-1', 'agent-2'] }] }),
+          })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      // The list watcher debounces the run/workflow refresh by 300ms.
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const chip = wrapper.find('[data-session-id="w1"] .session-item-group')
+      expect(chip.find('.group-member-stack').exists()).toBe(true)
+      expect(chip.find('.avatar-stack').exists()).toBe(true)
+      // One disc per distinct agent in the graph (2).
+      expect(chip.findAll('.avatar-disc').length).toBe(2)
+      wrapper.unmount()
+    })
+
+    it('has no row menu on a workflow run row — its actions are the run\'s, not the user\'s', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      // 运行会话行没有 ⋮ 菜单：置顶/重命名/标签/分享/归档/删除对一条运行会话
+      // 都没有意义（服务端也会拒绝），整行由运行本身管理。
+      expect(wrapper.find('[data-session-id="w1"] .session-more-btn').exists()).toBe(false)
+      // Plain row keeps it.
+      expect(wrapper.find('[data-session-id="s1"] .session-more-btn').exists()).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
   describe('group rows', () => {
     const groupSession = {
       id: 'g1',

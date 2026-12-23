@@ -453,11 +453,34 @@ func cancelRunsForWorkflow(workflowID string) {
 	}
 }
 
+// cancelRunsForSession 取消某条运行会话对应的未结束运行（会话归档/删除时调用）。
+//
+// 会话看不到之后，它对应的运行再也收不到回答，也点不到取消；不结束它就会
+// 永远停在 waiting_input 之类的非终态，画布「有未结束运行就只读」的判断
+// 永远成立，那个流程从此编不了。
+func cancelRunsForSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	ids, err := activeRunIDsForSession(sessionID)
+	if err != nil {
+		slog.Warn("workflow: list active runs for session failed", "session", sessionID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		if err := CancelRun(id); err != nil {
+			slog.Warn("workflow: cancel run for hidden session failed", "run", id, "err", err)
+		}
+	}
+}
+
 // ChatWithNode 在节点自己的会话里发一条消息（像单聊一样追问该步骤的智能体）。
 //
 // 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
 // 都落在运行会话里，并带该节点的 speaker 归属，节点视图据此过滤。
-func ChatWithNode(runID, nodeID, message string, iteration *int) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+// 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），直接取最新一条
+// 带会话的记录。
+func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
 	if message == "" {
 		return &GraphError{Status: 400, Msg: "message is empty"}
@@ -480,7 +503,7 @@ func ChatWithNode(runID, nodeID, message string, iteration *int) error { //nolin
 			return errNotFound
 		}
 	}
-	row, err := nodeRowWithSession(runID, nodeID, iteration)
+	row, err := latestNodeWithSession(runID, nodeID)
 	if err != nil {
 		return err
 	}
@@ -714,35 +737,23 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 // ConfirmNode 处理确认点（规格 9.5）。
 //
 // 三种动作：approve（放行）、reject（打回上游重做）、abort（中止）。
-// 「返工次数已用完」那张卡（kind=budget）的 approve 语义是人工放行一次：
-// 把 target 及其后代重置后重跑，不再消耗返工预算。
-func ConfirmNode(runID, nodeID, action, comment string, attachments []model.FileEntry) (*Run, error) {
+// 打回退到哪一步也由用户当场选（rejectTo 必须是本节点的上游专家节点）：
+// 图里不再有「打回目标」和「最多返工次数」两个配置项，想打回几次就几次。
+func ConfirmNode(runID, nodeID, action, comment, rejectTo string, attachments []model.FileEntry) (*Run, error) {
 	run, err := loadApprovalRun(runID, nodeID, action)
 	if err != nil {
 		return nil, err
 	}
-	validateReject := func() error {
-		if strings.TrimSpace(comment) == "" {
-			return &GraphError{Status: 400, Msg: "reject requires a comment"}
-		}
-		if targetOf(run.Snapshot, nodeID) == "" {
-			// 没有配置打回目标：拒绝没有意义，直接告诉用户。
-			return &GraphError{Status: 400, Msg: "this confirm point has no reject target"}
-		}
-		return nil
-	}
 	if action == "reject" {
-		if err := validateReject(); err != nil {
-			return nil, err
+		if strings.TrimSpace(comment) == "" {
+			return nil, &GraphError{Status: 400, Msg: "reject requires a comment"}
 		}
-		if budgetExhausted(run, nodeID) {
-			// 已经因为预算用尽转过人工、再打回一次：直接失败，不再写卡（规格 9.5）。
-			writeConfirmResult(run, nodeID, action, comment)
-			return failOverRework(run, nodeID)
+		if err := validateRejectTarget(run.Snapshot, nodeID, rejectTo); err != nil {
+			return nil, err
 		}
 	}
 
-	writeConfirmResult(run, nodeID, action, comment)
+	writeConfirmResult(run, nodeID, action, comment, rejectTo)
 	run.State.ensure()
 
 	switch action {
@@ -753,11 +764,9 @@ func ConfirmNode(runID, nodeID, action, comment string, attachments []model.File
 		}
 		return run, nil
 	case "approve":
-		applyApprove(run, nodeID, comment)
+		resumeAfterApproval(run, nodeID)
 	case "reject":
-		if err := applyReject(run, nodeID, comment); err != nil {
-			return nil, err
-		}
+		applyReject(run, nodeID, rejectTo, comment)
 	}
 
 	run.State.ensure()
@@ -766,6 +775,28 @@ func ConfirmNode(runID, nodeID, action, comment string, attachments []model.File
 	}
 	StartRun(run)
 	return run, nil
+}
+
+// validateRejectTarget 校验用户当场选的打回目标：必须是确认节点的上游专家节点。
+//
+// 与图校验同一口径（打回只能把流程送回前面的专家步骤重做），只是判定时机从
+// 「保存图」挪到了「点打回」——目标现在由用户当场选。
+func validateRejectTarget(g Graph, nodeID, targetID string) error {
+	if strings.TrimSpace(targetID) == "" {
+		return &GraphError{Status: 400, Msg: "reject requires a target step"}
+	}
+	idx := newNodeIndex(g)
+	target, ok := idx.byID[targetID]
+	if !ok {
+		return &GraphError{Status: 400, Msg: "reject target does not exist: " + targetID}
+	}
+	if !idx.isAncestor(targetID, nodeID) {
+		return &GraphError{Status: 400, Msg: "reject target must be upstream: " + targetID}
+	}
+	if target.Type != NodeTypeAgent {
+		return &GraphError{Status: 400, Msg: "reject target must be an agent step: " + targetID}
+	}
+	return nil
 }
 
 // loadApprovalRun 读出运行并校验「这个运行/节点确实停在确认点、动作合法」。
@@ -799,34 +830,10 @@ func validateConfirmAction(_ *Run, _ string, action string) error {
 	}
 }
 
-// applyApprove 放行：预算用尽时按「人工放行一次」重置上游，否则正常续跑出边。
-func applyApprove(run *Run, nodeID, comment string) {
-	if budgetExhausted(run, nodeID) {
-		resetForRework(run, nodeID, targetOf(run.Snapshot, nodeID), comment)
-		return
-	}
-	resumeAfterApproval(run, nodeID)
-}
-
-// applyReject 打回：记一次返工并重置上游；超过上限直接失败。
-func applyReject(run *Run, nodeID, comment string) error {
-	if strings.TrimSpace(comment) == "" {
-		return &GraphError{Status: 400, Msg: "reject requires a comment"}
-	}
-	target := targetOf(run.Snapshot, nodeID)
-	if target == "" {
-		// 没有配置打回目标：拒绝没有意义，直接告诉用户。
-		return &GraphError{Status: 400, Msg: "this confirm point has no reject target"}
-	}
+// applyReject 打回：把用户选的目标及其后代重置为待跑，并把意见带给它。
+func applyReject(run *Run, nodeID, target, comment string) {
 	emitUser(runProjectPath(run), run.SessionID, comment)
-	run.State.Reworks[target]++
-	if run.State.Reworks[target] > maxReworksFor(run.Snapshot, nodeID) {
-		// 再打回一次：运行失败（规格 9.5），不再写卡。
-		_, err := failOverRework(run, nodeID)
-		return err
-	}
 	resetForRework(run, nodeID, target, comment)
-	return nil
 }
 
 // resumeAfterApproval 放行：节点成功，判定它的出边并走通（可能激活下游）。
@@ -917,48 +924,6 @@ func resetForRework(run *Run, confirmNodeID, target, comment string) {
 	if err := writeExec1(`UPDATE workflow_runs SET status = 'running', finished_at = '', error = '', wait_reason = '' WHERE id = ?`, run.ID); err != nil {
 		slog.Warn("workflow: clear run terminal state failed", "run", run.ID, "err", err)
 	}
-}
-
-// failOverRework 返工次数用尽后再打回：运行直接失败（规格 9.5）。
-func failOverRework(run *Run, nodeID string) (*Run, error) {
-	run.State.NodeStatuses[nodeID] = NodeFailed
-	msg := fmt.Sprintf("「%s」的返工次数已用完（超过 %d 次），运行失败", nodeByName(run.Snapshot, nodeID), maxReworksFor(run.Snapshot, nodeID))
-	status := RunFailed
-	fin := now()
-	if err := updateRun(run.ID, runUpdate{Status: &status, Error: &msg, FinishedAt: &fin, State: &run.State}); err != nil {
-		return nil, err
-	}
-	run.Status = RunFailed
-	run.Error = msg
-	emitSystem(runProjectPath(run), run.SessionID, msg)
-	emitRunDone(run.SessionID)
-	notifyTaskSettled(run, runResult{status: RunFailed, errMsg: msg})
-	return run, nil
-}
-
-// budgetExhausted 报告该确认点的打回目标是否已用完返工预算。
-func budgetExhausted(run *Run, nodeID string) bool {
-	target := targetOf(run.Snapshot, nodeID)
-	if target == "" {
-		return false
-	}
-	return run.State.Reworks[target] >= maxReworksFor(run.Snapshot, nodeID)
-}
-
-// targetOf 返回确认点配置的打回目标 id。
-func targetOf(g Graph, nodeID string) string {
-	if n := nodeByID(g, nodeID); n != nil {
-		return n.Confirm.RejectTo
-	}
-	return ""
-}
-
-// maxReworksFor 返回确认点配置的最多返工次数。
-func maxReworksFor(g Graph, nodeID string) int {
-	if n := nodeByID(g, nodeID); n != nil && n.Confirm.MaxReworks > 0 {
-		return n.Confirm.MaxReworks
-	}
-	return DefaultMaxReworks
 }
 
 // nodeByName 返回节点名（缺省用 id）。

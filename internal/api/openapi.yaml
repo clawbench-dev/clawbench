@@ -13045,15 +13045,17 @@ paths:
       operationId: proxyLanScan
       description: |
         请求体：`{where, cidr}`。
-        - `where=server`（默认）：服务端扫自己所在网段，同步返回；
-        - `where=client`：请一台在线客户端代扫它所在网段（服务端看不到客户端的网卡），
+        - `where=server`（默认）：服务端扫自己所有网卡所在的网段，同步返回；
+        - `where=client`：请一台在线客户端代扫它所有网卡所在的网段（服务端看不到客户端的网卡），
           服务端推 WS 事件 `lan_scan_command`，客户端扫完 POST `/api/proxy/lan-scan-result` 交回。
 
-        `cidr` 必须是某张网卡的网段（空串 = 自动选中的那张）；不接受手填任意网段。
+        `cidr` 必须是某张网卡的网段（空串 = 这台设备的所有网卡所在网段）；不接受手填任意网段。
+        可用网段先查 `GET /api/proxy/lan-interfaces`（server）或让在线客户端列网卡。
+        扫描会向网段内地址发起 TCP 端口探测，可能触发网络环境的安全策略告警；MCP 调用前弹确认卡说明危险性。
 
-        响应体：`{subnet, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
-        `protocol` 为 `http` / `https` / `other`；`truncated` 为 true 表示总时长到点或网段超过
-        254 台，结果不完整。
+        响应体：`{subnet, subnets?, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
+        `subnets` 列出实际扫过的网段（`subnet` 保留第一个），`protocol` 为 `http` / `https` / `other`；
+        `truncated` 为 true 表示总时长到点或网段超过 254 台，结果不完整。
       responses:
         "200":
           description: 扫描结果
@@ -15353,8 +15355,8 @@ paths:
         - 原生客户端（桌面 / 安卓 / 鸿蒙）：登录会话 Cookie + 查询参数 `local_id`
           （客户端自带的稳定本机 ID）；服务端据此自动登记/更新 `kind=native` 桥接器，无需配对码，
           `name` / `platform` / `capabilities`（逗号分隔，闭合集合 `tcp_probe` / `lan_scan` /
-          `tcp_stream` / `serial`）同样经查询参数上报。
-        通道只接收服务端发往该设备身份的授权命令（probe / scan / stream_*），重连会取代旧连接；
+          `port_scan` / `tcp_stream` / `serial`）同样经查询参数上报。
+        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / listen_ports / stream_*），重连会取代旧连接；
         撤销独立桥接器后通道立即断开。
       security:
         - DeviceBearer: []
@@ -15444,6 +15446,55 @@ paths:
         "404":
           description: 桥接器不存在或已撤销
 
+  /api/connections/devices/interfaces:
+    post:
+      tags: [Connections]
+      summary: 让指定桥接器上报自己的网卡
+      description: |
+        请求体 `{device_id}`。只读、不扫描：经该设备的命令通道派发 `list_interfaces`，
+        由设备自己枚举网卡（IPv4、非回环、非链路本地），返回
+        `{device_id, ok, interfaces?: [{name, ip, cidr, default}], error?}`。
+        界面在发起任何扫描前先用它让用户选网卡。需要设备在线且声明 `lan_scan` 能力位。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+      responses:
+        "200": { description: "`{device_id, ok, interfaces?, error?}`（设备上报的网卡列表或失败原因）" }
+        "400": { description: device_id 缺失，或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
+
+  /api/connections/devices/listen-ports:
+    post:
+      tags: [Connections]
+      summary: 让指定桥接器列出自己本机正在监听的端口
+      description: |
+        请求体 `{device_id}`。只读、只读该设备自己的系统套接字表：经该设备的命令通道派发
+        `listen_ports`，由设备自己枚举本机监听中的 TCP 端口（带进程名与协议分类），返回
+        `{device_id, ok, ports?: [{port, protocol, processName}], error?}`。
+        需要设备在线且声明 `port_scan` 能力位（桌面客户端与独立桥接器声明；安卓 / 鸿蒙客户端受系统
+        限制读不到本机套接字表，不声明）。不需要扫描闸门。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+      responses:
+        "200": { description: "`{device_id, ok, ports?, error?}`（设备上报的本机监听端口或失败原因）" }
+        "400": { description: device_id 缺失，或设备不具备 port_scan 能力（ConnectionDeviceLacksCapability） }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
+
   /api/connections/test:
     post:
       tags: [Connections]
@@ -15484,8 +15535,13 @@ paths:
         已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
         请求体可省略（`{}`）；返回 `{code, expires_at}`（`code` 形如 `ABCD-EFGH-IJKL-MNOP`，
         `expires_at` 为 RFC3339）。配对码只存内存，重启即失效。
+
+        当本次请求走 HTTPS 且服务端证书是自签名时，额外返回 `fingerprint`（叶证书
+        SHA-256，冒号大写，与 `GET /api/config/tls` 一致）：前端把它写进一键复制的
+        `clawbench-bridge pair --fingerprint`，桥接器自己核对证书，不用人工比对。
+        纯 HTTP 或 CA 签发证书时不返回该字段。
       responses:
-        "200": { description: "`{code, expires_at}`" }
+        "200": { description: "`{code, expires_at, fingerprint?}`" }
         "405": { description: 方法不允许 }
 
   /api/connections/pair:
@@ -15522,8 +15578,10 @@ paths:
       summary: 由指定桥接器执行局域网扫描
       description: |
         请求体 `{device_id, cidr?}`。必须指定在线桥接器 ID，且该设备声明 `lan_scan` 能力位；
-        服务端只向该设备派发 `scan`，不会改派其他在线客户端；`cidr` 由设备自己校验必须是其网卡所在网段。
+        服务端只向该设备派发 `scan`，不会改派其他在线客户端；`cidr` 由设备自己校验必须是其网卡所在网段，
+        空串 = 这台设备所有网卡所在网段（逐个扫、结果合并）；可选网段先用 `/api/connections/devices/interfaces` 查。
         同一时刻全局与每设备各只允许一轮扫描（并发请求 409）。
+        扫描会向网段内地址发起 TCP 端口探测，可能触发网络环境的安全策略告警；MCP 调用前弹确认卡说明危险性。
         响应 `{device_id, ok, result?, error?}`；结果只是候选，不自动落库。
       requestBody:
         required: true
@@ -15534,7 +15592,7 @@ paths:
               required: [device_id]
               properties:
                 device_id: { type: string }
-                cidr: { type: string, description: 可选网段；空 = 该设备自动选中的网卡网段 }
+                cidr: { type: string, description: "可选网段；空 = 该设备所有网卡所在网段（结果合并）" }
       responses:
         "200": { description: "`{device_id, ok, result?, error?}`（设备给出的扫描结果或失败原因）" }
         "400": { description: 缺少 device_id 或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
@@ -15545,10 +15603,15 @@ paths:
     get:
       tags: [Connections]
       summary: 列出当前服务端可下载的桥接器程序
-      description: 公开接口；只返回数据目录下实际存在的构建（platform / filename / size / sha256），缺失的平台不会出现在列表里。
+      description: |
+        公开接口。本地存在的构建返回 `source=local`、`url=/api/connections/bridge/download?platform=…`
+        及 `filename / size / sha256`；本地缺失的平台回退到当前服务端版本对应的 GitHub Release
+        资产（`source=github`、`url` 为首选地址——国内优先镜像前缀，海外直连 github.com，`urls`
+        为全部候选、按尝试顺序），文件名带发布版本号（如 `clawbench-bridge-linux-amd64-v1.2.3`）。
+        开发构建没有对应 tag、本地又没有文件时，该平台不出现（绝不返回假链接）。
       security: []
       responses:
-        "200": { description: "`{assets:[{platform, filename, size, sha256}]}`" }
+        "200": { description: "`{assets:[{platform, filename, source, url, urls?, size?, sha256?}]}`" }
   /api/connections/bridge/download:
     get:
       tags: [Connections]
@@ -15694,7 +15757,34 @@ paths:
     post:
       tags: [Workflows]
       summary: 通过 / 打回 / 终止
+      description: 打回时 rejectTo 是用户当场选的上游专家节点 id（必填，见确认卡片 input 的 rejectTargets）。
       operationId: workflowRunsConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId, action]
+              properties:
+                nodeId:
+                  type: string
+                  description: 停在确认点的节点 id
+                action:
+                  type: string
+                  enum: [approve, reject, abort]
+                  description: 通过 / 打回 / 终止
+                comment:
+                  type: string
+                  description: 修改意见（action=reject 时必填）
+                rejectTo:
+                  type: string
+                  description: 打回目标节点 id（action=reject 时必填；必须是本节点的上游专家节点）
+                attachments:
+                  type: array
+                  items:
+                    type: object
+                  description: 附件
       responses:
         "200":
           description: 已处理
@@ -15703,6 +15793,17 @@ paths:
       tags: [Workflows]
       summary: 在节点会话里追问该步骤的智能体
       operationId: workflowRunsChatNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  description: 追问内容
       responses:
         "200":
           description: 已发送

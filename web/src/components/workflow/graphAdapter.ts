@@ -57,7 +57,7 @@ export function createNode(type: NodeType, index = 1): FlowNodeData {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
   if (type === 'agent') {
     base.agentId = defaultAgentIdForNewNode()
@@ -98,12 +98,15 @@ export function graphToFlow(graph: WorkflowGraph): { nodes: Node<FlowNodeData>[]
       data: normalizeNodeData({ id: n.id, type: n.type, name: n.name, ...data }),
     }
   })
+  const sourceType = new Map((graph.nodes ?? []).map((n) => [n.id, n.type]))
   const edges: Edge[] = (graph.edges ?? []).map((e) => ({
     id: e.id,
     source: e.from,
     target: e.to,
     type: 'workflowEdge',
-    data: normalizeEdgeData(e),
+    // 只有智能体节点会收到「按条件输出标记」的注入说明；脚本为起点的连线
+    // 配了条件也不生效（也没入口可改），加载时直接归一成无条件。
+    data: normalizeEdgeData(e, sourceType.get(e.from) !== 'script'),
   }))
   return { nodes, edges }
 }
@@ -174,19 +177,17 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     maxRetries: data.maxRetries ?? 0,
     retryDelaySec: data.retryDelaySec ?? 2,
     timeoutSec: data.timeoutSec ?? (data.type === 'script' ? 900 : 1800),
-    confirm: {
-      enabled: data.confirm?.enabled ?? false,
-      rejectTo: data.confirm?.rejectTo ?? '',
-      maxReworks: data.confirm?.maxReworks ?? 2,
-    },
+    confirm: { enabled: data.confirm?.enabled ?? false },
   }
 }
 
-export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
+export function normalizeEdgeData(e: WorkflowEdge, conditionSupported = true): WorkflowEdge {
   // 旧版「标签匹配」在界面里统一呈现为「条件提示词」：把原来的标签拼成一句
   // 可编辑的条件，保存后就是新的 prompt 条件。
   let condition: WorkflowEdge['condition']
-  if (e.condition?.type === 'route') {
+  if (!conditionSupported) {
+    condition = { type: 'none', prompt: '' }
+  } else if (e.condition?.type === 'route') {
     condition = { type: 'prompt', prompt: (e.condition.values ?? []).join(' 或 ') }
   } else if (e.condition?.type === 'prompt') {
     condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }
@@ -242,10 +243,82 @@ export function ancestorsOf(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, nodeI
   return seen
 }
 
+/**
+ * 这条边在图上算不算「回边」（与服务端 `graphIndex.isBackEdge` 一致）：目标能沿
+ * 有向边走回源，或自环。
+ *
+ * 这个判据比较松：一个环里的每条边、二元互指的两条边都满足。画布要挑出真正
+ * 往回画的那一条，见 `isBackEdgeToDraw`。
+ */
+export function isLoopEdge(
+  edges: Array<{ from: string; to: string }>,
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return true
+  const children = new Map<string, string[]>()
+  for (const e of edges) {
+    const list = children.get(e.from) ?? []
+    list.push(e.to)
+    children.set(e.from, list)
+  }
+  const seen = new Set<string>()
+  const stack = [...(children.get(to) ?? [])]
+  while (stack.length) {
+    const cur = stack.pop()!
+    if (cur === from) return true
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    for (const nxt of children.get(cur) ?? []) stack.push(nxt)
+  }
+  return false
+}
+
+/**
+ * 画布上要不要把这条边画成「绕下面回去」的回边：图上算回边，且目标确实在源的
+ * 上游一侧（自环除外）。
+ *
+ * 只按图上判据的话，二元互指（动手实现 ⇄ 代码评审）两条边都会绕行、都画虚线，
+ * 往下的那条普通连线就被误标成回边。这里按位置挑：目标在源左边（或同列时在
+ * 上方）才算往回；否则按普通连线画。
+ */
+export function isBackEdgeToDraw(
+  edges: Array<{ from: string; to: string }>,
+  edge: { from: string; to: string },
+  pos: { fromX?: number; fromY?: number; toX?: number; toY?: number },
+): boolean {
+  if (!isLoopEdge(edges, edge.from, edge.to)) return false
+  if (edge.from === edge.to) return true
+  const { fromX, fromY, toX, toY } = pos
+  if (fromX === undefined || toX === undefined) return true
+  if (toX < fromX) return true
+  if (toX > fromX) return false
+  if (fromY === undefined || toY === undefined) return true
+  return toY < fromY
+}
+
 /** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
 export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
   if (edge.from === edge.to) return true
   return ancestorsOf(graph, edge.from).has(edge.to)
+}
+
+/**
+ * 同一对节点之间同方向只允许一条边（A→B 只有一条；B→A 是另一条）。
+ * 返回多出来的那些边（第一条保留，之后同向的都算重复）。
+ */
+export function duplicateDirectedEdges(
+  edges: Array<{ id: string; from: string; to: string }>,
+): Array<{ id: string; from: string; to: string; firstId: string }> {
+  const first = new Map<string, string>()
+  const out: Array<{ id: string; from: string; to: string; firstId: string }> = []
+  for (const e of edges) {
+    const key = `${e.from}->${e.to}`
+    const prev = first.get(key)
+    if (prev) out.push({ ...e, firstId: prev })
+    else first.set(key, e.id)
+  }
+  return out
 }
 
 /** 自环边（from === to）在 Vue Flow 里需要显式的 handle 才能画出弧线。 */

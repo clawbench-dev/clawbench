@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import MenuSelect from '../MenuSelect.vue'
 
@@ -159,6 +161,30 @@ describe('MenuSelect', () => {
     expect(popup.props('maxWidth')).toBe(400)
   })
 
+  // 表单字段的下拉：浮层宽度要跟收起时的触发器一模一样，不能比它宽。
+  it('pins the popup to the trigger width when matchTriggerWidth is set', async () => {
+    const wrapper = mountWithPopupStub({ matchTriggerWidth: true })
+    const trigger = wrapper.find('.menu-select')
+    Object.defineProperty(trigger.element, 'offsetWidth', { value: 180, configurable: true })
+    await trigger.trigger('click')
+
+    const popup = wrapper.findComponent(PopupMenuStub)
+    expect(popup.props('minWidth')).toBe(180)
+    expect(popup.props('maxWidth')).toBe(180)
+  })
+
+  // 不设 matchTriggerWidth 时保持原样（上限是 menuWidth，浮层可被内容撑宽）。
+  it('keeps the menuWidth ceiling by default', async () => {
+    const wrapper = mountWithPopupStub()
+    const trigger = wrapper.find('.menu-select')
+    Object.defineProperty(trigger.element, 'offsetWidth', { value: 180, configurable: true })
+    await trigger.trigger('click')
+
+    const popup = wrapper.findComponent(PopupMenuStub)
+    expect(popup.props('minWidth')).toBe(180)
+    expect(popup.props('maxWidth')).toBe(260)
+  })
+
   // --- searchable ---
 
   it('hides the search box unless the caller opts in', async () => {
@@ -282,5 +308,19 @@ describe('MenuSelect', () => {
     await wrapper.find('.menu-select').trigger('click')
     await wrapper.findAll('.menu-select-item')[1].trigger('click')
     expect(wrapper.find('.menu-select-list').exists()).toBe(false)
+  })
+
+  // 行样式要能作用到调用方通过 `options` 插槽传入的行：插槽内容带的是调用方
+  // 的 scope id，普通 scoped 规则选不中，必须走 :deep，否则自定义下拉的行会退回
+  // 浏览器默认按钮样式（收缩、居中、并排换行）。
+  it('styles rows supplied through the options slot with :deep', () => {
+    const src = readFileSync(join(process.cwd(), 'web/src/components/common/MenuSelect.vue'), 'utf8')
+    for (const cls of ['menu-select-item', 'menu-select-item-label', 'menu-select-item-check']) {
+      expect(src, `${cls} needs a :deep rule`).toMatch(
+        new RegExp(`\\.${cls},\\n\\.menu-select-list :deep\\(\\.${cls}\\)`),
+      )
+    }
+    expect(src).toMatch(/\.menu-select-list :deep\(\.menu-select-item\.active\)/)
+    expect(src).toMatch(/\.menu-select-label,\n\.menu-select :deep\(\.menu-select-label\)/)
   })
 })

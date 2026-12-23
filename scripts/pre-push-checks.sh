@@ -69,6 +69,26 @@ run_check() {
     echo ""
 }
 
+# ─── 0. Frontend build ───
+# CI builds the frontend (and copies it into internal/frontend/dist) BEFORE
+# every Go step: `//go:embed all:dist` is resolved at compile time, so
+# golangci-lint / go test / go vet / go build all fail with "pattern all:dist:
+# no matching files found" on a fresh checkout that has never been built.
+# Keep the same order here so the script actually mirrors the pipeline.
+if command -v npx >/dev/null 2>&1 && [ -f "$ROOT_DIR/package.json" ]; then
+    if [ ! -d "$ROOT_DIR/node_modules" ]; then
+        echo -e "${YELLOW}⚠️  node_modules 不存在，先运行 npm ci...${NC}"
+        npm ci
+        echo ""
+    fi
+    run_check "Build (Frontend)" npm run build
+    rm -rf internal/frontend/dist
+    cp -r .clawbench-web internal/frontend/dist
+else
+    echo -e "${YELLOW}⚠️  跳过 Frontend build（未找到 npm/package.json）${NC}"
+    echo ""
+fi
+
 # ─── 1. golangci-lint ───
 if [ -n "$FIX_MODE" ]; then
     run_check "Lint (Go)" "$SCRIPT_DIR/lint-go.sh" "$FIX_MODE"
@@ -120,6 +140,14 @@ if command -v npx >/dev/null 2>&1 && [ -f "$ROOT_DIR/package.json" ]; then
     # Plain-JS `<script setup>` blocks are invisible to vue-tsc, and TS syntax
     # in them is valid JS that only throws at runtime — see the script's header.
     run_check "Guard (plain-JS script blocks)" node scripts/check-js-script-blocks.mjs
+    # stylelint (and eslint) are declared in web/package.json, not the root,
+    # so `npx stylelint` run from web/ needs web/node_modules. CI's
+    # lint-frontend job does `cd web && npm ci` for exactly this reason.
+    if [ ! -d "$ROOT_DIR/web/node_modules" ]; then
+        echo -e "${YELLOW}⚠️  web/node_modules 不存在，先运行 web/npm ci...${NC}"
+        (cd web && npm ci)
+        echo ""
+    fi
     run_check "Lint (CSS)" npm run lint:css
 else
     echo -e "${YELLOW}⚠️  跳过 Frontend typecheck（未找到 npm/node_modules）${NC}"
@@ -170,13 +198,7 @@ else
     fi
 fi
 
-# ─── 8. Frontend build ───
-if command -v npx >/dev/null 2>&1 && [ -f "$ROOT_DIR/package.json" ]; then
-    run_check "Build (Frontend)" npm run build
-else
-    echo -e "${YELLOW}⚠️  跳过 Frontend build（未找到 npm）${NC}"
-    echo ""
-fi
+# The frontend build ran first (step 0) because the Go steps embed its output.
 
 # ─── 汇总 ───
 echo -e "${BOLD}════════════════════════════════════════${NC}"

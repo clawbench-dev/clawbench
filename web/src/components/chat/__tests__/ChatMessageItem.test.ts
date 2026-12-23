@@ -1123,6 +1123,14 @@ describe('ChatMessageItem', () => {
       expect(wrapper.find('button[title="chat.actions.forkSession"]').exists()).toBe(true)
       expect(wrapper.find('button[title="chat.actions.rewindSession"]').exists()).toBe(true)
     })
+
+    it('also drops the quote button — a workflow run session has no composer to quote into', () => {
+      const wrapper = createWrapper({ msg: assistantMsg, hideSessionActions: true })
+      expect(wrapper.find('[data-action="quote-message"]').exists()).toBe(false)
+
+      const def = createWrapper({ msg: assistantMsg })
+      expect(def.find('[data-action="quote-message"]').exists()).toBe(true)
+    })
   })
 
   // In-flight fork: the POST can take seconds (it copies the whole history), so

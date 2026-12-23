@@ -220,6 +220,8 @@ func TestIsTextFile(t *testing.T) {
 		// Markdown
 		{"markdown .md", "README.md", true},
 		{"markdown .markdown", "CHANGELOG.markdown", true},
+		{"markdown .mdx", "guide.mdx", true},
+		{"markdown .mdc", "rules.mdc", true},
 
 		// JSON
 		{"json .json", "package.json", true},

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -33,13 +34,13 @@ func recordCards(t *testing.T) *cardRecorder {
 	return rec
 }
 
-// confirmGraph：s → a → b（a 开确认，打回目标是 s）。
-func confirmGraph(rejectTo string, maxReworks int) Graph {
+// confirmGraph：s → a → b（a 开确认；打回目标由用户在卡片上当场选，图里没有）。
+func confirmGraph() Graph {
 	g := lineGraph("s", "a", "b")
 	g = g.normalized()
 	for i := range g.Nodes {
 		if g.Nodes[i].ID == "a" {
-			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true, RejectTo: rejectTo, MaxReworks: maxReworks}
+			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true}
 		}
 	}
 	return g
@@ -68,7 +69,7 @@ func decodeCard(t *testing.T, b model.ContentBlock) confirmCardInput {
 
 func TestConfirm_EntersWaitingAndWritesCard(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 
@@ -85,8 +86,10 @@ func TestConfirm_EntersWaitingAndWritesCard(t *testing.T) {
 	require.Equal(t, run.ID, in.RunID)
 	require.Equal(t, "a", in.NodeID)
 	require.Contains(t, in.Title, "a")
-	require.Equal(t, "s", in.RejectTo, "rejectTo 用目标节点名字")
-	require.Equal(t, "confirm", in.Kind)
+	// 打回候选是上游专家步骤（这里是 s），用户点打回时从里面选。
+	require.Len(t, in.RejectTargets, 1)
+	require.Equal(t, "s", in.RejectTargets[0].ID)
+	require.Equal(t, "s", in.RejectTargets[0].Name)
 
 	// 记录状态也是 waiting_approval。
 	row, err := latestRunNode(run.ID, "a", 0)
@@ -94,9 +97,34 @@ func TestConfirm_EntersWaitingAndWritesCard(t *testing.T) {
 	require.Equal(t, NodeWaitingApproval, row.Status)
 }
 
+// 定时触发（无人值守）不计确认点：没人能点通过，停下来只会卡到等待超时。
+func TestConfirm_SkippedForScheduledRun(t *testing.T) {
+	useFixtureDB(t)
+	g := confirmGraph()
+	require.False(t, needsConfirm(*nodeByID(g, "a"), &Run{Trigger: TriggerCron}), "定时跑不该停确认点")
+	require.True(t, needsConfirm(*nodeByID(g, "a"), &Run{Trigger: TriggerManual}), "手动跑照常停")
+	require.False(t, needsConfirm(*nodeByID(g, "b"), &Run{Trigger: TriggerManual}), "没开确认的节点不停")
+
+	quietStreams(t)
+	rec := recordCards(t)
+	run := &Run{
+		ID: "rc", WorkflowID: "wf", WorkflowName: "定时确认", Snapshot: g, Status: RunRunning,
+		Trigger: TriggerCron, TriggerRef: "7", TotalNodes: len(g.Nodes),
+	}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+	res := e.drive(context.Background(), run)
+
+	require.NotEqual(t, RunWaitingApproval, res.status, "定时跑不该停在待确认")
+	require.Empty(t, rec.blocks, "不该写确认卡")
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"], "确认点自动当作通过")
+	require.Equal(t, []string{"s", "a", "b"}, exec.calls, "应一路跑完")
+}
+
 func TestConfirm_ApproveTakesEdges(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{}}
@@ -113,7 +141,7 @@ func TestConfirm_ApproveTakesEdges(t *testing.T) {
 func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
 	useFixtureDB(t)
 	// s → a(确认，打回 s) → b，且 a 还有一条旁支 c（成功分支），上一轮 c 也跑过。
-	g := confirmGraph("s", 3)
+	g := confirmGraph()
 	g.Nodes = append(g.Nodes, node("c", NodeTypeAgent))
 	g.Edges = append(g.Edges, Edge{ID: "ac", From: "a", To: "c", When: WhenSuccess})
 	g = g.normalized()
@@ -141,36 +169,68 @@ func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
 	require.Equal(t, RunRunning, run.Status)
 }
 
-func TestConfirm_BudgetExhaustedThenRejectFailsRun(t *testing.T) {
+// 打回不设上限：同一目标被反复打回多少轮都还能继续打回（以前有「最多返工
+// 次数」，用完后运行直接失败）。这里按账本层验证 —— ConfirmNode 末尾会起真实
+// 调度，不适合单测里反复调。
+func TestConfirm_RejectHasNoReworkCap(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
-	recordCards(t)
-	g := confirmGraph("s", 1)
-	run := &Run{
-		ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval,
-		TotalNodes: len(g.Nodes), SessionID: "sess_run", ProjectPath: t.TempDir(),
-	}
+	g := confirmGraph()
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval, TotalNodes: len(g.Nodes), SessionID: "sess_run", ProjectPath: t.TempDir()}
 	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	run.State.Reworks = map[string]int{"s": 1} // 预算已用完（第二张卡的状态）
 	run.State.Verdicts = map[string]bool{"es": true}
 	require.NoError(t, insertRun(run))
 
-	// 没有卡片消息时写回是空操作——这里替换成简单实现，聚焦状态机。
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 0, 0, "", false }
-	cardHooks.updateMessageContent = func(int, string) error { return nil }
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
+	for i := range 5 {
+		run.State.NodeStatuses["a"] = NodeWaitingApproval
+		run.State.NodeStatuses["s"] = NodeSucceeded
+		applyReject(run, "a", "s", fmt.Sprintf("第 %d 次意见", i+1))
+		require.Equal(t, NodePending, run.State.NodeStatuses["s"], "第 %d 次打回也该重置目标", i+1)
+		require.Equal(t, NodePending, run.State.NodeStatuses["a"])
+		require.Equal(t, RunRunning, run.Status)
+	}
+	// 每轮的意见都累加进目标节点的补充（下一轮提示词能看到前面说过什么）。
+	require.Contains(t, run.Manual["s"], "第 1 次意见")
+	require.Contains(t, run.Manual["s"], "第 5 次意见")
+}
 
-	// 此时再打回：运行直接失败，不再写卡、不再重置。
-	got, err := ConfirmNode(run.ID, "a", "reject", "还是不行", nil)
-	require.NoError(t, err)
-	require.Equal(t, RunFailed, got.Status)
-	require.Contains(t, got.Error, "返工次数已用完")
-	require.Equal(t, NodeFailed, got.State.NodeStatuses["a"])
-	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["s"], "失败时不再重置上游")
+// 打回目标由用户当场选：必须给目标、目标必须存在、必须是本节点的上游专家节点。
+func TestValidateRejectTarget(t *testing.T) {
+	g := confirmGraph() // s → a(确认) → b
+	cases := []struct {
+		name   string
+		target string
+		msg    string
+	}{
+		{name: "缺少目标", target: "", msg: "reject requires a target step"},
+		{name: "目标不存在", target: "nope", msg: "reject target does not exist"},
+		{name: "目标不是上游（下游 b）", target: "b", msg: "reject target must be upstream"},
+		{name: "目标是自己", target: "a", msg: "reject target must be upstream"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateRejectTarget(g, "a", tc.target)
+			require.Error(t, err)
+			var ge *GraphError
+			require.ErrorAs(t, err, &ge)
+			require.Equal(t, 400, ge.Status)
+			require.Contains(t, ge.Msg, tc.msg)
+		})
+	}
+	t.Run("上游专家节点可用", func(t *testing.T) {
+		require.NoError(t, validateRejectTarget(g, "a", "s"))
+	})
+}
+
+// 目标必须是专家节点：上游的脚本站点不能被选作打回目标。
+func TestValidateRejectTarget_MustBeAgent(t *testing.T) {
+	g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeScript), node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "a")}}
+	g = g.normalized()
+	err := validateRejectTarget(g, "a", "s")
+	require.Error(t, err)
+	var ge *GraphError
+	require.ErrorAs(t, err, &ge)
+	require.Contains(t, ge.Msg, "reject target must be an agent step")
 }
 
 func TestConfirm_CardInputRoundTripsThroughContent(t *testing.T) {
@@ -180,8 +240,11 @@ func TestConfirm_CardInputRoundTripsThroughContent(t *testing.T) {
 	_ = rec
 	block := model.ContentBlock{
 		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_1",
-		Input: map[string]any{"runId": "r1", "nodeId": "a", "title": "t", "preview": "p", "rejectTo": "s"},
-		Done:  false,
+		Input: map[string]any{
+			"runId": "r1", "nodeId": "a", "title": "t", "preview": "p",
+			"rejectTargets": []confirmTarget{{ID: "s", Name: "s"}},
+		},
+		Done: false,
 	}
 	// 生产写卡片走 defaultCardMessage：对象信封（{"blocks":[…]}）。裸数组会让
 	// 前端把整段 JSON 当正文渲染，刷新后卡片消失——这里按同一形状断言。
@@ -209,7 +272,7 @@ func TestConfirmNode_ApproveAndRejectThroughStore(t *testing.T) {
 	quietStreams(t)
 	recordCards(t)
 
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	run := &Run{
 		ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval,
 		TotalNodes: len(g.Nodes), SessionID: "sess_run",
@@ -230,38 +293,24 @@ func TestConfirmNode_ApproveAndRejectThroughStore(t *testing.T) {
 	require.Equal(t, NodeSucceeded, row.Status, "放行后记录也要改成 succeeded")
 }
 
-func TestConfirmNode_RejectTargetRequired(t *testing.T) {
-	useFixtureDB(t)
-	g := confirmGraph("", 2)
-	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval, SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	require.NoError(t, insertRun(run))
-
-	_, err := ConfirmNode(run.ID, "a", "reject", "不行", nil)
-	require.Error(t, err, "没有打回目标时拒绝动作应报错而不是静默通过")
-	var ge *GraphError
-	require.ErrorAs(t, err, &ge)
-	require.Equal(t, 400, ge.Status)
-}
-
 func TestConfirmNode_RejectNeedsComment(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval, SessionID: "sess_run"}
 	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval}
 	require.NoError(t, insertRun(run))
 
-	_, err := ConfirmNode(run.ID, "a", "reject", "   ", nil)
+	_, err := ConfirmNode(run.ID, "a", "reject", "   ", "s", nil)
 	require.Error(t, err)
 }
 
 func TestConfirmNode_RejectsWhenNotWaiting(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunRunning, SessionID: "sess_run"}
 	require.NoError(t, insertRun(run))
 
-	_, err := ConfirmNode(run.ID, "a", "approve", "", nil)
+	_, err := ConfirmNode(run.ID, "a", "approve", "", "", nil)
 	require.Error(t, err)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
@@ -280,7 +329,7 @@ func TestConfirm_ResultWrittenBackToMessage(t *testing.T) {
 		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_row1",
 		Input: map[string]any{
 			"runId": "r1", "nodeId": "a", "title": "「a」完成，等你确认",
-			"preview": "out-a", "rejectTo": "s", "kind": "confirm",
+			"preview": "out-a", "rejectTargets": []confirmTarget{{ID: "s", Name: "s"}},
 		},
 		Done: false,
 	}
@@ -314,7 +363,7 @@ func TestConfirm_ResultWrittenBackToMessage(t *testing.T) {
 	require.Equal(t, 0, idx, "消息里只有这一块卡片")
 	require.Equal(t, "a", content2Of(firstBlock(t, content2), "nodeId"))
 
-	writeConfirmResult(run, "a", "reject", "再检查一遍")
+	writeConfirmResult(run, "a", "reject", "再检查一遍", "s")
 
 	// 读回来：output 是结果 JSON、done=true。
 	var got string
@@ -323,7 +372,8 @@ func TestConfirm_ResultWrittenBackToMessage(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, blocks, 1)
 	require.True(t, blocks[0].Done)
-	require.JSONEq(t, `{"action":"reject","comment":"再检查一遍"}`, blocks[0].Output)
+	// 打回目标也一起存进卡片结果（用户当场选的那个）。
+	require.JSONEq(t, `{"action":"reject","comment":"再检查一遍","rejectTo":"s"}`, blocks[0].Output)
 }
 
 func firstBlock(t *testing.T, content string) model.ContentBlock {
@@ -354,40 +404,30 @@ func insertWorkflowChatTables(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// 预算用尽：approve 应按「人工放行」重置上游重跑，而不是把节点直接标成功。
-func TestConfirm_BudgetCardApproveResetsTarget(t *testing.T) {
-	useFixtureDB(t)
-	quietStreams(t)
-	recordCards(t)
-	g := confirmGraph("s", 1)
-	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval, SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	run.State.Reworks = map[string]int{"s": 1} // 预算已用完
-	require.NoError(t, insertRun(run))
-
-	if budgetExhausted(run, "a") {
-		resetForRework(run, "a", targetOf(run.Snapshot, "a"), "")
-	}
-	require.Equal(t, NodePending, run.State.NodeStatuses["s"], "放行 → 上游重跑")
-	require.Equal(t, NodePending, run.State.NodeStatuses["a"])
-	require.Equal(t, 1, run.State.Reworks["s"], "人工放行不再消耗预算")
-	require.Equal(t, RunRunning, run.Status)
-}
-
-// 第二张卡（kind=budget）的文案与第一张不同。
-func TestConfirm_BudgetCardTitle(t *testing.T) {
+// 确认卡的打回候选就是该节点的上游专家步骤（按图里的节点顺序）；
+// 脚本节点不在候选里。
+func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
 	useFixtureDB(t)
 	rec := recordCards(t)
-	g := confirmGraph("s", 1)
-	run := &Run{ID: "r1", SessionID: "s"}
+	// s(脚本) → m(专家) → a(确认) → b
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("s", NodeTypeScript), node("m", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
+		Edges:   []Edge{edge("e1", "s", "m"), edge("e2", "m", "a"), edge("e3", "a", "b")},
+	}
+	g = g.normalized()
+	g.Nodes[2].Confirm = ConfirmConfig{Enabled: true}
+	run := &Run{ID: "r1", SessionID: "s", Snapshot: g}
 	e := newFakeEngine(t, run, &fakeExec{})
 	e.projectPath = "/tmp/p"
-	e.writeConfirmCard(run, *nodeByID(g, "a"), "很长的产出", "budget", "s")
+	e.writeConfirmCard(run, *nodeByID(g, "a"), "很长的产出")
+
 	require.Len(t, rec.blocks, 1)
 	in := decodeCard(t, rec.blocks[0])
-	require.Contains(t, in.Title, "返工次数已用完")
-	require.Equal(t, "budget", in.Kind)
-	require.Equal(t, "s", in.RejectTo)
+	require.Contains(t, in.Title, "a")
+	require.Len(t, in.RejectTargets, 1, "只有上游专家 m 能当打回目标（脚本 s 不算）")
+	require.Equal(t, "m", in.RejectTargets[0].ID)
+	require.Equal(t, "m", in.RejectTargets[0].Name)
 }
 
 // 定时运行的等待超时：到点后落 failed，未在等待的运行不受影响。
@@ -395,7 +435,7 @@ func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 
-	g := confirmGraph("s", 2)
+	g := confirmGraph()
 	scheduled := &Run{
 		ID: "cron1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval,
 		Trigger: TriggerCron, SessionID: "sess_cron", ProjectPath: t.TempDir(),
@@ -466,29 +506,4 @@ func TestEnterAskCard_SecondAskStaysWaiting(t *testing.T) {
 	require.Equal(t, RunWaitingInput, second.status)
 	require.Equal(t, 2, run.State.AskCounts["a"])
 	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
-}
-
-// 返工预算用完后，确认点必须出「放行还是中止」那张卡（规格 8.5.5）。
-// 以前 enterConfirm 恒写 kind="confirm"，预算卡只在单测里直接调才会出现，
-// 真实流程里永远看不到——用户只能反复打回到硬上限才失败。
-func TestEnterConfirm_WritesBudgetCardWhenReworksExhausted(t *testing.T) {
-	useFixtureDB(t)
-	rec := recordCards(t)
-	quietStreams(t)
-
-	g := confirmGraph("s", 1)
-	run := &Run{ID: "r_budget", WorkflowID: "wf", WorkflowName: "预算", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
-	run.State.ensure()
-	run.State.Reworks["s"] = 1 // 预算（maxReworks=1）已用完
-	e := newEngine(run, "/tmp/proj", "sess")
-
-	n := e.nodeByID["a"]
-	row := &RunNode{RunID: "r_budget", NodeID: "a", ExecSeq: 0}
-	res := e.enterConfirm(run, &run.State, n, row, nodeOutcome{Status: NodeSucceeded, Output: "产出"})
-	require.Equal(t, RunWaitingApproval, res.status)
-
-	require.Len(t, rec.blocks, 1)
-	in := decodeCard(t, rec.blocks[0])
-	require.Equal(t, "budget", in.Kind)
-	require.Contains(t, in.Title, "返工次数已用完")
 }

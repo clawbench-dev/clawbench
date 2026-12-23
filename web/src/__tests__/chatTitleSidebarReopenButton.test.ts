@@ -73,14 +73,76 @@ describe('chat title bar session-sidebar re-open button', () => {
     expect(src).toMatch(/import\s*\{[^}]*\bPanelLeftOpen\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('takes the push-to-the-right even when the pencil is absent', () => {
+  it('takes the push-to-the-right whether or not the pencil is present', () => {
     const src = readWebFile(APP)
     const start = src.indexOf('.chat-title-sidebar-btn {')
     expect(start, '.chat-title-sidebar-btn rule must exist').toBeGreaterThan(-1)
     const end = src.indexOf('}', start)
 
     expect(src.slice(start, end)).toContain('margin-left: auto')
-    // With both present the pencil must not open a gap between the two icons.
-    expect(src).toContain('.chat-title-edit-btn + .chat-title-sidebar-btn {')
+    // It is the ONLY right-edge control: the title button follows the content,
+    // so there is no override rule cancelling the push when both are present.
+    const nameBtn = src.indexOf('.chat-title-name-btn {')
+    const nameBtnEnd = src.indexOf('}', nameBtn)
+    expect(src.slice(nameBtn, nameBtnEnd)).not.toContain('margin-left: auto')
+    // The old separate pencil button box (which shared the sidebar button's
+    // class) is gone.
+    expect(src).not.toContain('chat-title-edit-btn')
+  })
+})
+
+describe('workflow run footer carries the session-list pill', () => {
+  // 工作流运行会话把输入栏整块藏掉（会话列表的那个胶囊按钮跟着没了），
+  // 所以底部操作栏自己给一个同功能的入口：打开会话抽屉。之前它在标题栏
+  // 右边，现在照定时任务详情页的底部操作栏来，用共享的 .fbtn 胶囊。
+  it('renders the session-list pill in the run footer', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    const start = src.indexOf('data-action="open-session-list"')
+    expect(start).toBeGreaterThan(-1)
+    const btnStart = src.lastIndexOf('<button', start)
+    const btnEnd = src.indexOf('</button>', start)
+    const block = src.slice(btnStart, btnEnd)
+
+    // 按钮在底部操作栏里（不是状态条），且是共享胶囊而不是自造的一套。
+    const footerStart = src.indexOf('class="wf-run-footer"')
+    expect(footerStart).toBeGreaterThan(-1)
+    expect(start).toBeGreaterThan(footerStart)
+    expect(block).toContain('class="fbtn')
+    expect(block).toContain(`@click="$emit('open-session-list')"`)
+    expect(block).toContain(`:title="t('chat.actions.actionSession')"`)
+    expect(block).toContain(`:aria-label="t('chat.actions.actionSession')"`)
+    expect(block).toContain('<List')
+  })
+
+  it('wires the pill to the shared session drawer, and keeps pause/resume on the shared pills', () => {
+    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+    expect(panel).toContain(`@open-session-list="identity.openSessionTab()"`)
+
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    expect(src).toContain('import \'@/assets/modal-footer-btn.css\'')
+    expect(src).toMatch(/class="fbtn fbtn-primary"\s+data-action="workflow-run-resume"/)
+    expect(src).toMatch(/class="fbtn fbtn-danger"\s+data-action="workflow-run-pause"/)
+
+    // 标题栏右边那个临时入口已经删掉，也不再引入只为它用的图标。
+    const app = readWebFile('src/App.vue')
+    expect(app).not.toContain('data-action="open-session-list"')
+    expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('sits BELOW the composer: the footer renders after ChatInputBar', () => {
+    // 用户明确说过：「输入框应该在那个 Footer 的上面」——运行会话也是
+    // 「上面是对话，下面是输入框，最下面是操作栏」。底栏从 WorkflowRunPanel 里
+    // 拆出来之后，必须挂在 ChatPanelContent 的 ChatInputBar 之后、聊天消息区
+    // 的最后，不能塞回面板里（面板是输入框上面的东西）。
+    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+    const inputEnd = panel.indexOf('/>', panel.indexOf('<ChatInputBar'))
+    expect(inputEnd, 'ChatInputBar must exist').toBeGreaterThan(-1)
+    const footerStart = panel.indexOf('<WorkflowRunFooter')
+    expect(footerStart, 'WorkflowRunFooter must exist in the panel').toBeGreaterThan(inputEnd)
+
+    // 底栏不再长在运行面板里（那会让它跑到输入框上面）。
+    const runPanel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(runPanel).not.toContain('data-role="workflow-run-footer"')
+    expect(runPanel).not.toContain('wf-run-footer')
   })
 })

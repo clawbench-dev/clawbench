@@ -38,6 +38,8 @@ const BARS: Array<[string, string]> = [
   ['web/src/components/task/TaskFormPage.vue', '.form-footer'],
   ['web/src/components/settings/SettingsPage.vue', '.settings-page__footer'],
   ['web/src/components/common/DialogOverlay.vue', '.dlg-actions'],
+  ['web/src/components/proxy/ProxyPanelContent.vue', '.proxy-footer'],
+  ['web/src/components/workflow/WorkflowRunFooter.vue', '.wf-run-footer'],
 ]
 
 describe('footer action bars scroll instead of wrapping', () => {

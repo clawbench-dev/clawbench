@@ -57,6 +57,9 @@ WORKDIR /app
 
 # Copy binary (frontend is embedded via go:embed)
 COPY clawbench .
+# The standalone bridge builds for every platform, served by the server's
+# /bridge/ download page from the directory next to the binary.
+COPY clawbench-bridge-* .
 
 # Data directory (mounted as volume for persistence)
 RUN mkdir -p /data/.clawbench

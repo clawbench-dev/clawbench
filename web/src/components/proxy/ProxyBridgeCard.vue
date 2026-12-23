@@ -1,11 +1,18 @@
 <template>
   <div class="bridge-card" :class="{ open: expanded, offline: !bridge.online }" :data-bridge-id="bridge.id">
     <button type="button" class="bridge-head" data-action="bridge-toggle" @click="$emit('toggle', bridge.id)">
-      <span class="bridge-dot" :class="{ on: bridge.online }" aria-hidden="true" />
+      <span class="bridge-icon" :data-kind="kindClass" aria-hidden="true">
+        <component :is="kindIcon" :size="20" />
+      </span>
+      <span
+        class="bridge-state-dot"
+        :class="{ on: bridge.online }"
+        :title="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
+        :aria-label="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
+      ></span>
       <span class="bridge-name">{{ bridge.name }}</span>
       <span class="bridge-pill kind">{{ bridge.kind === 'connector' ? t('proxy.bridgeKindConnector') : t('proxy.bridgeKindNative') }}</span>
-      <span class="bridge-pill state" :class="{ ok: bridge.online }">{{ bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline') }}</span>
-      <span class="bridge-id" :title="bridge.id">{{ shortId }}</span>
+      <span class="bridge-id" :title="bridge.id">{{ bridge.id }}</span>
       <ChevronDown :size="14" class="bridge-chev" :class="{ open: expanded }" />
     </button>
 
@@ -13,29 +20,59 @@
       <!-- 1. Capabilities -->
       <div class="bridge-row">
         <span class="bridge-label">{{ t('proxy.bridgeCapabilities') }}</span>
-        <span v-for="c in bridge.capabilities || []" :key="c" class="bridge-pill mono">{{ c }}</span>
+        <span v-for="c in bridge.capabilities || []" :key="c" class="bridge-pill mono" :title="c">{{ capabilityLabel(c) }}</span>
         <span v-if="!(bridge.capabilities || []).length" class="bridge-hint">{{ t('proxy.bridgeNoCapabilities') }}</span>
       </div>
 
-      <!-- 2. LAN scan of this bridge's own segment -->
+      <!-- 2. Two scans: this bridge's own listening ports, and the LAN it sits on -->
       <div class="bridge-scanbox">
         <div class="bridge-scanbox-text">
           <div class="bridge-scanbox-title">{{ t('proxy.bridgeScanTitle') }}</div>
           <div class="bridge-hint">{{ scanHint }}</div>
         </div>
-        <button
-          type="button"
-          class="fbtn"
-          data-action="bridge-scan"
-          :disabled="!canScan || scanning"
-          @click="$emit('scan', bridge.id)"
-        >
-          <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
-          <span>{{ scanning ? t('proxy.bridgeScanBusy') : (scanResult ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')) }}</span>
-        </button>
+        <div class="bridge-scan-actions">
+          <button
+            type="button"
+            class="fbtn"
+            data-action="bridge-scan-ports"
+            :disabled="!canPortScan || portsScanning || scanning"
+            :title="canPortScan ? '' : portScanHint"
+            @click="$emit('scanPorts', bridge.id)"
+          >
+            <span v-if="portsScanning" class="bridge-spin" aria-hidden="true" />
+            <span>{{ portsScanning ? t('proxy.bridgeScanBusy') : t('proxy.bridgePortsScanButton') }}</span>
+          </button>
+          <button
+            type="button"
+            class="fbtn"
+            data-action="bridge-scan"
+            :disabled="!canScan || scanning || portsScanning"
+            @click="$emit('scan', bridge.id)"
+          >
+            <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
+            <span>{{ scanning ? t('proxy.bridgeScanBusy') : (scanResult ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')) }}</span>
+          </button>
+        </div>
       </div>
 
-      <!-- 3. Scan summary (the port list lives in the drawer, never inline) -->
+      <!-- Why the own-ports button is off (mobile clients cannot read the OS socket table) -->
+      <div v-if="!hasPortScanCap" class="bridge-hint" data-role="bridge-ports-nocap">{{ portScanHint }}</div>
+
+      <!-- 3a. Own listening-port scan summary -->
+      <div v-if="portsScan && portsScan.status === 'error'" class="bridge-error">
+        {{ t('proxy.bridgeScanFailed') }}{{ portsScan.error ? ' — ' + portsScan.error : '' }}
+      </div>
+      <template v-else-if="portsResult">
+        <div v-if="portsResult.length > 0" class="bridge-summary">
+          <span>{{ portsSummaryText }}</span>
+          <button type="button" class="fbtn" data-action="bridge-view-ports" @click="$emit('viewPortsResult', bridge.id)">
+            {{ t('proxy.viewResult') }}
+          </button>
+        </div>
+        <div v-else class="bridge-hint">{{ t('proxy.bridgePortsScanNoPorts') }}</div>
+      </template>
+
+      <!-- 3b. Scan summary (the port list lives in the drawer, never inline) -->
       <div v-if="scan && scan.status === 'error'" class="bridge-error">
         {{ t('proxy.bridgeScanFailed') }}{{ scan.error ? ' — ' + scan.error : '' }}
       </div>
@@ -49,27 +86,27 @@
         <div v-else class="bridge-hint">{{ t('proxy.bridgeScanNoDevices') }}</div>
       </template>
 
-      <!-- 4. Mappings already pointing at this bridge -->
-      <div class="bridge-row bridge-used">
+      <!-- 4. Mappings already pointing at this bridge: the whole row hides when
+           there are none (an empty "已有映射：还没有" is just noise). -->
+      <div v-if="usedMappings.length" class="bridge-row bridge-used">
         <span class="bridge-label">{{ t('proxy.bridgeUsedMappings') }}</span>
-        <template v-if="usedMappings.length">
-          <span v-for="m in usedMappings.slice(0, 3)" :key="m.localPort" class="bridge-used-item">
-            <span class="bridge-pill mono">{{ m.localPort }}</span>
-            <span class="bridge-hint">{{ m.name || t('proxy.unnamedMapping') }}</span>
-          </span>
-          <span v-if="usedMappings.length > 3" class="bridge-hint">{{ t('proxy.bridgeMoreMappings', { count: usedMappings.length - 3 }) }}</span>
-        </template>
-        <span v-else class="bridge-hint">{{ t('proxy.bridgeNoMappings') }}</span>
+        <span v-for="m in usedMappings.slice(0, 3)" :key="m.localPort" class="bridge-used-item">
+          <span class="bridge-pill mono">{{ m.localPort }}</span>
+          <span class="bridge-hint">{{ m.name || t('proxy.unnamedMapping') }}</span>
+        </span>
+        <span v-if="usedMappings.length > 3" class="bridge-hint">{{ t('proxy.bridgeMoreMappings', { count: usedMappings.length - 3 }) }}</span>
       </div>
 
-      <!-- 5. Actions: reconnect works for every bridge; only standalone bridges
-           can be revoked (native entries re-register from their own login session). -->
-      <div class="bridge-actions">
+      <!-- 5. Actions: reconnect only for an online bridge (an offline one has no
+           channel to drop — it dials back on its own); only standalone bridges
+           can be revoked (native entries re-register from their login session). -->
+      <div v-if="bridge.online || bridge.kind === 'connector'" class="bridge-actions">
         <button
+          v-if="bridge.online"
           type="button"
           class="fbtn"
           data-action="bridge-reconnect"
-          :disabled="!bridge.online"
+          :title="t('proxy.bridgeReconnectHint')"
           @click="$emit('reconnect', bridge)"
         >{{ t('proxy.bridgeReconnect') }}</button>
         <button
@@ -79,7 +116,6 @@
           data-action="bridge-revoke"
           @click="$emit('revoke', bridge)"
         >{{ t('proxy.bridgeRevoke') }}</button>
-        <span v-else class="bridge-hint">{{ t('proxy.bridgeNativeNotRevocable') }}</span>
       </div>
     </div>
   </div>
@@ -88,7 +124,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown } from 'lucide-vue-next'
+import { ChevronDown, Router, Monitor, Smartphone } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -97,20 +133,60 @@ const props = defineProps({
   expanded: { type: Boolean, default: false },
   /** { status: 'busy' | 'done' | 'error', error?, result?: { devices: [{ip, ports:[{port,protocol}]}] } } */
   scan: { type: Object, default: null },
+  /** Own-listening-port scan of this bridge: { status, error?, ports?: [{port, protocol, processName}] } */
+  portsScan: { type: Object, default: null },
   /** Every mapping, used to filter the ones that point at this bridge. */
   mappings: { type: Array, default: () => [] },
 })
 
-defineEmits(['toggle', 'scan', 'viewResult', 'reconnect', 'revoke'])
+defineEmits(['toggle', 'scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke'])
 
-/** Short device id for the card header — the full hash lives in the title. */
-const shortId = computed(() => {
-  const id = String(props.bridge?.id || '')
-  return id.length > 12 ? id.slice(0, 8) + '…' : id
+/** Capability bits shown to the user in their own language; unknown bits pass through. */
+function capabilityLabel(c) {
+  switch (c) {
+    case 'tcp_probe': return t('proxy.bridgeCapTcpProbe')
+    case 'lan_scan': return t('proxy.bridgeCapLanScan')
+    case 'port_scan': return t('proxy.bridgeCapPortScan')
+    case 'tcp_stream': return t('proxy.bridgeCapTcpStream')
+    case 'serial': return t('proxy.bridgeCapSerial')
+    default: return String(c)
+  }
+}
+
+/**
+ * The card's type icon, sitting at the far left of the header in place of the
+ * old dot + "Desktop/Mobile" text pills. A standalone connector is a bridge
+ * (router); an auto-registered client has no connector platform, so its
+ * reported platform decides desktop vs mobile.
+ */
+const kindIcon = computed(() => {
+  if (props.bridge?.kind === 'connector') return Router
+  const p = String(props.bridge?.platform || '').toLowerCase()
+  if (p.startsWith('android') || p.startsWith('harmonyos') || p.startsWith('ios')) return Smartphone
+  return Monitor
+})
+
+/** Icon flavour name for the `data-kind` attribute (tests / styling hooks). */
+const kindClass = computed(() => {
+  if (props.bridge?.kind === 'connector') return 'router'
+  const p = String(props.bridge?.platform || '').toLowerCase()
+  if (p.startsWith('android') || p.startsWith('harmonyos') || p.startsWith('ios')) return 'mobile'
+  return 'desktop'
 })
 
 const scanning = computed(() => props.scan?.status === 'busy')
 const scanResult = computed(() => (props.scan?.status === 'done' ? props.scan.result : null))
+
+const hasPortScanCap = computed(() => (props.bridge.capabilities || []).includes('port_scan'))
+const portsScanning = computed(() => props.portsScan?.status === 'busy')
+const portsResult = computed(() => (props.portsScan?.status === 'done' ? (props.portsScan.ports || []) : null))
+const canPortScan = computed(() => !!props.bridge.online && hasPortScanCap.value)
+
+const portScanHint = computed(() => {
+  if (!hasPortScanCap.value) return t('proxy.bridgePortsScanNoCap')
+  if (!props.bridge.online) return t('proxy.bridgeScanOffline')
+  return t('proxy.bridgePortsScanDesc')
+})
 
 const canScan = computed(() => !!props.bridge.online && (props.bridge.capabilities || []).includes('lan_scan'))
 
@@ -119,6 +195,18 @@ const scanHint = computed(() => {
   if (!props.bridge.online) return t('proxy.bridgeScanOffline')
   return t('proxy.bridgeScanDesc')
 })
+
+/** Own ports already covered by a bridge mapping for this bridge (127.0.0.1:port). */
+const portsMappedCount = computed(() => {
+  const ports = props.portsScan?.ports || []
+  return ports.filter(p => props.mappings.some(m => m.targetKind === 'bridge' && m.deviceId === props.bridge.id
+    && (m.host || '127.0.0.1') === '127.0.0.1' && m.port === p.port)).length
+})
+
+const portsSummaryText = computed(() => t('proxy.serverScanPortsSummary', {
+  ports: t('proxy.unitPorts', props.portsScan?.ports?.length || 0, { named: { count: props.portsScan?.ports?.length || 0 } }),
+  mapped: portsMappedCount.value,
+}))
 
 /** Mappings whose peer is this exact bridge. */
 const usedMappings = computed(() =>
@@ -153,19 +241,15 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   background: var(--bg-secondary, #f8f9fa);
   border: 1px solid var(--border-color, #e5e5e5);
   overflow: hidden;
-  transition: border-color var(--duration-base) ease;
-}
-
-.bridge-card.offline {
-  border-color: color-mix(in srgb, var(--color-red, #ef4444) 30%, var(--border-color, #e5e5e5));
 }
 
 .bridge-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  row-gap: var(--space-3);
   width: 100%;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5) var(--space-5);
   border: none;
   background: transparent;
   color: var(--text-primary, #1a1a1a);
@@ -175,17 +259,32 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   font-family: inherit;
 }
 
-.bridge-dot {
+/* Type icon at the far left of the card header: the kind is told by the glyph
+   (desktop / mobile / router), not by its colour — every card icon uses the
+   same accent colour. */
+.bridge-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--accent-color, #0066cc);
+}
+
+/* Online / offline is a plain dot (green = online, red = offline); the words
+   stay in the title / aria-label instead of a text pill. */
+.bridge-state-dot {
+  flex-shrink: 0;
   width: calc(8 * var(--dp));
   height: calc(8 * var(--dp));
   border-radius: 50%;
-  flex-shrink: 0;
-  background: #9ca3af;
+  background: var(--color-red, #ef4444);
 }
 
-.bridge-dot.on {
+.bridge-state-dot.on {
   background: var(--color-green, #22c55e);
-  box-shadow: 0 0 calc(4 * var(--dp)) color-mix(in srgb, var(--color-green, #22c55e) 40%, transparent);
 }
 
 .bridge-name {
@@ -209,11 +308,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 .bridge-pill.kind {
   background: color-mix(in srgb, var(--color-purple, #7c3aed) 12%, transparent);
   color: var(--color-purple, #7c3aed);
-}
-
-.bridge-pill.state.ok {
-  background: color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent);
-  color: var(--color-green, #16a34a);
 }
 
 .bridge-pill.mono {
@@ -244,10 +338,10 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 .bridge-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding: 0 var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-color, #e5e5e5);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
 }
 
 .bridge-row {
@@ -297,6 +391,15 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   border-radius: var(--radius-sm);
   background: var(--bg-primary, #fff);
   border: 1px solid var(--border-color, #e5e5e5);
+  flex-wrap: wrap;
+}
+
+.bridge-scan-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .bridge-scanbox-text {

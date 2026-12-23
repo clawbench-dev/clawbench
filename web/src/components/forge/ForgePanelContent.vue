@@ -158,24 +158,16 @@
           </span>
         </div>
 
-        <!-- Type switch: page tabs, matching the stats panel tab bar
-             (connected rectangular tabs with a bottom accent underline).
-             State/mine below are independent filters, so they stay as chips.
-             Pipelines is a peer tab: CI runs are neither issues nor PRs, and
-             they need their own filters (a run has no open/closed state and no
-             assignee). -->
-        <div class="forge-tabs">
-          <button
-            v-for="tab in forgeTabs"
-            :key="tab.key"
-            class="forge-tab"
-            :class="{ active: activeTab === tab.key }"
-            @click="setActiveTab(tab.key)"
-          >
-            <component :is="tab.icon" :size="13" />
-            <span class="forge-tab-label">{{ t(tab.labelKey) }}</span>
-          </button>
-        </div>
+        <!-- Type switch: the shared PanelTabBar (the same page-tab shape the
+             stats panel and git management use). State/mine below are
+             independent filters, so they stay as chips. Pipelines is a peer
+             tab: CI runs are neither issues nor PRs, and they need their own
+             filters (a run has no open/closed state and no assignee). -->
+        <PanelTabBar
+          :model-value="activeTab"
+          :tabs="forgeTabItems"
+          @select="setActiveTab($event as ForgeTabKey)"
+        />
 
         <!-- Unread: every item with new activity, across all three categories.
              `active` is a composite: the dock tab must be showing AND this
@@ -490,6 +482,7 @@ import { isOfficialForgeHost, isNonOfficialRemote, forgeRepoWebUrl, forgeSyncErr
 import { useForgeUnread } from '@/composables/useForgeUnread'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
 import ActionBar from '@/components/common/ActionBar.vue'
+import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import { consumePendingForgeTarget, pendingForgeTarget } from '@/composables/useForgeNavigation'
 import { appLog } from '@/utils/appLog'
 import { startQuoteDrag, forgeItemDragPayload, pipelineDragPayload } from '@/utils/quoteDrag'
@@ -547,6 +540,11 @@ function tabIcon(key: ForgeTabKey) {
 }
 
 const activeTab = ref<ForgeTabKey>('overview')
+
+// Items handed to the shared PanelTabBar (label resolved through i18n).
+const forgeTabItems = computed(() =>
+  forgeTabs.map((tab) => ({ key: tab.key as string, label: t(tab.labelKey), icon: tab.icon })),
+)
 
 /**
  * Values for the "state" filter, per item type.
@@ -1257,72 +1255,6 @@ function formatTime(iso: string): string {
 .forge-sync-error-reason {
   font-family: var(--font-mono, monospace);
   opacity: 0.85;
-}
-
-/* ── Type tabs — same treatment as the stats panel tab bar (connected
-   rectangular tabs, active gets a tinted background + bottom accent line) ── */
-.forge-tabs {
-  display: flex;
-  align-items: stretch;
-  height: calc(34 * var(--dp));
-  flex-shrink: 0;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-}
-.forge-tab {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: calc(5 * var(--dp));
-  flex: 1;
-  min-width: 0;
-  padding: 0 var(--space-7);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  position: relative;
-  /* Same shape as the stats tab bar: a little air above, rounded top corners,
-     bottom flush with the bar so the active underline stays on its edge. */
-  margin-top: var(--space-3);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-/* The tab bar is a fixed-height strip, so a label that does not fit must be
-   ellipsised rather than wrapped — wrapping would clip it mid-line. The icon
-   keeps its size and only the text shrinks. */
-.forge-tab-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.forge-tab > :deep(svg) {
-  flex-shrink: 0;
-}
-@media (hover: hover) {
-  .forge-tab:hover {
-    /* Half the active tint (8%), same recipe as the stats tab bar: hover must
-       sit clearly below the selected fill, not next to it. */
-    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
-    color: var(--text-primary);
-  }
-}
-.forge-tab.active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-.forge-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(2 * var(--dp));
-  background: var(--accent-color);
 }
 
 /* Filter rows and chips are declared GLOBALLY (web/css/components.css): the

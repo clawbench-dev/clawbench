@@ -45,6 +45,8 @@ func validateRewindRequest(w http.ResponseWriter, r *http.Request, sessionID str
 		switch {
 		case errors.Is(err, service.ErrGroupNotRewindable):
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "GroupNotRewindable")
+		case errors.Is(err, service.ErrWorkflowRunNotRewindable):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunNotAllowed")
 		case errors.Is(err, service.ErrRewindAnchorNotFound),
 			errors.Is(err, service.ErrRewindAnchorNotAssistant),
 			errors.Is(err, service.ErrRewindAnchorStreaming):
@@ -70,6 +72,7 @@ func validateRewindRequest(w http.ResponseWriter, r *http.Request, sessionID str
 	return nil
 }
 
+//nolint:gocyclo // 顺序校验 + 执行回退，拆分反而难读
 func ServeSessionRewind(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -126,6 +129,8 @@ func ServeSessionRewind(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, service.ErrGroupNotRewindable):
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "GroupNotRewindable")
+		case errors.Is(err, service.ErrWorkflowRunNotRewindable):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunNotAllowed")
 		case errors.Is(err, service.ErrRewindAnchorNotFound),
 			errors.Is(err, service.ErrRewindAnchorNotAssistant),
 			errors.Is(err, service.ErrRewindAnchorStreaming):

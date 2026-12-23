@@ -30,7 +30,13 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-const input = { runId: 'run-1', nodeId: 'n1', title: '评审完成', preview: '发现三个问题', rejectTo: '执行' }
+const input = {
+  runId: 'run-1',
+  nodeId: 'n1',
+  title: '评审完成',
+  preview: '发现三个问题',
+  rejectTargets: [{ id: 'n0', name: '执行' }, { id: 'n9', name: '准备' }],
+}
 
 function mountCard(props: Record<string, unknown> = {}) {
   return mount(WorkflowConfirmCard, {
@@ -44,20 +50,18 @@ describe('WorkflowConfirmCard', () => {
     vi.mocked(confirmNode).mockResolvedValue(undefined)
   })
 
-  // 预算卡（返工次数用完）只有「放行 / 中止」两个选择：打回直接失败，
-  // 不能藏在按钮里让人误选；放行也要与「通过」区分开。
-  it('budget card offers release and stop only', () => {
-    const wrapper = mountCard({ input: { ...input, kind: 'budget' } })
+  // 没有上游专家步骤可打回时（比如入口节点），打回按钮不出现。
+  it('hides the reject button when there is no upstream agent to send back to', () => {
+    const wrapper = mountCard({ input: { ...input, rejectTargets: [] } })
     expect(wrapper.find('[data-action="workflow-confirm-reject"]').exists()).toBe(false)
-    expect(wrapper.find('[data-action="workflow-confirm-abort"]').text()).toContain('中止运行')
-    expect(wrapper.find('[data-action="workflow-confirm-approve"]').text()).toContain('放行一次')
+    expect(wrapper.find('[data-action="workflow-confirm-approve"]').exists()).toBe(true)
   })
 
   it('approve submits immediately and reports the action', async () => {
     const wrapper = mountCard()
     await wrapper.find('[data-action="workflow-confirm-approve"]').trigger('click')
     await flushPromises()
-    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'approve', '')
+    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'approve', '', '')
     expect(wrapper.emitted('submitted')?.[0]).toEqual(['approve'])
   })
 
@@ -65,21 +69,39 @@ describe('WorkflowConfirmCard', () => {
     const wrapper = mountCard()
     await wrapper.find('[data-action="workflow-confirm-abort"]').trigger('click')
     await flushPromises()
-    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'abort', '')
+    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'abort', '', '')
   })
 
-  it('reject needs a comment before it can be sent', async () => {
+  // 打回要当场选退回到哪一步（默认第一个候选）、填意见；
+  // 选中的目标跟着提交走。
+  it('reject picks a target and needs a comment before it can be sent', async () => {
     const wrapper = mountCard()
     await wrapper.find('[data-action="workflow-confirm-reject"]').trigger('click')
     const submit = wrapper.find('[data-action="workflow-confirm-reject-submit"]')
     expect(submit.attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('将打回到「执行」')
+    // 默认选中第一个候选，目标选择器在弹层里能看到两个上游步骤。
+    expect(wrapper.find('.menu-select').text()).toContain('执行')
 
     await wrapper.find('[data-role="workflow-confirm-comment"]').setValue('要补测试')
     expect(wrapper.find('[data-action="workflow-confirm-reject-submit"]').attributes('disabled')).toBeUndefined()
     await wrapper.find('[data-action="workflow-confirm-reject-submit"]').trigger('click')
     await flushPromises()
-    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'reject', '要补测试')
+    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'reject', '要补测试', 'n0')
+  })
+
+  // 选了另一个上游步骤就打回到那一步（不是配置里定死的）。
+  it('sends back to the target the user picked', async () => {
+    const wrapper = mountCard()
+    await wrapper.find('[data-action="workflow-confirm-reject"]').trigger('click')
+    await wrapper.find('.menu-select').trigger('click')
+    const items = document.body.querySelectorAll('.menu-select-item')
+    expect(items.length).toBe(2)
+    ;(items[1] as HTMLElement).click()
+    await wrapper.find('[data-role="workflow-confirm-comment"]').setValue('重来')
+    await wrapper.find('[data-action="workflow-confirm-reject-submit"]').trigger('click')
+    await flushPromises()
+    expect(confirmNode).toHaveBeenCalledWith('run-1', 'n1', 'reject', '重来', 'n9')
+    wrapper.unmount()
   })
 
   it('shows the handled state from output and hides the buttons', () => {

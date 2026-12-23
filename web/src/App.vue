@@ -242,32 +242,12 @@
                            bottom border. -->
                       <div class="view-empty-header">
                         <span class="panel-header-icon" aria-hidden="true"><FileText :size="16" /></span>
-                        <div class="view-empty-tabs" role="tablist">
-                          <button
-                            type="button"
-                            role="tab"
-                            class="view-empty-tab"
-                            :class="{ active: viewEmptyTab === 'recent' }"
-                            :aria-selected="viewEmptyTab === 'recent'"
-                            data-role="view-tab-recent"
-                            @click="viewEmptyTab = 'recent'"
-                          >
-                            <Clock :size="13" />
-                            <span>{{ t('appHeader.tabRecent') }}</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            class="view-empty-tab"
-                            :class="{ active: viewEmptyTab === 'favorites' }"
-                            :aria-selected="viewEmptyTab === 'favorites'"
-                            data-role="view-tab-favorites"
-                            @click="switchViewEmptyTab('favorites')"
-                          >
-                            <Star :size="13" />
-                            <span>{{ t('appHeader.tabFavorites') }}</span>
-                          </button>
-                        </div>
+                        <PanelTabBar
+                          embedded
+                          :model-value="viewEmptyTab"
+                          :tabs="viewEmptyTabs"
+                          @select="switchViewEmptyTab($event as 'recent' | 'favorites')"
+                        />
                       </div>
                       <div class="view-empty-body">
                       <template v-if="viewEmptyTab === 'recent'">
@@ -446,6 +426,16 @@
                       :groupRunning="sessionIdentity.runningSessions.value.has(sessionIdentity.currentSessionId.value)"
                       @changed="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
                     />
+                    <!-- Workflow run sessions: the same stacked-agent preview the
+                         group header shows, over the agents the run's graph uses.
+                         The run has no agent of its own (its rows are per-node
+                         node sessions), so this replaces the single-agent entry
+                         rather than sitting beside it. -->
+                    <WorkflowAvatarStack
+                      v-else-if="isWorkflowSession"
+                      :agentIds="workflowRunAgentIds"
+                      size="md"
+                    />
                     <!-- Single-agent sessions: the agent's icon AND name together
                          form the entry point to its config page (same target as
                          the speaker avatar on a bubble and the big glyph in the
@@ -453,7 +443,7 @@
                          dead gap between them and the hit area matches what
                          looks clickable. This does NOT collide with renaming:
                          renaming lives on the session title row below and on
-                         the pencil at the right edge, which is exactly why the
+                         the pencil right after that title, which is exactly why the
                          agent name was made clickable and the session title was
                          not reused for this. -->
                     <span v-else-if="sessionIdentity.currentAgentId.value" class="bs-header-title">
@@ -469,25 +459,33 @@
                         <span class="chat-title-agent-name">{{ sessionIdentity.agentHeaderTitle.value }}</span>
                       </button>
                     </span>
-                    <!-- Session title: click = rename (unchanged). Kept a
-                         SEPARATE element from the agent button above, because
-                         the two clicks do different things. -->
-                    <div v-if="sessionIdentity.currentSessionTitle.value" class="bs-header-description bs-header-title-editable" :title="t('chat.sessionRename.tooltip')" @click="handleRenameSession">
-                      <HeaderMarquee :text="sessionIdentity.currentSessionTitle.value">{{ sessionIdentity.currentSessionTitle.value }}</HeaderMarquee>
-                    </div>
-                    </template>
-                    <!-- Explicit rename affordance. The title text above is also
-                         clickable, but that is undiscoverable on touch; this icon
-                         surfaces the same action on the right of the header. -->
+                    <!-- Session title + rename pencil: one button, same pattern
+                         as the workflow name button (text + 12px pencil inside
+                         one clickable control). Kept a SEPARATE element from the
+                         agent button above, because the two clicks do different
+                         things. The title text is the shrinkable part; the
+                         button keeps an 80dp floor and the pencil never shrinks.
+                         Workflow run sessions keep the plain title — their title
+                         is generated by the run ("流程名 · 第 N 次") and renaming
+                         it would detach the row from its run. -->
+                    <span
+                      v-if="sessionIdentity.currentSessionId.value && !switching && isWorkflowSession"
+                      class="chat-title-name-static"
+                    >
+                      <span class="chat-title-name-text">{{ sessionIdentity.currentSessionTitle.value || t('chat.sessionRename.untitled') }}</span>
+                    </span>
                     <button
-                      v-if="sessionIdentity.currentSessionId.value && !switching"
-                      class="chat-title-edit-btn"
+                      v-if="sessionIdentity.currentSessionId.value && !switching && !isWorkflowSession"
+                      type="button"
+                      class="chat-title-name-btn"
                       data-action="rename-session"
                       :title="t('chat.sessionRename.tooltip')"
-                      @click.stop="handleRenameSession"
+                      @click="handleRenameSession"
                     >
-                      <PencilLine :size="16" />
+                      <span class="chat-title-name-text">{{ sessionIdentity.currentSessionTitle.value || t('chat.sessionRename.untitled') }}</span>
+                      <Pencil :size="12" />
                     </button>
+                    </template>
                     <!-- Re-open affordance for the session sidebar, right-most in
                          the bar. ONLY rendered while the sidebar is collapsed on
                          a wide screen: when it is open, its own header carries
@@ -499,7 +497,7 @@
                          "open the left panel". -->
                     <button
                       v-if="isWideScreen && !sessionSidebar.open.value"
-                      class="chat-title-edit-btn chat-title-sidebar-btn"
+                      class="chat-title-sidebar-btn"
                       data-action="open-session-sidebar"
                       :title="t('session.openSidebar')"
                       :aria-label="t('session.openSidebar')"
@@ -567,7 +565,7 @@
           </SplitView>
 
           <!-- Collapsed-chat rail. When the chat pane is hidden it is
-               `display:none`, so this 24px strip at the right edge is the ONLY
+               `display:none`, so this 30px strip at the right edge is the ONLY
                thing left of it — and therefore the only way back. Keeping a
                sliver (rather than a floating button) is what makes the pane
                read as "pushed aside" instead of "gone": it preserves the
@@ -583,6 +581,13 @@
           >
             <span class="chat-rail-icon">
               <MessageSquare />
+              <span
+                class="chat-rail-label"
+                :class="chatRailLabelIsCjk ? 'chat-rail-label--stack' : 'chat-rail-label--sideways'"
+              >
+                <template v-if="chatRailLabelIsCjk"><span v-for="(ch, i) in chatRailLabelChars" :key="i">{{ ch }}</span></template>
+                <template v-else>{{ chatRailLabel }}</template>
+              </span>
               <span v-if="store.state.chatUnreadCount > 0" class="count-badge chat-rail-badge">{{ formatBadgeCount(store.state.chatUnreadCount) }}</span>
             </span>
           </button>
@@ -830,9 +835,11 @@
       </Transition>
     </Teleport>
 
-    <!-- Download progress. Floats just under the app header and is taken out
-         of flow, so a download never pushes the layout around. Sits at the
-         root (not inside .app-container) because the login page downloads the
+    <!-- Download progress. Floats at the very top of the screen (on top of
+         the app header) and is taken out of flow, so a download never pushes
+         the layout around; the user can drag it and the position is
+         remembered. Sits at the root (not inside .app-container) because the
+         login page downloads the
          APK before the user is signed in — inside the authenticated branch the
          bar never mounted there and the click looked dead (#698). -->
     <DownloadProgressBar
@@ -872,11 +879,12 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
 import PanelTitleBar from './components/common/PanelTitleBar.vue'
+import PanelTabBar from './components/common/PanelTabBar.vue'
 import EmptyState from './components/common/EmptyState.vue'
 import FileOverlay from './components/file/FileOverlay.vue'
 import InertPathPicker from './components/file/InertPathPicker.vue'
@@ -910,7 +918,6 @@ import SessionSidebar from './components/session/SessionSidebar.vue'
 import SessionSearchDrawer from './components/session/SessionSearchDrawer.vue'
 import AcpSessionDrawer from './components/chat/AcpSessionDrawer.vue'
 import QuoteQuestionBar from './components/common/QuoteQuestionBar.vue'
-import HeaderMarquee from './components/common/HeaderMarquee.vue'
 import AgentIcon from './components/common/AgentIcon.vue'
 import GroupAvatarStack from './components/chat/GroupAvatarStack.vue'
 import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
@@ -1107,6 +1114,16 @@ import './assets/dock.css'
 const isAuthenticated = ref<boolean | null>(null)
 const { t } = useI18n()
 const TAG = 'ClawBench'
+
+// Label painted vertically on the collapsed-chat rail (see `.chat-rail-label`).
+// CJK characters are stacked one per line with flex, NOT with
+// `writing-mode: vertical-rl`: some Chromium builds collapse CJK vertical text
+// to a few px tall and overlap the glyphs (missing vertical font metrics).
+// Latin text lies sideways instead. `t()` tracks the active locale, so the
+// label updates when the language is switched.
+const chatRailLabel = computed(() => t('nav.chatLabel'))
+const chatRailLabelChars = computed(() => Array.from(chatRailLabel.value.trim()))
+const chatRailLabelIsCjk = computed(() => /[\u3400-\u9fff]/.test(chatRailLabel.value))
 
 // Arm the global 401→/login redirect only once the user is authenticated.
 // The mount-time /api/me check (isAuthenticated still null) and the login
@@ -2163,6 +2180,8 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 const sessionIdentity = useSessionIdentity()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
+import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
+import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
 import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
 
 /**
@@ -2233,6 +2252,11 @@ const {
   refresh: refreshGroupMembers,
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
+const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow')
+const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
+  sessionIdentity.currentSessionId,
+  isWorkflowSession,
+)
 
 /**
  * 工作流运行会话的发言人：消息上的 `agentId` 是节点会话 id，群成员名单里没有
@@ -4011,6 +4035,11 @@ const { favorites: favoriteEntries, refresh: refreshFavorites, removeFavorite: r
 /** Which of the two lists the empty view pane shows. */
 const viewEmptyTab = ref<'recent' | 'favorites'>('recent')
 
+const viewEmptyTabs = computed(() => [
+  { key: 'recent', label: t('appHeader.tabRecent'), icon: Clock, attrs: { 'data-role': 'view-tab-recent' } },
+  { key: 'favorites', label: t('appHeader.tabFavorites'), icon: Star, attrs: { 'data-role': 'view-tab-favorites' } },
+])
+
 function switchViewEmptyTab(tab: 'recent' | 'favorites'): void {
   viewEmptyTab.value = tab
   // Bookmarks are browser state; re-read when the tab is shown so a star made
@@ -4829,6 +4858,9 @@ function onGlobalDragEnd() {
 }
 
 function onChatColDragEnter(e: DragEvent) {
+  // 工作流运行会话：节点追问接口只收纯文本，落进来的附件 / 引用都会被丢，
+  // 所以干脆不接这个落点（不亮提示，也不预置附件）。
+  if (isWorkflowSession.value) return
   const internal = hasAttachDragData(e.dataTransfer)
   // 条目：dataTransfer 里认不出来时，还有应用通过 postMessage 交过来的那一份
   // （沙箱 iframe 跨源，自定义 MIME 可能读不到，见 utils/itemDrag.ts）。
@@ -4853,6 +4885,7 @@ function isOSFileDrop(e: DragEvent) {
 }
 
 function onChatColDragOver(e: DragEvent) {
+  if (isWorkflowSession.value) return
   // Allow the drop for internal attach drags (wide-screen), quote drags, and OS
   // file drops.
   //
@@ -4890,6 +4923,8 @@ function onChatColDragLeave(e: DragEvent) {
 
 function onChatColDrop(e: DragEvent) {
   resetChatDrop()
+  // 工作流运行会话不接拖进来的附件 / 引用（见 onChatColDragEnter）。
+  if (isWorkflowSession.value) return
   // An item dragged out of a hosted app → one attachment that carries its title,
   // its text AND its pictures. Checked before the attach branch because an item
   // has no path: parsed as an attachment it would contribute an empty path.
@@ -5876,13 +5911,6 @@ onUnmounted(() => {
 
 <style scoped>
 /* SPA hot project switch: fade transition to mask intermediate state */
-.bs-header-title-editable {
-    cursor: pointer;
-}
-.bs-header-title-editable:hover {
-    color: var(--accent-color, #4a90d9);
-    text-decoration: underline;
-}
 .app-container {
     transition: opacity var(--duration-base) ease;
 }
@@ -5951,73 +5979,7 @@ onUnmounted(() => {
   padding: var(--space-8);
 }
 
-/* Two lists in one pane: 最近 / 收藏. Same rectangular page-tabs as the stats
-   panel (StatsTabHost): natural-width labels, a faint fill plus a bottom accent
-   line on the active one, and hover only on pointer devices. */
-.view-empty-header > .panel-header-icon {
-  margin-right: var(--space-3);
-}
 
-.view-empty-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  height: 100%;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.view-empty-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.view-empty-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: calc(5 * var(--dp));
-  padding: 0 var(--space-7);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-.view-empty-tab > svg {
-  flex-shrink: 0;
-}
-
-@media (hover: hover) {
-  .view-empty-tab:hover {
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
-}
-
-.view-empty-tab.active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.view-empty-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(2 * var(--dp));
-  background: var(--accent-color);
-}
 
 /* With recent files: list fills available space, manager button pinned to bottom */
 .view-panel-empty.has-recent .view-empty-body {
@@ -6192,11 +6154,11 @@ onUnmounted(() => {
    hit area a little padding without growing the row. `flex: 0 1 auto` (NOT
    `flex-shrink: 1` with `max-width: 100%`) caps the button at its content width
    so it can never grow across the divider into the session title — the two have
-   different click actions, so their hit areas must not overlap. The name's
-   ellipsis keeps a long agent name from pushing the session title (and the
-   rename pencil) off the header. */
+   different click actions, so their hit areas must not overlap. It does not
+   shrink either: when the bar is narrow the session title is what gives way
+   (see .chat-title-name-btn), never the agent entry or the pencil. */
 .chat-title-agent-btn {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
     display: inline-flex;
     align-items: center;
@@ -6225,11 +6187,68 @@ onUnmounted(() => {
 .chat-title-agent-btn:active {
     opacity: 0.6;
 }
-/* Rename-session icon at the right end of the chat title bar. Pushed to the
-   edge with margin-left:auto so it stays put when the title is short.
-   Deliberately muted at rest (the title text next to it is the primary
-   affordance) and only takes the accent colour on hover/focus. */
-.chat-title-edit-btn {
+/* Session title + rename pencil, same pattern and look as the workflow
+   canvas name button (.wf-name-btn in WorkflowCanvas.vue): one clickable row
+   holding the title text and a 12dp pencil right after it; hover/focus adds
+   a 1px border + light fill + rounded corners, the text colour stays. The
+   button is sized to its content with an 80dp floor — the title text is the
+   only part that shrinks (ellipsis), the pencil is flex:none so it stays even
+   when the bar is tight. */
+.chat-title-name-btn {
+    flex: 0 1 auto;
+    min-width: calc(80 * var(--dp));
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    padding: calc(3 * var(--dp)) var(--space-2);
+    cursor: pointer;
+    min-height: 0;
+}
+.chat-title-name-btn:hover,
+.chat-title-name-btn:focus-visible {
+    border-color: var(--border-color);
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+    outline: none;
+}
+.chat-title-name-btn:focus-visible {
+    outline: 2px solid var(--accent-color, #0066cc);
+    outline-offset: 1px;
+}
+/* 工作流运行会话的标题不可改名（标题由运行生成）：同一排版，但不是按钮——
+   没有手型指针，也没有 hover 反馈。 */
+.chat-title-name-static {
+    flex: 0 1 auto;
+    min-width: calc(80 * var(--dp));
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    padding: calc(3 * var(--dp)) var(--space-2);
+    min-height: 0;
+}
+.chat-title-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-title-name-btn > svg {
+    flex: none;
+}
+/* Re-open button for the collapsed session sidebar, right-most in the bar.
+   Icon-only box, muted at rest, accent on hover/focus; owns `margin-left: auto`
+   so it is the only control pushed to the right edge. */
+.chat-title-sidebar-btn {
     margin-left: auto;
     flex-shrink: 0;
     width: calc(24 * var(--dp));
@@ -6246,25 +6265,12 @@ onUnmounted(() => {
     transition: background var(--duration-base), color var(--duration-base);
 }
 @media (hover: hover) {
-    .chat-title-edit-btn:hover {
+    .chat-title-sidebar-btn:hover {
         color: var(--accent-color, #0066cc);
         background: rgba(0, 102, 204, 0.1);
     }
 }
-/* Re-open button for the collapsed session sidebar, right-most in the bar.
-   Shares the pencil's muted look but owns `margin-left: auto`: the pencil only
-   shows when a session is selected, this one does not depend on that, so the
-   push-to-the-right has to live on whichever control is last. With both
-   present the pencil must not open an extra gap between the two icons. */
-.chat-title-sidebar-btn {
-    margin-left: auto;
-}
-.chat-title-edit-btn + .chat-title-sidebar-btn {
-    margin-left: 0;
-}
-/* Keyboard users get the same reveal as hover — otherwise the button is
-   permanently low-contrast while tabbing through it. */
-.chat-title-edit-btn:focus-visible {
+.chat-title-sidebar-btn:focus-visible {
     color: var(--accent-color, #0066cc);
     background: rgba(0, 102, 204, 0.1);
     outline: 2px solid var(--accent-color, #0066cc);
@@ -6386,7 +6392,7 @@ onUnmounted(() => {
     display: none;
 }
 
-/* Collapsed-chat rail — the 24px strip left at the right edge when the chat
+/* Collapsed-chat rail — the 30px strip left at the right edge when the chat
    pane is hidden. It replaces a floating restore button: a rail keeps the
    boundary the user just collapsed, so the pane reads as "pushed aside"
    rather than "gone", and it leaves room for the unread count.
@@ -6394,8 +6400,9 @@ onUnmounted(() => {
    Positioned over `.content-area` (the SplitView already fills it, and the
    right pane is `display:none`), so it occupies the exact edge the chat pane
    used to sit on. `--dp`-based width so it follows the interface scale, but
-   capped: the rail is a target, not content, and 24px is already narrow — at
-   2× it must not eat 48px of the editor.
+   capped: the rail is a target, not content, and 30px is still narrow — at
+   2× it must not eat 60px of the editor. (24dp was too cramped once the
+   vertical pane label went in.)
 
    Colour follows the same recipe as the divider handles: mix `--text-primary`
    into the pane colour instead of assuming `--bg-tertiary` differs from
@@ -6406,7 +6413,7 @@ onUnmounted(() => {
     right: 0;
     bottom: 0;
     z-index: 4;
-    width: min(calc(24 * var(--dp)), 30px);
+    width: min(calc(30 * var(--dp)), 36px);
     padding: 0;
     display: flex;
     align-items: center;
@@ -6418,29 +6425,77 @@ onUnmounted(() => {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     transition: background var(--duration-base), color var(--duration-base);
+    /* "Raised" edge: a soft shadow spilling left over the panel plus a 1px
+       inner highlight on the left rim make the strip read as a surface sitting
+       in front of the pane, not a flat painted band. The highlight is a tint of
+       the theme's own text colour (not a fixed white) so it works on all 36
+       themes and both bases; the shadow is the same recipe the modals use. */
+    box-shadow:
+        inset 1px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent),
+        calc(-2 * var(--dp)) 0 calc(10 * var(--dp)) color-mix(in srgb, #000 22%, transparent);
+}
+/* Light bases: black at 22% on a near-white pane reads as a smudge, so halve
+   it and keep the rim highlight (it is the light theme's own text colour). */
+[data-theme-base="light"] .chat-rail {
+    box-shadow:
+        inset 1px 0 0 color-mix(in srgb, var(--text-primary) 8%, transparent),
+        calc(-2 * var(--dp)) 0 calc(10 * var(--dp)) color-mix(in srgb, #000 10%, transparent);
 }
 /* The icon sits at the vertical centre, where the eye lands, and stays put
    when the badge appears — the badge is absolutely positioned around it
-   instead of joining the flex flow. */
+   instead of joining the flex flow. The column layout stacks the vertical
+   label under the glyph. */
 .chat-rail-icon {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: calc(6 * var(--dp));
 }
 .chat-rail-icon svg {
+    flex: none;
     width: calc(16 * var(--dp));
     height: calc(16 * var(--dp));
 }
+/* Vertical pane label: "聊天" / "Chat".
+   CJK: stacked one character per line with flex (`.chat-rail-label--stack`)
+   instead of `writing-mode: vertical-rl` — some Chromium builds collapse CJK
+   vertical text to a few px tall and overlap the glyphs (missing vertical font
+   metrics), which is what made the label unreadable. One character per line
+   renders identically everywhere.
+   Latin: `sideways` lays the whole word on its side, the conventional vertical
+   label for a Latin script. */
+.chat-rail-label {
+    flex: none;
+    font-size: calc(11 * var(--dp));
+    line-height: 1;
+    color: inherit;
+}
+.chat-rail-label--stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(2 * var(--dp));
+}
+.chat-rail-label--stack span {
+    display: block;
+    line-height: 1;
+}
+.chat-rail-label--sideways {
+    writing-mode: vertical-rl;
+    text-orientation: sideways;
+    letter-spacing: calc(0.5 * var(--dp));
+}
 /* Unread count above the icon, centred inside the rail.
-   The rail is only 24px wide and flush against the viewport edge, so neither of
+   The rail is only 30px wide and flush against the viewport edge, so neither of
    the dock's conventions works here: hanging the badge off the icon's right
    (`right: -6dp`, what `.dock-badge-count` does) would clip it against the
    window edge, and growing it leftwards would spill over the panel content the
    rail sits next to. Stacking it above the icon keeps every part of the
    affordance inside the rail — which is also why the padding is tightened:
-   the widest case ("99+") is 25px at the shared `.count-badge` metrics and must
-   fit in 24. */
+   the widest case ("99+") is 25px at the shared `.count-badge` metrics and has
+   to fit in the rail. */
 .chat-rail-badge {
     position: absolute;
     left: 50%;
@@ -6464,12 +6519,12 @@ onUnmounted(() => {
 }
 
 /* The rail is an overlay on the content area's right edge, so the pane under
-   it must give up exactly that width — otherwise the rail covers the last 24px
+   it must give up exactly that width — otherwise the rail covers the last 30px
    of whatever the left pane is showing (a file list's rightmost column, a
    terminal's last characters). Padding (not a smaller SplitView) keeps the
    divider geometry untouched while the chat pane is hidden. */
 .content-area.has-chat-rail {
-    padding-right: min(calc(24 * var(--dp)), 30px);
+    padding-right: min(calc(30 * var(--dp)), 36px);
 }
 
 /* VS Code activity-bar style active highlight: faint translucent theme tint

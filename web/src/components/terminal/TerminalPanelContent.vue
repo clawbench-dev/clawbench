@@ -10,6 +10,30 @@
     <div v-if="platformUnsupported || tabs.length === 0" class="terminal-empty-header">
       <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
       <span class="terminal-empty-title">{{ t('terminal.title') }}</span>
+      <span class="terminal-empty-spacer"></span>
+      <!-- Same two icons the tab bar carries (new tab + connection list), so
+           the empty state's header is not missing the way to create a
+           connection. Hidden on a platform without a terminal. -->
+      <template v-if="!platformUnsupported">
+        <button
+          class="terminal-tab-add"
+          data-action="new-tab"
+          :disabled="!canCreateMore"
+          @click="openAddMenu($event)"
+          :title="canCreateMore ? t('terminal.newTab') : t('terminal.tabLimitReached')"
+        >
+          <PlusIcon :size="14" />
+        </button>
+        <button
+          class="terminal-tab-conn"
+          data-action="conn-list"
+          @click="openConnList($event)"
+          :title="t('terminal.connListButton')"
+          :aria-label="t('terminal.connListButton')"
+        >
+          <ServerIcon :size="14" />
+        </button>
+      </template>
     </div>
 
     <!-- Platform unsupported state (top priority) -->
@@ -2255,11 +2279,26 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
    `css/components.css` (`.terminal-empty-header` is registered there). */
 .terminal-empty-header {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: var(--space-3);
   height: var(--header-height);
   flex-shrink: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+/* Pushes the "new tab" / connection-list icons to the right end, the same
+   place they sit in the tab bar. */
+.terminal-empty-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The two icons are shared with the tab bar, which keeps the glyph + title
+   centred vertically via `align-items: center`. Here the row stretches, so
+   centre the glyphs explicitly. */
+.terminal-empty-header > .panel-header-icon,
+.terminal-empty-header > .terminal-empty-title {
+  align-self: center;
 }
 
 .terminal-empty-title {

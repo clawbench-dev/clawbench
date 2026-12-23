@@ -57,7 +57,7 @@
 
 - **健康检查**：注册表启动 5 秒循环检查转发端口；正向探测目标可用性，本机反向跳过拨号（由 `SetReverseBound` 驱动），桥接器映射由自身监听器驱动。
 - **端口自动检测**：`GET /api/proxy/detect` 并行探测常用端口（有界并发 + 收紧超时，单请求内并行 + 信号量封顶全局并发），返回监听端口及协议/进程信息，供 UI 扫描抽屉展示；探测失败必须展示错误而非静默空结果。
-- **服务端本机监听端口**：`GET /api/proxy/detect`；**局域网扫描**见下。
+- **本机监听端口**：服务端自己这台机器走 `GET /api/proxy/detect`；桥接器（独立桥接器或桌面客户端）自己这台机器走 `POST /api/connections/devices/listen-ports`（设备通道 `listen_ports`，需能力位 `port_scan`）。两边的检测与端口分类共用 `internal/localports`（服务端与桥接器同一份 Go 代码；桌面端在 `desktop/src/main/localPorts.ts` 有一份等价的 Node 实现）。安卓与鸿蒙客户端受系统限制读不到本机套接字表，不声明 `port_scan`。**局域网扫描**见下。
 
 ## 路由一览
 
@@ -70,11 +70,11 @@
 | `POST /api/proxy/lan-scan` | 扫描某台机器所在网段（`{where: server\|client, cidr}`） |
 | `POST /api/proxy/lan-scan-result` | 客户端交回代扫结果 |
 | `GET /api/proxy/lan-interfaces` | 本机可扫描的网卡 |
-| `GET/POST/DELETE /api/connections/*` | 桥接器列表/配对码/配对/扫描/测试/设备通道/下载，见 [连接管理](../features/connection-manager.md) |
+| `GET/POST/DELETE /api/connections/*` | 桥接器列表/配对码/配对/扫描/本机端口/测试/设备通道/下载，见 [连接管理](../features/connection-manager.md) |
 
 ## 局域网设备扫描
 
-端口映射面板的扫描抽屉按来源分两段：**服务器本机**（`GET /api/proxy/detect`）与**本机所在网段**（`/api/proxy/lan-scan`）；桥接器卡片展开区里的扫描是另一件事：`POST /api/connections/scan`（`{device_id, cidr?}`）请**那台桥接器**扫它自己的网段。
+端口映射面板里扫描入口跟着卡片走：**服务端卡片**（服务端自己这台机器）有两个按钮——扫描本机端口（`GET /api/proxy/detect`）与扫描本机网段（`/api/proxy/lan-scan`，`{where:'server', cidr}`）；**桥接器卡片**展开区有两个按钮——扫描本机端口（`POST /api/connections/devices/listen-ports`，`{device_id}`，设备通道 `listen_ports`，只需在线且声明 `port_scan`，不弹选网卡）与扫描局域网（`POST /api/connections/scan`，`{device_id, cidr?}`，请**那台桥接器**扫）。两个取网段的扫描按钮不直接扫：先弹网卡选择（`ProxyInterfacePickerModal`）——服务端列 `GET /api/proxy/lan-interfaces`，桥接器经 `POST /api/connections/devices/interfaces` 让设备上报 `list_interfaces`；列表里每张网卡一行（默认选中标 `default` 的那张），末尾一行「这台设备的所有网卡（逐个扫、结果合并）」（传空 `cidr`）；**不提供手填网段**，网卡列表就是说能得到的东西。选定后才发扫描请求；抽屉里的「重新扫描」沿用上次选的网段、不再弹（没有上次则先弹）。扫描抽屉本身不再有来源分段，由打开它的按钮决定模式。
 
 **只做 TCP 连接探测**：从网卡算出网段（`a.b.c.0/24`），对每个地址并发试一批常见端口（`internal/lanscan/ports.go` 固定清单，四端共享语料 `internal/lanscan/testdata/ports_corpus.json`），连上即认为那台设备开着这个服务；不在已知非 HTTP 表里的端口再做一次 TLS 握手分 http / https。总时长封顶 15 秒，到点返回部分结果并标 `truncated`；宽于 /24 的网段只打前 254 台。
 
@@ -87,25 +87,26 @@
 
 桥接器扫描（`POST /api/connections/scan`）只派发给指定的那台设备（不替代可选在线客户端），设备需声明 `lan_scan` 能力；同一时刻全局与每设备各只允许一轮（`deviceaccess.ScanGate`），并发请求 409。设备自行校验网段属于其网卡（`lanscan.ValidateCIDR` 等）。
 
-**只允许本机某张网卡的网段**：不接受手填任意网段。扫描结果只留在界面上（不落库、不缓存）；用户点候选只预填建映射表单（反向；服务器本机预填 local，桥接器候选预填该桥接器 + ip + port），已映射的候选置灰不可点。
+**只允许本机某张网卡的网段**：不接受手填任意网段（界面也不给填，只从设备自己上报的网卡列表里选）。`cidr` 为空串表示「这台设备的所有网卡」（返回结果里 `subnets` 列出实际扫过的网段，`subnet` 保留第一个）；结果里同一 IP 的端口合并去重，`scanned` 相加，`truncated` 取或。扫描结果只留在界面上（不落库、不缓存）；用户点候选只预填建映射表单（反向；服务器本机预填 local，桥接器候选预填该桥接器 + ip + port），已映射的候选置灰不可点。
 
 **四端各一份实现 + 一份共享语料**：
 
 | 端 | 实现 | 测试 |
 |---|---|---|
-| 服务端 | `internal/lanscan/` | `go test ./internal/lanscan/` |
-| 桌面 | `desktop/src/main/lanScan.ts` | `desktop/src/main/lanScan.test.ts` |
+| 服务端 | `internal/lanscan/`；本机监听端口在 `internal/localports/`（服务端与独立桥接器共用） | `go test ./internal/lanscan/... ./internal/localports/` |
+| 桌面 | `desktop/src/main/lanScan.ts`；本机端口在 `desktop/src/main/localPorts.ts` | `desktop/src/main/lanScan.test.ts`、`localPorts.test.ts` |
 | 安卓 | `LanScan.java` | `LanScanTest.java` |
 | 鸿蒙 | `models/LanScanPolicy.ts` + `services/LanScanService.ets` | `harmony/tests/lan-scan.test.mjs` |
 
-已知端差异：鸿蒙端没有「对已连上的 socket 继续做 TLS 握手」的原语，除已知非 HTTP 端口外一律记 http（其余三端分 https）。AI 侧的 `scan_lan_devices` 工具走 `POST /api/proxy/lan-scan`（每次要用户确认）；`scan_device_network` 走 `POST /api/connections/scan`。
+已知端差异：鸿蒙端没有「对已连上的 socket 继续做 TLS 握手」的原语，除已知非 HTTP 端口外一律记 http（其余三端分 https）。AI 侧的 `scan_lan_devices` 工具走 `POST /api/proxy/lan-scan`（每次要用户确认）；`scan_device_network` 走 `POST /api/connections/scan`。两张确认卡都写明扫哪个网段、由谁扫，并带危险提示（会向网段内地址发起 TCP 端口探测，可能触发安全策略告警）。
 
 ## 前端（端口映射面板）
 
-- 左栏只有「端口映射」页签（「设备与服务」页签已删除）；页签恒定显示，隧道相关部分（传输方式行、隧道状态横幅、正向与「本机反向」映射）按隧道可用性隐藏，桥接器列表与桥接器映射不依赖隧道。
-- 页内两个独立 Tab：**桥接器**（默认）/ **映射**，各带数量；没有「最近操作」审计区块（审计已去掉）。
-- **桥接器 Tab**：列出原生客户端（自动登记、无撤销）与独立桥接器（可撤销）；顶部动作生成配对码 / 桥接器下载页 `/bridge/`。卡片可展开：能力位、扫描这台桥接器所在局域网（离线/无 `lan_scan` 时提示并禁用）、扫描结果摘要 + 「查看结果」抽屉、已有映射（最多列 3 条 + 「等 N 条」）、重连（`POST /api/connections/devices/reconnect`，断开当前通道令客户端重拨）/ 撤销（仅独立桥接器）。
-- **映射 Tab**：添加映射、扫描服务器本机 / 本机网段、清空全部；映射行显示方向、对端（经哪台桥接器，离线标红）、协议、状态、串口「独占 1 条 · 保持 Ns」；操作 打开（仅正向；串口是开终端）/ 复制服务器侧地址（反向）/ 重连 / 启停 / 编辑 / 测试（仅正向与桥接 TCP）/ 删除。作用域不展示。
+- 左栏只有「端口映射」页签（「设备与服务」页签已删除）；页签恒定显示，隧道相关部分（传输方式标签、隧道状态横幅、正向与「本机反向」映射）按隧道可用性隐藏，桥接器列表与桥接器映射不依赖隧道。当前传输方式（SSH / HTTP/2）是标题栏里跟在「端口映射」标题后的一枚小胶囊标签（`.proxy-transport-tag`，不再是正文里单独一行）。
+- 页内四个独立 Tab：**映射**（默认，第一个）/ **服务端** / **客户端**（原生自动登记）/ **桥接器**（独立配对），映射、客户端、桥接器带数量；没有「最近操作」审计区块（审计已去掉）。
+- **服务端 Tab**：只有一张常驻卡片「Clawbench 服务端」（卡头最左是 `Server` 图标；永远在线、不可撤销、没有重连按钮；**不分折叠，内容始终展开**——Tab 本身已是一次独立切换，再收一层只会多一次点击）。内容：固定能力（扫描本机端口 / 局域网扫描）、扫描区里并排两个按钮（扫描本机端口 → `GET /api/proxy/detect` 直接扫；扫描本机网段 → 先弹选网卡`ProxyInterfacePickerModal`，列出 `GET /api/proxy/lan-interfaces`，选定后再 `POST /api/proxy/lan-scan` `{where:'server', cidr}`）、两种扫描各一份结果摘要 +「查看结果」（打开扫描抽屉对应模式）、已有映射只列正向映射（最多 3 条 +「等 N 条」，没有时整行隐藏）。
+- **客户端 Tab**：只列原生客户端（`kind != connector`，且过滤掉 `revoked`；自动登记、无撤销；无页脚动作；空状态一句话）；**桥接器 Tab**：只列独立桥接器（`kind = connector`，可撤销；底部动作 桥接器下载页 `/bridge/` + 添加桥接器生成配对码）。两张卡片的共同内容：卡头最左的类型图标——桌面客户端 `Monitor`、移动客户端 `Smartphone`（按 `platform` 判断：`android*` / `harmonyos*` / `ios*` 算移动端）、独立桥接器 `Router`；在线时图标着色、离线时变灰。**卡片默认展开**（本来就短，少一次点击），点头部可收起并记住折叠的那几台（存的是「已折叠」名单，新出现的桥接器也是展开的）：能力位（中文显示，原始标识在 `title` 里）、扫描区并排两个按钮——扫描本机端口（离线/无 `port_scan` 时禁用；无 `port_scan` 时在按钮下方写明原因：这台设备不支持读取本机监听端口，安卓与鸿蒙客户端受系统限制做不到）与扫描局域网（离线/无 `lan_scan` 时提示并禁用）、两种扫描各一份结果摘要 + 「查看结果」抽屉（本机端口进 `bridgePorts` 模式：单个分组 = 桥接器名，每行端口 + 进程名）、已有映射（最多列 3 条 + 「等 N 条」；**没有映射时整行隐藏**）、重连（`POST /api/connections/devices/reconnect`，断开当前通道令客户端重拨；**仅在线时显示**，离线时设备会自己重拨）/ 撤销（仅独立桥接器）。没有已撤销/不可撤销那句冗长提示。
+- **映射 Tab**：添加映射、清空全部（扫描入口已收进服务端卡片与桥接器卡片）；映射行显示方向、对端（经哪台桥接器，离线标红）、协议、状态、串口「独占 1 条 · 保持 Ns」；操作 打开（仅正向；串口是开终端）/ 复制服务器侧地址（反向）/ 重连 / 启停 / 编辑 / 测试（仅正向与桥接 TCP）/ 删除。作用域不展示。
 - **扫描结果抽屉**：顶部搜索（IP/端口，服务器本机还搜进程名）+「只看未映射」；按设备分组默认折叠；端口是 chip 网格，已映射置灰；每设备默认 24 个 chip、默认 12 台设备，超出给「显示全部 / 其余」；计数行常驻；结果 `truncated` 显示提示。
 - **添加映射表单顺序**：方向 →（反向）对端 本机/某台桥接器 → 选桥接器时选目标 → 协议 http/https/ssh/serial →（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 反向映射时的服务端监听端口（可选，留空自动分配；填了被占用/越界/保留端口报错）→ 名字；编辑时方向与本地端口锁定。
 

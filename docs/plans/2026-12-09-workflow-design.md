@@ -334,7 +334,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 **节点会话怎么建**：
 
 - backend / agent_id / model 用节点上选的那一套
-- `session_type='workflow_node'`，标题 `流程名 · 节点名 · 第 N 轮`
+- `session_type='workflow_node'`，标题 `流程名 · 节点名`（**2026-12-23 起**：一个节点在一次运行里一条会话，不再带「第 N 轮」，见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 - 建完后把 `agent_name` 更新成节点名（群成员行就是这么存的），运行面板用它显示发言人
 - **它不存消息**：只做身份和连接（backend、外部会话 id、取消归属）。消息全部写运行会话——跟群成员行一样
 
@@ -538,7 +538,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 不要另写一套「把节点输出镜像到运行会话」的层——群聊已经有现成的。按这个顺序：
 
 1. 解析变量，得到 `input_prompt`（存库）
-2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名 · 第 N 轮`，`agent_name` 写节点名。它只做身份和连接，不存消息
+2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名`，`agent_name` 写节点名。它只做身份和连接，不存消息。**2026-12-23 起同一节点同一运行只建一次、后续轮次复用**（见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 3. 起一个带超时的 ctx，登记到会话运行态：
 
 ```go
@@ -594,7 +594,7 @@ WHERE id=? AND exec_seq=? AND status IN ('running','waiting_input','waiting_appr
 
 ### 9.4 失败与重试
 
-1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`，`exec_seq` 换新
+1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`，`exec_seq` 换新（这是 2026-12-23 之后唯一会新开节点会话的情况，见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 2. 重试用完 → 看有没有 `when=failure` 的出边
 3. 有 → 走失败分支
 4. 没有 → 运行失败

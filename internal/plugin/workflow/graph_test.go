@@ -136,45 +136,6 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
-			name: "rejectTo 不是祖先",
-			g: func() Graph {
-				g := lineGraph("a", "b")
-				nb := g.Nodes[1]
-				nb.Confirm = ConfirmConfig{Enabled: true, RejectTo: "nonexistent"}
-				g.Nodes[1] = nb
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "打回目标不存在")
-			},
-		},
-		{
-			name: "rejectTo 指向下游（不是祖先）",
-			g: func() Graph {
-				g := lineGraph("a", "b")
-				na := g.Nodes[0]
-				na.Confirm = ConfirmConfig{Enabled: true, RejectTo: "b"}
-				g.Nodes[0] = na
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "必须是本节点的上游")
-			},
-		},
-		{
-			name: "rejectTo 是祖先但非 agent",
-			g: func() Graph {
-				g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeScript), node("b", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "b")}}
-				nb := g.Nodes[1]
-				nb.Confirm = ConfirmConfig{Enabled: true, RejectTo: "s"}
-				g.Nodes[1] = nb
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "必须是专家节点")
-			},
-		},
-		{
 			// 配置缺失不拦保存：模板先建节点、用户再逐个配。运行前的
 			// checkGraphConfig 才报「未选智能体」（见 TestCheckGraphConfig）。
 			name: "agent 节点缺智能体（保存允许）",
@@ -264,6 +225,30 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 				assert.Empty(t, issues)
 			},
 		},
+		{
+			name: "同一对节点之间同方向重复连线",
+			g: func() Graph {
+				g := lineGraph("a", "b", "c")
+				g.Edges = append(g.Edges, edge("e_dup", "a", "b"))
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				require.NotEmpty(t, issues)
+				assert.Contains(t, issues[0].Message, "只能有一条同方向的线")
+				assert.Equal(t, "e_dup", issues[0].EdgeID)
+			},
+		},
+		{
+			name: "来回两条边不算重复",
+			g: func() Graph {
+				g := lineGraph("s", "a", "b")
+				g.Edges = append(g.Edges, edge("e_back", "b", "a"))
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				assert.Empty(t, issues)
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -313,7 +298,6 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
 	assert.Equal(t, DefaultRetryDelaySec, g.Nodes[0].RetryDelaySec)
-	assert.Equal(t, DefaultMaxReworks, g.Nodes[0].Confirm.MaxReworks)
 	assert.Equal(t, WhenSuccess, g.Edges[0].When)
 	assert.Equal(t, ConditionNone, g.Edges[0].Condition.Type)
 	assert.Equal(t, DefaultMaxLoops, g.Edges[0].MaxLoops)

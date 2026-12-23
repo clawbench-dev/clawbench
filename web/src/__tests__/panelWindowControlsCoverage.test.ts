@@ -44,7 +44,7 @@ const HEADERS = [
   '.mail-empty-header',
   '.mail-reader__head',
   '.mail-compose__head',
-  '.stats-tab-bar',
+  '.panel-tab-bar',
   '.terminal-tab-bar',
   '.terminal-empty-header',
   '.browser-header',
@@ -289,7 +289,7 @@ describe('one panel header row', () => {
     // height between layouts and between a page and its drill-down.
     const cases: Array<[string, string]> = [
       ['src/components/file/FileManagerContent.vue', 'dir-toolbar'],
-      ['src/components/stats/StatsTabHost.vue', 'stats-tab-bar'],
+      ['src/components/common/PanelTabBar.vue', 'panel-tab-bar'],
       ['src/components/terminal/TerminalPanelContent.vue', 'terminal-tab-bar'],
       ['src/components/mail/MailFolderBar.vue', 'mail-bar'],
       ['src/components/mail/MailReader.vue', 'mail-reader__head'],

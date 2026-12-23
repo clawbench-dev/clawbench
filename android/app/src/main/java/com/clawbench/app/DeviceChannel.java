@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -264,9 +265,9 @@ public final class DeviceChannel {
 
     /** The device WS URL carrying the local id and the declared capabilities. */
     static String buildDeviceWsUrl(String base, String localId, String name, String platform, String capabilities) {
-        // A server URL recorded with a trailing slash must not double the
-        // slash before `/api/...` (the path would 404 on the server).
-        String trimmed = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        // Strip trailing slashes first: a pasted "https://box.example:20000/" would
+        // otherwise produce "…:20000//api/…" (double slash) and the WS route 404s.
+        String trimmed = base == null ? "" : base.replaceAll("/+$", "");
         String wsBase = trimmed.replaceFirst("^http://", "ws://").replaceFirst("^https://", "wss://");
         StringBuilder url = new StringBuilder(wsBase).append("/api/connections/device/ws");
         url.append("?local_id=").append(urlEncode(localId));
@@ -587,6 +588,14 @@ public final class DeviceChannel {
                     reply.put("result", res.optJSONObject("result"));
                 } else {
                     reply.put("error", res.optString("error", "scan failed"));
+                }
+            } else if ("list_interfaces".equals(type)) {
+                reply.put("ok", true);
+                try {
+                    reply.put("result", new JSONArray(LanScan.listInterfacesJson()));
+                } catch (Exception e) {
+                    reply.put("ok", false);
+                    reply.put("error", "interfaces failed");
                 }
             } else {
                 reply.put("ok", false);

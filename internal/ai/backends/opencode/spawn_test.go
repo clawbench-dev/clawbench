@@ -16,6 +16,7 @@ import (
 // blanket-allow.
 
 func TestSpawnEnv_InjectsOpenCodePermission(t *testing.T) {
+	isolateServiceConfig(t)
 	env := spawnEnv(ai.ACPSpawnContext{})
 	require.Len(t, env, 1)
 
@@ -30,6 +31,7 @@ func TestSpawnEnv_InjectsOpenCodePermission(t *testing.T) {
 }
 
 func TestSpawnEnv_PreservesModeRestrictions(t *testing.T) {
+	isolateServiceConfig(t)
 	// The override must ONLY auto-allow the permissions that default to "ask"
 	// and hang subagents (external_directory, .env reads, doom_loop). It must
 	// NOT use {"*":"allow"}, which would override per-agent permission rules

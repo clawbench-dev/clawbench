@@ -503,7 +503,7 @@ func urlDocumentName(u *url.URL) string {
 	case extPDF, extDOCX, ".docm", ".dotx", ".dotm",
 		extXLSX, ".xlsm", ".xltx", ".xltm",
 		extPPTX, ".pptm", ".potx", ".potm", ".ppsx", ".ppsm",
-		".md", ".markdown", ".txt", ".csv", ".html", ".htm":
+		".md", ".markdown", ".mdx", ".mdc", ".txt", ".csv", ".html", ".htm":
 		return name
 	default:
 		return name + ".html"

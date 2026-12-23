@@ -92,6 +92,12 @@ let lastInteractionScope: HTMLElement | null = null
 let trackerInstalled = false
 
 const GLOBAL_TARGET_SELECTOR = [
+  // The quote bar is teleported to <body> and floats above every pane. A
+  // picker / sheet opened from it (its "发送到" row, its long-press commit)
+  // must mount at the body level too, or it is scoped into whichever panel
+  // the selection was made in — a stacking context underneath the bar — and
+  // paints behind the bar instead of over it.
+  '.quote-question-bar',
   '[data-overlay-global]',
   '.header',
   '.welcome-overlay',

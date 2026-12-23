@@ -104,13 +104,6 @@
                 <div class="session-item-info">
                   <div class="session-item-header">
                     <span class="session-item-title">{{ row.session.title }}</span>
-                    <!-- Workflow runs are sessions with a fixed icon + a tag: the
-                         run's identity is the flow, not an agent, so the agent
-                         chip below is skipped and this line carries the type. -->
-                    <span v-if="row.session.sessionType === 'workflow'" class="session-item-workflow">
-                      <Network :size="12" />
-                      {{ t('session.workflowTag') }}
-                    </span>
                     <!-- Generation chip, shown from the SECOND generation on.
                          A direct fork (depth 1) needs no label: the indent, the
                          tree rail and the anchor's "N forks" count already say
@@ -122,6 +115,14 @@
                   </div>
                   <div class="session-item-meta">
                     <span class="session-item-time">{{ formatRelativeTime(row.session.updatedAt) }}</span>
+                    <!-- Workflow runs are sessions with the same stacked-agent preview a
+                         group row uses: the agents its graph runs. The run's identity is
+                         the flow, not an agent, so the single-agent chip below is skipped
+                         for workflow rows. -->
+                    <span v-if="row.session.sessionType === 'workflow'" class="session-item-group">
+                      <Network :size="12" />
+                      <AvatarStack v-if="workflowStackMembers(row.session.id).length" class="group-member-stack" :members="workflowStackMembers(row.session.id)" size="sm" :max="4" />
+                    </span>
                     <!-- Group rows swap the single-agent chip for a group glyph
                          plus a stacked member preview: a group's agentId is its
                          HOST, so the agent chip would read as a 1:1 chat. -->
@@ -224,7 +225,10 @@
                   <ShieldAlert v-if="row.status === 'pending'" :size="14" />
                 </span>
               </div>
-              <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
+              <!-- 工作流运行会话行不给 ⋮ 菜单：里面的置顶 / 重命名 / 标签 / 分享 /
+                   归档 / 删除对一条运行会话都没有意义（后端也会拒绝），
+                   整行由运行本身管理。 -->
+              <button v-if="row.session.sessionType !== 'workflow'" class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
                 <MoreVertical :size="15" />
               </button>
             </div>
@@ -352,8 +356,9 @@ import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import AvatarStack from '@/components/common/AvatarStack.vue'
 import { Network } from 'lucide-vue-next'
-import { getRunBySession, runStatusKey, runStatusTone } from '@/components/workflow/api'
+import { getRunBySession, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { buildRunTrack } from '@/components/workflow/runTrack'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { tagAccentStyle } from '@/utils/tagColor.ts'
@@ -590,6 +595,9 @@ const sessions = ref([])
 
 // Workflow run rows (declared after `sessions`: refreshWorkflowRows reads it).
 const workflowRows = ref({})
+// workflowId → the agent ids its graph uses (from the workflow summaries), so a
+// run row can show the same stacked-agent preview a group row does.
+const workflowAgents = ref({})
 let workflowFetchSeq = 0
 let workflowRefreshTimer = null
 // anchorId → its group members (shallowest generation first), and every session
@@ -750,7 +758,10 @@ async function refreshWorkflowRows() {
   workflowRows.value = next
   if (ids.length === 0) return
   const seq = ++workflowFetchSeq
-  const results = await Promise.all(ids.map((id) => getRunBySession(id).catch(() => null)))
+  const [results, summaries] = await Promise.all([
+    Promise.all(ids.map((id) => getRunBySession(id).catch(() => null))),
+    listWorkflows().catch(() => []),
+  ])
   // A newer refresh started while this one was in flight: its result wins.
   if (seq !== workflowFetchSeq) return
   const merged = {}
@@ -758,6 +769,24 @@ async function refreshWorkflowRows() {
     if (run) merged[ids[i]] = run
   })
   workflowRows.value = merged
+  const agentsByWorkflow = {}
+  for (const s of summaries) {
+    if (s.agents?.length) agentsByWorkflow[s.id] = s.agents
+  }
+  workflowAgents.value = agentsByWorkflow
+}
+
+/** Stack preview for a workflow run row: the agents the flow's graph uses. */
+function workflowStackMembers(sessionId) {
+  const run = workflowRows.value[sessionId]
+  const agentIds = run ? workflowAgents.value[run.workflowId] || [] : []
+  return agentIds.map((agentId) => ({
+    id: agentId,
+    agentId,
+    name: getAgentName(agentId),
+    backend: getAgentBackend(agentId),
+    avatar: getAgentAvatar(agentId),
+  }))
 }
 
 function workflowStatusLabel(sessionId) {
@@ -2153,18 +2182,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.session-item-workflow {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  color: var(--accent-color);
-  white-space: nowrap;
-}
 
 /* Run status line: dot + text, coloured by the run's state. Kept on its own
    line under the time so a long "4/5 步 · 第 2 轮 · 1 步跳过" never squeezes the
@@ -2181,7 +2198,7 @@ onUnmounted(() => {
 
 .session-item-workflow-meta[data-tone='running'],
 .session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .session-item-workflow-meta[data-tone='ok'] {
@@ -2189,7 +2206,7 @@ onUnmounted(() => {
 }
 
 .session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .session-wf-dot {
@@ -2231,8 +2248,8 @@ onUnmounted(() => {
 }
 
 .session-wf-node[data-state='failed'] {
-  border-color: var(--color-danger, #d33);
-  background: var(--color-danger, #d33);
+  border-color: var(--color-red, #d33);
+  background: var(--color-red, #d33);
 }
 
 .session-wf-track[data-tone='ok'] .session-wf-node[data-state='done'] {

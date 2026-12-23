@@ -2502,6 +2502,27 @@ main {
   color: var(--accent);
 }
 
+.footer-bridge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  color: var(--fg-faint);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.footer-bridge a {
+  color: var(--fg-faint);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color 0.25s;
+}
+
+.footer-bridge a:hover {
+  color: var(--accent);
+}
+
 /* ── Toast ──────────────────────────────────────────────────── */
 .toast {
   position: fixed;

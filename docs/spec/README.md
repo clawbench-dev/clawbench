@@ -1,6 +1,6 @@
 # ClawBench 系统设计规格
 
-ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工作台，将多种 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN、DeepSeek Harness 、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE，外加进程内的内置专家）包装为 Web 可访问的平台。Go 后端通过 ACP（Agent Client Protocol）stdio 与各 CLI 包装成 ACP 服务端的专家通信，并经 WebSocket 流式输出，提供结构化的模式切换、斜杠命令和权限管理。Vue 3 前端实时渲染流式事件。支持 SSH 隧道端口映射、SSH 公网隧道、任务系统（含 GitHub/GitLab 事件触发）、会话标签、**多专家群聊**、零配置启动引导、聊天自动摘要、钉钉/飞书/微信企业推送、系统资源监控、thinking 惰性加载和消息聚类分析。
+ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工作台，将多种 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN、DeepSeek Harness 、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE，外加进程内的内置专家）包装为 Web 可访问的平台。Go 后端通过 ACP（Agent Client Protocol）stdio 与各 CLI 包装成 ACP 服务端的专家通信，并经 WebSocket 流式输出，提供结构化的模式切换、斜杠命令和权限管理。Vue 3 前端实时渲染流式事件。支持 SSH 隧道端口映射、SSH 公网隧道、任务系统（含 GitHub/GitLab 事件触发）、**画布编排的工作流**、会话标签、**多专家群聊**、零配置启动引导、聊天自动摘要、钉钉/飞书/微信企业推送、系统资源监控、thinking 惰性加载和消息聚类分析。
 
 > 本目录是**系统设计规格**（面向开发者与 AI 的心智模型）。面向使用者的图文操作手册在 [`docs/user-guide/README.md`](../user-guide/README.md)。
 
@@ -30,6 +30,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 | [托管应用](features/hosted-apps.md) | 用户写的小应用放进 `{data-dir}/apps/<id>/` 即以左栏页签出现：清单 JSON（校验严格、未知字段即错）、**形态由有没有 `command` 推导**（带后台：平台托管起停、分端口、反代转发、持作用域令牌；纯前端：无进程无目录）、**页面一律由平台从应用目录发出（`/api/apps/<id>/ui/`），与主界面同页渲染、不再用 iframe**、页面请求经 SDK（`invoke` 调能力、`request` 调自己的后端、`outbound` 调外部服务，两种应用的页面都能用）、**能力白名单**（`app.self` / `file.read` / `file.list` / `file.write` 预留未接线 / `file.upload` 表单上传 / `ai.ask` 不建会话 / `notify.write` / `share.link` 仅 workspace / `script.run` / `chat.inject` / `task.write` 仅脚本 / `card.read` / `net.fetch` 出站白名单）、打开即起 + `app_idle_stop_minutes` 闲置回收（查询状态不算活动）、未运行时转发 409、先停再删、退出全停；**聊天渲染清单 `GET /api/apps/_renderers`**（卡片 `cards[]` 与工具渲染 `toolRenderers[]` 统一成一份，条目带 `binding` 与 `presentation`，`canDeclare` 只许绑自己的卡片标签与 `mcp[]` 里的服务）；终端 / SSH / 邮件 / 群聊编排明确不开 |
 | [首次访问欢迎面板](features/setup-wizard.md) | WelcomeOverlay 后端检测面板（非 5 步向导）；Agent 创建走自动发现 + 一键安装（`POST /api/backends/{id}/install`）；注册后端规格；检测期间显示加载指示器 |
 | [任务](features/scheduled-tasks.md) | cron 调度 → AI 执行 → 摘要推送，支持暂停/恢复/手动触发/续接对话，运行中流式状态展示，**异常终止自动重试**（与聊天路径共用分类器，跨轮保持 running），执行历史事件驱动（订阅 `task_update`，不再 3s 轮询），执行级逐条已读（不再切 tab 自动清零），**前置自定义脚本**（cron 可选，静默成功则跳过 AI 且不发通知，脚本阶段不计入「运行中」但可见可取消）；含事件与**邮件**两种触发（GitHub/GitLab 事件唤起，只读事件上下文注入（未选事件时上下文块整块隐藏），列表行与聊天预览卡均展示订阅事件而非空白 cron 字段，见 [Forge 集成](features/forge-integration.md)）；**执行历史按（已在回复落地那一刻记下的）消息 id 归属**，不再猜「会话里最新一条助手消息」 |
+| [工作流](features/workflow.md) | 画布编排的节点图（专家步骤 / 脚本步骤）按顺序、分支、循环跑成**一条可见会话**（`session_type = workflow`）：运行态只在三张 workflow 表、消息只在 `chat_history`；连线按成功/失败/总是与条件提示词选路，可设确认点（通过 / 打回上游某步 / 终止，打回目标当场选）与「允许提问」多轮澄清；手动或定时任务目标触发，托管应用可自带只读流程；运行上限（并发 / 总时长 / 定时等待）走服务端配置，内置 MCP 提供六个流程读写工具 |
 | [定时消息](features/scheduled-messages.md) | 输入框旁的时钟按钮选「多久以后 / 指定时间」→ 存进独立表 `scheduled_messages`（不是延迟入队，保住排队表"出队才落库"的顺序保证）→ worker 每 10 秒扫到期条目交给**普通发送入口**（空闲直接发、忙则入队）；输入框上方「定时消息」条可改时间 / 编内容 / 取消；最远一个月，停机超 6 小时过期不补发，会话归档即失败 |
 | [Forge 集成](features/forge-integration.md) | **服务端总开关**（关闭即停轮询、解除全部项目绑定、页签不可达）、GitHub/GitLab Issue + PR/MR 只读浏览（仓库绑定 + 列表/详情/评论）、**议题正文/评论/标题翻译**（「原文 / 译文」切换、按内容哈希缓存，与邮件、文件预览共用 `/api/ai/translate`）、面板内「动态」页签（未读/已读/全部条目聚合）、后台轮询感知变化（水位线 + 快照 diff）、CI 完成事件（per-run 去重表 + 按 run 去重 debounce）、流水线 ↔ PR 双向跳转、按条目未读与通知、事件触发 AI 任务、URL 附件「引用到对话」、按 host 凭据隔离与自部署实例 http/https、下拉菜单「打开仓库」 |
 | [会话标签](features/session-tags.md) | 按项目隔离的标签定义（`UNIQUE(name, project_id)`，全局标签用 `project_id=0` 哨兵）+ 会话关联、长按菜单打标签、会话行标签行、顶部过滤栏（仅列在用标签，可换行 + 高度封顶）、可读性校准的哈希配色、胶囊即选中控件、失败可见、PATCH 全量替换语义 |
@@ -86,7 +87,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 
 | 模块 | 说明 |
 |------|------|
-| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（413 路径 / 520 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
+| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（415 路径 / 522 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
 
 ### client/ — 客户端
 

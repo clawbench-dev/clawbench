@@ -1,87 +1,92 @@
 <template>
   <div class="wf-structure">
-    <div class="wf-structure-head">
-      <div class="wf-structure-status">
-        <span class="wf-status-dot" :data-tone="runStatusTone(run.status)"></span>
-        <span class="wf-structure-status-text">{{ t(`workflow.status.${runStatusKey(run.status)}`) }}</span>
-        <span v-if="run.currentNode" class="wf-structure-current">· {{ run.currentNode }}</span>
-      </div>
-      <div class="wf-structure-actions">
-        <button v-if="showCancel" class="wf-structure-btn" data-action="workflow-run-cancel" @click="cancel">
-          {{ t('workflow.run.cancel') }}
-        </button>
-        <button v-if="showResume" class="wf-structure-btn wf-structure-btn-primary" data-action="workflow-run-resume" @click="resume">
-          {{ t('workflow.run.resume') }}
-        </button>
-      </div>
-    </div>
-
-    <div class="wf-structure-progress">
-      <div class="wf-progress-bar">
-        <div
-          class="wf-progress-fill"
-          :class="{ indeterminate: active }"
-          :style="active ? {} : { width: percent + '%' }"
-        ></div>
-      </div>
-      <span class="wf-progress-text">{{ progress.done }}/{{ progress.total }}</span>
-    </div>
-
-    <div class="wf-structure-breakdown">
-      {{ t('workflow.run.breakdown', { ok: okCount, skipped: progress.skipped, failed: progress.failed, pending: progress.pending }) }}
-    </div>
-
     <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
 
     <!-- 运行全景图：节点图关系 + 当前状态，点节点进入对应会话。 -->
     <RunGraph v-if="hasGraph" :run="run" :rows="rows" @open-node="openNode" />
 
     <div class="wf-structure-list">
+      <!-- 点卡片本身只展开/收起它的产出；进节点会话走卡片右上角的「进入会话」按钮。 -->
       <div
         v-for="row in rows"
         :key="row.nodeId"
         class="wf-structure-row"
-        :class="{ 'is-clickable': !!row.sessionId }"
+        :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running' }"
         :data-status="row.status"
-        @click="openNode(row)"
+        @click="onRowClick(row)"
       >
-        <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
-        <div class="wf-structure-row-main">
-          <div class="wf-structure-row-title">
-            <span class="wf-structure-row-name">{{ row.name }}</span>
-            <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
-            <span class="wf-structure-row-status">{{ t(`workflow.status.${runStatusKey(row.status)}`) }}</span>
+        <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
+        <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
+             正文在下面占满整张卡片的宽度。 -->
+        <div class="wf-structure-row-head">
+          <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
+          <span class="wf-structure-row-name">{{ row.name }}</span>
+          <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
+          <span class="wf-structure-row-status">
+            <CheckCircle2
+              v-if="row.status === 'succeeded'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            <XCircle
+              v-else-if="row.status === 'failed'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            <CircleMinus
+              v-else-if="row.status === 'skipped'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
+          </span>
+          <div class="wf-structure-row-actions">
+            <button
+              v-if="row.sessionId"
+              class="wf-structure-btn wf-structure-btn-small"
+              data-action="workflow-open-node"
+              @click.stop="openNode(row)"
+            >
+              {{ t('workflow.run.openNode') }}
+            </button>
+            <span v-if="canRetry(row.status)" class="wf-structure-retry">
+              <button
+                class="wf-structure-btn wf-structure-btn-small"
+                data-action="workflow-retry-node"
+                @click.stop="retry(row.nodeId)"
+              >
+                {{ t('workflow.run.retry') }}
+              </button>
+              <FieldHelp :text="t('workflow.run.retryHint')" />
+            </span>
           </div>
+        </div>
+        <div class="wf-structure-row-main">
           <div class="wf-structure-row-meta">
             <span v-if="row.agentId">{{ row.agentId }}</span>
             <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
             <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
           </div>
-          <div v-if="row.output" class="wf-structure-row-output">{{ truncate(row.output) }}</div>
+          <div v-if="row.output" class="wf-structure-row-output" @click="onOutputClick">
+            <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
+              <div class="wf-output-md markdown-body" v-html="outputHtml(row.output)"></div>
+            </div>
+            <button
+              v-if="isLongOutput(row.output)"
+              class="wf-output-toggle"
+              data-action="workflow-toggle-output"
+              @click.stop="toggleOutput(row.nodeId)"
+            >
+              {{ expandedOutputs.has(row.nodeId) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+            </button>
+          </div>
           <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
-        </div>
-        <div class="wf-structure-row-actions">
-          <button
-            v-if="row.sessionId"
-            class="wf-structure-btn wf-structure-btn-small"
-            data-action="workflow-open-node"
-            @click.stop="openNode(row)"
-          >
-            {{ t('workflow.run.openNode') }}
-          </button>
-          <button
-            v-if="canRetry(row.status)"
-            class="wf-structure-btn wf-structure-btn-small"
-            :title="t('workflow.run.retryHint')"
-            @click.stop="retry(row.nodeId)"
-          >
-            {{ t('workflow.run.retry') }}
-          </button>
         </div>
       </div>
     </div>
-
-    <p v-if="showRetryHint" class="wf-structure-hint">{{ t('workflow.run.retryHint') }}</p>
   </div>
 </template>
 
@@ -93,15 +98,17 @@
  * 参与消息流，只看结构。重跑按钮旁必带一句「会重新执行这一步；已写入的文件
  * 不回滚」（spec 12.7 吸收 #8：说明放按钮旁，不弹窗）。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import '@/assets/workflow-running.css'
+import '@/assets/workflow-status.css'
+import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import RunGraph from './RunGraph.vue'
+import FieldHelp from './FieldHelp.vue'
 import {
-  cancelRun,
-  computeProgress,
-  resumeRun,
   retryNode as apiRetryNode,
   runStatusKey,
   runStatusTone,
@@ -112,8 +119,6 @@ import {
 
 const props = defineProps<{
   run: WorkflowRun
-  /** 运行是否还在动（决定进度条动画与取消按钮）。 */
-  active: boolean
 }>()
 
 const emit = defineEmits<{
@@ -136,14 +141,6 @@ interface Row {
   error: string
   sessionId: string
 }
-
-const progress = computed(() => computeProgress(props.run))
-const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
-const percent = computed(() => (progress.value.total ? Math.round((progress.value.done / progress.value.total) * 100) : 0))
-
-const showCancel = computed(() => props.active || props.run.status === 'paused')
-const showResume = computed(() => props.run.status === 'interrupted' || props.run.status === 'paused')
-const showRetryHint = computed(() => rows.value.some((r) => canRetry(r.status)))
 
 const latestByNode = computed(() => {
   const latest = new Map<string, RunNode>()
@@ -208,22 +205,54 @@ function truncate(text: string, max = 200): string {
   return oneLine.length > max ? oneLine.slice(0, max) + '…' : oneLine
 }
 
-async function cancel() {
-  try {
-    await cancelRun(props.run.id)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'cancel failed', err)
+// ── 节点产出：Markdown 渲染 + 长文折叠 ──
+//
+// 预览复用聊天/任务页那套渲染（renderMarkdownHtml），但跳过聊天增强
+// （文件路径 chip、媒体块）——这里只是结构视图里的摘要卡片，不需要验证
+// 路径、也不需要嵌播放器。渲染结果按原文缓存：运行中每 3 秒轮询一次，
+// run 对象整个换新，不缓存就会反复重跑 marked。
+const RENDER_CACHE_LIMIT = 50
+const outputHtmlCache = new Map<string, string>()
+
+function outputHtml(text: string): string {
+  const hit = outputHtmlCache.get(text)
+  if (hit !== undefined) return hit
+  const html = renderMarkdownHtml(text, { skipEnhancements: true })
+  if (outputHtmlCache.size >= RENDER_CACHE_LIMIT) {
+    const oldest = outputHtmlCache.keys().next().value
+    if (oldest !== undefined) outputHtmlCache.delete(oldest)
   }
+  outputHtmlCache.set(text, html)
+  return html
 }
 
-async function resume() {
-  try {
-    await resumeRun(props.run.id)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'resume failed', err)
-  }
+/** 短输出（一两条结果）不折叠；超过几行或较长才给「展开」。 */
+function isLongOutput(text: string): boolean {
+  return text.length > 240 || text.split('\n').length > 4
+}
+
+const expandedOutputs = ref(new Set<string>())
+
+function isCollapsed(row: Row): boolean {
+  return isLongOutput(row.output) && !expandedOutputs.value.has(row.nodeId)
+}
+
+function toggleOutput(nodeId: string) {
+  const next = new Set(expandedOutputs.value)
+  if (next.has(nodeId)) next.delete(nodeId)
+  else next.add(nodeId)
+  expandedOutputs.value = next
+}
+
+function onRowClick(row: Row) {
+  // 整张卡片点击 = 展开 / 收起产出；要进节点会话点右上角「进入会话」。
+  if (isLongOutput(row.output)) toggleOutput(row.nodeId)
+}
+
+/** 点输出里的链接 / 按钮（如「展开」「进入会话」）不要再触发卡片自己的展开切换。 */
+function onOutputClick(event: MouseEvent) {
+  const target = event.target as Element | null
+  if (target?.closest('a, .md-external-link, button')) event.stopPropagation()
 }
 
 async function retry(nodeId: string) {
@@ -246,36 +275,6 @@ async function retry(nodeId: string) {
   overflow-y: auto;
 }
 
-.wf-structure-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-structure-status {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-  min-width: 0;
-}
-
-.wf-structure-current {
-  color: var(--text-muted);
-  font-weight: normal;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-structure-actions {
-  display: flex;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
 .wf-structure-btn {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
@@ -286,15 +285,14 @@ async function retry(nodeId: string) {
   cursor: pointer;
 }
 
-.wf-structure-btn-primary {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: #fff;
-}
-
 .wf-structure-btn-small {
-  font-size: calc(10 * var(--dp));
-  padding: 0 5px;
+  /* 节点卡片里的行内按钮（进入会话 / 重跑）：24dp 只是底部基准，但 11dp 字号
+     + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
+     和卡片里正文的字号保持同一视觉重量的层级。 */
+  min-height: calc(28 * var(--dp));
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-5);
+  line-height: 1.2;
 }
 
 .wf-status-dot {
@@ -307,7 +305,7 @@ async function retry(nodeId: string) {
 
 .wf-status-dot[data-tone='running'],
 .wf-status-dot[data-tone='waiting'] {
-  background: var(--color-warning, #e08a00);
+  background: var(--color-yellow, #e08a00);
 }
 
 .wf-status-dot[data-tone='ok'] {
@@ -315,72 +313,18 @@ async function retry(nodeId: string) {
 }
 
 .wf-status-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
 }
 
 .wf-status-dot[data-tone='muted'] {
-  background: var(--border-strong, #999);
-}
-
-.wf-structure-progress {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-progress-bar {
-  flex: 1;
-  height: calc(4 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--bg-hover);
-  overflow: hidden;
-  position: relative;
-}
-
-.wf-progress-fill {
-  height: 100%;
-  background: var(--accent-color);
-  transition: width var(--duration-slow);
-}
-
-.wf-progress-fill.indeterminate {
-  width: 35%;
-  animation: wf-indeterminate 1.4s ease-in-out infinite;
-}
-
-@keyframes wf-indeterminate {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wf-progress-fill.indeterminate {
-    animation: none;
-    width: 100%;
-    opacity: 0.4;
-  }
-}
-
-.wf-progress-text {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  flex: none;
-}
-
-.wf-structure-breakdown {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
+  background: var(--border-color, #999);
 }
 
 .wf-structure-error {
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
   background: var(--bg-secondary);
-  border: 1px solid var(--color-danger, #d33);
+  border: 1px solid var(--color-red, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
@@ -413,7 +357,7 @@ async function retry(nodeId: string) {
 }
 
 .wf-overview-node.is-current {
-  border-color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
   background: var(--bg-hover);
 }
 
@@ -424,21 +368,22 @@ async function retry(nodeId: string) {
   white-space: nowrap;
 }
 
-.wf-structure-row.is-clickable {
+.wf-structure-row.has-expandable-output {
   cursor: pointer;
 }
 
 .wf-structure-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
+  gap: var(--space-5);
+  margin-top: var(--space-3);
 }
 
 .wf-structure-row {
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   background: var(--bg-secondary);
@@ -457,7 +402,9 @@ async function retry(nodeId: string) {
   min-width: 0;
 }
 
-.wf-structure-row-title {
+/* 标题行含操作按钮，只占一行高；下面的正文（输出 / 错误）不在它会让出的
+   窄列里排，直接占满卡片宽度。 */
+.wf-structure-row-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -480,6 +427,12 @@ async function retry(nodeId: string) {
   flex: none;
 }
 
+.wf-structure-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+}
+
 .wf-structure-row-meta {
   display: flex;
   gap: var(--space-2);
@@ -490,26 +443,79 @@ async function retry(nodeId: string) {
 
 .wf-structure-row-output {
   margin-top: 3px;
+  position: relative;
+}
+
+.wf-output-box {
+  position: relative;
+}
+
+/* 折叠态：只露 4 行、行尾省略号，点卡片或「展开」看全文。 */
+.wf-output-box.is-collapsed .wf-output-md {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  /* 与展开态一致：折叠不靠固定 height 硬切，否则会把第 5 行切成半个字。 */
+  max-height: none;
+}
+
+/* 复用全局 .markdown-body 的排版，但去掉它作为页面根节点的那套几何
+   （max-width / 居中 / 内边距 / 自己的滚动），这里只是卡片里一小块正文。 */
+.wf-structure-row-output .wf-output-md {
+  flex: none;
+  max-width: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  min-height: 0;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
   line-height: 1.45;
 }
 
+.wf-structure-row-output .wf-output-md > :first-child {
+  margin-top: 0;
+}
+
+.wf-structure-row-output .wf-output-md > :last-child {
+  margin-bottom: 0;
+}
+
+.wf-output-toggle {
+  display: inline-flex;
+  align-items: center;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-color);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wf-output-toggle:hover {
+  text-decoration: underline;
+}
+
 .wf-structure-row-error {
   margin-top: 3px;
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-structure-row-actions {
   flex: none;
+  margin-left: auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.wf-structure-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
+.wf-structure-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 </style>

@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/version"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -198,14 +199,14 @@ func TestConnectorReleaseAndDownloadReflectRealAssetOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
 	require.Len(t, manifest.Assets, 1)
 	assert.Equal(t, "linux-amd64", manifest.Assets[0]["platform"])
-	assert.Equal(t, "clawbench-bridge-linux-amd64", manifest.Assets[0]["filename"])
+	assert.Equal(t, "clawbench-bridge", manifest.Assets[0]["filename"])
 	assert.Equal(t, float64(len("bridge-binary")), manifest.Assets[0]["size"])
 	assert.Len(t, manifest.Assets[0]["sha256"], 64)
 
 	dl := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=linux-amd64", nil))
 	require.Equal(t, http.StatusOK, dl.Code)
 	assert.Equal(t, "bridge-binary", dl.Body.String())
-	assert.Contains(t, dl.Header().Get("Content-Disposition"), "clawbench-bridge-linux-amd64")
+	assert.Contains(t, dl.Header().Get("Content-Disposition"), `filename="clawbench-bridge"`)
 
 	other := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=windows-amd64", nil))
 	assert.Equal(t, http.StatusNotFound, other.Code)
@@ -222,6 +223,20 @@ func TestConnectorDownloadPageIsPlainHTML(t *testing.T) {
 	assert.Contains(t, body, "/api/connections/bridge/release")
 	assert.Contains(t, body, "/api/connections/bridge/download")
 	assert.NotContains(t, body, "/api/connections/connector/")
+	// Dark landing-page look (the old light page used #f3f6fa) with the same
+	// design tokens; the two command blocks carry copy buttons and the ids for
+	// the three download groups.
+	assert.Contains(t, body, "--bg:#0a0806")
+	assert.Contains(t, body, "--accent:#fe8019")
+	assert.NotContains(t, body, "#f3f6fa")
+	assert.Contains(t, body, `data-copy-btn`)
+	assert.Contains(t, body, "i-win")
+	assert.Contains(t, body, "i-mac")
+	assert.Contains(t, body, "i-linux")
+	// The platform icons are filled with the accent color; without an explicit
+	// fill they default to black and vanish against the dark card background.
+	assert.Contains(t, body, `.dl-icon{flex:none;width:18px;height:18px;color:var(--accent);fill:currentColor}`)
+	assert.Contains(t, body, "svg.setAttribute('fill', 'currentColor')")
 
 	// The same page in English: the locale must switch the copy, not just the
 	// Chinese strings leak through to an English reader.
@@ -268,10 +283,269 @@ func TestConnectorReleaseListsEveryPlatformThatHasAFile(t *testing.T) {
 	darwin := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=darwin-arm64", nil))
 	require.Equal(t, http.StatusOK, darwin.Code)
 	assert.Equal(t, "darwin-bin", darwin.Body.String())
-	assert.Contains(t, darwin.Header().Get("Content-Disposition"), "clawbench-bridge-darwin-arm64")
+	assert.Contains(t, darwin.Header().Get("Content-Disposition"), `filename="clawbench-bridge"`)
 
 	// A platform absent on disk is still 404 (no fake link), and an unknown
 	// platform name is 404 too.
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=windows-amd64", nil)).Code)
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=../../etc/passwd", nil)).Code)
+}
+
+// TestConnectorDownloadFilenameIsSameAcrossPlatforms: every platform downloads
+// under the same name the pairing command uses (./clawbench-bridge); only
+// Windows gets the .exe suffix so the file can be run directly.
+func TestConnectorDownloadFilenameIsSameAcrossPlatforms(t *testing.T) {
+	for _, p := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
+		assert.Equal(t, "clawbench-bridge", connectorDownloadFilename(p), p)
+	}
+	assert.Equal(t, "clawbench-bridge.exe", connectorDownloadFilename("windows-amd64"))
+}
+
+// TestConnectorReleaseFallsBackToGitHubMirrorWhenNoLocalFile: a platform with
+// no local build points at the published release asset (through the GitHub
+// mirror candidates) instead of disappearing, while a local build keeps its
+// local download URL. A dev build matches no release tag, so it still lists
+// only what is present locally.
+func TestConnectorReleaseFallsBackToGitHubMirrorWhenNoLocalFile(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	origDataDir := model.DataDir
+	model.DataDir = t.TempDir()
+	defer func() { model.DataDir = origDataDir }()
+	prevVersion := version.Version
+	t.Cleanup(func() { version.Version = prevVersion })
+
+	// Dev build: no tag → no remote fallback, no local files → empty.
+	version.Version = ""
+	rec := callHandler(ServeConnectorRelease, newRequest(t, http.MethodGet, "/api/connections/bridge/release", nil))
+	var empty struct {
+		Assets []map[string]any `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &empty))
+	assert.Empty(t, empty.Assets)
+
+	// Release build with one local platform: that one is local, the other four
+	// fall back to the GitHub release URLs for the same tag.
+	version.Version = "v9.9.9"
+	dir := filepath.Join(model.DataDir, "bridge")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "clawbench-bridge-linux-amd64"), []byte("linux-bin"), 0o755))
+
+	rec = callHandler(ServeConnectorRelease, newRequest(t, http.MethodGet, "/api/connections/bridge/release", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var manifest struct {
+		Assets []struct {
+			Platform string   `json:"platform"`
+			Filename string   `json:"filename"`
+			Source   string   `json:"source"`
+			URL      string   `json:"url"`
+			URLs     []string `json:"urls"`
+		} `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+	require.Len(t, manifest.Assets, len(connectorPlatforms))
+	byPlatform := map[string]int{}
+	for i, a := range manifest.Assets {
+		byPlatform[a.Platform] = i
+		assert.NotEmpty(t, a.URL, a.Platform)
+		if a.Source == "github" {
+			assert.NotEmpty(t, a.URLs, a.Platform)
+		}
+	}
+	local := manifest.Assets[byPlatform["linux-amd64"]]
+	assert.Equal(t, "local", local.Source)
+	assert.Equal(t, "/api/connections/bridge/download?platform=linux-amd64", local.URL)
+
+	win := manifest.Assets[byPlatform["windows-amd64"]]
+	assert.Equal(t, "github", win.Source)
+	assert.Equal(t, "clawbench-bridge-windows-amd64-v9.9.9.exe", win.Filename)
+	// Every candidate carries the published asset path; the mirror prefix may
+	// or may not be in front of it depending on the machine's region.
+	for _, u := range win.URLs {
+		assert.Contains(t, u, "github.com/clawbench-dev/clawbench/releases/download/v9.9.9/clawbench-bridge-windows-amd64-v9.9.9.exe")
+	}
+	assert.Equal(t, win.URLs[0], win.URL)
+}
+
+// TestConnectionDeviceInterfacesRoundTrip: the interface-list command is
+// dispatched to that exact device, its reported NICs come back as
+// {interfaces:[...]}, and a device without lan_scan (or offline) is refused
+// the same way a scan is (read-only, no scan gate involved).
+func TestConnectionDeviceInterfacesRoundTrip(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	withCap, credential, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"lan_scan"})
+	require.NoError(t, err)
+	noCap, _, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	// Offline: refused with the disconnected conflict, no substitution.
+	offline := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": withCap.ID}))
+	assert.Equal(t, http.StatusConflict, offline.Code)
+
+	// Capability gate.
+	capReq := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": noCap.ID}))
+	assert.Equal(t, http.StatusBadRequest, capReq.Code)
+
+	conn := dialDeviceWS(t, credential)
+	deadline := timeNowPlusSeconds(2)
+	for !deviceaccess.DefaultBroker().IsOnline(withCap.ID) {
+		if timeNowAfter(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		sleepMillis(5)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		var cmd struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			return
+		}
+		if cmd.Type != "list_interfaces" {
+			t.Errorf("expected list_interfaces command, got %q", cmd.Type)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"id": cmd.ID, "ok": true,
+			"result": []map[string]any{
+				{"name": "eth0", "ip": "192.168.1.5", "cidr": "192.168.1.0/24", "default": true},
+				{"name": "wg0", "ip": "10.8.0.2", "cidr": "10.8.0.0/24", "default": false},
+			},
+		})
+		_ = conn.Write(ctx, websocket.MessageText, reply)
+	}()
+
+	res := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": withCap.ID}))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"ok":true`)
+	assert.Contains(t, res.Body.String(), "192.168.1.0/24")
+	assert.Contains(t, res.Body.String(), "eth0")
+	waitDeviceGone(t, withCap.ID, conn)
+}
+
+// TestConnectionDeviceListenPortsRoundTrip: the own-listening-ports command is
+// dispatched to that exact device, its reported ports come back as {ports:[...]},
+// and a device without port_scan (or offline) is refused.
+func TestConnectionDeviceListenPortsRoundTrip(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	withCap, credential, err := deviceaccess.RegisterDeviceCredential("", "Desktop", "native", "linux-x64", []string{"port_scan"})
+	require.NoError(t, err)
+	noCap, _, err := deviceaccess.RegisterDeviceCredential("", "Phone", "native", "android-arm64", []string{"tcp_probe", "lan_scan"})
+	require.NoError(t, err)
+
+	// Offline: refused with the disconnected conflict, no substitution.
+	offline := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": withCap.ID}))
+	assert.Equal(t, http.StatusConflict, offline.Code)
+
+	// Capability gate: a phone (no port_scan) is refused.
+	capReq := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": noCap.ID}))
+	assert.Equal(t, http.StatusBadRequest, capReq.Code)
+	assert.Contains(t, capReq.Body.String(), "ConnectionDeviceLacksCapability")
+
+	conn := dialDeviceWS(t, credential)
+	deadline := timeNowPlusSeconds(2)
+	for !deviceaccess.DefaultBroker().IsOnline(withCap.ID) {
+		if timeNowAfter(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		sleepMillis(5)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		var cmd struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			return
+		}
+		if cmd.Type != "listen_ports" {
+			t.Errorf("expected listen_ports command, got %q", cmd.Type)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"id": cmd.ID, "ok": true,
+			"result": []map[string]any{
+				{"port": 5173, "protocol": "http", "processName": "node"},
+				{"port": 22, "protocol": "other", "processName": "sshd"},
+			},
+		})
+		_ = conn.Write(ctx, websocket.MessageText, reply)
+	}()
+
+	res := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": withCap.ID}))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"ok":true`)
+	assert.Contains(t, res.Body.String(), "5173")
+	assert.Contains(t, res.Body.String(), "node")
+	waitDeviceGone(t, withCap.ID, conn)
+}
+
+// TestConnectionPairGrantsPortScanToConnectorAndDeclaringNative: a standalone
+// bridge (running on a real OS) gets port_scan by default; a native client only
+// gets it when it declares it (the desktop does; Android/HarmonyOS cannot).
+func TestConnectionPairGrantsPortScanToConnectorAndDeclaringNative(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	resetPairLimiterForTest()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+
+	// Connectors are granted port_scan by default.
+	connCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	connResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": connCode, "name": "office-gateway",
+	}))
+	require.Equal(t, http.StatusCreated, connResp.Code, connResp.Body.String())
+	var connOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(connResp.Body.Bytes(), &connOut))
+	assert.True(t, connOut.Device.HasCapability("port_scan"))
+
+	// A native client without the declaration does not get it.
+	noneCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	noneResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": noneCode, "name": "phone", "kind": "native",
+	}))
+	require.Equal(t, http.StatusCreated, noneResp.Code, noneResp.Body.String())
+	var noneOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(noneResp.Body.Bytes(), &noneOut))
+	assert.False(t, noneOut.Device.HasCapability("port_scan"))
+
+	// A native client that declares it (desktop) gets it.
+	declCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	declResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": declCode, "name": "desktop", "kind": "native", "capabilities": []string{"port_scan", "bogus"},
+	}))
+	require.Equal(t, http.StatusCreated, declResp.Code, declResp.Body.String())
+	var declOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(declResp.Body.Bytes(), &declOut))
+	assert.True(t, declOut.Device.HasCapability("port_scan"))
+	assert.False(t, declOut.Device.HasCapability("bogus"))
 }

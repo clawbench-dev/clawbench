@@ -99,11 +99,44 @@ func TestDescribeLanScan(t *testing.T) {
 	desc := Describe(Rule{Title: "扫描局域网设备"}, req)
 	assert.Contains(t, desc, "192.168.1.0/24")
 	assert.Contains(t, desc, "在线客户端")
+	assert.Contains(t, desc, "触发安全策略", "确认卡必须说明扫描的危险性")
 
-	// 缺省值：服务端自己扫，网段写「它自己的网段」而不是空着。
+	// 缺省值：服务端自己扫，网段写「它的所有网卡所在网段」而不是空着。
 	req, err = http.NewRequest(http.MethodPost, "/api/proxy/lan-scan", bytes.NewReader([]byte(`{}`)))
 	require.NoError(t, err)
 	desc = Describe(Rule{Title: "扫描局域网设备"}, req)
 	assert.Contains(t, desc, "服务端")
 	assert.Contains(t, desc, "网段")
+	assert.Contains(t, desc, "触发安全策略")
+}
+
+func TestDescribeConnectionScan(t *testing.T) {
+	orig := deviceLookup
+	deviceLookup = func(id string) (string, bool) {
+		if id == "dev-1" {
+			return "办公室开发机", true
+		}
+		return "", false
+	}
+	t.Cleanup(func() { deviceLookup = orig })
+
+	body, err := json.Marshal(map[string]any{"device_id": "dev-1", "cidr": "192.168.1.0/24"})
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, "/api/connections/scan", bytes.NewReader(body))
+	require.NoError(t, err)
+	desc := Describe(Rule{Title: "扫描设备所在网络"}, req)
+	assert.Contains(t, desc, "办公室开发机", "弹窗要说出是哪台桥接器")
+	assert.Contains(t, desc, "192.168.1.0/24")
+	assert.Contains(t, desc, "触发安全策略", "确认卡必须说明扫描的危险性")
+	assert.LessOrEqual(t, len([]rune(desc)), maxDetailRunes)
+
+	// 空 cidr = 它的全部网卡；查不到名字退回 id。
+	body, err = json.Marshal(map[string]any{"device_id": "dev-x"})
+	require.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, "/api/connections/scan", bytes.NewReader(body))
+	require.NoError(t, err)
+	desc = Describe(Rule{Title: "扫描设备所在网络"}, req)
+	assert.Contains(t, desc, "dev-x")
+	assert.Contains(t, desc, "所有网卡")
+	assert.Contains(t, desc, "触发安全策略")
 }

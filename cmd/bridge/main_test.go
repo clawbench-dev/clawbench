@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -252,5 +253,49 @@ func TestRunOnceDialsAndClosesResponseBody(t *testing.T) {
 
 	if err := runOnce(ctx, config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}, wsURL); err == nil {
 		t.Fatal("expected a read error after the server closed the connection")
+	}
+}
+
+// list_interfaces is a read-only command: the server asks which NICs this
+// machine has so the UI can let the user pick one before any scan.
+func TestListInterfacesCommandReturnsThisMachinesNICs(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "li", Type: "list_interfaces"})
+	if !reply.OK {
+		t.Fatalf("list_interfaces must succeed: %+v", reply)
+	}
+	var ifaces []map[string]any
+	if err := json.Unmarshal(reply.Result, &ifaces); err != nil {
+		t.Fatalf("result must be a JSON array of interfaces: %v (%s)", err, string(reply.Result))
+	}
+	for _, it := range ifaces {
+		if _, ok := it["cidr"].(string); !ok {
+			t.Fatalf("interface without cidr: %v", it)
+		}
+		if _, ok := it["name"].(string); !ok {
+			t.Fatalf("interface without name: %v", it)
+		}
+	}
+}
+
+// listen_ports is a read-only command: the server asks this bridge which TCP
+// ports are listening on ITS OWN machine (the same list /api/proxy/detect
+// returns for the server host). The result is always a JSON array — empty on
+// an OS whose socket table this build cannot read, never an error.
+func TestListenPortsCommandReturnsOwnListeningPorts(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "lp", Type: "listen_ports"})
+	if !reply.OK {
+		t.Fatalf("listen_ports must succeed: %+v", reply)
+	}
+	var ports []map[string]any
+	if err := json.Unmarshal(reply.Result, &ports); err != nil {
+		t.Fatalf("result must be a JSON array of ports: %v (%s)", err, string(reply.Result))
+	}
+	for _, p := range ports {
+		if _, ok := p["port"].(float64); !ok {
+			t.Fatalf("port entry without port number: %v", p)
+		}
+		if _, ok := p["protocol"].(string); !ok {
+			t.Fatalf("port entry without protocol: %v", p)
+		}
 	}
 }

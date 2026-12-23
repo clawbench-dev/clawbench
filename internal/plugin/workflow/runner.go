@@ -18,8 +18,9 @@ import (
 
 // runner.go 执行单个节点（规格 9.3）。两种节点：
 //
-//   - agent：建隐藏的节点会话 → 登记运行态 → RunTurn（TimelineSessionID=运行会话）
-//     → 每节点发 stream_finalize。
+//   - agent：建（或复用）隐藏的节点会话 → 登记运行态 → RunTurn（TimelineSessionID=运行会话）
+//     → 每节点发 stream_finalize。一个节点在一次运行里只建一条节点会话
+//     （见 docs/plans/2026-12-23-workflow-node-single-session-design.md）。
 //   - script：直接 service.RunTaskScript，不建会话。
 //
 // 写回一律走 writeBackNode 的条件 UPDATE：exec_seq 或状态对不上（超时、重试、
@@ -111,6 +112,8 @@ func (e *engine) runScriptNode(ctx context.Context, st nodeStart) nodeOutcome {
 }
 
 // runAgentNode 执行智能体节点。
+//
+//nolint:gocyclo // 建会话 → 领执行权 → 跑一轮 → 映射结局，顺序流程；拆分会让多段 defer/上下文传递变形
 func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	agentID := st.Node.AgentID
 	backend := backendForAgent(agentID)
@@ -118,22 +121,33 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		return nodeOutcome{Status: NodeFailed, Error: "专家不存在：" + agentID}
 	}
 
-	nodeSess, err := service.CreateSessionWithLockedTitle(
-		st.ProjectPath, backend,
-		fmt.Sprintf("%s · %s · 第 %d 轮", st.WorkflowName, st.Node.Name, st.Iteration+1),
-		agentID, st.Node.Model, "workflow", store.SessionTypeWorkflowNode,
-	)
-	if err != nil {
-		return nodeOutcome{Status: NodeFailed, Error: "创建节点会话失败：" + err.Error()}
+	// 一个节点在一次运行里只建一条节点会话（2026-12-23 方案）：循环多轮、
+	// 回答提问续跑、手动重跑都复用；只有自动失败重试（attempt > 0）新开。
+	// 会话被清理掉了（查不到）也新开，不能让节点跑不起来。
+	nodeSess := reusableNodeSession(st.RunID, st.Node.ID, st.Attempt)
+	created := false
+	if nodeSess == "" {
+		var err error
+		nodeSess, err = service.CreateSessionWithLockedTitle(
+			st.ProjectPath, backend,
+			fmt.Sprintf("%s · %s", st.WorkflowName, st.Node.Name),
+			agentID, st.Node.Model, "workflow", store.SessionTypeWorkflowNode,
+		)
+		if err != nil {
+			return nodeOutcome{Status: NodeFailed, Error: "创建节点会话失败：" + err.Error()}
+		}
+		created = true
 	}
-	// 节点会话是「群成员行」那种形态：显示名走 agent_name。
-	if serr := service.SetMemberAgentName(nodeSess, st.Node.Name); serr != nil {
-		slog.Warn("workflow: set node session name failed", "session", nodeSess, "err", serr)
-	}
-	// 流程级「自动同意审批」：打开后该节点遇到的权限申请自动通过，不卡流程。
-	if st.AutoApprove {
-		if aerr := service.UpdateSessionAutoApprove(nodeSess, true); aerr != nil {
-			slog.Warn("workflow: enable auto approve failed", "session", nodeSess, "err", aerr)
+	if created {
+		// 节点会话是「群成员行」那种形态：显示名走 agent_name。
+		if serr := service.SetMemberAgentName(nodeSess, st.Node.Name); serr != nil {
+			slog.Warn("workflow: set node session name failed", "session", nodeSess, "err", serr)
+		}
+		// 流程级「自动同意审批」：打开后该节点遇到的权限申请自动通过，不卡流程。
+		if st.AutoApprove {
+			if aerr := service.UpdateSessionAutoApprove(nodeSess, true); aerr != nil {
+				slog.Warn("workflow: enable auto approve failed", "session", nodeSess, "err", aerr)
+			}
 		}
 	}
 	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
@@ -147,7 +161,8 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 
 	claimed, created := service.TryClaimSessionRun(nodeSess)
 	if !created {
-		// 同一节点会话有人正在跑：拒绝并发（节点会话每次新建，正常情况下不会撞）。
+		// 同一节点会话有人正在跑：拒绝并发（同一节点同一运行只一条会话，
+		// 正常情况下不会撞；撞上说明上一次执行还没收尾）。
 		return nodeOutcome{Status: NodeFailed, Error: "节点会话正忙，拒绝并发执行"}
 	}
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
@@ -204,6 +219,29 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	// 路由标签从正文里解析并删掉（气泡里不该出现引擎标记）。
 	return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: res.MsgID})
 }
+
+// reusableNodeSession 决定这次执行复用哪条节点会话（空 = 新建）。
+//
+// 复用条件：自动失败重试（attempt > 0）不复用（不复用半截上下文）；库里
+// 已经记过该节点的会话、且会话行还在（隐藏会话不会被人从列表删掉，但历史
+// 清理可能删了它）。
+func reusableNodeSession(runID, nodeID string, attempt int) string {
+	if attempt > 0 {
+		return ""
+	}
+	sid, err := nodeSessionForRun(runID, nodeID)
+	if err != nil {
+		slog.Warn("workflow: find reusable node session failed", "run", runID, "node", nodeID, "err", err)
+		return ""
+	}
+	if sid == "" || !nodeSessionAlive(sid) {
+		return ""
+	}
+	return sid
+}
+
+// nodeSessionAlive 报告节点会话行是否还在（测试替换这一层）。
+var nodeSessionAlive = func(sid string) bool { return service.GetSessionType(sid) != "" }
 
 // backendForAgent 返回智能体的后端名（不存在返回空）。
 func backendForAgent(agentID string) string {

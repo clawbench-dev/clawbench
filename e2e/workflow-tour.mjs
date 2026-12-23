@@ -21,12 +21,12 @@ mkdirSync(SHOTS, { recursive: true })
 const agent = (id, name, x, y, prompt, extra = {}) => ({
   id, type: 'agent', name, x, y, agentId: 'acp-mock', model: 'mock-pro', prompt,
   allowQuestion: false, maxRetries: 0, retryDelaySec: 2, timeoutSec: 1800,
-  confirm: { enabled: false, rejectTo: '', maxReworks: 2 }, ...extra,
+  confirm: { enabled: false }, ...extra,
 })
 const script = (id, name, x, y, sh) => ({
   id, type: 'script', name, x, y, scriptLanguage: 'shell', script: sh,
   allowQuestion: false, maxRetries: 0, retryDelaySec: 2, timeoutSec: 120,
-  confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+  confirm: { enabled: false },
 })
 const edge = (id, from, to, extra = {}) => ({
   id, from, to, when: 'success', condition: { type: 'none' }, default: false, label: '', maxLoops: 3, ...extra,
@@ -62,7 +62,7 @@ const PARALLEL = { version: 1, nodes: [
 
 const CONFIRM = { version: 1, nodes: [
   agent('c0','起草',40,160,'起草发布说明。\n\n{{input}}'),
-  agent('c1','发布',320,160,'按发布说明执行发布。\n\n{{prev}}', { confirm:{ enabled:true, rejectTo:'c0', maxReworks:1 } }),
+  agent('c1','发布',320,160,'按发布说明执行发布。\n\n{{prev}}', { confirm:{ enabled:true } }),
   agent('c2','收尾',600,160,'记录发布结果。\n\n{{prev}}'),
 ], edges: [edge('e0','c0','c1'),edge('e1','c1','c2')] }
 
@@ -235,7 +235,7 @@ try {
   console.log('CARDS AFTER REJECT', titles)
   await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for approval|待你确认/ }).waitFor({ timeout: 60000 })
   await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-confirm-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
-  await shot('15-confirm-budget')
+  await shot('15-confirm-round2')
   const card2 = page.locator('[data-role="workflow-confirm-card"]').last()
   const card2Title = await card2.locator('.wf-confirm-title').textContent().catch(()=>null)
   console.log('CARD2 TITLE', card2Title)

@@ -130,15 +130,35 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	relPath := strings.TrimPrefix(r.URL.Query().Get("path"), "/")
-	virtualArchive, virtualInner, isVirtual := resolveProjectVirtualArchive(basePath, relPath)
-	var absPath string
-	if !isVirtual {
-		var ok bool
-		absPath, ok = validateAndResolveReadPath(w, r, basePath, relPath)
+	rawPath := r.URL.Query().Get("path")
+	isExternal := filepath.IsAbs(rawPath)
+
+	absPath := ""
+	virtualArchive, virtualInner, isVirtual := "", "", false
+	if isExternal {
+		// Project-external absolute directory: /api/dir only resolves inside the
+		// project, so an absolute path is validated against the configured roots
+		// the same way /api/projects (and the lazy tree's per-level fetch) does.
+		// Without this branch the path was trimmed to a project-relative one and
+		// the tree loaded fine in list mode but failed in tree mode.
+		resolved, ok := resolveTreeTarget(w, r, projectPath)
 		if !ok {
 			return
 		}
+		absPath = resolved
+		virtualArchive, virtualInner, isVirtual = resolveAnyVirtualArchive(absPath)
+	} else {
+		relPath := strings.TrimPrefix(rawPath, "/")
+		virtualArchive, virtualInner, isVirtual = resolveProjectVirtualArchive(basePath, relPath)
+		if !isVirtual {
+			var ok bool
+			absPath, ok = validateAndResolveReadPath(w, r, basePath, relPath)
+			if !ok {
+				return
+			}
+		}
+	}
+	if !isVirtual {
 		if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
 			return

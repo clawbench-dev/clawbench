@@ -20,6 +20,9 @@ vi.mock('@/composables/useAgents', () => ({
     getAgent: () => ({ id: 'a1', backend: 'claude', mcpServers: { mode: 'all' } }),
     getAgentThinkingEffortLevelsIncludingACP: () => ['low', 'high'],
     getAgentAvailableModes: () => [{ id: 'plan', name: 'Plan' }],
+    getDefaultModelId: () => 'mock-pro',
+    getEffectiveThinkingEffortForModel: () => 'high',
+    getEffectiveModeId: () => 'plan',
   }),
 }))
 vi.mock('@/composables/useSettingsConfig', () => ({
@@ -38,6 +41,19 @@ vi.mock('@/composables/useAgentSkills', () => ({
     toggle: vi.fn(),
   }),
 }))
+vi.mock('@/composables/useAgentKb', () => ({
+  useAgentKb: () => ({
+    rows: ref([]),
+    projectPath: ref(''),
+    loaded: ref(true),
+    loading: ref(false),
+    saving: ref(false),
+    error: ref(''),
+    selectedCount: ref(0),
+    toggle: vi.fn(),
+    bulk: vi.fn(),
+  }),
+}))
 
 function mountInspector() {
   const node = {
@@ -53,12 +69,11 @@ function mountInspector() {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
   return mount(NodeInspector, {
     props: {
       node,
-      upstreamAgents: [{ id: 'n0', name: '准备' }],
       prevNodes: [{ id: 'n0', name: '准备' }],
       readonly: false,
     },
@@ -66,6 +81,7 @@ function mountInspector() {
       stubs: {
         AgentMCPDrawer: true,
         AgentSkillsDrawer: true,
+        AgentKBDrawer: true,
         AgentIcon: { template: '<span class="agent-icon-stub" />' },
       },
     },
@@ -73,14 +89,11 @@ function mountInspector() {
 }
 
 describe('NodeInspector', () => {
-  it('shows inserted prompt variables as hoverable chips with explanations', () => {
+  it('leaves the variable list to the prompt editor drawer (not repeated in the panel)', () => {
     const wrapper = mountInspector()
-    const chips = wrapper.findAll('.wf-var-chip')
-    expect(chips.map((c) => c.text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
-    expect(chips[0].attributes('title')).toBe('workflow.node.varInputHint')
-    expect(chips[1].attributes('title')).toBe('workflow.node.varPrevHint')
-    expect(chips[2].attributes('title')).toContain('workflow.node.varStepTitle')
-    expect(chips[2].attributes('title')).toContain('准备')
+    expect(wrapper.findAll('.wf-var-row').length).toBe(0)
+    // 变量清单只出现在提示词编辑抽屉的工具栏里
+    expect(wrapper.find('[data-role="workflow-prompt-preview"]').exists()).toBe(true)
   })
 
   it('renders the agent icon in the trigger and in dropdown options', async () => {
@@ -92,11 +105,62 @@ describe('NodeInspector', () => {
     wrapper.unmount()
   })
 
-  it('offers thinking effort, mode and MCP/skills capabilities', () => {
+  it('splits the panel into a basic and an advanced tab', async () => {
     const wrapper = mountInspector()
-    const html = wrapper.html()
-    expect(html).toContain('workflow.node.thinkingEffort')
-    expect(html).toContain('workflow.node.mode')
-    expect(html).toContain('workflow.node.capabilities')
+    const tabs = wrapper.findAll('.segmented-tab')
+    expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问 / 跑完要确认
+    const basic = wrapper.html()
+    expect(basic).toContain('workflow.node.thinkingEffort')
+    expect(basic).toContain('workflow.node.mode')
+    expect(basic).toContain('workflow.node.allowQuestion')
+    expect(basic).toContain('workflow.node.confirm')
+    // 能力与执行设置不在基础页
+    expect(basic).not.toContain('workflow.node.capabilities')
+    expect(basic).not.toContain('workflow.node.execSection')
+
+    await tabs[1].trigger('click')
+    const advanced = wrapper.html()
+    expect(advanced).toContain('workflow.node.capabilities')
+    expect(advanced).toContain('workflow.node.execSection')
+    expect(advanced).not.toContain('workflow.node.allowQuestion')
+    expect(advanced).not.toContain('workflow.node.confirm')
+  })
+
+  // 两个开关的说明不再是展开的小字，而是开关文字后面的问号（悬停出气泡）。
+  it('hides the switch explanations behind question marks', () => {
+    const wrapper = mountInspector()
+    // 旧的展开式提示行已经删掉
+    expect(wrapper.find('p.wf-hint').exists()).toBe(false)
+    const helps = wrapper.findAll('.field-help')
+    expect(helps.length).toBe(2)
+    expect(helps[0].attributes('data-tip') ?? helps[0].attributes('title')).toBeTruthy()
+    // 开关行里依次是：开关 / 文字 / 问号
+    for (const row of wrapper.findAll('.wf-switch-row')) {
+      const label = row.find('.wf-switch-label')
+      const help = row.find('.field-help')
+      expect(label.exists()).toBe(true)
+      expect(help.exists()).toBe(true)
+      expect(row.text()).toContain(label.text())
+    }
+  })
+
+  it('shows the knowledge-base capability row next to MCP and skills', async () => {
+    const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const rows = wrapper.findAll('.wf-cap-row')
+    // MCP / 技能 / 知识库 三行，知识库那行复用设置页的抽屉。
+    expect(rows.length).toBe(3)
+    expect(rows[2].text()).toContain('settings.items.kbAgentSection')
+    expect(rows[2].text()).toContain('settings.items.kbAgentCount')
+  })
+
+  it('puts the capability rows in their own card', async () => {
+    const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const card = wrapper.find('.wf-cap-card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('workflow.node.capabilities')
+    expect(card.findAll('.wf-cap-row').length).toBe(3)
   })
 })

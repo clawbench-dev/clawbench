@@ -20,8 +20,8 @@
       @refresh-history="onWorkflowRunStatusChanged"
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
+      @open-session-list="identity.openSessionTab()"
       @close-node="closeWorkflowNode"
-      @select-round="selectWorkflowNodeRound"
       @run-change="workflowRun = $event"
     >
     <ChatMessageList
@@ -33,6 +33,7 @@
       :agents="agentsList"
       :currentAgent="currentAgent"
       :isGroupSession="isGroupSession"
+      :hideSessionActions="isWorkflowSession"
       :groupMembers="props.groupMembers"
       :groupMode="props.groupMode"
       :resolveSpeaker="resolveSpeakerForSession"
@@ -272,6 +273,7 @@
       :busyKind="busy"
       :active="props.active"
       :isGroupSession="isGroupSession"
+      :isWorkflowSession="isWorkflowSession"
       :stopTargets="stopTargets"
       :groupMembers="props.groupMembers"
       :groupCruise="props.groupCruise"
@@ -311,6 +313,17 @@
       @open-group-settings="$emit('open-group-settings')"
       @toggle-group-cruise="$emit('toggle-group-cruise', $event)"
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
+    />
+
+    <!-- 工作流运行会话的底部操作栏：必须在输入框的下面（不是上面）。会话列表
+         胶囊 + 状态提示 + 暂停 / 继续 / 取消；运行详情由 WorkflowRunPanel
+         轮询后经 run-change 交过来。 -->
+    <WorkflowRunFooter
+      v-if="isWorkflowSession"
+      :run="workflowRun"
+      :node-chat="workflowNode"
+      @open-session-list="identity.openSessionTab()"
+      @refresh="onWorkflowFooterRefresh"
     />
 
     <!-- Conversation index as an always-visible numbered rail.
@@ -502,11 +515,16 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { filterMessagesForNode, nodeRounds } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
+// 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
+const WorkflowRunFooter = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -832,15 +850,15 @@ const workflowWaiting = ref(false)
 const workflowRun = ref(null)
 const workflowNode = ref(null)
 
-/** 某节点历次执行的轮次列表（每轮一个节点会话）。 */
-function workflowNodeRounds(nodeId) {
-  return nodeRounds(workflowRun.value, nodeId)
+/** 该节点在本运行里用过的全部节点会话 id（正常只有一条，自动失败重试才多一条）。 */
+function workflowNodeSessions(nodeId) {
+  return nodeSessions(workflowRun.value, nodeId)
 }
 
 /** 节点会话视图只显示这个节点的对话；整条运行视图显示全部消息。 */
 const visibleMessages = computed(() => {
   if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
-  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionId)
+  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionIds)
 })
 
 const workflowInputPlaceholder = computed(() => {
@@ -849,25 +867,13 @@ const workflowInputPlaceholder = computed(() => {
 })
 
 function openWorkflowNode(payload) {
-  const rounds = workflowNodeRounds(payload.nodeId)
-  if (!rounds.length) return
-  const latest = rounds[rounds.length - 1]
+  const sessionIds = workflowNodeSessions(payload.nodeId)
+  if (!sessionIds.length) return
   workflowNode.value = {
     nodeId: payload.nodeId,
     name: payload.name,
-    sessionId: latest.sessionId,
-    iteration: latest.iteration,
-    rounds,
+    sessionIds,
   }
-  void nextTick(() => scrollBottom(true))
-}
-
-/** 在节点视图顶部切换循环轮次（历史轮次也能看、能追问）。 */
-function selectWorkflowNodeRound(sessionId) {
-  if (!workflowNode.value) return
-  const round = (workflowNode.value.rounds || []).find((r) => r.sessionId === sessionId)
-  if (!round) return
-  workflowNode.value = { ...workflowNode.value, sessionId: round.sessionId, iteration: round.iteration }
   void nextTick(() => scrollBottom(true))
 }
 
@@ -875,6 +881,15 @@ function closeWorkflowNode() {
   workflowNode.value = null
   void nextTick(() => scrollBottom(true))
 }
+
+// 节点会话是全景图的下钻页：内滑 / 安卓返回退回全景。只在聊天栏是当前在用的栏
+// 时拦（宽屏左侧也能返回时，谁的栏在前谁先响应），并有节点视图才拦。
+useFeatureBackHandler(
+  'workflow-node',
+  () => props.keyboardActive && isWorkflowSession.value && !!workflowNode.value,
+  () => closeWorkflowNode(),
+  PRIORITY_PAGE,
+)
 
 // 切换会话时清掉节点视图与运行缓存。
 watch(
@@ -3044,7 +3059,8 @@ async function sendWorkflowAnswer(text) {
         .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
         .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
     : null
-  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.sessionId === waitingRow.sessionId)
+  // 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），追问直接发给它。
+  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.nodeId === waitingRow.nodeId)
   if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
@@ -3077,7 +3093,7 @@ async function sendWorkflowAnswer(text) {
     return
   }
   try {
-    await chatWithNode(run.id, targetNode.nodeId, raw, targetNode.iteration)
+    await chatWithNode(run.id, targetNode.nodeId, raw)
     inputBarRef.value?.clearAll?.()
     await session.loadHistory(false, false, true)
     scrollBottom(true)
@@ -3382,6 +3398,15 @@ function onWorkflowConfirmSubmitted() {
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
+}
+
+/**
+ * 底部操作栏的暂停 / 继续 / 取消成功之后：让面板立刻重拉一次运行详情
+ * （不等下一次轮询），并顺带重放历史。
+ */
+function onWorkflowFooterRefresh() {
+    void runPanelRef.value?.reload?.(true)
+    onWorkflowRunStatusChanged()
 }
 
 const runPanelRef = ref(null)

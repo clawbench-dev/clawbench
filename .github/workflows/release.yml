@@ -224,9 +224,64 @@ jobs:
           # and every downstream build embeds an empty frontend.
           include-hidden-files: true
 
+  build-bridges:
+    name: Build bridge binaries
+    # The standalone bridge (cmd/bridge) is cross-compiled for every platform the
+    # server hands out from /bridge/. One job builds all five so they can be
+    # shipped inside every server package (the download page looks next to the
+    # server executable) AND published as raw release assets for the landing
+    # page's low-key bridge links.
+    needs: [client-guard]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Build bridge binaries
+        env:
+          # Same pure-Go rule as the server (#719): no cgo.
+          CGO_ENABLED: 0
+        run: |
+          mkdir -p bridge-bin bridge-release
+          for entry in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+            os="${entry%/*}"
+            arch="${entry#*/}"
+            name="clawbench-bridge-${os}-${arch}"
+            [ "$os" = "windows" ] && name="${name}.exe"
+            GOOS="$os" GOARCH="$arch" go build -ldflags "-s -w" -o "bridge-bin/${name}" ./cmd/bridge
+          done
+          # 发布资产名带版本号，和其余所有资产同一条规矩（见 scripts/__tests__/releaseAssets.test.ts）。
+          cp bridge-bin/clawbench-bridge-linux-amd64   "bridge-release/clawbench-bridge-linux-amd64-${RELEASE_TAG}"
+          cp bridge-bin/clawbench-bridge-linux-arm64   "bridge-release/clawbench-bridge-linux-arm64-${RELEASE_TAG}"
+          cp bridge-bin/clawbench-bridge-windows-amd64.exe "bridge-release/clawbench-bridge-windows-amd64-${RELEASE_TAG}.exe"
+          cp bridge-bin/clawbench-bridge-darwin-amd64  "bridge-release/clawbench-bridge-darwin-amd64-${RELEASE_TAG}"
+          cp bridge-bin/clawbench-bridge-darwin-arm64  "bridge-release/clawbench-bridge-darwin-arm64-${RELEASE_TAG}"
+          ls -l bridge-bin bridge-release
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: false
+          files: |
+            bridge-release/clawbench-bridge-windows-amd64-${{ env.RELEASE_TAG }}.exe
+            bridge-release/clawbench-bridge-darwin-amd64-${{ env.RELEASE_TAG }}
+            bridge-release/clawbench-bridge-darwin-arm64-${{ env.RELEASE_TAG }}
+            bridge-release/clawbench-bridge-linux-amd64-${{ env.RELEASE_TAG }}
+            bridge-release/clawbench-bridge-linux-arm64-${{ env.RELEASE_TAG }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+          if-no-files-found: error
+
   build-linux:
     name: Build Linux amd64
-    needs: [build-frontend, build-android, client-guard]
+    needs: [build-frontend, build-android, client-guard, build-bridges]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -287,6 +342,16 @@ jobs:
           }
           ./clawbench-linux --version
 
+      - name: Download bridge binaries
+        # Every server package carries all five bridge builds next to the
+        # server binary: the server's /bridge/ download page serves whatever
+        # it finds in that directory, so one zip covers a LAN with mixed
+        # platforms. Also placed into the package dir so Docker/npm see them.
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+
       - name: Package Linux
         # The release tag is part of the asset name so a downloaded file is
         # self-identifying. The zip step and the upload's `files:` use the same
@@ -296,6 +361,8 @@ jobs:
           mkdir -p pkg-linux/clawbench
           cp clawbench-linux pkg-linux/clawbench/clawbench
           chmod +x pkg-linux/clawbench/clawbench
+          cp bridge-bin/clawbench-bridge-* pkg-linux/clawbench/
+          chmod +x pkg-linux/clawbench/clawbench-bridge-linux-* pkg-linux/clawbench/clawbench-bridge-darwin-*
           cd pkg-linux && zip -r "clawbench-linux-amd64-${RELEASE_TAG}.zip" clawbench/
 
       - uses: softprops/action-gh-release@v2
@@ -320,7 +387,7 @@ jobs:
 
   build-linux-arm64:
     name: Build Linux arm64
-    needs: [build-frontend, build-android, client-guard]
+    needs: [build-frontend, build-android, client-guard, build-bridges]
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
@@ -379,11 +446,23 @@ jobs:
             exit 1
           }
 
+      - name: Download bridge binaries
+        # Every server package carries all five bridge builds next to the
+        # server binary: the server's /bridge/ download page serves whatever
+        # it finds in that directory, so one zip covers a LAN with mixed
+        # platforms. Also placed into the package dir so Docker/npm see them.
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+
       - name: Package Linux arm64
         run: |
           mkdir -p pkg-linux-arm64/clawbench
           cp clawbench-linux-arm64 pkg-linux-arm64/clawbench/clawbench
           chmod +x pkg-linux-arm64/clawbench/clawbench
+          cp bridge-bin/clawbench-bridge-* pkg-linux-arm64/clawbench/
+          chmod +x pkg-linux-arm64/clawbench/clawbench-bridge-linux-* pkg-linux-arm64/clawbench/clawbench-bridge-darwin-*
           cd pkg-linux-arm64 && zip -r "clawbench-linux-arm64-${RELEASE_TAG}.zip" clawbench/
 
       - uses: softprops/action-gh-release@v2
@@ -471,7 +550,7 @@ jobs:
 
   build-windows:
     name: Build Windows amd64
-    needs: [build-frontend, build-android, client-guard]
+    needs: [build-frontend, build-android, client-guard, build-bridges]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -520,11 +599,20 @@ jobs:
           $VERSION = if (git describe --tags --match 'v[0-9]*' --always 2>$null) { git describe --tags --match 'v[0-9]*' --always } else { "dev" }
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION" -o clawbench.exe ./cmd/server
 
+      - name: Download bridge binaries
+        # Same as the POSIX jobs: all five builds next to the server binary so
+        # /bridge/ on this server hands out every platform.
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+
       - name: Package Windows
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path pkg-windows/clawbench
           Copy-Item clawbench.exe pkg-windows/clawbench/
+          Copy-Item bridge-bin/* pkg-windows/clawbench/
           Compress-Archive -Path pkg-windows/clawbench -DestinationPath "pkg-windows/clawbench-windows-amd64-$env:RELEASE_TAG.zip"
 
       - uses: softprops/action-gh-release@v2
@@ -549,7 +637,7 @@ jobs:
 
   build-macos-arm64:
     name: Build macOS arm64
-    needs: [build-frontend, build-android, client-guard]
+    needs: [build-frontend, build-android, client-guard, build-bridges]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -597,11 +685,23 @@ jobs:
           VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION" -o clawbench-darwin-arm64 ./cmd/server
 
+      - name: Download bridge binaries
+        # Every server package carries all five bridge builds next to the
+        # server binary: the server's /bridge/ download page serves whatever
+        # it finds in that directory, so one zip covers a LAN with mixed
+        # platforms. Also placed into the package dir so Docker/npm see them.
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+
       - name: Package macOS arm64
         run: |
           mkdir -p pkg-mac-arm64/clawbench
           cp clawbench-darwin-arm64 pkg-mac-arm64/clawbench/clawbench
           chmod +x pkg-mac-arm64/clawbench/clawbench
+          cp bridge-bin/clawbench-bridge-* pkg-mac-arm64/clawbench/
+          chmod +x pkg-mac-arm64/clawbench/clawbench-bridge-linux-* pkg-mac-arm64/clawbench/clawbench-bridge-darwin-*
           cd pkg-mac-arm64 && zip -r "clawbench-darwin-arm64-${RELEASE_TAG}.zip" clawbench/
 
       - uses: softprops/action-gh-release@v2
@@ -623,7 +723,7 @@ jobs:
 
   build-macos-amd64:
     name: Build macOS amd64
-    needs: [build-frontend, build-android, client-guard]
+    needs: [build-frontend, build-android, client-guard, build-bridges]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -672,11 +772,23 @@ jobs:
           VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION" -o clawbench-darwin-amd64 ./cmd/server
 
+      - name: Download bridge binaries
+        # Every server package carries all five bridge builds next to the
+        # server binary: the server's /bridge/ download page serves whatever
+        # it finds in that directory, so one zip covers a LAN with mixed
+        # platforms. Also placed into the package dir so Docker/npm see them.
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-binaries
+          path: bridge-bin/
+
       - name: Package macOS amd64
         run: |
           mkdir -p pkg-mac-amd64/clawbench
           cp clawbench-darwin-amd64 pkg-mac-amd64/clawbench/clawbench
           chmod +x pkg-mac-amd64/clawbench/clawbench
+          cp bridge-bin/clawbench-bridge-* pkg-mac-amd64/clawbench/
+          chmod +x pkg-mac-amd64/clawbench/clawbench-bridge-linux-* pkg-mac-amd64/clawbench/clawbench-bridge-darwin-*
           cd pkg-mac-amd64 && zip -r "clawbench-darwin-amd64-${RELEASE_TAG}.zip" clawbench/
 
       - uses: softprops/action-gh-release@v2
@@ -810,6 +922,9 @@ jobs:
         run: |
           cp pkg-linux/clawbench/clawbench .
           chmod +x ./clawbench
+          # The five bridge builds travel with the server in the package dir;
+          # the image carries them too so /bridge/ works inside a container.
+          cp pkg-linux/clawbench/clawbench-bridge-* .
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

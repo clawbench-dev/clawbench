@@ -122,11 +122,11 @@ const { t } = useI18n()
 }
 
 .wf-issue-item[data-kind='structure'] .wf-issue-badge {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-issue-item[data-kind='config'] .wf-issue-badge {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-issue-msg {

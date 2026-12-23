@@ -8,32 +8,41 @@
  *  - `dirty` flips on any structural change (add/connect/delete/drag end) and on
  *    inspector edits (deep watch); saving writes the whole graph.
  *
- * Read-only: while the workflow has an active run the canvas refuses edits
- * (spec 12.3「运行中画布只读」). Run colours are not painted in the editor — a
- * run is read in its session panel; the editor only shows the saved graph.
+ * Read-only: a flow provided by a hosted app refuses edits (duplicate it to
+ * edit). A run never locks the canvas — each run works on the graph snapshot
+ * frozen at start (`workflow_runs.snapshot_json`), so editing only affects the
+ * next run. Run colours are not painted in the editor either: a run is read in
+ * its session panel, the editor shows the saved graph.
  */
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
-import { Controls } from '@vue-flow/controls'
+import { Controls, ControlButton } from '@vue-flow/controls'
+import { MiniMap } from '@vue-flow/minimap'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ArrowLeft, ListChecks, Maximize, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
+import '@vue-flow/minimap/dist/style.css'
+import { ArrowLeft, Bot, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
+import { readPanelState, writePanelState } from '@/utils/panelState'
 import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
+import { hasOpenDrawer } from '@/utils/drawerStack'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
-import NodePalette from './NodePalette.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import NodeInspector from './NodeInspector.vue'
+import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import IssuePanel from './IssuePanel.vue'
 import {
@@ -41,7 +50,6 @@ import {
   generateWorkflowName,
   getWorkflow,
   issuesFromError,
-  listRuns,
   saveWorkflow,
   startRun,
   type CheckIssue,
@@ -57,6 +65,7 @@ import {
   isBackEdge as computeIsBackEdge,
   newEdgeId,
   ancestorsOf,
+  duplicateDirectedEdges,
   type FlowNodeData,
 } from './graphAdapter'
 
@@ -71,6 +80,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const TAG = 'WorkflowCanvas'
 const dialog = useDialog()
+// 页签常驻挂载（v-show），快捷键要按「本页签是否可见」门控。
+const { active: panelActive } = useTabPanelScope()
 const toast = useToast()
 const { serverConfig } = useSettingsConfig()
 
@@ -99,6 +110,25 @@ function tryFit() {
 }
 onNodesInitialized(() => tryFit())
 const hostEl = ref<HTMLElement | null>(null)
+const bodyEl = ref<HTMLElement | null>(null)
+
+// ── 右侧属性面板宽度（拖拽分隔线，走公共 SplitDivider）──
+// 与 TocDock 一样直接以 CSS px 存盘；宽度夹在 [MIN, MAX] 之间。
+const WF_INSPECTOR_MIN_WIDTH = 200
+const WF_INSPECTOR_MAX_WIDTH = 560
+function clampInspectorWidth(w: number): number {
+  return Math.min(WF_INSPECTOR_MAX_WIDTH, Math.max(WF_INSPECTOR_MIN_WIDTH, Math.round(w)))
+}
+const inspectorWidth = ref(clampInspectorWidth(readPanelState<number>('workflowInspectorWidth')))
+function onInspectorDrag(clientX: number) {
+  const rect = bodyEl.value?.getBoundingClientRect()
+  if (!rect || rect.width <= 0) return
+  const width = clampInspectorWidth(rect.right - clientX)
+  inspectorWidth.value = width
+  if (!writePanelState('workflowInspectorWidth', width)) {
+    appLog.w(TAG, 'persist inspector width failed')
+  }
+}
 
 /** 画布中心（屏幕坐标），新节点落在视口中央（spec 12.3）。 */
 function hostWidth(): number {
@@ -117,19 +147,28 @@ const loading = ref(true)
 const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
-const readonly = ref(false)
 /** 工作流级「自动同意审批」开关。 */
 const autoApprove = ref(false)
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
-/** 编辑相关的锁定：运行中只读 或 来自应用。 */
-const locked = computed(() => readonly.value || appOwned.value)
+/** 编辑相关的锁定：仅来自应用的工作流。 */
+const locked = computed(() => appOwned.value)
 /** True while the in-place edits are programmatic (load / discard), so the
  *  deep watcher does not mark a freshly loaded graph as unsaved. */
 let suppressDirty = false
 
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
+/** 没选中任何东西时，用户点边缘把手手动拉出空面板。 */
+const inspectorPinned = ref(false)
+/** 小地图默认收起：按钮在右下角缩放控件那一列的最下面，点一下展开、再点收起。 */
+const showMinimap = ref(false)
+const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
+const showInspector = computed(() => hasSelection.value || inspectorPinned.value)
+function closeInspector() {
+  inspectorPinned.value = false
+  clearSelection()
+}
 // 连线 data 对象不在 Vue 的深度追踪里（Vue Flow 内部持有），靠这个计数让
 // currentGraph 重新取一次值、让未保存提示亮起来。
 const edgeEditTick = ref(0)
@@ -170,14 +209,6 @@ const currentGraph = computed((): WorkflowGraph => {
 })
 
 
-const upstreamAgents = computed(() => {
-  if (!selectedNodeId.value) return []
-  const anc = ancestorsOf(currentGraph.value, selectedNodeId.value)
-  return currentGraph.value.nodes
-    .filter((n) => n.type === 'agent' && anc.has(n.id))
-    .map((n) => ({ id: n.id, name: n.name }))
-})
-
 const prevNodes = computed(() => {
   if (!selectedNodeId.value) return []
   const g: WorkflowGraph = currentGraph.value
@@ -193,9 +224,15 @@ const nodeNameById = computed(() => {
   return m
 })
 
-function nodeName(id: string): string {
-  return nodeNameById.value.get(id) || id
-}
+const nodeName = (id: string) => nodeNameById.value.get(id) || id
+
+// 起点是不是智能体节点——只有智能体节点才会收到「按条件输出标记」的注入说明，
+// 脚本为起点的连线不显示「条件提示词」框。
+const edgeConditionSupported = computed(() => {
+  const e = selectedEdge.value
+  if (!e) return false
+  return currentGraph.value.nodes.some((n) => n.id === e.from && n.type === 'agent')
+})
 
 function isBackEdge(e: WorkflowEdge): boolean {
   const g: WorkflowGraph = currentGraph.value
@@ -203,6 +240,15 @@ function isBackEdge(e: WorkflowEdge): boolean {
 }
 
 const issueCount = computed(() => issues.value.length)
+
+/** Agent ids the current graph uses (dedupe, node order) — the header stack. */
+const graphAgentIds = computed(() => {
+  const seen = new Set<string>()
+  for (const n of currentGraph.value.nodes) {
+    if (n.type === 'agent' && n.agentId) seen.add(n.agentId)
+  }
+  return [...seen]
+})
 
 const canRun = computed(() => {
   if (issues.value.length === 0) return true
@@ -234,7 +280,6 @@ async function load() {
     nodeErrors.value = {}
     edgeErrors.value = {}
     await refreshIssues()
-    await checkActiveRun()
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
     pendingFit = true
@@ -250,25 +295,12 @@ async function load() {
   }
 }
 
-/** 运行中只读：该流程有未结束的运行。 */
-async function checkActiveRun() {
-  try {
-    const runs = await listRuns({ workflowId: props.workflowId })
-    readonly.value = runs.some((r) =>
-      ['pending', 'running', 'waiting_input', 'waiting_approval', 'interrupted', 'paused'].includes(r.status),
-    )
-  } catch {
-    readonly.value = false
-  }
-}
-
 // 画布是「三栏编辑器」（节点面板 / 画布 / 属性面板），挤在默认宽度的左栏里
 // 只剩三百来像素，fitView 会把整张图缩到看不清。进入画布时如果太窄就自动把
 // 面板最大化（等同用户点标题栏的 □），返回列表时恢复。
 const wide = getWideScreenState()
 let autoMaximized = false
 let fitTimer = 0
-let runPollTimer = 0
 let ro: ResizeObserver | null = null
 onMounted(() => {
   void load()
@@ -284,11 +316,6 @@ onMounted(() => {
     })
     ro.observe(hostEl.value)
   }
-  // 运行停止/结束后画布要恢复可编辑：没有刷新按钮时用户只能退出重进。
-  // 只读期间每 5 秒悄悄核对一次运行状态。
-  runPollTimer = window.setInterval(() => {
-    if (readonly.value) void checkActiveRun()
-  }, 5000)
 })
 
 // ── Dirty tracking ──
@@ -316,6 +343,22 @@ function markDirty() {
 }
 
 // ── Node / edge operations ──
+const addMenuOpen = ref(false)
+const addBtn = ref<HTMLElement | null>(null)
+
+/** ＋号里的两种节点：先选是哪一种，再落到画布中央。 */
+function addNodeFromMenu(type: NodeType) {
+  addMenuOpen.value = false
+  addNode(type)
+}
+
+function toggleAutoApprove() {
+  if (locked.value) return
+  autoApprove.value = !autoApprove.value
+  // 图标开关只剩图标一条线索，点完报一次新状态（设计规范：开关类按钮必须报 toast）。
+  toast.show(t(autoApprove.value ? 'workflow.canvas.autoApproveOn' : 'workflow.canvas.autoApproveOff'))
+}
+
 function addNode(type: NodeType) {
   if (locked.value) return
   const pos = screenToFlowCoordinate({ x: hostWidth() / 2, y: hostHeight() / 2 })
@@ -329,8 +372,26 @@ function addNode(type: NodeType) {
   markDirty()
 }
 
+/**
+ * 同一对节点之间同方向只允许一条边（A→B 只能有一条；B→A 是另一条）。
+ * 画线时挡住，免得反复拖出多条挤在一起的线——判定看 live 的 edges，连完就有。
+ */
+function hasEdgeBetween(source: string, target: string): boolean {
+  return edges.value.some((e) => e.source === source && e.target === target)
+}
+
+/** 传给 Vue Flow：拖线悬停时就不让落在已有同向边的节点上。 */
+function isValidConnection(conn: Connection): boolean {
+  if (!conn.source || !conn.target) return false
+  return !hasEdgeBetween(conn.source, conn.target)
+}
+
 function onConnect(conn: Connection) {
   if (locked.value || !conn.source || !conn.target) return
+  if (hasEdgeBetween(conn.source, conn.target)) {
+    toast.show(t('workflow.canvas.duplicateEdge'), { type: 'error', icon: 'error', duration: 3000 })
+    return
+  }
   const id = newEdgeId()
   const edge: Edge = {
     id,
@@ -356,6 +417,8 @@ function onEdgeClick(payload: { edge: Edge }) {
 function clearSelection() {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+  // 点空白处收起：手动拉出的空面板也一并收回去。
+  inspectorPinned.value = false
 }
 
 function onNodeMoved() {
@@ -368,20 +431,26 @@ function onEdgeChanged() {
 }
 
 
-const confirmDeleteOpen = ref(false)
 const confirmDeleteText = computed(() =>
   selectedEdgeId.value
-    ? t('workflow.edge.deleteTitle')
+    ? t('workflow.edge.deleteConfirm')
     : t('workflow.node.deleteConfirm', { name: selectedNodeData.value?.name || '' }),
 )
 
-function deleteSelected() {
+async function deleteSelected() {
   if (locked.value) return
   if (!selectedNodeId.value && !selectedEdgeId.value) return
-  confirmDeleteOpen.value = true
+  const ok = await dialog.confirm(confirmDeleteText.value, {
+    title: selectedEdgeId.value ? t('workflow.edge.deleteTitle') : t('workflow.node.deleteTitle'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
+  applyDeleteSelected()
 }
 
-function confirmDelete() {
+function applyDeleteSelected() {
   if (selectedEdgeId.value) {
     removeEdges([selectedEdgeId.value])
     selectedEdgeId.value = null
@@ -389,25 +458,48 @@ function confirmDelete() {
     removeNodes([selectedNodeId.value])
     selectedNodeId.value = null
   }
-  confirmDeleteOpen.value = false
   markDirty()
 }
 
 function onKeydown(e: KeyboardEvent) {
+  // 页签用 v-show 常驻挂载：切到别的页签时画布还在，不能让后台上画布的快捷键继续生效。
+  if (!panelActive.value) return
+  // Ctrl/Cmd+S 保存：与头部保存按钮同一条路径，只在这个页签可见时接管，
+  // 免得在别的页面按 Ctrl+S 弹出浏览器的「网页另存为」。
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    if (dialog.state.value.visible) return
+    e.preventDefault()
+    if (!locked.value && dirty.value) void save()
+    return
+  }
   if (locked.value) return
-  const tag = (e.target as HTMLElement)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  // 删除/退格键只在该敲「删节点」的时候算数：焦点在输入框 / 代码编辑器（CodeMirror
+  // 的 contenteditable）里时，退格是删字，绝不能拿去删节点；有确认框或抽屉开着
+  // 时同理（抽屉里的编辑器文字流回 window 监听时 target 常常已经不是输入框本身）。
   if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedNodeId.value || selectedEdgeId.value)) {
+    if (isEditableKeyTarget(e.target)) return
+    if (dialog.state.value.visible || hasOpenDrawer.value) return
     e.preventDefault()
     deleteSelected()
   }
+}
+
+/** 键盘事件的目标是不是「正在输入文字」的控件：输入框 / 文本域 / 下拉框 / 任何可编辑区。 */
+function isEditableKeyTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  // CodeMirror 把焦点放在 .cm-content（contenteditable）上；jsdom 没有
+  // isContentEditable 属性，所以还要认 closest('.cm-content')。
+  if (el.isContentEditable) return true
+  return !!(el.closest && el.closest('.cm-content'))
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   clearTimeout(fitTimer)
-  clearInterval(runPollTimer)
   ro?.disconnect()
   if (autoMaximized && wide.chatCollapsed.value) toggleChatPane()
 })
@@ -419,6 +511,16 @@ async function collectIssues(): Promise<CheckIssue[]> {
   const hasIncoming = new Set(graph.edges.map((e) => e.to))
   if (!graph.nodes.some((n) => !hasIncoming.has(n.id))) {
     out.push({ message: t('workflow.check.noEntry'), kind: 'structure' })
+  }
+  // 同一对节点同方向只允许一条边：画布挡了拖线，但旧图/导入数据也可能带重复的，
+  // 在本地检查里也报一次，别等到保存被服务端打回才知道。
+  for (const d of duplicateDirectedEdges(graph.edges)) {
+    out.push({
+      nodeId: d.from,
+      edgeId: d.id,
+      message: t('workflow.check.duplicateEdge', { from: nodeName(d.from), to: nodeName(d.to) }),
+      kind: 'structure',
+    })
   }
   // Clientside structure checks let the error badges show before saving; the
   // server re-checks and returns the authoritative list on save/check.
@@ -601,32 +703,31 @@ async function refreshCanvas() {
 }
 
 // ── Leave guard ──
-const leaveDialogOpen = ref(false)
-
-function requestBack() {
-  if (dirty.value && !locked.value) {
-    leaveDialogOpen.value = true
+// Three-way save / discard / cancel goes through the shared confirm dialog's
+// `extraText` slot (the second destructive action behind a two-step click) —
+// the same shape the file editors use, instead of a ModalDialog with a header
+// and footer for one line of text.
+async function requestBack() {
+  if (!dirty.value || locked.value) {
+    emit('back')
     return
   }
-  emit('back')
-}
-
-function cancelLeave() {
-  leaveDialogOpen.value = false
-}
-
-function leaveWithoutSaving() {
-  leaveDialogOpen.value = false
-  suppressDirty = true
-  dirty.value = false
-  emit('back')
-}
-
-async function saveAndLeave() {
-  if (await save()) {
-    leaveDialogOpen.value = false
-    emit('back')
+  const choice = await dialog.confirm(t('workflow.canvas.unsavedDesc'), {
+    title: t('workflow.canvas.unsavedTitle'),
+    confirmText: t('common.save'),
+    cancelText: t('common.cancel'),
+    extraText: t('workflow.canvas.discard'),
+    extraPrimedText: t('common.confirm'),
+    onExtraAction: () => {
+      suppressDirty = true
+      dirty.value = false
+    },
+  })
+  if (choice === true) {
+    if (await save()) emit('back')
+    return
   }
+  if (choice === null) emit('back')
 }
 
 // ── Drag & drop from the palette (future-proof; the rail today is click-only) ──
@@ -634,15 +735,24 @@ function onDrop(e: DragEvent) {
   const type = e.dataTransfer?.getData('application/workflow-node')
   if (type === 'agent' || type === 'script') addNode(type as NodeType)
 }
+
+// 返回箭头的动作交给宿主（WorkflowTab）的返回处理复用：内滑返回和点箭头走同一套
+// 「有未保存修改先问保存/放弃」的离开守卫。
+defineExpose({ requestBack })
 </script>
 
 <template>
   <div class="wf-canvas-shell">
-    <!-- Header -->
+    <!-- Header：名称区（动态占用，有最小值）+ 右侧工具栏（ActionBar 图标行）。
+         工具栏只留左边一条竖线做分隔：名称被压到最短时，两边仍是
+         「文字标题 | 工具栏」两块，中间没有别的框和底色。 -->
     <div class="wf-canvas-header">
-      <button class="wf-icon-btn" :title="t('common.back')" data-action="workflow-back" @click="requestBack">
+      <button class="wf-icon-btn" :title="t('common.back')" :aria-label="t('common.back')" data-action="workflow-back" @click="requestBack" v-tip>
         <ArrowLeft :size="16" />
       </button>
+      <!-- Same stacked-agent preview as the group chat header: the agents this
+           flow's graph uses, recomputed live as nodes are added/removed. -->
+      <WorkflowAvatarStack :agentIds="graphAgentIds" size="md" />
       <button
         class="wf-name-btn"
         :disabled="locked"
@@ -652,41 +762,74 @@ function onDrop(e: DragEvent) {
         <span class="wf-name-text">{{ name || t('workflow.list.namePlaceholder') }}</span>
         <Pencil v-if="!locked" :size="12" />
       </button>
-      <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')"></span>
+      <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
 
-      <div class="wf-header-actions">
-        <span v-if="readonly" class="wf-run-banner">{{ t('workflow.canvas.runReadonly') }}</span>
-        <span v-else-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
-        <button class="wf-btn" data-action="workflow-refresh" :title="t('workflow.canvas.refresh')" @click="refreshCanvas">
-          <RefreshCw :size="13" />
-          <span>{{ t('workflow.canvas.refresh') }}</span>
-        </button>
-        <label v-if="!appOwned" class="wf-auto-approve" :title="t('workflow.canvas.autoApproveHint')">
-          <input v-model="autoApprove" type="checkbox" :disabled="locked" data-role="workflow-auto-approve" />
-          <span>{{ t('workflow.canvas.autoApprove') }}</span>
-        </label>
-        <template v-if="!readonly">
-          <button ref="checkBtn" class="wf-btn" data-action="workflow-check" :disabled="saving" @click="toggleIssues">
-            <ListChecks :size="13" />
-            <span>{{ t('workflow.check.button') }}</span>
-            <span v-if="issueCount" class="wf-badge-count">{{ issueCount }}</span>
-          </button>
-          <button v-if="!appOwned" class="wf-btn" data-action="workflow-save" :disabled="saving || !dirty" @click="save">
-            <Save :size="13" />
-            <span>{{ saving ? t('workflow.canvas.saving') : t('common.save') }}</span>
+      <div class="wf-header-toolbar">
+        <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+        <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
+          <button
+            type="button"
+            class="header-btn"
+            data-action="workflow-refresh"
+            :title="t('workflow.canvas.refresh')"
+            :aria-label="t('workflow.canvas.refresh')"
+            @click="refreshCanvas"
+          >
+            <RefreshCw :size="14" />
           </button>
           <button
-            class="wf-btn wf-btn-primary"
-            data-action="workflow-run"
-            :disabled="saving"
-            :title="runBlockedHint"
-            @click="startRunFromCanvas"
+            v-if="!appOwned"
+            type="button"
+            class="header-btn"
+            :class="{ active: autoApprove }"
+            data-role="workflow-auto-approve"
+            :disabled="locked"
+            :aria-pressed="autoApprove"
+            :title="t('workflow.canvas.autoApproveHint')"
+            :aria-label="t('workflow.canvas.autoApprove')"
+            @click="toggleAutoApprove"
           >
-            <Play :size="13" />
-            <span>{{ t('workflow.canvas.run') }}</span>
-            <span v-if="!canRun" class="wf-badge-count">{{ issueCount }}</span>
+            <ShieldCheck v-if="autoApprove" :size="14" />
+            <ShieldOff v-else :size="14" />
           </button>
-        </template>
+          <template v-if="!appOwned">
+            <button
+              ref="checkBtn"
+              type="button"
+              class="header-btn"
+              data-action="workflow-check"
+              :disabled="saving"
+              :title="issueCount ? `${t('workflow.check.button')} (${issueCount})` : t('workflow.check.button')"
+              :aria-label="t('workflow.check.button')"
+              @click="toggleIssues"
+            >
+              <ListChecks :size="14" />
+            </button>
+            <button
+              v-if="!appOwned"
+              type="button"
+              class="header-btn"
+              data-action="workflow-save"
+              :disabled="saving || !dirty"
+              :title="saving ? t('workflow.canvas.saving') : t('common.save')"
+              :aria-label="t('common.save')"
+              @click="save"
+            >
+              <Save :size="14" />
+            </button>
+            <button
+              type="button"
+              class="header-btn is-primary"
+              data-action="workflow-run"
+              :disabled="saving"
+              :title="runBlockedHint || t('workflow.canvas.run')"
+              :aria-label="t('workflow.canvas.run')"
+              @click="startRunFromCanvas"
+            >
+              <Play :size="14" />
+            </button>
+          </template>
+        </ActionBar>
       </div>
     </div>
 
@@ -696,8 +839,31 @@ function onDrop(e: DragEvent) {
       <button class="wf-btn" @click="load">{{ t('common.retry') }}</button>
     </div>
 
-    <div v-else class="wf-canvas-body">
-      <NodePalette :readonly="locked" @add="addNode" />
+    <div v-else class="wf-canvas-body" ref="bodyEl">
+      <!-- 创建节点：画布左上角的圆形加号悬浮按钮。两种节点，点开先选是哪一种。 -->
+      <button
+        ref="addBtn"
+        type="button"
+        class="wf-add-fab"
+        data-action="workflow-add-node"
+        :disabled="locked"
+        :title="t('workflow.node.add')"
+        :aria-label="t('workflow.node.add')"
+        v-tip
+        @click.stop="addMenuOpen = !addMenuOpen"
+      >
+        <Plus :size="16" />
+      </button>
+      <PopupMenu v-model:show="addMenuOpen" :target-element="addBtn" :menu-items-count="2" anchor="left">
+        <button class="ab-menu-item" type="button" data-node-type="agent" :disabled="locked" @click="addNodeFromMenu('agent')">
+          <Bot :size="14" />
+          <span>{{ t('workflow.node.typeAgent') }}</span>
+        </button>
+        <button class="ab-menu-item" type="button" data-node-type="script" :disabled="locked" @click="addNodeFromMenu('script')">
+          <TerminalSquare :size="14" />
+          <span>{{ t('workflow.node.typeScript') }}</span>
+        </button>
+      </PopupMenu>
 
       <div ref="hostEl" class="wf-vueflow-host" @drop="onDrop" @dragover.prevent>
         <VueFlow
@@ -712,6 +878,7 @@ function onDrop(e: DragEvent) {
           :delete-key-code="null"
           :min-zoom="0.2"
           :max-zoom="2"
+          :is-valid-connection="isValidConnection"
           class="wf-vueflow"
           @connect="onConnect"
           @node-click="onNodeClick"
@@ -720,19 +887,58 @@ function onDrop(e: DragEvent) {
           @node-drag-stop="onNodeMoved"
         >
           <Background :gap="18" :size="1" />
-          <Controls position="bottom-right" :show-interactive="false" />
+          <Controls position="bottom-right" :show-interactive="false">
+            <ControlButton
+              class="wf-minimap-toggle"
+              :class="{ active: showMinimap }"
+              :title="showMinimap ? t('workflow.canvas.hideMinimap') : t('workflow.canvas.showMinimap')"
+              :aria-label="showMinimap ? t('workflow.canvas.hideMinimap') : t('workflow.canvas.showMinimap')"
+              :aria-pressed="showMinimap"
+              data-action="workflow-minimap-toggle"
+              @click="showMinimap = !showMinimap"
+            >
+              <MapIcon :size="12" />
+            </ControlButton>
+          </Controls>
+          <MiniMap
+            v-if="showMinimap"
+            class="wf-minimap"
+            position="bottom-right"
+            :width="180"
+            :height="120"
+            pannable
+          />
         </VueFlow>
-        <button class="wf-fit-btn" :title="t('workflow.canvas.fitView')" @click="fitView({ padding: 0.2 })">
-          <Maximize :size="14" />
-        </button>
       </div>
 
-      <!-- 窄屏（手机）不给空属性面板留一列：它会把画布挤成 0 宽。选中节点后
-           面板以覆盖层出现，画布仍占满。 -->
+      <SplitDivider
+        v-if="wide.isWideScreen.value && showInspector"
+        orientation="horizontal"
+        :title="t('common.dragToResize')"
+        @dragmove="onInspectorDrag"
+      />
+
+      <!-- 未选中任何节点/连线时右侧面板收起来，画布占满。边缘留一个小把手，
+           想手工打开空面板看提示时可以拉出来。 -->
+      <button
+        v-if="wide.isWideScreen.value && !showInspector"
+        type="button"
+        class="wf-inspector-expand"
+        data-action="workflow-inspector-open"
+        :title="t('workflow.canvas.openInspector')"
+        :aria-label="t('workflow.canvas.openInspector')"
+        @click="inspectorPinned = true"
+      >
+        <SlidersHorizontal :size="14" />
+      </button>
+
+      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中才以覆盖层出现，
+           否则会把画布挤成 0 宽。 -->
       <div
-        v-if="wide.isWideScreen.value || selectedEdge || selectedNodeData"
+        v-if="wide.isWideScreen.value ? showInspector : hasSelection"
         class="wf-inspector-slot"
         :class="{ 'is-overlay': !wide.isWideScreen.value }"
+        :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
       >
         <button
           v-if="!wide.isWideScreen.value"
@@ -748,6 +954,7 @@ function onDrop(e: DragEvent) {
           :from-name="nodeName(selectedEdge.from)"
           :to-name="nodeName(selectedEdge.to)"
           :is-back-edge="isBackEdge(selectedEdge)"
+          :condition-supported="edgeConditionSupported"
           :readonly="locked"
           @delete="deleteSelected"
           @change="onEdgeChanged"
@@ -755,12 +962,21 @@ function onDrop(e: DragEvent) {
         <NodeInspector
           v-else-if="selectedNodeData"
           :node="selectedNodeData"
-          :upstream-agents="upstreamAgents"
           :prev-nodes="prevNodes"
           :readonly="locked"
           @delete="deleteSelected"
         />
-        <div v-else class="wf-inspector-empty">{{ t('workflow.canvas.selectHint') }}</div>
+        <div v-else class="wf-inspector-empty">
+          <p class="wf-inspector-empty-text">{{ t('workflow.canvas.selectHint') }}</p>
+          <button
+            v-if="wide.isWideScreen.value"
+            type="button"
+            class="wf-inspector-collapse"
+            @click="closeInspector"
+          >
+            {{ t('workflow.canvas.hideInspector') }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -773,23 +989,6 @@ function onDrop(e: DragEvent) {
       @locate="locateIssue"
     />
 
-    <!-- Unsaved-changes guard -->
-    <ModalDialog :open="leaveDialogOpen" :title="t('workflow.canvas.unsavedTitle')" @close="leaveDialogOpen = false">
-      <p class="wf-dialog-text">{{ t('workflow.canvas.unsavedDesc') }}</p>
-      <template #footer>
-        <button class="fbtn" @click="cancelLeave">{{ t('common.cancel') }}</button>
-        <button class="fbtn" data-action="workflow-discard" @click="leaveWithoutSaving">{{ t('workflow.canvas.discard') }}</button>
-        <button class="fbtn fbtn-primary" data-action="workflow-save-leave" :disabled="saving" @click="saveAndLeave">{{ t('common.save') }}</button>
-      </template>
-    </ModalDialog>
-
-    <ModalDialog :open="confirmDeleteOpen" :title="t('workflow.node.deleteTitle')" @close="confirmDeleteOpen = false">
-      <p class="wf-dialog-text">{{ confirmDeleteText }}</p>
-      <template #footer>
-        <button class="fbtn" @click="confirmDeleteOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-danger" data-action="workflow-delete-confirm" @click="confirmDelete">{{ t('common.delete') }}</button>
-      </template>
-    </ModalDialog>
   </div>
 </template>
 
@@ -824,8 +1023,11 @@ function onDrop(e: DragEvent) {
 }
 
 .wf-name-btn {
-  flex: 0 1 calc(220 * var(--dp));
-  min-width: 0;
+  /* 宽度跟名称走：占多少内容就多宽，不再固定 220dp。空间不够时由
+     flex-shrink 压到 min-width 为止，再长就省略号。 */
+  flex: 0 1 auto;
+  min-width: calc(80 * var(--dp));
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -842,7 +1044,7 @@ function onDrop(e: DragEvent) {
 .wf-name-btn:hover:not(:disabled),
 .wf-name-btn:focus-visible {
   border-color: var(--border-color);
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
   outline: none;
 }
 
@@ -865,16 +1067,41 @@ function onDrop(e: DragEvent) {
   flex: none;
 }
 
-.wf-header-actions {
+/* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。
+   `align-self: stretch` 让这条线撑满整条 header 的高度。 */
+.wf-header-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--border-color);
+}
+
+.wf-header-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Only what the shared ActionBar row rules do NOT set (same as the other
+   panels' .header-btn). */
+.header-btn {
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .wf-run-banner {
   font-size: var(--font-size-xs);
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
+  white-space: nowrap;
+  flex: none;
 }
 
 .wf-btn {
@@ -891,7 +1118,7 @@ function onDrop(e: DragEvent) {
 }
 
 .wf-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
 }
 
 .wf-btn:disabled {
@@ -907,10 +1134,11 @@ function onDrop(e: DragEvent) {
 
 .wf-btn-primary:hover:not(:disabled) {
   background: var(--accent-hover, var(--accent-color));
+  border-color: var(--accent-hover, var(--accent-color));
 }
 
 .wf-badge-count {
-  background: var(--color-danger, #d33);
+  background: var(--color-red, #d33);
   color: #fff;
   border-radius: var(--radius-full);
   font-size: calc(9 * var(--dp));
@@ -947,31 +1175,56 @@ function onDrop(e: DragEvent) {
   background: var(--bg-primary);
 }
 
+/* 画布左上角的圆形加号悬浮按钮。 */
+.wf-add-fab {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  /* 只压住画布（.vue-flow 自成一层，z-index: 0），不能高过右侧配置面板：
+     窄屏时面板是覆盖层（.wf-inspector-slot.is-overlay，z-index: 6），
+     悬浮按钮要钻到它下面去，否则会盖在面板上。 */
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(32 * var(--dp));
+  height: calc(32 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--accent-color);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.wf-add-fab:hover:not(:disabled) {
+  background: var(--accent-hover, var(--accent-color));
+}
+
+.wf-add-fab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .wf-vueflow {
   width: 100%;
   height: 100%;
 }
 
-.wf-fit-btn {
-  position: absolute;
-  right: var(--space-3);
-  bottom: calc(var(--space-3) + calc(90 * var(--dp)));
-  z-index: 5;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  padding: 4px;
-  cursor: pointer;
-}
-
 .wf-inspector-slot {
+  /* 宽度由内联样式给出（拖拽 SplitDivider 写入），默认与原来的 280dp 一致。
+     不再画 border-left：分隔线由拖拽条自己画，留着会是双线。 */
   width: calc(280 * var(--dp));
   flex: none;
-  border-left: 1px solid var(--border-color);
   background: var(--bg-secondary);
   min-height: 0;
   overflow: hidden;
+  /* position: relative 只为了让 z-index 生效（static 元素上的 z-index 不起作用）：
+     宽屏并排排布时面板也要压住画布上的悬浮按钮（.wf-add-fab 是 z-index: 1），
+     左栏被压窄、面板挤到按钮上方时，按钮不能画到面板上。 */
+  position: relative;
+  z-index: 2;
 }
 
 .wf-inspector-slot.is-overlay {
@@ -982,6 +1235,34 @@ function onDrop(e: DragEvent) {
   width: min(calc(320 * var(--dp)), 86%);
   z-index: 6;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.22);
+}
+
+/* 右边缘的小把手：没选中节点/连线、面板收起来时贴在画布右边缘，点一下拉出空面板。 */
+.wf-inspector-expand {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(44 * var(--dp));
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-right: none;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.wf-inspector-expand:hover {
+  color: var(--text-primary);
+  /* 不要 --bg-hover：那个值是半透明的 rgba，盖上去反而让实底按钮变透明。
+     用「在面板底色上压 10% 文字色」的不透明叠色，36 个主题都有效。 */
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
 }
 
 .wf-inspector-overlay-close {
@@ -1008,11 +1289,23 @@ function onDrop(e: DragEvent) {
   line-height: 1.6;
 }
 
-.wf-dialog-text {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  font-size: var(--font-size-sm);
+.wf-inspector-empty-text {
+  margin: 0 0 var(--space-3);
+}
+
+.wf-inspector-collapse {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  padding: calc(4 * var(--dp)) var(--space-3);
+  cursor: pointer;
+}
+
+.wf-inspector-collapse:hover {
   color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-primary));
 }
 
 /* Vue Flow's dark surfaces come from CSS variables; keep node/edge chrome on
@@ -1026,5 +1319,30 @@ function onDrop(e: DragEvent) {
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   fill: var(--text-secondary);
+}
+
+:deep(.wf-minimap-toggle.active) {
+  color: var(--accent-color);
+  fill: var(--accent-color);
+}
+
+/* 小地图贴在右下角控件那一列的左边、底边齐平：控件面板固定离边 15px，一列
+   宽 26px + 左右边框 2px，再空一个 --space-2。 */
+:deep(.wf-minimap.vue-flow__minimap) {
+  margin: 0;
+  right: calc(15px + 28px + var(--space-2));
+  bottom: 15px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+:deep(.wf-minimap .vue-flow__minimap-node) {
+  fill: var(--text-muted);
+}
+
+:deep(.wf-minimap .vue-flow__minimap-mask) {
+  fill: color-mix(in srgb, var(--bg-primary) 62%, transparent);
 }
 </style>

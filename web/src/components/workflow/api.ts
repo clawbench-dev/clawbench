@@ -15,12 +15,14 @@ export type EdgeWhen = 'success' | 'failure' | 'always'
 export type ConditionType = 'none' | 'route' | 'prompt'
 export type ScriptLanguage = 'shell' | 'python'
 
+/**
+ * 节点的「跑完要确认」开关。
+ *
+ * 打回哪个步骤、能打回几次都由用户在确认卡片上当场决定（卡片 input 带
+ * 上游专家候选），配置里不再有「打回目标」「最多返工次数」。
+ */
 export interface ConfirmConfig {
   enabled: boolean
-  /** 打回目标节点 id，必须是上游 agent 节点。 */
-  rejectTo: string
-  /** 打回预算，0–5。 */
-  maxReworks: number
 }
 
 export interface WorkflowNode {
@@ -387,10 +389,8 @@ export async function pauseRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
 }
 
-export async function chatWithNode(runId: string, nodeId: string, message: string, iteration?: number): Promise<void> {
-  const body: { message: string; iteration?: number } = { message }
-  if (iteration !== undefined) body.iteration = iteration
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
+export async function chatWithNode(runId: string, nodeId: string, message: string): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message })
 }
 
 export async function resumeRun(runId: string): Promise<void> {
@@ -412,9 +412,16 @@ export async function confirmNode(
   nodeId: string,
   action: ConfirmAction,
   comment = '',
+  rejectTo = '',
   attachments: string[] = [],
 ): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/confirm`, { nodeId, action, comment, attachments })
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/confirm`, {
+    nodeId,
+    action,
+    comment,
+    rejectTo,
+    attachments,
+  })
 }
 
 // ───────────────────────────── 运行状态展示 ─────────────────────────────

@@ -300,7 +300,7 @@ UNIQUE：`(message_id)`
 | attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
 | exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
 | status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
-| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息） |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息）；同一节点在同一运行里复用同一条，只有自动失败重试才新开 |
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
 | output | TEXT | NOT NULL | `''` | 节点产出（正文） |

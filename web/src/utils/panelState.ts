@@ -85,6 +85,7 @@ export type PanelId =
   | 'mailSplitRatio'
   | 'kbSplitRatio'
   | 'gitSplitRatio'
+  | 'workflowInspectorWidth'
   | 'gitFileViewMode'
   | 'fileTreeExpanded'
   | 'gitBranchCollapsed'
@@ -96,6 +97,7 @@ export type PanelId =
   | 'dockPreset'
   | 'statsTab'
   | 'statsRange'
+  | 'downloadBarPos'
 
 /** Physical key prefix. Every panel-state key starts with this. */
 export const PANEL_KEY_PREFIX = 'clawbench-panel.'
@@ -123,6 +125,8 @@ export const DEFAULT_MAIL_SPLIT_RATIO = 0.42
 /** Share of the knowledge-base panel taken by the collection list when it is
  *  wide enough for list + detail side by side. */
 export const DEFAULT_KB_SPLIT_RATIO = 0.4
+/** Workflow canvas: width of the right-hand inspector pane (draggable divider). */
+export const DEFAULT_WORKFLOW_INSPECTOR_WIDTH = 280
 export const DEFAULT_GIT_MANAGE_TAB = 'branches'
 /** Changed-file list: directory tree or flat list. Device-level view preference. */
 export const DEFAULT_GIT_FILE_VIEW_MODE = 'tree'
@@ -152,6 +156,12 @@ export interface StatsRangeState {
   rangeKey: string
   customStart?: string
   customEnd?: string
+}
+
+/** Screen position (CSS px, top-left of the bar) of the dragged download bar. */
+export interface BarPosition {
+  x: number
+  y: number
 }
 
 // ── Runtime scope ───────────────────────────────────────────────────────────
@@ -392,6 +402,29 @@ function statsRangeCodec(
   }
 }
 
+/**
+ * JSON codec for a dragged bar position. `null` = never dragged (the bar keeps
+ * its CSS default: centered at the very top of the screen).
+ */
+function barPositionCodec(def: BarPosition | null): Pick<PanelEntry<BarPosition | null>, 'parse' | 'serialize'> {
+  return {
+    parse: (raw) => {
+      if (raw === null || raw === '') return def
+      try {
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object') return def
+        const x = Number(parsed.x)
+        const y = Number(parsed.y)
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return def
+        return { x, y }
+      } catch {
+        return def
+      }
+    },
+    serialize: (v) => (v === null ? '' : JSON.stringify({ x: v.x, y: v.y })),
+  }
+}
+
 // ── Registry ────────────────────────────────────────────────────────────────
 // The single source of truth. Adding a panel state means adding one entry here
 // and reading/writing it by id — no new key literal, no new scope decision
@@ -448,6 +481,13 @@ const entries: PanelEntry<unknown>[] = [
   {
     id: 'gitSplitRatio', key: 'git-split-ratio', scope: 'global', default: 0.38,
     ...numberCodec(0.38),
+  },
+  // Workflow canvas: width of the right-hand inspector pane, draggable via the
+  // shared SplitDivider. Only the wide-screen inline layout reads it.
+  {
+    id: 'workflowInspectorWidth', key: 'workflow-inspector-width', scope: 'global',
+    default: DEFAULT_WORKFLOW_INSPECTOR_WIDTH,
+    ...numberCodec(DEFAULT_WORKFLOW_INSPECTOR_WIDTH),
   },
   // Whether the docked preview pane is expanded. Distinct from
   // `fmPreviewRatio` (how the split is divided) and from the `filePreviewMode`
@@ -506,6 +546,15 @@ const entries: PanelEntry<unknown>[] = [
   {
     id: 'dockPreset', key: 'dock-preset', scope: 'global', followsLayoutMemory: false, default: DEFAULT_DOCK_PRESET,
     ...stringCodec(DEFAULT_DOCK_PRESET),
+  },
+  // Dragged position of the floating download bar. Global and outside the
+  // layout-memory switch: the bar can appear on the login page / share page
+  // where there is no project at all, so "per project" has nothing to key on.
+  // Default null = never dragged → the CSS default (centered, screen top).
+  {
+    id: 'downloadBarPos', key: 'download-bar-pos', scope: 'global',
+    followsLayoutMemory: false, default: null,
+    ...barPositionCodec(null),
   },
   // Stats panel: the tab and the time window the user last chose, written only
   // while 设置 → 统计 → 记住上次选择 is ON (the reader/writer in useUsageStats

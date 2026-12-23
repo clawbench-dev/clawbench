@@ -2,23 +2,29 @@
  * 工作流「需确认」步骤在运行会话里落成 `WorkflowConfirm` 工具卡。
  *
  * 卡片状态完全由卡的 input/output 决定，不在本地另记：
- *  - input: `{ runId, nodeId, title, preview, rejectTo? }`
- *  - output: 空 = 等你处理；`{"action":"approve|reject|abort","comment":"…"}` = 已处理
+ *  - input: `{ runId, nodeId, title, preview, rejectTargets? }`
+ *  - output: 空 = 等你处理；`{"action":"approve|reject|abort","comment":"…","rejectTo":"…"}` = 已处理
+ *
+ * `rejectTargets` 是这个节点的上游专家步骤：打回目标由用户点打回时当场选
+ * （流程配置里已经没有「打回目标」「最多返工次数」）。
  *
  * 为什么以 output 为准：页面刷新 / 切走切回都会从 DB 重放一遍，只有卡本身
  * 是持久的事实，本地状态会丢、也会和另一次重渲染打架。
  */
 export type ConfirmAction = 'approve' | 'reject' | 'abort'
 
+export interface ConfirmTarget {
+  id: string
+  name: string
+}
+
 export interface ConfirmCardInput {
   runId: string
   nodeId: string
   title: string
   preview: string
-  /** 打回目标节点名（服务端拼进 input 时带；没有就只显示「上一步」）。 */
-  rejectTo?: string
-  /** `confirm` 是首次确认；`budget` 是返工次数用完后的「放行还是中止」卡。 */
-  kind?: 'confirm' | 'budget'
+  /** 打回可选的步骤（这个节点的上游专家节点）；没开打回时为空。 */
+  rejectTargets: ConfirmTarget[]
 }
 
 export interface ConfirmCardState {
@@ -63,6 +69,20 @@ export function parseConfirmOutput(output: unknown): { action: ConfirmAction; co
   return { action, comment: String(obj.comment || '') }
 }
 
+/** 读 input 里的打回候选，丢掉形状不对的项（老卡没有这个键 → 空数组）。 */
+function readTargets(v: unknown): ConfirmTarget[] {
+  if (!Array.isArray(v)) return []
+  const out: ConfirmTarget[] = []
+  for (const raw of v) {
+    const o = asRecord(raw)
+    if (!o) continue
+    const id = String(o.id || '')
+    if (!id) continue
+    out.push({ id, name: String(o.name || id) })
+  }
+  return out
+}
+
 /**
  * 把工具卡的 input + output 归一成卡片要渲染的状态。
  *
@@ -81,8 +101,7 @@ export function readConfirmCard(input: unknown, output: unknown): ConfirmCardSta
       nodeId,
       title: String(obj.title || ''),
       preview: String(obj.preview || ''),
-      rejectTo: obj.rejectTo ? String(obj.rejectTo) : undefined,
-      kind: obj.kind === 'budget' ? 'budget' : obj.kind === 'confirm' ? 'confirm' : undefined,
+      rejectTargets: readTargets(obj.rejectTargets),
     },
     action: null,
     comment: '',
@@ -99,17 +118,17 @@ export function isConfirmHandled(state: ConfirmCardState | null): boolean {
   return !!state && state.action !== null
 }
 
-/** 打回必须给出意见；通过 / 终止不需要。 */
-export function canSubmitConfirm(action: ConfirmAction, comment: string): boolean {
-  if (action === 'reject') return comment.trim().length > 0
+/** 打回必须给出意见，并且选好打回目标；通过 / 终止不需要。 */
+export function canSubmitConfirm(action: ConfirmAction, comment: string, targetId = ''): boolean {
+  if (action === 'reject') return comment.trim().length > 0 && targetId.trim().length > 0
   return true
 }
 
 /** 处理完的动作对应哪条状态文案的 key 后缀（`workflow.confirm.done*`）。 */
-export function confirmActionLabelKey(action: ConfirmAction, kind?: 'confirm' | 'budget'): string {
+export function confirmActionLabelKey(action: ConfirmAction): string {
   switch (action) {
     case 'approve':
-      return kind === 'budget' ? 'workflow.confirm.doneRelease' : 'workflow.confirm.doneApprove'
+      return 'workflow.confirm.doneApprove'
     case 'reject':
       return 'workflow.confirm.doneReject'
     default:

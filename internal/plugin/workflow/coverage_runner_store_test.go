@@ -264,7 +264,7 @@ func TestCards_DefaultFindUpdateAndResultBranches(t *testing.T) {
 
 	// writeConfirmResult 走默认接缝：定位卡片并写回结果。
 	run := &Run{ID: "r1", SessionID: "sess_card"}
-	writeConfirmResult(run, "a", "approve", "ok")
+	writeConfirmResult(run, "a", "approve", "ok", "")
 	var after string
 	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID64).Scan(&after))
 	blocks, ok := parseContentBlocks(after)
@@ -279,25 +279,19 @@ func TestCards_DefaultFindUpdateAndResultBranches(t *testing.T) {
 	require.Equal(t, "新内容", stored)
 
 	// 找不到卡片 / 内容坏 / 下标越界 / 更新失败：只告警或直接返回。
-	writeConfirmResult(run, "ghost", "approve", "")
+	writeConfirmResult(run, "ghost", "approve", "", "")
 	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
 	t.Cleanup(func() {
 		cardHooks.findCardMessage = oldFind
 		cardHooks.updateMessageContent = oldUpdate
 	})
 	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 0, "not json", true }
-	writeConfirmResult(run, "a", "approve", "")
+	writeConfirmResult(run, "a", "approve", "", "")
 	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 5, content, true }
-	writeConfirmResult(run, "a", "approve", "")
+	writeConfirmResult(run, "a", "approve", "", "")
 	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 1, content, true }
 	cardHooks.updateMessageContent = func(int, string) error { return errNotFound }
-	writeConfirmResult(run, "a", "approve", "")
-
-	// routeTargetName。
-	require.Equal(t, "s", routeTargetName(confirmGraph("s", 2), "a"))
-	require.Equal(t, "", routeTargetName(confirmGraph("", 2), "a"))
-	require.Equal(t, "", routeTargetName(confirmGraph("s", 2), "ghost"))
-	require.Equal(t, "missing-target", routeTargetName(confirmGraph("missing-target", 2), "a"))
+	writeConfirmResult(run, "a", "approve", "", "")
 }
 
 func TestNaming_DefinitionTextAndRoute(t *testing.T) {
@@ -480,12 +474,6 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	row, err = latestNodeWithSession("r1", "ghost")
 	require.NoError(t, err)
 	require.Nil(t, row)
-
-	iter0 := 0
-	row, err = nodeRowWithSession("r1", "a", &iter0)
-	require.NoError(t, err)
-	require.NotNil(t, row)
-	require.Equal(t, 1, row.ExecSeq)
 
 	sids, err := allNodeSessions("r1")
 	require.NoError(t, err)

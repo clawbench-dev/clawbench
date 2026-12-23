@@ -67,7 +67,7 @@ sequenceDiagram
 - **主进程 HTTP 调用必须自带 Cookie**：主进程没有 `document.cookie`，Cookie 在 Electron cookie jar 里。`/api/fs/raw/`（文件下载）是鉴权端点且要求项目 Cookie，因此 `fetchToFile` 经 `clientLog.getCookieHeaderForUrl(url)` 取 jar 里**全部**适用 Cookie（只匹配 session 名会缺 `clawbench_project` 而 403），并设 `rejectUnauthorized:false`（自签名证书，与 tunnel/clientLog/h2Transport 一致）。这条链是产品内下载进度条重构（把浏览器自动带 cookie 的 `<a download>` 换成主进程流式传输）时引入的缺口——服务端返回 401/403，进度条 3 秒兜底静默收尾，用户看到的是「选了目录什么都没发生」。分享（`native:share-file`）同走该函数
 - **已读消除原生通知**：系统通知只设 `setAutoCancel` 时，仅在点击通知本身时消失；用户手动打开 App 读消息后，旧通知仍留在通知栏，再点会重复派发深链、重复加载会话。因此主进程按 subject 键控保留 Notification 句柄，`native:dismiss-notification` 供渲染层在收到 `read` 事件时撤销对应通知（Android 侧同型，见 [推送通知](../features/push-notifications.md)）
 - **多服务器与凭据**：服务器列表里每个服务端各存各的密码（safeStorage 加密在各自 entry 内，keychain 不可用时降级为带标记的明文），因此在多个实例间切换都能自动登录；连接失败时回退登录页并展示失败原因（认证失败 / 网络不通 / 该服务端没存过密码三种区分）
-- **多实例（复制目录多开）**：安装目录就是实例身份。首次启动把当前目录记为「主安装」（`~/.clawbench-desktop/primary-install.json`），之后**任何其他目录**都按复制出来的新实例处理，分配独立的 userData 与 Chromium profile，因而各有独立的服务器列表、登录态、`client_id` 与单标签页锁；同一目录再次启动仍只有一个进程（`requestSingleInstanceLock` 按 userData 键控）。**必须在取锁之前 `app.setPath('userData')` 和 `setPath('sessionData')`**：前者决定锁与 electron-store 的位置，后者装 cookies/localStorage/Web Locks——只改 userData 会让两个窗口共用一个 `client_id` 互顶订阅。**升级交接必须带 `--instance`**：新进程跑在共享的 `~/.clawbench-desktop/app-<version>` 里，路径已不能说明它属于哪一份。托盘提示与窗口标题带副本名（取复制出来的文件夹名，落在该 profile 的 `instance.json`），否则两个图标/窗口无法区分
+- **多实例（复制目录多开）**：**安装目录自己带一份数据**——Windows / Linux 是 `<目录>/profile`，macOS 是 `<App>.profile`（挨着 `ClawBench.app`，因为签名 bundle 不能写入）。这一份同时挂作 Electron 的 `userData`（electron-store 的设置文件、壳日志）与 `sessionData`（Chromium profile：cookies、localStorage——主题、面板布局、单标签页锁全在里面），所以复制目录连同配置一起复制，改名/移动配置跟着走，删掉一份另一份不受影响。`app.setPath` 必须在 `requestSingleInstanceLock`（锁按 userData 键控）与 `initStore` 之前，故 `index.ts` 在模块作用域第一行调用 `instanceProfile`（`desktop/src/main/instance.ts` 的 `applyInstanceProfile`）。**升级交接必须带 `--instance-root <安装目录>`**（`currentInstanceArgs()`）：新进程跑在共享的 `~/.clawbench-desktop/app-<version>` 里，路径已不能说明它属于哪一份。**首次启动迁移旧数据**：旧版把数据放在 appData，目录名随打包标识与是否目录复制而不同（`@scope/名字`、`名字`、`名字-哈希`、productName）。**不再按身份猜**：扫描 appData（`@name` 作用域目录向下一层）里名字含 clawbench 且带 `clawbench.json` 的目录，**按 `clawbench.json` 修改时间从新到旧**依次尝试，再退到本目录旧位置与默认目录，拷进新的 `profile`（跳过 Chromium 单实例锁文件）。目标 `profile` 只有 electron-store 默认值（无 serverUrl / servers / deviceLocalId / 信任证书）时允许被覆盖——所以「先跑过一次空配置」的客户端也能在旧数据出现后被接管。**标记在 `profile` 外面（`<profile>.migrated`，内容是来源目录）**：迁成功过就永远不再迁（删掉 `profile` 就是全新）；一次没找到则只要 `profile` 仍是默认值就每次启动重试。写不进去（Program Files、只读介质）时退回共享 appData 目录并在日志说明。托盘提示与窗口标题对第二份以后带上目录名，否则两个图标/窗口无法区分。
 - **SSH / h2 端口映射**：桌面端内置 ssh2 客户端（以及默认启用的 h2 流隧道，见 [SSH 隧道](../infra/ssh-tunnel.md)），读取服务器公开的 `/api/ssh/info` 获取 SSH 端口与用户名，用 safeStorage 加密存储的密码建立连接，把 localhost 端口映射到服务器端口。设置页提供 **SSH / HTTP/2 二选一**传输选择器（默认 HTTP/2），选择持久化到 Electron store 并在下次重连生效；桥暴露 `native:get-tunnel-transport`（偏好）、`native:get-active-tunnel-transport`（实际承载本次连接的线缆）与 `native:set-tunnel-transport`（只接受 `'ssh' | 'h2'`）
 - **界面缩放**：外观设置里的「自动适配」按钮**点一次**按当前屏幕分辨率算出合适的缩放并写入「界面缩放」滑块（1080p 为基准，上限 200%；已由系统缩放过的屏幕不二次放大），之后倍率是普通存储值、不会随屏幕变动。**这条链路在所有宿主上完全相同**——缩放经根字号（`--ui-scale` / `--dp`）实现，桌面壳**不再**走 `webContents.setZoomFactor`：原生缩放会缩小 `innerWidth` 并压制页面里所有 ResizeObserver，dock 溢出计算得靠人工补测，且与浏览器/Android 产生两套坐标空间。`Ctrl+滚轮` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` 仍是 Electron 原生页面缩放（与外观缩放**互相独立、可叠加**，比例按站点记忆），光标在终端 / PDF / PPT 预览内时缩放的是该内容本身
 - **系统通知**：AI 完成、任务执行、仓库事件通过原生系统通知展示；点击通知恢复窗口并导航到对应会话/任务/仓库详情。冷启动时通知先于页面加载到达，导航载荷暂存，等渲染进程显式握手后再派发
@@ -79,24 +79,23 @@ sequenceDiagram
 - **屏幕 + 声音共享（发布端）**：`getDisplayMedia` 在 Electron 里**不会自己弹选择框**，必须由主进程 `setDisplayMediaRequestHandler` 指定源。渲染层先 `native:list-capture-sources` 拿到屏幕/窗口列表并渲染选择器，再用 `native:set-pending-capture-source` 声明本次要抓哪个源；**该声明是一次性的**（handler 消费后立即清空），否则任何页面后续调用 `getDisplayMedia` 都能静默抓屏。**系统声音（loopback）仅 Windows 支持**，其他平台 `native:get-audio-capture-support` 返回 `systemAudio: false` 并给出原因，UI 不得提供该开关。共享期间 `native:set-publishing-active(true)` 关掉窗口的后台节流——最小化后 Chromium 会降频定时器，编码器随之停摆、所有观众画面冻结
 - **安全上下文**：桌面壳加载的是局域网 `http://` 地址，Chromium 不视为安全上下文，`navigator.mediaDevices` 因此为 `undefined`——麦克风、屏幕捕获、WebCodecs 全部不可达。启动时在 `app.whenReady()` **之前**把**已保存的全部服务器 origin**（`serverUrl` + `servers` 列表，只取 `http://`）拼成逗号列表加 `unsafely-treat-insecure-origin-as-secure`——只作用于用户自己配置的服务器，不是全局关闭；该开关不支持通配符（实测 `http://*` 无效）。Chromium 只在启动时读一次，因此连接一个**不在列表里的新服务器**时会自动重启一次应用（`secureContext.ts` 的 `needsSecureContextRelaunch`，URL 先落盘，重启后即覆盖），避免"切完服务器会议就建不了、只能手动重启"
 - **跨应用语音听写（Windows）**：在别的程序里也能用录音快捷键——主进程把 `stt.shortcut_key` 注册成系统级全局键，识别出的文字由 `input-helper.exe` 的 `kind:"text"` 注入打进当前聚焦窗口。**全局键只能做切换**（Electron 只报按下、按住约 25 次/秒重复触发、拿不到松开，实测），**只在本窗口没焦点时注册**（否则 OS 先吞掉按键，页内听写失效），**打字前复查焦点**（中途切回本窗口就不往自己窗口打字，文字退回胶囊）。提示条是不可聚焦的独立窗口，画在鼠标所在显示器上
+- **截图工具（Snipaste 式）与窗口/控件拾取（仅 Windows）**：全局快捷键（默认 F1）抓鼠标所在显示器的冻结画面，覆盖在该显示器上的无边框窗口里拖框、批注、复制/保存/贴图。**窗口与控件只能从操作系统问**——拾取页是全屏的，自己看不见下面是什么；它经 `native:probe-window` / `native:probe-elements` 问 `input-helper.exe`（同一份 NDJSON 助手，新增 `probe-window` / `probe-elements` 两种请求，回复多一个 `result` 字段；事件请求的回复形状不变，靠请求序号 FIFO 对位）。窗口用 `EnumWindows` + `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`（含 DWM 外框而不是会多出不可见缩放边框的 `GetWindowRect`），**只排除拾取页自己的句柄（`exclude_hwnd`），绝不按进程排除**（按 PID 排除会把应用主窗口也排除掉，指针明明在主窗口上却选中它背后的窗口），并跳过桌壳（`Progman`/`WorkerW`）、cloaked、最小化、`WS_EX_TRANSPARENT` 点击穿透（挡在最上面但用户看着它下面的内容）与零面积窗口；**候选按 z-order 取第一个命中**，被挡住的窗口不会被选中（只有露出来的部分才算它的）；控件用 UI Automation 的 `FindAllBuildCache`（一次跨进程往返缓存出整棵树，逐个 `GetCurrentPropertyValue` 会慢一个数量级）。没有控件可读的窗口（游戏、自绘界面、管理员权限窗口）**干净退回整窗选框**，不报错。坐标全走物理像素，拾取页按 `display`（初始化时主进程给的显示器物理矩形）换算成 CSS 像素并夹到页内。取色放大镜（`#pik`）是「贴着鼠标追」的小窗，尺寸压到 108px 网格（`PICK_SIZE`），否则会遮住正要采样的那片画面。**交互照 Snipaste：悬停即高亮、单击即选中**（不存在要先「进入拾取模式」的一步）——指针在没有拖拽的情况下按下松开就提交当前高亮的窗口/控件，真正拖框仍是手动选区；高亮在鼠标于当前选区内部（窗口层级）时停用、让位给选区自己的手柄，控件层级下选区内外都能继续点选别的控件；Tab 在「整窗/控件」两级切换，「选控件」按钮是同一开关。**编号工具（`data-tool="number"`，快捷键 n）**：点一下就在指针处放一个圆形编号徽章（实心圆 + 白字数字），数字按 `nextNumber` 递增，`undo()` 调 `syncNextNumber()` 把它回退到剩余最大值 +1（Ctrl+Z 连编号一起退），数字用 `actualBoundingBoxAscent/Descent` 按墨水盒居中（`textBaseline: middle` 会让 7 这类数字偏上），可拖动、八个手柄可缩放、滚轮改变徽章大小，悬停不出抓取框（指针本身就是动作）。选中色块的高亮要把规则写成 `#bar button.swatch`：`#bar button` 的 `border: none` 会压掉裸 `.swatch` 的边框，当前颜色此前因此没有任何视觉提示。**高亮不是描边而是一块「亮的洞」**：同一套 `drawDim` 四块压暗罩，选区未定时把悬停目标（`hoverTarget`）当洞，所以是「这块亮、其余暗」，`#pickBox` 只留定位、不再画虚线边框。**指针下没有窗口（空桌面）时目标是整块屏幕**（`screenTarget()`），单击即选全屏——不存在「这里没有窗口」的失败态。**不支持该特性的环境（非 Windows / 无助手）必须照旧是手动拖框**——初始化回复里 `pick:false` 时拾取页不启动拾取，否则每次探针都失败，把原本能用的拖框一起卡死。`probe-*` 两个 IPC 只对拾取页发送方开放（`isOverlaySender`），主窗口问不到桌面窗口列表
 
-### 多实例：复制目录同时开多个
+### 多实例：每个安装目录自带一份数据
 
-判定全部集中在 `instanceProfile.ts`（纯模块、无 electron import、可单测），`instance.ts` 只负责读 argv、读写主安装标记并调用 `app.setPath`。优先级从高到低：
+判定集中在 `instanceProfile.ts`（纯模块、无 electron import、可单测），`instance.ts` 是胶水（读 argv、调用 `app.setPath`、迁移旧数据）。优先级从高到低：
 
-| 情况 | 结果 |
+| 情况 | 数据位置 |
 | --- | --- |
-| 命令行带 `--instance <id>` | 用该 id（自升级交接，进程跑在共享版本目录里） |
-| 未打包（开发运行 `electron .`） | 默认实例，且不写主安装标记 |
-| 安装目录在 `~/.clawbench-desktop` 下 | 默认实例（直接启动升级后的二进制） |
-| 还没记录过主安装 | 记为默认实例并写入标记 |
-| 安装目录 == 主安装 | 默认实例 |
-| 安装目录 != 主安装，且主安装目录**还在** | 副本：id = 目录路径哈希，userData = 默认目录 + `-<id>` |
-| 安装目录 != 主安装，且主安装目录**已不在** | 视为移动：沿用默认实例并更新标记 |
+| 命令行带 `--instance-root <目录>` | 该目录的 `profile`（自升级交接，进程跑在共享版本目录里） |
+| 命令行带旧版 `--instance <id>` | 旧规则的 appData 目录（仅兼容旧壳交接） |
+| 未打包（开发运行 `electron .`） | 共享 appData 目录，不建 `profile` |
+| 无 `--instance-root` 且可执行文件在 `~/.clawbench-desktop` 下 | 共享 appData 目录（直接启动升级后的二进制） |
+| 其余打包运行 | `<安装目录>/profile`（macOS：`<App>.profile`） |
 
-**「复制」与「移动」的区分只有这一条判据**：记录的主目录还在磁盘上说明这是另一份拷贝；不在了说明用户把原目录挪走了，此时沿用默认 profile 才不会让设置凭空消失。代价是「复制后删掉原目录、再运行副本」会被当成移动（沿用原设置的 profile）——这是刻意选的，因为丢设置比多一份旧配置更难解释。
+**为什么不再「猜主安装」**：旧实现把数据全放 `appData`，每次启动靠记录的主安装目录判断这是主安装还是副本，两个方向都会猜错——两份分别下载的安装抢同一份默认配置；记录的主目录临时不在（改名、重装到别的目录）时另一个目录被当成「移动过来的主安装」夺走默认配置，原目录随后只剩空白配置（用户的布局丢失）。数据放在安装目录里之后没有东西要猜。
 
-`--instance` 的 id 只接受 `[A-Za-z0-9_-]`（≤32），因为它会拼进目录名，不能让手改的命令行指到 `..` 或绝对路径。升级交接（`spawnDetachedConfirmed`）与安全上下文重启（`app.relaunch()`，默认继承 argv）都会带上它。
+**迁移**：第一次以新布局启动时，按旧规则算出该目录原来用哪份 appData 目录（主安装 → 默认；副本且主目录还在 → 默认-哈希；主目录不在 → 默认），把里面内容拷进新 `profile`（跳过 `SingletonLock` / `SingletonSocket` / `SingletonCookie` / `*.lock`）；新 `profile` 已有 `clawbench.json` 时不覆盖。目标目录写不进去时退回共享 appData 并在日志说明。
 
 **两份客户端仍共用两个全局目录**：`~/.clawbench`（服务端数据，一个目录只跑一个服务端，后启动的副本接管同一个）和 `~/.clawbench-desktop`（升级下载的版本文件与 `current` 指针）。所以「复制目录」多开的是**客户端**，不是第二个本机服务端；要两台服务端，副本应当连另一台机器。
 

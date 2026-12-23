@@ -1,27 +1,24 @@
 import type { WorkflowRun } from './api'
 
-export interface NodeRound {
-  iteration: number
-  sessionId: string
-  status?: string
-}
-
 /**
- * 某节点历次执行的轮次列表（每轮一个节点会话）。
- * 同一轮次取 execSeq 最大的一条；按轮次升序返回，最后一项就是最新一轮。
+ * 某节点在本运行里用过的全部节点会话 id（去重，按 iteration / execSeq 升序）。
+ *
+ * 一个节点在一次运行里只有一条节点会话（循环多轮、回答提问续跑、手动重跑
+ * 都复用）；只有自动失败重试会新开一条。正常情况这里只有 1 个 id，自动重试
+ * 多出来的那个也一并收进来，节点视图才能看到完整对话。
  */
-export function nodeRounds(run: WorkflowRun | null | undefined, nodeId: string): NodeRound[] {
-  const byIter = new Map<number, { iteration: number; sessionId: string; status?: string; execSeq: number }>()
-  for (const n of run?.nodes ?? []) {
-    if (n.nodeId !== nodeId || !n.sessionId) continue
-    const prev = byIter.get(n.iteration)
-    if (!prev || n.execSeq >= prev.execSeq) {
-      byIter.set(n.iteration, { iteration: n.iteration, sessionId: n.sessionId, status: n.status, execSeq: n.execSeq })
-    }
+export function nodeSessions(run: WorkflowRun | null | undefined, nodeId: string): string[] {
+  const rows = (run?.nodes ?? [])
+    .filter((n) => n.nodeId === nodeId && n.sessionId)
+    .sort((a, b) => a.iteration - b.iteration || a.execSeq - b.execSeq)
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const n of rows) {
+    if (seen.has(n.sessionId)) continue
+    seen.add(n.sessionId)
+    out.push(n.sessionId)
   }
-  return [...byIter.values()]
-    .sort((a, b) => a.iteration - b.iteration)
-    .map(({ iteration, sessionId, status }) => ({ iteration, sessionId, status }))
+  return out
 }
 
 /**
@@ -36,8 +33,10 @@ export function nodeRounds(run: WorkflowRun | null | undefined, nodeId: string):
  * 只额外放行「带 WorkflowConfirm 块」的消息：其它无 speaker 的系统行
  * （「第 N 步 · …」「等你回答」）仍然只在运行总览里看。
  */
-export function filterMessagesForNode<T extends { agentId?: string; blocks?: Array<{ name?: string }>; content?: string }>(messages: T[], sessionId: string): T[] {
-  return messages.filter((m) => m.agentId === sessionId || hasWorkflowConfirmBlock(m))
+export function filterMessagesForNode<T extends { agentId?: string; blocks?: Array<{ name?: string }>; content?: string }>(messages: T[], sessionIds: string[]): T[] {
+  const wanted = new Set(sessionIds)
+  if (wanted.size === 0) return []
+  return messages.filter((m) => (m.agentId !== undefined && wanted.has(m.agentId)) || hasWorkflowConfirmBlock(m))
 }
 
 /** 一条消息里有没有 WorkflowConfirm 卡片块（它是引擎写的，没有 speaker）。 */

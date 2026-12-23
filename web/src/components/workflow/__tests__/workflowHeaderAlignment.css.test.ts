@@ -88,7 +88,7 @@ describe('workflow headers read as the same bar as other panels', () => {
   it('keeps the header glyph on the same flex line as the title', () => {
     // 图标和标题要包在一条 inline/flex 行里（gap 由这条行给），别让 svg 直接
     // 和文字排在一行里按基线对齐。
-    expect(listSfc).toMatch(/class="wf-list-title-line"[\s\S]*?panel-header-icon[\s\S]*?workflow-list-title/)
+    expect(listSfc).toMatch(/class="wf-list-title-line"[\s\S]*?<span class="panel-header-icon"[^>]*>\s*<Network\b[\s\S]*?workflow-list-title/)
     const line = baseRule(listSfc, 'wf-list-title-line')
     expect(line, '.wf-list-title-line rule must exist').not.toBeNull()
     expect(line).toMatch(/display:\s*flex/)
@@ -120,37 +120,7 @@ describe('workflow headers read as the same bar as other panels', () => {
   })
 })
 
-describe('status pill keeps its label vertically centred', () => {
-  it('hugs the text: line-height 1 with equal top/bottom padding', () => {
-    // 行高放大到 1.4/1.6 时，多出来的空白按字体度量分配，中文字形实际偏上，
-    // 胶囊看起来就是「字没居中、下面空一截」。行高 1 + 等量内边距才真的居中。
-    const decls = baseRule(listSfc, 'workflow-card-run')
-    expect(decls, '.workflow-card-run rule must exist').not.toBeNull()
-    expect(decls).toMatch(/line-height:\s*1\b/)
-    expect(decls).toMatch(/padding:\s*4px 7px 4px 6px/)
-  })
-
-  it('centres the dot as a flex item, on the same line as the label', () => {
-    const pill = baseRule(listSfc, 'workflow-card-run')
-    expect(pill).toMatch(/display:\s*inline-flex/)
-    expect(pill).toMatch(/align-items:\s*center/)
-    const dot = baseRule(listSfc, 'workflow-dot')
-    expect(dot, '.workflow-dot rule must exist').not.toBeNull()
-    expect(dot).not.toMatch(/vertical-align/)
-  })
-})
-
 describe('optical centring of the workflow chips', () => {
-  it('nudges the pill label down onto the capsule centre line', () => {
-    // 行高调准后，中文字形仍比行盒中线高约 1px（字体上伸多于下伸），要靠
-    // 这一点点相对位移把墨迹、圆点、胶囊三者拉齐。
-    expect(listSfc).toContain('workflow-card-run-label')
-    const decls = baseRule(listSfc, 'workflow-card-run-label')
-    expect(decls, '.workflow-card-run-label rule must exist').not.toBeNull()
-    expect(decls).toMatch(/position:\s*relative/)
-    expect(decls).toMatch(/top:\s*1\.5px/)
-  })
-
   it('compensates the template badge with 1px more top padding', () => {
     const decls = baseRule(listSfc, 'workflow-template-badge')
     expect(decls, '.workflow-template-badge rule must exist').not.toBeNull()

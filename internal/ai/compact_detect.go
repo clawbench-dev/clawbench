@@ -140,6 +140,24 @@ func IsCompactionToolCall(name, title string) bool {
 // match is visible at the definition rather than buried in a comparison.
 const compactionToolCallTitle = "Compact conversation"
 
+// CompactionToolName is the canonical name of the compaction pseudo-tool. Both
+// adapters report it with kind=think, so without a name of its own it fell
+// through to the kind table and was shown as "DeepThink".
+const CompactionToolName = "ContextCompaction"
+
+// isCompactionToolFrame reports whether a tool_call / tool_call_update frame is
+// the agent reporting a context compaction, by tool name, title, or the AIR
+// `_meta.jetbrains.air.contextCompaction` key. The AIR key is the only one
+// claude-agent-acp repeats on its updates for an AIR client.
+func isCompactionToolFrame(meta map[string]any, title string) bool {
+	if IsCompactionToolCall(extractMetaToolName(meta), title) {
+		return true
+	}
+	jetbrains, _ := meta["jetbrains"].(map[string]any)
+	air, _ := jetbrains["air"].(map[string]any)
+	return air["contextCompaction"] != nil
+}
+
 // IsCompactionUsageDrop reports whether a usage transition looks like a
 // compaction: the context occupancy fell sharply while the window size stayed
 // the same.

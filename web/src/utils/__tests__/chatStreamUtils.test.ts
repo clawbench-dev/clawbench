@@ -2297,6 +2297,58 @@ describe('duplicate message root causes (regression)', () => {
   })
 })
 
+describe('rebuildFromDb closes tool calls whose result was missed', () => {
+  const rebuild = (liveBlocks: any[], dbBlocks: any[]) => {
+    const user = { role: 'user', id: 1, content: 'A', blocks: [{ type: 'text', text: 'A' }] }
+    const merged = rebuildFromDb(
+      [user, { role: 'assistant', id: 42, content: '', streaming: true, blocks: liveBlocks }] as any,
+      [user, { role: 'assistant', id: 42, content: '', streaming: true, blocks: dbBlocks }] as any,
+      true,
+    )
+    return merged.find((m: any) => m.id === 42)!.blocks as any[]
+  }
+
+  it('adopts done and result fields from the DB when the live copy is still running', () => {
+    // A context compaction finished while the page was hidden: its tool_result
+    // was lost, later frames arrived, and the gap triggered this reload.
+    const blocks = rebuild(
+      [
+        { type: 'tool_use', id: 'b1', name: 'Bash', done: true, status: 'success' },
+        { type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: false, queued: true },
+        { type: 'tool_use', id: 'b3', name: 'Bash', done: false },
+      ],
+      [
+        { type: 'tool_use', id: 'b1', name: 'Bash', done: true, status: 'success' },
+        {
+          type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: true, status: 'success',
+          duration_ms: 53989, output: 'compacted', display_name: 'Compact', file_path: '/tmp/a',
+          parent_tool_call_id: 'p1', member_name: 'alice', member_color: 'blue',
+        },
+        { type: 'tool_use', id: 'b2', name: 'Bash', done: true, status: 'success' },
+        { type: 'tool_use', id: 'b3', name: 'Bash', done: false },
+      ],
+    )
+    expect(blocks.filter((b) => b.id === 'c1')).toHaveLength(1)
+    const compaction = blocks.find((b) => b.id === 'c1')
+    expect(compaction).toMatchObject({
+      done: true, status: 'success', duration_ms: 53989, output: 'compacted',
+      display_name: 'Compact', file_path: '/tmp/a', parent_tool_call_id: 'p1',
+      member_name: 'alice', member_color: 'blue',
+    })
+    expect(compaction.queued).toBeUndefined()
+    expect(blocks.find((b) => b.id === 'b3').done, 'a call still running stays running').toBe(false)
+  })
+
+  it('never reopens a finished live call from a lagging DB row', () => {
+    const blocks = rebuild(
+      [{ type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: true, status: 'error' }],
+      [{ type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: false }],
+    )
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ done: true, status: 'error' })
+  })
+})
+
 describe('mergeStreamBlocks preserves text/tool interleaving', () => {
   // Reported: while a turn is STILL STREAMING, the reply rendered as two
   // stacked groups — all tool calls bunched at the top, all text bunched below

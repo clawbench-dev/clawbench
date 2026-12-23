@@ -115,6 +115,33 @@ func TestGatewayErrorIsSanitized(t *testing.T) {
 	require.Contains(t, err.Error(), "denied")
 }
 
+func TestGatewayErrorIncludesDetails(t *testing.T) {
+	gw, _ := newTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": "graph validation failed",
+			"code":  400,
+			"details": []map[string]string{
+				{"nodeId": "n1", "message": "节点「澄清」还没有选择专家"},
+				{"nodeId": "n2", "message": "节点「实现」的提示词是空的"},
+			},
+		})
+	})
+	err := gw.Get(context.Background(), "/x", nil)
+	require.Error(t, err)
+	var ge *GatewayError
+	require.ErrorAs(t, err, &ge)
+	require.Contains(t, ge.Message, "graph validation failed")
+	require.Contains(t, ge.Message, "还没有选择专家")
+	require.Contains(t, ge.Message, "提示词是空的")
+}
+
+func TestBusinessErrorWithoutDetails(t *testing.T) {
+	require.Equal(t, "denied", businessError([]byte(`{"error":"denied"}`)))
+	require.Equal(t, "boom", businessError([]byte(`{"message":"boom"}`)))
+	require.Equal(t, "", businessError([]byte(`not json`)))
+}
+
 func TestGatewayPostBody(t *testing.T) {
 	gw, _ := newTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)

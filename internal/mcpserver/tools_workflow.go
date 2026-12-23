@@ -25,10 +25,11 @@ func init() {
 // ---------- 图输入（给模型的 schema）----------
 
 // workflowConfirmInput 对应 Node.confirm。
+//
+// 只有「要不要停」这一个开关：打回哪个步骤、能不能打回，都由用户在确认
+// 卡片上当场决定，不写进图里。定时触发的运行会自动跳过确认点。
 type workflowConfirmInput struct {
-	Enabled    bool   `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点先停下等用户确认"`
-	RejectTo   string `json:"rejectTo,omitempty" jsonschema:"打回目标节点 id（必须是上游的 agent 节点）"`
-	MaxReworks int    `json:"maxReworks,omitempty" jsonschema:"最多被打回重做几次 0–5，默认 2"`
+	Enabled bool `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点停下等用户确认（通过/打回/终止）；定时任务里自动失效"`
 }
 
 // workflowConditionInput 对应 Edge.condition。
@@ -46,7 +47,7 @@ type workflowNodeInput struct {
 	Y              float64               `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
 	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
 	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
-	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）"`
+	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
 	AllowQuestion  bool                  `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务里会自动失效）"`
 	Clarify        bool                  `json:"clarify,omitempty" jsonschema:"入口节点专用：开跑先跟用户多轮聊清楚再往下走（一般只开在第一步）"`
 	ScriptLanguage string                `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
@@ -384,7 +385,7 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 			"graph.nodes 至少一个；agent 节点要填 agentId（先用 list_agents 查真实 id）和 prompt；script 节点填 script（shell）。" +
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
-			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）；路由标签、入口澄清的结束标记由引擎自动追加说明，提示词里不用写。" +
+			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）；路由标签、入口澄清的结束标记由引擎自动追加说明，提示词里不用写。" +
 			"入口节点可开 clarify：开跑先跟用户聊清楚再往下走。创建后用 check_workflow 确认没有配置缺失。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {

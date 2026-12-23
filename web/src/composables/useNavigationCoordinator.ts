@@ -3,6 +3,7 @@ import { store as defaultStore } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { isAbsolutePath, dirName } from '@/utils/path'
 import { getFileType } from '@/utils/fileType'
+import { isArchiveFilePath } from '@/utils/archivePreview'
 import { openRecentFile } from '@/composables/useRecentFiles'
 import { getFileScroll, getFileScrollEntry, setFileScroll, type FileScrollEntry } from '@/utils/fileScrollCache'
 import { gt as defaultGt } from '@/composables/useLocale'
@@ -630,21 +631,26 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
     // directly. Without this branch an external directory annotation clicked
     // inside the viewer would be sent to selectFile and fail as a 404.
     const isExternalPath = isAbsolutePath(path)
+    // An archive file is a real file on disk whose details view opens first;
+    // the directory probe cannot tell it from its own contents (the backend
+    // lists the archive root as a directory), so it is never probed here.
     try {
-      const resp = isExternalPath
-        ? await fetch('/api/file/batch-exists', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paths: [path] }),
-          })
-        : await fetch(`/api/dir?path=${encodeURIComponent(path)}`)
-      if (resp.ok) {
-        const isDir = isExternalPath
-          ? ((await resp.json() as { results?: Record<string, string> }).results?.[path] === 'dir')
-          : true
-        if (isDir) {
-          await handleOpenDirectoryFromContext(path)
-          return
+      if (!isArchiveFilePath(path)) {
+        const resp = isExternalPath
+          ? await fetch('/api/file/batch-exists', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ paths: [path] }),
+            })
+          : await fetch(`/api/dir?path=${encodeURIComponent(path)}`)
+        if (resp.ok) {
+          const isDir = isExternalPath
+            ? ((await resp.json() as { results?: Record<string, string> }).results?.[path] === 'dir')
+            : true
+          if (isDir) {
+            await handleOpenDirectoryFromContext(path)
+            return
+          }
         }
       }
     } catch {

@@ -13,8 +13,10 @@ import (
 	"clawbench/internal/model"
 )
 
-// maxDetailRunes 控制弹窗里一行描述的长度；太长用户读不完，等于没写。
-const maxDetailRunes = 120
+// maxDetailRunes 控制弹窗正文的长度上限。弹窗现在按 Markdown 渲染并可滚动，
+// 所以正文给足（技能正文、记忆内容要能整段看完）；这个值只防止一次异常请求把
+// 卡片撑成一个巨大的文档。它曾是 120（一行预览），那会把 Markdown 截在中间。
+const maxDetailRunes = 8000
 
 // taskLookup 由 main 注入为 service.GetTaskByID。用函数变量而不是直接引用
 // service：describe 只是装饰，任何查询失败都必须退化成「任务 #id」，
@@ -105,6 +107,10 @@ func Describe(rule Rule, r *http.Request) string { //nolint:gocyclo // many inde
 		}
 	case r.URL.Path == "/api/proxy/lan-scan":
 		if d := describeLanScan(r); d != "" {
+			parts = append(parts, d)
+		}
+	case r.URL.Path == "/api/connections/scan":
+		if d := describeConnectionScan(r); d != "" {
 			parts = append(parts, d)
 		}
 	case strings.HasPrefix(r.URL.Path, "/api/self-improve/memory"):
@@ -362,7 +368,7 @@ func describeMCPToolSwitches(r *http.Request) string { //nolint:gocyclo // many 
 	return strings.Join(parts, "；")
 }
 
-// joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身不被 120 字截断吃掉。
+// joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身保持可读。
 func joinToolNames(names []string) string {
 	const maxShown = 6
 	if len(names) > maxShown {
@@ -576,9 +582,13 @@ func describePortMapping(r *http.Request) string {
 	return "端口映射「" + name + "」（" + direction + " " + host + ":" + strconv.Itoa(p.Port) + "）"
 }
 
-// describeLanScan 生成「扫的是哪个网段、由谁扫」。
+// scanRiskNote 是扫描类确认卡片上固定要带的危险性提示：扫描会向目标网段
+// 里的每个地址发起 TCP 探测，有些网络环境的安全策略会拦截或告警。
+const scanRiskNote = "会向网段内地址发起端口探测，可能触发安全策略告警"
+
+// describeLanScan 生成「扫的是哪个网段、由谁扫」，并带上危险性提示。
 //
-// 扫局域网是读内网的动作，确认卡片上必须写清楚这两件事，否则用户只能闭眼点
+// 扫局域网是读内网的动作，确认卡片上必须写清楚这几件事，否则用户只能闭眼点
 // 「允许」。
 func describeLanScan(r *http.Request) string {
 	raw, err := readAndRestoreBody(r)
@@ -598,9 +608,52 @@ func describeLanScan(r *http.Request) string {
 	}
 	cidr := strings.TrimSpace(body.CIDR)
 	if cidr == "" {
-		cidr = "它自己的网段"
+		cidr = "它的所有网卡所在网段"
 	}
-	return "扫描 " + cidr + "（由" + who + "执行）"
+	return "扫描 " + cidr + "（由" + who + "执行）；" + scanRiskNote
+}
+
+// deviceLookup 由 main 注入：按设备 ID 查显示名（查不到只是描述不够好，
+// 不能挡住弹窗）。
+var deviceLookup func(deviceID string) (name string, ok bool)
+
+// SetDeviceLookup 由 main 在启动时调用，注入桥接器名字查询。
+func SetDeviceLookup(fn func(deviceID string) (string, bool)) {
+	deviceLookup = fn
+}
+
+func deviceNameLabel(id string) string {
+	if deviceLookup != nil {
+		if name, ok := deviceLookup(id); ok && name != "" {
+			return name
+		}
+	}
+	return id
+}
+
+// describeConnectionScan 生成 /api/connections/scan 的确认说明：由哪台桥接器
+// 去扫、扫哪个网段（空 = 它的全部网卡），以及扫描的危险性。
+func describeConnectionScan(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		DeviceID string `json:"device_id"`
+		CIDR     string `json:"cidr"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &body)
+	}
+	who := "这台桥接器"
+	if id := strings.TrimSpace(body.DeviceID); id != "" {
+		who = "桥接器「" + deviceNameLabel(id) + "」"
+	}
+	cidr := strings.TrimSpace(body.CIDR)
+	if cidr == "" {
+		cidr = "它所有网卡所在网段"
+	}
+	return "由" + who + "扫描 " + cidr + "；" + scanRiskNote
 }
 
 // describeMemoryWrite 生成记忆写入/删除的「动的是哪一条」：写入时报主题与内容，

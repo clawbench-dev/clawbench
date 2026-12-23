@@ -93,6 +93,7 @@
         :active="active"
         :readOnly="readOnly"
         :isGroupSession="isGroupSession"
+        :hideSessionActions="hideSessionActions"
         :role="msg.role"
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
@@ -228,7 +229,7 @@
              reply. Gated like the rest of the meta bar, and skipped for queued
              bubbles which have no settled content yet. -->
         <button
-          v-if="!readOnly && !msg.streaming && quotableText"
+          v-if="!readOnly && !msg.streaming && quotableText && !hideSessionActions"
           class="chat-action-btn"
           data-action="quote-message"
           :title="t('quoteBar.quoteMessage')"

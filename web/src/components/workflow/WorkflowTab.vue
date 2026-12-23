@@ -7,6 +7,7 @@
     />
     <WorkflowCanvas
       v-else
+      ref="canvasRef"
       :workflow-id="editing"
       @back="closeEditor"
       @run-started="onRunStarted"
@@ -25,11 +26,12 @@
  */
 import { ref, watch } from 'vue'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
+import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 import { openWorkflowRequest } from './newRequest'
 
-defineProps<{ active: boolean }>()
+const props = defineProps<{ active: boolean }>()
 
 const sessionIdentity = useSessionIdentity()
 
@@ -39,6 +41,15 @@ const emit = defineEmits<{
 }>()
 
 const editing = ref<string | null>(null)
+const canvasRef = ref<InstanceType<typeof WorkflowCanvas> | null>(null)
+
+// 画布是列表页的下钻页：内滑/安卓返回等同点画布左上角的返回箭头（先过未保存守卫）。
+useFeatureBackHandler(
+  'workflow',
+  () => props.active && !!editing.value,
+  () => { void canvasRef.value?.requestBack?.() },
+  PRIORITY_PAGE,
+)
 
 function openEditor(id: string) {
   editing.value = id

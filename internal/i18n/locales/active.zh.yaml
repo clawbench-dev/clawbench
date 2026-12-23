@@ -13,6 +13,8 @@ GroupMemberLimitReached: 一个群最多 {{.MaxCount}} 个成员
 ForkContextInjectedChat: 「{{.Title}}」的历史消息已作为背景注入当前会话
 ForkContextInjectedGroup: 「{{.Title}}」的历史消息已作为背景注入本群，每位成员首次发言时都会收到
 GroupNotRewindable: 群聊不支持回溯
+WorkflowRunSessionReadOnly: 工作流运行会话由运行本身管理，不能在这里修改
+WorkflowRunNotAllowed: 工作流运行会话不支持这个操作
 GroupRunning: 群聊正在执行本轮讨论，请等结束后再试
 SessionRunning: 该会话正在生成回复，请等结束后再试
 MoveTargetInvalid: 目标工作区不存在或不可用，请刷新列表后重试
@@ -551,6 +553,11 @@ ConnectionDefaultDeviceName: 客户端设备
 ConnectionDefaultConnectorName: 桥接器
 ConnectionDeviceLacksCapability: "这台设备不支持该操作（{{.Capability}}）"
 ConnectionScanBusy: "这台设备正在扫描，请等它扫完再试"
+CapabilityTcpProbe: 端口探测
+CapabilityLanScan: 局域网扫描
+CapabilityPortScan: 扫描本机端口
+CapabilityTcpStream: 端口转发
+CapabilitySerial: 串口
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称
@@ -785,6 +792,9 @@ AskSupplementaryPrefix: "补充："
 AskQuestionFallback: "问题"
 ConnectionConnectorPageTitle: "桥接器下载 · ClawBench"
 ConnectionConnectorPageHeading: "桥接器"
+ConnectionConnectorPageKicker: "ClawBench · 桥接器"
+ConnectionConnectorPageCopy: "复制"
+ConnectionConnectorPageCopied: "已复制"
 ConnectionConnectorPageIntro: "桥接器运行在目标设备所在网络中的一台常开设备上，主动连接到当前 ClawBench 服务端；不需要在目标网络开放入站端口，服务端在公网或内网都可以。"
 ConnectionConnectorPageDownloadHeading: "下载"
 ConnectionConnectorPageChecking: "正在检查当前服务端提供的程序…"

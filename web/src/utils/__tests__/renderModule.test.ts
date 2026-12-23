@@ -35,7 +35,7 @@ const BUILTIN_TOOL_NAMES = [
   'Agent', 'Task', 'wait', 'SendMessage', 'ComputerUse', 'TeamCreate', 'TeamDelete',
   'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput',
   'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'LeaveWorktree',
-  'Skill', 'SkillManage', 'save_memory', 'DeepThink', 'LSP', 'ImageGen',
+  'Skill', 'SkillManage', 'save_memory', 'DeepThink', 'ContextCompaction', 'LSP', 'ImageGen',
   'Monitor', 'TodoWrite', 'TodoRead', 'StructuredOutput', 'WeChatReply', 'WeComReply',
   'ViewImage',
 ]

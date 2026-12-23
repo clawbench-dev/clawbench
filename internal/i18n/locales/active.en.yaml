@@ -13,6 +13,8 @@ GroupMemberLimitReached: A group can have at most {{.MaxCount}} members
 ForkContextInjectedChat: The history of "{{.Title}}" was injected into this session as background
 ForkContextInjectedGroup: The history of "{{.Title}}" was injected into this group as background; each member receives it on their first turn
 GroupNotRewindable: A group chat cannot be rewound
+WorkflowRunSessionReadOnly: A workflow run session is managed by its run and cannot be changed here
+WorkflowRunNotAllowed: This action is not available in a workflow run session
 GroupRunning: The group is working on a turn — try again when it finishes
 SessionRunning: This conversation is still generating a reply — try again when it finishes
 MoveTargetInvalid: That project does not exist or is unavailable. Refresh the list and try again.
@@ -567,6 +569,11 @@ ConnectionDefaultDeviceName: Client device
 ConnectionDefaultConnectorName: Bridge
 ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
 ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
+CapabilityTcpProbe: Port probe
+CapabilityLanScan: LAN scan
+CapabilityPortScan: Scan own ports
+CapabilityTcpStream: Port forward
+CapabilitySerial: Serial
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
@@ -806,6 +813,9 @@ CardAskFallback: Waiting for your answer
 CardConfirmFallback: Needs your confirmation
 ConnectionConnectorPageTitle: "Bridge download · ClawBench"
 ConnectionConnectorPageHeading: "Bridge"
+ConnectionConnectorPageKicker: "ClawBench · Bridge"
+ConnectionConnectorPageCopy: "Copy"
+ConnectionConnectorPageCopied: "Copied"
 ConnectionConnectorPageIntro: "The bridge runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
 ConnectionConnectorPageDownloadHeading: "Download"
 ConnectionConnectorPageChecking: "Checking what this server can offer…"

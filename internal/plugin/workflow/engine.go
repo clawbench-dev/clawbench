@@ -370,7 +370,8 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 	}
 
 	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
-	if out.Status == NodeSucceeded && n.Confirm.Enabled {
+	// 定时触发的运行不计确认点：无人值守没人能回答，停下来只会卡到等待超时。
+	if out.Status == NodeSucceeded && needsConfirm(n, run) {
 		return true, e.enterConfirm(run, state, n, row, out), false
 	}
 
@@ -765,11 +766,15 @@ func (e *engine) buildPrompt(run *Run, n Node, state *runState) (string, error) 
 		}
 	}
 	return resolvePrompt(n.Prompt, varResolver{
-		idx:      e.idx,
-		input:    run.Input,
-		outputs:  outputs,
-		incoming: incoming,
-		manual:   run.Manual[n.ID],
+		idx:         e.idx,
+		input:       run.Input,
+		outputs:     outputs,
+		incoming:    incoming,
+		manual:      run.Manual[n.ID],
+		round:       state.Rounds[n.ID] + 1,
+		trigger:     run.Trigger,
+		projectPath: e.projectPath,
+		now:         clockNow(),
 	})
 }
 
@@ -928,6 +933,18 @@ func startRunClock(state *runState) {
 	if state.WaitStartedAt == "" {
 		state.WaitStartedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+}
+
+// needsConfirm 报告这个节点这一轮要不要停进确认点。
+//
+// 定时触发的运行一律不停：无人值守没人能点「通过 / 打回」，停下来只会卡到
+// 等待超时把整次运行判失败。定时跑时确认点当作通过，直接往下走——与
+// 「允许提问」同一口径（engine.launch 里的 Interactive）。
+func needsConfirm(n Node, run *Run) bool {
+	if !n.Confirm.Enabled {
+		return false
+	}
+	return run == nil || run.Trigger != TriggerCron
 }
 
 // nodeAsked 报告这一轮是否停在提问上。

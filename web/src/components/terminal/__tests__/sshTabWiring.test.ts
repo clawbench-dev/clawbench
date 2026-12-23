@@ -15,7 +15,15 @@ describe('SSH tabs — terminal panel wiring', () => {
   const fontUtils = readFileSync(resolve(__dirname, '../../../utils/terminalFontUtils.ts'), 'utf8')
 
   it('the "+" button opens the add menu instead of creating a tab directly', () => {
-    const addBtn = vue.slice(vue.indexOf('class="terminal-tab-add"'), vue.indexOf('<!-- New-tab menu'))
+    // Two `terminal-tab-add` buttons exist: one in the empty-state header and
+    // one in the tabs bar. Assert on the tabs-bar button (the one that sits
+    // before the "New-tab menu" comment) so the empty state's create button does
+    // not leak into this slice.
+    const tabBar = vue.indexOf('class="terminal-tab-bar"')
+    const addBtn = vue.slice(
+      vue.indexOf('class="terminal-tab-add"', tabBar),
+      vue.indexOf('<!-- New-tab menu'),
+    )
     expect(addBtn).toContain('@click="openAddMenu($event)"')
     expect(addBtn).not.toContain('@click="handleCreateTab"')
   })

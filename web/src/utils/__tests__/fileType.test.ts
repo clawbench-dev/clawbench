@@ -25,6 +25,14 @@ describe('getFileType', () => {
     expect(ft.isMarkdown).toBe(true)
   })
 
+  it('treats .mdc and .mdx as Markdown too', () => {
+    for (const name of ['rules.mdc', 'RULES.MDC', 'guide.mdx']) {
+      const ft = getFileType(name)
+      expect(ft.lang, name).toBe('markdown')
+      expect(ft.isMarkdown, name).toBe(true)
+    }
+  })
+
   it('detects JSON', () => {
     const ft = getFileType('package.json')
     expect(ft.lang).toBe('json')

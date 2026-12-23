@@ -156,6 +156,21 @@ describe('install.ps1', () => {
     expect(src).toContain('registry.npmmirror.com')
   })
 
+  it('换源重试说明失败原因，校验和解压阶段有提示', () => {
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)，换官方源重试"/)
+    expect(src).toContain("Write-Info '校验 Node.js 安装包...'")
+    expect(src).toContain("Write-Info '解压 Node.js 安装包...'")
+  })
+
+  it('npm 安装显示网络日志并限制请求超时和重试次数', () => {
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    const install = src.match(/& \$npmCmd install -g \$npmSpec[^]*?--no-audit/)?.[0]
+    expect(install).toContain('--loglevel verbose')
+    expect(install).toContain('--fetch-retries 1')
+    expect(install).toContain('--fetch-timeout 300000')
+  })
+
   it('走用户级 PATH，不碰系统环境变量', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
     expect(src).toContain("[Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'User')")

@@ -4,7 +4,7 @@
       <ShieldCheck :size="13" class="wf-confirm-icon" />
       <span class="wf-confirm-title">{{ state.input.title || t('workflow.confirm.titleFallback') }}</span>
       <span v-if="handled" class="wf-confirm-done" :data-action="state.action">
-        {{ t(confirmActionLabelKey(state.action!, state.input.kind)) }}
+        {{ t(confirmActionLabelKey(state.action!)) }}
       </span>
       <span v-else class="wf-confirm-wait">{{ t('workflow.confirm.awaiting') }}</span>
     </div>
@@ -18,9 +18,15 @@
 
     <template v-if="!handled">
       <div v-if="rejectOpen" class="wf-confirm-reject">
-        <div class="wf-confirm-reject-to">
-          {{ state.input.rejectTo ? t('workflow.confirm.rejectTo', { node: state.input.rejectTo }) : t('workflow.confirm.rejectToUnknown') }}
-        </div>
+        <label class="wf-confirm-label">{{ t('workflow.confirm.rejectToLabel') }}</label>
+        <MenuSelect
+          :model-value="rejectTo"
+          :options="targetOptions"
+          :match-trigger-width="true"
+          :disabled="busy"
+          :placeholder="t('workflow.confirm.rejectToPlaceholder')"
+          @update:model-value="(v: unknown) => (rejectTo = String(v))"
+        />
         <label class="wf-confirm-label">{{ t('workflow.confirm.commentLabel') }}</label>
         <textarea
           ref="commentEl"
@@ -38,7 +44,7 @@
           <button
             class="wf-confirm-btn wf-confirm-btn-reject"
             data-action="workflow-confirm-reject-submit"
-            :disabled="busy || !comment.trim()"
+            :disabled="busy || !canReject"
             @click="submit('reject')"
           >
             {{ t('workflow.confirm.submit') }}
@@ -47,16 +53,21 @@
       </div>
       <div v-else class="wf-confirm-actions">
         <button class="wf-confirm-btn" data-action="workflow-confirm-abort" :disabled="busy" @click="submit('abort')">
-          {{ isBudget ? t('workflow.confirm.stopRun') : t('workflow.confirm.abort') }}
+          {{ t('workflow.confirm.abort') }}
         </button>
-        <!-- 预算卡只有「放行 / 中止」两个选择：再打回没有意义（打回即失败），
-             也不该藏在三个按钮里让用户误选。 -->
-        <button v-if="!isBudget" class="wf-confirm-btn" data-action="workflow-confirm-reject" :disabled="busy" @click="openReject">
+        <!-- 没开「跑完要确认」的上游路径没有候选可打回：那个按钮不该出现。 -->
+        <button
+          v-if="targetOptions.length"
+          class="wf-confirm-btn"
+          data-action="workflow-confirm-reject"
+          :disabled="busy"
+          @click="openReject"
+        >
           {{ t('workflow.confirm.reject') }}
         </button>
         <button class="wf-confirm-btn wf-confirm-btn-primary" data-action="workflow-confirm-approve" :disabled="busy" @click="submit('approve')">
           <LoadingIndicator v-if="busy" size="sm" inline />
-          {{ busy ? t('workflow.confirm.sending') : isBudget ? t('workflow.confirm.release') : t('workflow.confirm.approve') }}
+          {{ busy ? t('workflow.confirm.sending') : t('workflow.confirm.approve') }}
         </button>
       </div>
       <div v-if="failed" class="wf-confirm-error">{{ t('workflow.confirm.failed') }}</div>
@@ -68,7 +79,9 @@
 /**
  * 工作流「需确认」卡片（规格 11.3 / 12.6）。
  *
- * 通过 / 终止一键提交；打回要先填意见（必填），旁边写明会打回到哪一步。
+ * 通过 / 终止一键提交；打回要先选退回到哪一步、再填意见（都必填）。
+ * 打回目标是当场选的（卡片 input 的 rejectTargets）——流程配置里已经没有
+ * 「打回目标」「最多返工次数」，想打回几次都行。
  * 提交成功后由 run 的轮询/重放把 output 写进卡里，组件自身只负责"这次点击"
  * 期间的 busy 与失败提示——不自己记"已处理"，否则刷新后和持久状态会打架。
  */
@@ -76,6 +89,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ShieldCheck } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import MenuSelect from '@/components/common/MenuSelect.vue'
 import { appLog } from '@/utils/appLog'
 import { confirmNode } from './api'
 import {
@@ -105,27 +119,35 @@ const state = computed(() => readConfirmCard(props.input, props.output))
 
 const handled = computed(() => isConfirmHandled(state.value))
 
-/** 预算卡（返工次数用完）：标题在「放行还是中止？」之间二选一，按钮文案也跟着换。 */
-const isBudget = computed(() => state.value?.input.kind === 'budget')
+/** 打回候选是上游专家步骤（卡片 input 带过来）。 */
+const targets = computed(() => state.value?.input.rejectTargets ?? [])
+const targetOptions = computed(() => targets.value.map((x) => ({ value: x.id, label: x.name })))
 
 const busy = ref(false)
 const failed = ref(false)
 const rejectOpen = ref(false)
 const comment = ref('')
+/** 用户当场选的打回目标（默认第一个候选）。 */
+const rejectTo = ref('')
 const commentEl = ref<HTMLTextAreaElement | null>(null)
 
-/** 输入时不再红，提交空意见时才提示。 */
+/** 输入时不再红，提交空意见 / 没选目标时才提示。 */
 const showCommentError = ref(false)
+
+/** 打回能否提交：有意见、且选到了目标。 */
+const canReject = computed(() => canSubmitConfirm('reject', comment.value, rejectTo.value))
 
 function openReject() {
   rejectOpen.value = true
   showCommentError.value = false
+  if (!rejectTo.value) rejectTo.value = targets.value[0]?.id ?? ''
   void nextTick(() => commentEl.value?.focus())
 }
 
 function cancelReject() {
   rejectOpen.value = false
   comment.value = ''
+  rejectTo.value = ''
   showCommentError.value = false
 }
 
@@ -133,14 +155,20 @@ async function submit(action: ConfirmAction) {
   const s = state.value
   if (!s || handled.value || busy.value) return
   if (props.readOnly) return
-  if (!canSubmitConfirm(action, comment.value)) {
+  if (!canSubmitConfirm(action, comment.value, rejectTo.value)) {
     showCommentError.value = true
     return
   }
   busy.value = true
   failed.value = false
   try {
-    await confirmNode(s.input.runId, s.input.nodeId, action, action === 'reject' ? comment.value.trim() : '')
+    await confirmNode(
+      s.input.runId,
+      s.input.nodeId,
+      action,
+      action === 'reject' ? comment.value.trim() : '',
+      action === 'reject' ? rejectTo.value : '',
+    )
     rejectOpen.value = false
     emit('submitted', action)
   } catch (err) {
@@ -167,7 +195,7 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-card:not(.is-done) {
-  border-color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-head {
@@ -179,7 +207,7 @@ async function submit(action: ConfirmAction) {
 
 .wf-confirm-icon {
   flex: none;
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-title {
@@ -199,7 +227,7 @@ async function submit(action: ConfirmAction) {
   padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--bg-hover);
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-done[data-action='approve'] {
@@ -207,7 +235,7 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-done[data-action='abort'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 
 .wf-confirm-preview {
@@ -299,12 +327,12 @@ async function submit(action: ConfirmAction) {
 }
 
 .wf-confirm-btn-reject {
-  border-color: var(--color-warning, #e08a00);
-  color: var(--color-warning, #e08a00);
+  border-color: var(--color-yellow, #e08a00);
+  color: var(--color-yellow, #e08a00);
 }
 
 .wf-confirm-error {
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
 }
 </style>

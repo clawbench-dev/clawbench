@@ -79,6 +79,7 @@ flowchart TD
   - **手势与物理键**：左右两缘**向内**滑动（右缘向左、左缘向右；web 模式）与 Android 物理/预测返回键全部汇入状态机；Android App 模式下边缘手势跳过 dispatch 防重复（原生 onBackPressed 已派发）。两缘都支持是为了让弹层/抽屉无论从哪侧被够到都能收起
 - **双击退出保护**：无可处理状态时返回 false——第一按提示"再按一次退出"，2 秒窗口内第二按放行原生退出；这是 Android 误退出的最后防线
 - **弹层优先级倒挂修复**：抽屉/弹窗返回优先级高于文件内导航，边缘滑动与 Android 返回先收起最顶层浮层，再退文件栈——旧实现里浮层返回会被页面级处理器截获
+- **新增下钻层必须注册页面级返回**：任何「列表 → 详情 / 画布 / 节点会话」这类下钻页，组件挂载时用 `useFeatureBackHandler(id, canGoBack, goBack, PRIORITY_PAGE)` 注册，`canGoBack` 里**必须带本页可见条件** `props.active`（页签是 `v-show` 常驻挂载的，不带就会出现隐藏页签抢走上层浮层的返回，或宽屏两栏同时声称能返回），`goBack` 复用页面自己的返回按钮动作（如画布走 `requestBack` 的未保存守卫），不要另写一条离开路径。漏注册的后果就是内滑 / 安卓返回直接落到「再滑一次退出应用」，工作流节点会话与画布就踩过这个坑（补丁见 `web/src/components/workflow/__tests__/workflowNodeBackNavigation.test.ts`）
 
 ### 设计要点
 

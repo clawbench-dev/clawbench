@@ -20,6 +20,8 @@ func registerSchedulerHook() {
 	service.SetWorkflowTaskRunner(func(ctx context.Context, req service.WorkflowTaskRequest) (service.WorkflowTaskStart, error) {
 		return startTaskRun(req)
 	})
+	// 归档/删除运行会话时把对应运行结束掉（见 cancelRunsForSession）。
+	service.SetWorkflowRunCancelHook(cancelRunsForSession)
 }
 
 // startTaskRun 是定时触发的一半：创建运行并立即返回。

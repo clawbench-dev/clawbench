@@ -684,6 +684,48 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.chat-textarea').exists()).toBe(true)
   })
 
+  it('hides the whole composer action area on a workflow run session — input box only', () => {
+    // 工作流运行会话只保留输入框（节点追问 / 澄清回答要靠它）：上面那一整条
+    // 动作区（会话列表 / 新建胶囊 + ActionBar 的所有图标）与底部模型模式信息条
+    // 都不出现——运行本身有底部状态条和自己的会话列表胶囊。普通会话不受影响。
+    const run = mountBar({
+      currentSessionId: 'wfr-1',
+      currentAgentId: 'claude',
+      isWorkflowSession: true,
+    })
+    for (const sel of [
+      '.chat-composer-actions',
+      '.chat-top-actions',
+      '.chat-primary-actions',
+      '[data-action="session"]',
+      '[data-action="create-session"]',
+      '[data-action="session-search"]',
+      '[data-action="jump-to-message"]',
+      '.chat-action-btn-archive',
+      '[data-action="btw"]',
+      '[data-action="free-dialog"]',
+      '[data-action="share-session"]',
+      '.acp-sync-btn',
+      '.chat-action-btn.is-danger',
+      '.chat-session-info',
+      '.chat-attach-btn',
+      '.chat-schedule-btn',
+    ]) {
+      expect(run.find(sel).exists(), `${sel} must be hidden on a run session`).toBe(false)
+    }
+    // 输入框本身留着，发送按钮也在。
+    expect(run.find('.chat-textarea').exists()).toBe(true)
+    expect(run.find('.chat-send-btn').exists()).toBe(true)
+
+    // 对照：普通会话里整条动作区都在。
+    const chat = mountBar({ currentSessionId: 's1', currentAgentId: 'claude' })
+    expect(chat.find('.chat-composer-actions').exists()).toBe(true)
+    expect(chat.find('[data-action="session"]').exists()).toBe(true)
+    expect(chat.find('.chat-action-btn-archive').exists()).toBe(true)
+    expect(chat.find('.chat-action-btn.is-danger').exists()).toBe(true)
+    expect(chat.find('.chat-attach-btn').exists()).toBe(true)
+  })
+
   it('drops the share-session button when 分享 is off', () => {
     const on = mountBar({ currentSessionId: 's1' })
     expect(on.find('[data-action="share-session"]').exists()).toBe(true)

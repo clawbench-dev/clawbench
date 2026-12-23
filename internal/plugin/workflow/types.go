@@ -93,10 +93,12 @@ type Node struct {
 }
 
 // ConfirmConfig 是节点上的确认点开关。
+//
+// 从前还有「打回目标」和「最多返工次数」两个配置项：打回哪个步骤、能回退
+// 几次都在图里定死。现在这两个决定都由用户在确认卡片上当场做（打回时选
+// 目标、点几次都行），图里只留「要不要停」这一个开关。
 type ConfirmConfig struct {
-	Enabled    bool   `json:"enabled"`
-	RejectTo   string `json:"rejectTo,omitempty"`
-	MaxReworks int    `json:"maxReworks,omitempty"`
+	Enabled bool `json:"enabled"`
 }
 
 // Edge 是从 From 到 To 的连线。
@@ -128,7 +130,6 @@ const (
 	DefaultRetryDelaySec = 2
 	DefaultTimeoutSec    = 1800
 	DefaultMaxLoops      = 3
-	DefaultMaxReworks    = 2
 
 	MaxRetriesLimit    = 5
 	MaxRetryDelaySec   = 60
@@ -136,7 +137,6 @@ const (
 	MaxTimeoutSec      = 7200
 	MinMaxLoops        = 1
 	MaxMaxLoops        = 20
-	MaxMaxReworks      = 5
 	MaxNodesPerGraph   = 50
 	MaxEdgesPerGraph   = 100
 	DefaultConcurrency = 3
@@ -157,9 +157,6 @@ func (n Node) normalize() Node {
 	}
 	if n.TimeoutSec == 0 {
 		n.TimeoutSec = DefaultTimeoutSec
-	}
-	if n.Confirm.MaxReworks == 0 {
-		n.Confirm.MaxReworks = DefaultMaxReworks
 	}
 	return n
 }
@@ -231,6 +228,9 @@ var nodeKeys = []string{
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 
+// confirmKeys 放行 confirm 里的键。rejectTo / maxReworks 是 retired 字段：
+// 配置里已经没有了（打回哪个步骤、能不能打回由用户在确认卡片上当场决定），
+// 但旧流程的 graph_json 里还存着，解码时忽略它们，不要因为多一个键就打不开。
 var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
 
 var conditionKeys = []string{"type", "values", "prompt"}

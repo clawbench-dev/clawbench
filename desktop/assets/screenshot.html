@@ -149,6 +149,37 @@
       #hoverBox.on {
         display: block;
       }
+      /* Window / control pick target: what a click would select right now.
+         Dashed so it reads as a preview, not as the selection itself. */
+      /* Hover highlight: no outline. The picked area stays lit while the rest
+         of the screen is dimmed by four boxes around it (Snipaste style), so
+         the boundary reads from the brightness step alone. */
+      #pickBox {
+        position: fixed;
+        display: none;
+        box-sizing: border-box;
+        pointer-events: none;
+        z-index: 4;
+      }
+      #pickBox.on {
+        display: block;
+      }
+      #pickLabel {
+        position: fixed;
+        z-index: 8;
+        max-width: 60vw;
+        padding: 3px 7px;
+        border-radius: 3px;
+        background: rgba(18, 20, 24, 0.92);
+        border: 1px solid var(--bar-border);
+        color: var(--fg);
+        font-size: 11px;
+        line-height: 15px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+      }
       .ehandle {
         position: absolute;
         /* A small round dot, deliberately smaller and lighter than the
@@ -280,7 +311,12 @@
         margin: 0 1px;
         background: var(--bar-border);
       }
-      .swatch {
+      /* `#bar button` (id + element) outranks a bare `.swatch`, so its
+         `border: none` silently removed the swatch border AND the selected
+         colour's border-colour cue — the selected swatch looked identical to
+         the others. Scope it under #bar and add an accent ring so the current
+         colour is obvious on every swatch, white included. */
+      #bar button.swatch {
         width: 14px;
         height: 14px;
         min-width: 14px;
@@ -289,8 +325,11 @@
         border: 2px solid transparent;
         box-sizing: border-box;
       }
-      .swatch.on {
+      #bar button.swatch.on {
         border-color: #fff;
+        box-shadow:
+          0 0 0 1px rgba(0, 0, 0, 0.6),
+          0 0 0 2px var(--accent);
       }
       .width-control {
         display: flex;
@@ -364,11 +403,11 @@
       #pik {
         position: fixed;
         z-index: 6;
-        padding: 4px;
+        padding: 3px;
         border-radius: 3px;
         background: rgba(18, 20, 24, 0.92);
         border: 1px solid var(--bar-border);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
         pointer-events: none;
       }
       #pik[hidden] {
@@ -376,16 +415,16 @@
       }
       #pikCanvas {
         display: block;
-        width: 180px;
-        height: 180px;
+        width: 108px;
+        height: 108px;
         image-rendering: pixelated;
         background: #000;
       }
       #pikValue {
-        margin-top: 4px;
+        margin-top: 3px;
         color: var(--fg);
-        font-size: 11px;
-        line-height: 14px;
+        font-size: 10px;
+        line-height: 13px;
         text-align: center;
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
@@ -393,8 +432,8 @@
       #pikHint {
         margin-top: 1px;
         color: rgba(245, 246, 248, 0.6);
-        font-size: 10px;
-        line-height: 13px;
+        font-size: 9px;
+        line-height: 11px;
         text-align: center;
         white-space: nowrap;
       }
@@ -468,6 +507,8 @@
       <div class="ehandle" data-eh="w"></div>
     </div>
     <div id="hoverBox"></div>
+    <div id="pickBox"></div>
+    <div id="pickLabel" hidden></div>
     <div id="hint"></div>
     <div id="bar">
       <button data-tool="select" class="on" title="选择">
@@ -488,11 +529,21 @@
       <button data-tool="text" title="文字">
         <svg viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></svg>
       </button>
+      <!-- Numbered badge: one click drops the next number (1, 2, 3…) in a
+           filled circle — for telling the reader the step order. -->
+      <button data-tool="number" title="编号">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 10l2.5-2.5v10"/><path d="M9.5 17.5h5"/></svg>
+      </button>
       <!-- The mosaic tool has no equivalent in the icon set: a checkerboard of
            filled and empty cells is the one shape everyone reads as
            "pixelated", and the library's grid icons are outlines only. -->
       <button data-tool="mosaic" title="马赛克">
         <svg viewBox="0 0 24 24" class="checker"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <span class="sep"></span>
+      <!-- Starts/returns to control picking inside the picked window. -->
+      <button data-action="pick" title="选控件">
+        <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2"/></svg>
       </button>
       <span class="sep"></span>
       <button class="swatch on" data-color="#ff3b30" style="background:#ff3b30"></button>
@@ -558,6 +609,8 @@
         const bar = document.getElementById('bar')
         const textInput = document.getElementById('textInput')
         const toast = document.getElementById('toast')
+        const pickBox = document.getElementById('pickBox')
+        const pickLabel = document.getElementById('pickLabel')
         const widthInput = document.getElementById('width')
         const widthValue = document.getElementById('widthValue')
         const brushCursor = document.getElementById('brushCursor')
@@ -582,9 +635,13 @@
         let selectedIndex = -1
         /** Index of the annotation under the pointer (shows the hover cue). */
         let hoverIndex = -1
+        /** Next badge number: one click adds a badge with this value.
+            `syncNextNumber` recomputes it after an undo, so Ctrl+Z gives the
+            number back instead of leaving a gap. */
+        let nextNumber = 1
         /** Only these can be resized by their handles; pen and mosaic strokes
             are freehand and have no box to stretch. */
-        const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])
+        const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])
         /** Where the text tool's input sits, while it is open. */
         let textAnchor = null
         /** Content width available to the text box before it wraps. */
@@ -598,6 +655,36 @@
         let pickBoxSize = null
         /** An export/copy/save/pin is in flight; ignore repeat triggers. */
         let busy = false
+
+        // ── window / control picking state ──────────────────────────────────
+        //
+        // The picker follows Snipaste: hovering a window outlines it at once,
+        // and a click selects it — no "arm" step. `display` is the captured
+        // display in physical screen pixels (what the OS probe speaks); the
+        // page works in CSS pixels, so every box crosses that boundary through
+        // screenRectToPage / pagePointToScreen, reimplemented here because
+        // this document ships without the bundle.
+        let display = null
+        /** Whether the OS window probe exists on this machine (Windows only). */
+        let canPick = false
+        /** What hovering outlines: the window itself, or a control inside it. */
+        let pickLevel = 'window'
+        /** Candidate currently outlined: { kind, rect, label } or null. */
+        let hoverTarget = null
+        /** The window under the pointer, with its page + screen rectangles. */
+        let hoverWindow = null
+        /** Controls of hoverWindow (element level), in page CSS pixels. */
+        let hoverElements = []
+        /** Window whose controls were last fetched. */
+        let hoverElementsHandle = 0
+        /** Probe sequences: a late reply must not overwrite a newer hover. */
+        let hoverWindowSeq = 0
+        let hoverElementSeq = 0
+        /** Throttle: one window probe in flight; the newest point waits. */
+        let hoverProbing = false
+        let hoverPendingPoint = null
+        /** Last pointer position in page CSS pixels (for level switches). */
+        let lastPointer = null
 
         /** A small scratch canvas used by the mosaic brush for each stamp. */
         const mosaicPatch = document.createElement('canvas')
@@ -642,12 +729,15 @@
 
         function applyLabels() {
           const text = (key, fallback) => labels[key] || fallback
-          hint.textContent = text('hint', '拖动选择区域 · Enter 复制 · Esc 取消')
+          hint.textContent = canPick
+            ? text('pickWindowHint', '移到窗口上单击选中 · Tab 选控件')
+            : text('hint', '拖动选择区域 · Enter 复制 · Esc 取消')
           for (const btn of bar.querySelectorAll('[data-tool]')) {
             btn.title = text(btn.dataset.tool, btn.dataset.tool)
           }
           const actions = {
             undo: text('undo', '撤销'),
+            pick: text('pickElement', '选控件'),
             copy: text('copy', '复制'),
             save: text('save', '保存'),
             pin: text('pin', '贴图'),
@@ -730,7 +820,7 @@
          * a drawing tool is active. `select` and `text` keep their own cursors.
          */
         function updateBrushCursor(p, overBar, overAnno) {
-          const drawing = tool !== 'select' && tool !== 'text'
+          const drawing = tool !== 'select' && tool !== 'text' && tool !== 'number'
           if (!drawing || overBar || overAnno || document.activeElement === textInput) {
             brushCursor.hidden = true
             return
@@ -751,13 +841,32 @@
         }
 
         /** Darken everything except the selected hole. */
+        /**
+         * Where the "hole" (the lit, undimmed area) is right now: the selected
+         * region, or — before anything is selected — the window / control the
+         * pointer is hovering. Hovering is the preview of what a click picks.
+         */
+        function activeHole() {
+          // Hover wins: it is the live preview of what the next click picks,
+          // so pointing at another window lights THAT window up even while a
+          // selection exists.
+          if (hoverTarget) return hoverTarget.rect
+          if (sel) return sel
+          return null
+        }
+
+        /**
+         * Darken everything except the hole.
+         *
+         * A DOM mask, not a canvas: the full-screen canvas was repainted on
+         * every pointer move of a drag (two full-screen clears + a fill at
+         * device resolution), which was the most expensive part of moving
+         * the region. Four boxes around the hole cost a style write instead.
+         */
         function drawDim() {
           pendingPaints.delete(drawDim)
-          // A DOM mask, not a canvas: the full-screen canvas was repainted on
-          // every pointer move of a drag (two full-screen clears + a fill at
-          // device resolution), which was the most expensive part of moving
-          // the region. Four boxes around the hole cost a style write instead.
-          if (!sel) {
+          const hole = activeHole()
+          if (!hole) {
             dimTop.hidden = false
             dimTop.style.left = '0px'
             dimTop.style.top = '0px'
@@ -768,10 +877,10 @@
             dimRight.hidden = true
             return
           }
-          const x = Math.max(0, sel.x)
-          const y = Math.max(0, sel.y)
-          const right = Math.min(window.innerWidth, sel.x + sel.w)
-          const bottom = Math.min(window.innerHeight, sel.y + sel.h)
+          const x = Math.max(0, hole.x)
+          const y = Math.max(0, hole.y)
+          const right = Math.min(window.innerWidth, hole.x + hole.w)
+          const bottom = Math.min(window.innerHeight, hole.y + hole.h)
           dimTop.hidden = false
           dimTop.style.left = '0px'
           dimTop.style.top = '0px'
@@ -850,6 +959,41 @@
               ctx.strokeText(lines[i], a.x, y)
               ctx.fillText(lines[i], a.x, y)
             }
+          } else if (a.type === 'number') {
+            // A filled circle with the number centred in it. The circle's
+            // radius comes from the bounding box, so dragging the resize
+            // handles scales both the disc and the digit with it.
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2)
+            ctx.beginPath()
+            ctx.arc(cx, cy, r, 0, Math.PI * 2)
+            ctx.fillStyle = a.color
+            ctx.fill()
+            // A thin dark rim keeps a light badge readable on a light picture.
+            ctx.lineWidth = Math.max(1, r / 12)
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)'
+            ctx.stroke()
+            const text = String(a.number)
+            let fontSize = Math.max(10, Math.round((r * 2 * 0.62) / Math.max(1, text.length)))
+            ctx.font = textFont(fontSize)
+            // Fit the digit(s) inside the disc even for two-digit numbers.
+            const measured = ctx.measureText(text)
+            const maxW = r * 1.35
+            if (measured.width > maxW) {
+              fontSize = Math.max(8, Math.floor(fontSize * (maxW / measured.width)))
+              ctx.font = textFont(fontSize)
+            }
+            // Centre the INK, not the em box: textBaseline 'middle' leaves
+            // digits like 7 visibly high. actualBoundingBox* gives the real
+            // glyph extent above/below the baseline.
+            const m = ctx.measureText(text)
+            const asc = m.actualBoundingBoxAscent ?? fontSize * 0.72
+            const desc = m.actualBoundingBoxDescent ?? fontSize * 0.02
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'alphabetic'
+            ctx.fillStyle = '#fff'
+            ctx.fillText(text, cx, cy + (asc - desc) / 2)
           } else if (a.type === 'mosaic') {
             drawMosaicStroke(ctx, a)
           }
@@ -984,6 +1128,291 @@
         function insideSel(p) {
           if (!sel) return p
           return { x: clamp(p.x, sel.x, sel.x + sel.w), y: clamp(p.y, sel.y, sel.y + sel.h) }
+        }
+
+        // ── coordinate conversion for the OS probe ─────────────────────────
+        //
+        // The main process's probe answers in PHYSICAL screen pixels; the page
+        // is CSS pixels of the captured display. Same conversion as
+        // screenshotPolicy.ts (capturedDisplayPhysicalRect / screenRectToPage),
+        // kept inline because this document cannot import the bundle.
+
+        /** A physical screen rect in page CSS pixels, clamped to the page. */
+        function screenRectToPage(r) {
+          if (!display || !r) return null
+          if (display.width <= 0 || display.height <= 0) return null
+          const sx = window.innerWidth / display.width
+          const sy = window.innerHeight / display.height
+          const x1 = clamp((r.left - display.left) * sx, 0, window.innerWidth)
+          const y1 = clamp((r.top - display.top) * sy, 0, window.innerHeight)
+          const x2 = clamp((r.left + r.width - display.left) * sx, 0, window.innerWidth)
+          const y2 = clamp((r.top + r.height - display.top) * sy, 0, window.innerHeight)
+          if (x2 - x1 < 2 || y2 - y1 < 2) return null
+          return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+        }
+
+        /** A page point in physical screen pixels, for the window probe. */
+        function pagePointToScreen(x, y) {
+          if (!display) return { x: 0, y: 0 }
+          const px = display.left + (clamp(x, 0, window.innerWidth) * display.width) / Math.max(1, window.innerWidth)
+          const py = display.top + (clamp(y, 0, window.innerHeight) * display.height) / Math.max(1, window.innerHeight)
+          return { x: Math.round(px), y: Math.round(py) }
+        }
+
+        // ── window / control picking ────────────────────────────────────────
+
+        /**
+         * Reflect the current hover candidate: the hole of the dim mask moves
+         * over it (renderPick only positions the label — the highlight itself
+         * is the mask hole, see drawDim).
+         */
+        function renderPick() {
+          const target = hoverTarget
+          scheduleDim()
+          if (!target) {
+            pickBox.classList.remove('on')
+            pickLabel.hidden = true
+            return
+          }
+          const box = target.rect
+          pickBox.classList.add('on')
+          pickBox.style.left = box.x + 'px'
+          pickBox.style.top = box.y + 'px'
+          pickBox.style.width = box.w + 'px'
+          pickBox.style.height = box.h + 'px'
+          if (!target.label) {
+            pickLabel.hidden = true
+            return
+          }
+          pickLabel.hidden = false
+          pickLabel.textContent = target.label
+          // Measure after setting the text so a long title can be clamped.
+          const lw = Math.min(pickLabel.scrollWidth, window.innerWidth * 0.6)
+          const lh = pickLabel.offsetHeight || 21
+          const gap = 6
+          const above = box.y - lh - gap
+          const top = above >= 4 ? above : box.y + box.h + gap
+          pickLabel.style.left =
+            clamp(box.x, 4, Math.max(4, window.innerWidth - lw - 4)) + 'px'
+          pickLabel.style.top =
+            clamp(top, 4, Math.max(4, window.innerHeight - lh - 4)) + 'px'
+        }
+
+        function clearHover() {
+          hoverTarget = null
+          renderPick()
+        }
+
+        /** Drop everything the hover probe knows about the window under it. */
+        function resetHoverProbe() {
+          hoverTarget = null
+          hoverWindow = null
+          hoverElements = []
+          hoverElementsHandle = 0
+          hoverPendingPoint = null
+          renderPick()
+        }
+
+        /** Ask the OS which window is under a page point. */
+        async function probeWindowAtPoint(p) {
+          if (!host || !host.probeWindow || !display) return null
+          const screen = pagePointToScreen(p.x, p.y)
+          const seq = ++hoverWindowSeq
+          let res = null
+          try {
+            res = await host.probeWindow(screen.x, screen.y)
+          } catch {
+            return null
+          }
+          // A reply that arrives after a newer probe is stale: the pointer has
+          // moved on, and painting the old window would outline the wrong one.
+          if (seq !== hoverWindowSeq) return null
+          if (!res || !res.ok || !res.window) {
+            hoverWindow = null
+            return null
+          }
+          const page = screenRectToPage(res.window.rect)
+          if (!page) {
+            hoverWindow = null
+            return null
+          }
+          hoverWindow = {
+            handle: res.window.handle,
+            title: res.window.title || '',
+            rect: page,
+            screenRect: res.window.rect,
+          }
+          return hoverWindow
+        }
+
+        /** Fetch the controls of a window (once per window). */
+        async function loadHoverElements(handle) {
+          if (!host || !host.probeElements || !handle) return
+          if (hoverElementsHandle === handle && hoverElements.length > 0) return
+          const seq = ++hoverElementSeq
+          let res = null
+          try {
+            res = await host.probeElements(handle)
+          } catch {
+            return
+          }
+          if (seq !== hoverElementSeq) return
+          const list = []
+          if (res && res.ok && Array.isArray(res.elements)) {
+            for (const el of res.elements) {
+              const rect = screenRectToPage(el.rect)
+              if (!rect) continue
+              list.push({ rect, name: el.name || '', role: el.role || '' })
+            }
+          }
+          hoverElements = list
+          hoverElementsHandle = handle
+        }
+
+        /** Index of the smallest control containing a page point, or -1. */
+        function elementAtPoint(p) {
+          let best = -1
+          let bestArea = Infinity
+          for (let i = 0; i < hoverElements.length; i += 1) {
+            const r = hoverElements[i].rect
+            if (p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h) continue
+            const area = r.w * r.h
+            if (area < bestArea) {
+              bestArea = area
+              best = i
+            }
+          }
+          return best
+        }
+
+        /**
+         * Recompute the hover candidate for a page point.
+         *
+         * Called on every pointer move while the pointer is not over the
+         * current selection (or while picking controls, which works everywhere
+         * including inside the selection). The window probe is a round trip to
+         * another process, so it is throttled: one request in flight, and the
+         * newest point is asked for when the reply arrives.
+         */
+        function updateHoverAt(p) {
+          if (!canPick) return
+          if (hoverProbing) {
+            hoverPendingPoint = p
+            return
+          }
+          hoverProbing = true
+          void (async () => {
+            try {
+              const before = hoverWindowSeq
+              const win = await probeWindowAtPoint(p)
+              // A newer probe took over while this one was in flight (a click
+              // or a level switch): let that one draw, do not clobber it.
+              if (hoverWindowSeq !== before + 1) return
+              if (!win) {
+                // No window under the pointer (empty desktop): the whole screen
+                // is the target, so a click selects fullscreen — there is no
+                // "nothing to pick" state any more.
+                hoverTarget = screenTarget()
+                renderPick()
+                return
+              }
+              if (pickLevel === 'window') {
+                hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
+                renderPick()
+                return
+              }
+              await loadHoverElements(win.handle)
+              if (hoverWindowSeq !== before + 1) return
+              applyElementHover(p, win)
+            } finally {
+              hoverProbing = false
+              const next = hoverPendingPoint
+              hoverPendingPoint = null
+              if (next) updateHoverAt(next)
+            }
+          })()
+        }
+
+        /** Element-level hover: smallest control under `p`, else the window. */
+        function applyElementHover(p, win) {
+          const idx = elementAtPoint(p)
+          if (idx >= 0) {
+            const el = hoverElements[idx]
+            hoverTarget = {
+              kind: 'element',
+              rect: el.rect,
+              label: el.role && el.name ? `${el.role} · ${el.name}` : el.role || el.name || '',
+            }
+          } else {
+            // No control under the pointer (padding, a canvas, a game): the
+            // whole window stays the target so the hover never goes blank.
+            hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
+          }
+          renderPick()
+        }
+
+        /** The whole captured display as a hover candidate (nothing to pick). */
+        function screenTarget() {
+          return {
+            kind: 'screen',
+            rect: { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight },
+            label: '',
+          }
+        }
+
+        /**
+         * A click with no drag: select the hover candidate as the region.
+         *
+         * This is the Snipaste click: whatever is outlined under the pointer
+         * becomes the selection. Returns false when there is nothing to pick.
+         */
+        async function commitHoverClick(p) {
+          if (!canPick) return false
+          if (!hoverTarget) {
+            // The pointer may have gone straight from press to release with no
+            // move in between: resolve once, then commit.
+            const win = await probeWindowAtPoint(p)
+            if (!win) {
+              // Nothing under the pointer: the whole screen is the selection.
+              hoverTarget = screenTarget()
+            } else if (pickLevel === 'element') {
+              await loadHoverElements(win.handle)
+              applyElementHover(p, win)
+            } else {
+              hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
+            }
+          }
+          const target = hoverTarget
+          if (!target) return false
+          clearAnnotations()
+          sel = { x: target.rect.x, y: target.rect.y, w: target.rect.w, h: target.rect.h }
+          mode = 'idle'
+          drag = null
+          updateSelDom()
+          drawDim()
+          drawInk()
+          showBar()
+          // Window level: the pointer is now inside the selection, so the
+          // hover outline has done its job. Control level keeps hovering so
+          // the next control can be picked straight away.
+          if (pickLevel !== 'element') clearHover()
+          return true
+        }
+
+        /** Leave control level; window hover resumes. */
+        function setPickLevel(level) {
+          if (pickLevel === level) return
+          pickLevel = level === 'element' ? 'element' : 'window'
+          hoverTarget = null
+          renderPick()
+          const pickBtn = bar.querySelector('[data-action="pick"]')
+          if (pickBtn) pickBtn.classList.toggle('on', pickLevel === 'element')
+          if (!sel) {
+            hint.textContent =
+              pickLevel === 'element'
+                ? labels.pickElementHint || '移到控件上单击选中 · Tab 换窗口'
+                : labels.pickWindowHint || '移到窗口上单击选中 · Tab 选控件'
+          }
         }
 
         function rectBetween(a, b) {
@@ -1248,6 +1677,12 @@
           }
           if (a.type === 'arrow') {
             return distToSegment(p, { x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }) <= Math.max(8, a.width + pad)
+          }
+          if (a.type === 'number') {
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2) + pad
+            return Math.hypot(p.x - cx, p.y - cy) <= r
           }
           if (a.type === 'pen' || a.type === 'mosaic') {
             const tol = Math.max(6, a.width / 2 + pad)
@@ -1544,6 +1979,19 @@
             the change was applied — a text block that cannot grow any bigger
             inside the region keeps its size instead of losing its last line. */
         function adjustAnnotationWeight(a, delta) {
+          if (a.type === 'number') {
+            // The wheel scales the badge itself (the digit grows with the
+            // circle), the same way Snipaste resizes a stamped number.
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2)
+            const nr = clamp(r + delta, 6, 200)
+            a.x1 = cx - nr
+            a.y1 = cy - nr
+            a.x2 = cx + nr
+            a.y2 = cy + nr
+            return true
+          }
           if (a.type !== 'text') {
             a.width = clamp(a.width + delta, 1, 30)
             return true
@@ -1599,6 +2047,26 @@
             openTextInput(insideSel(p))
             return
           }
+          if (tool === 'number') {
+            // One click = one badge, no drag. Snipaste behaviour: the text
+            // area of the badge is dropped at the pointer and the counter
+            // goes up, so repeated clicks number 1, 2, 3…
+            const q = insideSel(p)
+            const half = Math.max(9, Math.round(lineWidth * 2.5))
+            annotations.push({
+              type: 'number',
+              x1: q.x - half,
+              y1: q.y - half,
+              x2: q.x + half,
+              y2: q.y + half,
+              color,
+              width: lineWidth,
+              number: nextNumber++,
+            })
+            drawInk()
+            scheduleFrame(updateElBox)
+            return
+          }
           const q = insideSel(p)
           mode = 'drawing'
           drag = { start: q }
@@ -1645,11 +2113,12 @@
         const pickCanvas = document.createElement('canvas')
         const pickCtx = pickCanvas.getContext('2d', { willReadFrequently: true })
         /** Pixels across the magnifier: the centre one is the sampled pixel.
-            Few cells over a large box = the grain the user must see to aim at
-            one pixel; 9 cells at ~20px each reads as Snipaste does. */
+            Keep it small and compact — it tags along beside the pointer and
+            must not hide the surface being sampled; 9 cells at ~12px still
+            show the grain needed to aim at one pixel. */
         const PICK_CELLS = 9
         /** The magnifier's CSS size; the backing store follows devicePixelRatio. */
-        const PICK_SIZE = 180
+        const PICK_SIZE = 108
         const pickEl = document.getElementById('pik')
         const pickView = document.getElementById('pikCanvas')
         const pickValue = document.getElementById('pikValue')
@@ -1828,8 +2297,8 @@
           if (!pickBoxSize) pickBoxSize = { w: pickEl.offsetWidth, h: pickEl.offsetHeight }
           const w = pickBoxSize.w
           const h = pickBoxSize.h
-          const left = p.x + 18 + w <= window.innerWidth - 8 ? p.x + 18 : Math.max(8, p.x - 18 - w)
-          const top = p.y + 18 + h <= window.innerHeight - 8 ? p.y + 18 : Math.max(8, p.y - 18 - h)
+          const left = p.x + 14 + w <= window.innerWidth - 8 ? p.x + 14 : Math.max(8, p.x - 14 - w)
+          const top = p.y + 14 + h <= window.innerHeight - 8 ? p.y + 14 : Math.max(8, p.y - 14 - h)
           pickEl.style.left = `${left}px`
           pickEl.style.top = `${top}px`
         }
@@ -1859,11 +2328,20 @@
           e.preventDefault()
           if (document.activeElement === textInput) commitText()
           const p = point(e)
+          // Control level: a click picks the outlined control, even inside the
+          // current region — that is what the level exists for.
+          if (pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element') {
+            void commitHoverClick(p)
+            return
+          }
           if (sel && inside(p)) {
             // Pressing an element that is already placed picks it and drags
             // it, whatever tool is active; pressing anywhere else draws, or
             // moves the region with the pointer tool.
-            const hit = annotationAt(p)
+            // The number tool always drops a new badge, even on top of an
+            // existing annotation: the click IS the action. Move a badge with
+            // the select tool.
+            const hit = tool === 'number' ? null : annotationAt(p)
             if (hit) {
               if (tool === 'text') commitText()
               selectAnnotation(hit.index)
@@ -1896,13 +2374,28 @@
         window.addEventListener('pointermove', (e) => {
           const p = point(e)
           const overBar = !!(e.target.closest && e.target.closest('#bar'))
-          const drawing = tool !== 'select' && tool !== 'text'
+          lastPointer = p
+          // Hover outline (Snipaste): whatever window / control the pointer is
+          // over is outlined at once. Suppressed over the toolbar, while a
+          // region drag is in flight, and inside the current region at window
+          // level (there the region's own handles take over).
+          if (!overBar) {
+            if (drag && mode === 'selecting') {
+              clearHover()
+            } else if (sel && inside(p) && pickLevel !== 'element') {
+              clearHover()
+            } else {
+              updateHoverAt(p)
+            }
+          }
+          const drawing = tool !== 'select' && tool !== 'text' && tool !== 'number'
           updatePicker(e, p)
           if (!drag) {
             // Drawing tools hide the OS crosshair in favour of the brush
             // circle; select/text keep their own cursor. Any tool shows
             // "move" over a placed element, which is where a drag grabs it.
-            const hit = !overBar && sel && inside(p) ? annotationAt(p) : null
+            const hit =
+              !overBar && sel && inside(p) && tool !== 'number' ? annotationAt(p) : null
             hoverIndex = hit ? hit.index : -1
             updateHoverBox()
             const overAnno = !!hit
@@ -1939,6 +2432,7 @@
 
         stage.addEventListener('pointerleave', () => {
           brushCursor.hidden = true
+          clearHover()
           hidePicker()
           // The cue must not linger after the pointer leaves the window: it
           // would be redrawn by the next resize or wheel as a stale outline.
@@ -1965,8 +2459,10 @@
             // A region that never got a size is not a region: leaving it made
             // the dim cover the screen with no hint and no box.
             sel = sel && sel.w >= 4 && sel.h >= 4 ? sel : null
-            if (sel) showBar()
-            else hideBar()
+            if (sel) {
+              clearHover()
+              showBar()
+            } else hideBar()
             updateSelDom()
             drawDim()
             drawInk()
@@ -1991,10 +2487,18 @@
           const p = point(e)
           if (mode === 'selecting') {
             sel = rectBetween(drag.start, p)
+            // A press-and-release without a drag is a click: it selects the
+            // window (or control) under the pointer, Snipaste-style. A real
+            // drag stays the manual region selection.
             if (sel.w < 4 || sel.h < 4) {
               sel = null
               hideBar()
+              void commitHoverClick(p).then((picked) => {
+                if (!picked && !sel) hint.hidden = false
+                else hint.hidden = true
+              })
             } else {
+              clearHover()
               showBar()
             }
             updateSelDom()
@@ -2078,7 +2582,8 @@
           for (const btn of bar.querySelectorAll('[data-tool]')) {
             btn.classList.toggle('on', btn.dataset.tool === next)
           }
-          stage.style.cursor = next === 'select' ? 'default' : next === 'text' ? 'crosshair' : 'none'
+          stage.style.cursor =
+            next === 'select' ? 'default' : next === 'text' || next === 'number' ? 'crosshair' : 'none'
           // The eyedropper is the pointer tool's, so leaving it drops the
           // magnifier at once instead of waiting for the next mouse move.
           if (next !== 'select') hidePicker()
@@ -2141,11 +2646,21 @@
 
         setLineWidth(lineWidth)
 
+        /** Next badge number = highest remaining badge + 1 (undo reuses it). */
+        function syncNextNumber() {
+          let max = 0
+          for (const a of annotations) if (a.type === 'number' && a.number > max) max = a.number
+          nextNumber = max + 1
+        }
+
         function undo() {
           // Undo while a gesture is in flight would re-point drag.index at a
           // different element and then drag THAT one: refuse until it ends.
           if (drag || annotations.length === 0) return
           annotations.pop()
+          // Undoing a numbered badge gives its number back to the next click:
+          // the user expects Ctrl+Z to be a true undo, number included.
+          syncNextNumber()
           if (selectedIndex >= annotations.length) selectedIndex = -1
           if (hoverIndex >= annotations.length) hoverIndex = -1
           updateElBox()
@@ -2154,6 +2669,17 @@
         }
 
         bar.querySelector('[data-action="undo"]').addEventListener('click', undo)
+
+        // 「选控件」toggles control level: hovering then outlines the control
+        // under the pointer (inside a window) instead of the whole window.
+        bar.querySelector('[data-action="pick"]').addEventListener('click', () => {
+          if (!canPick) return
+          setPickLevel(pickLevel === 'element' ? 'window' : 'element')
+          if (lastPointer && !(sel && inside(lastPointer) && pickLevel !== 'element')) {
+            clearHover()
+            updateHoverAt(lastPointer)
+          }
+        })
 
         // ── export and host actions ──────────────────────────────────────────
 
@@ -2257,7 +2783,7 @@
 
         // ── keyboard ─────────────────────────────────────────────────────────
 
-        const TOOL_KEYS = { v: 'select', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic' }
+        const TOOL_KEYS = { v: 'select', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic', n: 'number' }
 
         document.addEventListener('keydown', (e) => {
           if (document.activeElement === textInput) return
@@ -2275,6 +2801,17 @@
           if (!mod && !e.altKey && (e.key === 'c' || e.key === 'C') && picked) {
             e.preventDefault()
             void copyPickedColor()
+            return
+          }
+          if (e.key === 'Tab' && canPick) {
+            // Tab flips between the whole window and the controls inside it —
+            // the two levels the OS can name.
+            e.preventDefault()
+            setPickLevel(pickLevel === 'element' ? 'window' : 'element')
+            if (lastPointer) {
+              clearHover()
+              updateHoverAt(lastPointer)
+            }
             return
           }
           if (e.key === 'Escape') {
@@ -2333,6 +2870,16 @@
           }
           resizeCanvases()
           sizePickCanvas()
+          // Boxes were converted against the old page size: re-project the
+          // window and drop the control list rather than draw either at the
+          // wrong place.
+          if (hoverWindow && hoverWindow.screenRect) {
+            hoverWindow.rect = screenRectToPage(hoverWindow.screenRect) || hoverWindow.rect
+          }
+          hoverElements = []
+          hoverElementsHandle = 0
+          hoverTarget = null
+          renderPick()
           drawDim()
           drawInk()
           updateSelDom()
@@ -2350,6 +2897,8 @@
             return
           }
           labels = data.labels || {}
+          display = data.display || null
+          canPick = data.pick === true
           applyLabels()
           shot.addEventListener('load', () => {
             scaleX = shot.naturalWidth / Math.max(1, window.innerWidth)
@@ -2358,6 +2907,12 @@
             preparePicker()
             drawDim()
             drawInk()
+            // With the probe the picker opens in hover mode: pointing at a
+            // window outlines it at once and a click selects it. Without it
+            // the picker keeps its original drag-a-region behaviour.
+            if (canPick) {
+              hint.textContent = labels.pickWindowHint || '移到窗口上单击选中 · Tab 选控件'
+            }
             host.shown()
           })
           shot.addEventListener('error', () => {

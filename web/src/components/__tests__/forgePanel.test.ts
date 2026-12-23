@@ -97,18 +97,22 @@ vi.mock('@/composables/useForge', () => ({
     comments: { value: [] },
     loading: { value: false },
     loadingComments: { value: false },
+    refreshing: { value: false },
     error: { value: null },
     hasMoreComments: { value: false },
     open: vi.fn(),
     loadOlderComments: vi.fn(),
+    refresh: vi.fn(),
     close: vi.fn(),
   }),
   useForgePipelineDetail: () => ({
     run: { value: null },
     jobs: { value: [] },
     loading: { value: false },
+    refreshing: { value: false },
     error: { value: null },
     open: vi.fn(),
+    refresh: vi.fn(),
     close: vi.fn(),
   }),
 }))
@@ -298,7 +302,7 @@ async function mountOnIssues() {
     global: globalOpts,
   })
   await new Promise(r => setTimeout(r, 0))
-  await wrapper.findAll('.forge-tab')[1].trigger('click')
+  await wrapper.findAll('.panel-tab')[1].trigger('click')
   await new Promise(r => setTimeout(r, 0))
   return wrapper
 }
@@ -388,7 +392,7 @@ describe('ForgePanelContent', () => {
       global: globalOpts,
     })
     await new Promise(r => setTimeout(r, 0))
-    await prs.findAll('.forge-tab')[2].trigger('click')
+    await prs.findAll('.panel-tab')[2].trigger('click')
     await new Promise(r => setTimeout(r, 0))
     expect(prs.find('.forge-search input').attributes('placeholder')).toBe('Search pull requests')
   })
@@ -449,11 +453,11 @@ describe('ForgePanelContent', () => {
     state.items.value = []
     const wrapper = await mountOnIssues()
     await new Promise(r => setTimeout(r, 0))
-    // Three connected page tabs, matching the stats panel tab bar. Pipelines is
+    // Four connected page tabs in the shared PanelTabBar. Pipelines is
     // a peer of Issues and PRs: a CI run is neither, and it needs its own
     // filters, so it cannot be a chip or a filter inside another tab.
-    expect(wrapper.find('.forge-tabs').exists()).toBe(true)
-    const tabs = wrapper.findAll('.forge-tab')
+    expect(wrapper.find('.panel-tab-bar').exists()).toBe(true)
+    const tabs = wrapper.findAll('.panel-tab')
     expect(tabs).toHaveLength(4)
     // The retired segmented-control markup must be gone.
     expect(wrapper.find('.forge-segment').exists()).toBe(false)
@@ -492,7 +496,7 @@ describe('ForgePanelContent', () => {
     })
     await new Promise(r => setTimeout(r, 0))
 
-    const tabs = wrapper.findAll('.forge-tab')
+    const tabs = wrapper.findAll('.panel-tab')
     await tabs[3].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
@@ -520,7 +524,7 @@ describe('ForgePanelContent', () => {
       global: globalOpts,
     })
     await new Promise(r => setTimeout(r, 0))
-    await wrapper.findAll('.forge-tab')[3].trigger('click')
+    await wrapper.findAll('.panel-tab')[3].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
     const row = wrapper.find('.forge-pipeline-row')
@@ -547,7 +551,7 @@ describe('ForgePanelContent', () => {
       global: globalOpts,
     })
     await new Promise(r => setTimeout(r, 0))
-    await wrapper.findAll('.forge-tab')[3].trigger('click')
+    await wrapper.findAll('.panel-tab')[3].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
     // A run has no open/closed state and no assignee, so there must be no
@@ -571,7 +575,7 @@ describe('ForgePanelContent', () => {
       global: globalOpts,
     })
     await new Promise(r => setTimeout(r, 0))
-    await wrapper.findAll('.forge-tab')[3].trigger('click')
+    await wrapper.findAll('.panel-tab')[3].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
     // A busy repository produces far more green runs than anyone wants to
@@ -591,7 +595,7 @@ describe('ForgePanelContent', () => {
     state.type.value = 'issue'
     const wrapper = await mountOnIssues()
     await new Promise(r => setTimeout(r, 0))
-    let tabs = wrapper.findAll('.forge-tab')
+    let tabs = wrapper.findAll('.panel-tab')
     // Index 0 is the unread tab; this test is on Issues (index 1).
     expect(tabs[0].classes()).not.toContain('active')
     expect(tabs[1].classes()).toContain('active')
@@ -624,7 +628,7 @@ describe('ForgePanelContent', () => {
     // Drop the mount-time refresh so only the click's effect is observed.
     mockLoad.mockClear()
 
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
     expect(mockLoad, 'entering the Issues tab must fetch its list').toHaveBeenCalled()
@@ -646,7 +650,7 @@ describe('ForgePanelContent', () => {
     mockLoad.mockClear()
     mockSetType.mockClear()
 
-    await wrapper.findAll('.forge-tab')[2].trigger('click')
+    await wrapper.findAll('.panel-tab')[2].trigger('click')
     await new Promise(r => setTimeout(r, 0))
 
     expect(mockSetType).toHaveBeenCalledWith('pr')
@@ -670,7 +674,7 @@ describe('ForgePanelContent', () => {
     expect(html).toContain('lucide-circle-question-mark')
     expect(html).toContain('lucide-git-pull-request')
     expect(html).toContain('lucide-activity')
-    const tabs = wrapper.findAll('.forge-tab')
+    const tabs = wrapper.findAll('.panel-tab')
     expect(tabs[0].find('.lucide-rss').exists(), 'overview tab uses the rss glyph').toBe(true)
     expect(tabs[1].find('.lucide-circle-question-mark').exists(), 'issues tab uses the question-mark glyph').toBe(true)
     expect(tabs[2].find('.lucide-git-pull-request').exists(), 'PR tab uses the pull-request glyph').toBe(true)
@@ -897,7 +901,7 @@ describe('ForgePanelContent', () => {
       global: globalOpts,
     })
     await new Promise(r => setTimeout(r, 0))
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await new Promise(r => setTimeout(r, 0))
     await wrapper.find('.forge-row').trigger('click')
     // Even with a detail open, an inactive tab must not swallow the back press.
@@ -1144,7 +1148,7 @@ describe('ForgePanelContent unread tab', () => {
 
     expect(wrapper.find('.overview-stub').exists()).toBe(true)
     // The unread tab is first, so it is the one marked active.
-    expect(wrapper.findAll('.forge-tab')[0].classes()).toContain('active')
+    expect(wrapper.findAll('.panel-tab')[0].classes()).toContain('active')
   })
 
   it('switching to the overview tab does NOT pass it to items.setType', async () => {
@@ -1157,11 +1161,11 @@ describe('ForgePanelContent unread tab', () => {
     await flushPromises()
 
     // Go to Issues, then back to unread.
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
     mockSetType.mockClear()
 
-    await wrapper.findAll('.forge-tab')[0].trigger('click')
+    await wrapper.findAll('.panel-tab')[0].trigger('click')
     await flushPromises()
 
     expect(mockSetType).not.toHaveBeenCalled()
@@ -1177,7 +1181,7 @@ describe('ForgePanelContent unread tab', () => {
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ForgeOverviewList' }).props('active')).toBe(true)
 
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ForgeOverviewList' }).exists()).toBe(false)
   })
@@ -1248,7 +1252,7 @@ describe('ForgePanelContent unread tab', () => {
     // the PR list — not the Pipelines list — is what proves the switch happened.
     await detail.vm.$emit('back')
     await flushPromises()
-    const tabs = wrapper.findAll('.forge-tab')
+    const tabs = wrapper.findAll('.panel-tab')
     expect(tabs).toHaveLength(4)
     expect(tabs[2].classes(), 'the PR tab must be the selected one').toContain('active')
     expect(tabs[3].classes()).not.toContain('active')
@@ -1283,7 +1287,7 @@ describe('ForgePanelContent unread tab', () => {
     // Closing lands on the Pipelines tab, not back on the PR list.
     await pipeDetail.vm.$emit('back')
     await flushPromises()
-    const tabs = wrapper.findAll('.forge-tab')
+    const tabs = wrapper.findAll('.panel-tab')
     expect(tabs[3].classes(), 'the Pipelines tab must be the selected one').toContain('active')
   })
 
@@ -1339,12 +1343,12 @@ describe('ForgePanelContent unread tab', () => {
     // 动态 tab is the default; its list is stubbed, so drive the real list's
     // empty branch through the panel's own issue/pipeline tabs instead.
     // Issues (index 1) with an empty list.
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
     expect(emptyGlyph(), 'issues empty state').toContain('circle-question-mark')
 
     // Pipelines (index 3).
-    await wrapper.findAll('.forge-tab')[3].trigger('click')
+    await wrapper.findAll('.panel-tab')[3].trigger('click')
     await flushPromises()
     expect(emptyGlyph(), 'pipeline empty state').toContain('activity')
   })
@@ -1362,7 +1366,7 @@ describe('ForgePanelContent unread tab', () => {
       global: opts,
     })
     await flushPromises()
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.empty-state__icon').attributes('class')).toContain('git-pull-request')
@@ -1498,7 +1502,7 @@ describe('ForgePanelContent header refresh spin', () => {
       global: opts,
     })
     await flushPromises()
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
 
     expect(spinning(wrapper)).toBe(true)
@@ -1513,7 +1517,7 @@ describe('ForgePanelContent header refresh spin', () => {
       global: opts,
     })
     await flushPromises()
-    await wrapper.findAll('.forge-tab')[3].trigger('click')
+    await wrapper.findAll('.panel-tab')[3].trigger('click')
     await flushPromises()
 
     expect(spinning(wrapper)).toBe(true)
@@ -1539,7 +1543,7 @@ describe('ForgePanelContent header refresh spin', () => {
       global: opts,
     })
     await flushPromises()
-    await wrapper.findAll('.forge-tab')[1].trigger('click')
+    await wrapper.findAll('.panel-tab')[1].trigger('click')
     await flushPromises()
 
     expect(spinning(wrapper)).toBe(false)

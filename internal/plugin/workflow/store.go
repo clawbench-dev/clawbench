@@ -92,8 +92,6 @@ type RunNode struct {
 type RunState struct {
 	// EdgeCounts 是每条边被走了几次（回边上限用它）。
 	EdgeCounts map[string]int `json:"edgeCounts,omitempty"`
-	// Reworks 是每个打回目标的返工次数。
-	Reworks map[string]int `json:"reworks,omitempty"`
 	// Counted 是已计入进度分子的节点（只增不减，规格 10.1）。
 	Counted map[string]bool `json:"counted,omitempty"`
 	// Verdicts 是每条边最近一次的判定（走了/没走），就绪判定读它。
@@ -119,9 +117,6 @@ type RunState struct {
 func (s *RunState) ensure() {
 	if s.EdgeCounts == nil {
 		s.EdgeCounts = map[string]int{}
-	}
-	if s.Reworks == nil {
-		s.Reworks = map[string]int{}
 	}
 	if s.Counted == nil {
 		s.Counted = map[string]bool{}
@@ -692,18 +687,26 @@ func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
 	return scanRunNode(row)
 }
 
-// nodeRowWithSession 取某节点指定轮次（iteration=nil 取最新）带会话的记录。
-func nodeRowWithSession(runID, nodeID string, iteration *int) (*RunNode, error) {
-	if iteration == nil {
-		return latestNodeWithSession(runID, nodeID)
+// nodeSessionForRun 取某节点在本运行里可复用的节点会话（2026-12-23 方案）。
+//
+// 一个节点在一次运行里只建一条节点会话：循环多轮、回答提问续跑、手动重跑
+// 都复用它。自动失败重试（attempt > 0）的执行不算——它要新开一条，见
+// docs/plans/2026-12-23-workflow-node-single-session-design.md。
+func nodeSessionForRun(runID, nodeID string) (string, error) {
+	var sid string
+	err := readDB().QueryRow(
+		`SELECT session_id FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND attempt = 0 AND session_id != ''
+		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
+		runID, nodeID,
+	).Scan(&sid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	row := readDB().QueryRow(
-		`SELECT `+runNodeCols+` FROM workflow_run_nodes
-		  WHERE run_id = ? AND node_id = ? AND iteration = ? AND session_id != ''
-		  ORDER BY exec_seq DESC LIMIT 1`,
-		runID, nodeID, *iteration,
-	)
-	return scanRunNode(row)
+	if err != nil {
+		return "", err
+	}
+	return sid, nil
 }
 
 // allNodeSessions 返回某次运行用过的全部节点会话（去重；暂停/取消时全部尝试取消）。
@@ -752,6 +755,27 @@ func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 	rows, err := readDB().Query(
 		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
 		workflowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// activeRunIDsForSession 返回某条运行会话对应的未结束运行 id（会话归档/删除时取消）。
+func activeRunIDsForSession(sessionID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		sessionID,
 	)
 	if err != nil {
 		return nil, err
