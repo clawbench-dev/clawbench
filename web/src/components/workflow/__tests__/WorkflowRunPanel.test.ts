@@ -50,15 +50,18 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: false })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
+    // 底部操作栏已经拆到 WorkflowRunFooter（挂在 ChatPanelContent 的输入框下面），
+    // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     // 非运行会话不该去查运行详情。
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the status bar and footer for a run session', () => {
+  it('shows the status bar for a run session (the footer lives in WorkflowRunFooter)', () => {
     const wrapper = mountPanel({ enabled: true })
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
-    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
+    // 底栏从面板里拆出去了：输入框得在它上面，面板是输入框之上的那一块。
+    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
   })
 
@@ -79,31 +82,4 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
   })
 
-  it('keeps a pause button while running and calls pauseRun', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({ id: 'run-1', sessionId: 's1', status: 'running', totalNodes: 2, doneNodes: 0, skippedNodes: 0, nodes: [] })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-    const btn = wrapper.find('[data-action="workflow-run-pause"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    await flushPromises()
-    expect(mockPauseRun).toHaveBeenCalledWith('run-1')
-    wrapper.unmount()
-  })
-
-  it('shows a continue button when paused and calls resumeRun', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({ id: 'run-1', sessionId: 's1', status: 'paused', totalNodes: 2, doneNodes: 1, skippedNodes: 0, nodes: [] })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-    const btn = wrapper.find('[data-action="workflow-run-resume"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    await flushPromises()
-    expect(mockResumeRun).toHaveBeenCalledWith('run-1')
-    wrapper.unmount()
-  })
 })

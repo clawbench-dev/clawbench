@@ -315,6 +315,17 @@
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
     />
 
+    <!-- 工作流运行会话的底部操作栏：必须在输入框的下面（不是上面）。会话列表
+         胶囊 + 状态提示 + 暂停 / 继续 / 取消；运行详情由 WorkflowRunPanel
+         轮询后经 run-change 交过来。 -->
+    <WorkflowRunFooter
+      v-if="isWorkflowSession"
+      :run="workflowRun"
+      :node-chat="workflowNode"
+      @open-session-list="identity.openSessionTab()"
+      @refresh="onWorkflowFooterRefresh"
+    />
+
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
          height of the pane (not just the message scroller) so the axis still
@@ -510,6 +521,10 @@ import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipe
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
+// 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
+const WorkflowRunFooter = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -3383,6 +3398,15 @@ function onWorkflowConfirmSubmitted() {
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
+}
+
+/**
+ * 底部操作栏的暂停 / 继续 / 取消成功之后：让面板立刻重拉一次运行详情
+ * （不等下一次轮询），并顺带重放历史。
+ */
+function onWorkflowFooterRefresh() {
+    void runPanelRef.value?.reload?.(true)
+    onWorkflowRunStatusChanged()
 }
 
 const runPanelRef = ref(null)

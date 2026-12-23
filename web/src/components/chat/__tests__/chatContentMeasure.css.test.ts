@@ -52,7 +52,7 @@ const PLAN = readWebFile('src/components/chat/PlanPanel.vue')
 const TEAM = readWebFile('src/components/chat/TeamPanel.vue')
 const QUEUED = readWebFile('src/components/chat/QueuedMessageBar.vue')
 const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
-const WORKFLOW_FOOTER = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+const WORKFLOW_FOOTER = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
 const APP = readWebFile('src/App.vue')
 const SHARE = readWebFile('src/share/SessionShareView.vue')
 
