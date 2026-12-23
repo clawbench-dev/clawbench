@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import MenuSelect from '../MenuSelect.vue'
 
@@ -282,5 +284,19 @@ describe('MenuSelect', () => {
     await wrapper.find('.menu-select').trigger('click')
     await wrapper.findAll('.menu-select-item')[1].trigger('click')
     expect(wrapper.find('.menu-select-list').exists()).toBe(false)
+  })
+
+  // 行样式要能作用到调用方通过 `options` 插槽传入的行：插槽内容带的是调用方
+  // 的 scope id，普通 scoped 规则选不中，必须走 :deep，否则自定义下拉的行会退回
+  // 浏览器默认按钮样式（收缩、居中、并排换行）。
+  it('styles rows supplied through the options slot with :deep', () => {
+    const src = readFileSync(join(process.cwd(), 'web/src/components/common/MenuSelect.vue'), 'utf8')
+    for (const cls of ['menu-select-item', 'menu-select-item-label', 'menu-select-item-check']) {
+      expect(src, `${cls} needs a :deep rule`).toMatch(
+        new RegExp(`\\.${cls},\\n\\.menu-select-list :deep\\(\\.${cls}\\)`),
+      )
+    }
+    expect(src).toMatch(/\.menu-select-list :deep\(\.menu-select-item\.active\)/)
+    expect(src).toMatch(/\.menu-select-label,\n\.menu-select :deep\(\.menu-select-label\)/)
   })
 })
