@@ -56,7 +56,7 @@
 - 子命令：`pair` / `run` / `status` / `unpair` / `fingerprint`。
 - `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe` / `scan` / `stream_*`（TCP 拨号与串口），不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - 自签名 HTTPS：`fingerprint --server https://…` 打印服务端叶证书 SHA-256（与设置页「证书指纹（SHA-256）」一致），用户核对后 `pair --fingerprint <hex>` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符报错并停止，不静默信任。
-- 平台表（`internal/handler/connection_connector.go` 的 `connectorPlatforms`）是闭合集合：`linux-amd64` / `linux-arm64` / `windows-amd64` / `darwin-amd64` / `darwin-arm64`，对应产物名 `clawbench-bridge-<platform>[.exe]`。
+- 平台表（`internal/handler/connection_connector.go` 的 `connectorPlatforms`）是闭合集合：`linux-amd64` / `linux-arm64` / `windows-amd64` / `darwin-amd64` / `darwin-arm64`，对应磁盘上的产物名 `clawbench-bridge-<platform>[.exe]`；**下载给用户的文件名统一是 `clawbench-bridge`（Windows 为 `clawbench-bridge.exe`）**，与配对命令 `./clawbench-bridge` 对得上，下载完不用改名就能直接执行。
 - 下载：`GET /bridge/` 是公开纯 HTML 下载/配对说明页；`GET /api/connections/bridge/release` 只列实际存在的构建（查找 `{data-dir}/bridge/` 或服务端可执行文件同目录）及 SHA256；`GET /api/connections/bridge/download?platform=<枚举之一>` 只发固定文件（表外平台或缺失文件 404，不拼路径）。`build.sh` 交叉编译五个平台（`CGO_ENABLED=0`）。
 
 ## 原生客户端接入
