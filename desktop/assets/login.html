@@ -50,6 +50,9 @@
       splash_initializing: 'Initializing app…',
       splash_cancel: 'Cancel connection',
       window_close: 'Close',
+      window_minimize: 'Minimize',
+      window_maximize: 'Maximize',
+      window_restore: 'Restore',
       // Version-mismatch gate. The desktop and server versions differ in either
       // direction, so the wording must not assume the app is the older side —
       // the two `_older`/`_newer` variants cover that.
@@ -103,6 +106,9 @@
       splash_initializing: '正在初始化应用…',
       splash_cancel: '取消连接',
       window_close: '关闭',
+      window_minimize: '最小化',
+      window_maximize: '最大化',
+      window_restore: '向下还原',
       // Version-mismatch gate. See the en block for why the wording is split by
       // direction rather than assuming the app is older.
       version_mismatch_title: '版本不一致',
@@ -809,12 +815,28 @@
     user-select: text;
   }
 
-  /* Window close, for the frameless Windows/Linux shell. Pinned to the window's
-     top-right — the same corner the native controls occupy on those platforms. */
-  .window-close {
+  /* Window controls, for the frameless Windows/Linux shell. Pinned to the
+     window's top-right — the same corner the native controls occupy on those
+     platforms. Mirrors the header cluster in AppHeader.vue: one tinted block
+     holding minimize / maximize-restore / close, with only the close cell
+     turning red on hover. */
+  .window-controls {
     position: fixed;
     top: 0;
     right: 0;
+    display: flex;
+    z-index: 200;
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-primary));
+    border-radius: 0 0 0 6px;
+    overflow: hidden;
+    -webkit-app-region: no-drag;
+  }
+
+  .window-controls[hidden] {
+    display: none;
+  }
+
+  .window-control {
     width: 46px;
     height: 32px;
     display: flex;
@@ -822,27 +844,33 @@
     justify-content: center;
     padding: 0;
     border: none;
-    border-radius: 0 0 0 6px;
     background: transparent;
     color: var(--text-hint);
     cursor: pointer;
-    z-index: 200;
     transition: background 150ms ease, color 150ms ease;
+    -webkit-app-region: no-drag;
   }
 
-  .window-close svg {
+  .window-control svg {
     width: 15px;
     height: 15px;
+    flex: 0 0 auto;
   }
 
-  .window-close:hover {
+  .window-control:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+
+  .window-control--close:hover {
     background: var(--color-red, #ef4444);
     color: #fff;
   }
 
-  .window-close[hidden] {
-    display: none;
-  }
+  /* Only the glyph matching the window's current state is shown. */
+  .window-control .glyph-restore { display: none; }
+  body.window-maximized .window-control .glyph-maximize { display: none; }
+  body.window-maximized .window-control .glyph-restore { display: block; }
 
   /* Decorative background — matches LoginView.vue */
   .bg-gradient {
@@ -1613,7 +1641,7 @@
        layers inherit `drag` and, when they come last, swallow every click over
        the whole viewport: the splash's cancel button and the version gate's
        buttons all went dead while `elementsFromPoint` still reported the button
-       on top. Elements AFTER them (`.window-close`, the login form) kept working,
+       on top. Elements AFTER them (`.window-controls`, the login form) kept working,
        which is what made the failure look like a frozen dialog rather than a
        layout problem.
 
@@ -1655,18 +1683,39 @@
     </div>
   </div>
 
-  <!-- Window close, for the frameless Windows/Linux shell.
-       This document has no AppHeader, so it is the ONLY way to close the window
-       on first run or when the server is unreachable — without it the window
-       would have no close affordance at all. Hidden unless the host reports
-       app-drawn controls (macOS keeps its traffic lights, and Android is not a
-       window), so it never duplicates a native button. -->
-  <button type="button" class="window-close" id="windowClose" data-i18n-aria-label="window_close" data-i18n-title="window_close" aria-label="Close" title="Close" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-      <line x1="6" y1="6" x2="18" y2="18"/>
-      <line x1="18" y1="6" x2="6" y2="18"/>
-    </svg>
-  </button>
+  <!-- Window controls, for the frameless Windows/Linux shell.
+       This document has no AppHeader, so it is the ONLY way to minimize,
+       maximize or close the window on first run or when the server is
+       unreachable — without it the window would have no affordance at all.
+       Hidden unless the host reports app-drawn controls (macOS keeps its
+       traffic lights, and Android is not a window), so it never duplicates a
+       native button. Same order and glyphs as the header cluster in
+       AppHeader.vue. -->
+  <div class="window-controls" id="windowControls" hidden>
+    <button type="button" class="window-control" id="windowMinimize" data-i18n-aria-label="window_minimize" data-i18n-title="window_minimize" aria-label="Minimize" title="Minimize">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="6" y1="12" x2="18" y2="12"/>
+      </svg>
+    </button>
+    <button type="button" class="window-control" id="windowMaximize" data-i18n-aria-label="window_maximize" data-i18n-title="window_maximize" aria-label="Maximize" title="Maximize">
+      <!-- Hand-drawn to match the header's cluster: lucide's Square sits on a
+           rounder, smaller box than the OS glyphs. Two overlapping squares is
+           the conventional "restore" glyph. -->
+      <svg class="glyph-maximize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="1.5" />
+      </svg>
+      <svg class="glyph-restore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="8" y="8" width="14" height="14" rx="1.5" />
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+      </svg>
+    </button>
+    <button type="button" class="window-control window-control--close" id="windowClose" data-i18n-aria-label="window_close" data-i18n-title="window_close" aria-label="Close" title="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="6" y1="6" x2="18" y2="18"/>
+        <line x1="18" y1="6" x2="6" y2="18"/>
+      </svg>
+    </button>
+  </div>
 
   <div class="content">
     <!-- Brand -->
@@ -1920,22 +1969,77 @@
   }
 
   /**
-   * Reveal and wire the window close button when the host draws its own
-   * controls (frameless Windows/Linux). `hasCustomWindowControls` is absent on
-   * older hosts, macOS and Android — the button stays hidden there, so it never
-   * duplicates a native close button. Runs before DOMContentLoaded so the
-   * button is usable even while the splash overlay is up.
+   * Reveal and wire the window controls when the host draws its own controls
+   * (frameless Windows/Linux). `hasCustomWindowControls` is absent on older
+   * hosts, macOS and Android — the cluster stays hidden there, so it never
+   * duplicates a native title bar. Runs before DOMContentLoaded so the buttons
+   * are usable even while the splash overlay is up.
+   *
+   * The maximize glyph follows the window's real state: the main process pushes
+   * `clawbench-window-state` (see the preload) on every maximize/unmaximize, and
+   * the initial value is queried once here, since the window can already be
+   * maximized at startup.
    */
-  (function initWindowClose() {
-    var btn = document.getElementById('windowClose');
-    if (!btn) return;
+  (function initWindowControls() {
+    var box = document.getElementById('windowControls');
+    if (!box) return;
     var supported = false;
     try { supported = ClawBenchNative.hasCustomWindowControls && ClawBenchNative.hasCustomWindowControls() === true; } catch(e) {}
     if (!supported) return;
-    btn.hidden = false;
-    btn.addEventListener('click', function() {
+    box.hidden = false;
+
+    var minBtn = document.getElementById('windowMinimize');
+    var maxBtn = document.getElementById('windowMaximize');
+    var closeBtn = document.getElementById('windowClose');
+    if (minBtn) minBtn.addEventListener('click', function() {
+      try { ClawBenchNative.windowMinimize(); } catch(e) {}
+    });
+    if (maxBtn) maxBtn.addEventListener('click', function() {
+      try { ClawBenchNative.windowToggleMaximize(); } catch(e) {}
+      // The push over `clawbench-window-state` only reaches the main window's
+      // page, so re-read the state here: the overlay's own document would
+      // otherwise keep the stale glyph after a toggle.
+      try {
+        Promise.resolve(ClawBenchNative.isWindowMaximized && ClawBenchNative.isWindowMaximized())
+          .then(function(value) { if (typeof value === 'boolean') setMaximized(value) })
+          .catch(function() {});
+      } catch(e) {}
+    });
+    if (closeBtn) closeBtn.addEventListener('click', function() {
       try { ClawBenchNative.windowClose(); } catch(e) {}
     });
+
+    function setMaximized(value) {
+      document.body.classList.toggle('window-maximized', !!value);
+      if (!maxBtn) return;
+      // Drop the i18n attributes so a later applyI18n() (the splash overlay
+      // repaints on every show) cannot reset the label back to "maximize".
+      maxBtn.removeAttribute('data-i18n-title');
+      maxBtn.removeAttribute('data-i18n-aria-label');
+      var label = t(value ? 'window_restore' : 'window_maximize');
+      maxBtn.title = label;
+      maxBtn.setAttribute('aria-label', label);
+    }
+
+    // Pushed state wins over the initial read (same reasoning as
+    // useWindowControls.ts): the window can change state while the read is in
+    // flight, and applying the stale snapshot last would show the wrong glyph.
+    var sawPush = false;
+    window.addEventListener('clawbench-window-state', function(event) {
+      var detail = event && event.detail;
+      if (detail && typeof detail.maximized === 'boolean') {
+        sawPush = true;
+        setMaximized(detail.maximized);
+      }
+    });
+    try {
+      Promise.resolve(ClawBenchNative.isWindowMaximized && ClawBenchNative.isWindowMaximized())
+        .then(function(value) {
+          if (sawPush) return;
+          if (typeof value === 'boolean') setMaximized(value);
+        })
+        .catch(function() {});
+    } catch(e) {}
   })();
 
   window.addEventListener('DOMContentLoaded', function() {
