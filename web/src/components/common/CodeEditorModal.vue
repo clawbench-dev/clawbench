@@ -14,6 +14,8 @@
         :placeholder="placeholder"
         @update:model-value="(v: string) => (draft = v)"
       />
+      <!-- 附在编辑区下方的辅助区（例如提示词的变量清单）。 -->
+      <slot name="below" />
     </div>
 
     <template #footer>

@@ -90,14 +90,11 @@ function mountInspector() {
 }
 
 describe('NodeInspector', () => {
-  it('shows inserted prompt variables as hoverable chips with explanations', () => {
+  it('leaves the variable list to the prompt editor drawer (not repeated in the panel)', () => {
     const wrapper = mountInspector()
-    const chips = wrapper.findAll('.wf-var-chip')
-    expect(chips.map((c) => c.text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
-    expect(chips[0].attributes('title')).toBe('workflow.node.varInputHint')
-    expect(chips[1].attributes('title')).toBe('workflow.node.varPrevHint')
-    expect(chips[2].attributes('title')).toContain('workflow.node.varStepTitle')
-    expect(chips[2].attributes('title')).toContain('准备')
+    expect(wrapper.findAll('.wf-var-row').length).toBe(0)
+    // 变量清单只出现在提示词编辑抽屉的工具栏里
+    expect(wrapper.find('[data-role="workflow-prompt-preview"]').exists()).toBe(true)
   })
 
   it('renders the agent icon in the trigger and in dropdown options', async () => {

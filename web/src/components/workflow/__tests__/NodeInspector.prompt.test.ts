@@ -50,7 +50,7 @@ vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
     template: '<div class="tse-stub">{{ modelValue }}</div>',
   }),
 }))
-// 抽屉桩：把 toolbar 插槽和保存事件露出来。
+// 抽屉桩：把 toolbar / below 插槽和保存事件露出来。
 vi.mock('@/components/common/CodeEditorModal.vue', () => ({
   default: defineComponent({
     name: 'CodeEditorModal',
@@ -60,6 +60,7 @@ vi.mock('@/components/common/CodeEditorModal.vue', () => ({
       <slot name="toolbar" />
       <button type="button" data-action="stub-insert" @click="$emit('x')">i</button>
       {{ modelValue }}
+      <slot name="below" />
     </div>`,
   }),
 }))
@@ -130,10 +131,20 @@ describe('NodeInspector prompt field (markdown preview + drawer editor)', () => 
     expect(drawer.props('open')).toBe(false)
   })
 
-  it('appends a variable to the prompt when the drawer is closed', async () => {
-    const { wrapper, node } = mountPromptInspector('开头')
-    const varBtn = wrapper.findAll('.wf-var-btn').find((b) => b.text() === '{{input}}')!
-    await varBtn.trigger('click')
-    expect(node.prompt).toBe('开头{{input}}')
+  it('lists the insertable variables in the drawer toolbar and inserts at the cursor', async () => {
+    const { wrapper, node } = mountPromptInspector('开头 {{prev}}')
+    // 面板里没有变量清单，只在抽屉工具栏里
+    expect(wrapper.findAll('.wf-var-row').length).toBeGreaterThan(0)
+    const rows = wrapper.findAll('.wf-var-row')
+    expect(rows.map((r) => r.find('.wf-var-token').text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
+    expect(rows[1].classes()).toContain('is-used')
+    expect(rows[0].classes()).not.toContain('is-used')
+    // 插入走的是抽屉暴露的 insertText（光标处插入）
+    const drawer = wrapper.findAllComponents({ name: 'CodeEditorModal' })
+      .find((c) => c.props('language') === 'markdown')!
+    const insertText = vi.fn()
+    ;(drawer.vm as unknown as { insertText: typeof insertText }).insertText = insertText
+    await rows[0].find('.wf-var-insert').trigger('click')
+    expect(insertText).toHaveBeenCalled()
   })
 })
