@@ -208,7 +208,7 @@ describe('RunStructure output rendering', () => {
 
   // 折叠态用行尾省略号（line-clamp），不再铺渐变色遮罩。
   it('clamps the collapsed output with an ellipsis instead of a gradient mask', () => {
-    const sfc = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
     expect(sfc).toContain('-webkit-line-clamp: 4')
     expect(sfc).not.toContain('linear-gradient')
     expect(sfc).not.toContain('.wf-output-box.is-collapsed::after')
@@ -217,7 +217,7 @@ describe('RunStructure output rendering', () => {
   // 折叠只靠 line-clamp，不再给外面套 max-height —— 那会把第 5 行原地切一半，
   // 看起来像「被截了一半的行」而不是省略号。
   it('does not hard-clip the collapsed box with a fixed max-height', () => {
-    const sfc = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
     expect(sfc).toMatch(/\.wf-output-box\.is-collapsed \.wf-output-md \{[\s\S]*?-webkit-line-clamp: 4[\s\S]*?\}/)
     expect(sfc).toContain('max-height: none')
     expect(sfc).not.toMatch(/\.wf-output-box\.is-collapsed \{/)
