@@ -65,14 +65,17 @@ func TestRunner_ScriptNodeOutcomes(t *testing.T) {
 	require.Equal(t, NodeFailed, out.Status)
 	require.Contains(t, out.Error, "脚本超时")
 
-	// python 包装（没有 python3 的环境跳过）。
-	if _, err := exec.LookPath("python3"); err == nil {
-		out = e.runScriptNode(context.Background(), nodeStart{
-			Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "python", Script: "print('py-ok')", TimeoutSec: 10},
-			RunSessionID: "sess", ProjectPath: t.TempDir(),
-		})
-		require.Equal(t, NodeSucceeded, out.Status, "error=%s", out.Error)
-		require.Contains(t, out.Output, "py-ok")
+	// python 包装（没有 python3 的环境跳过；Windows 的 cmd.exe 回退没有
+	// heredoc，python 包装只在 POSIX shell 下可用）。
+	if runtime.GOOS != "windows" {
+		if _, err := exec.LookPath("python3"); err == nil {
+			out = e.runScriptNode(context.Background(), nodeStart{
+				Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "python", Script: "print('py-ok')", TimeoutSec: 10},
+				RunSessionID: "sess", ProjectPath: t.TempDir(),
+			})
+			require.Equal(t, NodeSucceeded, out.Status, "error=%s", out.Error)
+			require.Contains(t, out.Output, "py-ok")
+		}
 	}
 }
 
