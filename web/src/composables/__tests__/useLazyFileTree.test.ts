@@ -110,6 +110,44 @@ describe('useLazyFileTree', () => {
     expect(web.loading).toBe(false)
   })
 
+  it('lists an absolute project-external directory through /api/projects', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url))
+      return {
+        ok: true,
+        json: async () => ({ items: [{ name: 'outside.txt', type: 'file', size: 1 }] }),
+      }
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('/tmp/outside')
+    // /api/dir only resolves inside the project root — the flat list view
+    // routes absolute paths to /api/projects, so the tree must do the same or
+    // external browsing fails in tree mode only.
+    expect(calls.length).toBe(1)
+    expect(calls[0]).toBe('/api/projects?path=%2Ftmp%2Foutside')
+    expect(tree.roots.value.map(n => n.name)).toEqual(['outside.txt'])
+    expect(tree.error.value).toBe('')
+  })
+
+  it('keeps an expanded external directory absolute', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url))
+      const body = String(url).includes('%2Ftmp%2Foutside%2Fsub')
+        ? [{ name: 'deep.txt', type: 'file', size: 1 }]
+        : [{ name: 'sub', type: 'dir' }]
+      return { ok: true, json: async () => ({ items: body }) }
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('/tmp/outside')
+    const sub = tree.roots.value[0]
+    await tree.ensureLoaded(sub)
+    const deep = calls.find(c => c.includes('sub'))
+    expect(deep).toBe('/api/projects?path=%2Ftmp%2Foutside%2Fsub')
+    expect(sub.children.map(n => n.path)).toEqual(['sub/deep.txt'])
+  })
+
   it('clear resets the roots', async () => {
     mockDir({ '': [{ name: 'a', type: 'dir' }] })
     const tree = useLazyFileTree(ref(true))
