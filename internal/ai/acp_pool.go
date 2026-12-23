@@ -473,7 +473,7 @@ func (m *ACPConnManager) collectIdleConns() (toClose []idleEntry, aliveCount int
 		}
 		lastActivity := conn.lastActivityNano()
 		alive := conn.alive
-		routed := conn.hasStreamRouteLocked()
+		routed := conn.hasStreamRouteLocked() || conn.backgroundTasksRunning.Load()
 		reapAfter := conn.idleReapTimeout()
 		conn.mu.Unlock()
 
@@ -519,7 +519,7 @@ func (m *ACPConnManager) killIdleConns(toClose []idleEntry) {
 			continue
 		}
 		idleFor := time.Since(time.Unix(0, conn.lastActivityNano()))
-		if conn.alive && idleFor >= conn.idleReapTimeout() && !conn.hasStreamRouteLocked() {
+		if conn.alive && idleFor >= conn.idleReapTimeout() && !conn.hasStreamRouteLocked() && !conn.backgroundTasksRunning.Load() {
 			slog.Info("acp: idle sweep killing idle connection (preserving acpSID for recovery)",
 				"clawbench_sid", sid, "idle_duration", idleFor)
 			conn.killAndMarkDeadLocked()
@@ -1146,8 +1146,10 @@ type ACPConn struct {
 	// tool_use was emitted but no tool_result yet). A no-progress stall
 	// watchdog treats an in-flight tool as activity, so long-running
 	// legitimate tools (e.g. `sleep`, builds) are never killed.
-	toolInFlight           atomic.Bool
-	backgroundTasksRunning atomic.Bool
+	toolInFlight              atomic.Bool
+	backgroundTasksRunning    atomic.Bool
+	promptBackground          atomic.Pointer[promptBackgroundWork]
+	backgroundSubagentStarted atomic.Bool
 
 	// lastBackgroundActivity is when the session last produced a frame that
 	// proves an agent-initiated (adopted) turn is still moving: model output,
@@ -1596,6 +1598,9 @@ func (c *ACPConn) lastActivityNano() int64 {
 // BackendSpec.ACPUnsolicitedTurns). c.agent is set once at spawn and never
 // mutated, so this is safe without c.mu.
 func (c *ACPConn) idleReapTimeout() time.Duration {
+	if c.backgroundSubagentStarted.Load() {
+		return unsolicitedTurnIdleGrace
+	}
 	if c.agent != nil {
 		if spec := model.FindSpecByBackend(c.agent.Backend); spec != nil && spec.ACPUnsolicitedTurns {
 			return unsolicitedTurnIdleGrace
@@ -1716,7 +1721,8 @@ func (c *ACPConn) isStalled(timeout time.Duration) bool {
 	if timeout <= 0 {
 		return false
 	}
-	if c.toolInFlight.Load() || c.backgroundTasksRunning.Load() {
+	work := c.promptBackground.Load()
+	if c.toolInFlight.Load() || (work != nil && work.suppressStall.Load()) {
 		return false
 	}
 	// A question waiting on the user is legitimate waiting too (see
@@ -1771,7 +1777,11 @@ func (c *ACPConn) startStallWatchdog(ctx context.Context, onStall func()) func()
 					// deliberately leave the shared agent alive.
 					slog.Warn("acp: no model progress for "+timeout.String()+", firing stall handler",
 						"clawbench_sid", c.clawbenchSID)
-					once.Do(onStall)
+					fired := false
+					once.Do(func() { fired = true })
+					if fired {
+						onStall()
+					}
 					return
 				}
 			}
@@ -2042,7 +2052,74 @@ func (c *ACPConn) markDeadIfCurrent(conn *acp.ClientSideConnection) {
 	if c.conn == conn {
 		c.alive = false
 		c.aliveNow.Store(false)
+		c.clearBackgroundStateLocked()
 	}
+}
+
+func (c *ACPConn) clearBackgroundStateLocked() {
+	if client := c.client; client != nil {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		if client.endLifetime != nil {
+			client.endLifetime()
+		}
+		clear(client.backgroundTasks)
+		clear(client.finishedTasks)
+		clear(client.detachedSubagents)
+		clear(client.subagentToolParents)
+	}
+	c.backgroundTasksRunning.Store(false)
+	c.promptBackground.Store(nil)
+	c.backgroundSubagentStarted.Store(false)
+}
+
+// HasBackgroundWork protects the connection from a history sync that replaces
+// its process while known tasks or an adopted route are still live.
+func (c *ACPConn) HasBackgroundWork() bool {
+	if !c.mu.TryLock() {
+		return true
+	}
+	defer c.mu.Unlock()
+	if c.client == nil {
+		return false
+	}
+	client := c.client
+	if !client.mu.TryLock() {
+		return true
+	}
+	defer client.mu.Unlock()
+	return client.hasBackgroundWorkLocked()
+}
+
+func (client *ClawBenchACPClient) hasBackgroundWorkLocked() bool {
+	// An ended turn counts until its consumer has written the reply.
+	return len(client.backgroundTasks) > 0 || client.backgroundTurnTail != nil
+}
+
+// ReserveHistorySync closes the gap between checking for background work and
+// closing the process. The caller already owns the service runner.
+func (c *ACPConn) ReserveHistorySync() (release func(), ok bool) {
+	if !c.mu.TryLock() {
+		return nil, false
+	}
+	defer c.mu.Unlock()
+	client := c.client
+	if client == nil {
+		return func() {}, true
+	}
+	if !client.mu.TryLock() {
+		return nil, false
+	}
+	defer client.mu.Unlock()
+	if client.historySyncReserved || client.hasBackgroundWorkLocked() {
+		return nil, false
+	}
+	client.historySyncReserved = true
+	return func() {
+		client.mu.Lock()
+		client.historySyncReserved = false
+		client.mu.Unlock()
+	}, true
 }
 
 // GetClient returns the ClawBenchACPClient for this connection.
@@ -3158,6 +3235,7 @@ func (c *ACPConn) killAndMarkDeadLocked() {
 
 	c.cmd = nil
 	c.conn = nil
+	c.clearBackgroundStateLocked()
 	c.client = nil
 	c.stderrCapture = nil
 	c.alive = false
@@ -3188,6 +3266,7 @@ func (c *ACPConn) killAndMarkDeadLocked() {
 func (c *ACPConn) markSpawnFailedLocked() {
 	c.cmd = nil
 	c.conn = nil
+	c.clearBackgroundStateLocked()
 	c.client = nil
 	c.stderrCapture = nil
 	// Drop the I/O handles too: they belong to the process that just failed to
@@ -3222,6 +3301,7 @@ func (c *ACPConn) close() {
 
 	c.cmd = nil
 	c.conn = nil
+	c.clearBackgroundStateLocked()
 	c.client = nil
 	c.stderrCapture = nil
 	c.alive = false

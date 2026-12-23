@@ -498,3 +498,21 @@ func TestOpenOwnerSessionOverridesSessionForOwnerLookup(t *testing.T) {
 		t.Fatalf("card should be closed, got %+v", got)
 	}
 }
+
+// A card opened outside every turn is not closed by the turn that happens to be
+// running, even though the owner lookup would name one.
+func TestOpenNoOwnerIgnoresRunningTurn(t *testing.T) {
+	r := NewRegistry()
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+	SetOwnerLookup(func(string) string { return "turn-A" })
+
+	if _, _, err := r.Open(OpenRequest{SessionID: "s", CardID: "c1", Tag: "confirm", OwnerSessionID: "s", NoOwner: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.CancelByOwner("turn-A"); n != 0 {
+		t.Fatalf("CancelByOwner(turn-A) = %d, want 0", n)
+	}
+	if got := r.PendingBySession("s"); len(got) != 1 {
+		t.Fatalf("card should still be pending, got %+v", got)
+	}
+}

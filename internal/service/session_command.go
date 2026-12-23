@@ -398,7 +398,7 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 		defer handleACPCleanup(sessionID, cfg.AgentID)
 
 		markDoneAndSendFinal := func(event ai.StreamEvent) {
-			SetSessionRunning(sessionID, false, true) // skip event — we emit directly
+			defer ConcludeSessionRun(ctx, sessionID)() // no event — we emit directly
 			emitDrainEvent(sessionID, event)
 			// DingTalk/Feishu push — EmitSessionEvent is skipped above, so push
 			// must be triggered here for normal completion.

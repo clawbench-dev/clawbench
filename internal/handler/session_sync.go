@@ -292,7 +292,7 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	// with the runner, including a group member's shared timeline. The runner
 	// stays claimed by chat while the requester waits for delayed task output.
 	timeline := service.ResolveGroupTimelineID(req.SessionID)
-	syncCtx, release, err := claimHistorySync(r.Context(), timeline)
+	syncCtx, release, err := claimHistorySync(r.Context(), timeline, req.SessionID)
 	if err != nil {
 		return
 	}
@@ -392,25 +392,18 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 
 // claimHistorySync waits for persisted completion before acquiring the same
 // session claim as chat. The request lifetime bounds both the wait and replay.
-func claimHistorySync(ctx context.Context, sid string) (context.Context, func(), error) {
+func claimHistorySync(ctx context.Context, sid, connectionSID string) (context.Context, func(), error) {
+	backgroundBusy := func() bool {
+		conn := ai.GetACPConnManager().GetConn(connectionSID)
+		return conn != nil && conn.HasBackgroundWork()
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if !service.IsSessionRunning(sid) {
-			if run, ok := service.TryClaimSessionRun(sid); ok {
-				syncCtx, cancel := context.WithCancel(ctx)
-				stop := context.AfterFunc(run, cancel)
-				return syncCtx, func() {
-					stop()
-					cancel()
-					if service.FinishClaimedSessionRun(run, sid) {
-						service.EmitSessionEvent(sid, "completed", true)
-					}
-					if service.GetQueuedCount(sid) > 0 {
-						service.EnsureConsumer(sid)
-					}
-				}, nil
+		if !service.IsSessionRunning(sid) && !backgroundBusy() {
+			if syncCtx, finish, ok := tryClaimHistorySync(ctx, sid, connectionSID); ok {
+				return syncCtx, finish, nil
 			}
 		}
 		select {
@@ -419,6 +412,41 @@ func claimHistorySync(ctx context.Context, sid string) (context.Context, func(),
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// tryClaimHistorySync takes the session and its connection, or neither: work may
+// have started on the connection since the caller looked.
+func tryClaimHistorySync(ctx context.Context, sid, connectionSID string) (context.Context, func(), bool) {
+	run, ok := service.TryClaimSessionRun(sid)
+	if !ok {
+		return nil, nil, false
+	}
+	drainQueue := func() {
+		if service.GetQueuedCount(sid) > 0 {
+			service.EnsureConsumer(sid)
+		}
+	}
+	releaseConn, reserved := func() {}, true
+	if conn := ai.GetACPConnManager().GetConn(connectionSID); conn != nil {
+		releaseConn, reserved = conn.ReserveHistorySync()
+	}
+	if !reserved {
+		// Nothing was synced, so this is no completion to notify about.
+		service.ReleaseUnusedClaim(run, sid)
+		drainQueue()
+		return nil, nil, false
+	}
+	syncCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(run, cancel)
+	return syncCtx, func() {
+		releaseConn()
+		stop()
+		cancel()
+		if service.FinishClaimedSessionRun(run, sid) {
+			service.EmitSessionEvent(sid, "completed", true)
+		}
+		drainQueue()
+	}, true
 }
 
 // waitForReplaySettled 阻塞直到 LoadSession 回放完成。优先使用 CodeBuddy 的显式

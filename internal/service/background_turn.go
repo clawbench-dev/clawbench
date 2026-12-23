@@ -56,6 +56,11 @@ const backgroundTurnQuietTimeoutWithTask = 2 * time.Hour
 // activity. It only decides how late the close is, never whether one happens.
 const backgroundTurnBackstopInterval = 10 * time.Second
 
+// SessionDetachesBackgroundWork is limited to ordinary one-to-one chats.
+func SessionDetachesBackgroundWork(sessionID string) bool {
+	return GetSessionType(sessionID) == store.SessionTypeChat
+}
+
 // backgroundTurnBackstop reports how overdue an adopted turn is, negative while
 // it is still alive. A var so tests can shrink the window instead of waiting.
 var backgroundTurnBackstop = func(sessionID string) time.Duration {
@@ -70,7 +75,7 @@ var backgroundTurnBackstop = func(sessionID string) time.Duration {
 // events is the stream channel the ACP layer routed the turn's frames to; end
 // releases that route and is idempotent (the ACP layer also calls it when this
 // function returns, so an early return cannot leak the route).
-func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func()) {
+func RunBackgroundTurn(handoff context.Context, sessionID string, events <-chan ai.StreamEvent, end func()) {
 	if end != nil {
 		defer end()
 	}
@@ -120,34 +125,40 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	if isGroupMember {
 		claimID = timeline
 	}
-	ctx, claimed := claimBackgroundTurn(sessionID, claimID)
+	// Register the turn with the claim so its cards and user-stop handler have
+	// an owner as soon as the session is announced running.
+	owner, turnID, claimed := claimBackgroundRunner(handoff, claimID, func() bool {
+		return ai.CancelAdoptedBackgroundTurn(sessionID, events)
+	})
 	if !claimed {
+		slog.Info("background turn: session already running, dropping agent-initiated turn",
+			"session", sessionID, "claim", claimID)
 		return
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(owner)
 	defer cancel()
-	// Advertise this adopted turn so the cards it opens are stamped with its
-	// owner (internal/cardreq's owner lookup → CurrentTurnOwner). claimID is
-	// the id the producers register on: the group id for a group member's
-	// background turn, the session itself otherwise. defer covers every early
-	// return below; the normal path clears it explicitly as the turn ends.
-	turnID := RegisterSessionTurnCancel(claimID, cancel)
-	defer UnregisterSessionTurnCancel(claimID)
-	// Mirror the interactive terminal path: retire the runner without emitting
-	// its "completed" here, because the terminal block below emits it only when
-	// this turn wins the once-per-run push guard. retire is idempotent so the
-	// normal path can release the claim BEFORE handing over queued messages
-	// (EnsureConsumer cannot claim a session that still looks running).
-	retired := false
-	retire := func() {
-		if retired {
-			return
-		}
-		retired = true
-		SetSessionRunning(claimID, false, true)
+	if handoff != nil {
+		stop := context.AfterFunc(handoff, cancel)
+		defer stop()
 	}
-	defer retire()
+	// Every way out settles the run.
+	var result RunResult
+	replied := false
+	defer func() {
+		settleBackgroundRun(owner, claimID, result, replied)
+		// Messages queued while this turn was running have no drain loop behind
+		// them; hand them to the normal consumer so they are not stranded until
+		// the next manual send. Only when there are any: a consumer announces
+		// the session as running before it looks.
+		//
+		// Members are excluded: a member row is not a standalone chat, and
+		// EnsureConsumer's single-agent branch would answer the group's queued
+		// message with that member alone (the group orchestrator owns that path).
+		if !isGroupMember && GetQueuedCount(sessionID) > 0 {
+			EnsureConsumer(sessionID)
+		}
+	}()
 
 	// One goroutine enforces the backstop for this turn; see the constants above.
 	// It runs for the turn's whole lifetime — including the wait for the first
@@ -171,7 +182,7 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	// entry check. Persisting a placeholder now would leave the same
 	// streaming=1 orphan for the next startup to label as a second restart
 	// interruption. Nothing has been written yet — return, and the deferred
-	// retire()/end() release the claim and the route.
+	// calls release the claim and the route.
 	if IsShuttingDown() {
 		slog.Info("background turn: dropped before persisting, server is shutting down",
 			"session", sessionID)
@@ -205,37 +216,63 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 		// background turn on the shared group timeline (decision #55).
 		SuppressRecommendation: isGroupMember,
 	})
-	result := executor.RunWithChannel(replayFirstBackgroundEvent(ctx, first, events))
+	result = executor.RunWithChannel(replayFirstBackgroundEvent(ctx, first, events))
 	result = executor.Finalize(result, nil)
 	// This turn is over too. Close the cards IT opened (by owner, not by a
 	// blanket sweep of the session — see cancelTurnCards: a permission card
 	// that arrives after a turn ended belongs to a background task that is
 	// still running and must stay answerable).
 	cancelTurnCards(turnID)
-	UnregisterSessionTurnCancel(claimID)
 
-	// Retire BEFORE the terminal event, mirroring the interactive path
-	// (handler/chat.go markDoneAndSendFinal): a client that reloads on the
-	// terminal event must not still see the session flagged as running.
-	retire()
-
-	emitBackgroundTurnTerminal(timeline, result)
-
-	// Messages queued while this turn was running have no drain loop behind
-	// them; hand them to the normal consumer so they are not stranded until the
-	// next manual send. The claim must be released first, or EnsureConsumer
-	// finds the session still "running" and declines to start a consumer.
-	//
-	// Members are excluded: a member row is not a standalone chat, and
-	// EnsureConsumer's single-agent branch would answer the group's queued
-	// message with that member alone (the group orchestrator owns that path).
-	if !isGroupMember {
-		EnsureConsumer(sessionID)
-	}
+	replied = true
 
 	slog.Info("background turn: finished",
 		"session", sessionID, "msg_id", msgID,
 		"cancel_reason", result.CancelReason, "empty", result.Empty)
+}
+
+// settleBackgroundRun ends an adopted turn's claim: it accounts for a stop the
+// way the drain loop does for a user turn, then announces the end.
+//
+// The recorded cancel reason is consumed here because an executor may never
+// have read it: the turn can be stopped before its first frame, and a group
+// member's stop is recorded on the group. Left behind, it would mark the
+// session's next reply as cancelled.
+func settleBackgroundRun(owner context.Context, claimID string, result RunResult, replied bool) {
+	defer ConcludeSessionRun(owner, claimID)()
+	awaitPendingStop(owner)
+	if owner.Err() != nil {
+		if reason := GetAndClearCancelReason(claimID); reason != "" {
+			result.CancelReason = reason
+		}
+	}
+	switch {
+	case replied:
+		emitBackgroundTurnTerminal(claimID, result)
+	case result.CancelReason == "" || result.CancelReason == cancelReasonInterrupt:
+		// No reply, so no terminal event, but clients were told that the
+		// session is running. A cancel has announced itself.
+		EmitSessionEventWSOnly(claimID, statusCompleted, false)
+	}
+}
+
+// dropQueuedMessages removes the given messages from the queue and tells
+// clients and waiting producers.
+func dropQueuedMessages(sessionID string, queueIDs []string) {
+	var dropped []string
+	for _, id := range queueIDs {
+		if removed, err := CancelQueuedMessageIfPresent(sessionID, id); err == nil && removed {
+			dropped = append(dropped, id)
+		}
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	notifyQueuedMessagesDropped(dropped)
+	emitDrainEvent(sessionID, ai.StreamEvent{
+		Type:       eventTypeQueueCancel,
+		QueueEvent: &ai.QueueEventData{SessionID: sessionID, QueueIDs: dropped},
+	})
 }
 
 // watchBackgroundTurnBackstop cancels the adopted turn once the agent has been
@@ -327,17 +364,6 @@ func replayFirstBackgroundEvent(ctx context.Context, first ai.StreamEvent, rest 
 		}
 	}()
 	return out
-}
-
-// claimBackgroundTurn claims the id that owns the session's activity, reporting
-// whether this caller may run the turn.
-func claimBackgroundTurn(sessionID, claimID string) (context.Context, bool) {
-	ctx, claimed := TryClaimSessionRun(claimID)
-	if !claimed {
-		slog.Info("background turn: session already running, dropping agent-initiated turn",
-			"session", sessionID, "claim", claimID)
-	}
-	return ctx, claimed
 }
 
 // emitBackgroundTurnTerminal closes the adopted turn's bubble.

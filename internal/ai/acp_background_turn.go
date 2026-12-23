@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 )
 
 // acp_background_turn.go adopts a turn the AGENT starts on its own.
@@ -56,6 +58,24 @@ type backgroundTurn struct {
 	// route is the same channel as the send-only view stored in sessionRoutes.
 	// Kept so route ownership can be compared without a type conversion.
 	route chan<- StreamEvent
+	// pump preserves frame order while the service waits for its run claim.
+	pump *eventPump
+	// ctx ends the handoff when this route is abandoned, or when the connection
+	// closes while the agent is still sending the turn.
+	ctx context.Context
+	// abandon cancels ctx, which also stops the pump.
+	abandon context.CancelFunc
+	// outliveConn unties ctx from the connection once the turn has all its frames.
+	outliveConn func() bool
+	// previous is closed once the turn adopted before this one is fully consumed
+	// (nil when there is none), so back-to-back reports persist in order.
+	previous <-chan struct{}
+	// consumed is closed when this turn's consumer is finished with it.
+	consumed chan struct{}
+	// subagents are the background subagents this turn started.
+	subagents map[string]struct{}
+	// cancelSent is reserved under the client lock before writing session/cancel.
+	cancelSent bool
 	// requestID is the CLI-assigned id of the turn (from the announcement).
 	requestID string
 	// stopStallWatchdog releases the no-progress watchdog armed for this turn.
@@ -66,6 +86,57 @@ type backgroundTurn struct {
 	// turn's backstop (BackgroundTurnBackstop), used only until the turn
 	// produces its first frame.
 	started time.Time
+}
+
+// CancelAdoptedBackgroundTurn stops the turn that owns events, if it still has
+// the route. The service invokes it only for an explicit user stop. It reports
+// whether the turn was still running in the agent, and is therefore stopping.
+func CancelAdoptedBackgroundTurn(sessionID string, events <-chan StreamEvent) bool {
+	conn := GetACPConnManager().GetConn(sessionID)
+	return conn != nil && conn.cancelAdoptedBackgroundTurn(events)
+}
+
+func (c *ACPConn) cancelAdoptedBackgroundTurn(events <-chan StreamEvent) bool {
+	c.mu.Lock()
+	client, conn, sid := c.client, c.conn, c.acpSID
+	c.mu.Unlock()
+	if client == nil || conn == nil {
+		return false
+	}
+	client.mu.Lock()
+	box := client.backgroundTurns[sid]
+	if box == nil || client.lifetime.Err() != nil {
+		client.mu.Unlock()
+		return false
+	}
+	turn := box.Turn()
+	if turn.ch != events || client.sessionRoutes[sid] != turn.route {
+		client.mu.Unlock()
+		return false
+	}
+	if turn.cancelSent || client.backgroundCancelDone != nil {
+		client.mu.Unlock()
+		return turn.cancelSent
+	}
+	// Reserve the write before releasing the route to a new prompt.
+	turn.cancelSent = true
+	done := make(chan struct{})
+	client.backgroundCancelDone = done
+	client.mu.Unlock()
+	go func() {
+		sendBackgroundTurnCancel(client.lifetime, conn, sid)
+		client.mu.Lock()
+		client.backgroundCancelDone = nil
+		close(done)
+		client.mu.Unlock()
+	}()
+	return true
+}
+
+func sendBackgroundTurnCancel(lifetime context.Context, conn *acp.ClientSideConnection, sid string) {
+	if err := conn.Cancel(lifetime, acp.CancelNotification{SessionId: acp.SessionId(sid)}); err != nil {
+		slog.Debug("acp: background turn cancel failed", "acp_sid", sid, "error", err)
+	}
 }
 
 // stopWatchdog releases this turn's watchdog if one was armed. Safe on a turn
@@ -157,6 +228,9 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 	// judge. The service-layer backstop covers that shape by measuring silence
 	// in the stream instead. The two are deliberate complements, not duplicates.
 	conn.TouchModelProgress()
+	// A detached subagent's unfinished tool must not suppress it either: its
+	// closing frame is filtered out, so nothing else would clear the flag.
+	conn.SetToolInFlight(false)
 	stopWatchdog := conn.startStallWatchdog(context.Background(), func() {
 		c.terminateStalledBackgroundTurn(acpSessionID, turn)
 	})
@@ -190,7 +264,14 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 	}
 	go func() {
 		defer end()
-		handler(sid, turn.ch, end)
+		if turn.previous != nil {
+			<-turn.previous
+		}
+		var waitCtx context.Context
+		if c.detachBackground {
+			waitCtx = turn.ctx
+		}
+		handler(waitCtx, sid, turn.ch, end)
 	}()
 }
 
@@ -272,19 +353,8 @@ func (c *ACPConn) adoptedTurnStarted() (time.Time, bool) {
 // conversation to finish a bubble.
 func (c *ClawBenchACPClient) terminateStalledBackgroundTurn(acpSessionID string, turn *backgroundTurn) {
 	c.mu.Lock()
-	box, ok := c.backgroundTurns[acpSessionID]
-	route, routed := c.sessionRoutes[acpSessionID]
-	owned := ok && routed && box.Turn() == turn && route == turn.route
-	if owned {
-		// Retire the entry so a late session_end cannot deliver a second
-		// terminal. The ROUTE stays until the consumer releases it.
-		delete(c.backgroundTurns, acpSessionID)
-		if deb, hasDeb := c.debouncers[acpSessionID]; hasDeb {
-			deb.flushAll()
-		}
-	}
-	c.mu.Unlock()
-	if !owned {
+	defer c.mu.Unlock()
+	if box := c.backgroundTurns[acpSessionID]; box == nil || box.Turn() != turn {
 		return
 	}
 	// The terminal needs a reason, or the service layer records this as a
@@ -292,7 +362,43 @@ func (c *ClawBenchACPClient) terminateStalledBackgroundTurn(acpSessionID string,
 	// and no explanation. ReasonStalled is the honest label: the turn did not
 	// end, it was ended — and unlike ReasonTimeout it stays retryable, because
 	// the turn budget was never spent.
-	deliverBackgroundTurnEnd(turn, ReasonStalled)
+	c.endBackgroundTurnLocked(acpSessionID, turn, StreamEvent{Type: "done", Reason: ReasonStalled})
+}
+
+// endBackgroundTurnLocked queues the turn's terminal event and gives up its
+// route. The consumer still drains the pump at its own pace, but the agent may
+// start its next turn at once (two background tasks finishing together), and
+// that one needs a route of its own: frames sent here would land behind the
+// terminal event and be lost. Called with c.mu held.
+func (c *ClawBenchACPClient) endBackgroundTurnLocked(acpSessionID string, turn *backgroundTurn, terminal StreamEvent) bool {
+	// A user turn may have replaced the route (RegisterSession) while this turn
+	// was still being consumed; that other turn must not be ended.
+	if c.sessionRoutes[acpSessionID] != turn.route {
+		return false
+	}
+	delete(c.backgroundTurns, acpSessionID)
+	if c.connRef != nil {
+		c.connRef.clearAdoptedTurnRequestID(turn.requestID)
+	}
+	c.removeBackgroundRouteLocked(acpSessionID, turn)
+	turn.pump.finish(terminal)
+	turn.outliveConn()
+	return true
+}
+
+// removeBackgroundRouteLocked flushes buffered tool frames into the pump and
+// drops the route. Called with c.mu held, by the turn that owns the route.
+func (c *ClawBenchACPClient) removeBackgroundRouteLocked(acpSessionID string, turn *backgroundTurn) {
+	c.detachSubagentsLocked(turn.subagents)
+	if deb, ok := c.debouncers[acpSessionID]; ok {
+		deb.flushAll()
+		if deb.mergeOutput.StartTurn != nil {
+			deb.mergeOutput.StartTurn(acpSessionID)
+		}
+		delete(c.debouncers, acpSessionID)
+	}
+	delete(c.sessionRoutes, acpSessionID)
+	delete(c.pumps, acpSessionID)
 }
 
 // beginBackgroundTurn registers the route for an adopted turn. Returns false
@@ -305,12 +411,24 @@ func (c *ClawBenchACPClient) beginBackgroundTurn(acpSessionID, requestID string)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.historySyncReserved || c.lifetime.Err() != nil {
+		return nil, false
+	}
 	if _, exists := c.sessionRoutes[acpSessionID]; exists {
 		slog.Info("acp: agent-initiated turn ignored, session already streaming",
 			"acp_sid", acpSessionID, "request_id", requestID)
 		return nil, false
 	}
-	turn := &backgroundTurn{ch: ch, route: ch, requestID: requestID, started: time.Now()}
+	ctx, cancel := context.WithCancel(context.Background())
+	pump := c.installPumpLocked(acpSessionID, ch, ctx.Done(), cancel)
+	turn := &backgroundTurn{
+		ch: ch, route: ch, pump: pump, ctx: ctx, abandon: cancel,
+		outliveConn: context.AfterFunc(c.lifetime, cancel),
+		previous:    c.backgroundTurnTail,
+		consumed:    make(chan struct{}),
+		requestID:   requestID, started: time.Now(),
+	}
+	c.backgroundTurnTail = turn.consumed
 	c.sessionRoutes[acpSessionID] = ch
 	if c.backgroundTurns == nil {
 		c.backgroundTurns = make(map[string]*adoptedTurnBox)
@@ -319,47 +437,39 @@ func (c *ClawBenchACPClient) beginBackgroundTurn(acpSessionID, requestID string)
 	if prev, hasPrev := c.debouncers[acpSessionID]; hasPrev && prev.mergeOutput.StartTurn != nil {
 		prev.mergeOutput.StartTurn(acpSessionID)
 	}
-	c.debouncers[acpSessionID] = newToolCallDebouncerForSession(acpSessionID, ch, c.connRef)
+	c.debouncers[acpSessionID] = newToolCallDebouncerWithSinkForSession(acpSessionID, ch, pump.push, c.connRef)
 	// Mirror RegisterSession: a tool_call always precedes its permission
 	// request within the same turn, so entries from an earlier turn are dead
 	// weight on a long-lived connection.
-	prefix := acpSessionID + ":"
-	for k := range c.toolInputs {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.toolInputs, k)
-		}
-	}
+	c.resetToolInputsLocked(acpSessionID)
 	return turn, true
 }
 
-// releaseBackgroundRoute releases the route opened by beginBackgroundTurn.
+// releaseBackgroundRoute runs when the consumer is finished with the turn.
 //
-// The route is only removed when it is still the one this turn installed: a user
-// turn may have replaced it (RegisterSession), and deleting that would cut the
-// user's own stream. The registry entry is cleared either way.
+// The route is only removed when it is still the one this turn installed: the
+// turn normally gave it up when it ended, and a user turn or the agent's next
+// turn may own it now. The registry entry is cleared either way.
 func (c *ClawBenchACPClient) releaseBackgroundRoute(acpSessionID string, turn *backgroundTurn) {
 	// Stop the watchdog first: it delivers its own terminal, and one arriving
 	// after the consumer finished would land on a released route.
 	turn.stopWatchdog()
-	if c.connRef != nil {
-		c.connRef.clearAdoptedTurnRequestID(turn.requestID)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if box, ok := c.backgroundTurns[acpSessionID]; ok && box.Turn() == turn {
 		delete(c.backgroundTurns, acpSessionID)
 	}
-	route, routed := c.sessionRoutes[acpSessionID]
-	if !routed || route != turn.route {
-		return
-	}
-	delete(c.sessionRoutes, acpSessionID)
-	if deb, hasDeb := c.debouncers[acpSessionID]; hasDeb {
-		deb.flushAll()
-		if deb.mergeOutput.StartTurn != nil {
-			deb.mergeOutput.StartTurn(acpSessionID)
+	if c.sessionRoutes[acpSessionID] == turn.route {
+		if c.connRef != nil {
+			c.connRef.clearAdoptedTurnRequestID(turn.requestID)
 		}
-		delete(c.debouncers, acpSessionID)
+		c.removeBackgroundRouteLocked(acpSessionID, turn)
+	}
+	turn.outliveConn()
+	turn.abandon()
+	close(turn.consumed)
+	if c.backgroundTurnTail == turn.consumed {
+		c.backgroundTurnTail = nil
 	}
 }
 
@@ -408,11 +518,6 @@ func (b *adoptedTurnBox) started() (time.Time, bool) {
 	return b.box[0].started, true
 }
 
-// backgroundTurnEndWait bounds the fallback that waits for room in a full
-// channel. Long enough that a consumer doing a slow DB write still gets the
-// event; short enough that a channel nobody reads cannot leak a goroutine.
-const backgroundTurnEndWait = 30 * time.Second
-
 // closeBackgroundTurnOnSessionEnd delivers the terminal event to an adopted turn
 // when the agent reports that it finished. Returns false when this session's
 // route no longer belongs to an adopted turn — an ordinary user turn's
@@ -427,73 +532,28 @@ func (c *ClawBenchACPClient) closeBackgroundTurnOnSessionEnd(acpSessionID string
 }
 
 func (c *ClawBenchACPClient) finishBackgroundTurn(acpSessionID, requestID, state, summary string) bool {
-	c.mu.Lock()
-	box, ok := c.backgroundTurns[acpSessionID]
-	var turn *backgroundTurn
-	if ok {
-		turn = box.Turn()
-	}
-	route, routed := c.sessionRoutes[acpSessionID]
-	// Ownership check: a user turn may have replaced the route (RegisterSession)
-	// while this background turn was still being consumed. Its session_end must
-	// not terminate that other turn.
-	owned := ok && routed && route == turn.route && (requestID == "" || requestID == turn.requestID)
-	if owned {
-		// Retire the entry so a later session_end, or a user turn taking the
-		// route over, cannot deliver a second terminal. The ROUTE stays until
-		// the consumer releases it.
-		delete(c.backgroundTurns, acpSessionID)
-		// Flush the debouncer's buffered tool_call_update frames ahead of the
-		// terminal: the executor stops reading on `done`, so anything still
-		// buffered here would be lost with the tool card left mid-status.
-		if deb, hasDeb := c.debouncers[acpSessionID]; hasDeb {
-			deb.flushAll()
-		}
-	}
-	c.mu.Unlock()
-	if !owned {
-		return false
-	}
-	// The turn ended on its own — the watchdog must not also fire and deliver a
-	// second terminal.
-	turn.stopWatchdog()
 	terminal := StreamEvent{Type: "done"}
 	switch state {
 	case "failed":
 		terminal = StreamEvent{Type: "error", Error: "Background turn failed. " + summary}
 	case "stopped":
-		terminal.Type = "cancelled"
+		// The executor ends a stream on done or error only. A stop the user
+		// asked for has already cancelled the consumer; this one says why the
+		// reply is short when the agent stopped the turn by itself.
+		terminal.Reason = ReasonContextCancel
 	}
-	deliverBackgroundTerminal(turn, terminal)
-	return true
-}
-
-// deliverBackgroundTurnEnd sends the adopted turn's terminal event.
-//
-// reason carries why the turn ended when it did not end on its own (a stall
-// watchdog firing); empty means the agent reported session_end. The executor
-// records the non-empty case as a stalled turn, so the reply is not presented
-// as complete.
-//
-// Never blocks: the caller runs on the SDK's shared notification goroutine,
-// where blocking can overflow the queue and kill the connection. If the channel
-// is momentarily full the send moves to its own goroutine — the channel is FIFO,
-// so `done` still lands after every frame already queued.
-func deliverBackgroundTurnEnd(turn *backgroundTurn, reason string) {
-	deliverBackgroundTerminal(turn, StreamEvent{Type: "done", Reason: reason})
-}
-
-func deliverBackgroundTerminal(turn *backgroundTurn, done StreamEvent) {
-	select {
-	case turn.ch <- done:
-		return
-	default:
+	c.mu.Lock()
+	box := c.backgroundTurns[acpSessionID]
+	if box == nil || (requestID != "" && requestID != box.Turn().requestID) {
+		c.mu.Unlock()
+		return false
 	}
-	go func() {
-		select {
-		case turn.ch <- done:
-		case <-time.After(backgroundTurnEndWait):
-			slog.Warn("acp: adopted turn never drained its channel, terminal event dropped")
-		}
-	}()
+	turn := box.Turn()
+	ended := c.endBackgroundTurnLocked(acpSessionID, turn, terminal)
+	c.mu.Unlock()
+	if ended {
+		// The turn ended on its own, so the watchdog has nothing left to judge.
+		turn.stopWatchdog()
+	}
+	return ended
 }

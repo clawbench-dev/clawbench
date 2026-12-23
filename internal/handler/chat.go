@@ -759,7 +759,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// By setting running=false first, loadHistory() always sees the
 		// correct terminal state.
 		markDoneAndSendFinal := func(event ai.StreamEvent) {
-			service.SetSessionRunning(sessionID, false, true) // skip event — we emit directly
+			defer service.ConcludeSessionRun(runCtx, sessionID)() // no event — we emit directly
 			// Emit terminal event to WS clients via StreamHub
 			ws.EmitToSession(sessionID, event)
 			// DingTalk/Feishu push — EmitSessionEvent is skipped above, so push
@@ -824,6 +824,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				if buildErr != nil {
 					return service.DrainResult{Err: buildErr.Error()}
 				}
+				nextChatReq.AwaitBackground = row.ExecutionID > 0
 				nextResult := executeStreamRun(ctx, r, projectPath, sessionID, backendName, effectiveAgentID, nextChatReq, fileDir)
 				return service.DrainResult{
 					CancelReason:   nextResult.cancelReason,

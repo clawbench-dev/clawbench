@@ -1,14 +1,374 @@
 package service
 
 import (
+	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/store"
 	"clawbench/internal/testfixtures"
+	"clawbench/internal/ws"
 )
+
+// noHandoff is what the agent layer passes for a turn it does not hold open.
+var noHandoff context.Context
+
+func TestRunBackgroundTurnWaitsForForegroundRelease(t *testing.T) {
+	testfixtures.GroupDB(t)
+	t.Cleanup(cleanupAllSessionState)
+	const sid = "bg-handoff"
+	insertBackgroundTurnSession(t, sid)
+	ai.GetACPConnManager()
+	if !SessionDetachesBackgroundWork(sid) || SessionDetachesBackgroundWork("absent") {
+		t.Fatal("detach policy must require an ordinary persisted chat")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		run, ok := TryClaimSessionRun(sid)
+		if !ok {
+			t.Fatal("failed to claim foreground runner")
+		}
+		events := make(chan ai.StreamEvent, 3)
+		events <- ai.StreamEvent{Type: "content", Content: "first "}
+		events <- ai.StreamEvent{Type: "content", Content: "second"}
+		events <- ai.StreamEvent{Type: "done"}
+		done := make(chan struct{})
+		go RunBackgroundTurn(t.Context(), sid, events, func() { close(done) })
+		synctest.Wait()
+		if len(events) != 3 {
+			t.Fatal("adoption consumed frames before the foreground released its runner")
+		}
+		FinishClaimedSessionRun(run, sid)
+		<-done
+	})
+	var content string
+	if err := store.ReadDB().QueryRow(
+		`SELECT content FROM chat_history WHERE session_id = ? AND role = 'assistant'`, sid,
+	).Scan(&content); err != nil || !strings.Contains(content, "first second") {
+		t.Fatalf("follow-up content = %q, err = %v", content, err)
+	}
+}
+
+func TestBackgroundHandoffExitsWithoutTakingNewRunner(t *testing.T) {
+	for _, reason := range []string{"disconnect", "cancel"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Cleanup(cleanupAllSessionState)
+			synctest.Test(t, func(t *testing.T) {
+				const sid = "bg-handoff-busy"
+				run, _ := submitRunner(sid)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				claimed := make(chan bool, 1)
+				go func() {
+					// The agent is still running the turn, so a stop covers it.
+					_, _, ok := claimBackgroundRunner(ctx, sid, func() bool { return true })
+					claimed <- ok
+				}()
+				synctest.Wait()
+				if reason == "disconnect" {
+					cancel()
+				} else {
+					takeRunner(sid, true)
+					FinishClaimedSessionRun(run, sid)
+				}
+				if <-claimed {
+					t.Fatal("background work claimed the session")
+				}
+			})
+		})
+	}
+}
+
+// A report that is already complete waits for as long as it takes: behind a
+// long user turn, behind the next one, and past a stop that was aimed at them.
+func TestFinishedBackgroundReplyWaitsForItsTurn(t *testing.T) {
+	t.Cleanup(cleanupAllSessionState)
+	synctest.Test(t, func(t *testing.T) {
+		const sid = "bg-handoff-late"
+		first, _ := submitRunner(sid)
+		claimed := make(chan context.Context, 1)
+		go func() {
+			owner, _, _ := claimBackgroundRunner(t.Context(), sid, func() bool { return false })
+			claimed <- owner
+		}()
+		time.Sleep(time.Hour)
+		registryMu.Lock()
+		beginRetireLocked(registry[sid], false)
+		second := registerRunnerLocked(sid)
+		registryMu.Unlock()
+		FinishClaimedSessionRun(first, sid)
+		time.Sleep(time.Hour)
+		if len(claimed) != 0 {
+			t.Fatal("claimed a session that the next user turn owns")
+		}
+
+		takeRunner(sid, true)
+		synctest.Wait()
+		if len(claimed) != 0 {
+			t.Fatal("claimed before the stopped run settled its queue and terminal event")
+		}
+		FinishClaimedSessionRun(second, sid)
+		owner := <-claimed
+		if owner == nil {
+			t.Fatal("a finished reply was dropped")
+		}
+
+		// The runs that are over cannot end this one.
+		ConcludeSessionRun(first, sid)()
+		FinishClaimedSessionRun(second, sid)
+		if !IsSessionRunning(sid) || owner.Err() != nil {
+			t.Fatal("an earlier run ended the background turn")
+		}
+		FinishClaimedSessionRun(owner, sid)
+	})
+}
+
+// The end of a user run is announced before a waiting background turn announces
+// its start. The other way round, clients would show the session as idle and
+// the background turn would find its terminal push already used up.
+func TestBackgroundTurnStartsAfterTerminalEvent(t *testing.T) {
+	t.Cleanup(cleanupAllSessionState)
+	for _, retired := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			const sid = "bg-terminal-order"
+			run, _ := submitRunner(sid)
+			claimed := make(chan context.Context, 1)
+			claim := func() {
+				owner, _, _ := claimBackgroundRunner(t.Context(), sid, nil)
+				claimed <- owner
+			}
+			if retired {
+				// The drain loop found its queue empty; the turn arrives now.
+				if !retireRunner(sid) {
+					t.Fatal("runner did not retire")
+				}
+				go claim()
+			} else {
+				go claim()
+				synctest.Wait()
+			}
+			settled := ConcludeSessionRun(run, sid)
+			if IsSessionRunning(sid) {
+				t.Fatal("session still running when its terminal event goes out")
+			}
+			synctest.Wait()
+			if len(claimed) != 0 {
+				t.Fatal("the background turn overtook the terminal event")
+			}
+			settled()
+			if owner := <-claimed; owner == nil || !IsSessionRunning(sid) {
+				t.Fatal("background turn did not start")
+			} else {
+				FinishClaimedSessionRun(owner, sid)
+			}
+		})
+	}
+}
+
+// A stopped report drops the queue of that moment, exactly like a stopped user
+// turn, and leaves no cancel reason behind for the next reply.
+func TestStoppedBackgroundTurnSettlesQueueAndReason(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		started, interrupted bool
+	}{
+		{name: "before the first frame"},
+		{name: "while replying", started: true},
+		{name: "interrupted", started: true, interrupted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testfixtures.GroupDB(t)
+			cleanupAllSessionState()
+			t.Cleanup(cleanupAllSessionState)
+			ai.GetACPConnManager()
+			calls := stubConsumer(t)
+			const sid = "bg-turn-stop-queue"
+			insertBackgroundTurnSession(t, sid)
+
+			events := make(chan ai.StreamEvent, 1)
+			if tc.started {
+				events <- ai.StreamEvent{Type: "content", Content: "partial"}
+			}
+			finished := make(chan struct{})
+			go func() {
+				RunBackgroundTurn(t.Context(), sid, events, nil)
+				close(finished)
+			}()
+			waitFor := func(what string, ok func() bool) {
+				t.Helper()
+				for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("timed out waiting for %s", what)
+					}
+				}
+			}
+			waitFor("the turn to start", func() bool {
+				var rows int
+				_ = store.ReadDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = ?`, sid).Scan(&rows)
+				return IsSessionRunning(sid) && (!tc.started || rows > 0)
+			})
+			if _, err := AddQueuedMessage(GetSessionProjectPathAnyPath(sid), "codebuddy", sid, "queued", nil, "q-old", ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.interrupted {
+				turnID, _ := CurrentTurnID(sid)
+				if !InterruptSessionTurnIfCurrent(sid, turnID) {
+					t.Fatal("turn was not interrupted")
+				}
+			} else {
+				CancelSession(sid)
+			}
+			<-finished
+
+			if reason := GetCancelReason(sid); reason != "" {
+				t.Fatalf("cancel reason %q left for the next reply", reason)
+			}
+			if tc.interrupted {
+				if len(*calls) != 1 || (*calls)[0].Message != "queued" {
+					t.Fatalf("interrupt must go on with the queued message, launched %+v", *calls)
+				}
+				return
+			}
+			if n := GetQueuedCount(sid); n != 0 || len(*calls) != 0 {
+				t.Fatalf("stop left %d queued and launched %d", n, len(*calls))
+			}
+		})
+	}
+}
+
+// A report can end by itself while the user is stopping it. The stop's reason
+// must not wait there for the next reply, and only the messages queued before
+// the stop go.
+func TestReportEndingDuringStopSettlesAfterIt(t *testing.T) {
+	testfixtures.GroupDB(t)
+	cleanupAllSessionState()
+	t.Cleanup(cleanupAllSessionState)
+	const sid = "bg-turn-stop-race"
+	insertBackgroundTurnSession(t, sid)
+	queue := func(id string) {
+		t.Helper()
+		if _, err := AddQueuedMessage(GetSessionProjectPathAnyPath(sid), "codebuddy", sid, id, nil, id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue("q-old")
+	stopping, proceed := make(chan struct{}), make(chan struct{})
+	owner, _, _ := claimBackgroundRunner(t.Context(), sid, func() bool {
+		close(stopping)
+		<-proceed
+		return true
+	})
+	go CancelSession(sid)
+	<-stopping
+	queue("q-new")
+
+	reaped := false
+	reaper := &QueueReaper{grace: -time.Hour, reapFn: func(string) bool { reaped = true; return true }}
+	reaper.reap()
+	if reaped {
+		t.Fatal("queue picked up while the stop was settling")
+	}
+
+	settled := make(chan struct{})
+	go func() {
+		settleBackgroundRun(owner, sid, RunResult{}, true)
+		close(settled)
+	}()
+	select {
+	case <-settled:
+		t.Fatal("settled before the stop was through")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(proceed)
+	<-settled
+	if reason := GetCancelReason(sid); reason != "" {
+		t.Fatalf("cancel reason %q left for the next reply", reason)
+	}
+	if ids, err := GetQueuedQueueIDs(sid); err != nil || len(ids) != 1 || ids[0] != "q-new" {
+		t.Fatalf("queue = %v, err = %v", ids, err)
+	}
+	reaper.reap()
+	if !reaped {
+		t.Fatal("a settled stop still blocks the queue")
+	}
+}
+
+// A repeated stop finds no runner. It must not release a run that has yet to
+// send its terminal event.
+func TestLateStopLeavesSettlingRunAlone(t *testing.T) {
+	cleanupAllSessionState()
+	t.Cleanup(cleanupAllSessionState)
+	const sid = "bg-turn-late-stop"
+	owner, _ := TryClaimSessionRun(sid)
+	settled := ConcludeSessionRun(owner, sid)
+	CancelSession(sid)
+	claimed := make(chan struct{})
+	go func() {
+		claimBackgroundRunner(t.Context(), sid, nil)
+		close(claimed)
+	}()
+	select {
+	case <-claimed:
+		t.Fatal("the next turn started before the previous one had settled")
+	case <-time.After(50 * time.Millisecond):
+	}
+	settled()
+	<-claimed
+}
+
+func TestDropQueuedMessagesSparesLaterOnes(t *testing.T) {
+	testfixtures.GroupDB(t)
+	const sid = "bg-turn-drop"
+	insertBackgroundTurnSession(t, sid)
+	for _, id := range []string{"q-old", "q-new"} {
+		if _, err := AddQueuedMessage(GetSessionProjectPathAnyPath(sid), "codebuddy", sid, id, nil, id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropQueuedMessages(sid, []string{"q-old", "q-already-gone"})
+	if ids, err := GetQueuedQueueIDs(sid); err != nil || len(ids) != 1 || ids[0] != "q-new" {
+		t.Fatalf("queue = %v, err = %v", ids, err)
+	}
+}
+
+// With nothing queued, a finished report leaves the session idle for clients:
+// "completed" is the last thing they hear.
+func TestFinishedBackgroundTurnIsTheLastWord(t *testing.T) {
+	for _, reply := range []bool{true, false} {
+		testfixtures.GroupDB(t)
+		cleanupAllSessionState()
+		t.Cleanup(cleanupAllSessionState)
+		origMgr := ws.GetManager()
+		mgr := ws.NewManagerForTest()
+		ws.SetManagerForTest(mgr)
+		t.Cleanup(func() { ws.SetManagerForTest(origMgr) })
+		var writeMu sync.Mutex
+		sub := mgr.Subscribe(nil, &writeMu, "bg-last-word", "")
+		const sid = "bg-turn-last-word"
+		insertBackgroundTurnSession(t, sid)
+
+		events := make(chan ai.StreamEvent, 2)
+		if reply {
+			events <- ai.StreamEvent{Type: "content", Content: "report"}
+		}
+		events <- ai.StreamEvent{Type: "done"}
+		RunBackgroundTurn(t.Context(), sid, events, nil)
+
+		var statuses []string
+		for _, ev := range sub.GetBufferedEvents() {
+			if data, ok := ev.Data.(*ws.SessionUpdateData); ok && ev.Event == "session_update" {
+				statuses = append(statuses, data.Status)
+			}
+		}
+		if len(statuses) < 2 || statuses[0] != "running" || statuses[len(statuses)-1] != "completed" || slices.Contains(statuses[1:], "running") {
+			t.Fatalf("reply=%v: session statuses = %v", reply, statuses)
+		}
+	}
+}
 
 // background_turn_test.go covers the service half of issue #644: a turn the
 // AGENT started on its own (CodeBuddy background_drain) must land in the
@@ -48,7 +408,7 @@ func TestRunBackgroundTurn_PersistsAgentInitiatedTurn(t *testing.T) {
 	close(events)
 
 	ended := 0
-	RunBackgroundTurn(sid, events, func() { ended++ })
+	RunBackgroundTurn(noHandoff, sid, events, func() { ended++ })
 
 	if ended != 1 {
 		t.Fatalf("route release called %d times, want exactly once", ended)
@@ -94,7 +454,7 @@ func TestRunBackgroundTurn_SkipsWhenSessionBusy(t *testing.T) {
 	events <- ai.StreamEvent{Type: "done"}
 	close(events)
 
-	RunBackgroundTurn(sid, events, nil)
+	RunBackgroundTurn(noHandoff, sid, events, nil)
 
 	var count int
 	if err := store.ReadDB().QueryRow(
@@ -129,7 +489,7 @@ func TestRunBackgroundTurn_GroupMemberWritesToGroupTimeline(t *testing.T) {
 	events <- ai.StreamEvent{Type: "done"}
 	close(events)
 
-	RunBackgroundTurn(memberID, events, nil)
+	RunBackgroundTurn(noHandoff, memberID, events, nil)
 
 	var content, agentID string
 	if err := store.ReadDB().QueryRow(
@@ -172,7 +532,7 @@ func TestRunBackgroundTurn_SkipsWhileGroupDiscussionRuns(t *testing.T) {
 	events <- ai.StreamEvent{Type: "done"}
 	close(events)
 
-	RunBackgroundTurn(memberID, events, nil)
+	RunBackgroundTurn(noHandoff, memberID, events, nil)
 
 	var count int
 	if err := store.ReadDB().QueryRow(
@@ -202,7 +562,7 @@ func TestRunBackgroundTurn_CancelledTurnClosesBubble(t *testing.T) {
 
 	finished := make(chan struct{})
 	go func() {
-		RunBackgroundTurn(sid, events, nil)
+		RunBackgroundTurn(noHandoff, sid, events, nil)
 		close(finished)
 	}()
 
@@ -269,7 +629,7 @@ func TestRunBackgroundTurn_EmptyTurnLeavesNoBubble(t *testing.T) {
 	close(events)
 
 	ended := 0
-	RunBackgroundTurn(sid, events, func() { ended++ })
+	RunBackgroundTurn(noHandoff, sid, events, func() { ended++ })
 	if ended != 1 {
 		t.Fatalf("route release called %d times, want exactly once", ended)
 	}
@@ -300,7 +660,7 @@ func TestRunBackgroundTurn_ReleasesRouteWhenSessionGone(t *testing.T) {
 	close(events)
 
 	ended := 0
-	RunBackgroundTurn("no-such-session", events, func() { ended++ })
+	RunBackgroundTurn(noHandoff, "no-such-session", events, func() { ended++ })
 	if ended != 1 {
 		t.Fatalf("route release called %d times, want exactly once", ended)
 	}
@@ -329,7 +689,7 @@ func TestRunBackgroundTurn_DropsWhileShuttingDown(t *testing.T) {
 	close(events)
 
 	ended := 0
-	RunBackgroundTurn(sid, events, func() { ended++ })
+	RunBackgroundTurn(noHandoff, sid, events, func() { ended++ })
 
 	if ended != 1 {
 		t.Fatalf("route release called %d times, want exactly once", ended)
@@ -362,7 +722,7 @@ func TestRunBackgroundTurn_DropsWhenShutdownStartsWhileWaiting(t *testing.T) {
 	events := make(chan ai.StreamEvent, 8)
 	done := make(chan struct{})
 	go func() {
-		RunBackgroundTurn(sid, events, nil)
+		RunBackgroundTurn(noHandoff, sid, events, nil)
 		close(done)
 	}()
 

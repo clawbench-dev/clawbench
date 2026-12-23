@@ -54,7 +54,7 @@ func adoptTurnWithWatchdog(t *testing.T) (*ClawBenchACPClient, adoptedTurn) {
 	adopted := make(chan adoptedTurn, 1)
 	adoptedCh := make(chan (<-chan StreamEvent), 1)
 
-	SetBackgroundTurnCallback(func(_ string, events <-chan StreamEvent, end func()) {
+	SetBackgroundTurnCallback(func(_ context.Context, _ string, events <-chan StreamEvent, end func()) {
 		adoptedCh <- events
 		<-turn.release
 		end()
