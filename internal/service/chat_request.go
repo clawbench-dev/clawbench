@@ -78,6 +78,19 @@ func WithTurnFiles(files []model.FileEntry) ChatRequestOption {
 // Keeping one implementation is what makes those five fixes stick: there is no
 // second copy left to forget.
 
+// TurnPromptAddendum is installed at startup by the feature owning the prompt.
+var TurnPromptAddendum func(sessionID string) string
+
+func withTurnAddendum(prompt, sessionID string) string {
+	if TurnPromptAddendum == nil || ai.IsACPSlashCommand(prompt) {
+		return prompt
+	}
+	if addendum := TurnPromptAddendum(sessionID); addendum != "" {
+		return addendum + "\n\n" + prompt
+	}
+	return prompt
+}
+
 // BuildChatRequest constructs an ai.ChatRequest for one user turn.
 //
 // The override arguments come from the request (a frontend model/mode pick);
@@ -261,6 +274,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// of its CommandExecutor — the command silently does nothing. The addendum
 	// reaches the NEXT ordinary turn anyway (cruise is session-scoped), so
 	// skipping it for the command turn loses nothing.
+	prompt = withTurnAddendum(prompt, sessionID)
 	if GetSessionCruise(sessionID) && !ai.IsACPSlashCommand(prompt) {
 		prompt = BuildCruiseSingleAddendum() + "\n\n" + prompt
 	}

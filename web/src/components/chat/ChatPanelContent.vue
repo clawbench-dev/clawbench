@@ -6,6 +6,14 @@
          Also mirrored by a sticky toast (startBusy) for the elapsed counter. -->
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
+    <DelegatePanel
+      v-if="delegateSession.state.value"
+      :key="identity.currentSessionId.value"
+      :state="delegateSession.state.value"
+      @open="openDelegateMember"
+      @refresh="delegateSession.refresh"
+    />
+
     <!-- Messages -->
     <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
          wraps the SAME message list, so node speakers render through the ordinary
@@ -221,6 +229,7 @@
     <!-- Queued messages — kept OUT of the conversation list; shown and managed
          here, directly above the input. -->
     <ScheduledMessageBar
+      v-if="!isDelegateMember"
       :messages="scheduledPending"
       :busy="scheduledBusy"
       @cancel="handleScheduledCancel"
@@ -229,6 +238,7 @@
     />
 
     <QueuedMessageBar
+      v-if="!isDelegateMember"
       :messages="queuedMessages"
       :midTurnSupported="midTurnSupported"
       :busy="pendingActionBusy"
@@ -243,7 +253,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
+      v-if="!isDelegateMember && agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -312,6 +322,12 @@
       @toggle-group-cruise="$emit('toggle-group-cruise', $event)"
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
     />
+    <div v-else-if="isDelegateMember" class="delegate-member-notice">
+      <span>{{ t('delegate.memberSessionHint') }}</span>
+      <button v-if="delegateParentId" type="button" class="fbtn" @click="returnToDelegateLead">
+        {{ t('delegate.backToLead') }}
+      </button>
+    </div>
 
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
@@ -493,6 +509,9 @@ import LoginCommandButton from './LoginCommandButton.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
 import TeamPanel from './TeamPanel.vue'
+import DelegatePanel from '@/components/delegate/DelegatePanel.vue'
+import { useDelegateSession } from '@/components/delegate/useDelegateSession'
+import '@/assets/modal-footer-btn.css'
 import GroupMemberPanel from './GroupMemberPanel.vue'
 import BusyBar from '@/components/common/BusyBar.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -812,7 +831,7 @@ watch(
 // before it could ever be shown.)
 
 /** What ChatInputBar binds: either reason locks the box. */
-const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)
+const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || isDelegateMember.value)
 
 /** A group-chat session (multiple agents). Derived from the session's stored
  *  TYPE, not the member roster: useGroupMembers clears the roster on any fetch
@@ -821,6 +840,24 @@ const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPe
  *  is only used to render members. Drives the suppression of single-agent-only
  *  controls in the message list and input bar. */
 const isGroupSession = computed(() => identity.currentSessionType.value === 'group')
+const isDelegateMember = computed(() => identity.currentSessionType.value === 'delegate_member')
+const delegateSession = useDelegateSession(identity.currentSessionId, computed(() =>
+  props.active && !isDelegateMember.value && !isGroupSession.value && identity.currentSessionType.value !== 'workflow'), loading)
+const delegateParentId = computed(() => isDelegateMember.value
+  ? sessionStorage.getItem(`clawbench_delegate_parent:${identity.currentSessionId.value}`) || ''
+  : '')
+
+async function openDelegateMember(memberId) {
+  sessionStorage.setItem(`clawbench_delegate_parent:${memberId}`, identity.currentSessionId.value)
+  await identity.switchSession(memberId)
+  identity.openChatPanel()
+}
+
+async function returnToDelegateLead() {
+  if (!delegateParentId.value) return
+  await identity.switchSession(delegateParentId.value)
+  identity.openChatPanel()
+}
 
 /** A workflow RUN session (`session_type = 'workflow'`). It renders the run panel
  *  instead of the composer: the only way to interact is the cards in the stream,
@@ -1478,6 +1515,7 @@ const session = useChatSession({
 function handleTurnBoundary(sessionId) {
   if (!sessionId) return
   if (sessionId !== identity.currentSessionId.value) return
+  delegateSession.refresh()
   // Idempotent: UpdateLastRead anchors to MAX(now, newest completed_at), so
   // this can never pull the watermark backwards. The foreground + visibility
   // gate lives in sessionReadGate (shared with the completion, resume, landing
@@ -1881,6 +1919,7 @@ watch(() => identity.currentSessionId.value, (sid) => {
 // - 'cancelled': user cancelled → clear locally for immediate UI response
 // - 'error': error occurred → don't touch pending messages; backend preserves queue
 async function onStreamEnd(reason, opts) {
+  delegateSession.refresh()
   // `replayed` = the server replayed this terminal frame from its reconnect
   // buffer, so the turn ended while this client was disconnected. Finalize as
   // usual, but do not ANNOUNCE it: no chime, no read-aloud, no toast, and no
@@ -2212,7 +2251,7 @@ manager.registerIdentityActions({
   // reloaded the queue snapshot. The optimistic push is what makes the send
   // visible the moment it happens, for the active session and for any other.
   enqueueToSession: (sessionId, text, entries, queueId) =>
-    enqueueAndMaybeStart({
+    sessionId === identity.currentSessionId.value && isDelegateMember.value ? Promise.resolve(false) : enqueueAndMaybeStart({
       sessionId,
       text,
       attachedFiles: entries,
@@ -3392,7 +3431,7 @@ function currentWorkflowAnswerTarget() {
 }
 
 async function handleToolSendMessage(text) {
-    if (!text) return
+    if (!text || isDelegateMember.value) return
     // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。
     // 返回 false 表示不是卡片答案，照常走下面的聊天发送。
     if (await routeWorkflowAskAnswer(text)) return
@@ -3894,6 +3933,17 @@ defineExpose({
 </script>
 
 <style scoped>
+.delegate-member-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
 .chat-panel-content {
   position: relative;
   display: flex;

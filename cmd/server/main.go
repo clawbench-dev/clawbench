@@ -54,6 +54,7 @@ import (
 	pluginall "clawbench/internal/plugin/all"
 	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
+	"clawbench/internal/plugin/delegate"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
 	"clawbench/internal/plugins"
@@ -1383,6 +1384,42 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 成员行上（映射成群会话），工作流节点的连接挂在隐藏的节点会话行上（映射成
 	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
 	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
+	service.TurnPromptAddendum = delegate.LeadPrompt
+	ai.PermissionHook = delegate.Permission
+	delegate.Wire(delegate.Runtime{
+		Claim: service.TryClaimSessionRun, Cancel: service.CancelSession, ShuttingDown: service.IsShuttingDown,
+		Finish: func(owner context.Context, sid string) bool {
+			finished := service.FinishClaimedSessionRun(owner, sid)
+			// After the release, so a client that reloads on it sees an idle session.
+			ws.EmitToSession(sid, ai.StreamEvent{Type: "done"})
+			return finished
+		},
+		PersistThinking: service.PersistThinkingEffortPick,
+		Run: func(ctx context.Context, sid, project, backend, agent, modelID, effort, mode, prompt string) delegate.TurnResult {
+			fileDir := service.ResolveFileDir(project)
+			req := service.BuildChatRequest(prompt, sid, project, backend, agent, modelID, effort, mode, fileDir, false)
+			if _, err := service.AddChatMessage(project, backend, sid, "user", prompt, nil, false, ""); err != nil {
+				return delegate.TurnResult{Err: err.Error()}
+			}
+			res := service.RunTurn(service.TurnSpec{
+				Ctx: ctx, Mode: service.ModeInteractive, ProjectPath: project,
+				BackendName: backend, SessionID: sid, AgentID: agent, ChatReq: req, FileDir: fileDir,
+				SuppressRecommendation: true, DrainOnFinalize: true,
+			})
+			ws.EmitToSession(sid, ai.StreamEvent{Type: "stream_finalize", StreamFinish: &ai.StreamFinishData{MessageID: res.MsgID}})
+			return delegate.TurnResult{
+				MsgID: res.MsgID, CancelReason: res.CancelReason, Err: res.Err,
+				AbnormalReason: res.AbnormalReason, Asked: res.Asked, ReceivedTerminal: res.ReceivedTerminal, Empty: res.Empty,
+			}
+		},
+		Enqueue: func(lead, project, backend, agent, queueID, message string) error {
+			_, _, err := service.EnqueueAndMaybeStart(service.EnqueueStartConfig{
+				SessionID: lead, ProjectPath: project,
+				BackendName: backend, AgentID: agent, QueueID: queueID, Message: message, Source: "delegate",
+			})
+			return err
+		},
+	})
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn
@@ -2397,6 +2434,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// execution row, same task) rather than as an interactive turn — see
 	// internal/service/task_restart_resume.go.
 	service.StartTaskRestartResume()
+	delegate.Ready()
 
 	// Start HTTP server using the pre-bound listener (blocking)
 	if scheme == schemeHTTPS {

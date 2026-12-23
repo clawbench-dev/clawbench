@@ -193,6 +193,7 @@ const (
 	GroupUsage    = "usage"    // 用量与花费
 	GroupTask     = "task"     // 定时任务（含事件任务要先查的仓库绑定）
 	GroupWorkflow = "workflow" // 工作流：流程的读写与检查
+	GroupDelegate = "delegate" // 委派
 	GroupAgent    = "agent"    // 专家（含模型提供商清单）
 	GroupSkill    = "skill"    // 技能：来源、同步与写入
 	GroupMemory   = "memory"   // 自我提升记忆
@@ -207,7 +208,7 @@ const (
 // Groups 返回分组顺序，也是设置页弹窗里的展示顺序。
 func Groups() []string {
 	return []string{
-		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupWorkflow, GroupAgent, GroupSkill,
+		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupWorkflow, GroupDelegate, GroupAgent, GroupSkill,
 		GroupMemory, GroupMCP, GroupProfile, GroupSecret, GroupDevice, GroupProxy,
 		GroupBrowser,
 	}
@@ -262,6 +263,10 @@ var toolMetas = map[string]toolMeta{
 	"create_workflow":      {Label: "新建工作流", Group: GroupWorkflow},
 	"update_workflow":      {Label: "修改工作流", Group: GroupWorkflow},
 	"delete_workflow":      {Label: "删除工作流", Group: GroupWorkflow, NeedsConfirm: true},
+	"delegate_task":        {Label: "委派任务", Group: GroupDelegate},
+	"delegate_status":      {Label: "查询委派状态", Group: GroupDelegate, ReadOnly: true},
+	"delegate_stop":        {Label: "停止委派任务", Group: GroupDelegate},
+	"delegate_approve":     {Label: "处理委派审批", Group: GroupDelegate},
 	"list_agents":          {Label: "列出专家", Group: GroupAgent, ReadOnly: true},
 	"get_agent":            {Label: "查看专家", Group: GroupAgent, ReadOnly: true},
 	"create_agent":         {Label: "新建专家", Group: GroupAgent},

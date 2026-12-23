@@ -77,6 +77,11 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardI
 // (the goroutine already broadcast "completed"), so clients never see a stale
 // "cancelled" overwriting a terminal "completed".
 func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
+	// The user follows a delegation through its lead: a member's own turn ending
+	// must not pop up anywhere. An open member view hears it from the stream.
+	if turnTerminalStatus(status) && IsDelegateMemberSession(sessionID) {
+		return
+	}
 	mgr := ws.GetManager()
 
 	// The notification record must happen even with no manager to broadcast to
@@ -333,6 +338,9 @@ func EmitTurnAnsweredNotification(sessionID string) {
 // push to DingTalk/Feishu (deleting the pending event when the push lands, so
 // the Android replay does not notify the same answer twice).
 func pushSessionTerminal(sessionID, status string) {
+	if IsDelegateMemberSession(sessionID) {
+		return // see emitSessionEvent
+	}
 	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""

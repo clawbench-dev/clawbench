@@ -629,3 +629,46 @@ func TestMoveSessionToProject_DeletedChatAgentDoesNotBlockMove(t *testing.T) {
 	assert.True(t, moved)
 	assert.Equal(t, dstID, chatProjectID(t, "s1"))
 }
+
+// A delegation lead takes its members along: their rows, their own messages and
+// their native sessions, which are bound to the old directory.
+func TestMoveSessionToProject_MovesDelegateMembers(t *testing.T) {
+	_, dstPath, srcID, dstID := setupMoveTest(t)
+	setMoveTestAgents(t, map[string]*model.Agent{
+		"global": {ID: "global", Name: "Global"},
+		"scoped": {ID: "scoped", Name: "Scoped", ProjectID: &srcID},
+	})
+	_, err := store.WriteExec(
+		`INSERT INTO chat_sessions (id, project_id, title, agent_id, session_type, group_id, external_session_id)
+		 VALUES ('lead', ?, 'lead', 'global', 'chat', '', 'n1'), ('dm', ?, 'dm', 'scoped', 'delegate_member', 'lead', 'n2')`,
+		srcID, srcID,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'task text', 'dm', 'claude')", srcID,
+	)
+	require.NoError(t, err)
+
+	// A member whose agent cannot follow blocks the whole move.
+	_, err = MoveSessionToProject("lead", dstPath, dstID)
+	var unavailable *MoveAgentUnavailableError
+	require.ErrorAs(t, err, &unavailable)
+	assert.Equal(t, srcID, chatProjectID(t, "lead"))
+
+	_, err = store.WriteExec("UPDATE chat_sessions SET agent_id = 'global' WHERE id = 'dm'")
+	require.NoError(t, err)
+	moved, err := MoveSessionToProject("lead", dstPath, dstID)
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, dstID, chatProjectID(t, "lead"))
+	assert.Equal(t, dstID, chatProjectID(t, "dm"))
+	var external, state string
+	var historyProject int64
+	require.NoError(t, store.ReadDB().QueryRow(
+		`SELECT s.external_session_id, s.context_state, h.project_id
+		   FROM chat_sessions s JOIN chat_history h ON h.session_id = s.id WHERE s.id = 'dm'`,
+	).Scan(&external, &state, &historyProject))
+	assert.Empty(t, external)
+	assert.Contains(t, state, "task text")
+	assert.Equal(t, dstID, historyProject)
+}

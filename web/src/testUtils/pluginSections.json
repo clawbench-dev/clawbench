@@ -6,6 +6,10 @@
       "section": "browser"
     },
     {
+      "id": "delegate",
+      "section": ""
+    },
+    {
       "id": "forge",
       "section": "forge"
     },

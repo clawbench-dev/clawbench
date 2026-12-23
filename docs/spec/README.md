@@ -26,6 +26,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 
 | 模块 | 说明 |
 |------|------|
+| [委派模式](features/delegate.md) | 主会话按名字异步派活，成员独立续接，批次结束统一回送结果，支持主智能体审批和只读成员。 |
 | [功能注册表](features/plugin-registry.md) | 服务端功能注册表（`internal/plugins`，只依赖 `internal/model`）：功能自描述（ID / 配置段 / 实时开关 / 路由前缀 / 豁免 / 起停钩子 / 关闭副作用）+ `ForRoute` 最长前缀与段边界归属 + `Gate` 整段门控（默认 409、终端 503、`GateExempt` 三种写法）+ `GET /api/features`（`enabled` / `available` / `reason` / `defaultOn`）+ 生命周期时序（注册早于启动与路由、翻转才起停、`OnDisable` 只在写盘成功后）+ 不变量与守卫对照表；新增功能的操作步骤见 [插件开发指南](../plugin-dev/README.md) |
 | [托管应用](features/hosted-apps.md) | 用户写的小应用放进 `{data-dir}/apps/<id>/` 即以左栏页签出现：清单 JSON（校验严格、未知字段即错）、**形态由有没有 `command` 推导**（带后台：平台托管起停、分端口、反代转发、持作用域令牌；纯前端：无进程无目录）、**页面一律由平台从应用目录发出（`/api/apps/<id>/ui/`），与主界面同页渲染、不再用 iframe**、页面请求经 SDK（`invoke` 调能力、`request` 调自己的后端、`outbound` 调外部服务，两种应用的页面都能用）、**能力白名单**（`app.self` / `file.read` / `file.list` / `file.write` 预留未接线 / `file.upload` 表单上传 / `ai.ask` 不建会话 / `notify.write` / `share.link` 仅 workspace / `script.run` / `chat.inject` / `task.write` 仅脚本 / `card.read` / `net.fetch` 出站白名单）、打开即起 + `app_idle_stop_minutes` 闲置回收（查询状态不算活动）、未运行时转发 409、先停再删、退出全停；**聊天渲染清单 `GET /api/apps/_renderers`**（卡片 `cards[]` 与工具渲染 `toolRenderers[]` 统一成一份，条目带 `binding` 与 `presentation`，`canDeclare` 只许绑自己的卡片标签与 `mcp[]` 里的服务）；终端 / SSH / 邮件 / 群聊编排明确不开 |
 | [首次访问欢迎面板](features/setup-wizard.md) | WelcomeOverlay 后端检测面板（非 5 步向导）；Agent 创建走自动发现 + 一键安装（`POST /api/backends/{id}/install`）；注册后端规格；检测期间显示加载指示器 |
@@ -86,7 +87,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 
 | 模块 | 说明 |
 |------|------|
-| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（413 路径 / 520 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
+| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（421 路径 / 531 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
 
 ### client/ — 客户端
 

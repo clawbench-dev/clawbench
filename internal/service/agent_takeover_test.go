@@ -939,3 +939,23 @@ func TestDeleteAgentWithTakeover_SystemOnlySessionGetsNoNotice(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = 'sys-1'").Scan(&rows))
 	assert.Equal(t, 1, rows, "system-only session keeps its original row and gains no takeover notice")
 }
+
+// A delegation member changes hands like a group member: counted, rebound, and
+// announced in the lead conversation the user reads.
+func TestDeleteAgentWithTakeover_DelegateMember(t *testing.T) {
+	db := setupTakeoverDB(t)
+	_, err := db.Exec(`
+		INSERT INTO chat_sessions (id, project_id, backend, title, agent_name, agent_id, session_type, group_id)
+		VALUES ('lead', 1, 'codebuddy', 'lead', '', 'codebuddy', 'chat', ''),
+		       ('dm', 1, 'claude', 'Writer', 'Writer', 'claude', 'delegate_member', 'lead')`)
+	require.NoError(t, err)
+
+	res, err := service.DeleteAgentWithTakeover(takeoverSource(), takeoverReplacement())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Sessions)
+	var agentID, notice string
+	require.NoError(t, db.QueryRow("SELECT agent_id FROM chat_sessions WHERE id = 'dm'").Scan(&agentID))
+	assert.Equal(t, "codebuddy", agentID)
+	require.NoError(t, db.QueryRow("SELECT content FROM chat_history WHERE session_id = 'lead'").Scan(&notice))
+	assert.Contains(t, notice, "Writer")
+}

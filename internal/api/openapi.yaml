@@ -15564,6 +15564,94 @@ paths:
         "200": { description: 桥接器二进制 }
         "404": { description: 该平台程序不存在 }
 
+  /api/delegate/groups:
+    get:
+      tags: [Delegate]
+      summary: 委派分组列表
+      operationId: delegateGroupsList
+      responses:
+        "200": { description: "groups: Group[]" }
+    post:
+      tags: [Delegate]
+      summary: 新建委派分组
+      operationId: delegateGroupsCreate
+      description: "GroupInput: name, lead, members, leadApproves；lead/member 含 agentId, model, thinkingEffort；member 另含 id, name, zone, uses, brief。"
+      responses:
+        "200": { description: Group }
+  /api/delegate/groups/{id}:
+    get:
+      tags: [Delegate]
+      summary: 委派分组详情
+      operationId: delegateGroupsGet
+      responses:
+        "200": { description: Group（含 issues、createdAt、updatedAt） }
+    put:
+      tags: [Delegate]
+      summary: 整体替换委派分组
+      operationId: delegateGroupsUpdate
+      responses:
+        "200": { description: Group }
+    delete:
+      tags: [Delegate]
+      summary: 删除委派分组
+      operationId: delegateGroupsDelete
+      responses:
+        "200": { description: "ok: true" }
+  /api/delegate/sessions:
+    post:
+      tags: [Delegate]
+      summary: 创建委派主会话
+      operationId: delegateSessionsCreate
+      description: "请求 groupId；保存分组快照。"
+      responses:
+        "200": { description: "sessionId, agentId, backend, title, model" }
+  /api/delegate/sessions/{sessionId}:
+    get:
+      tags: [Delegate]
+      summary: 委派会话状态
+      operationId: delegateSessionsState
+      parameters:
+        - name: taskId
+          in: query
+          schema: { type: string }
+          description: 仅所属主会话 MCP 可用，读取指定任务完整结果
+      responses:
+        "200": { description: "delegate, groupName, leadApproves, members, tasks；普通会话 delegate=false" }
+  /api/delegate/context:
+    get:
+      tags: [Delegate]
+      summary: MCP 会话工具可用性
+      operationId: delegateContext
+      description: 仅 MCP 子进程凭会话身份调用
+      responses:
+        "200": { description: "lead: boolean" }
+        "403": { description: 非 MCP 调用 }
+  /api/delegate/tasks:
+    post:
+      tags: [Delegate]
+      summary: 主会话 MCP 提交委派批次
+      operationId: delegateTasksSubmit
+      description: "请求 tasks 数组，每项 member、kind、task、acceptance；整批校验后提交。"
+      responses:
+        "200": { description: "batchId, tasks（id, member, kind, status）" }
+        "403": { description: 非主会话 MCP 调用 }
+  /api/delegate/tasks/{taskId}/stop:
+    post:
+      tags: [Delegate]
+      summary: 停止委派任务
+      operationId: delegateTasksStop
+      responses:
+        "200": { description: "ok: true" }
+  /api/delegate/approvals/{id}:
+    post:
+      tags: [Delegate]
+      summary: 主会话 MCP 处理成员审批
+      operationId: delegateApprovalsDecide
+      description: "请求 decision（approve、reject、ask_user）及 note。"
+      responses:
+        "200": { description: "ok: true" }
+        "403": { description: 非主会话 MCP 调用 }
+
   /api/workflows:
     get:
       tags: [Workflows]

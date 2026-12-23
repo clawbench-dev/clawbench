@@ -779,6 +779,18 @@ func firstAllowOptionID(options []acp.PermissionOption) acp.PermissionOptionId {
 	return ""
 }
 
+// optionByKind returns the first option of the earliest listed kind on offer.
+func optionByKind(options []acp.PermissionOption, kinds ...acp.PermissionOptionKind) acp.PermissionOptionId {
+	for _, kind := range kinds {
+		for _, opt := range options {
+			if opt.Kind == kind {
+				return opt.OptionId
+			}
+		}
+	}
+	return ""
+}
+
 // RequestPermission blocks until the user responds to a permission request
 // via the HTTP API, or the context is cancelled (session cancelled/disconnected).
 // The ACP SDK dispatches inbound requests on dedicated goroutines, so blocking
@@ -818,10 +830,28 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		toolInput = c.cachedToolInput(sessionID, toolCallID)
 	}
 
+	decision := PermissionDefault
+	if c.connRef != nil && PermissionHook != nil {
+		decision = PermissionHook(ctx, c.connRef.clawbenchSID, string(kind), toolName, toolInput)
+	}
+	if ctx.Err() != nil || decision == PermissionDeny {
+		if ctx.Err() == nil {
+			if id := optionByKind(p.Options, acp.PermissionOptionKindRejectOnce, acp.PermissionOptionKindRejectAlways); id != "" {
+				return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(id)}, nil
+			}
+		}
+		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil
+	}
 	// 自动批准：直接选第一个允许选项，不发卡片。这是唯一不需要人和不需要流的
 	// 路径，所以放在发卡之前（它什么都不发，也就没有「已结清的记录卡」）。
-	if c.connRef != nil && c.connRef.IsAutoApprove() {
-		if allowOptionID := firstAllowOptionID(p.Options); allowOptionID != "" {
+	if decision == PermissionAllow || (decision == PermissionDefault && c.connRef != nil && c.connRef.IsAutoApprove()) {
+		allowOptionID := firstAllowOptionID(p.Options)
+		if decision == PermissionAllow {
+			// The hook decided on this request only. "Always" would silence the
+			// ones it has yet to see.
+			allowOptionID = optionByKind(p.Options, acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways)
+		}
+		if allowOptionID != "" {
 			slog.Info(
 				"acp: auto-approving permission request",
 				"session_id", sessionID,
@@ -832,6 +862,9 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 			return acp.RequestPermissionResponse{
 				Outcome: acp.NewRequestPermissionOutcomeSelected(allowOptionID),
 			}, nil
+		}
+		if decision == PermissionAllow {
+			return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil
 		}
 		// No allow option found — fall through to the interactive card flow
 		slog.Warn(

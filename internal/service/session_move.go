@@ -149,37 +149,36 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 		return false, &MoveAgentUnavailableError{Name: name}
 	}
 
+	// A delegation lead takes its members along. Each member row is a private
+	// conversation with its own messages and native session, so it moves the
+	// same way; left behind, it would keep working in the old directory.
+	members, err := ListDelegateMemberIDs(sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range members {
+		if name, err := chatAgentUnavailable(id, targetProjectID); err != nil {
+			return false, err
+		} else if name != "" {
+			return false, &MoveAgentUnavailableError{Name: name}
+		}
+	}
+	sessionIDs := append([]string{sessionID}, members...)
+
 	// Render the history BEFORE the transaction: it reads the messages this
 	// move is about to re-attribute, and the value is a plain string copy.
-	forkContext := BuildForkContext(sessionID)
+	forkContexts := make([]string, len(sessionIDs))
+	for i, id := range sessionIDs {
+		forkContexts[i] = BuildForkContext(id)
+	}
 
 	if err := moveInTransaction(func(tx *sql.Tx) error {
-		stateExpr := `CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END`
-		if forkContext == "" {
-			if _, err := tx.ExecContext(
-				context.Background(),
-				"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
-				targetProjectID, sortOrder, sessionID,
-			); err != nil {
-				return fmt.Errorf("move session: %w", err)
-			}
-		} else {
-			payload, err := json.Marshal(forkContext)
-			if err != nil {
-				return fmt.Errorf("encode moved session history: %w", err)
-			}
-			if _, err := tx.ExecContext(
-				context.Background(),
-				`UPDATE chat_sessions
-				    SET project_id = ?, sort_order = ?, external_session_id = '',
-				        context_state = json_set(`+stateExpr+`, '$.fork_context', json(?))
-				  WHERE id = ?`,
-				targetProjectID, sortOrder, string(payload), sessionID,
-			); err != nil {
-				return fmt.Errorf("move session: %w", err)
+		for i, id := range sessionIDs {
+			if err := moveChatRowTx(tx, id, forkContexts[i], targetProjectID, sortOrder); err != nil {
+				return err
 			}
 		}
-		if err := moveSessionRowsTx(tx, []string{sessionID}, targetProjectID); err != nil {
+		if err := moveSessionRowsTx(tx, sessionIDs, targetProjectID); err != nil {
 			return err
 		}
 		return clearProjectTagLinks(tx, sessionID)
@@ -187,8 +186,41 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 		return false, err
 	}
 
-	reattributeMovedRAG(sessionID, targetProjectID)
+	for _, id := range sessionIDs {
+		reattributeMovedRAG(id, targetProjectID)
+	}
 	return true, nil
+}
+
+// moveChatRowTx re-files one conversation row and drops its native session id.
+// Its rendered history, when there is any, is handed to the next turn instead.
+func moveChatRowTx(tx *sql.Tx, sessionID, forkContext string, targetProjectID int64, sortOrder int) error {
+	if forkContext == "" {
+		if _, err := tx.ExecContext(
+			context.Background(),
+			"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
+			targetProjectID, sortOrder, sessionID,
+		); err != nil {
+			return fmt.Errorf("move session: %w", err)
+		}
+		return nil
+	}
+	payload, err := json.Marshal(forkContext)
+	if err != nil {
+		return fmt.Errorf("encode moved session history: %w", err)
+	}
+	stateExpr := `CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END`
+	if _, err := tx.ExecContext(
+		context.Background(),
+		`UPDATE chat_sessions
+		    SET project_id = ?, sort_order = ?, external_session_id = '',
+		        context_state = json_set(`+stateExpr+`, '$.fork_context', json(?))
+		  WHERE id = ?`,
+		targetProjectID, sortOrder, string(payload), sessionID,
+	); err != nil {
+		return fmt.Errorf("move session: %w", err)
+	}
+	return nil
 }
 
 // moveGroupToProject moves a group timeline together with every member row.

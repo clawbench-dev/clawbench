@@ -61,12 +61,13 @@ type AgentSessionPage struct {
 	Total int
 }
 
-// agentSessionsUnion normalises the three ways an agent can be attached to a
+// agentSessionsUnion normalises the ways an agent can be attached to a
 // conversation into one row shape.
 //
 //	1:1 chat          → chat_sessions row with session_type='chat'
 //	group member      → the HIDDEN group_member row (archived=0) joined to its
 //	                    group timeline row
+//	delegation member → the HIDDEN delegate_member row joined to its lead chat
 //	group host        → same membership row, but it is the group's host pointer
 //
 // The host is NOT matched through the group row's agent_id: in free mode that
@@ -106,7 +107,7 @@ const agentSessionsUnion = `
 	FROM chat_sessions m
 	LEFT JOIN chat_sessions g ON g.id = m.group_id
 	LEFT JOIN projects p ON p.id = g.project_id
-	WHERE m.session_type = ? AND m.agent_id = ? AND m.archived = 0 AND m.removed = 0
+	WHERE m.session_type IN ` + store.MemberSessionTypeInClause + ` AND m.agent_id = ? AND m.archived = 0 AND m.removed = 0
 `
 
 // ListAgentSessions returns one page of the conversations that use agentID,
@@ -121,7 +122,7 @@ const agentSessionsUnion = `
 func ListAgentSessions(agentID string, limit int, cursor, cursorID string) (AgentSessionPage, error) {
 	var page AgentSessionPage
 
-	args := []any{store.SessionTypeChat, agentID, store.SessionTypeGroupMember, agentID}
+	args := []any{store.SessionTypeChat, agentID, agentID}
 
 	// Total comes from the SAME union the rows do, so the header number and the
 	// rows cannot drift. It is pinned to GetAgentUsage's Sessions by test —

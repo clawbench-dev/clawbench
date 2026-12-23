@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **67 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **72 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -23,8 +23,8 @@ RAG：同一数据库文件，独立连接池
 | agent_source | TEXT | | `'default'` | Agent 来源 |
 | model | TEXT | | `''` | LLM 模型 |
 | external_session_id | TEXT | | `''` | 外部 CLI 会话 ID |
-| session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见） |
-| group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
+| session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见）/ **delegate_member**（委派成员会话，不进会话列表） |
+| group_id | TEXT | | `''` | 所属群会话 id（`group_member` 行），或委派主会话 id（`delegate_member` 行）；索引 `idx_sessions_group(group_id, session_type)` |
 | archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
 | deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
 | disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是专家全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
@@ -236,6 +236,75 @@ UNIQUE：`(message_id)`
 | summary | TEXT | | — | 执行摘要 |
 
 索引：`idx_executions_session(session_id)`、`idx_executions_task(task_id, created_at DESC)`
+
+### delegate_groups（委派分组）
+
+一个主智能体加若干成员，按项目保存。流程见 [委派](features/delegate.md)。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | UUID |
+| project_id | INTEGER | NOT NULL | — | 所属项目（逻辑关联 `projects.id`） |
+| name | TEXT | NOT NULL | — | 分组名，`UNIQUE(project_id, name)` |
+| config_json | TEXT | NOT NULL | — | 主智能体、成员（含名字）和审批方式 |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
+| updated_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
+
+### delegate_sessions（委派主会话）
+
+一个主会话一行。`snapshot_json` 在新建会话时保存，之后改分组不影响已有会话。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 主会话，外键 `chat_sessions.id`，级联删除 |
+| group_id | TEXT | NOT NULL | — | 来源分组（逻辑关联，分组可已删除） |
+| group_name | TEXT | NOT NULL | — | 分组名快照 |
+| snapshot_json | TEXT | NOT NULL | — | 分组配置快照 |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
+
+### delegate_members（委派成员会话）
+
+成员第一次接到任务时写入，之后的任务续用同一个会话。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 成员会话，外键 `chat_sessions.id`，级联删除 |
+| lead_session_id | TEXT | NOT NULL | — | 主会话，外键 `delegate_sessions.session_id`，级联删除 |
+| member_id | TEXT | NOT NULL | — | 快照里的成员 id，`UNIQUE(lead_session_id, member_id)` |
+
+### delegate_batches（委派批次）
+
+一次 `delegate_task` 调用一行，整批结束后只通知主智能体一次。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | UUID |
+| lead_session_id | TEXT | NOT NULL | — | 主会话，外键，级联删除 |
+| state | TEXT | NOT NULL | `'open'` | open / delivering / delivered |
+| queue_id | TEXT | NOT NULL | — | 结果消息的队列 id，用于去重 |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
+
+### delegate_tasks（委派任务）
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | UUID |
+| batch_id | TEXT | NOT NULL | — | 所属批次，外键，级联删除 |
+| lead_session_id | TEXT | NOT NULL | — | 主会话，外键，级联删除 |
+| member_id | TEXT | NOT NULL | — | 快照里的成员 id |
+| member_name | TEXT | NOT NULL | — | 成员名字 |
+| kind | TEXT | NOT NULL | — | execute / discuss / review |
+| task | TEXT | NOT NULL | — | 任务内容 |
+| acceptance | TEXT | NOT NULL | `''` | 验收要求 |
+| status | TEXT | NOT NULL | `'queued'` | queued / running / done / failed / cancelled / needs_input |
+| result | TEXT | NOT NULL | `''` | 结果正文，最多 3 万字 |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| warning | TEXT | NOT NULL | `''` | 例如只读成员运行期间项目文件有变化 |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
+| started_at | TEXT | NOT NULL | `''` | |
+| finished_at | TEXT | NOT NULL | `''` | |
+
+索引：`idx_delegate_tasks_lead(lead_session_id, created_at)`、`idx_delegate_tasks_batch(batch_id, status)`
 
 ### workflows（工作流定义）
 

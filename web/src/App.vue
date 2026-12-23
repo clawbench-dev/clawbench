@@ -668,6 +668,7 @@
         @create="handleSessionCreate"
         @create-group="handleGroupCreate"
         @create-workflow="handleWorkflowCreate"
+        @create-delegate="handleDelegateCreate"
         @archive="handleSessionArchive"
         @destroy="handleSessionDestroy"
         @open-session-search="sessionSearchDrawer.open()"
@@ -3229,6 +3230,22 @@ async function handleSessionCreate(agentId: string) {
 function handleWorkflowCreate() {
   showDockTab('workflow')
   requestNewWorkflow()
+}
+
+async function handleDelegateCreate(created: import('@/components/delegate/api').CreatedSession) {
+  await sessionIdentity.switchSession(created.sessionId)
+  sessionSidebar.addSessionLocally({
+    id: created.sessionId,
+    title: created.title,
+    backend: created.backend,
+    agentId: created.agentId,
+    model: created.model,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    unreadCount: 0,
+  })
+  sessionIdentity.sessionDrawer.close()
+  sessionIdentity.openChatPanel()
 }
 
 // handleGroupCreate creates a group with the chosen host and members in one

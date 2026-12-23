@@ -52,7 +52,15 @@ const (
 	// workflow node's backend connection (and its external session id). It
 	// stores no messages; the run timeline does. Must never surface in a list.
 	SessionTypeWorkflowNode = "workflow_node"
+	// SessionTypeDelegateMember is a HIDDEN chat_sessions row holding one
+	// delegation member's private conversation; group_id is the lead session.
+	// Unlike a group member it owns its messages.
+	SessionTypeDelegateMember = "delegate_member"
 )
+
+// MemberSessionTypeInClause is the SQL IN-list of hidden rows that bind an agent
+// to someone else's conversation through group_id.
+const MemberSessionTypeInClause = "('" + SessionTypeGroupMember + "', '" + SessionTypeDelegateMember + "')"
 
 // VisibleSessionTypeInClause is the SQL IN-list of user-visible session types
 // ('chat', 'group') for embedding in const queries. Every query that lists,
@@ -578,7 +586,7 @@ func GetExpiredDeletedSessions(cutoff time.Time) ([]string, error) {
 	// timeline is attributed by its row id (decision #48). Member rows are never
 	// soft-deleted on their own — deleting a group sets deleted_at on the group
 	// row, and PurgeDeletedData cascades the member rows with it.
-	rows, err := dbRead.Query("SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND deleted_at < ? AND session_type != ?", cutoff, SessionTypeGroupMember)
+	rows, err := dbRead.Query("SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND deleted_at < ? AND session_type NOT IN (?, ?)", cutoff, SessionTypeGroupMember, SessionTypeDelegateMember)
 	if err != nil {
 		return nil, err
 	}
@@ -707,6 +715,10 @@ func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged
 	// the parent row is gone, and GetExpiredDeletedSessions deliberately
 	// excludes member rows, so they can never be reaped by a later pass.
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE session_type = ? AND group_id IN ("+placeholders+")", append([]any{SessionTypeGroupMember}, args...)...)
+	err = DeleteDelegateMembers(tx, placeholders, args)
+	if err != nil {
+		return 0, 0, err
+	}
 
 	// Delete pending bcc notes for the group (no FK, so the cascade above does
 	// not catch them; HardDeleteSession also cleans them via the group's session
@@ -726,6 +738,50 @@ func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged
 		return 0, 0, err
 	}
 	return sessionsPurged, messagesPurged, nil
+}
+
+// DeleteDelegateMembers removes the private timelines before their session rows.
+// Unlike group members, these rows own their own messages.
+func DeleteDelegateMembers(tx *sql.Tx, placeholders string, args []any) error {
+	memberIDs := "SELECT id FROM chat_sessions WHERE session_type = 'delegate_member' AND group_id IN (" + placeholders + ")"
+	var count int
+	if err := tx.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM ("+memberIDs+")", args...).Scan(&count); err != nil || count == 0 {
+		return err
+	}
+	if err := deleteDelegateHistory(tx, memberIDs, args); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(context.Background(), "DELETE FROM chat_sessions WHERE id IN ("+memberIDs+")", args...)
+	return err
+}
+
+// CleanDeletedDelegateMember removes writes made by a turn that was still
+// finalizing when its lead and member sessions were permanently deleted.
+func CleanDeletedDelegateMember(sessionID string) error {
+	tx, err := WriteBegin()
+	if err != nil {
+		return err
+	}
+	defer WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	if err := deleteDelegateHistory(tx, "SELECT ? WHERE NOT EXISTS (SELECT 1 FROM chat_sessions WHERE id=?)", []any{sessionID, sessionID}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteDelegateHistory(tx *sql.Tx, memberIDs string, args []any) error {
+	for _, query := range []string{
+		"DELETE FROM chat_tool_calls WHERE session_id IN (" + memberIDs + ")",
+		"DELETE FROM chat_thinking WHERE session_id IN (" + memberIDs + ")",
+		"DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id IN (" + memberIDs + "))",
+		"DELETE FROM chat_history WHERE session_id IN (" + memberIDs + ")",
+	} {
+		if _, err := tx.ExecContext(context.Background(), query, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stillDeletedInTx re-reads the candidate ids inside the transaction; a session

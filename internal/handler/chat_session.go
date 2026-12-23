@@ -766,12 +766,13 @@ func teardownDestroyedSession(sessionID, agentID string) {
 	}
 }
 
-// closeGroupMemberConns closes the ACP connection of every member of a group.
+// closeGroupMemberConns closes the ACP connection of every member of a group or
+// a delegation.
 //
 // Each member owns a separate connection keyed by the MEMBER row id, so closing
 // the group row's connection (what the archive/destroy paths already do) leaves
 // every member agent process running. A group's members must be closed by their
-// own ids (decision #57). No-op for non-group sessions.
+// own ids (decision #57). No-op for sessions without members.
 //
 // Each close runs in its own goroutine, matching the existing convention:
 // CloseConn may block on cmd.Wait() if the agent does not exit cleanly, and the
@@ -786,6 +787,13 @@ func closeGroupMemberConns(sessionID string) {
 // archived conversation must stay recoverable from the agent's own list.
 func teardownGroupMemberConns(sessionID string, deleteNative bool) {
 	if !service.IsGroupSession(sessionID) {
+		delegates, err := service.ListDelegateMemberIDs(sessionID)
+		if err != nil {
+			slog.Warn("acp: listing delegate members to close connections failed", "session_id", sessionID, "err", err)
+		}
+		for _, id := range delegates {
+			go acpTeardown(id, deleteNative)
+		}
 		return
 	}
 	// Including REMOVED rows: removal closes the connection itself, but a process

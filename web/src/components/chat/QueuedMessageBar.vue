@@ -82,6 +82,7 @@
         <div class="queued-bar-body">
           <div class="queued-bar-text">
             <span v-if="msg.source === 'scheduled'" class="queued-bar-source">{{ t('chat.pending.fromScheduledTask') }}</span>
+            <span v-else-if="msg.source === 'delegate'" class="queued-bar-source">{{ t('delegate.resultSource') }}</span>
             {{ msg.text || t('chat.pending.attachment') }}
           </div>
           <div v-if="msg.files.length > 0" class="queued-bar-files">

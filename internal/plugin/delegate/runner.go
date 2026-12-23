@@ -1,0 +1,341 @@
+package delegate
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"clawbench/internal/ai"
+	"clawbench/internal/cardtext"
+	"clawbench/internal/chatcontent"
+	"clawbench/internal/model"
+	"clawbench/internal/platform"
+	"clawbench/internal/store"
+)
+
+type runningTask struct {
+	taskState
+	project, session string
+	stopped          atomic.Bool
+	executeOverlap   atomic.Bool
+}
+
+const (
+	statusFailed    = "failed"
+	statusCancelled = "cancelled"
+)
+
+type stopRequest struct {
+	id   string
+	done chan error
+}
+
+func (e *engine) requestStop(ctx context.Context, id string) error {
+	req := stopRequest{id, make(chan error, 1)}
+	select {
+	case e.stops <- req:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.ctx.Done():
+		return e.ctx.Err()
+	}
+	select {
+	case err := <-req.done:
+		return err
+	case <-e.ctx.Done():
+		return e.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *engine) stopTask(id string) error {
+	if r := e.active[id]; r != nil {
+		r.stopped.Store(true)
+		runtime.Cancel(r.session)
+		return nil
+	}
+	_, err := store.WriteExec("UPDATE delegate_tasks SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", id)
+	return err
+}
+
+func (e *engine) canStart(t taskState, project string) bool {
+	readers := 0
+	for _, r := range e.active {
+		if r.LeadID == t.LeadID && r.MemberID == t.MemberID {
+			return false
+		}
+		if t.Kind == kindExecute && r.Kind == kindExecute && r.project == project {
+			return false
+		}
+		if r.LeadID == t.LeadID && r.Kind != kindExecute {
+			readers++
+		}
+	}
+	return t.Kind == kindExecute || readers < 4
+}
+
+func (e *engine) schedule() {
+	for id, r := range e.active {
+		if !r.stopped.Load() && store.GetSessionFullInfo(r.LeadID) == nil {
+			_ = e.stopTask(id)
+		}
+	}
+	tasks, err := queryTasks("WHERE status='queued' ORDER BY rowid")
+	if err != nil {
+		slog.Error("delegate: read queued tasks", "err", err)
+		return
+	}
+	for _, t := range tasks {
+		if e.ctx.Err() != nil || runtime.ShuttingDown() {
+			return
+		}
+		if store.GetSessionFullInfo(t.LeadID) == nil {
+			_ = e.stopTask(t.ID)
+			continue
+		}
+		if err := e.start(t); err != nil {
+			e.finish(t.ID, statusFailed, "", err.Error(), "")
+		}
+	}
+}
+
+// start launches a queued task unless something it has to wait for is running.
+// An error means the task can never run.
+func (e *engine) start(t taskState) error {
+	project := store.GetSessionProjectPath(t.LeadID)
+	if !e.canStart(t, project) {
+		return nil
+	}
+	g, err := snapshot(t.LeadID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(g.Members, func(m member) bool { return m.ID == t.MemberID })
+	if i < 0 {
+		return errors.New("成员不存在")
+	}
+	m := g.Members[i]
+	sid, err := memberSession(t.LeadID, project, m)
+	if err != nil {
+		return err
+	}
+	owner, created := runtime.Claim(sid)
+	if !created {
+		return nil
+	}
+	if _, err := store.WriteExec("UPDATE delegate_tasks SET status='running',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", t.ID); err != nil {
+		runtime.Finish(owner, sid)
+		slog.Error("delegate: claim task", "err", err)
+		return nil
+	}
+	r := &runningTask{taskState: t, project: project, session: sid}
+	e.markOverlap(r)
+	e.active[t.ID] = r
+	e.workers.Add(1)
+	go func() {
+		defer e.workers.Done()
+		defer func() {
+			runtime.Finish(owner, sid)
+			select {
+			case e.completed <- t.ID:
+			case <-e.ctx.Done():
+			}
+		}()
+		e.run(owner, r, m)
+	}()
+	return nil
+}
+
+// markOverlap notes which read-only tasks share the project with a writer, whose
+// changes must not be blamed on them.
+func (e *engine) markOverlap(r *runningTask) {
+	for _, other := range e.active {
+		if other.project != r.project {
+			continue
+		}
+		if r.Kind == kindExecute && other.Kind != kindExecute {
+			other.executeOverlap.Store(true)
+		}
+		if r.Kind != kindExecute && other.Kind == kindExecute {
+			r.executeOverlap.Store(true)
+		}
+	}
+}
+
+func memberSession(leadID, project string, m member) (string, error) {
+	pid, err := store.ProjectIDForPath(project)
+	if err != nil {
+		return "", err
+	}
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return "", err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	var id string
+	err = tx.QueryRowContext(context.Background(), "SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", leadID, m.ID).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	id, _, _, err = insertSession(tx, pid, m.agentConfig, m.Name, store.SessionTypeDelegateMember, leadID, m.Name)
+	if err == nil {
+		_, err = tx.ExecContext(context.Background(), "INSERT INTO delegate_members(session_id,lead_session_id,member_id) VALUES(?,?,?)", id, leadID, m.ID)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	return id, err
+}
+
+func readonlyMode(m member) string {
+	if m.Zone != zoneReadonly {
+		return ""
+	}
+	if state := ai.GetAgentCapabilityRegistry().GetModeState(m.AgentID, ""); state != nil {
+		for _, preferred := range []string{"read-only", "plan"} {
+			for _, mode := range state.AvailableModes {
+				if mode.ID == preferred {
+					return mode.ID
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (e *engine) run(owner context.Context, r *runningTask, m member) {
+	ctx, cancel := context.WithCancel(owner)
+	defer cancel()
+	stop := context.AfterFunc(e.ctx, cancel)
+	defer stop()
+	var status, result, failure, warning string
+	defer func() {
+		if e.ctx.Err() != nil || runtime.ShuttingDown() {
+			status, failure = statusFailed, "服务重启，任务中断"
+		} else if r.stopped.Load() || owner.Err() != nil || store.GetSessionFullInfo(r.LeadID) == nil {
+			status, failure = statusCancelled, ""
+		}
+		e.finish(r.ID, status, result, failure, warning)
+		if store.GetSessionFullInfoAny(r.session) == nil {
+			if err := store.CleanDeletedDelegateMember(r.session); err != nil {
+				slog.Error("delegate: clean deleted member history", "session", r.session, "err", err)
+			}
+		}
+	}()
+	before, ok := [32]byte{}, false
+	if m.Zone == zoneReadonly {
+		before, ok = fingerprint(ctx, r.project)
+	}
+	status, result, failure = e.work(ctx, r, m)
+	if ok {
+		if after, got := fingerprint(ctx, r.project); got && before != after && !r.executeOverlap.Load() {
+			warning = "只读成员运行期间项目文件发生了变化，请检查"
+		}
+	}
+}
+
+func (e *engine) work(ctx context.Context, r *runningTask, m member) (status, result, failure string) {
+	a := model.GetAgent(m.AgentID)
+	if a == nil {
+		return statusFailed, "", "智能体不存在：" + m.AgentID
+	}
+	if ctx.Err() != nil || store.GetSessionFullInfo(r.LeadID) == nil {
+		return statusCancelled, "", ""
+	}
+	res, denied := e.turn(ctx, r, m, a.Backend, taskMessage(m, r.taskState))
+	if denied && res.CancelReason != "" && ctx.Err() == nil && !runtime.ShuttingDown() {
+		res, _ = e.turn(ctx, r, m, a.Backend, "你是只读成员，编辑已被拒绝；请不要改文件，直接给出文字结论")
+	}
+	return outcome(r.session, res)
+}
+
+// turn runs one turn of the member and reports whether an edit was refused.
+func (e *engine) turn(ctx context.Context, r *runningTask, m member, backend, prompt string) (TurnResult, bool) {
+	e.denied.Delete(r.session)
+	res := e.runTurn(ctx, r.session, r.project, backend, m.AgentID, m.Model, m.ThinkingEffort, readonlyMode(m), prompt)
+	_, denied := e.denied.LoadAndDelete(r.session)
+	return res, denied
+}
+
+func outcome(session string, res TurnResult) (status, result, failure string) {
+	var raw string
+	if res.MsgID != 0 {
+		_ = store.ReadDB().QueryRow("SELECT content FROM chat_history WHERE session_id=? AND id=?", session, res.MsgID).Scan(&raw)
+	}
+	var envelope struct {
+		Blocks []model.ContentBlock `json:"blocks"`
+	}
+	_ = json.Unmarshal([]byte(raw), &envelope)
+	if res.Asked {
+		questions := cardtext.PlainText(cardtext.AskQuestions(envelope.Blocks))
+		if questions == "" {
+			questions = chatcontent.ExtractPlainText(raw)
+		}
+		return "needs_input", clip(questions, 30000), ""
+	}
+	switch res.CancelReason {
+	case "":
+	case "user", "cancel":
+		return statusCancelled, "", ""
+	default:
+		return statusFailed, "", "回合被中断：" + res.CancelReason
+	}
+	if res.Err != "" {
+		return statusFailed, "", res.Err
+	}
+	if !res.ReceivedTerminal {
+		return statusFailed, "", "专家进程异常结束（没有收到终止事件）"
+	}
+	if res.AbnormalReason != "" {
+		// The reason is a code. What the agent reported is in its notice block.
+		failure = res.AbnormalReason
+		for _, b := range envelope.Blocks {
+			if b.Reason == res.AbnormalReason && b.Text != "" {
+				failure += "：" + clip(b.Text, 1000)
+			}
+		}
+		return statusFailed, "", failure
+	}
+	result = strings.TrimSpace(chatcontent.ExtractPlainText(raw))
+	if result == "" || res.Empty {
+		return statusFailed, "", "专家没有返回正文"
+	}
+	return "done", clip(result, 30000), ""
+}
+
+func (e *engine) finish(id, status, result, failure, warning string) {
+	if _, err := store.WriteExec("UPDATE delegate_tasks SET status=?,result=?,error=?,warning=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('running','queued')",
+		status, result, failure, warning, id); err != nil {
+		slog.Error("delegate: finish task", "task", id, "err", err)
+	}
+}
+
+func fingerprint(ctx context.Context, project string) ([32]byte, bool) {
+	h := sha256.New()
+	for _, args := range [][]string{{"status", "--porcelain"}, {"diff", "HEAD"}} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = project
+		platform.HideWindow(cmd)
+		data, err := cmd.Output()
+		if err != nil {
+			return [32]byte{}, false
+		}
+		h.Write(data)
+		h.Write([]byte{0})
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out, true
+}

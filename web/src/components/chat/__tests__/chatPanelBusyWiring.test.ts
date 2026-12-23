@@ -98,11 +98,11 @@ describe('chat panel model-init lock wiring', () => {
     // effectiveInputDisabled is a ONE-LINE declaration, so slicing to the next
     // blank line yields exactly that line — a toMatch on it would still pass if
     // the expression were replaced by `false`. Assert the whole line instead:
-    // both operands must be there, wired together, and nothing else.
+    // all three operands must be there, wired together, and nothing else.
     const line = PANEL.split('\n').find(l => l.includes('const effectiveInputDisabled'))
     expect(line, 'effectiveInputDisabled must exist').toBeTruthy()
     expect(line!.trim()).toBe(
-      'const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)',
+      'const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || isDelegateMember.value)',
     )
   })
 

@@ -3734,6 +3734,10 @@ func HardDeleteSession(sessionID string) error {
 	// #48). Cascade them in the SAME transaction as the group row, before it is
 	// deleted (the group_id link points at the row being removed).
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	err = store.DeleteDelegateMembers(tx, "?", []any{sessionID})
+	if err != nil {
+		return err
+	}
 	// A group's undelivered private notes belong to the group; without this
 	// they would linger forever (the table has no FK to chat_sessions).
 	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id = ?", sessionID)

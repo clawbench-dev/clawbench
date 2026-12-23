@@ -1516,6 +1516,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			return fmt.Errorf("failed to create workflow tables: %w", err)
 		}
 	}
+	if _, err := store.WriteExec(dbschema.DelegateDDL); err != nil {
+		return fmt.Errorf("failed to create delegate tables: %w", err)
+	}
 	// workflows.source_app / source_key：应用自带的工作流的归属（老库没有这两列）。
 	// 在 DDL 之后逐列补，顺序与上面 forge_sync_state 的理由相同：新库的 CREATE
 	// TABLE 已经声明了，老库的 IF NOT EXISTS 是空操作、只能靠 pragma 判断。

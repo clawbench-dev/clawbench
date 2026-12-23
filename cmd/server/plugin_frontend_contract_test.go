@@ -41,6 +41,14 @@ func TestPluginFrontendContract(t *testing.T) {
 
 	for _, p := range backend {
 		fp, ok := byID[p.ID]
+		if p.ID == "delegate" && !ok {
+			// Delegation is a conversation-creation mode in the existing chat UI.
+			selector, err := os.ReadFile("../../web/src/components/common/AgentSelectorDrawer.vue")
+			require.NoError(t, err)
+			assert.Contains(t, string(selector), "DelegateGroupPicker")
+			assert.Empty(t, p.Section)
+			continue
+		}
 		require.Truef(t, ok,
 			"backend plugin %q has no web/src/plugins/%s/plugin.ts — the feature is unreachable from the UI",
 			p.ID, p.ID)

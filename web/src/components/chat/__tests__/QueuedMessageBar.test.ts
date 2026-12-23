@@ -32,6 +32,14 @@ const Host = defineComponent({
 describe('QueuedMessageBar (collapsed count)', () => {
   beforeEach(() => resetQueuesForTest())
 
+  it('labels queued delegation results', async () => {
+    setActiveQueueSession('s1')
+    addQueued('s1', { queueId: 'q1', text: 'result', source: 'delegate' })
+    const wrapper = mount(Host, { global: { plugins: [i18n] } })
+    await wrapper.find('.queued-bar-header').trigger('click')
+    expect(wrapper.find('.queued-bar-source').text()).toBe('Delegation result')
+    wrapper.unmount()
+  })
   it('the collapsed header count grows with each queued message', async () => {
     setActiveQueueSession('s1')
     // Two entries, because a single collapsed row deliberately hides the count

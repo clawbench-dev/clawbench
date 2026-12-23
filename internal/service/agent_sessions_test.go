@@ -283,3 +283,20 @@ func TestListAgentSessions_DanglingGroupStillListed(t *testing.T) {
 	assert.Equal(t, "orphan", page.Sessions[0].EntryID)
 	assert.Empty(t, page.Sessions[0].ProjectPath, "no group row ⇒ no project to report")
 }
+
+// A delegation member is listed through its lead, and the total still agrees
+// with the usage count.
+func TestListAgentSessions_DelegateMemberListsLead(t *testing.T) {
+	db := setupAgentSessionsSchema(t)
+	insertAgentSessionRow(t, db, "lead", "other", store.SessionTypeChat, "", "2026-01-01 00:00:00")
+	insertAgentSessionRow(t, db, "dm", "a", store.SessionTypeDelegateMember, "lead", "2026-01-01 00:00:00")
+
+	page, err := service.ListAgentSessions("a", 10, "", "")
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "lead", page.Sessions[0].SessionID)
+	assert.Equal(t, "member", page.Sessions[0].Role)
+	usage, err := agentstore.GetAgentUsage("a")
+	require.NoError(t, err)
+	assert.Equal(t, usage.Sessions, page.Total)
+}

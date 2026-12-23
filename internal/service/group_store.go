@@ -1844,6 +1844,34 @@ func ResolveGroupTimelineID(sessionID string) string {
 	return sessionID
 }
 
+// IsDelegateMemberSession reports whether sessionID is the hidden conversation
+// of a delegation member.
+func IsDelegateMemberSession(sessionID string) bool {
+	return store.ReadDBReady() && GetSessionType(sessionID) == store.SessionTypeDelegateMember
+}
+
+// ListDelegateMemberIDs returns the member conversations of a delegation lead
+// (none for any other session).
+func ListDelegateMemberIDs(leadID string) ([]string, error) {
+	rows, err := store.ReadDB().Query(
+		"SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?",
+		leadID, store.SessionTypeDelegateMember,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list delegate members: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan delegate member: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // ResolveTimelineSessionID maps a hidden connection-binding row (a group
 // member, or a workflow NODE row) to the timeline the user is actually looking
 // at; anything else comes back unchanged.
@@ -1860,6 +1888,12 @@ func ResolveGroupTimelineID(sessionID string) string {
 // also used by background-turn routing and history sync, which must keep their
 // group-only semantics.
 func ResolveTimelineSessionID(sessionID string) string {
+	if IsDelegateMemberSession(sessionID) {
+		var lead string
+		if store.ReadDB().QueryRow("SELECT group_id FROM chat_sessions WHERE id = ?", sessionID).Scan(&lead) == nil && lead != "" {
+			return lead
+		}
+	}
 	if mapped := ResolveGroupTimelineID(sessionID); mapped != sessionID {
 		return mapped
 	}

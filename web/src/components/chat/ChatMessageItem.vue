@@ -124,9 +124,10 @@
          prompt into the conversation as a normal user message; without this
          the user would read it as something they typed. Persisted on
          chat_history.source, so it survives a reload. -->
-    <div v-if="msg.role === 'user' && msg.source === 'scheduled'" class="chat-source-mark">
-      <AlarmClock :size="12" aria-hidden="true" />
-      <span>{{ t('chat.pending.fromScheduledTask') }}</span>
+    <div v-if="msg.role === 'user' && (msg.source === 'scheduled' || msg.source === 'delegate')" class="chat-source-mark">
+      <Network v-if="msg.source === 'delegate'" :size="12" aria-hidden="true" />
+      <AlarmClock v-else :size="12" aria-hidden="true" />
+      <span>{{ t(msg.source === 'delegate' ? 'delegate.resultSource' : 'chat.pending.fromScheduledTask') }}</span>
     </div>
 
     <div v-if="msg.role === 'user' && msg.injected" class="chat-injected-mark">
@@ -382,7 +383,7 @@
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock, Network } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'

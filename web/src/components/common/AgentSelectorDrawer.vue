@@ -5,36 +5,31 @@
            glyph is the same Users mark the session list uses for group
            sessions, so the two surfaces stay one system. Workflow mode reads
            as a flow for the same reason. -->
-      <Network v-if="workflowMode" :size="16" class="bs-header-icon" />
+      <Network v-if="workflowMode || delegateMode" :size="16" class="bs-header-icon" />
       <Users v-else-if="groupMode" :size="16" class="bs-header-icon" />
       <Bot v-else :size="16" class="bs-header-icon" />
       <span class="bs-header-title agent-header-title">{{ title }}</span>
-      <!-- Single vs group vs workflow creation share this one page; the
-           segmented control on the right flips between them. Shown whenever at
-           least one agent is selectable: a group needs two MEMBERS, but
-           instances of the SAME agent count as separate members
-           (allowInstances), so a single installed agent can still form a
-           two-instance group via the row's "+" stepper. Only the empty list
-           hides the switch — there is nothing to build a group from (workflow
-           mode always shows it, so the way back stays reachable). @click.stop is
-           required — the whole .bs-header is a close target (BottomSheet's own
-           click handler). -->
+      <!-- Keep saved delegation groups reachable even when all agents are unavailable. -->
       <SegmentedTabs
-        v-if="showModeSwitch && (workflowMode || selectableAgents.length > 0)"
+        v-if="showModeSwitch"
         class="agent-mode-slot"
-        :model-value="workflowMode ? 'workflow' : groupMode ? 'group' : 'single'"
+        :model-value="delegateMode ? 'delegate' : workflowMode ? 'workflow' : groupMode ? 'group' : 'single'"
         :options="[
           { value: 'single', label: t('session.singleChat') },
           { value: 'group', label: t('session.groupChat') },
           { value: 'workflow', label: t('session.workflowChat') },
+          { value: 'delegate', label: t('delegate.title') },
         ]"
-        @update:model-value="(v: string) => emit('switch-mode', v as 'single' | 'group' | 'workflow')"
+        @update:model-value="(v: string) => emit('switch-mode', v as 'single' | 'group' | 'workflow' | 'delegate')"
       />
     </template>
 
     <!-- Workflow mode: pick an existing flow (starts a run) or start a new one.
          A run is just a session, so this sits where "pick an agent" sits. -->
-    <div v-if="workflowMode" class="wf-pick">
+    <template v-if="delegateMode">
+      <DelegateGroupPicker v-if="open" :busy="delegateBusy" @pick="handlePickDelegate" />
+    </template>
+    <div v-else-if="workflowMode" class="wf-pick">
       <button class="wf-pick-row wf-pick-create" type="button" data-action="workflow-pick-create" @click="emit('create-workflow')">
         <span class="wf-pick-icon is-create"><Plus :size="15" /></span>
         <span class="wf-pick-main">
@@ -228,6 +223,7 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import GroupModeHint from '@/components/common/GroupModeHint.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
+import DelegateGroupPicker from '@/components/delegate/DelegateGroupPicker.vue'
 import { listWorkflows, type WorkflowSummary } from '@/components/workflow/api'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
@@ -261,6 +257,8 @@ const props = withDefaults(defineProps<{
   workflowMode?: boolean
   /** A run is starting: disable the flow rows so a double click cannot start two. */
   workflowBusy?: boolean
+  delegateMode?: boolean
+  delegateBusy?: boolean
   /** The currently chosen host agent id (groupMode only). */
   hostId?: string
   /** Tooltip/label for the host button when the row is NOT the host. */
@@ -282,9 +280,7 @@ const props = withDefaults(defineProps<{
    *  so the picker must count these against maxInstances even though they are
    *  not in the selection buffer. 0 for group creation. */
   usedInstances?: number
-  /** Show the single/group segmented switch in the header (create page only).
-   *  Hidden only when no agent is selectable; one agent is enough because
-   *  repeat instances of the same agent are valid distinct members. */
+  /** Show the creation mode switch in the header (create page only). */
   showModeSwitch?: boolean
 }>(), {
   modelValue: '',
@@ -298,6 +294,8 @@ const props = withDefaults(defineProps<{
   groupMode: false,
   workflowMode: false,
   workflowBusy: false,
+  delegateMode: false,
+  delegateBusy: false,
   hostId: '',
   hostLabel: 'Host',
   hostActiveLabel: 'Host',
@@ -314,7 +312,8 @@ const emit = defineEmits<{
   (e: 'update:hostId', agentId: string): void
   (e: 'select', agentId: string | string[]): void
   /** User flipped the single/group/workflow segmented switch (create page only). */
-  (e: 'switch-mode', mode: 'single' | 'group' | 'workflow'): void
+  (e: 'switch-mode', mode: 'single' | 'group' | 'workflow' | 'delegate'): void
+  (e: 'pick-delegate', groupId: string): void
   /** A flow was picked: the host starts a run and opens its session. */
   (e: 'pick-workflow', workflowId: string): void
   /** "New flow" was picked: the host opens the workflow tab's template picker. */
@@ -354,6 +353,11 @@ function handlePickWorkflow(workflowId: string) {
   if (Date.now() - openTime < 400) return
   // 关抽屉由调用方决定：起运行失败（流程还没配完）时要留在原地让人换一条。
   emit('pick-workflow', workflowId)
+}
+
+function handlePickDelegate(groupId: string) {
+  if (Date.now() - openTime < 400 || props.delegateBusy) return
+  emit('pick-delegate', groupId)
 }
 
 /** Search text for the picker. Filters what is rendered AND what ↑/↓ walks. */
@@ -537,7 +541,7 @@ const listNav = useListNav({
   scrollSelector: '.agent-list .agent-option',
 })
 // Document-level keys so navigation works regardless of where focus is inside the drawer
-useListKeys({ isOpen: () => props.open, nav: listNav })
+useListKeys({ isOpen: () => props.open && !props.workflowMode && !props.delegateMode, nav: listNav })
 
 
 watch(selectableAgents, () => listNav.reset())
@@ -559,6 +563,10 @@ watch(() => props.workflowMode, (on) => {
   listNav.reset()
   openTime = Date.now()
   if (on) void loadWorkflowsForPicker()
+})
+watch(() => props.delegateMode, () => {
+  listNav.reset()
+  openTime = Date.now()
 })
 
 // Auto-reset touch guard and preload agents when drawer opens
@@ -913,8 +921,15 @@ watch(() => props.open, async (val) => {
    root (Vue forwards the class), so the switch keeps the trailing edge of the
    header without the shared component knowing about this header. */
 .agent-mode-slot {
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
   margin-left: auto;
+}
+.agent-mode-slot :deep(.segmented-tab) {
+  min-width: 0;
+  padding-inline: var(--space-3);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Footer leading group: one auto margin absorbs the slack so the confirm pill

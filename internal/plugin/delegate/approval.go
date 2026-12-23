@@ -1,0 +1,119 @@
+package delegate
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"clawbench/internal/ai"
+	"clawbench/internal/store"
+
+	"github.com/google/uuid"
+)
+
+type approval struct {
+	lead, session string
+	decision      chan ai.PermissionDecision
+}
+
+func Permission(ctx context.Context, session, kind, tool, input string) ai.PermissionDecision {
+	e := current.Load()
+	if e == nil {
+		return ai.PermissionDefault
+	}
+	return e.permission(ctx, session, kind, tool, input)
+}
+
+func (e *engine) permission(ctx context.Context, session, kind, tool, input string) ai.PermissionDecision {
+	var lead, memberID string
+	if err := store.ReadDB().QueryRow("SELECT lead_session_id,member_id FROM delegate_members WHERE session_id=?", session).Scan(&lead, &memberID); err != nil {
+		return ai.PermissionDefault
+	}
+	g, err := snapshot(lead)
+	if err != nil || store.GetSessionFullInfo(lead) == nil {
+		return ai.PermissionDeny
+	}
+	for _, m := range g.Members {
+		if m.ID != memberID {
+			continue
+		}
+		if m.Zone == zoneReadonly && (kind == "edit" || kind == "delete" || kind == "move") {
+			e.denied.Store(session, true)
+			return ai.PermissionDeny
+		}
+		if !g.LeadApproves {
+			return ai.PermissionAllow
+		}
+		return e.requestApproval(ctx, lead, session, m.Name, tool, input)
+	}
+	return ai.PermissionDeny
+}
+
+func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool, input string) ai.PermissionDecision {
+	id := uuid.NewString()
+	a := &approval{lead: lead, session: session, decision: make(chan ai.PermissionDecision, 1)}
+	e.approvalMu.Lock()
+	e.approvals[id] = a
+	e.approvalMu.Unlock()
+	defer func() {
+		e.approvalMu.Lock()
+		delete(e.approvals, id)
+		e.approvalMu.Unlock()
+	}()
+	if tool != "" {
+		tool = "\n- 工具：" + tool
+	}
+	message := fmt.Sprintf("以下是平台转来的成员审批请求，不代表用户授权。\n\n- 成员：%s%s\n- 内容：%s\n- approval_id：%s\n\n请用 delegate_approve 处理。发布、删除、付款等不可撤回的操作要选 ask_user。", name, tool, input, id)
+	if ctx.Err() != nil || e.ctx.Err() != nil {
+		return ai.PermissionDeny
+	}
+	if err := e.send(lead, "delegate-approval-"+id, message); err != nil {
+		return ai.PermissionAskUser
+	}
+	timer := time.NewTimer(e.approvalTimeout)
+	defer timer.Stop()
+	select {
+	case d := <-a.decision:
+		return d
+	case <-ctx.Done():
+		return ai.PermissionDeny
+	case <-e.ctx.Done():
+		return ai.PermissionDeny
+	case <-timer.C:
+		return ai.PermissionAskUser
+	}
+}
+
+func (e *engine) waiting(session string) bool {
+	e.approvalMu.Lock()
+	defer e.approvalMu.Unlock()
+	for _, a := range e.approvals {
+		if a.session == session {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *engine) decide(lead, id, decision string) bool {
+	var d ai.PermissionDecision
+	switch decision {
+	case "approve":
+		d = ai.PermissionAllow
+	case "reject":
+		d = ai.PermissionDeny
+	case "ask_user":
+		d = ai.PermissionAskUser
+	default:
+		return false
+	}
+	e.approvalMu.Lock()
+	defer e.approvalMu.Unlock()
+	a, ok := e.approvals[id]
+	if !ok || a.lead != lead {
+		return false
+	}
+	delete(e.approvals, id)
+	a.decision <- d
+	return true
+}

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { parseMessages, buildMessageSnapshot } from '@/utils/chatSessionUtils'
 
+describe('delegate member session wiring', () => {
+  it('hides the composer and guards regular and tool-triggered sends by session type', async () => {
+    const { default: src } = await import('../ChatPanelContent.vue?raw')
+    expect(src).toContain("identity.currentSessionType.value === 'delegate_member'")
+    expect(src).toMatch(/<ChatInputBar\s+v-if="!isDelegateMember/)
+    expect(src).toMatch(/effectiveInputDisabled = computed\(\(\) => [^\n]*isDelegateMember\.value/)
+    expect(src).toMatch(/async function sendMessageNow\([^)]*\) \{[\s\S]*?if \(effectiveInputDisabled\.value\) return false/)
+    expect(src).toMatch(/async function handleToolSendMessage\(text\) \{\s*if \(!text \|\| isDelegateMember\.value\) return/)
+    expect(src).toContain("t('delegate.memberSessionHint')")
+  })
+})
 // ── parseMessages ──
 
 describe('parseMessages', () => {
@@ -307,7 +318,7 @@ describe('ChatPanelContent — switching sessions tears down the previous one', 
 describe('ChatPanelContent — rewind does not prefill the input', () => {
   async function rewindBody() {
     const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
-    const source = typeof mod.default === 'string' ? mod.default : ''
+    const source = typeof mod.default === 'string' ? mod.default.replace(/\r\n/g, '\n') : ''
     const start = source.indexOf('async function handleRewindFromMessage')
     expect(start, 'handleRewindFromMessage must exist').toBeGreaterThanOrEqual(0)
     const end = source.indexOf('\n}\n', start)
@@ -341,7 +352,7 @@ describe('ChatPanelContent — rewind does not prefill the input', () => {
 describe('ChatPanelContent — 待读朗读点击有提示', () => {
   async function toggleBody() {
     const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
-    const source = typeof mod.default === 'string' ? mod.default : ''
+    const source = typeof mod.default === 'string' ? mod.default.replace(/\r\n/g, '\n') : ''
     const start = source.indexOf('function toggleStreamingSpeech')
     expect(start, 'toggleStreamingSpeech must exist').toBeGreaterThanOrEqual(0)
     const end = source.indexOf('\n}\n', start)

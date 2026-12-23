@@ -257,8 +257,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 		ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ?) +
-			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ? AND archived = 0 AND removed = 0)`,
-		agentID, store.SessionTypeChat, agentID, store.SessionTypeGroupMember,
+			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type IN `+store.MemberSessionTypeInClause+` AND archived = 0 AND removed = 0)`,
+		agentID, store.SessionTypeChat, agentID,
 	).Scan(&sessionCount); countErr != nil {
 		return res, fmt.Errorf("count sessions of agent %s: %w", agentID, countErr)
 	}
@@ -330,8 +330,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 }
 
 // collectTakeoverNoticesTx lists the conversations that deserve a visible
-// "changed hands" row: live 1:1 chats and live groups that had this agent as a
-// member. Archived rows are skipped because AddSystemMessage refuses them — and
+// "changed hands" row: live 1:1 chats, and live groups and delegations that had
+// this agent as a member. Archived rows are skipped because AddSystemMessage refuses them — and
 // nobody is looking at an archived timeline anyway. Empty 1:1 placeholder
 // sessions are filtered out post-commit in writeTakeoverNotices so a missing or
 // broken chat_history table never aborts the deletion transaction itself.
@@ -342,8 +342,8 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 		       COALESCE(p.path, ''), s.archived
 		  FROM chat_sessions s
 		  LEFT JOIN projects p ON p.id = s.project_id
-		 WHERE s.agent_id = ? AND s.session_type IN (?, ?) AND s.removed = 0`,
-		agentID, store.SessionTypeChat, store.SessionTypeGroupMember,
+		 WHERE s.agent_id = ? AND (s.session_type = ? OR s.session_type IN `+store.MemberSessionTypeInClause+`) AND s.removed = 0`,
+		agentID, store.SessionTypeChat,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list takeover notices for agent %s: %w", agentID, err)
@@ -362,7 +362,7 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 		if archived != 0 {
 			continue
 		}
-		if sessionType == store.SessionTypeGroupMember {
+		if sessionType != store.SessionTypeChat {
 			if groupID == "" {
 				continue
 			}
