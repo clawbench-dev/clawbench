@@ -13,7 +13,6 @@ package localports
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/tls"
 	"fmt"
 	"log/slog"
@@ -162,21 +161,19 @@ func classifyPort(port int, processName string, probe tlsProbe) string {
 // detectTLS attempts a TLS handshake to determine if a port speaks HTTPS.
 // The target is always loopback, so the timeouts stay short — see the tuning
 // constants above for why that matters.
+//
+//nolint:noctx // 本机回环的短超时探测，超时由 DialTimeout / SetDeadline 约束，无上下文可传
 func detectTLS(port int) bool {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	ctx, cancel := context.WithTimeout(context.Background(), DialTimeout)
-	defer cancel()
-	d := net.Dialer{}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	conn, err := net.DialTimeout("tcp", addr, DialTimeout)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = conn.Close() }()
 
 	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-	hctx, hcancel := context.WithTimeout(context.Background(), HandshakeTimeout)
-	defer hcancel()
-	err = tlsConn.HandshakeContext(hctx)
+	_ = conn.SetDeadline(time.Now().Add(HandshakeTimeout))
+	err = tlsConn.Handshake() //nolint:noctx // 同上：deadline 已设，握手被它约束
 	return err == nil
 }
 
@@ -357,8 +354,10 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 }
 
 // parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseLsof() []detectedPortInfo {
-	cmd := exec.CommandContext(context.Background(), "lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
+	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
@@ -407,8 +406,10 @@ func parseLsof() []detectedPortInfo {
 }
 
 // parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseNetstat() []detectedPortInfo {
-	cmd := exec.CommandContext(context.Background(), "netstat", "-ano")
+	cmd := exec.Command("netstat", "-ano")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
@@ -460,6 +461,8 @@ func parseNetstat() []detectedPortInfo {
 }
 
 // resolveWindowsPIDs uses tasklist to map PIDs to process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func resolveWindowsPIDs(portPID map[int]int) map[int]string {
 	pidProcess := make(map[int]string)
 	if len(portPID) == 0 {
@@ -473,7 +476,7 @@ func resolveWindowsPIDs(portPID map[int]int) map[int]string {
 	}
 
 	// Run tasklist to get process names
-	cmd := exec.CommandContext(context.Background(), "tasklist", "/FO", "CSV", "/NH")
+	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
