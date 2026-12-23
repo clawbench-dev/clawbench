@@ -260,6 +260,7 @@ export function useForgeDetail() {
     const comments = ref<ForgeComment[]>([])
     const loading = ref(false)
     const loadingComments = ref(false)
+    const refreshing = ref(false)
     const error = ref<{ message: string; code: string } | null>(null)
     const hasMoreComments = ref(false)
     let commentPage = 1
@@ -286,6 +287,36 @@ export function useForgeDetail() {
             }
         } finally {
             loading.value = false
+        }
+    }
+
+    /**
+     * Re-read the open item and its newest comment page IN PLACE: no skeleton,
+     * existing content stays until the server answers. Returns false when the
+     * refresh failed so the view can say so; the page that is already on
+     * screen is never blanked by a failed refresh.
+     */
+    async function refresh(): Promise<boolean> {
+        const it = item.value
+        if (!it || refreshing.value) return true
+        abort?.abort()
+        const ac = new AbortController()
+        abort = ac
+        refreshing.value = true
+        commentPage = 1
+        try {
+            const res = await fetchForgeItem(it.type, it.number, ac.signal)
+            if (ac.signal.aborted) return true
+            item.value = res.item
+            await loadComments(it.type, it.number, true)
+            return true
+        } catch (err) {
+            // A refresh superseded by opening another item is not a failure.
+            if (ac.signal.aborted) return true
+            appLog.w(TAG, 'refresh failed', err)
+            return false
+        } finally {
+            if (abort === ac) refreshing.value = false
         }
     }
 
@@ -318,7 +349,7 @@ export function useForgeDetail() {
         error.value = null
     }
 
-    return { item, comments, loading, loadingComments, error, hasMoreComments, open, loadOlderComments, close }
+    return { item, comments, loading, loadingComments, refreshing, error, hasMoreComments, open, loadOlderComments, refresh, close }
 }
 
 /**
@@ -477,6 +508,7 @@ export function useForgePipelineDetail() {
     const run = ref<ForgePipelineRun | null>(null)
     const jobs = ref<ForgePipelineJob[]>([])
     const loading = ref(false)
+    const refreshing = ref(false)
     const error = ref<{ message: string; code: string } | null>(null)
     let abort: AbortController | null = null
 
@@ -502,6 +534,32 @@ export function useForgePipelineDetail() {
         }
     }
 
+    /**
+     * Re-read the open run in place (no skeleton). Same contract as
+     * useForgeDetail().refresh: a failure keeps the page and reports false.
+     */
+    async function refresh(): Promise<boolean> {
+        const r = run.value
+        if (!r || refreshing.value) return true
+        abort?.abort()
+        const ac = new AbortController()
+        abort = ac
+        refreshing.value = true
+        try {
+            const res = await fetchForgePipeline(r.id, ac.signal)
+            if (ac.signal.aborted) return true
+            run.value = res.pipeline
+            jobs.value = res.jobs ?? []
+            return true
+        } catch (err) {
+            if (ac.signal.aborted) return true
+            appLog.w(TAG, 'refresh pipeline failed', err)
+            return false
+        } finally {
+            if (abort === ac) refreshing.value = false
+        }
+    }
+
     function close() {
         abort?.abort()
         run.value = null
@@ -509,7 +567,7 @@ export function useForgePipelineDetail() {
         error.value = null
     }
 
-    return { run, jobs, loading, error, open, close }
+    return { run, jobs, loading, refreshing, error, open, refresh, close }
 }
 
 /**
@@ -531,10 +589,11 @@ export function useForgeItemPipelines() {
 
     let abort: AbortController | null = null
 
-    async function load(type: 'issue' | 'pr', number: number) {
+    async function load(type: 'issue' | 'pr', number: number, force = false) {
         if (number <= 0) return
-        // Already fetched for this item: keep the cached rows.
-        if (loaded.value) return
+        // Already fetched for this item: keep the cached rows. A refresh passes
+        // force so an expanded CI section does not stay stale.
+        if (loaded.value && !force) return
         abort?.abort()
         abort = new AbortController()
 
