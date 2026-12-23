@@ -6,7 +6,9 @@
     </template>
 
     <div class="cem-body">
+      <slot name="toolbar" />
       <TaskScriptEditor
+        ref="editorRef"
         :model-value="draft"
         :language="language"
         :placeholder="placeholder"
@@ -55,6 +57,29 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const draft = ref('')
+const editorRef = ref<{ getView: () => { state: { selection: { main: { from: number; to: number } } }; dispatch: (spec: unknown) => void; focus: () => void } } | null>(null)
+
+/**
+ * 在光标处插入一段文本（提示词面板的变量按钮用）。
+ * 编辑区的选区就是用户当前的光标；没有光标时追加到末尾。
+ */
+function insertText(text: string) {
+  const view = editorRef.value?.getView()
+  if (!view) {
+    draft.value = (draft.value || '') + text
+    return
+  }
+  const doc = draft.value || ''
+  const sel = view.state.selection.main
+  const from = Math.min(sel.from, doc.length)
+  const to = Math.min(sel.to, doc.length)
+  draft.value = doc.slice(0, from) + text + doc.slice(to)
+  // 让编辑器状态跟上新草稿，并把光标放到插入内容之后
+  view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+  view.focus()
+}
+
+defineExpose({ insertText })
 
 // 每次打开都从外部的当前值起步：上一次取消/未保存的草稿不能漏到下一次。
 watch(() => props.open, (open) => {

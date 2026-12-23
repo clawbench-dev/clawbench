@@ -8239,6 +8239,8 @@ export default {
       scriptWarning: 'The script runs with your user permissions in the project directory — it is not sandboxed.',
       scriptClickToEdit: 'Click to edit the script',
       scriptEditTitle: 'Edit script',
+      promptClickToEdit: 'Click to edit the prompt',
+      promptEditTitle: 'Edit prompt',
       execSection: 'Execution',
       timeoutSec: 'Timeout (s)',
       maxRetries: 'Retries on failure',

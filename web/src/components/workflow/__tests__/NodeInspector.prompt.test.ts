@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
+import NodeInspector from '@/components/workflow/NodeInspector.vue'
+
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  const t = (key: string, params?: Record<string, unknown>) =>
+    params ? `${key}(${Object.values(params).join(',')})` : key
+  return { ...actual, useI18n: () => ({ t }) }
+})
+
+vi.mock('@/composables/useAgents', () => ({
+  useAgents: () => ({
+    selectableAgents: ref([]),
+    getAgentModels: () => [],
+    getAgentBackend: () => 'claude',
+    getAgent: () => null,
+    getAgentThinkingEffortLevelsIncludingACP: () => [],
+    getAgentAvailableModes: () => [],
+    getDefaultModelId: () => '',
+    getEffectiveThinkingEffortForModel: () => '',
+    getEffectiveModeId: () => '',
+  }),
+}))
+vi.mock('@/composables/useSettingsConfig', () => ({ useSettingsConfig: () => ({ getServerValue: () => [] }) }))
+vi.mock('@/composables/useAgentSkills', () => ({
+  useAgentSkills: () => ({
+    builtin: computed(() => []), rows: ref([]), projectPath: ref(''), loaded: ref(true),
+    loading: ref(false), saving: ref(false), error: ref(''), selectedCount: ref(0), toggle: vi.fn(),
+  }),
+}))
+vi.mock('@/composables/useAgentKb', () => ({
+  useAgentKb: () => ({
+    rows: ref([]), projectPath: ref(''), loaded: ref(true), loading: ref(false),
+    saving: ref(false), error: ref(''), selectedCount: ref(0), toggle: vi.fn(), bulk: vi.fn(),
+  }),
+}))
+// Markdown 渲染管线很重（还有 DOMPurify / KaTeX），这里只钉「路由」：传了内容就渲染。
+vi.mock('@/composables/useMarkdownRenderer', () => ({
+  renderMarkdownHtml: (text: string, opts?: { skipEnhancements?: boolean }) =>
+    `<p class="md-out" data-skip="${String(opts?.skipEnhancements)}">${text}</p>`,
+}))
+// 预览用的编辑器（脚本那排）桩掉，只留 v-model/语言契约。
+vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
+  default: defineComponent({
+    name: 'TaskScriptEditor',
+    props: { modelValue: String, language: String, placeholder: String, disabled: Boolean },
+    template: '<div class="tse-stub">{{ modelValue }}</div>',
+  }),
+}))
+// 抽屉桩：把 toolbar 插槽和保存事件露出来。
+vi.mock('@/components/common/CodeEditorModal.vue', () => ({
+  default: defineComponent({
+    name: 'CodeEditorModal',
+    props: { open: Boolean, modelValue: String, language: String, title: String },
+    emits: ['close', 'save'],
+    template: `<div class="cem-stub" :data-open="String(open)" :data-lang="language">
+      <slot name="toolbar" />
+      <button type="button" data-action="stub-insert" @click="$emit('x')">i</button>
+      {{ modelValue }}
+    </div>`,
+  }),
+}))
+
+function mountPromptInspector(prompt = '# 标题\n\n正文 **粗体**', readonly = false) {
+  const node = {
+    id: 'n1',
+    type: 'agent',
+    name: '步骤一',
+    x: 0,
+    y: 0,
+    agentId: 'a1',
+    model: '',
+    prompt,
+    allowQuestion: false,
+    maxRetries: 0,
+    retryDelaySec: 2,
+    timeoutSec: 1800,
+    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+  }
+  const wrapper = mount(NodeInspector, {
+    props: { node, upstreamAgents: [], prevNodes: [{ id: 'n0', name: '准备' }], readonly },
+  })
+  return { wrapper, node }
+}
+
+describe('NodeInspector prompt field (markdown preview + drawer editor)', () => {
+  it('renders the prompt as Markdown by default (no plain textarea)', () => {
+    const { wrapper } = mountPromptInspector()
+    const preview = wrapper.find('[data-role="workflow-prompt-preview"]')
+    expect(preview.exists()).toBe(true)
+    const md = preview.find('.markdown-body')
+    expect(md.exists()).toBe(true)
+    expect(md.find('.md-out').text()).toContain('# 标题')
+    // 渲染走的是共享 Markdown 管线，且跳过文件路径等增强
+    expect(md.find('.md-out').attributes('data-skip')).toBe('true')
+    // 面板里不再有直接编辑提示词的 textarea
+    expect(wrapper.find('textarea.wf-textarea-prompt').exists()).toBe(false)
+  })
+
+  it('shows a click-to-edit hint when the prompt is empty', () => {
+    const { wrapper } = mountPromptInspector('')
+    const preview = wrapper.find('[data-role="workflow-prompt-preview"]')
+    expect(preview.find('.wf-prompt-empty').text()).toBe('workflow.node.promptClickToEdit')
+    expect(preview.find('.markdown-body').exists()).toBe(false)
+  })
+
+  it('opens the editor drawer on click with the markdown language and writes the draft back', async () => {
+    const { wrapper, node } = mountPromptInspector()
+    const drawer = wrapper.findAllComponents({ name: 'CodeEditorModal' })
+      .find((c) => c.props('language') === 'markdown')!
+    expect(drawer.props('open')).toBe(false)
+
+    await wrapper.find('[data-role="workflow-prompt-preview"]').trigger('click')
+    expect(drawer.props('open')).toBe(true)
+    expect(drawer.props('modelValue')).toBe('# 标题\n\n正文 **粗体**')
+
+    await drawer.vm.$emit('save', '# 改过')
+    await flushPromises()
+    expect(node.prompt).toBe('# 改过')
+  })
+
+  it('does not open the drawer while the panel is read-only', async () => {
+    const { wrapper } = mountPromptInspector('x', true)
+    const drawer = wrapper.findAllComponents({ name: 'CodeEditorModal' })
+      .find((c) => c.props('language') === 'markdown')!
+    await wrapper.find('[data-role="workflow-prompt-preview"]').trigger('click')
+    expect(drawer.props('open')).toBe(false)
+  })
+
+  it('appends a variable to the prompt when the drawer is closed', async () => {
+    const { wrapper, node } = mountPromptInspector('开头')
+    const varBtn = wrapper.findAll('.wf-var-btn').find((b) => b.text() === '{{input}}')!
+    await varBtn.trigger('click')
+    expect(node.prompt).toBe('开头{{input}}')
+  })
+})

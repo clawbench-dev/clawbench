@@ -102,7 +102,23 @@
 
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.prompt') }} <span class="wf-required">*</span></label>
-          <textarea ref="promptEl" v-model="node.prompt" class="wf-textarea wf-textarea-prompt" :disabled="readonly" rows="8"></textarea>
+          <!-- 默认渲染 Markdown；点它开抽屉编辑（CodeMirror 的 Markdown 语法高亮）。 -->
+          <div
+            class="wf-code-preview wf-prompt-preview"
+            :class="{ 'is-disabled': readonly }"
+            role="button"
+            tabindex="0"
+            :title="t('workflow.node.promptEditTitle')"
+            :aria-label="t('workflow.node.promptEditTitle')"
+            data-role="workflow-prompt-preview"
+            @click="openPromptEditor"
+            @keydown.enter.prevent="openPromptEditor"
+            @keydown.space.prevent="openPromptEditor"
+          >
+            <div v-if="!node.prompt" class="wf-prompt-empty">{{ t('workflow.node.promptClickToEdit') }}</div>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div v-else class="markdown-body wf-prompt-md" v-html="promptHtml"></div>
+          </div>
           <div v-if="promptVars.length" class="wf-prompt-vars">
             <span
               v-for="v in promptVars"
@@ -304,6 +320,33 @@
       @close="scriptEditorOpen = false"
       @save="(v: string) => (node.script = v)"
     />
+    <CodeEditorModal
+      ref="promptEditorRef"
+      :open="promptEditorOpen"
+      :title="t('workflow.node.promptEditTitle')"
+      :model-value="node.prompt || ''"
+      language="markdown"
+      :placeholder="t('workflow.node.promptClickToEdit')"
+      @close="promptEditorOpen = false"
+      @save="(v: string) => (node.prompt = v)"
+    >
+      <!-- 抽屉开着时面板被盖住，变量按钮得跟着进抽屉：往编辑区光标处插。 -->
+      <template #toolbar>
+        <div class="wf-var-bar wf-var-bar-in-drawer">
+          <span class="wf-var-hint">{{ t('workflow.node.vars') }}</span>
+          <button type="button" class="wf-var-btn" :title="t('workflow.node.varInputHint')" @click="promptEditorRef?.insertText(INPUT_VAR_LABEL)">{{ INPUT_VAR_LABEL }}</button>
+          <button type="button" class="wf-var-btn" :title="t('workflow.node.varPrevHint')" @click="promptEditorRef?.insertText(PREV_VAR_LABEL)">{{ PREV_VAR_LABEL }}</button>
+          <button
+            v-for="n in prevNodes"
+            :key="n.id"
+            type="button"
+            class="wf-var-btn"
+            :title="t('workflow.node.varStepHint')"
+            @click="promptEditorRef?.insertText(`{{step:${n.id}}}`)"
+          >step: {{ n.name }}</button>
+        </div>
+      </template>
+    </CodeEditorModal>
   </aside>
 </template>
 
@@ -333,6 +376,7 @@ import { useAgentSkills } from '@/composables/useAgentSkills'
 import { useAgentKb } from '@/composables/useAgentKb'
 import { useHostApps } from '@/composables/useHostApps'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
@@ -470,6 +514,31 @@ const PREV_VAR_LABEL = '{{prev}}'
 
 // ── 脚本编辑（独立弹窗） ──
 const scriptEditorOpen = ref(false)
+// ── 提示词编辑（独立抽屉：Markdown 语法高亮） ──
+const promptEditorOpen = ref(false)
+const promptEditorRef = ref<{ insertText: (text: string) => void } | null>(null)
+
+/** 提示词预览：渲染成 Markdown（跳过文件路径等增强，只做展示渲染）。 */
+const promptHtml = computed(() =>
+  props.node.prompt ? renderMarkdownHtml(props.node.prompt, { skipEnhancements: true }) : '',
+)
+
+function openPromptEditor() {
+  if (props.readonly) return
+  promptEditorOpen.value = true
+}
+
+/**
+ * 变量按钮：有抽屉开着就往抽屉的编辑区光标处插，没开就追加到提示词末尾。
+ */
+function insertText(text: string) {
+  if (promptEditorOpen.value) {
+    promptEditorRef.value?.insertText(text)
+    return
+  }
+  props.node.prompt = (props.node.prompt ?? '') + text
+}
+
 // 预览用的语言名要和定时任务脚本编辑器同一口径（shell / python 都走 CodeMirror 扩展）。
 const scriptEditorLanguage = computed(() => (props.node.scriptLanguage === 'python' ? 'python' : 'shell'))
 
@@ -478,7 +547,6 @@ function openScriptEditor() {
   scriptEditorOpen.value = true
 }
 
-const promptEl = ref<HTMLTextAreaElement | null>(null)
 const agentSelectRef = ref<{ close: () => void } | null>(null)
 
 const agentOptions = computed(() =>
@@ -534,23 +602,6 @@ function insertVar(token: string) {
 
 function insertStepVar(nodeId: string) {
   insertText(`{{step:${nodeId}}}`)
-}
-
-function insertText(text: string) {
-  const el = promptEl.value
-  const cur = props.node.prompt ?? ''
-  if (!el) {
-    props.node.prompt = cur + text
-    return
-  }
-  const start = el.selectionStart ?? cur.length
-  const end = el.selectionEnd ?? cur.length
-  props.node.prompt = cur.slice(0, start) + text + cur.slice(end)
-  requestAnimationFrame(() => {
-    const pos = start + text.length
-    el.focus()
-    el.setSelectionRange(pos, pos)
-  })
 }
 
 </script>
@@ -814,6 +865,44 @@ function insertText(text: string) {
 
 .wf-code-preview :deep(.cm-content) {
   min-height: calc(70 * var(--dp));
+}
+
+/* ── 提示词预览：默认渲染成 Markdown，点开抽屉编辑 ── */
+.wf-prompt-preview {
+  padding: var(--space-3) var(--space-4);
+  min-height: calc(70 * var(--dp));
+  /* 预览里可以滚，但不要把点击事件吞掉（点任意处都是打开抽屉） */
+  cursor: pointer;
+}
+
+/* 复用全局 .markdown-body 的排版，但去掉它作为面板根节点的那套几何
+   （flex:1 / max-width / 自己的滚动）；这里只是表单里的一个小窗口。 */
+.wf-prompt-md {
+  flex: none;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  width: auto;
+  overflow: visible;
+  font-size: var(--font-size-sm);
+}
+
+.wf-prompt-md > :first-child {
+  margin-top: 0;
+}
+
+.wf-prompt-md > :last-child {
+  margin-bottom: 0;
+}
+
+.wf-prompt-empty {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/* 抽屉里的变量条：贴在编辑区上方一行 */
+.wf-var-bar-in-drawer {
+  margin: 0 0 var(--space-3);
 }
 
 .wf-prompt-vars {

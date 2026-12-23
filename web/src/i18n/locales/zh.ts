@@ -8252,6 +8252,8 @@ export default {
       scriptWarning: '脚本以当前用户权限在项目目录执行，不是沙箱。',
       scriptClickToEdit: '点击编辑脚本',
       scriptEditTitle: '编辑脚本',
+      promptClickToEdit: '点击编辑提示词',
+      promptEditTitle: '编辑提示词',
       execSection: '执行设置',
       timeoutSec: '超时（秒）',
       maxRetries: '失败重试',
