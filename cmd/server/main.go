@@ -2012,6 +2012,15 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		return model.ForwardedPort{}, false
 	})
 
+	// 扫描桥接器所在网段是危险动作：弹窗要说出是哪台桥接器（名字）。
+	confirm.SetDeviceLookup(func(deviceID string) (string, bool) {
+		d, err := deviceaccess.GetDevice(deviceID)
+		if err != nil || d.Name == "" {
+			return "", false
+		}
+		return d.Name, true
+	})
+
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 

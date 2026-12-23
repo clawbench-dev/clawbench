@@ -146,7 +146,7 @@ vi.mock('lucide-vue-next', () => {
   const names = [
     'XCircle', 'AlertTriangle', 'Info', 'Plus', 'Search', 'Lock', 'Smartphone', 'ChevronDown',
     'Cable', 'Server', 'CircleAlert', 'Settings', 'Trash2', 'Pencil', 'Copy', 'Check',
-    'Link2', 'Network', 'RefreshCw', 'RotateCw', 'RotateCcw', 'Box', 'ExternalLink',
+    'Link2', 'Link', 'Network', 'RefreshCw', 'RotateCw', 'RotateCcw', 'Box', 'ExternalLink',
     'Router', 'Monitor',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
@@ -218,7 +218,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     state.lanScanSupported.value = false
     platform.native.value = false
     platform.web.value = true
-    localStorage.removeItem('clawbench-proxy-bridges-expanded')
+    localStorage.removeItem('clawbench-proxy-bridges-collapsed')
     apiGet.mockImplementation(async (url: string) => {
       if (url === '/api/connections/devices') return { devices: bridges }
       return {}
@@ -410,7 +410,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     const body = w.find('.bridge-body').text()
     expect(body).toContain('端口探测')
     expect(body).toContain('局域网扫描')
@@ -464,14 +463,16 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(id.attributes('title')).toBe('br-conn')
   })
 
-  it('expands a bridge card to show localized capabilities and its scan controls', async () => {
+  it('shows bridge cards expanded by default and lets a header collapse one', async () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    expect(w.find('.bridge-body').exists()).toBe(false)
-    await w.find('.bridge-head').trigger('click')
-    expect(w.find('.bridge-body').exists()).toBe(true)
+    expect(w.findAll('.bridge-body')).toHaveLength(2)
     expect(w.find('.bridge-body').text()).toContain('局域网扫描')
+    await w.find('.bridge-head').trigger('click')
+    expect(w.findAll('.bridge-body')).toHaveLength(1)
+    await w.find('.bridge-head').trigger('click')
+    expect(w.findAll('.bridge-body')).toHaveLength(2)
   })
 
   it('hides the "used mappings" row while this bridge has no mappings', async () => {
@@ -479,7 +480,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     const body = w.find('.bridge-body')
     expect(body.find('.bridge-used').exists()).toBe(false)
     expect(body.text()).not.toContain('已有映射')
@@ -487,11 +487,10 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
 
     // With a mapping pointing at the bridge the row comes back and lists it.
     state.ports.value = [bridgeMapping]
-    localStorage.removeItem('clawbench-proxy-bridges-expanded')
+    localStorage.removeItem('clawbench-proxy-bridges-collapsed')
     const w2 = mountPanel()
     await flushPromises()
     await openBridgesTab(w2)
-    await w2.find('.bridge-head').trigger('click')
     const used = w2.find('.bridge-body .bridge-used')
     expect(used.exists()).toBe(true)
     expect(used.text()).toContain('8080')
@@ -502,14 +501,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await openBridgesTab(w)
     // Connector (online): reconnect shown, no stale sentence.
-    await w.find('.bridge-head').trigger('click')
     const connBody = w.find('.bridge-body')
     expect(connBody.find('[data-action="bridge-reconnect"]').exists()).toBe(true)
     expect(connBody.text()).not.toContain('不可撤销')
     expect(connBody.text()).not.toContain('删不掉')
 
     // Native (offline): no reconnect button and no stale sentence.
-    await w.findAll('.bridge-head')[1].trigger('click')
     const offlineBody = w.findAll('.bridge-body')[1]
     expect(offlineBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
     expect(offlineBody.text()).not.toContain('不可撤销')
@@ -520,8 +517,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await openBridgesTab(w)
     // Second card is the offline native one.
-    await w.findAll('.bridge-head')[1].trigger('click')
-    const body = w.findAll('.bridge-body')[0]
+    const body = w.findAll('.bridge-body')[1]
     expect(body.find('[data-action="bridge-scan"]').attributes('disabled')).toBeDefined()
     expect(body.text()).toContain('桥接器离线：扫描需要它在线。')
   })
@@ -536,7 +532,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     await w.find('[data-action="bridge-scan"]').trigger('click')
     await flushPromises()
     expect(apiPost).toHaveBeenCalledWith('/api/connections/scan', { device_id: 'br-conn' })
@@ -548,7 +543,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     const revoke = w.find('[data-action="bridge-revoke"]')
     expect(revoke.exists()).toBe(true)
     await revoke.trigger('click')
@@ -556,8 +550,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=br-conn')
 
     // Native bridge: no revoke button, and the old "cannot be revoked" sentence is gone.
-    // The first card stayed expanded; the second body is the native one.
-    await w.findAll('.bridge-head')[1].trigger('click')
     const nativeBody = w.findAll('.bridge-body')[1]
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
     expect(nativeBody.text()).not.toContain('不可撤销')
@@ -571,7 +563,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     const btn = w.find('[data-action="bridge-reconnect"]')
     expect(btn.exists()).toBe(true)
     await btn.trigger('click')
@@ -580,7 +571,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
 
     // Offline native entry: the reconnect button is hidden (nothing to drop —
     // it dials back by itself when it comes online) and no Revoke.
-    await w.findAll('.bridge-head')[1].trigger('click')
     const nativeBody = w.findAll('.bridge-body')[1]
     expect(nativeBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
@@ -865,7 +855,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    await w.find('.bridge-head').trigger('click')
     await w.find('[data-action="bridge-scan"]').trigger('click')
     await flushPromises()
     await w.find('[data-action="bridge-view-result"]').trigger('click')

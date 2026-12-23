@@ -242,32 +242,12 @@
                            bottom border. -->
                       <div class="view-empty-header">
                         <span class="panel-header-icon" aria-hidden="true"><FileText :size="16" /></span>
-                        <div class="view-empty-tabs" role="tablist">
-                          <button
-                            type="button"
-                            role="tab"
-                            class="view-empty-tab"
-                            :class="{ active: viewEmptyTab === 'recent' }"
-                            :aria-selected="viewEmptyTab === 'recent'"
-                            data-role="view-tab-recent"
-                            @click="viewEmptyTab = 'recent'"
-                          >
-                            <Clock :size="13" />
-                            <span>{{ t('appHeader.tabRecent') }}</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            class="view-empty-tab"
-                            :class="{ active: viewEmptyTab === 'favorites' }"
-                            :aria-selected="viewEmptyTab === 'favorites'"
-                            data-role="view-tab-favorites"
-                            @click="switchViewEmptyTab('favorites')"
-                          >
-                            <Star :size="13" />
-                            <span>{{ t('appHeader.tabFavorites') }}</span>
-                          </button>
-                        </div>
+                        <PanelTabBar
+                          embedded
+                          :model-value="viewEmptyTab"
+                          :tabs="viewEmptyTabs"
+                          @select="switchViewEmptyTab($event as 'recent' | 'favorites')"
+                        />
                       </div>
                       <div class="view-empty-body">
                       <template v-if="viewEmptyTab === 'recent'">
@@ -885,6 +865,7 @@ import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
 import PanelTitleBar from './components/common/PanelTitleBar.vue'
+import PanelTabBar from './components/common/PanelTabBar.vue'
 import EmptyState from './components/common/EmptyState.vue'
 import FileOverlay from './components/file/FileOverlay.vue'
 import InertPathPicker from './components/file/InertPathPicker.vue'
@@ -4028,6 +4009,11 @@ const { favorites: favoriteEntries, refresh: refreshFavorites, removeFavorite: r
 /** Which of the two lists the empty view pane shows. */
 const viewEmptyTab = ref<'recent' | 'favorites'>('recent')
 
+const viewEmptyTabs = computed(() => [
+  { key: 'recent', label: t('appHeader.tabRecent'), icon: Clock, attrs: { 'data-role': 'view-tab-recent' } },
+  { key: 'favorites', label: t('appHeader.tabFavorites'), icon: Star, attrs: { 'data-role': 'view-tab-favorites' } },
+])
+
 function switchViewEmptyTab(tab: 'recent' | 'favorites'): void {
   viewEmptyTab.value = tab
   // Bookmarks are browser state; re-read when the tab is shown so a star made
@@ -5961,73 +5947,7 @@ onUnmounted(() => {
   padding: var(--space-8);
 }
 
-/* Two lists in one pane: 最近 / 收藏. Same rectangular page-tabs as the stats
-   panel (StatsTabHost): natural-width labels, a faint fill plus a bottom accent
-   line on the active one, and hover only on pointer devices. */
-.view-empty-header > .panel-header-icon {
-  margin-right: var(--space-3);
-}
 
-.view-empty-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  height: 100%;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.view-empty-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.view-empty-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: calc(5 * var(--dp));
-  padding: 0 var(--space-7);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-.view-empty-tab > svg {
-  flex-shrink: 0;
-}
-
-@media (hover: hover) {
-  .view-empty-tab:hover {
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
-}
-
-.view-empty-tab.active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.view-empty-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(2 * var(--dp));
-  background: var(--accent-color);
-}
 
 /* With recent files: list fills available space, manager button pinned to bottom */
 .view-panel-empty.has-recent .view-empty-body {

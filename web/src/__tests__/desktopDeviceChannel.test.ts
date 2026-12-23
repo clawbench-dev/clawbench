@@ -34,9 +34,12 @@ describe('desktop device channel', () => {
     expect(src).toContain('export function readLocalId')
   })
 
-  it('handles only probe and scan commands', () => {
+  it('handles probe, scan and list_interfaces — nothing else', () => {
     expect(src).toContain("if (cmd.type === 'probe')")
     expect(src).toContain("if (cmd.type === 'scan')")
+    // Read-only NIC listing so the UI can ask WHICH interface to scan first.
+    expect(src).toContain("if (cmd.type === 'list_interfaces')")
+    expect(src).toContain('listLanInterfaces()')
     expect(src).toContain("error: 'unsupported command'")
     expect(src).not.toMatch(/exec\(|spawn\(|execFile\(/)
   })
