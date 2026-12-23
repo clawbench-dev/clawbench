@@ -243,7 +243,8 @@
     'outro.cta': 'Deploy now',
     'outro.cta2': 'View on GitHub',
 
-    'foot.issues': 'Issues'
+    'foot.issues': 'Issues',
+    'foot.bridge': 'Bridge (LAN device port forwarding):'
   };
 
   var ZH = {
@@ -471,9 +472,11 @@
   var releaseLinks = Array.prototype.slice.call(document.querySelectorAll('a[data-asset]'));
 
   function assetUrl(tag, a) {
-    var ext = a.getAttribute('data-ext') || 'zip';
+    // data-ext="" means the asset has no extension (the bridge builds are raw
+    // executables, not archives); a missing attribute still defaults to .zip.
+    var ext = a.hasAttribute('data-ext') ? (a.getAttribute('data-ext') || '') : 'zip';
     return RELEASES + '/download/' + encodeURIComponent(tag) + '/' +
-      a.getAttribute('data-asset') + '-' + tag + '.' + ext;
+      a.getAttribute('data-asset') + '-' + tag + (ext ? '.' + ext : '');
   }
 
   function applyReleaseTag(tag) {
