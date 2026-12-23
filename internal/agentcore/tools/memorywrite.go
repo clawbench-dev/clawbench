@@ -276,7 +276,7 @@ func (t MemoryWriteTool) add(env Env, args memoryWriteArgs) Result {
 		return Result{Text: err.Error(), IsError: true}
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "写入记忆",
-		fmt.Sprintf("主题：%s\n内容：%s\n原话：%s", subject, content, clipText(quote, 120))); err != nil {
+		fmt.Sprintf("主题：%s\n\n内容：%s\n\n原话：%s", subject, content, clipText(quote, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "写入记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	id, err := t.Store.Add(fact)
@@ -302,7 +302,7 @@ func (t MemoryWriteTool) archive(env Env, args memoryWriteArgs) Result {
 		reason = "（未说明原因）"
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "删除记忆",
-		fmt.Sprintf("记忆 %s\n原因：%s", id, clipText(reason, 120))); err != nil {
+		fmt.Sprintf("记忆 %s\n\n原因：%s", id, clipText(reason, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "删除记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {
@@ -333,7 +333,7 @@ func (t MemoryWriteTool) confirm(env Env, args memoryWriteArgs) Result {
 		}
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "确认记忆",
-		fmt.Sprintf("记忆 %s\n原话：%s", id, clipText(quote, 120))); err != nil {
+		fmt.Sprintf("记忆 %s\n\n原话：%s", id, clipText(quote, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "确认记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Confirm(t.Scope, t.ProjectID, id, t.SessionID, quote, args.MessageID); err != nil {
