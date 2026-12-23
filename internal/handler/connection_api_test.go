@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/deviceaccess"
@@ -97,12 +101,73 @@ func TestConnectionPairingCodeIssuedWithoutNetworkBody(t *testing.T) {
 	rec := callHandler(ServeConnectionPairingCode, newRequest(t, http.MethodPost, "/api/connections/pairing-codes", map[string]any{}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var out struct {
-		Code      string `json:"code"`
-		ExpiresAt string `json:"expires_at"`
+		Code        string `json:"code"`
+		ExpiresAt   string `json:"expires_at"`
+		Fingerprint string `json:"fingerprint"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	assert.NotEmpty(t, out.Code)
 	assert.NotEmpty(t, out.ExpiresAt)
+	assert.Empty(t, out.Fingerprint, "plain HTTP has no certificate to pin")
+}
+
+// The pairing command pins the server certificate only when the request came
+// over TLS AND that certificate is self-signed — the browser already had the
+// user accept it, so the bridge can verify it without a manual comparison.
+// A CA-issued certificate is left to system trust (pinning would break its
+// renewal), and plain HTTP has no certificate at all.
+func TestConnectionPairingCodeFingerprintOnlyForSelfSignedTLS(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	prevCert := servingTLSCert
+	t.Cleanup(func() {
+		servingTLSCert = prevCert
+		SetServingTLSCert("") // clear to the package default for later tests
+	})
+
+	dir := useTempCertDir(t)
+	writeSelfSignedCert(t, dir, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	SetServingTLSCert(filepath.Join(dir, "cert.pem"))
+
+	req := newRequest(t, http.MethodPost, "/api/connections/pairing-codes", map[string]any{})
+	req.TLS = &tls.ConnectionState{}
+	rec := callHandler(ServeConnectionPairingCode, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out struct {
+		Code        string `json:"code"`
+		ExpiresAt   string `json:"expires_at"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, 31, strings.Count(out.Fingerprint, ":"), "colon-separated uppercase SHA-256 hex")
+	assert.Equal(t, buildTLSStatus(req).Fingerprint, out.Fingerprint, "same value the settings panel shows")
+
+	// Same cert but the request arrived over plain HTTP: nothing to pin.
+	plain := newRequest(t, http.MethodPost, "/api/connections/pairing-codes", map[string]any{})
+	plainRec := callHandler(ServeConnectionPairingCode, plain)
+	require.Equal(t, http.StatusOK, plainRec.Code)
+	var plainOut struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	require.NoError(t, json.Unmarshal(plainRec.Body.Bytes(), &plainOut))
+	assert.Empty(t, plainOut.Fingerprint)
+
+	// CA-issued certificate: no pin (system trust handles it), even over TLS.
+	caDir := t.TempDir()
+	writeCAIssuedCert(t, caDir)
+	caCert := filepath.Join(caDir, "cert.pem")
+	SetServingTLSCert(caCert)
+	caReq := newRequest(t, http.MethodPost, "/api/connections/pairing-codes", map[string]any{})
+	caReq.TLS = &tls.ConnectionState{}
+	caRec := callHandler(ServeConnectionPairingCode, caReq)
+	require.Equal(t, http.StatusOK, caRec.Code)
+	var caOut struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	require.NoError(t, json.Unmarshal(caRec.Body.Bytes(), &caOut))
+	assert.Empty(t, caOut.Fingerprint, "CA-issued certificates are not pinned")
 }
 
 func TestConnectionPairKeepsDeclaredKind(t *testing.T) {

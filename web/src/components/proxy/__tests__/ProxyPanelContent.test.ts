@@ -408,6 +408,31 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const code = w.find('[data-role="pair-code"]')
     expect(code.text()).toBe('ABCD-EFGH-IJKL-MNOP')
     expect(w.find('[data-role="pair-cmd"]').text()).toContain('clawbench-bridge pair --server')
+    // No fingerprint in the response (plain HTTP): the command carries none
+    // and the pin hint must stay hidden.
+    expect(w.find('[data-role="pair-cmd"]').text()).not.toContain('--fingerprint')
+    expect(w.find('[data-role="pair-fingerprint-hint"]').exists()).toBe(false)
+  })
+
+  it('pins the server certificate in the pairing command when the server returns a fingerprint', async () => {
+    const fp = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99'
+    apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/pairing-codes') {
+        return { code: 'ABCD-EFGH-IJKL-MNOP', expires_at: '2026-12-22T10:10:00Z', fingerprint: fp }
+      }
+      return { ok: true }
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="bridge-add"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-action="pair-generate"]').trigger('click')
+    await flushPromises()
+    const cmd = w.find('[data-role="pair-cmd"]').text()
+    expect(cmd).toContain('clawbench-bridge pair --server')
+    expect(cmd).toContain('--code ABCD-EFGH-IJKL-MNOP')
+    expect(cmd).toContain(`--fingerprint "${fp}"`)
+    expect(w.find('[data-role="pair-fingerprint-hint"]').exists()).toBe(true)
   })
 
   // ── Mappings list ───────────────────────────────────────────────────────

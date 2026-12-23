@@ -2119,6 +2119,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			slog.Info("starting with HTTP")
 		}
 	}
+	// Let the handler pin the certificate THIS listener serves when it writes
+	// the add-bridge pairing command: files on disk can be rotated later
+	// without a restart taking effect.
+	handler.SetServingTLSCert(tlsCertFile)
 
 	// Enable HTTP/1.1 + h2 on the main listener. `scheme` is the same switch
 	// that selects ServeTLS/Serve below, so the protocol set always matches

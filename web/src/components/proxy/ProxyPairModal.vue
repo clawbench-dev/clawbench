@@ -38,6 +38,7 @@
           <code class="pair-cmd" data-role="pair-cmd">{{ pairCommand }}</code>
           <CopyButton :text="pairCommand" :size="13" :label="t('proxy.pairCopyCmd')" class="pair-copy" />
         </div>
+        <div v-if="fingerprint" class="pair-hint" data-role="pair-fingerprint-hint">{{ t('proxy.pairFingerprintHint') }}</div>
         <div class="pair-hint">{{ t('proxy.pairOnceHint') }}</div>
       </div>
     </div>
@@ -73,13 +74,18 @@ const emit = defineEmits(['close', 'paired'])
 const name = ref('')
 const code = ref('')
 const expiresAt = ref('')
+const fingerprint = ref('')
 const busy = ref(false)
 const error = ref('')
 
 // Always the origin the user is talking to: the bridge must dial this server.
+// When the server pins its self-signed certificate, the fingerprint is passed
+// along so the bridge verifies the certificate itself instead of asking the
+// user to compare it by hand.
 const pairCommand = computed(() => {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  return `clawbench-bridge pair --server ${origin} --code ${code.value}`
+  const base = `clawbench-bridge pair --server ${origin} --code ${code.value}`
+  return fingerprint.value ? `${base} --fingerprint "${fingerprint.value}"` : base
 })
 
 function formatTime(value) {
@@ -96,6 +102,7 @@ watch(() => props.open, (isOpen) => {
   name.value = ''
   code.value = ''
   expiresAt.value = ''
+  fingerprint.value = ''
   error.value = ''
   busy.value = false
 })
@@ -109,6 +116,7 @@ async function generate() {
     if (!res?.code) throw new Error(t('proxy.pairFailed'))
     code.value = res.code
     expiresAt.value = res.expires_at || ''
+    fingerprint.value = res.fingerprint || ''
     emit('paired')
     toast.show(t('proxy.pairGenerated'), { icon: 'success', type: 'success' })
   } catch (e) {

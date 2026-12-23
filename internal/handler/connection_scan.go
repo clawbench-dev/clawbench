@@ -248,7 +248,29 @@ func ServeConnectionPairingCode(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"code": code, "expires_at": expires.UTC().Format(time.RFC3339),
-	})
+	}
+	if fp := pairingFingerprintFor(r); fp != "" {
+		out["fingerprint"] = fp
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// The pairing command printed by the add-bridge dialog pins the server's
+// certificate when the page was itself opened over a self-signed HTTPS
+// connection: the browser already had the user accept that exact certificate,
+// so passing its fingerprint to `clawbench-bridge pair --fingerprint` lets the
+// bridge verify it on its own instead of making the user compare strings.
+//
+// Plain HTTP carries no certificate, and a CA-issued certificate is verified
+// against system trust without pinning (pinning would break on renewal).
+func pairingFingerprintFor(r *http.Request) string {
+	if r.TLS == nil {
+		return ""
+	}
+	if !servingTLSCert.selfSigned {
+		return ""
+	}
+	return servingTLSCert.fingerprint
 }
