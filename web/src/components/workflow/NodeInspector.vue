@@ -100,6 +100,10 @@
           <span class="wf-cap-text">{{ t('workflow.node.capabilityLine', { label: t('settings.items.skillsAgentSection'), value: skillsSummary || '—' }) }}</span>
           <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef" @click="skillsDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
         </div>
+        <div class="wf-cap-row">
+          <span class="wf-cap-text">{{ t('workflow.node.capabilityLine', { label: t('settings.items.kbAgentSection'), value: kbSummary || '—' }) }}</span>
+          <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef || kbUnsupported" @click="kbDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+        </div>
       </div>
 
       <div class="wf-field">
@@ -231,6 +235,19 @@
       @close="skillsDrawerOpen = false"
       @toggle="toggleSkill"
     />
+    <AgentKBDrawer
+      :open="kbDrawerOpen"
+      :rows="kbRows"
+      :project-path="kbProjectPath"
+      :loaded="kbLoaded"
+      :loading="kbLoading"
+      :saving="kbSaving"
+      :error="kbError"
+      :selected-count="kbSelectedCount"
+      @close="kbDrawerOpen = false"
+      @toggle="toggleKb"
+      @bulk="bulkKb"
+    />
   </aside>
 </template>
 
@@ -250,8 +267,10 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
 import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
+import AgentKBDrawer from '@/components/settings/AgentKBDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useAgentKb } from '@/composables/useAgentKb'
 import { useHostApps } from '@/composables/useHostApps'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
@@ -300,6 +319,7 @@ const modeOptions = computed(() => {
 
 const mcpDrawerOpen = ref(false)
 const skillsDrawerOpen = ref(false)
+const kbDrawerOpen = ref(false)
 const hostApps = useHostApps()
 // 候选服务清单与设置页同一口径：内置 + 全局 + 这个智能体能看到的应用服务。
 const mcpServers = computed(() =>
@@ -332,6 +352,33 @@ const skillsSummary = computed(() => {
   return t('settings.items.agentCapabilitySkills', {
     selected: skillsSelectedCount.value,
     total: skillRows.value.length,
+  })
+})
+
+// 知识库清单与设置页同一口径：能力行要显示「已启用 N / M」，所以不等抽屉
+// 打开就拉（useAgentKb 在 agent 变化时自己会加载）。
+const {
+  rows: kbRows,
+  projectPath: kbProjectPath,
+  loaded: kbLoaded,
+  loading: kbLoading,
+  saving: kbSaving,
+  error: kbError,
+  selectedCount: kbSelectedCount,
+  toggle: toggleKb,
+  bulk: bulkKb,
+} = useAgentKb(agentRef)
+
+// 知识库走内置 MCP 服务，后端挂不上 MCP 时清单不生效（照设置页一样置灰）。
+const kbUnsupported = computed(() => agentRef.value?.mcpUnsupportedBackend === true)
+
+const kbSummary = computed(() => {
+  if (kbUnsupported.value) return t('settings.items.kbAgentUnsupported')
+  if (kbLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!kbLoaded.value) return ''
+  return t('settings.items.kbAgentCount', {
+    selected: kbSelectedCount.value,
+    total: kbRows.value.length,
   })
 })
 
