@@ -8,7 +8,6 @@
         :aria-label="t('proxy.bridgeOnline')"
       ></span>
       <span class="srv-name">{{ t('proxy.serverCardTitle') }}</span>
-      <span class="srv-pill kind">{{ t('proxy.serverCardKind') }}</span>
     </div>
 
     <div class="srv-body">
@@ -211,11 +210,6 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   color: var(--text-secondary, #666);
   line-height: 1.3;
   flex-shrink: 0;
-}
-
-.srv-pill.kind {
-  background: color-mix(in srgb, var(--color-info, #2563eb) 12%, transparent);
-  color: var(--color-info, #2563eb);
 }
 
 .srv-pill.mono {

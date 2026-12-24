@@ -432,14 +432,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const bridgeCards = w.findAll('.bridge-card')
     expect(bridgeCards).toHaveLength(1)
     expect(bridgeCards[0].text()).toContain('办公室开发机')
-    expect(bridgeCards[0].text()).toContain('桥接器')
 
     // Clients tab: only the native client; no bridge add/download footer there.
     await openClientsTab(w)
     const clientCards = w.findAll('.bridge-card')
     expect(clientCards).toHaveLength(1)
     expect(clientCards[0].text()).toContain('我的手机')
-    expect(clientCards[0].text()).toContain('Clawbench 客户端')
     expect(w.find('.proxy-footer').exists()).toBe(false)
     expect(w.find('[data-pane="clients"] [data-action="bridge-add"]').exists()).toBe(false)
     expect(w.find('[data-pane="clients"] [data-action="bridge-empty-add"]').exists()).toBe(false)

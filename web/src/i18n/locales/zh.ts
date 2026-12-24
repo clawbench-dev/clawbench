@@ -3429,7 +3429,6 @@ export default {
     tabMaps: '映射',
     // 服务端卡片
     serverCardTitle: 'Clawbench 服务端',
-    serverCardKind: '本机',
     serverCapPortScan: '扫描本机端口',
     serverCapLanScan: '局域网扫描',
     serverScanTitle: '扫描 Clawbench 服务端',
@@ -3453,7 +3452,6 @@ export default {
     addBridge: '添加桥接器',
     bridgeDownloadPage: '桥接器下载页',
     bridgeKindConnector: '桥接器',
-    bridgeKindNative: 'Clawbench 客户端',
     bridgeOnline: '在线',
     bridgeOffline: '离线',
     bridgeEmpty: '还没有桥接器。点上面的「添加桥接器」生成一个配对码。',

@@ -11,7 +11,6 @@
         :aria-label="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
       ></span>
       <span class="bridge-name">{{ bridge.name }}</span>
-      <span class="bridge-pill kind">{{ bridge.kind === 'connector' ? t('proxy.bridgeKindConnector') : t('proxy.bridgeKindNative') }}</span>
       <span class="bridge-id" :title="bridge.id">{{ bridge.id }}</span>
       <ChevronDown :size="14" class="bridge-chev" :class="{ open: expanded }" />
     </button>
@@ -303,11 +302,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   color: var(--text-secondary, #666);
   line-height: 1.3;
   flex-shrink: 0;
-}
-
-.bridge-pill.kind {
-  background: color-mix(in srgb, var(--color-purple, #7c3aed) 12%, transparent);
-  color: var(--color-purple, #7c3aed);
 }
 
 .bridge-pill.mono {

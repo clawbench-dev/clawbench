@@ -3417,7 +3417,6 @@ export default {
     tabMaps: 'Mappings',
     // Server card
     serverCardTitle: 'Clawbench server',
-    serverCardKind: 'This machine',
     serverCapPortScan: 'Scan local ports',
     serverCapLanScan: 'LAN scan',
     serverScanTitle: 'Scan the Clawbench server',
@@ -3441,7 +3440,6 @@ export default {
     addBridge: 'Add bridge',
     bridgeDownloadPage: 'Bridge download page',
     bridgeKindConnector: 'Bridge',
-    bridgeKindNative: 'Clawbench client',
     bridgeOnline: 'Online',
     bridgeOffline: 'Offline',
     bridgeEmpty: 'No bridges yet. Click “Add bridge” above to generate a pairing code.',
