@@ -335,8 +335,11 @@ func TestExecuteStream_EmitsAWholeTurn(t *testing.T) {
 	if done.Meta == nil || done.Meta.Transport != "builtin" {
 		t.Fatalf("the done frame must identify the transport, got %+v", done.Meta)
 	}
-	if got := countOf(types, "tool_use"); got != 3 {
-		t.Fatalf("expected start + args + end frames for one call, got %d in %v", got, types)
+	// start + the streaming partial-args frame(s) + args + end. The count is a
+	// lower bound on purpose: how many partial frames a given fragment split
+	// produces depends on timing, so an exact number would be a brittle test.
+	if got := countOf(types, "tool_use"); got < 3 {
+		t.Fatalf("expected at least start + args + end frames for one call, got %d in %v", got, types)
 	}
 	if done.Meta.StopReason != agentcore.StopComplete {
 		t.Fatalf("a turn that answered must stop as complete, got %q", done.Meta.StopReason)

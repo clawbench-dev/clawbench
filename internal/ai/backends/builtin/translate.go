@@ -94,8 +94,28 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 				Name:             ev.ToolName,
 				ParentToolCallID: ev.ParentToolCallID,
 				// Input is deliberately empty here: the arguments are still
-				// streaming. The completion event carries the full JSON.
+				// streaming. The completion event carries the full JSON; the
+				// partial event (EventToolArgsPartial) fills the readable fields
+				// in as they arrive so the card is not blank for the whole round.
 				Done: false,
+			},
+		})
+
+	case agentcore.EventToolArgsPartial:
+		// Arguments are still streaming but the first fields are readable. Send
+		// them so the card shows the command / file immediately instead of an
+		// empty spinner until the whole model round finishes (a round can ask
+		// for hundreds of calls and take minutes to write). The output fields
+		// stay empty: nothing has run yet.
+		out = append(out, ai.StreamEvent{
+			Type:             "tool_use",
+			ParentToolCallID: ev.ParentToolCallID,
+			Tool: &ai.ToolCall{
+				ID:               ev.ToolCallID,
+				Name:             ev.ToolName,
+				Input:            ev.ToolInput,
+				Done:             false,
+				ParentToolCallID: ev.ParentToolCallID,
 			},
 		})
 
@@ -261,7 +281,7 @@ func toolStatus(isError bool) string {
 func (t *translator) closeReasoningBefore(ev agentcore.Event, out *[]ai.StreamEvent) {
 	switch ev.Kind {
 	case agentcore.EventText, agentcore.EventToolStart, agentcore.EventToolUpdate,
-		agentcore.EventToolEnd, agentcore.EventDone, agentcore.EventError,
+		agentcore.EventToolEnd, agentcore.EventToolArgsPartial, agentcore.EventDone, agentcore.EventError,
 		agentcore.EventReasoningDone, agentcore.EventInjected:
 		t.closeReasoning(ev.ParentToolCallID, out)
 	}

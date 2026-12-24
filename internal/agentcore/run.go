@@ -220,6 +220,14 @@ const (
 	// it, so a tool that runs for minutes had no summary — no command, no file —
 	// until its result arrived.
 	EventToolArgs EventKind = "tool_args"
+	// EventToolArgsPartial carries the arguments a call has streamed SO FAR,
+	// while the model is still writing them. It is what lets the card show the
+	// command / file the moment the first field lands instead of an empty card
+	// with a spinner until the whole model round finishes: the start event has
+	// no arguments by design, and EventToolArgs fires only after the round.
+	// The payload is always valid JSON (a tolerant scan of the fragment), and
+	// EventToolArgs still carries the authoritative final value.
+	EventToolArgsPartial EventKind = "tool_args_partial"
 	// EventToolUpdate reports a running tool's output SO FAR. It is not a
 	// result: the call is still going, and the text is a prefix that may be
 	// revised (a tool that keeps only the tail drops earlier bytes). The final
@@ -1299,6 +1307,7 @@ func (r *runner) runModelRoundWith(ctx context.Context, system string, allowTool
 	}
 
 	acc := newRoundAccumulator(allowTools)
+	acc.round = round
 	for {
 		// The channel is drained with an explicit select rather than a range:
 		// a client whose Stream implementation ignores its context (a stalled
@@ -1374,7 +1383,30 @@ type roundAccumulator struct {
 	slotByProviderIndex map[int]int
 	// lastSlot receives fragments that arrive with no index at all (a provider
 	// that omits it); it is the previous behavior, kept only as a fallback.
-	lastSlot  int
+	lastSlot int
+	// partialAnnounced holds, per SLOT, the last partial argument JSON that was
+	// announced during streaming, so a later fragment that reveals nothing new
+	// (a nested field, a number) does not send a duplicate frame. Empty string
+	// means nothing was announced for that call yet.
+	partialAnnounced []string
+	// partialSentAt is, per SLOT, when its last partial frame went out. The
+	// throttle is PER CALL so every card gets its first readable field promptly
+	// even when hundreds of calls stream interleaved — one shared window would
+	// leave the later cards blank for most of the round.
+	partialSentAt []time.Time
+	// partialGlobalAt is when ANY partial frame last went out. A short global
+	// minimum keeps a round of hundreds of interleaved calls from flooding the
+	// client (per-call throttling alone would still allow one frame per call).
+	partialGlobalAt time.Time
+	// partialInterval / partialGlobalGap are the two windows above. Fields
+	// rather than package vars: a test shrinks them on ITS accumulator, so no
+	// run can observe another's setting (a shared var would race with Run).
+	partialInterval  time.Duration
+	partialGlobalGap time.Duration
+	// round is this accumulator's 1-based round number, used to mint a stable
+	// call id when a gateway omits it (so the start / partial / args / end
+	// frames of one call all share one id).
+	round     int
 	reasoning strings.Builder
 	signature string
 	// truncated records that the stream ended at the output cap, so the reply
@@ -1388,6 +1420,10 @@ func newRoundAccumulator(allowTools bool) *roundAccumulator {
 		partial:             make([]*strings.Builder, 0, 4),
 		slotByProviderIndex: make(map[int]int),
 		lastSlot:            -1,
+		partialAnnounced:    make([]string, 0, 4),
+		partialSentAt:       make([]time.Time, 0, 4),
+		partialInterval:     defaultPartialInterval,
+		partialGlobalGap:    defaultPartialGlobalGap,
 	}
 }
 
@@ -1427,7 +1463,7 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 		a.startToolCall(ev, r)
 
 	case llm.KindToolCallDelta:
-		a.appendToolArgs(ev)
+		a.appendToolArgs(ev, r)
 
 	case llm.KindUsage:
 		if ev.Usage != nil {
@@ -1476,12 +1512,22 @@ func (a *roundAccumulator) startToolCall(ev llm.Event, r *runner) {
 	}
 	a.lastSlot = slot
 	a.partial = append(a.partial, &strings.Builder{})
-	a.calls = append(a.calls, llm.ToolCall{ID: ev.ToolCall.ID, Name: ev.ToolCall.Name})
-	r.emit(Event{Kind: EventToolStart, ToolCallID: ev.ToolCall.ID, ToolName: ev.ToolCall.Name})
+	a.partialAnnounced = append(a.partialAnnounced, "")
+	a.partialSentAt = append(a.partialSentAt, time.Time{})
+	id := ev.ToolCall.ID
+	if id == "" {
+		// Some gateways omit the id. Minting it HERE (not only in result)
+		// keeps the start / partial / args / end frames of one call sharing a
+		// single id, so the frontend's id-keyed merge sees ONE card instead of
+		// an orphan empty one next to the finished call.
+		id = fmt.Sprintf("call_%d_%d", a.round, slot)
+	}
+	a.calls = append(a.calls, llm.ToolCall{ID: id, Name: ev.ToolCall.Name})
+	r.emit(Event{Kind: EventToolStart, ToolCallID: id, ToolName: ev.ToolCall.Name})
 }
 
 // appendToolArgs writes one argument fragment into the slot it belongs to.
-func (a *roundAccumulator) appendToolArgs(ev llm.Event) {
+func (a *roundAccumulator) appendToolArgs(ev llm.Event, r *runner) {
 	if !a.allowTools || len(a.calls) == 0 {
 		return
 	}
@@ -1506,6 +1552,47 @@ func (a *roundAccumulator) appendToolArgs(ev llm.Event) {
 		return
 	}
 	_, _ = a.partial[slot].WriteString(ev.ToolCall.Arguments)
+	a.announcePartialArgs(slot, r)
+}
+
+// defaultPartialInterval / defaultPartialGlobalGap are the two throttle windows
+// for streaming partial arguments. The per-call window bounds one call's frame
+// rate (and the O(size) rescan per fragment); the global gap bounds the whole
+// round, so hundreds of interleaved calls cannot flood the client.
+const (
+	defaultPartialInterval  = 250 * time.Millisecond
+	defaultPartialGlobalGap = 25 * time.Millisecond
+)
+
+// announcePartialArgs reports the fields of one call's arguments that have
+// already arrived, so its card can show the command / file while the model is
+// still writing the rest of the round. It is throttled per call (plus a short
+// global gap) and skips repeated values; the final EventToolArgs remains the
+// authoritative value.
+func (a *roundAccumulator) announcePartialArgs(slot int, r *runner) {
+	if slot < 0 || slot >= len(a.partial) || slot >= len(a.partialAnnounced) || slot >= len(a.partialSentAt) {
+		return
+	}
+	now := time.Now()
+	if !a.partialSentAt[slot].IsZero() && now.Sub(a.partialSentAt[slot]) < a.partialInterval {
+		return
+	}
+	if !a.partialGlobalAt.IsZero() && now.Sub(a.partialGlobalAt) < a.partialGlobalGap {
+		return
+	}
+	partial := partialToolInputJSON(a.partial[slot].String())
+	if partial == "" || partial == a.partialAnnounced[slot] {
+		return
+	}
+	a.partialAnnounced[slot] = partial
+	a.partialSentAt[slot] = now
+	a.partialGlobalAt = now
+	r.emit(Event{
+		Kind:       EventToolArgsPartial,
+		ToolCallID: a.calls[slot].ID,
+		ToolName:   a.calls[slot].Name,
+		ToolInput:  partial,
+	})
 }
 
 // result assembles the round's output once the stream has closed.

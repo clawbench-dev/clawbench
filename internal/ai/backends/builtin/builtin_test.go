@@ -597,3 +597,46 @@ func TestTranslate_ToolUpdateKeepsCardOpen(t *testing.T) {
 		t.Fatalf("id = %q, want c1 (the frame must update the existing block)", got[0].Tool.ID)
 	}
 }
+
+// TestTranslate_ToolArgsPartialFillsTheCard pins that the streaming partial
+// arguments reach the card: the start frame has none, so a round that asks for
+// hundreds of calls (and takes minutes to write them) otherwise shows blank
+// spinning cards until the whole round ends.
+func TestTranslate_ToolArgsPartialFillsTheCard(t *testing.T) {
+	tr := &translator{}
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolArgsPartial,
+		ToolCallID: "c1",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"ls","description":"查看目录"}`,
+	})
+	if len(got) != 1 || got[0].Tool == nil {
+		t.Fatalf("expected one tool_use event, got %+v", got)
+	}
+	if got[0].Type != "tool_use" {
+		t.Fatalf("event type = %q, want tool_use", got[0].Type)
+	}
+	if got[0].Tool.Done {
+		t.Fatal("a partial frame must not be marked done — nothing has run yet")
+	}
+	if got[0].Tool.Input != `{"command":"ls","description":"查看目录"}` {
+		t.Fatalf("the partial input must be forwarded verbatim, got %q", got[0].Tool.Input)
+	}
+}
+
+// TestTranslate_ClosesReasoningBeforePartialArgs pins that a partial argument
+// frame (the first visible thing after reasoning) closes the thinking block
+// like every other content event.
+func TestTranslate_ClosesReasoningBeforePartialArgs(t *testing.T) {
+	tr := &translator{}
+	tr.translate(agentcore.Event{Kind: agentcore.EventReasoning, Reasoning: "hmm"})
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolArgsPartial,
+		ToolCallID: "c1",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"ls"}`,
+	})
+	if len(got) != 2 || got[0].Type != "thinking_done" {
+		t.Fatalf("a partial args frame must close the thinking block first, got %+v", got)
+	}
+}
