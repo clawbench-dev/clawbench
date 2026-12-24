@@ -25,6 +25,7 @@ CREATE TABLE connection_devices (
     platform TEXT NOT NULL DEFAULT '',
     capabilities TEXT NOT NULL DEFAULT '[]',
     credential_hash TEXT NOT NULL DEFAULT '',
+    name_customized INTEGER NOT NULL DEFAULT 0,
     generation INTEGER NOT NULL DEFAULT 1,
     revoked INTEGER NOT NULL DEFAULT 0,
     last_seen_at DATETIME,
@@ -154,7 +155,7 @@ func TestEnsureNativeDeviceInsertsThenReusesSameID(t *testing.T) {
 	second, err := EnsureNativeDevice("install-abc", "书房的新名字", "windows", []string{"serial"})
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, second.ID, "the same local id must resolve to the same device")
-	assert.Equal(t, "书房的新名字", second.Name)
+	assert.Equal(t, "书房的新名字", second.Name, "an un-customized name follows the reported value")
 	assert.Equal(t, "windows", second.Platform)
 	assert.Equal(t, []string{"serial"}, second.Capabilities)
 	require.Equal(t, 1, countDevices(t), "no second row for the same local id")
@@ -179,6 +180,55 @@ func TestEnsureNativeDeviceInsertsThenReusesSameID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "install-abc", got.LocalID)
 	assert.Equal(t, "native", got.Kind)
+}
+
+func TestRenameDeviceCustomizedNameWinsOverReportedName(t *testing.T) {
+	setupDeviceDB(t)
+
+	d, err := EnsureNativeDevice("install-abc", "HZ-NET02-0003", "win32-x64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	assert.False(t, d.NameCustomized)
+
+	renamed, err := RenameDevice(d.ID, "  书房的电脑  ")
+	require.NoError(t, err)
+	assert.Equal(t, "书房的电脑", renamed.Name, "the name is trimmed")
+	assert.True(t, renamed.NameCustomized)
+	assert.Equal(t, d.ID, renamed.ID, "renaming never changes the identity")
+	assert.Equal(t, "install-abc", renamed.LocalID)
+
+	// A reconnect reporting the machine name must not overwrite the user's name.
+	again, err := EnsureNativeDevice("install-abc", "HZ-NET02-0003", "win32-x64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	assert.Equal(t, "书房的电脑", again.Name, "a customized name wins over the reported name")
+	assert.True(t, again.NameCustomized)
+
+	// A standalone bridge reporting its hostname is also a no-op after rename.
+	conn, _, err := RegisterDeviceCredential("", "Bridge", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	require.NoError(t, ReportDeviceName(conn.ID, "lab-box"))
+	got, err := GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "lab-box", got.Name, "an un-customized bridge takes the reported hostname")
+	_, err = RenameDevice(conn.ID, "机房那台电脑")
+	require.NoError(t, err)
+	require.NoError(t, ReportDeviceName(conn.ID, "lab-box-renamed"))
+	got, err = GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", got.Name, "a customized bridge name is not overwritten by the reported hostname")
+
+	// Validation: empty / over-long names are invalid; unknown id is not found.
+	_, err = RenameDevice(d.ID, "   ")
+	assert.ErrorIs(t, err, ErrInvalid, "empty name")
+	_, err = RenameDevice(d.ID, strings.Repeat("长", 101))
+	assert.ErrorIs(t, err, ErrInvalid, "name over 100 runes")
+	_, err = RenameDevice("nope", "x")
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = RenameDevice("", "x")
+	assert.ErrorIs(t, err, ErrInvalid)
+
+	// ReportDeviceName ignores an empty name and an unknown device.
+	require.NoError(t, ReportDeviceName(conn.ID, "   "))
+	require.NoError(t, ReportDeviceName("nope", "x"))
 }
 
 func TestEnsureNativeDeviceRejectsInvalidLocalID(t *testing.T) {

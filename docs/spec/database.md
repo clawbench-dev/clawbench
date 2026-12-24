@@ -1283,6 +1283,7 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 | capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`） |
 | credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志；native 行为空串） |
 | local_id | TEXT | NOT NULL | `''` | 原生客户端稳定本机 ID（唯一部分索引忽略空串） |
+| name_customized | INTEGER | NOT NULL | `0` | 1 = 用户在界面上改过名字；重连上报的名字不再覆盖 |
 | generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
 | revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
 | last_seen_at | DATETIME | | NULL | 最近联系时间 |

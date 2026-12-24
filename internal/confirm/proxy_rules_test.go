@@ -29,6 +29,8 @@ func TestProxyConfirmRules(t *testing.T) {
 		{http.MethodPost, "/api/connections/scan", true, "扫描设备所在网络"},
 		// 列举设备、测试映射都不弹（只读）。设备服务相关路由已删除，不应再命中任何规则。
 		{http.MethodGet, "/api/connections/devices", false, ""},
+		// 改显示名是纯标签、可逆，不弹确认。
+		{http.MethodPut, "/api/connections/devices", false, ""},
 		{http.MethodPost, "/api/connections/test", false, ""},
 		{http.MethodPost, "/api/connections/services", false, ""},
 		{http.MethodPut, "/api/connections/services", false, ""},

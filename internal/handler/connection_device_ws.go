@@ -107,6 +107,14 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 			return
 		}
 		device = d
+		// A standalone bridge reports its hostname on every reconnect; it only
+		// becomes the default name (a user-renamed bridge keeps its name).
+		if reported := r.URL.Query().Get("name"); reported != "" {
+			_ = deviceaccess.ReportDeviceName(d.ID, reported)
+			if updated, gErr := deviceaccess.GetDevice(d.ID); gErr == nil {
+				device = updated
+			}
+		}
 	case middleware.IsAuthenticated(r) && strings.TrimSpace(r.URL.Query().Get("local_id")) != "":
 		// A native client (desktop / Android / HarmonyOS) authenticates with
 		// its login session and registers itself as a bridge from its own

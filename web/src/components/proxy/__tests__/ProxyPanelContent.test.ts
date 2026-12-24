@@ -88,11 +88,12 @@ vi.mock('@/composables/usePortForward.ts', () => ({
 const apiGet = vi.fn()
 const apiPost = vi.fn()
 const apiDelete = vi.fn()
+const apiPut = vi.fn()
 vi.mock('@/utils/api', () => ({
   apiGet: (...args: unknown[]) => apiGet(...args),
   apiPost: (...args: unknown[]) => apiPost(...args),
   apiDelete: (...args: unknown[]) => apiDelete(...args),
-  apiPut: vi.fn(),
+  apiPut: (...args: unknown[]) => apiPut(...args),
 }))
 
 const openExternalUrl = vi.fn()
@@ -102,8 +103,9 @@ vi.mock('@/utils/externalLink', () => ({
 
 // ── UI services ───────────────────────────────────────────────────────────
 const mockConfirm = vi.fn()
+const mockPrompt = vi.fn()
 vi.mock('@/composables/useDialog', () => ({
-  useDialog: () => ({ state: ref({ visible: false }), confirm: mockConfirm, prompt: vi.fn(), alert: vi.fn(), resolve: vi.fn() }),
+  useDialog: () => ({ state: ref({ visible: false }), confirm: mockConfirm, prompt: mockPrompt, alert: vi.fn(), resolve: vi.fn() }),
 }))
 
 const mockToastShow = vi.fn()
@@ -251,7 +253,9 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
       return { ok: true, reachable: true, result: { devices: [] } }
     })
     apiDelete.mockResolvedValue({ ok: true })
+    apiPut.mockResolvedValue({ device: { ...bridges[0], name: '机房那台电脑' } })
     mockConfirm.mockResolvedValue(true)
+    mockPrompt.mockResolvedValue(null)
   })
 
   // ── Tabs ────────────────────────────────────────────────────────────────
@@ -648,6 +652,44 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const used = w2.find('.bridge-body .bridge-used')
     expect(used.exists()).toBe(true)
     expect(used.text()).toContain('8080')
+  })
+
+  it('renames a bridge through the dialog prompt and PUTs the new display name', async () => {
+    mockPrompt.mockResolvedValue('  机房那台电脑  ')
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+
+    const pencil = w.find('.bridge-head [data-action="bridge-rename"]')
+    expect(pencil.exists()).toBe(true)
+    await pencil.trigger('click')
+    await flushPromises()
+
+    expect(mockPrompt).toHaveBeenCalled()
+    expect(apiPut).toHaveBeenCalledWith('/api/connections/devices', { device_id: 'br-conn', name: '机房那台电脑' })
+    // The list reloads after a successful rename.
+    expect(apiGet.mock.calls.filter(c => c[0] === '/api/connections/devices').length).toBeGreaterThanOrEqual(2)
+    // Clicking the pencil must not toggle the card.
+    expect(w.findAll('.bridge-body')).toHaveLength(1)
+  })
+
+  it('does not PUT when the rename prompt is cancelled or the name is unchanged', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    await w.find('[data-action="bridge-rename"]').trigger('click')
+    await flushPromises()
+    expect(apiPut).not.toHaveBeenCalled()
+
+    mockPrompt.mockResolvedValue('办公室开发机')
+    await w.find('[data-action="bridge-rename"]').trigger('click')
+    await flushPromises()
+    expect(apiPut).not.toHaveBeenCalled()
+
+    mockPrompt.mockResolvedValue('   ')
+    await w.find('[data-action="bridge-rename"]').trigger('click')
+    await flushPromises()
+    expect(apiPut).not.toHaveBeenCalled()
   })
 
   it('drops the stale "cannot be revoked" sentence and hides reconnect while offline', async () => {

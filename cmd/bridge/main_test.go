@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -216,6 +217,51 @@ func TestCmdPairSavesConfigAgainstServer(t *testing.T) {
 	}
 	if cfg.DeviceID != "dev-1" || cfg.Credential != "cred" {
 		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
+
+// A pair without --name reports this machine's hostname as the default name.
+func TestCmdPairDefaultsToHostname(t *testing.T) {
+	var sent struct {
+		Name string `json:"name"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/connections/pair" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"device":{"id":"dev-1","name":"host"},"credential":"cred"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+
+	if err := cmdPair([]string{"--server", srv.URL, "--code", "ABCD"}); err != nil {
+		t.Fatalf("cmdPair: %v", err)
+	}
+	want := localHostname()
+	if want == "" {
+		t.Skip("this machine has no hostname to report")
+	}
+	if sent.Name != want {
+		t.Fatalf("pair name = %q, want hostname %q", sent.Name, want)
+	}
+}
+
+// A reconnect carries the hostname in the WS query so an existing bridge picks
+// it up as its default name.
+func TestRunWSURLCarriesHostname(t *testing.T) {
+	want := localHostname()
+	if want == "" {
+		t.Skip("this machine has no hostname to report")
+	}
+	got := runWSURL(config{Server: "https://box.example:20000"})
+	if !strings.Contains(got, "name="+url.QueryEscape(want)) {
+		t.Fatalf("ws URL %q missing name=%s", got, want)
+	}
+	if !strings.HasPrefix(got, "wss://box.example:20000/api/connections/device/ws?") {
+		t.Fatalf("unexpected ws URL %q", got)
 	}
 }
 

@@ -4398,7 +4398,7 @@ func migrateConnectionDevicesDropNetwork() error {
 		var copyCols []string
 		for _, c := range []string{
 			"id", "name", "kind", "platform", "capabilities", "credential_hash", "local_id",
-			"generation", "revoked", "last_seen_at", "created_at", "updated_at",
+			"name_customized", "generation", "revoked", "last_seen_at", "created_at", "updated_at",
 		} {
 			if oldCols[c] {
 				copyCols = append(copyCols, c)
@@ -4423,6 +4423,13 @@ func migrateConnectionDevicesDropNetwork() error {
 			"ALTER TABLE connection_devices ADD COLUMN local_id TEXT NOT NULL DEFAULT ''",
 		); err != nil {
 			return fmt.Errorf("failed to add connection_devices.local_id column: %w", err)
+		}
+	}
+	if !oldCols["name_customized"] {
+		if _, err := store.WriteExec(
+			"ALTER TABLE connection_devices ADD COLUMN name_customized INTEGER NOT NULL DEFAULT 0",
+		); err != nil {
+			return fmt.Errorf("failed to add connection_devices.name_customized column: %w", err)
 		}
 	}
 	return nil

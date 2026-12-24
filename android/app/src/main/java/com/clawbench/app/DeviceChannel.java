@@ -2,6 +2,8 @@ package com.clawbench.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.provider.Settings;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -291,9 +293,26 @@ public final class DeviceChannel {
         return "android-" + android.os.Build.CPU_ABI;
     }
 
-    private static String deviceName() {
-        String model = android.os.Build.MODEL;
-        return model == null ? "" : model;
+    /**
+     * The default name reported to the server: the system device name the
+     * user gave this phone (Settings.Global.DEVICE_NAME, API 25+), else
+     * manufacturer + model. A name the user sets in the ClawBench UI is
+     * remembered by the server and wins over this default.
+     */
+    static String deviceName(Context ctx) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && ctx != null) {
+                String sysName = Settings.Global.getString(ctx.getContentResolver(), Settings.Global.DEVICE_NAME);
+                if (sysName != null && !sysName.trim().isEmpty()) return sysName.trim();
+            }
+        } catch (Exception ignored) {
+        }
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        if (maker.isEmpty()) return model;
+        if (model.isEmpty()) return maker;
+        if (model.toLowerCase().startsWith(maker.toLowerCase())) return model;
+        return maker + " " + model;
     }
 
     private static void connect() {
@@ -314,7 +333,7 @@ public final class DeviceChannel {
             return;
         }
 
-        String wsUrl = buildDeviceWsUrl(base, localId(ctx), deviceName(), platformLabel(), CAPABILITIES);
+        String wsUrl = buildDeviceWsUrl(base, localId(ctx), deviceName(ctx), platformLabel(), CAPABILITIES);
         Request request = new Request.Builder()
                 .url(wsUrl)
                 .header("Cookie", cookies)

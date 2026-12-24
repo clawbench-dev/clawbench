@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -93,6 +94,28 @@ func saveConfig(cfg config) error {
 	return os.WriteFile(configPath(), data, 0o600)
 }
 
+// runWSURL is the device channel URL for a bridge: the server's ws(s) base
+// plus the query carrying this machine's hostname. The hostname is reported on
+// every connect so an existing bridge gets it as its default name; a name the
+// user chose in the UI is never overwritten.
+func runWSURL(cfg config) string {
+	wsURL := strings.Replace(strings.Replace(cfg.Server, "https://", "wss://", 1), "http://", "ws://", 1) + "/api/connections/device/ws"
+	if h := localHostname(); h != "" {
+		wsURL += "?name=" + url.QueryEscape(h)
+	}
+	return wsURL
+}
+
+// localHostname is this machine's hostname, reported as the default bridge
+// display name (the same default the desktop client sends).
+func localHostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(h)
+}
+
 type pairResponse struct {
 	Device struct {
 		ID   string `json:"id"`
@@ -105,11 +128,16 @@ func cmdPair(args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
 	server := fs.String("server", "", "ClawBench server base URL")
 	code := fs.String("code", "", "one-time pairing code")
-	name := fs.String("name", "", "bridge display name")
+	name := fs.String("name", "", "bridge display name (default: this machine's hostname)")
 	fingerprint := fs.String("fingerprint", "", "SHA-256 fingerprint of the server certificate (required for a self-signed HTTPS server; compare with the ClawBench UI first)")
 	_ = fs.Parse(args)
 	if *server == "" || *code == "" {
 		return errors.New("pair needs --server and --code")
+	}
+	// No --name given: report this machine's hostname, the same default the
+	// desktop client sends. A user-chosen name in the UI still wins.
+	if strings.TrimSpace(*name) == "" {
+		*name = localHostname()
 	}
 	base := strings.TrimRight(*server, "/")
 	// Plain http carries the pairing code and the device credential in clear
@@ -204,7 +232,7 @@ func cmdRun(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	wsURL := strings.Replace(strings.Replace(cfg.Server, "https://", "wss://", 1), "http://", "ws://", 1) + "/api/connections/device/ws"
+	wsURL := runWSURL(cfg)
 	for {
 		if err := runOnce(ctx, cfg, wsURL); err != nil {
 			if ctx.Err() != nil {

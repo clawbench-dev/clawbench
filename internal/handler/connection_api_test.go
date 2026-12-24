@@ -47,6 +47,58 @@ func TestConnectionDevicesListAndRevokeConnector(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, missing.Code)
 }
 
+// TestConnectionDevicesRename: PUT /api/connections/devices changes only the
+// display name and marks it customized so a later reported name cannot
+// overwrite it.
+func TestConnectionDevicesRename(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+
+	device, err := deviceaccess.EnsureNativeDevice("local-laptop-1", "Laptop", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	put := callHandler(ServeConnectionDevices, newRequest(t, http.MethodPut, "/api/connections/devices", map[string]any{
+		"device_id": device.ID, "name": "  书房电脑  ",
+	}))
+	require.Equal(t, http.StatusOK, put.Code, put.Body.String())
+	var out struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(put.Body.Bytes(), &out))
+	assert.Equal(t, "书房电脑", out.Device.Name)
+	assert.True(t, out.Device.NameCustomized)
+	assert.Equal(t, device.ID, out.Device.ID)
+
+	// A reconnect reporting the machine name keeps the user-chosen name.
+	again, err := deviceaccess.EnsureNativeDevice("local-laptop-1", "Laptop", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+	assert.Equal(t, "书房电脑", again.Name)
+
+	// Invalid names / unknown devices are refused.
+	empty := callHandler(ServeConnectionDevices, newRequest(t, http.MethodPut, "/api/connections/devices", map[string]any{
+		"device_id": device.ID, "name": "   ",
+	}))
+	assert.Equal(t, http.StatusBadRequest, empty.Code, empty.Body.String())
+	long := callHandler(ServeConnectionDevices, newRequest(t, http.MethodPut, "/api/connections/devices", map[string]any{
+		"device_id": device.ID, "name": strings.Repeat("长", 101),
+	}))
+	assert.Equal(t, http.StatusBadRequest, long.Code, long.Body.String())
+	missing := callHandler(ServeConnectionDevices, newRequest(t, http.MethodPut, "/api/connections/devices", map[string]any{
+		"device_id": "nope", "name": "x",
+	}))
+	assert.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
+
+	// A broken table surfaces as a 500, like the other branches.
+	_, err = store.WriteExec("DROP TABLE connection_devices")
+	require.NoError(t, err)
+	boom := callHandler(ServeConnectionDevices, newRequest(t, http.MethodPut, "/api/connections/devices", map[string]any{
+		"device_id": device.ID, "name": "x",
+	}))
+	assert.Equal(t, http.StatusInternalServerError, boom.Code, boom.Body.String())
+}
+
 // TestConnectionDevicesRejectsRevokingNativeDevice: native devices are
 // registered automatically from the login session and have no revoke path.
 func TestConnectionDevicesRejectsRevokingNativeDevice(t *testing.T) {

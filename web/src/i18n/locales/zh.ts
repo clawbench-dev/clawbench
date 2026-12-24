@@ -3487,6 +3487,12 @@ export default {
     bridgeRevokeTitle: '撤销桥接器',
     bridgeRevokeConfirm: '撤销「{name}」后它的凭据立即失效，并会立刻断开当前通道。',
     bridgeRevoked: '{name} 已撤销',
+    bridgeRename: '改名',
+    bridgeRenameHint: '修改显示名（只改名字，不影响设备 ID 和已有映射）',
+    bridgeRenamePrompt: '给这台桥接器起个名字',
+    bridgeRenamePlaceholder: '例如：机房那台电脑',
+    bridgeRenamed: '已改名为「{name}」',
+    bridgeRenameFailed: '改名失败',
     // 添加桥接器（配对码）
     pairTitle: '添加桥接器',
     pairNameLabel: '桥接器名字',

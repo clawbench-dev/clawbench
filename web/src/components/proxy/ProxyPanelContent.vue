@@ -226,6 +226,7 @@
               @view-ports-result="openBridgePortsResult"
               @reconnect="handleReconnectBridge"
               @revoke="handleRevokeBridge"
+              @rename="handleRenameBridge"
             />
           </div>
           <EmptyState
@@ -259,6 +260,7 @@
               @view-ports-result="openBridgePortsResult"
               @reconnect="handleReconnectBridge"
               @revoke="handleRevokeBridge"
+              @rename="handleRenameBridge"
             />
           </div>
           <EmptyState
@@ -380,7 +382,7 @@ import { usePlatformDetect, isWindowsUA, isMacDesktopUA, isLinuxDesktopUA } from
 import '@/assets/modal-footer-btn.css'
 import { portForwardUnavailable, sshInstallHint } from '@/utils/portForwardUtils.ts'
 import { getNative } from '@/utils/clawbenchNative'
-import { apiDelete, apiGet, apiPost } from '@/utils/api'
+import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 import { openExternalUrl } from '@/utils/externalLink'
 import { appLog } from '@/utils/appLog'
 
@@ -613,6 +615,30 @@ async function handleReconnectBridge(bridge) {
     await loadPortsSafe()
   } catch (e) {
     toast.show(e instanceof Error && e.message ? e.message : t('proxy.bridgeReconnectFailed'), { type: 'error', icon: 'error' })
+  }
+}
+
+// ── Rename a bridge: only the display name changes (ID / mappings / channel
+// untouched). A user-chosen name wins over the name the device reports on
+// reconnect.
+async function handleRenameBridge(bridge) {
+  const next = await dialog.prompt(t('proxy.bridgeRenamePrompt'), {
+    title: t('proxy.bridgeRename'),
+    value: bridge.name || '',
+    placeholder: t('proxy.bridgeRenamePlaceholder'),
+    confirmText: t('common.save'),
+    cancelText: t('common.cancel'),
+    singleLine: true,
+  })
+  if (typeof next !== 'string') return
+  const name = next.trim()
+  if (!name || name === bridge.name) return
+  try {
+    await apiPut('/api/connections/devices', { device_id: bridge.id, name })
+    toast.show(t('proxy.bridgeRenamed', { name }), { icon: 'success', type: 'success' })
+    await loadBridges()
+  } catch (e) {
+    toast.show(e instanceof Error && e.message ? e.message : t('proxy.bridgeRenameFailed'), { type: 'error', icon: 'error' })
   }
 }
 

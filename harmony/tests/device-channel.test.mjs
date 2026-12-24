@@ -65,7 +65,7 @@ test('自动桥接：登录会话 Cookie + 稳定的 localId，不再用 Bearer 
   assert.ok(service.includes('nativeCookieHeader(identity.server,'));
   assert.ok(service.includes("webview.WebCookieManager.fetchCookieSync(identity.server + '/api/connections/device/ws')"));
   assert.ok(service.includes('header: { Cookie: cookie }'));
-  assert.ok(service.includes('buildDeviceWsUrl(identity.server, identity.localId, DEVICE_NAME,'));
+  assert.ok(service.includes('buildDeviceWsUrl(identity.server, identity.localId, deviceDisplayName(),'));
   assert.ok(service.includes("DEVICE_CAPABILITIES: string = 'tcp_probe,lan_scan,tcp_stream'"));
   assert.ok(service.includes("DEVICE_PLATFORM: string = 'harmonyos'"));
   assert.ok(service.includes('identity.localId'));

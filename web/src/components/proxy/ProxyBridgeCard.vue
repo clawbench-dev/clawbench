@@ -11,6 +11,16 @@
         :aria-label="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
       ></span>
       <span class="bridge-name">{{ bridge.name }}</span>
+      <button
+        type="button"
+        class="bridge-rename"
+        data-action="bridge-rename"
+        :title="t('proxy.bridgeRenameHint')"
+        :aria-label="t('proxy.bridgeRename')"
+        @click.stop="$emit('rename', bridge)"
+      >
+        <Pencil :size="12" />
+      </button>
       <span class="bridge-id" :title="bridge.id">{{ bridge.id }}</span>
       <ChevronDown :size="14" class="bridge-chev" :class="{ open: expanded }" />
     </button>
@@ -123,7 +133,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Router, Monitor, Smartphone } from 'lucide-vue-next'
+import { ChevronDown, Router, Monitor, Smartphone, Pencil } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -138,7 +148,7 @@ const props = defineProps({
   mappings: { type: Array, default: () => [] },
 })
 
-defineEmits(['toggle', 'scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke'])
+defineEmits(['toggle', 'scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke', 'rename'])
 
 /** Capability bits shown to the user in their own language; unknown bits pass through. */
 function capabilityLabel(c) {
@@ -292,6 +302,26 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Rename pencil sits right after the name: the name is only a display label,
+   so renaming it touches nothing else (ID / mappings / channel stay). */
+.bridge-rename {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: var(--space-1);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+}
+
+.bridge-rename:hover {
+  color: var(--accent-color, #0066cc);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
 }
 
 .bridge-pill {

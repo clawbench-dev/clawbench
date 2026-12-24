@@ -11,11 +11,12 @@
 | 列 | 说明 |
 |---|---|
 | `id` | 稳定设备 id（服务端随机生成，**不是** WS `client_id`） |
-| `name` / `platform` | 显示名 / 平台标识 |
+| `name` / `platform` | 显示名 / 平台标识。`name` 是纯显示标签：用户可在界面上改（`PUT /api/connections/devices`），改过之后 `name_customized=1`，设备重连时上报的名字不再覆盖它；没改过时用设备上报的默认名（原生客户端：桌面 `os.hostname()`、安卓系统设备名/厂商+机型、鸿蒙设备名/机型；独立桥接器：配对时 `--name`，未填用 `os.Hostname()`，每次重连也会上报当前主机名作为默认值） |
 | `kind` | `native`（服务器本机 + 原生客户端，随登录会话自动登记，**不可撤销**）/ `connector`（独立桥接器，配对码登记，可撤销） |
 | `capabilities` | 能力位闭合集合：`tcp_probe`（端口探测）/ `lan_scan`（局域网扫描）/ `port_scan`（扫描本机端口）/ `tcp_stream`（端口转发）/ `tcp_listen`（开放监听端口）/ `serial`（串口）；界面与报错里显示中文名。`port_scan` 只有能读本机套接字表的设备才声明：独立桥接器（配对时默认授予）与桌面客户端（自报）；安卓/鸿蒙客户端与 `kind=native` 不声明它的配对一律拿不到（系统限制）。`tcp_listen` 表示设备能按服务端命令在本机开监听（正向+桥接器映射）：独立桥接器与桌面端声明，安卓/鸿蒙不声明 |
 | `credential_hash` | 独立桥接器一次性凭据的 SHA-256（明文只在颁发时返回一次；native 行为空串） |
 | `local_id` | 原生客户端自带的稳定本机 ID（唯一部分索引 `WHERE local_id != ''`；独立桥接器为空串） |
+| `name_customized` | 1 = 名字是用户在界面上改过的；设备重连上报的名字只作为默认值，不再覆盖（`ReportDeviceName` / `EnsureNativeDevice` 都检查这一列） |
 | `generation` / `revoked` | 撤销时 generation 加一并立即失效；native 不可撤销 |
 | `last_seen_at` | 最近联系时间（在线状态以活动命令通道为准，不是心跳时间） |
 
@@ -41,7 +42,8 @@
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/connections/devices` | 列出全部桥接器（含 `local_id`、能力位、在线、撤销状态） |
+| `GET /api/connections/devices` | 列出全部桥接器（含 `local_id`、能力位、在线、撤销状态、`name_customized`） |
+| `PUT /api/connections/devices` | `{device_id, name}`：改显示名（纯标签，不碰 id/凭据/映射/通道），并置 `name_customized=1` 让重连上报不再覆盖；name 空或超 100 字符 400、不存在 404。桥接器卡片标题旁的铅笔按钮调用 |
 | `DELETE /api/connections/devices?device_id=` | 撤销独立桥接器；`kind=native` 返回 400；不存在 404。撤销立即断开通道 |
 | `POST /api/connections/devices/reconnect` | `{device_id}`：断开该桥接器当前命令通道令其重拨（不撤销、不作废凭据）；桥接器卡片「重连」按钮调用。缺失 400、不存在/已撤销 404 |
 | `POST /api/connections/devices/interfaces` | `{device_id}`：经设备通道 `list_interfaces` 让该设备上报自己的网卡（`{name, ip, cidr, default}`）；只读、不扫描。缺 `lan_scan` 400、不存在/已撤销 404、离线 409 |

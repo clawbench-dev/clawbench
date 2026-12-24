@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clawbench/internal/store"
 )
@@ -78,12 +79,16 @@ type Device struct {
 	Revoked      bool     `json:"revoked"`
 	Generation   int64    `json:"generation"`
 	LastSeenAt   string   `json:"last_seen_at,omitempty"`
+	// NameCustomized is set once the user renames the device in the UI. A
+	// reported name (native reconnect / bridge hostname) never overwrites a
+	// customized one; only the rename path sets it.
+	NameCustomized bool `json:"name_customized"`
 }
 
 // deviceColumns is the canonical column list for materializing a Device. Every
 // query that reads a device selects exactly these columns, in this order, and
 // decodes them with scanDevice.
-const deviceColumns = `id, local_id, name, kind, platform, capabilities, revoked, generation, COALESCE(last_seen_at, '')`
+const deviceColumns = `id, local_id, name, kind, platform, capabilities, revoked, generation, COALESCE(last_seen_at, ''), name_customized`
 
 // rowScanner is the Scan surface shared by *sql.Rows and *sql.Row.
 type rowScanner interface {
@@ -95,11 +100,12 @@ type rowScanner interface {
 func scanDevice(sc rowScanner) (Device, error) {
 	var d Device
 	var caps string
-	var revoked int
-	if err := sc.Scan(&d.ID, &d.LocalID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt); err != nil {
+	var revoked, customized int
+	if err := sc.Scan(&d.ID, &d.LocalID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt, &customized); err != nil {
 		return Device{}, err
 	}
 	d.Revoked = revoked != 0
+	d.NameCustomized = customized != 0
 	var err error
 	d.Capabilities, err = unmarshalCapabilities(caps)
 	if err != nil {
@@ -251,9 +257,10 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 	defer func() { _ = tx.Rollback() }()
 
 	var id, curName, curPlatform, curCaps string
-	err = tx.QueryRowContext(context.Background(), `SELECT id, name, platform, capabilities FROM connection_devices
+	var curCustomized int
+	err = tx.QueryRowContext(context.Background(), `SELECT id, name, platform, capabilities, name_customized FROM connection_devices
 		WHERE local_id = ? AND kind = ?`, localID, kindNative).
-		Scan(&id, &curName, &curPlatform, &curCaps)
+		Scan(&id, &curName, &curPlatform, &curCaps, &curCustomized)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id, err = newID()
@@ -271,7 +278,9 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 	case err != nil:
 		return Device{}, fmt.Errorf("ensure native device: look up: %w", err)
 	default:
-		if name != "" {
+		// A user-chosen name wins over whatever the client reports on every
+		// reconnect; the reported name only fills in the default.
+		if name != "" && curCustomized == 0 {
 			curName = name
 		}
 		if platform != "" {
@@ -290,6 +299,49 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 		return Device{}, fmt.Errorf("ensure native device: commit: %w", err)
 	}
 	return GetDevice(id)
+}
+
+// RenameDevice sets the user-chosen display name of a device and marks it
+// customized so a client-reported name (native reconnect / bridge hostname)
+// never overwrites it again. The identity (ID, local_id, credential, mappings,
+// channel) is untouched — the name is only a label.
+func RenameDevice(deviceID, name string) (Device, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	name = strings.TrimSpace(name)
+	if deviceID == "" || name == "" || utf8.RuneCountInString(name) > 100 {
+		return Device{}, ErrInvalid
+	}
+	res, err := store.WriteExec(`UPDATE connection_devices
+		SET name = ?, name_customized = 1, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`, name, deviceID)
+	if err != nil {
+		return Device{}, fmt.Errorf("rename device: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Device{}, fmt.Errorf("count renamed devices: %w", err)
+	}
+	if n == 0 {
+		return Device{}, ErrNotFound
+	}
+	return GetDevice(deviceID)
+}
+
+// ReportDeviceName applies a name a device reports about itself (a standalone
+// bridge sending its hostname on reconnect). It is a no-op once the user has
+// customized the name: the reported value is only the default.
+func ReportDeviceName(deviceID, name string) error {
+	name = truncateRunes(strings.TrimSpace(name), 100)
+	if deviceID == "" || name == "" {
+		return nil
+	}
+	_, err := store.WriteExec(`UPDATE connection_devices
+		SET name = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND name_customized = 0`, name, deviceID)
+	if err != nil {
+		return fmt.Errorf("report device name: %w", err)
+	}
+	return nil
 }
 
 // HasCapability reports whether the device carries the named capability bit.

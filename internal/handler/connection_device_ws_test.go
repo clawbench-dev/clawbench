@@ -91,6 +91,35 @@ func registerBridgeMapping(t *testing.T, deviceID string, port int, protocol, ho
 	return localPort
 }
 
+// TestDeviceWSConnectorReportsHostname: a standalone bridge reports its
+// hostname on every connect; it becomes the default name until the user renames
+// the device, after which a reconnect reporting the hostname no longer
+// overwrites the chosen name.
+func TestDeviceWSConnectorReportsHostname(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Bridge", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	conn, _, err := dialDeviceWSRaw(t, "name=lab-box", http.Header{"Authorization": []string{"Bearer " + credential}})
+	require.NoError(t, err)
+	got, err := deviceaccess.GetDevice(device.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "lab-box", got.Name, "the reported hostname becomes the default name")
+	waitDeviceGone(t, device.ID, conn)
+
+	_, err = deviceaccess.RenameDevice(device.ID, "机房那台电脑")
+	require.NoError(t, err)
+	conn, _, err = dialDeviceWSRaw(t, "name=lab-box", http.Header{"Authorization": []string{"Bearer " + credential}})
+	require.NoError(t, err)
+	got, err = deviceaccess.GetDevice(device.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", got.Name, "a user-chosen name wins over the reported hostname")
+	waitDeviceGone(t, device.ID, conn)
+}
+
 // TestDeviceWSReceivesProbeAndReportsReachable proves the probe is dispatched
 // to the exact connected device and its answer is returned, not dialed by the
 // server.

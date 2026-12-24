@@ -15397,12 +15397,38 @@ paths:
         每项字段：`{id, local_id, name, kind, platform?, capabilities, online, revoked, generation, last_seen_at?}`。
         `online` 表示该设备当前有活着的命令通道（不是心跳时间）；
         `local_id` 是原生客户端自带的稳定本机 ID（独立桥接器为空串）。
+        `name_customized` 表示名字是用户在界面上改过的（设备重连时上报的名字不再覆盖它）。
       responses:
         "200":
           description: 当前安装登记的桥接器列表
           content:
             application/json:
               schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
+    put:
+      tags: [Connections]
+      summary: 修改桥接器显示名
+      description: |
+        请求体 `{device_id, name}`。只改显示名（`name` 是纯标签：设备 id、凭据、已有映射与活动通道都不变），
+        并把 `name_customized` 置 1——此后设备重连时上报的名字（原生客户端的机器名/设备名、
+        独立桥接器的主机名）只作为默认值，不再覆盖用户改过的名字。
+        `name` 去掉首尾空白后必须非空且不超过 100 字符。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, name]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+                name: { type: string, description: 新的显示名（非空，最多 100 字符） }
+      responses:
+        "200":
+          description: 已改名，返回 `{device}`
+        "400":
+          description: device_id 或 name 缺失 / name 为空或超长
+        "404":
+          description: 桥接器不存在
     delete:
       tags: [Connections]
       summary: 撤销独立桥接器

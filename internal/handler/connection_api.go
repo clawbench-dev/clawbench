@@ -9,10 +9,10 @@ import (
 	"clawbench/internal/deviceaccess"
 )
 
-// ServeConnectionDevices lists known bridge devices or revokes an independent
-// bridge device. Native devices (the server's own host and every connected
-// client) are registered automatically from the login session and cannot be
-// revoked; only a paired connector (kind=connector) has a revoke path.
+// ServeConnectionDevices lists known bridge devices, renames one, or revokes an
+// independent bridge device. Native devices (the server's own host and every
+// connected client) are registered automatically from the login session and
+// cannot be revoked; only a paired connector (kind=connector) has a revoke path.
 func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -22,6 +22,27 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"devices": items})
+	case http.MethodPut:
+		// Rename: the name is only a display label (ID, credential, mappings
+		// and the live channel are untouched). A user-chosen name wins over
+		// the name a client reports on reconnect.
+		var req connectionRenameRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		device, err := deviceaccess.RenameDevice(req.DeviceID, req.Name)
+		switch {
+		case errors.Is(err, deviceaccess.ErrInvalid):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+			return
+		case errors.Is(err, deviceaccess.ErrNotFound):
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			return
+		case err != nil:
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"device": device})
 	case http.MethodDelete:
 		deviceID := r.URL.Query().Get("device_id")
 		err := deviceaccess.RevokeDevice(deviceID)
@@ -43,6 +64,11 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+type connectionRenameRequest struct {
+	DeviceID string `json:"device_id"`
+	Name     string `json:"name"`
 }
 
 type connectionReconnectRequest struct {

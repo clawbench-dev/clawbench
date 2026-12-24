@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { http, webSocket } from '@kit.NetworkKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { LanScanService } from './LanScanService';
@@ -25,7 +25,23 @@ const PREFS_NAME: string = 'clawbench_device';
 /** 本机实际具备的能力位：探测、局域网扫描、TCP 流（没有串口）。 */
 export const DEVICE_CAPABILITIES: string = 'tcp_probe,lan_scan,tcp_stream';
 const DEVICE_PLATFORM: string = 'harmonyos';
-const DEVICE_NAME: string = 'HarmonyOS';
+
+/**
+ * 上报给服务端的默认名字：优先用设备名（marketName，用户给这台设备起的名字），
+ * 取不到退回机型（productModel），最后退回 'HarmonyOS'。用户在界面上改的名字
+ * 由服务端记住并优先，这里每次连上都照常上报同一个默认值。
+ */
+export function deviceDisplayName(): string {
+  try {
+    const market = String(deviceInfo.marketName || '').trim();
+    if (market) return market;
+    const model = String(deviceInfo.productModel || '').trim();
+    if (model) return model;
+  } catch (_) {
+    // 取不到设备信息：退回通用名
+  }
+  return 'HarmonyOS';
+}
 
 interface DeviceIdentity {
   server: string;
@@ -236,7 +252,7 @@ export class DeviceChannelService {
     this.waitingForLogin = false;
     const socket = webSocket.createWebSocket();
     this.socket = socket;
-    const wsUrl = buildDeviceWsUrl(identity.server, identity.localId, DEVICE_NAME,
+    const wsUrl = buildDeviceWsUrl(identity.server, identity.localId, deviceDisplayName(),
       DEVICE_PLATFORM, DEVICE_CAPABILITIES);
     socket.on('open', () => {
       if (generation !== this.generation) return;

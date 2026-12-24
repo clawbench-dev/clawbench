@@ -752,6 +752,7 @@ CREATE TABLE IF NOT EXISTS connection_devices (
     capabilities TEXT NOT NULL DEFAULT '[]',
     credential_hash TEXT NOT NULL DEFAULT '',
     local_id TEXT NOT NULL DEFAULT '',
+    name_customized INTEGER NOT NULL DEFAULT 0,
     generation INTEGER NOT NULL DEFAULT 1,
     revoked INTEGER NOT NULL DEFAULT 0,
     last_seen_at DATETIME,

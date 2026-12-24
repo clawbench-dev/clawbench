@@ -3475,6 +3475,12 @@ export default {
     bridgeRevokeTitle: 'Revoke bridge',
     bridgeRevokeConfirm: 'Revoking “{name}” invalidates its credential immediately and drops its current channel.',
     bridgeRevoked: '{name} revoked',
+    bridgeRename: 'Rename',
+    bridgeRenameHint: 'Change the display name (only the label — the device ID and existing mappings stay)',
+    bridgeRenamePrompt: 'Give this bridge a name',
+    bridgeRenamePlaceholder: 'e.g. the machine in the lab',
+    bridgeRenamed: 'Renamed to “{name}”',
+    bridgeRenameFailed: 'Rename failed',
     // Add bridge (pairing code)
     pairTitle: 'Add bridge',
     pairNameLabel: 'Bridge name',
