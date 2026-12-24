@@ -50,7 +50,7 @@ func TestGroupForkBackground_AllFirstSpeakersReceiveIt(t *testing.T) {
 	var prompts []seen
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请表态", "A"), gEnd + " 结束"},
 		mA:     {"A 的观点"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -97,7 +97,7 @@ func TestGroupForkBackground_NotReinjectedAfterSuccess(t *testing.T) {
 
 	var prompts []string
 	script := map[string][]string{
-		hostID: {`<clawbench-group-end/> 第一轮结束`, `<clawbench-group-end/> 第二轮结束`},
+		hostID: {gEnd + " 第一轮结束", gEnd + " 第二轮结束"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
@@ -202,7 +202,7 @@ func TestGroupForkBackground_OrdinaryGroupHasNone(t *testing.T) {
 	}
 
 	var prompts []string
-	script := map[string][]string{hostID: {`<clawbench-group-end/> 结束`}}
+	script := map[string][]string{hostID: {gEnd + " 结束"}}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		prompts = append(prompts, turn.Prompt)

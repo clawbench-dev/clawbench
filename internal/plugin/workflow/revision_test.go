@@ -28,8 +28,8 @@ func TestPromptCondition_InjectsAndMatchesEdgeID(t *testing.T) {
 	require.Len(t, spec.prompts, 2)
 	prompt := injectRouteLabels("原始提示词", spec)
 	require.Contains(t, prompt, "检查后发现需要修改时走这条")
-	require.Contains(t, prompt, `value="e_mod"`)
-	require.Contains(t, prompt, `value="e_ok"`)
+	require.Contains(t, prompt, `{"schedule":"workflow-route","data":{"route":"e_mod"}}`)
+	require.Contains(t, prompt, `{"schedule":"workflow-route","data":{"route":"e_ok"}}`)
 
 	// 模型命中 e_mod → 只走 e_mod。
 	taken, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"e_mod"}})

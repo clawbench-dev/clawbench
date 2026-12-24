@@ -1190,7 +1190,7 @@ type streamRunResult struct {
 	empty          bool   // true if AI returned no content
 	abnormalReason string // non-empty when the turn did NOT finish cleanly (may be a permanent, non-resumable failure)
 	msgID          int64  // finalized assistant row id (0 if none) — see DrainResult.MsgID
-	goalSatisfied  bool   // true when the reply declared <clawbench-goal-satisfied/>
+	goalSatisfied  bool   // true when the reply declared the goal-satisfied block
 }
 
 // executeStreamRun runs one AI backend execution from start to finish.

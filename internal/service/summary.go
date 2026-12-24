@@ -11,13 +11,13 @@ import (
 // AssistantConclusion extracts an assistant reply's conclusion text and applies
 // the group-chat protocol policy for the session.
 //
-// A group timeline's speech may carry `<clawbench-mention>` tags; a private note
+// A group timeline's speech may carry group-mention blocks; a private note
 // must never leave the timeline (fail-closed), so a group session's conclusion
 // is stripped with the injection-boundary primitive. A non-group session has no
 // protocol, so its text is returned VERBATIM — stripping it would truncate an
-// ordinary reply that merely DISCUSSES the tag syntax (an unclosed literal
-// `<clawbench-mention` in prose dropped the whole tail: regression, message
-// 58879, where a single chat's summary was cut from 1551 to 1258 chars).
+// ordinary reply that merely DISCUSSES the block syntax in prose (regression,
+// message
+// 58879: a single chat's summary was cut from 1551 to 1258 chars).
 //
 // Every consumer of assistant conclusion text (reading summary, push preview,
 // recommendation, TTS, RAG index) must go through this so the policy lives in

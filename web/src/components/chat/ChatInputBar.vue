@@ -1687,7 +1687,7 @@ const fileMenu = useCompletionMenu({
   onSelect: (item) => {
     // A member pick adds a CARD (rendered in the attachment strip), not text.
     // Writing the raw protocol tag into the textarea is what made the input
-    // show `<clawbench-mention …>`; the card carries the same identity and is
+    // show the raw group-mention cb-schedule block; the card carries the same identity and is
     // serialized back to the tag only at send time.
     if (item.isMember) {
       emit('add-mention', {

@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 用内置 MCP 工具新建/修改工作流（流程）时的做法：字段约束、路由标签与回边规则、先 check 再交付、常见 400 定位。
+description: 用内置 MCP 工具新建/修改工作流（流程）时的做法：字段约束、路由块与回边规则、先 check 再交付、常见 400 定位。
 ---
 
 # 建/改工作流（流程）
@@ -21,16 +21,16 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 ## 字段约束（写错就 400）
 - **不要传 `version`**：工具入参的 schema 里没有这个字段，写了直接报 `unexpected additional properties ["version"]`，工具自己会补。
 - 节点：`id`（唯一）、`type`（`agent` 或 `script`）、`name`。
-  - agent 节点：`agentId` 必填、`prompt` 必填。可选 `model`、`allowQuestion`、`clarify`、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)、`confirm{enabled}`。
+  - agent 节点：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`allowQuestion`、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)。**没有 `confirm{enabled}` 这个开关了**（旧图里还带着这个键的话解码时忽略）：流转确认是交互模式的固定行为，不是逐节点配置。
   - script 节点：`script` 必填、`scriptLanguage` 目前只有 `shell`。
-- 边：`id`（唯一）、`from`、`to`、`when`（`success` 默认 / `failure` / `always`）、`condition{type,values}`、`default`、`label`、`maxLoops`(1–20)。
+- 边：`id`（唯一）、`from`、`to`、`when`（`success` 默认 / `failure` / `always`）、`condition{type,prompt}`、`default`、`label`、`maxLoops`(1–20)。
 - 提示词变量：`{{input}}` `{{prev}}` `{{step:节点id}}` `{{now}}` `{{round}}` `{{trigger}}` `{{project.path}}`。
 
-## 路由标签与分支
-- 出边用 `condition: {type: "route", values: ["标签"]}` 表示「上一步输出命中这个标签才走」。
-- **标签的格式由引擎自动追加说明**（`<clawbench-route value="..."/>`），提示词里**不用**写标签语法，只要用白话告诉模型「什么情况下输出哪个标签」。
-- 同一节点的一个标签只能挂一条出边；同一节点最多一条 `default: true` 的兜底边。
-- 有 route 边时最好配一条 default 边，否则模型没输出标签会「没有命中任何出边」而失败。
+## 路由块与分支
+- 出边用 `condition: {type: "prompt", prompt: "一句白话条件"}` 表示「上一步输出符合这句条件才走」；专家按这句判断是否走这条线。
+- **路由块的格式由引擎自动追加说明**（`cb-schedule` 围栏块 `{"schedule":"workflow-route","data":{"route":"..."}}`），提示词里**不用**写块语法，只要用白话告诉模型「什么情况下输出哪个路由块」。
+- 同一节点最多一条 `default: true` 的兜底边。
+- 有带条件提示词的出边时最好配一条 default 边，否则没命中任何出边会「没有命中任何出边」而失败。
 
 ## 回边（循环）
 - 指向上游的边（目标能走回源）就是回边，`maxLoops` 是循环上限，默认 3。
@@ -44,8 +44,8 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 
 ## 坑
 - **报错只给一句话时**，别硬猜：先 `check_workflow` 看逐条问题清单（`details` 现在也会拼进错误文本里）。
-- `clarify` 是旧字段，等价于 `allowQuestion: true`，新图直接用 `allowQuestion`。
-- 定时触发时 `allowQuestion` 和 `confirm` 会自动失效（无人值守），设计给定时任务跑的流程别依赖它们。
+- **执行模式是运行级的，不是图里的配置**：手动运行默认**交互式**（每个节点成功产出后停在流转确认点，等用户「通过 / 打回某步 / 终止」），定时触发默认**自动巡航**（审批自动通过、提问跳过、流转不确认）。定时跑时 `allowQuestion` 自动失效（自动巡航不问），设计给定时任务跑的流程别依赖「停下等人」。
+- 别在提示词里让节点「等用户确认再继续」——交互式的确认点是引擎在节点产出之后自己停的，不需要提示词配合。
 - 建错了又没有 update 工具可用时，只能 `delete_workflow` 重建（删除要用户确认）。
 - 第一次建漏了 `agentId` 时保存能过、`check_workflow` 才报错——所以第 4 步不能省。
 - 出厂技能是二进制内嵌的，改它要重新编译；「自我提升」改的托管技能在数据目录，不会随版本发布。

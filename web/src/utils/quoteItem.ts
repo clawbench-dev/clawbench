@@ -26,16 +26,16 @@ import { stripGroupProtocolTags, stripGoalSatisfiedTag } from '@/utils/groupRout
  *
  * Why NOT strip MENTIONS for a single chat: a single chat has no group
  * protocol, so mention stripping has zero security value and truncates an
- * ordinary reply that merely DISCUSSES the tag syntax (an unclosed literal
- * `<clawbench-mention` in prose dropped the whole tail — regression, message
- * 58879). `isGroup` is the session-type gate; callers pass their
+ * ordinary reply that merely DISCUSSES the block syntax (regression, message
+ * 58879). `isGroup`
+ * is the session-type gate; callers pass their
  * `isGroupSession`.
  *
  * Single chat DOES strip the auto-cruise completion signal
- * (`<clawbench-goal-satisfied/>`): it is a self-closing, content-free protocol
- * tag the AI is instructed to emit, never part of the reply's prose, so it must
+ * (the goal-satisfied block): it is a content-free engine signal the AI is
+ * instructed to emit, never part of the reply's prose, so it must
  * not be copied or quoted (it would ride into the quote attachment and hence
- * the next prompt). `stripGoalSatisfiedTag` touches ONLY that tag — it never
+ * the next prompt). `stripGoalSatisfiedTag` touches ONLY that block — it never
  * truncates mention-like prose, so 58879 cannot recur.
  *
  *   - assistant: the speakable text (skips tool/thinking noise);

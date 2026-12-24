@@ -3,25 +3,21 @@ package workflow
 import (
 	"encoding/json"
 	"log/slog"
-	"regexp"
 	"strings"
 
+	"clawbench/internal/blockfence"
 	"clawbench/internal/model"
 )
 
-// routes.go 把「路由标签」接到边判定上（规格 8.2）：
+// routetags.go 把「路由信号」接到边判定上（规格 8.2）：
 //
-//   - 出边里有 route 条件的节点，提示词末尾追加一段「可选标签」；
-//   - 回合结束后从最终正文里解析 <clawbench-route value="x"/>，填进 nodeOutcome.Routes；
-//   - 标签是给引擎读的，气泡正文里不能留：落库后把标签从正文块里删掉。
+//   - 出边里有路由条件的节点，提示词末尾追加一段「可选路由」说明；
+//   - 回合结束后从最终正文里解析 workflow-route 块（cb-schedule 围栏 + 一个 JSON
+//     对象：{"schedule":"workflow-route","data":{"route":"<值>"}}），填进
+//     nodeOutcome.Routes；
+//   - 块是给引擎读的，气泡正文里不能留：落库后把块从正文块里删掉。
 //
-// 解析放宽到单引号和无引号，理由见 routeTagRe 的注释。
-
-const routeTagOpen = "<clawbench-route"
-
-// routeTagRe 匹配一个完整标签。value 的双引号、单引号、无引号都接受：
-// 模型经常把引号写成单引号，中文输出里还会直接省掉。
-var routeTagRe = regexp.MustCompile(`(?s)<clawbench-route\s+value\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"/>]+))\s*/>`)
+// 块是引擎私有调度块（见 internal/blockfence）：不进卡片注册表、不画成卡片。旧 XML 标签不再识别。
 
 // routePrompt 是一条「条件提示词」出边的注入信息：用户写的条件 + 隐藏标签值
 // （用边 id，用户看不到）。
@@ -30,86 +26,91 @@ type routePrompt struct {
 	condition string
 }
 
-// routeSpec 是注入给模型的路由说明素材：旧版 route 标签 + 新版条件提示词。
+// routeSpec 是注入给模型的路由说明素材：条件提示词（每条出边一条）。
 type routeSpec struct {
-	labels  []string
 	prompts []routePrompt
 }
 
-func (s routeSpec) empty() bool { return len(s.labels) == 0 && len(s.prompts) == 0 }
+func (s routeSpec) empty() bool { return len(s.prompts) == 0 }
 
 // routeLabels 收集节点出边上的全部路由条件（按出边顺序）。
 func (e *engine) routeLabels(nodeID string) routeSpec {
 	var spec routeSpec
-	seen := map[string]bool{}
 	for _, edge := range e.idx.out[nodeID] {
-		switch edge.Condition.Type {
-		case ConditionRoute:
-			for _, v := range edge.Condition.Values {
-				if v == "" || seen[v] {
-					continue
-				}
-				seen[v] = true
-				spec.labels = append(spec.labels, v)
-			}
-		case ConditionPrompt:
-			cond := strings.TrimSpace(edge.Condition.Prompt)
-			if cond == "" {
-				continue
-			}
-			spec.prompts = append(spec.prompts, routePrompt{edgeID: edge.ID, condition: cond})
+		if edge.Condition.Type != ConditionPrompt {
+			continue
 		}
+		cond := strings.TrimSpace(edge.Condition.Prompt)
+		if cond == "" {
+			continue
+		}
+		spec.prompts = append(spec.prompts, routePrompt{edgeID: edge.ID, condition: cond})
 	}
 	return spec
 }
 
 // injectRouteLabels 在有路由条件时给提示词追加一段说明；已经写过的不重复追加。
 func injectRouteLabels(prompt string, spec routeSpec) string {
-	if spec.empty() || strings.Contains(prompt, routeTagOpen) {
+	if spec.empty() || hasRouteBlock(prompt) {
 		return prompt
 	}
 	return prompt + "\n\n" + routeInstruction(spec)
+}
+
+// hasRouteBlock 报告提示词里是否已经写了路由块说明（用户自己教过模型时）。
+func hasRouteBlock(text string) bool {
+	if !strings.Contains(strings.ToLower(text), blockfence.ScheduleLanguage) {
+		return false
+	}
+	for _, b := range blockfence.Scan(text, blockfence.ScheduleLanguage) {
+		if b.Name == blockfence.SchedWorkflowRoute {
+			return true
+		}
+	}
+	return false
+}
+
+// routeExample 是教给模型的示例块（把占位符换成真实值）。
+func routeExample(value string) string {
+	return "```" + blockfence.ScheduleLanguage + "\n" +
+		`{"schedule":"` + blockfence.SchedWorkflowRoute + `","data":{"route":` + jsonString(value) + `}}` + "\n```"
+}
+
+// jsonString quotes s as a JSON string. Marshaling a string cannot fail.
+func jsonString(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
 }
 
 // routeInstruction 是追加给模型的说明。
 func routeInstruction(spec routeSpec) string {
 	var b strings.Builder
 	if len(spec.prompts) > 0 {
-		b.WriteString("完成这一步后，根据结果在回复末尾输出对应的标记（只输出命中的那个；都不满足就不输出）：\n")
+		b.WriteString("完成这一步后，根据结果在回复末尾输出对应的块（只输出命中的那个；都不满足就不输出）：\n")
 		for _, p := range spec.prompts {
 			b.WriteString("- 如果：")
 			b.WriteString(p.condition)
-			b.WriteString(" → ")
-			b.WriteString(`<clawbench-route value="`)
-			b.WriteString(p.edgeID)
-			b.WriteString(`"/>`)
+			b.WriteString(" →\n")
+			b.WriteString(routeExample(p.edgeID))
 			b.WriteString("\n")
 		}
-	}
-	if len(spec.labels) > 0 {
-		if len(spec.prompts) > 0 {
-			b.WriteString("其他可选标签：")
-		} else {
-			b.WriteString("可选标签：")
-		}
-		b.WriteString(strings.Join(spec.labels, " / "))
-		b.WriteString("\n完成这一步后，在回复末尾输出一个标签，例如 ")
-		b.WriteString(`<clawbench-route value="`)
-		b.WriteString(spec.labels[0])
-		b.WriteString(`"/>`)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// parseRoutes 从正文里解析全部标签，去重（保持首次出现顺序）。
+// parseRoutes 从正文里解析全部 workflow-route 块，去重（保持首次出现顺序）。
+// 只认 JSON 合格且 data.route 为非空字符串的块。
 func parseRoutes(text string) []string {
-	if !strings.Contains(text, routeTagOpen) {
+	if !strings.Contains(strings.ToLower(text), blockfence.ScheduleLanguage) {
 		return nil
 	}
 	var routes []string
 	seen := map[string]bool{}
-	for _, m := range routeTagRe.FindAllStringSubmatch(text, -1) {
-		v := strings.TrimSpace(firstNonEmpty(m[1:]))
+	for _, b := range blockfence.Scan(text, blockfence.ScheduleLanguage) {
+		if b.Name != blockfence.SchedWorkflowRoute {
+			continue
+		}
+		v := routeValue(b)
 		if v == "" || seen[v] {
 			continue
 		}
@@ -119,37 +120,44 @@ func parseRoutes(text string) []string {
 	return routes
 }
 
-// stripRouteTags 删除正文里的全部标签，并收掉因此留下的空白。
-// 不完整的标签（没有闭合的 `/>`）也一并删掉：它们不能被用户看到。
-func stripRouteTags(text string) string {
-	if !strings.Contains(text, routeTagOpen) {
-		return text
+// routeValue reads data.route out of a workflow-route block ("" when absent or
+// not a valid object with a string field).
+func routeValue(b blockfence.Block) string {
+	if !b.Valid || len(b.Data) == 0 {
+		return ""
 	}
-	out := routeTagRe.ReplaceAllString(text, "")
-	for strings.Contains(out, routeTagOpen) {
-		i := strings.Index(out, routeTagOpen)
-		j := strings.Index(out[i:], "/>")
-		if j < 0 {
-			out = out[:i]
-			break
-		}
-		out = out[:i] + out[i+j+2:]
+	var data struct {
+		Route string `json:"route"`
 	}
-	out = strings.TrimSpace(out)
-	return strings.TrimRight(out, "\n")
+	if err := json.Unmarshal(b.Data, &data); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(data.Route)
 }
 
-// cleanNodeOutput 是 agent 节点写回前的统一收尾：解析标签填进 Routes、从产出
-// 里删掉标签、再把落库消息里的标签抹掉（气泡正文不该出现引擎标记）。
+// stripRouteTags 删除正文里的全部 workflow-route 块（不论 data 是否有效：
+// 引擎标记不能漏给用户），并收掉因此留下的空白。
+func stripRouteTags(text string) string {
+	if !strings.Contains(strings.ToLower(text), blockfence.ScheduleLanguage) {
+		return text
+	}
+	out := blockfence.Replace(text, blockfence.ScheduleLanguage, func(b blockfence.Block) bool {
+		return b.Name == blockfence.SchedWorkflowRoute
+	}, func(blockfence.Block) string { return "" })
+	return strings.TrimSpace(out)
+}
+
+// cleanNodeOutput 是 agent 节点写回前的统一收尾：解析块填进 Routes、从产出
+// 里删掉块、再把落库消息里的块抹掉（气泡正文不该出现引擎标记）。
 func (e *engine) cleanNodeOutput(out nodeOutcome) nodeOutcome {
-	// 入口澄清的结束标记和路由标签一样是引擎标记：先读出来当信号，再从正文
+	// 入口澄清的结束块和路由块一样是引擎标记：先读出来当信号，再从正文
 	// 和落库消息里删掉。
 	if hasClarifyDone(out.Output) {
 		out.ClarifyDone = true
 		out.Output = stripClarifyDone(out.Output)
 		stripClarifyFromMessage(out.MsgID)
 	}
-	if out.Output == "" || !strings.Contains(out.Output, routeTagOpen) {
+	if out.Output == "" || !hasRouteBlock(out.Output) {
 		return out
 	}
 	out.Routes = parseRoutes(out.Output)
@@ -158,23 +166,23 @@ func (e *engine) cleanNodeOutput(out nodeOutcome) nodeOutcome {
 	return out
 }
 
-// stripRoutesFromMessage 把一条已落库消息里的标签删掉。
+// stripRoutesFromMessage 把一条已落库消息里的路由块删掉。
 //
-// RunTurn 落库时标签还在正文里，所以这里必须改库，否则用户会在气泡里看到
-// 引擎标记。做法是「读内容 → 删标签 → 条件写回」：条件带上原内容，读与写
+// RunTurn 落库时块还在正文里，所以这里必须改库，否则用户会在气泡里看到
+// 引擎标记。做法是「读内容 → 删块 → 条件写回」：条件带上原内容，读与写
 // 之间有别人改了这条消息（极少见）时就不写，留给下次重建。消息定稿后内容
 // 不再变化，所以这不是一个会覆盖新结果的竞态。
 func stripRoutesFromMessage(msgID int64) {
-	stripTagFromMessage(msgID, routeTagOpen, stripRouteTags)
+	stripTagFromMessage(msgID, blockfence.SchedWorkflowRoute, stripRouteTags)
 }
 
-// stripClarifyFromMessage 删掉落库消息里的入口澄清结束标记。
+// stripClarifyFromMessage 删掉落库消息里的入口澄清结束块。
 func stripClarifyFromMessage(msgID int64) {
-	stripTagFromMessage(msgID, clarifyDoneTagOpen, stripClarifyDone)
+	stripTagFromMessage(msgID, blockfence.SchedClarifyDone, stripClarifyDone)
 }
 
-// stripTagFromMessage 把一条已落库消息里的某类引擎标记删掉。
-func stripTagFromMessage(msgID int64, tagOpen string, strip func(string) string) {
+// stripTagFromMessage 把一条已落库消息里的某类引擎块删掉。
+func stripTagFromMessage(msgID int64, name string, strip func(string) string) {
 	if msgID <= 0 {
 		return
 	}
@@ -183,15 +191,15 @@ func stripTagFromMessage(msgID int64, tagOpen string, strip func(string) string)
 	if err != nil {
 		return
 	}
-	// 不能先对原始 JSON 做 Contains：落库时 `json.Marshal` 会把 `<` `>` 转成
-	// `\u003c` / `\u003e`，标记在原始串里根本找不到。解码成块之后再比。
+	// 落库时 json.Marshal 会把围栏/引号转义成 \uXXXX，块在原始串里找不到，
+	// 必须解码成块之后再比。
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
 		return
 	}
 	changed := false
 	for i := range blocks {
-		if blocks[i].Type != "text" || !strings.Contains(blocks[i].Text, tagOpen) {
+		if blocks[i].Type != "text" || !blockHasSignal(blocks[i].Text, name) {
 			continue
 		}
 		blocks[i].Text = strip(blocks[i].Text)
@@ -213,30 +221,34 @@ func stripTagFromMessage(msgID int64, tagOpen string, strip func(string) string)
 	}
 }
 
-// marshalBlocks 把改过的块写回原来的信封形状（保留 metadata 等其它字段）。
-// 旧数据是裸数组，就还回裸数组。
+// blockHasSignal reports whether text carries a cb-schedule block naming name.
+func blockHasSignal(text, name string) bool {
+	if !strings.Contains(strings.ToLower(text), blockfence.ScheduleLanguage) {
+		return false
+	}
+	for _, b := range blockfence.Scan(text, blockfence.ScheduleLanguage) {
+		if b.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// marshalBlocks 把改过的块写回信封形状（保留 metadata 等其它字段）。
+// original 不是信封（空串等）时写成只含 blocks 的信封。
 func marshalBlocks(blocks []model.ContentBlock, original string) (string, error) {
 	newBlocks, err := json.Marshal(blocks)
 	if err != nil {
 		return "", err
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(original), &top); err == nil {
-		top["blocks"] = newBlocks
-		out, err := json.Marshal(top)
-		if err != nil {
-			return "", err
-		}
-		return string(out), nil
+	if err := json.Unmarshal([]byte(original), &top); err != nil || top == nil {
+		top = map[string]json.RawMessage{}
 	}
-	return string(newBlocks), nil
-}
-
-func firstNonEmpty(vals []string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
+	top["blocks"] = newBlocks
+	out, err := json.Marshal(top)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	return string(out), nil
 }

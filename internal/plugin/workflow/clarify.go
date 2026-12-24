@@ -1,37 +1,29 @@
 package workflow
 
 import (
-	"regexp"
 	"strings"
+
+	"clawbench/internal/blockfence"
 )
 
-// clarify.go 只保留旧版入口澄清结束标记的识别与剥离（兼容旧图/旧消息）。
-// 独立澄清协议与轮次上限已移除：旧图里的 clarify:true 在 normalize 时并入
-// allowQuestion，按普通多轮提问处理。
+// clarify.go：入口澄清结束标记的识别与剥离（clarity 化节点结束时的信号）。
+//
+// 结束标记是引擎私有调度块（cb-schedule 围栏 + JSON）：{"schedule":"clarify-done"}。
+// 旧的 <clawbench-clarify-done/> 标签已整体删除，不再识别。
 
-const clarifyDoneTagOpen = "<clawbench-clarify-done"
-
-// clarifyDoneRe 接受 `/>` 与 `>` 两种收尾，模型两种都会写。
-var clarifyDoneRe = regexp.MustCompile(`(?s)<clawbench-clarify-done\s*/?>`)
-
-// hasClarifyDone 报告正文里有没有结束标记。
+// hasClarifyDone 报告正文里有没有澄清结束块（不看 data 是否有效：引擎标记
+// 按 fail-closed 处理）。
 func hasClarifyDone(text string) bool {
-	return strings.Contains(text, clarifyDoneTagOpen)
+	return blockHasSignal(text, blockfence.SchedClarifyDone)
 }
 
-// stripClarifyDone 删除正文里的结束标记（含没闭合的半截），并收掉多余空白。
+// stripClarifyDone 删除正文里的澄清结束块，并收掉多余空白。
 func stripClarifyDone(text string) string {
-	if !strings.Contains(text, clarifyDoneTagOpen) {
+	if !hasClarifyDone(text) {
 		return text
 	}
-	out := clarifyDoneRe.ReplaceAllString(text, "")
-	// 半截标签（没有 `>`）也要删：模型偶尔写到一半就结束了。
-	if i := strings.Index(out, clarifyDoneTagOpen); i >= 0 {
-		if j := strings.Index(out[i:], ">"); j >= 0 {
-			out = out[:i] + out[i+j+1:]
-		} else {
-			out = out[:i]
-		}
-	}
-	return strings.TrimRight(strings.TrimSpace(out), "\n")
+	out := blockfence.Replace(text, blockfence.ScheduleLanguage, func(b blockfence.Block) bool {
+		return b.Name == blockfence.SchedClarifyDone
+	}, func(blockfence.Block) string { return "" })
+	return strings.TrimSpace(out)
 }

@@ -17,6 +17,26 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// 引擎私有块构造器（cb-schedule 围栏 + JSON）。service_test 包看不到内部测试
+// 辅助，这里各留一份最小实现。
+func gm(text string, targets ...string) string {
+	d := map[string]any{"targets": targets}
+	if text != "" {
+		d["text"] = text
+	}
+	raw, _ := json.Marshal(map[string]any{"schedule": "group-mention", "data": d})
+	return "```cb-schedule\n" + string(raw) + "\n```"
+}
+
+func gmPriv(text string, targets ...string) string {
+	d := map[string]any{"targets": targets, "private": true}
+	if text != "" {
+		d["text"] = text
+	}
+	raw, _ := json.Marshal(map[string]any{"schedule": "group-mention", "data": d})
+	return "```cb-schedule\n" + string(raw) + "\n```"
+}
+
 // setupTestDBForSessionSharePayload creates an in-memory DB with every table the
 // snapshot builder reads: chat_sessions, chat_history, chat_tool_calls,
 // chat_thinking.
@@ -916,7 +936,7 @@ func TestGetSessionMessagesForSelection_GroupStripsPrivateNote(t *testing.T) {
 
 	seedGroupSession(t, db, "g1")
 	seedMessage(t, db, "g1", "user",
-		`<clawbench-mention targets="m-b"></clawbench-mention> <clawbench-mention targets="m-b" private>你的词是西瓜</clawbench-mention> 你先说`,
+		gm("", "m-b")+" "+gmPriv("你的词是西瓜", "m-b")+" 你先说",
 		0, 0)
 
 	items, err := service.GetSessionMessagesForSelection("g1")
@@ -924,7 +944,7 @@ func TestGetSessionMessagesForSelection_GroupStripsPrivateNote(t *testing.T) {
 	require.Len(t, items, 1)
 
 	assert.NotContains(t, items[0].Preview, "你的词是西瓜", "a private note must never be previewed")
-	assert.NotContains(t, items[0].Preview, "clawbench-mention")
+	assert.NotContains(t, items[0].Preview, "group-mention")
 	assert.Contains(t, items[0].Preview, "你先说")
 }
 
@@ -935,7 +955,7 @@ func TestGetSessionMessagesForSelection_SingleChatKeepsText(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	seedSession(t, db, "s1")
-	content := `看这个 <clawbench-mention targets="A" private>字面</clawbench-mention> 语法`
+	content := "看这个 " + gmPriv("字面", "A") + " 语法"
 	seedMessage(t, db, "s1", "user", content, 0, 0)
 
 	items, err := service.GetSessionMessagesForSelection("s1")
@@ -1198,7 +1218,7 @@ func TestSessionSharePayload_PlainSessionHasNoGroupMembers(t *testing.T) {
 // WITHOUT looking at the roster: groupMembers is the ACTIVE roster only, so a
 // group whose members all left carries an empty (or absent) array. The explicit
 // sessionType field is what gates the @-protocol stripping, so a missing value
-// would make the reader see raw <clawbench-mention> tags.
+// would make the reader see raw group-mention blocks.
 func TestSessionSharePayload_SessionTypeIsExplicit(t *testing.T) {
 	t.Run("plain session reports chat", func(t *testing.T) {
 		db := setupTestDBForSessionSharePayload(t)
@@ -1242,7 +1262,7 @@ func TestSessionSharePayload_SessionTypeIsExplicit(t *testing.T) {
 			)
 			require.NoError(t, err)
 		}
-		seedMessage(t, db, "g1", "user", `<clawbench-mention targets="m-host">hi</clawbench-mention>`, 0, 0)
+		seedMessage(t, db, "g1", "user", gm("hi", "m-host"), 0, 0)
 
 		raw, _, err := buildAllForSession(t, "g1")
 		require.NoError(t, err)

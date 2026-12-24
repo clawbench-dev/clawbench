@@ -12,7 +12,7 @@ import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 
 export type NodeType = 'agent' | 'script'
 export type EdgeWhen = 'success' | 'failure' | 'always'
-export type ConditionType = 'none' | 'route' | 'prompt'
+export type ConditionType = 'none' | 'prompt'
 export type ScriptLanguage = 'shell' | 'python'
 
 /**
@@ -53,8 +53,6 @@ export interface WorkflowNode {
 
 export interface WorkflowCondition {
   type: ConditionType
-  /** 旧版标签匹配（只读兼容）。 */
-  values?: string[]
   /** 条件提示词：用户写的白话条件。 */
   prompt?: string
 }

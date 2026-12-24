@@ -47,7 +47,6 @@ type ConditionType string
 
 const (
 	ConditionNone   ConditionType = "none"
-	ConditionRoute  ConditionType = "route"
 	ConditionPrompt ConditionType = "prompt"
 )
 
@@ -116,11 +115,9 @@ type Edge struct {
 // Condition 是边的附加条件。
 //
 //	none   — 无附加条件
-//	route  — 旧版「标签匹配」，保留兼容；新配置不再产生
-//	prompt — 条件提示词：用户写一句白话条件，引擎仍用隐藏标签让模型选择走向
+//	prompt — 条件提示词：用户写一句白话条件，引擎用隐藏的边 id 让模型选择走向
 type Condition struct {
 	Type   ConditionType `json:"type"`
-	Values []string      `json:"values,omitempty"`
 	Prompt string        `json:"prompt,omitempty"`
 }
 
@@ -233,7 +230,7 @@ var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "lab
 // 但旧流程的 graph_json 里还存着，解码时忽略它们，不要因为多一个键就打不开。
 var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
 
-var conditionKeys = []string{"type", "values", "prompt"}
+var conditionKeys = []string{"type", "prompt"}
 
 // decodeStrictList 逐项核对未知键后解码一个数组。
 func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, decode func(json.RawMessage) (T, error), add func(T)) error {

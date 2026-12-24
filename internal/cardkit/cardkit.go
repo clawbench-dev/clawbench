@@ -18,7 +18,7 @@
 //
 // `card` names a declared tag, `data` carries the payload (optional, default
 // {}). The fence reading rules are copied from deepseek-harness's action-card
-// scanner; see fence.go.
+// scanner; see internal/blockfence.
 //
 // # Failure is visible, never silent
 //
@@ -37,7 +37,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"clawbench/internal/blockfence"
 )
+
+// FenceLanguage is the info-string word that marks a card block. The fence
+// scanner itself lives in internal/blockfence (shared with the engine-internal
+// schedule signals, which use their own cb-schedule fence); this alias keeps
+// the package's historical name.
+const FenceLanguage = blockfence.CardLanguage
 
 // AttrType is the value type of one declared attribute.
 type AttrType string
@@ -589,9 +597,9 @@ const (
 	ReasonPlatformOnly = "platform_only"
 )
 
-// Extract finds every card block in text: a FenceLanguage fence whose content
-// is one JSON object naming a declared card and a payload its attributes
-// accept.
+// Extract finds every card block in text: a card fence (see internal/blockfence)
+// whose content is one JSON object naming a declared card and a payload its
+// attributes accept.
 //
 // A block whose content is not an object, whose card is not declared, or whose
 // payload fails validation still comes back, with Parsed == false and a
@@ -602,8 +610,8 @@ func Extract(text string) []Match {
 		return nil
 	}
 	var out []Match
-	for _, f := range cardFences(text) {
-		m := Match{Start: f.Start, End: f.End, Raw: text[f.Start:f.End]}
+	for _, f := range blockfence.Scan(text, blockfence.CardLanguage) {
+		m := Match{Start: f.Start, End: f.End, Raw: f.Raw}
 		tag, spec, attrs, reason := readCard(f.Content)
 		m.Tag = tag
 		m.Spec = spec

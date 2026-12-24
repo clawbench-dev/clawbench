@@ -7,21 +7,17 @@ import (
 )
 
 // contentEnvelope 是 chat_history.content 的标准形状：
-// {"blocks":[…],"metadata":{…}}。旧数据也有裸数组，解析两种都要认。
+// {"blocks":[…],"metadata":{…}}。
 type contentEnvelope struct {
 	Blocks []model.ContentBlock `json:"blocks"`
 }
 
-// parseContentBlocks 解析一条消息的块列表。兼容两种落库形状：
-// 对象信封（现在）与裸数组（早期）。解析失败返回 nil, false。
+// parseContentBlocks 解析一条消息的块列表（对象信封形状）。解析失败返回
+// nil, false。
 func parseContentBlocks(content string) ([]model.ContentBlock, bool) {
 	var env contentEnvelope
 	if err := json.Unmarshal([]byte(content), &env); err == nil && env.Blocks != nil {
 		return env.Blocks, true
-	}
-	var blocks []model.ContentBlock
-	if err := json.Unmarshal([]byte(content), &blocks); err == nil && blocks != nil {
-		return blocks, true
 	}
 	return nil, false
 }

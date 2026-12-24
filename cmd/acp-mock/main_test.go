@@ -29,7 +29,7 @@ func TestGroupRoutingReply(t *testing.T) {
 		resetRelayTurns()
 		prompt := "some context\n[群聊主持人] ...\n可选的成员名：Alice、Bob。\n"
 		got := groupRoutingReply("s", prompt)
-		if !strings.Contains(got, "<clawbench-mention targets=\"Alice\">") {
+		if !strings.Contains(got, `"targets":["Alice"]`) {
 			t.Fatalf("expected routing tag for Alice, got %q", got)
 		}
 	})
@@ -37,7 +37,7 @@ func TestGroupRoutingReply(t *testing.T) {
 	t.Run("comma_separated_list", func(t *testing.T) {
 		resetRelayTurns()
 		got := groupRoutingReply("s", "可选的成员名：A,B,C。\n")
-		if !strings.Contains(got, "<clawbench-mention targets=\"A\">") {
+		if !strings.Contains(got, `"targets":["A"]`) {
 			t.Fatalf("expected first comma-separated name, got %q", got)
 		}
 	})
@@ -51,7 +51,7 @@ func TestGroupRoutingReply(t *testing.T) {
 		resetRelayTurns()
 		prompt := "可选的成员名：ACP Mock Agent B（E2E Testing (ACP, member)）、User。\n"
 		got := groupRoutingReply("s", prompt)
-		if !strings.Contains(got, "<clawbench-mention targets=\"ACP Mock Agent B\">") {
+		if !strings.Contains(got, `"targets":["ACP Mock Agent B"]`) {
 			t.Fatalf("expected the bare member name, got %q", got)
 		}
 	})
@@ -60,7 +60,7 @@ func TestGroupRoutingReply(t *testing.T) {
 		resetRelayTurns()
 		prompt := "可选的成员名：Alice（代码）、Bob。\n"
 		got := groupRoutingReply("s", prompt)
-		if !strings.Contains(got, "<clawbench-mention targets=\"Alice\">") {
+		if !strings.Contains(got, `"targets":["Alice"]`) {
 			t.Fatalf("expected the bare member name, got %q", got)
 		}
 	})
@@ -68,10 +68,10 @@ func TestGroupRoutingReply(t *testing.T) {
 	t.Run("empty_list_ends_discussion", func(t *testing.T) {
 		resetRelayTurns()
 		got := groupRoutingReply("s", "可选的成员名：（暂无其他成员）\n")
-		if !strings.Contains(got, "<clawbench-group-end/>") {
+		if !strings.Contains(got, `"schedule":"group-end"`) {
 			t.Fatalf("empty member list must end the discussion, got %q", got)
 		}
-		if strings.Contains(got, "<clawbench-mention") {
+		if strings.Contains(got, `"schedule":"group-mention"`) {
 			t.Fatalf("empty member list must not emit a speaker tag, got %q", got)
 		}
 	})
@@ -94,7 +94,7 @@ func TestFreeMemberReply(t *testing.T) {
 	t.Run("free_prompt_mentions_another_member", func(t *testing.T) {
 		prompt := "上下文\n[自由群聊] ...\n本群其他成员：Alice（代码）、Bob、User。\n"
 		got := freeMemberReply("s", prompt)
-		if !strings.Contains(got, "<clawbench-mention targets=\"Alice\">") {
+		if !strings.Contains(got, `"targets":["Alice"]`) {
 			t.Fatalf("expected a mention of Alice, got %q", got)
 		}
 	})
@@ -108,7 +108,7 @@ func TestFreeMemberReply(t *testing.T) {
 		_ = freeMemberReply("s", prompt)
 		_ = freeMemberReply("s", prompt)
 		got := freeMemberReply("s", prompt)
-		if strings.Contains(got, "<clawbench-mention") {
+		if strings.Contains(got, `"schedule":"group-mention"`) {
 			t.Fatalf("relay must terminate after the budget, got %q", got)
 		}
 	})
@@ -118,7 +118,7 @@ func TestFreeMemberReply(t *testing.T) {
 		relayTurns = map[string]int{}
 		relayTurnsMu.Unlock()
 		got := freeMemberReply("s", "[自由群聊] 本群其他成员：User。")
-		if strings.Contains(got, "targets=\"User\"") {
+		if strings.Contains(got, `"targets":["User"]`) {
 			t.Fatalf("the mock must not mention the user, got %q", got)
 		}
 	})
@@ -136,7 +136,7 @@ func TestCruiseConfirmReply(t *testing.T) {
 
 	t.Run("confirm_prompt_declares_satisfied", func(t *testing.T) {
 		got := cruiseConfirmReply("上下文\n[自动巡航·完成确认] 请评估……\n")
-		if !strings.Contains(got, "<clawbench-goal-satisfied/>") {
+		if !strings.Contains(got, `"schedule":"goal-satisfied"`) {
 			t.Fatalf("confirmation must declare satisfied, got %q", got)
 		}
 	})
@@ -144,7 +144,7 @@ func TestCruiseConfirmReply(t *testing.T) {
 	t.Run("suppressed_when_env_set", func(t *testing.T) {
 		t.Setenv("ACP_MOCK_NO_CRUISE_CONFIRM", "1")
 		got := cruiseConfirmReply("[自动巡航·完成确认] 请评估……\n")
-		if strings.Contains(got, "<clawbench-goal-satisfied/>") {
+		if strings.Contains(got, `"schedule":"goal-satisfied"`) {
 			t.Fatalf("suppressed confirmation must not declare satisfied, got %q", got)
 		}
 	})
@@ -160,11 +160,11 @@ func TestGroupRoutingReply_Cruise(t *testing.T) {
 
 	prompt := "[自动巡航模式] ...\n可选的成员名：Alice、Bob。\n"
 	first := groupRoutingReply("cs", prompt)
-	if !strings.Contains(first, "<clawbench-mention targets=\"Alice\">") {
+	if !strings.Contains(first, `"targets":["Alice"]`) {
 		t.Fatalf("first cruise host turn must route, got %q", first)
 	}
 	second := groupRoutingReply("cs", prompt)
-	if !strings.Contains(second, "<clawbench-group-end/>") {
+	if !strings.Contains(second, `"schedule":"group-end"`) {
 		t.Fatalf("second cruise host turn must emit the end tag, got %q", second)
 	}
 }
@@ -226,16 +226,16 @@ func TestGroupRoutingReply_RoutingBudget(t *testing.T) {
 	relayTurnsMu.Unlock()
 
 	for turn := 1; turn <= 2; turn++ {
-		if got := groupRoutingReply("budget-sid", prompt); !strings.Contains(got, "<clawbench-mention") {
+		if got := groupRoutingReply("budget-sid", prompt); !strings.Contains(got, `"schedule":"group-mention"`) {
 			t.Fatalf("routing turn %d must mention a member, got %q", turn, got)
 		}
 	}
-	if got := groupRoutingReply("budget-sid", prompt); !strings.Contains(got, "<clawbench-group-end/>") {
+	if got := groupRoutingReply("budget-sid", prompt); !strings.Contains(got, `"schedule":"group-end"`) {
 		t.Fatalf("routing turn 3 must end the discussion, got %q", got)
 	}
 
 	// A different session (i.e. a new discussion) starts with a fresh budget.
-	if got := groupRoutingReply("other-sid", prompt); !strings.Contains(got, "<clawbench-mention") {
+	if got := groupRoutingReply("other-sid", prompt); !strings.Contains(got, `"schedule":"group-mention"`) {
 		t.Fatalf("a new session must get a fresh routing budget, got %q", got)
 	}
 }

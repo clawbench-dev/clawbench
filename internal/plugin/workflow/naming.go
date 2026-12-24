@@ -48,8 +48,6 @@ func workflowDefinitionText(wf *Workflow) string {
 			desc := string(e.When)
 			if e.Condition.Type == ConditionPrompt && strings.TrimSpace(e.Condition.Prompt) != "" {
 				desc += "，条件：" + strings.TrimSpace(e.Condition.Prompt)
-			} else if e.Condition.Type == ConditionRoute && len(e.Condition.Values) > 0 {
-				desc += "，标签：" + strings.Join(e.Condition.Values, "/")
 			}
 			if e.Label != "" {
 				desc += "，名称：" + e.Label

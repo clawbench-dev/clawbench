@@ -51,10 +51,10 @@ type groupMemberResult struct {
 	// running confirmation rounds against an account that cannot answer).
 	AbnormalReason string
 	// AskedQuestion is set when this turn's output carried an ask card (the
-	// `card` block the model's cb-card fence became, or a legacy
-	// <clawbench-ask-question> text block). A member asking the user a question is addressing the human, so
-	// the relay stops and the floor returns to the user — exactly like an
-	// explicit @User hand-back. Only ever set on a clean turn.
+	// `card` block the model's cb-card fence became). A member asking the user a
+	// question is addressing the human, so the relay stops and the floor
+	// returns to the user — exactly like an explicit @User hand-back. Only ever
+	// set on a clean turn.
 	AskedQuestion bool
 }
 
@@ -1199,7 +1199,7 @@ func (o *GroupOrchestrator) hostRouteFailure(ctx context.Context, s groupTurnSet
 	if o.parseFailures >= maxConsecutiveParseFailures {
 		if o.cruiseOn() {
 			// Cruise never hands the floor back: the host's untagged closing
-			// prose is treated exactly like its <clawbench-group-end/> — a
+			// prose is treated exactly like its group-end block — a
 			// trigger for the confirmation round, not a terminal abort.
 			return o.runCruiseConfirmHost(ctx, s, hostMemberID, hostSysPrompt)
 		}
@@ -1326,13 +1326,13 @@ func (o *GroupOrchestrator) runRounds(ctx context.Context, groupID string) Drain
 // In AUTO-CRUISE (design §15) the "hand the floor back to the human" points do
 // NOT end the turn; they trigger a confirmation round instead. THREE of them are
 // reachable on a host turn: the host asking the user a question, the host's
-// <clawbench-group-end/>, and the host @-naming the user ("User"). The @User case
+// the group-end block, and the host @-naming the user ("User"). The @User case
 // MUST be intercepted too: otherwise resolveSpeakerGroups yields a user turn
 // that the executors silently DROP (cruise never hands back), drainSpeakers sees
 // stop=false, and the host is re-run forever — an unbounded loop, since host
 // turns are not counted toward the speech cap.
 //
-// A host that declares the goal met (<clawbench-goal-satisfied/>) is NOT trusted
+// A host that declares the goal met (the goal-satisfied block) is NOT trusted
 // either: an UNSOLICITED declaration triggers a confirmation round just like the
 // others. Letting the host end the turn by its own say-so is exactly the
 // premature wrap-up cruise exists to prevent, so a confirmation round is the
@@ -1523,7 +1523,7 @@ func resolveCruiseSpeakerGroups(route grouprouting.Result, members []GroupMember
 }
 
 // runCruiseConfirmHost runs ONE host-mode auto-cruise confirmation round (design
-// §15.5). It is entered when the host emitted <clawbench-group-end/> or asked the
+// §15.5). It is entered when the host emitted the group-end block or asked the
 // user a question — the two points that would normally hand the floor back. In
 // cruise mode those are intercepted:
 //
@@ -1531,7 +1531,7 @@ func resolveCruiseSpeakerGroups(route grouprouting.Result, members []GroupMember
 //     trace; the prompt itself is never persisted).
 //  2. The host is asked, via the confirmation prompt, whether the goal is met.
 //     It has TWO intents in one turn (the agreed "double intent"): declare
-//     completion with <clawbench-goal-satisfied/>, or keep routing by naming
+//     completion with the goal-satisfied block, or keep routing by naming
 //     the next speakers. goal-satisfied wins over any co-emitted mention.
 //  3. Satisfied → latch completion and stop the turn (the caller wraps up).
 //     Not satisfied but the host routed → return those groups so the discussion
@@ -1736,7 +1736,7 @@ func (o *GroupOrchestrator) runFreeLoop(ctx context.Context, groupID string) Dra
 // Each iteration:
 //  1. Broadcast a confirmation round: every active member speaks once with the
 //     confirmation prompt injected (each is asked to declare
-//     <clawbench-goal-satisfied/> if done). The round's replies are self-
+//     the goal-satisfied block if done). The round's replies are self-
 //     contained — any @-mentions they emit are DISCARDED (design §15.5), so the
 //     vote tally is unambiguous.
 //  2. Count declarations among ACTIVE members. ≥ ceil(n/2) → confirmed: latch
@@ -2299,15 +2299,10 @@ func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
 }
 
 // memberAskedQuestion reports whether a member's most recent assistant speech
-// carried an ask card. A member asking the user a question is addressing the
-// human, so the group loop hands the floor back (see
-// groupMemberResult.AskedQuestion). Two persisted shapes count:
-//
-//   - a `card` block named `ask` — the model wrote a cb-card fence and
-//     ConvertCardBlocks turned it into a card (the normal case);
-//   - a text block still carrying the legacy <clawbench-ask-question> tag —
-//     retired and never converted, matched so an old row cannot silently drop
-//     the hand-back.
+// carried an ask card (a `card` block named `ask` — the model wrote a cb-card
+// fence and ConvertCardBlocks turned it into a card). A member asking the user
+// a question is addressing the human, so the group loop hands the floor back
+// (see groupMemberResult.AskedQuestion).
 //
 // A question from a sub-agent (ParentToolCallID set) is not the member asking
 // the user.
@@ -2331,9 +2326,6 @@ func memberAskedQuestion(groupID, memberID string) bool {
 		}
 		for _, b := range blocks {
 			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
-				return true
-			}
-			if b.Type == contentKeyText && strings.Contains(b.Text, "<clawbench-ask-question") {
 				return true
 			}
 		}

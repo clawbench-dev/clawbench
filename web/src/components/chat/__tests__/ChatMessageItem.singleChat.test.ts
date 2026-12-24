@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { gm } from '@/utils/__tests__/testSignalBlocks'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
@@ -116,7 +117,7 @@ describe('ChatMessageItem — single-chat speaker header', () => {
         role: 'assistant',
         id: 5,
         content: '',
-        blocks: [{ type: 'text', text: '<clawbench-mention targets="Bob">你来补充</clawbench-mention>' }],
+        blocks: [{ type: 'text', text: gm("你来补充", "Bob") }],
         agentId: '',
       },
       { sessionSpeaker: SESSION_SPEAKER, resolveSpeakerByName: (n: string) => ({ name: n, backend: 'claude' }) },

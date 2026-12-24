@@ -587,9 +587,9 @@ func TestResumeInterruptedSession_GroupPromptReachesSpeaker(t *testing.T) {
 			first := hostTurns == 1
 			mu.Unlock()
 			if first {
-				text = `<clawbench-mention targets="A">请 A 继续</clawbench-mention>`
+				text = gm("请 A 继续", "A")
 			} else {
-				text = `完成。<clawbench-group-end/>`
+				text = "完成。" + gEnd
 			}
 		}
 		if _, err := AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",

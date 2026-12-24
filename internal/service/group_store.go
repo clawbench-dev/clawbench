@@ -44,7 +44,7 @@ const (
 	GroupModeFree = "free"
 	// defaultGroupUserTarget is the fallback display name of the HUMAN user as a
 	// group participant when no nickname is configured. Agents address the user
-	// with this exact name (<clawbench-mention targets="User">...). The live
+	// with this exact name (a group-mention block targeting "User"). The live
 	// value is groupUserTarget() (config-driven, user.nickname).
 	defaultGroupUserTarget = model.DefaultUserNickname
 	// groupUserTargetID is a sentinel member row id for the user. It is not a
@@ -1739,7 +1739,7 @@ func SetGroupParallelDefault(groupID string, enabled bool) error {
 //   - GROUP (design §15): instead of ending the turn when the loop would hand
 //     the floor back to the human, the orchestrator keeps the participants
 //     working until they (or the host, in host mode) declare the goal met via
-//     <clawbench-goal-satisfied/>.
+//     the goal-satisfied block.
 //   - SINGLE CHAT: instead of ending the turn when the reply finishes, the
 //     cruise runner injects a confirmation round until the AI declares the
 //     goal met (see cruise.go).

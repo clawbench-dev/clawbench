@@ -40,7 +40,7 @@
       </template>
       <RealAgentNameTag class="msg-speaker-real" :agent-name="speaker.agentName" :display-name="speaker.name" />
       <!-- Auto-cruise completion badge: this speaker declared the goal met
-           (<clawbench-goal-satisfied/>) in this message. A per-message fact, so
+           (the goal-satisfied block) in this message. A per-message fact, so
            it stays on the history bubble permanently (the vote tally resets each
            confirmation round, but the bubble is already-persisted content). -->
       <span v-if="groupRouting.goalSatisfied" class="msg-goal-satisfied" :title="t('group.goalSatisfied')">
@@ -512,7 +512,7 @@ const canOpenAgentConfig = computed(() => !props.readOnly && !!speaker.value?.ag
 const canUseLocalActions = computed(() => !props.readOnly || props.allowLocalActions)
 
 // Group-chat mention parsing. In BOTH modes an agent's speech may carry
-// <clawbench-mention> tags: host mode's routing, free mode's @-relay. A USER
+// group-mention blocks: host mode's routing, free mode's @-relay. A USER
 // message carries them too — the user's @ cards serialize to the same tags on
 // send, including `private` ones (密送). The tags are rendered inline as @name
 // chips by renderMentionChips; this parse feeds the private-note card, and (for
@@ -594,15 +594,15 @@ const msgText = computed(() => {
 // single chat's reply that merely DISCUSSES the tag syntax must not be
 // truncated by a literal (unclosed) tag in its prose (regression, msg 58879).
 //
-// Single chat still removes the engine markers — self-closing, content-free
-// tags the AI was instructed to emit (auto-cruise completion, workflow route,
-// entry-clarification done). They are never part of the reply's prose, so
-// stripping them loses nothing (and they must not be read aloud/copied/quoted).
-// stripEngineTags only matches those exact tag names; mention-like prose is
-// untouched, so 58879 cannot recur.
+// Single chat still removes the engine status blocks — content-free
+// cb-schedule blocks the AI was instructed to emit (auto-cruise completion,
+// workflow route, entry-clarification done). They are never part of the
+// reply's prose, so stripping them loses nothing (and they must not be read
+// aloud/copied/quoted). stripEngineTags only drops those exact block names;
+// group-mention blocks and prose are untouched, so 58879 cannot recur.
 const speakableText = computed(() => {
   if (props.isGroupSession) return stripGroupProtocolTags(msgText.value)
-  // 单聊/工作流：把引擎标记都抹掉（完成信号、路由标签、入口澄清的结束标记）。
+  // 单聊/工作流：把引擎调度块都抹掉（完成信号、路由块、入口澄清的结束块）。
   // 这些是给引擎看的，不该被读出来、复制走或出现在无障碍名字里。
   return stripEngineTags(msgText.value)
 })
@@ -1400,11 +1400,9 @@ onBeforeUnmount(() => {
 }
 
 /* ── Leaked form/XML control wrapping guard ──
-   A malformed <clawbench-ask-question> payload (e.g. an <option> without a <question>)
-   fails isValidAskContent, so detectAskQuestion() reports not-found and the raw
-   XML is NOT stripped — it falls through to markdown, where marked passes the
-   tags through and DOMPurify keeps them. Those become REAL form elements in the
-   bubble.
+   Model prose (or old data) can contain raw form markup such as an <option>
+   without a <select>; marked passes it through and DOMPurify keeps it, so it
+   becomes a REAL form element in the bubble.
 
    The problem: the UA stylesheet gives <option> `white-space: nowrap` (and
    <select> `pre`). With no way to wrap, one long option label lays out as a

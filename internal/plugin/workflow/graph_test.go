@@ -110,20 +110,6 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
-			name: "route 标签同源重复",
-			g: func() Graph {
-				g := lineGraph("a", "b", "c")
-				g.Edges[0] = Edge{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}}
-				g.Edges[1] = Edge{ID: "e2", From: "b", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}}
-				// 再加一条 a→c 带同标签
-				g.Edges = append(g.Edges, Edge{ID: "e3", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}})
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "只能挂一条出边")
-			},
-		},
-		{
 			name: "同源多条 default",
 			g: func() Graph {
 				g := lineGraph("a", "b", "c")
@@ -317,7 +303,7 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 	idx := build([]Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
-		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}},
+		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "def", From: "a", To: "b", Default: true},
 	})
 
@@ -329,7 +315,7 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 	}{
 		{name: "成功走成功边", sig: edgeSignal{success: true}, want: []string{"ok"}},
 		{name: "失败走失败边", sig: edgeSignal{success: false}, want: []string{"fail"}},
-		{name: "成功且带 x 标签走两条", sig: edgeSignal{success: true, routes: []string{"x"}}, want: []string{"ok", "routeX"}},
+		{name: "成功且命中 routeX 边走两条", sig: edgeSignal{success: true, routes: []string{"routeX"}}, want: []string{"ok", "routeX"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -347,7 +333,7 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}},
+		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "d", From: "a", To: "b", Default: true},
 	}
 	idx := newNodeIndex(g.normalized())
@@ -364,14 +350,13 @@ func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"small"}}},
-		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"big"}}},
+		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
+		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
 	}
 	idx := newNodeIndex(g.normalized())
 	_, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"other"}})
 	require.NotNil(t, gerr)
-	assert.Contains(t, gerr.Msg, "可用标签")
-	assert.Contains(t, gerr.Msg, "big, small")
+	assert.Contains(t, gerr.Msg, "带条件提示词的出边：x, y")
 	assert.Equal(t, "a", gerr.Issues[0].NodeID)
 }
 

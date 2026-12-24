@@ -22,7 +22,7 @@ import (
 //
 // Single chat has ONE "hand the floor back" point: the reply finishing. Cruise
 // turns that into a confirmation round, looping until the AI declares
-// <clawbench-goal-satisfied/> (or the round cap is hit). See cruise.go.
+// (a goal-satisfied block) or the round cap is hit. See cruise.go.
 //
 // The STRICT rule is the feature's hardest requirement: a tag in the user's own
 // turn must NOT end the run — only a CONFIRMATION round's tag does. Every test
@@ -392,13 +392,13 @@ func TestGoalSatisfied_ParsedFromFinalAnswer(t *testing.T) {
 	blocks := []model.ContentBlock{
 		{Type: "text", Text: "working on it"},
 		{Type: eventTypeToolUse, Name: "Bash", ID: "t1"},
-		{Type: "text", Text: "all done <clawbench-goal-satisfied/>"},
+		{Type: "text", Text: "all done " + gGoal},
 	}
 	assert.True(t, grouprouting.Parse(summarize.ExtractLastAnswerFromBlocks(blocks)).GoalSatisfied,
 		"a tag in the final answer must be detected")
 
 	buried := []model.ContentBlock{
-		{Type: "text", Text: "done <clawbench-goal-satisfied/>"},
+		{Type: "text", Text: "done " + gGoal},
 		{Type: eventTypeToolUse, Name: "Bash", ID: "t1"},
 		{Type: "text", Text: "still working"},
 	}

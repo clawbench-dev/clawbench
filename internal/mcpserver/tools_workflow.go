@@ -64,8 +64,8 @@ type workflowEdgeInput struct {
 	From      string                  `json:"from" jsonschema:"起点节点 id"`
 	To        string                  `json:"to" jsonschema:"终点节点 id"`
 	When      string                  `json:"when,omitempty" jsonschema:"何时走这条边：success（默认）/ failure / always"`
-	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（route 标签）；不填等于无条件"`
-	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何标签时走这条（同源最多一条）"`
+	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（条件提示词）；不填等于无条件"`
+	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何出边时走这条（同源最多一条）"`
 	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`
 	MaxLoops  int                     `json:"maxLoops,omitempty" jsonschema:"回边（指向上游的边）循环上限 1–20，默认 3"`
 }
@@ -385,8 +385,8 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 			"graph.nodes 至少一个；agent 节点要填 agentId（先用 list_agents 查真实 id）和 prompt；script 节点填 script（shell）。" +
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
-			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）；路由标签、入口澄清的结束标记由引擎自动追加说明，提示词里不用写。" +
-			"入口节点可开 clarify：开跑先跟用户聊清楚再往下走。创建后用 check_workflow 确认没有配置缺失。",
+			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）；路由块、入口澄清的结束块由引擎自动追加说明，提示词里不用写。" +
+			"入口节点要「开跑先跟用户聊清楚」就把 allowQuestion 打开，并在提示词里让专家先问。创建后用 check_workflow 确认没有配置缺失。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, nil, fmt.Errorf("流程名不能为空")

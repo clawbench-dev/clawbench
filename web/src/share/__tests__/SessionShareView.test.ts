@@ -166,7 +166,7 @@ function makePayload() {
       model: 'claude-sonnet-4',
       // Explicit session type. The view must NOT infer "group" from a non-empty
       // roster: a group whose members are all disabled has an empty roster and would
-      // then render raw <clawbench-mention> tags instead of resolved chips.
+      // then render raw group-mention blocks instead of resolved chips.
       sessionType: 'chat',
     },
     // Speaker identities frozen at share time (the snapshot carries custom
@@ -420,7 +420,7 @@ describe('SessionShareView', () => {
 
   // A group whose members have ALL left comes back with an empty roster. The
   // group flag must still be true — otherwise ChatMessageItem stops stripping the
-  // <clawbench-mention> routing tags and the reader sees raw protocol markup
+  // group-mention routing blocks and the reader sees raw protocol markup
   // instead of resolved @-chips. This is why the payload carries an explicit
   // sessionType instead of the viewer inferring it from the roster.
   it('treats a group with an empty roster as a group, using session.sessionType', async () => {

@@ -3002,7 +3002,7 @@ describe('ChatInputBar', () => {
       { memberId: 'm-b', name: 'Bob', agentId: '', memberAvatar: '', backend: '' },
     ])
     expect(wrapper.vm.inputText).toBe('')
-    expect(wrapper.vm.inputText).not.toContain('clawbench-mention')
+    expect(wrapper.vm.inputText).not.toContain('cb-schedule')
     // Selecting a member is not an attachment.
     expect(wrapper.emitted('add-attached')).toBeFalsy()
     // A member pick is a one-shot insertion: the menu must CLOSE (a file pick

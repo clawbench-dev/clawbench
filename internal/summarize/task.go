@@ -97,8 +97,8 @@ func ExtractTextFromBlocks(blocks []model.ContentBlock) string {
 // Stripping is a session-level policy (only group timelines carry the tags, and
 // only their readers must not see a private note), so it lives at the caller
 // boundary — see service.AssistantConclusion. Stripping here unconditionally
-// truncated ordinary single-chat replies that merely DISCUSS the tag syntax
-// (an unclosed literal `<clawbench-mention` in prose dropped the whole tail).
+// truncated ordinary single-chat replies that merely DISCUSS the block syntax
+// in prose (regression: message 58879).
 func ExtractLastAnswerFromBlocks(blocks []model.ContentBlock) string {
 	lastToolIdx := -1
 	for i, b := range blocks {

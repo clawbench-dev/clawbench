@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -15,15 +16,15 @@ import (
 // 路由标签（P2）
 // ---------------------------------------------------------------------------
 
-// routeGraph：a 三条出边——pass→b、need_fix→c、default→d。
+// routeGraph：a 三条出边——e_pass→b（条件提示词）、e_fix→c（条件提示词）、default→d。
 func routeGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
 		node("a", NodeTypeAgent), node("b", NodeTypeAgent),
 		node("c", NodeTypeAgent), node("d", NodeTypeAgent),
 	}}
 	g.Edges = []Edge{
-		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"pass"}}},
-		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"need_fix"}}},
+		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
 		{ID: "e_def", From: "a", To: "d", Default: true},
 	}
 	return g.normalized()
@@ -36,7 +37,7 @@ func TestEngine_RouteTagFollowsEdge(t *testing.T) {
 	run := &Run{ID: "rr1", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"a": {Status: NodeSucceeded, Output: "改完了\n<clawbench-route value=\"need_fix\"/>"},
+		"a": {Status: NodeSucceeded, Output: "改完了\n" + routeBlock("e_fix")},
 	}}
 	e := newFakeEngine(t, run, exec)
 
@@ -66,8 +67,8 @@ func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
 	// 只有两条 route 边，没有 default：不提交标签 ⇒ 源节点失败，错误列出可用标签。
 	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
 	g.Edges = []Edge{
-		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"pass"}}},
-		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"need_fix"}}},
+		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
 	}
 	g = g.normalized()
 	run := &Run{ID: "rr3", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
@@ -78,28 +79,28 @@ func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunFailed, res.status)
 	require.Contains(t, res.errMsg, "没有命中任何出边")
-	require.Contains(t, res.errMsg, "可用标签：need_fix, pass", "按字母序列出全部可用标签")
+	require.Contains(t, res.errMsg, "带条件提示词的出边：e_pass, e_fix")
 	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"], "没命中出边的成功节点改判失败")
 	errText := nodeErrorOf(t, "rr3", "a")
-	require.Contains(t, errText, "need_fix, pass")
+	require.Contains(t, errText, "e_pass, e_fix")
 }
 
-func TestEngine_RouteStrayTagIsPointed(t *testing.T) {
+func TestEngine_RouteNoMatchStillFails(t *testing.T) {
 	useFixtureDB(t)
 
 	g := routeGraph()
-	// 去掉 default，提交一个不在任何边上的标签。
+	// 去掉 default，提交一个不命中任何边的值。
 	g.Edges = g.Edges[:2]
 	run := &Run{ID: "rr4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"a": {Status: NodeSucceeded, Output: `<clawbench-route value="approved"/>`},
+		"a": {Status: NodeSucceeded, Output: routeBlock("approved")},
 	}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "提交的标签不在可用列表里：approved")
+	require.Contains(t, res.errMsg, "没有命中任何出边")
 }
 
 func TestParseRoutes_QuoteVariants(t *testing.T) {
@@ -107,13 +108,16 @@ func TestParseRoutes_QuoteVariants(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{`ok <clawbench-route value="pass"/>`, []string{"pass"}},
-		{`ok <clawbench-route value='pass'/>`, []string{"pass"}},
-		{`ok <clawbench-route value=pass/>`, []string{"pass"}},
-		{`<clawbench-route  value = "a" />`, []string{"a"}},
-		{"正文 <clawbench-route value=\"a\"/><clawbench-route value=\"b\"/> <clawbench-route value=\"a\"/>", []string{"a", "b"}},
+		{"ok\n" + routeBlock("pass"), []string{"pass"}},
+		{"正文\n" + routeBlock("a") + "\n" + routeBlock("b") + "\n" + routeBlock("a"), []string{"a", "b"}},
 		{`没有标签`, nil},
-		{`<clawbench-route/>`, nil},
+		// 旧 XML 标签不再识别。
+		{`ok <clawbench-route value="pass"/>`, nil},
+		// JSON 不合格 / 缺 route 的块不产出路由值。
+		{"```cb-schedule\n{\"schedule\":\"workflow-route\"\n```", nil},
+		{"```cb-schedule\n{\"schedule\":\"workflow-route\",\"data\":{}}\n```", nil},
+		// 别的 card 名不是路由块。
+		{"```cb-schedule\n{\"card\":\"todo\",\"data\":{\"route\":\"pass\"}}\n```", nil},
 	}
 	for _, tt := range tests {
 		require.Equal(t, tt.want, parseRoutes(tt.in), tt.in)
@@ -121,12 +125,15 @@ func TestParseRoutes_QuoteVariants(t *testing.T) {
 }
 
 func TestStripRouteTags(t *testing.T) {
-	in := "结论如下\n\n<clawbench-route value=\"pass\"/>\n"
+	in := "结论如下\n\n" + routeBlock("pass") + "\n"
 	require.Equal(t, "结论如下", stripRouteTags(in))
-	require.Equal(t, "只有正文", stripRouteTags("只有正文 <clawbench-route value=\"pass\"/>"))
-	// 不完整标签也不能漏给用户。
-	require.Equal(t, "正文", stripRouteTags("正文 <clawbench-route value=\"pas"))
-	require.Equal(t, "原样", stripRouteTags("原样"), "没有标签的正文一个字都不动")
+	require.Equal(t, "只有正文", stripRouteTags("只有正文\n"+routeBlock("pass")))
+	// JSON 不合格的路由块也不能漏给用户（引擎标记 fail-closed）。
+	require.Equal(t, "正文", stripRouteTags("正文\n```cb-schedule\n{\"schedule\":\"workflow-route\"\n```"))
+	require.Equal(t, "原样", stripRouteTags("原样"), "没有块的正文一个字都不动")
+	// 别的 card 原样保留。
+	other := "```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```"
+	require.Equal(t, other, stripRouteTags(other))
 }
 
 func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
@@ -137,26 +144,26 @@ func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
 
 	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
 	require.NoError(t, err)
-	require.Contains(t, prompt, "可选标签：pass / need_fix")
-	require.Contains(t, prompt, `<clawbench-route value="pass"/>`)
+	require.Contains(t, prompt, "如果：通过时")
+	require.Contains(t, prompt, `{"schedule":"workflow-route","data":{"route":"e_pass"}}`)
 
 	// 叶子节点没有 route 出边：不长说明。
 	leaf, err := e.buildNodePrompt(run, e.nodeByID["b"], &run.State)
 	require.NoError(t, err)
-	require.NotContains(t, leaf, "可选标签")
+	require.NotContains(t, leaf, "完成这一步后，根据结果")
 }
 
 func TestBuildPrompt_DoesNotDoubleInject(t *testing.T) {
 	g := routeGraph()
-	g.Nodes[0].Prompt = `做评审，末尾输出 <clawbench-route value="pass"/> 或 <clawbench-route value="need_fix"/>`
+	g.Nodes[0].Prompt = "做评审，末尾输出\n" + routeBlock("pass") + "\n或\n" + routeBlock("need_fix")
 	run := &Run{ID: "rr6", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
 	e := newEngine(run, "/tmp/proj", "sess")
 	run.State.ensure()
 
 	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
 	require.NoError(t, err)
-	require.Equal(t, 0, stringsCount(prompt, "可选标签："), "用户提示词里已经写了标签格式就不再追加")
-	require.Equal(t, 2, stringsCount(prompt, "<clawbench-route"), "只有用户自己写的那两处")
+	require.Equal(t, 0, stringsCount(prompt, "完成这一步后，根据结果"), "用户提示词里已经写了块格式就不再追加")
+	require.Equal(t, 2, stringsCount(prompt, `"schedule":"workflow-route"`), "只有用户自己写的那两处")
 }
 
 func TestCleanNodeOutput_StripsMessageAndParsesRoutes(t *testing.T) {
@@ -168,9 +175,13 @@ func TestCleanNodeOutput_StripsMessageAndParsesRoutes(t *testing.T) {
 		id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
 		content TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
 	require.NoError(t, err)
-	// 用真实落库形状（对象信封 + metadata）：裸数组曾经让解析失败，标签
-	// 永远删不掉、路由也匹配不上。
-	content := `{"blocks":[{"type":"text","text":"改完了\n<clawbench-route value=\"need_fix\"/>"}],"metadata":{"model":"mock-pro"}}`
+	// 用真实落库形状（对象信封 + metadata）。
+	rawBlocks, err := json.Marshal(map[string]any{
+		"blocks":   []map[string]any{{"type": "text", "text": "改完了\n" + routeBlock("e_fix")}},
+		"metadata": map[string]any{"model": "mock-pro"},
+	})
+	require.NoError(t, err)
+	content := string(rawBlocks)
 	res, err := db.Exec(`INSERT INTO chat_history (session_id, content) VALUES ('s', ?)`, content)
 	require.NoError(t, err)
 	msgID, err := res.LastInsertId()
@@ -178,13 +189,13 @@ func TestCleanNodeOutput_StripsMessageAndParsesRoutes(t *testing.T) {
 
 	run := &Run{ID: "rr7", Snapshot: routeGraph().normalized()}
 	e := newEngine(run, "/tmp/proj", "sess")
-	out := e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: "改完了\n<clawbench-route value=\"need_fix\"/>", MsgID: msgID})
-	require.Equal(t, []string{"need_fix"}, out.Routes)
+	out := e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: "改完了\n" + routeBlock("e_fix"), MsgID: msgID})
+	require.Equal(t, []string{"e_fix"}, out.Routes)
 	require.Equal(t, "改完了", out.Output)
 
 	var got string
 	require.NoError(t, db.QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&got))
-	require.NotContains(t, got, "clawbench-route", "落库正文里的标签必须被删掉")
+	require.NotContains(t, got, "workflow-route", "落库正文里的块必须被删掉")
 	require.Contains(t, got, "改完了")
 	require.Contains(t, got, `"metadata"`, "改写块列表不能丢掉 metadata")
 }

@@ -135,7 +135,7 @@ type SessionShareSession struct {
 	// "group_member"). The viewer needs an EXPLICIT signal: the roster is not
 	// one — GroupMembersForGroups returns only SPEAKING members, so a group whose
 	// members are all disabled would look like a single-agent session, and the reader
-	// would then see the raw <clawbench-mention> routing tags instead of
+	// would then see the raw group-mention routing blocks instead of
 	// resolved @-chips.
 	SessionType string `json:"sessionType,omitempty"`
 }

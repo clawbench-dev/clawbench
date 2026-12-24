@@ -2,7 +2,7 @@
   "cases": [
     {
       "name": "single_mention",
-      "text": "<clawbench-mention targets=\"B\">请回应 A 的质疑</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应 A 的质疑\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -26,8 +26,8 @@
       }
     },
     {
-      "name": "multiple_targets_trimmed",
-      "text": "<clawbench-mention targets=\"A, B ,C\">各自表态</clawbench-mention>",
+      "name": "multiple_targets",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\" B \",\"C\"],\"text\":\"各自表态\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -55,23 +55,19 @@
       }
     },
     {
-      "name": "multiple_targets_cjk_dunhao",
-      "text": "<clawbench-mention targets=\"A、B、C\">各自表态</clawbench-mention>",
+      "name": "targets_empty_entry_dropped",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"\",\" \"],\"text\":\"各自表态\"}}\n```",
       "want": {
         "found": true,
         "end": false,
         "goalSatisfied": false,
         "speakers": [
-          "A",
-          "B",
-          "C"
+          "A"
         ],
         "groups": [
           {
             "members": [
-              "A",
-              "B",
-              "C"
+              "A"
             ],
             "parallel": false,
             "instruction": "各自表态"
@@ -84,37 +80,8 @@
       }
     },
     {
-      "name": "multiple_targets_cjk_comma",
-      "text": "<clawbench-mention targets=\"A，B，C\">各自表态</clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [
-          "A",
-          "B",
-          "C"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A",
-              "B",
-              "C"
-            ],
-            "parallel": false,
-            "instruction": "各自表态"
-          }
-        ],
-        "instruction": "各自表态",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "targets_cjk_separators_inside_balanced_parens",
-      "text": "<clawbench-mention targets=\"ZCode（写码、调试）, Bob\">分别表态</clawbench-mention>",
+      "name": "targets_with_parentheses_name",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"ZCode（写码、调试）\",\"Bob\"],\"text\":\"分别表态\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -140,68 +107,24 @@
       }
     },
     {
-      "name": "targets_ascii_comma_inside_balanced_ascii_parens",
-      "text": "<clawbench-mention targets=\"A(x,y), B\">分别表态</clawbench-mention>",
+      "name": "text_absent_is_empty",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"]}}\n```",
       "want": {
         "found": true,
         "end": false,
         "goalSatisfied": false,
         "speakers": [
-          "A(x,y)",
-          "B"
+          "A"
         ],
         "groups": [
           {
             "members": [
-              "A(x,y)",
-              "B"
+              "A"
             ],
             "parallel": false,
-            "instruction": "分别表态"
+            "instruction": ""
           }
         ],
-        "instruction": "分别表态",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "targets_unbalanced_parens_fall_back_to_ascii_split",
-      "text": "<clawbench-mention targets=\"A（x、y,B\">未闭合</clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [
-          "A（x、y",
-          "B"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A（x、y",
-              "B"
-            ],
-            "parallel": false,
-            "instruction": "未闭合"
-          }
-        ],
-        "instruction": "未闭合",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "end_signal_only",
-      "text": "讨论已充分。<clawbench-group-end/>",
-      "want": {
-        "found": false,
-        "end": true,
-        "goalSatisfied": false,
-        "speakers": [],
-        "groups": [],
         "instruction": "",
         "before": "",
         "after": "",
@@ -209,8 +132,23 @@
       }
     },
     {
+      "name": "end_only",
+      "text": "讨论已充分。\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+      "want": {
+        "found": false,
+        "end": true,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "讨论已充分。",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
       "name": "mention_and_end",
-      "text": "<clawbench-mention targets=\"B\">请回应</clawbench-mention><clawbench-group-end/>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
       "want": {
         "found": true,
         "end": true,
@@ -234,8 +172,8 @@
       }
     },
     {
-      "name": "empty_targets_not_found",
-      "text": "<clawbench-mention targets=\"\">空名单</clawbench-mention>",
+      "name": "empty_targets_array_not_parsed",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[],\"text\":\"空名单\"}}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -249,8 +187,8 @@
       }
     },
     {
-      "name": "no_targets_attr_not_found",
-      "text": "<clawbench-mention>没有 targets</clawbench-mention>",
+      "name": "no_targets_not_parsed",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"text\":\"没有 targets\"}}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -264,7 +202,7 @@
       }
     },
     {
-      "name": "no_tag",
+      "name": "no_block",
       "text": "普通发言，没有标签",
       "want": {
         "found": false,
@@ -279,8 +217,8 @@
       }
     },
     {
-      "name": "end_tag_with_spaces",
-      "text": "收尾 <clawbench-group-end   />",
+      "name": "end_with_extra_space_in_json",
+      "text": "收尾\n```cb-schedule\n{ \"schedule\" : \"group-end\" }\n```",
       "want": {
         "found": false,
         "end": true,
@@ -288,14 +226,14 @@
         "speakers": [],
         "groups": [],
         "instruction": "",
-        "before": "",
+        "before": "收尾",
         "after": "",
         "bcc": []
       }
     },
     {
       "name": "before_background_text",
-      "text": "A 的观点不错 <clawbench-mention targets=\"B\">请回应</clawbench-mention>",
+      "text": "A 的观点不错\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -320,7 +258,7 @@
     },
     {
       "name": "before_trimmed",
-      "text": "\n  A 的观点不错 \n <clawbench-mention targets=\"B\">请回应</clawbench-mention>",
+      "text": "\n  A 的观点不错 \n \n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -345,7 +283,7 @@
     },
     {
       "name": "after_text",
-      "text": "<clawbench-mention targets=\"B\">请回应</clawbench-mention> 大家补充",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应\"}}\n```\n大家补充",
       "want": {
         "found": true,
         "end": false,
@@ -370,7 +308,7 @@
     },
     {
       "name": "before_and_after",
-      "text": "背景 <clawbench-mention targets=\"B\">请回应</clawbench-mention> 收尾语",
+      "text": "背景\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"text\":\"请回应\"}}\n```\n收尾语",
       "want": {
         "found": true,
         "end": false,
@@ -395,7 +333,7 @@
     },
     {
       "name": "private_single_target",
-      "text": "<clawbench-mention targets=\"A\" private>你重点看性能</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"你重点看性能\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -416,8 +354,33 @@
       }
     },
     {
+      "name": "private_false_is_public",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":false,\"text\":\"公开\"}}\n```",
+      "want": {
+        "found": true,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [
+          "A"
+        ],
+        "groups": [
+          {
+            "members": [
+              "A"
+            ],
+            "parallel": false,
+            "instruction": "公开"
+          }
+        ],
+        "instruction": "公开",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
       "name": "public_and_private",
-      "text": "<clawbench-mention targets=\"A,B\">请表态</clawbench-mention><clawbench-mention targets=\"C\" private>你留意边界</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"text\":\"请表态\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"C\"],\"private\":true,\"text\":\"你留意边界\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -451,7 +414,7 @@
     },
     {
       "name": "private_multiple_entries_order",
-      "text": "<clawbench-mention targets=\"A,B\">表态</clawbench-mention><clawbench-mention targets=\"A\" private>给A一</clawbench-mention><clawbench-mention targets=\"B\" private>给B二</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"text\":\"表态\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"给A一\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\"],\"private\":true,\"text\":\"给B二\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -491,7 +454,7 @@
     },
     {
       "name": "private_before_tag_not_in_before",
-      "text": "<clawbench-mention targets=\"A\" private>私下话</clawbench-mention>背景在此 <clawbench-mention targets=\"A\">请回应</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"私下话\"}}\n```\n背景在此\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"请回应\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -522,8 +485,8 @@
       }
     },
     {
-      "name": "malformed_single_quotes_not_parsed",
-      "text": "<clawbench-mention targets='A'>单引号</clawbench-mention>",
+      "name": "malformed_json_not_parsed",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\n```",
       "want": {
         "found": false,
         "end": false,
@@ -537,8 +500,8 @@
       }
     },
     {
-      "name": "malformed_blank_targets",
-      "text": "<clawbench-mention targets=\"   \">空白</clawbench-mention>",
+      "name": "malformed_targets_not_array",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":\"A\",\"text\":\"字符串\"}}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -552,8 +515,8 @@
       }
     },
     {
-      "name": "unclosed_not_found",
-      "text": "<clawbench-mention targets=\"A\">未闭合",
+      "name": "malformed_targets_number_entry",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",7],\"text\":\"数字\"}}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -567,8 +530,8 @@
       }
     },
     {
-      "name": "nbsp_between_name_and_targets",
-      "text": "<clawbench-mention targets=\"A\">NBSP</clawbench-mention>",
+      "name": "malformed_unknown_data_field",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"x\",\"extra\":1}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -582,43 +545,63 @@
               "A"
             ],
             "parallel": false,
-            "instruction": "NBSP"
+            "instruction": "x"
           }
         ],
-        "instruction": "NBSP",
+        "instruction": "x",
         "before": "",
         "after": "",
         "bcc": []
       }
     },
     {
-      "name": "ideographic_space_separator",
-      "text": "<clawbench-mention　targets=\"A\">全角空格</clawbench-mention>",
+      "name": "malformed_unknown_top_key",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"]},\"title\":\"x\"}\n```",
       "want": {
-        "found": true,
+        "found": false,
         "end": false,
         "goalSatisfied": false,
-        "speakers": [
-          "A"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A"
-            ],
-            "parallel": false,
-            "instruction": "全角空格"
-          }
-        ],
-        "instruction": "全角空格",
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
         "before": "",
         "after": "",
         "bcc": []
       }
     },
     {
-      "name": "end_inside_private_not_end",
-      "text": "<clawbench-mention targets=\"A\">表态</clawbench-mention><clawbench-mention targets=\"A\" private>如果没意见就 <clawbench-group-end/> 收尾</clawbench-mention>",
+      "name": "malformed_not_json_object",
+      "text": "```cb-schedule\n[\"group-mention\"]\n```",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "unknown_card_not_parsed",
+      "text": "```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "text_inside_mention_does_not_count_as_end",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"如果没意见就 {\\\"schedule\\\":\\\"goal-satisfied\\\"} 收尾\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -632,25 +615,18 @@
               "A"
             ],
             "parallel": false,
-            "instruction": "表态"
+            "instruction": "如果没意见就 {\"schedule\":\"goal-satisfied\"} 收尾"
           }
         ],
-        "instruction": "表态",
+        "instruction": "如果没意见就 {\"schedule\":\"goal-satisfied\"} 收尾",
         "before": "",
         "after": "",
-        "bcc": [
-          {
-            "targets": [
-              "A"
-            ],
-            "content": "如果没意见就 <clawbench-group-end/> 收尾"
-          }
-        ]
+        "bcc": []
       }
     },
     {
-      "name": "dedup_targets_across_public_mentions",
-      "text": "<clawbench-mention targets=\"A\">先说</clawbench-mention><clawbench-mention targets=\"A,B\">再说</clawbench-mention>",
+      "name": "dedup_targets_across_blocks",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"先说\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"text\":\"再说\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -682,48 +658,8 @@
       }
     },
     {
-      "name": "private_uppercase_attr_not_parsed",
-      "text": "<clawbench-mention Targets=\"A\">大写属性</clawbench-mention>",
-      "want": {
-        "found": false,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [],
-        "groups": [],
-        "instruction": "",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "stray_close_tag_stripped_from_after",
-      "text": "<clawbench-mention targets=\"A\">x</clawbench-mention> y </clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [
-          "A"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A"
-            ],
-            "parallel": false,
-            "instruction": "x"
-          }
-        ],
-        "instruction": "x",
-        "before": "",
-        "after": "y",
-        "bcc": []
-      }
-    },
-    {
-      "name": "mode_parallel_single_tag",
-      "text": "<clawbench-mention targets=\"A,B\" mode=\"parallel\">同时表态</clawbench-mention>",
+      "name": "mode_parallel_single_block",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"mode\":\"parallel\",\"text\":\"同时表态\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -750,7 +686,7 @@
     },
     {
       "name": "mode_sequential_explicit",
-      "text": "<clawbench-mention targets=\"A,B\" mode=\"sequential\">依次表态</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"mode\":\"sequential\",\"text\":\"依次表态\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -777,7 +713,7 @@
     },
     {
       "name": "mode_unknown_falls_back_sequential",
-      "text": "<clawbench-mention targets=\"A\" mode=\"turbo\">照常</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"mode\":\"turbo\",\"text\":\"照常\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -801,8 +737,8 @@
       }
     },
     {
-      "name": "mode_absent_is_sequential",
-      "text": "<clawbench-mention targets=\"A\">照常</clawbench-mention>",
+      "name": "mode_non_string_falls_back_sequential",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"mode\":1,\"text\":\"照常\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -826,8 +762,35 @@
       }
     },
     {
-      "name": "mode_mixed_groups",
-      "text": "<clawbench-mention targets=\"C\">先请 C</clawbench-mention><clawbench-mention targets=\"A,B\" mode=\"parallel\">再同时</clawbench-mention>",
+      "name": "mode_parallel_uppercase",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"mode\":\"PARALLEL\",\"text\":\"同时\"}}\n```",
+      "want": {
+        "found": true,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [
+          "A",
+          "B"
+        ],
+        "groups": [
+          {
+            "members": [
+              "A",
+              "B"
+            ],
+            "parallel": true,
+            "instruction": "同时"
+          }
+        ],
+        "instruction": "同时",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "mode_mixed_blocks",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"C\"],\"text\":\"先请 C\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"mode\":\"parallel\",\"text\":\"再同时\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -862,7 +825,7 @@
     },
     {
       "name": "mode_parallel_with_user_target",
-      "text": "<clawbench-mention targets=\"A,User\" mode=\"parallel\">同时</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"User\"],\"mode\":\"parallel\",\"text\":\"同时\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -889,7 +852,7 @@
     },
     {
       "name": "mode_cross_group_dedup",
-      "text": "<clawbench-mention targets=\"A,B\" mode=\"parallel\">并行</clawbench-mention><clawbench-mention targets=\"B,C\">串行</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",\"B\"],\"mode\":\"parallel\",\"text\":\"并行\"}}\n```\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"B\",\"C\"],\"text\":\"串行\"}}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -923,82 +886,8 @@
       }
     },
     {
-      "name": "mode_parallel_uppercase_value",
-      "text": "<clawbench-mention targets=\"A,B\" mode=\"PARALLEL\">同时</clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [
-          "A",
-          "B"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A",
-              "B"
-            ],
-            "parallel": true,
-            "instruction": "同时"
-          }
-        ],
-        "instruction": "同时",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "mode_private_ignored_for_groups",
-      "text": "<clawbench-mention targets=\"A\" private mode=\"parallel\">悄悄话</clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [],
-        "groups": [],
-        "instruction": "",
-        "before": "",
-        "after": "",
-        "bcc": [
-          {
-            "targets": [
-              "A"
-            ],
-            "content": "悄悄话"
-          }
-        ]
-      }
-    },
-    {
-      "name": "mode_hyphenated_attr_not_matched",
-      "text": "<clawbench-mention targets=\"A\" data-mode=\"parallel\">照常</clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [
-          "A"
-        ],
-        "groups": [
-          {
-            "members": [
-              "A"
-            ],
-            "parallel": false,
-            "instruction": "照常"
-          }
-        ],
-        "instruction": "照常",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
       "name": "goal_satisfied_only",
-      "text": "<clawbench-goal-satisfied/>",
+      "text": "```cb-schedule\n{\"schedule\":\"goal-satisfied\"}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -1013,7 +902,7 @@
     },
     {
       "name": "goal_satisfied_with_end",
-      "text": "<clawbench-goal-satisfied/><clawbench-group-end/>",
+      "text": "```cb-schedule\n{\"schedule\":\"goal-satisfied\"}\n```\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
       "want": {
         "found": false,
         "end": true,
@@ -1027,45 +916,8 @@
       }
     },
     {
-      "name": "goal_satisfied_with_spaces",
-      "text": "<clawbench-goal-satisfied  />",
-      "want": {
-        "found": false,
-        "end": false,
-        "goalSatisfied": true,
-        "speakers": [],
-        "groups": [],
-        "instruction": "",
-        "before": "",
-        "after": "",
-        "bcc": []
-      }
-    },
-    {
-      "name": "goal_satisfied_inside_private_not_satisfied",
-      "text": "<clawbench-mention targets=\"A\" private>我想结束 <clawbench-goal-satisfied/></clawbench-mention>",
-      "want": {
-        "found": true,
-        "end": false,
-        "goalSatisfied": false,
-        "speakers": [],
-        "groups": [],
-        "instruction": "",
-        "before": "",
-        "after": "",
-        "bcc": [
-          {
-            "targets": [
-              "A"
-            ],
-            "content": "我想结束 <clawbench-goal-satisfied/>"
-          }
-        ]
-      }
-    },
-    {
       "name": "goal_satisfied_with_mention",
-      "text": "已完成 <clawbench-mention targets=\"A\">继续</clawbench-mention> <clawbench-goal-satisfied/>",
+      "text": "已完成\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"继续\"}}\n```\n```cb-schedule\n{\"schedule\":\"goal-satisfied\"}\n```",
       "want": {
         "found": true,
         "end": false,
@@ -1089,8 +941,172 @@
       }
     },
     {
-      "name": "goal_satisfied_unclosed_not_matched",
-      "text": "<clawbench-goal-satisfied",
+      "name": "goal_satisfied_inside_mention_text_not_counted",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"我想结束 goal-satisfied\"}}\n```",
+      "want": {
+        "found": true,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": [
+          {
+            "targets": [
+              "A"
+            ],
+            "content": "我想结束 goal-satisfied"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fence_in_blockquote_not_read",
+      "text": "> ```cb-schedule\n> {\"schedule\":\"group-end\"}\n> ```",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "fence_indented_code_not_read",
+      "text": "    ```cb-schedule\n    {\"schedule\":\"group-end\"}\n    ```",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "fence_nested_in_other_fence_not_read",
+      "text": "````markdown\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\n````",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "fence_in_list_item_read",
+      "text": "- ```cb-schedule\n  {\"schedule\":\"group-end\"}\n  ```",
+      "want": {
+        "found": false,
+        "end": true,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "fence_tilde_read",
+      "text": "~~~cb-schedule\n{\"schedule\":\"group-end\"}\n~~~",
+      "want": {
+        "found": false,
+        "end": true,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "unclosed_fence_runs_to_end",
+      "text": "前文\n```cb-schedule\n{\"schedule\":\"group-end\"}",
+      "want": {
+        "found": false,
+        "end": true,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "前文",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "legacy_xml_ignored",
+      "text": "<clawbench-mention targets=\"B\">请回应</clawbench-mention><clawbench-group-end/>",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "uppercase_fence_private",
+      "text": "```CB-SCHEDULE\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"秘密\"}}\n```",
+      "want": {
+        "found": true,
+        "end": false,
+        "goalSatisfied": false,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": [
+          {
+            "targets": [
+              "A"
+            ],
+            "content": "秘密"
+          }
+        ]
+      }
+    },
+    {
+      "name": "uppercase_fence_goal_satisfied",
+      "text": "```CB-Schedule\n{\"schedule\":\"goal-satisfied\"}\n```",
+      "want": {
+        "found": false,
+        "end": false,
+        "goalSatisfied": true,
+        "speakers": [],
+        "groups": [],
+        "instruction": "",
+        "before": "",
+        "after": "",
+        "bcc": []
+      }
+    },
+    {
+      "name": "targets_null_entry_not_parsed",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\",null],\"text\":\"x\"}}\n```",
       "want": {
         "found": false,
         "end": false,
@@ -1107,73 +1123,73 @@
   "stripCases": [
     {
       "name": "strip_public_unwrapped",
-      "text": "<clawbench-mention targets=\"A\">公开</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"公开\"}}\n```",
       "want": "公开"
     },
     {
       "name": "strip_private_dropped",
-      "text": "<clawbench-mention targets=\"A\" private>秘密</clawbench-mention>",
+      "text": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"秘密\"}}\n```",
       "want": ""
     },
     {
       "name": "strip_public_keeps_surroundings",
-      "text": "前 <clawbench-mention targets=\"A\">中</clawbench-mention> 后",
-      "want": "前 中 后"
+      "text": "前\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"中\"}}\n```\n后",
+      "want": "前\n中\n后"
     },
     {
-      "name": "strip_unclosed_private_drops_tail",
-      "text": "前 <clawbench-mention targets=\"A\" private>SECRET",
-      "want": "前"
-    },
-    {
-      "name": "strip_unclosed_after_public",
-      "text": "a PUB b <clawbench-mention targets=\"A\" private>SECRET",
-      "want": "a PUB b"
-    },
-    {
-      "name": "strip_single_quotes_private",
-      "text": "前 <clawbench-mention targets='A' private>秘密</clawbench-mention> 后",
-      "want": "前  后"
-    },
-    {
-      "name": "strip_blank_targets_private",
-      "text": "前 <clawbench-mention targets=\"   \" private>秘密</clawbench-mention> 后",
-      "want": "前  后"
-    },
-    {
-      "name": "strip_uppercase_attr_private",
-      "text": "前 <clawbench-mention Targets=\"A\" private>秘密</clawbench-mention> 后",
-      "want": "前  后"
-    },
-    {
-      "name": "strip_no_attr_private",
-      "text": "前 <clawbench-mention private>秘密</clawbench-mention> 后",
-      "want": "前  后"
+      "name": "strip_malformed_mention_dropped_fail_closed",
+      "text": "前\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[]}}\n```\n后",
+      "want": "前\n\n后"
     },
     {
       "name": "strip_end_signal",
-      "text": "收尾 <clawbench-group-end/>",
+      "text": "收尾\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
       "want": "收尾"
     },
     {
-      "name": "strip_no_tag",
+      "name": "strip_goal_satisfied",
+      "text": "结论\n```cb-schedule\n{\"schedule\":\"goal-satisfied\"}\n```",
+      "want": "结论"
+    },
+    {
+      "name": "strip_goal_satisfied_and_end",
+      "text": "结论\n```cb-schedule\n{\"schedule\":\"goal-satisfied\"}\n```\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+      "want": "结论"
+    },
+    {
+      "name": "strip_malformed_status_still_dropped",
+      "text": "结论\n```cb-schedule\n{\"schedule\":\"goal-satisfied\"\n```",
+      "want": "结论"
+    },
+    {
+      "name": "strip_unknown_card_kept",
+      "text": "前\n```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```\n后",
+      "want": "前\n```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```\n后"
+    },
+    {
+      "name": "strip_no_block",
       "text": "普通发言",
       "want": "普通发言"
     },
     {
-      "name": "strip_goal_satisfied",
-      "text": "结论 <clawbench-goal-satisfied/>",
+      "name": "strip_legacy_xml_kept",
+      "text": "<clawbench-mention targets=\"A\">请回应</clawbench-mention>",
+      "want": "<clawbench-mention targets=\"A\">请回应</clawbench-mention>"
+    },
+    {
+      "name": "strip_uppercase_fence_private_dropped",
+      "text": "前\n```CB-SCHEDULE\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"秘密\"}}\n```\n后",
+      "want": "前\n\n后"
+    },
+    {
+      "name": "strip_uppercase_fence_goal_removed",
+      "text": "结论\n```CB-Schedule\n{\"schedule\":\"goal-satisfied\"}\n```",
       "want": "结论"
     },
     {
-      "name": "strip_goal_satisfied_with_end",
-      "text": "结论 <clawbench-goal-satisfied/><clawbench-group-end/>",
-      "want": "结论"
-    },
-    {
-      "name": "strip_goal_satisfied_only",
-      "text": "<clawbench-goal-satisfied/>",
-      "want": ""
+      "name": "strip_no_block_keeps_whitespace",
+      "text": "  just text  ",
+      "want": "  just text  "
     }
   ]
 }

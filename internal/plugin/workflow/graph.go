@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -248,7 +247,7 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 		}
 	}
 
-	// 同源 route 标签不能重复；同源最多一条 default。
+	// 同源最多一条 default。
 	issues = append(issues, validateEdgeConditions(idx)...)
 	// 回边区间不交叉。
 	issues = append(issues, validateBackEdgeRanges(idx)...)
@@ -295,10 +294,6 @@ func validateEdgeShape(e Edge) []Issue {
 	}
 	switch e.Condition.Type {
 	case ConditionNone:
-	case ConditionRoute:
-		if len(e.Condition.Values) == 0 {
-			add("标签条件至少要一个标签")
-		}
 	case ConditionPrompt:
 		if strings.TrimSpace(e.Condition.Prompt) == "" {
 			add("条件提示词不能为空")
@@ -312,25 +307,12 @@ func validateEdgeShape(e Edge) []Issue {
 	return issues
 }
 
-// validateEdgeConditions 校验同源边的条件唯一性。
+// validateEdgeConditions 校验同源边的默认边唯一性。
 func validateEdgeConditions(idx *graphIndex) []Issue {
 	var issues []Issue
 	for _, src := range idx.nodeID {
-		routeOwner := map[string]string{} // 标签 → 已经占用的边 id
 		defaultEdge := ""
 		for _, e := range idx.out[src] {
-			if e.Condition.Type == ConditionRoute {
-				for _, v := range e.Condition.Values {
-					if prev, ok := routeOwner[v]; ok {
-						issues = append(issues, Issue{
-							NodeID: src, EdgeID: e.ID,
-							Message: fmt.Sprintf("标签 %q 已挂在边 %s 上，同一节点的一个标签只能挂一条出边", v, prev),
-						})
-						continue
-					}
-					routeOwner[v] = e.ID
-				}
-			}
 			if e.Default {
 				if defaultEdge != "" {
 					issues = append(issues, Issue{
@@ -471,7 +453,7 @@ func setsOverlapPartial(a, b map[string]bool) bool {
 // edgeSignal 是一次节点结束后用于判定出边的信号。
 type edgeSignal struct {
 	success bool
-	// routes 是源节点本轮提交的标签集合（route 条件用）。
+	// routes 是源节点本轮提交的路由值集合（条件提示词按边 id 命中）。
 	routes []string
 }
 
@@ -479,7 +461,7 @@ type edgeSignal struct {
 //
 // 规则（规格 8.2）：
 //  1. when 匹配源结果（success 看成功、failure 看失败、always 不看）
-//  2. condition：none 通过；route 要求源本轮标签在 values 里
+//  2. condition：none 通过；prompt 要求源本轮提交了这条边的 id
 //  3. default 边只在所有非 default 边都没命中时走
 //
 // 没有边命中且没有 default：返回空列表 + 一条 GraphError（源节点失败）。
@@ -502,50 +484,23 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	if len(defaults) > 0 {
 		return defaults, nil
 	}
-	// 没命中任何出边：源节点失败。有 route 边时列出可用标签（方便用户改图或
-	// 让模型重新提交）；同时把节点实际提交、但不属于任何出边的标签也点出来。
-	var needRoutes []string
+	// 没命中任何出边：源节点失败。有带条件提示词的出边时把它们点出来（方便
+	// 用户改图或让模型重新提交）。
 	var promptEdges []string
 	for _, e := range out {
-		switch e.Condition.Type {
-		case ConditionRoute:
-			for _, v := range e.Condition.Values {
-				if !slices.Contains(needRoutes, v) {
-					needRoutes = append(needRoutes, v)
-				}
-			}
-		case ConditionPrompt:
+		if e.Condition.Type == ConditionPrompt {
 			promptEdges = append(promptEdges, e.ID)
 		}
 	}
-	sort.Strings(needRoutes)
 	msg := fmt.Sprintf("「%s」没有命中任何出边", nodeDisplayName(idx, from))
-	if len(needRoutes) > 0 {
-		msg += "，可用标签：" + strings.Join(needRoutes, ", ")
-	}
 	if len(promptEdges) > 0 {
 		msg += "，带条件提示词的出边：" + strings.Join(promptEdges, ", ")
-	}
-	if stray := strayRoutes(sig.routes, needRoutes); len(stray) > 0 && len(promptEdges) == 0 {
-		msg += "（提交的标签不在可用列表里：" + strings.Join(stray, ", ") + "）"
 	}
 	return nil, &GraphError{
 		Status: 0, // 由调用方决定（引擎按节点失败处理）
 		Msg:    msg,
 		Issues: []Issue{{NodeID: from, Message: msg}},
 	}
-}
-
-// strayRoutes 返回节点提交了、但不是任何出边标签的值（排序后）。
-func strayRoutes(submitted, available []string) []string {
-	var out []string
-	for _, v := range submitted {
-		if !slices.Contains(available, v) && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // edgeMatches 判定一条**非 default**边是否命中。
@@ -565,13 +520,6 @@ func edgeMatches(e *Edge, sig edgeSignal) bool {
 	switch e.Condition.Type {
 	case ConditionNone, "":
 		return true
-	case ConditionRoute:
-		for _, v := range e.Condition.Values {
-			if slices.Contains(sig.routes, v) {
-				return true
-			}
-		}
-		return false
 	case ConditionPrompt:
 		// 条件提示词在注入提示词时用边 id 作为隐藏标签值，模型命中即走这条边。
 		return slices.Contains(sig.routes, e.ID)

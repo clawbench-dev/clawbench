@@ -23,7 +23,7 @@ import (
 //     prompt, see BuildChatRequest);
 //   - every turn after that is a hidden confirmation round (the confirmation
 //     prompt is prepended to the prompt, never persisted);
-//   - a CONFIRMATION round that emits <clawbench-goal-satisfied/> ends the run
+//   - a CONFIRMATION round that emits the goal-satisfied block ends the run
 //     (the STRICT rule: an ordinary reply's tag does NOT end it — see below);
 //   - the confirmation-round count is bounded by the existing global
 //     chat.group_max_speeches cap, so a model that never confirms cannot spin
@@ -59,7 +59,7 @@ type CruiseRunnerConfig struct {
 // confirmation round's result and ok=true to continue the loop, or ok=false to
 // stop (the caller then runs its normal terminal handling on prev).
 //
-// The strict rule: only a CONFIRMATION round's <clawbench-goal-satisfied/>
+// The strict rule: only a CONFIRMATION round's the goal-satisfied block
 // counts. A tag in the user's own turn (attempt == 1) is ignored — letting the
 // model end the run by its own say-so is exactly the premature wrap-up cruise
 // exists to prevent. So the runner NEVER stops on attempt == 1; it always runs

@@ -6,7 +6,7 @@ import { test, expect } from '../fixtures'
  * Single chat has ONE "hand the floor back" point: the reply finishing. With
  * cruise on, that no longer ends the run — the backend injects a hidden
  * confirmation round and only stops when the AI declares
- * <clawbench-goal-satisfied/>. The mock (cmd/acp-mock) declares it whenever a
+ * a goal-satisfied cb-schedule block. The mock (cmd/acp-mock) declares it whenever a
  * prompt carries the confirmation marker "[自动巡航·完成确认]", which is the SAME
  * marker the group cruise uses, so no mock change is needed.
  *

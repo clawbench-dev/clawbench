@@ -6,8 +6,57 @@ import (
 	"testing"
 )
 
+// 块写法：一个 cb-schedule 围栏 + 一个 JSON 对象（card + data）。本文件钉住 Go 侧
+// 的解析与剥离语义；与 web/src/utils/groupRouting.ts 的逐条对等由
+// testdata/parity_corpus.json 双端测试保证。
+
+func blk(s string) string { return "```cb-schedule\n" + s + "\n```" }
+
+func mention(data string) string {
+	return blk(`{"schedule":"group-mention","data":` + data + `}`)
+}
+
+var (
+	groupEnd      = blk(`{"schedule":"group-end"}`)
+	goalSatisfied = blk(`{"schedule":"goal-satisfied"}`)
+)
+
+// 大小写围栏（CB-SCHEDULE）必须两端一致：解析认（围栏规则大小写不敏感），
+// 剥离侧预筛也必须大小写不敏感（否则已解析的密送块在注入边界漏出）。
+func TestUppercaseFenceStripAndParse(t *testing.T) {
+	text := "前\n```CB-SCHEDULE\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"SECRET\"}}\n```\n后"
+	if r := Parse(text); !r.Found || len(r.Bcc) != 1 {
+		t.Fatalf("uppercase fence must parse as a mention: %+v", r)
+	}
+	if got := StripProtocolTags(text); strings.Contains(got, "SECRET") {
+		t.Fatalf("uppercase fence must strip fail-closed, got %q", got)
+	}
+	if got := StripGoalSatisfied("结论\n```CB-SCHEDULE\n{\"schedule\":\"goal-satisfied\"}\n```"); got != "结论" {
+		t.Fatalf("uppercase goal-satisfied must be stripped, got %q", got)
+	}
+}
+
+// targets 里出现非字符串项（null / 数字）整块判非法——TS 端同样是 typeof !== 'string'。
+func TestTargetsNonStringEntryNotParsed(t *testing.T) {
+	for _, data := range []string{`{"targets":["A",null],"text":"x"}`, `{"targets":["A",1],"text":"x"}`} {
+		if r := Parse(mention(data)); r.Found {
+			t.Errorf("non-string target entry must be malformed: %s → %+v", data, r)
+		}
+	}
+}
+
+// 没有任何调度块时剥离不改首尾空白（命中才 trim）。
+func TestStripNoBlockKeepsWhitespace(t *testing.T) {
+	if got := StripProtocolTags("  just text  "); got != "  just text  " {
+		t.Fatalf("no-block text must be returned as-is, got %q", got)
+	}
+	if got := StripEndTag("  just text  "); got != "  just text  " {
+		t.Fatalf("no-block StripEndTag must keep text, got %q", got)
+	}
+}
+
 func TestParseSingleMention(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="B">请回应 A 的质疑</clawbench-mention>`)
+	r := Parse(mention(`{"targets":["B"],"text":"请回应 A 的质疑"}`))
 	if !r.Found {
 		t.Fatal("expected Found=true")
 	}
@@ -23,70 +72,36 @@ func TestParseSingleMention(t *testing.T) {
 }
 
 func TestParseMultipleTargets(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A, B ,C">各自表态</clawbench-mention>`)
+	r := Parse(mention(`{"targets":["A"," B ","C"],"text":"各自表态"}`))
 	if !reflect.DeepEqual(r.Speakers, []string{"A", "B", "C"}) {
 		t.Fatalf("speakers=%v", r.Speakers)
 	}
 }
 
-func TestParseMultipleTargetsCJKDelimiters(t *testing.T) {
-	r1 := Parse(`<clawbench-mention targets="A、B、C">各自表态</clawbench-mention>`)
-	if !reflect.DeepEqual(r1.Speakers, []string{"A", "B", "C"}) {
-		t.Fatalf("dunhao speakers=%v", r1.Speakers)
-	}
-
-	r2 := Parse(`<clawbench-mention targets="A，B，C">各自表态</clawbench-mention>`)
-	if !reflect.DeepEqual(r2.Speakers, []string{"A", "B", "C"}) {
-		t.Fatalf("cjk comma speakers=%v", r2.Speakers)
-	}
-
-	r3 := Parse(`<clawbench-mention targets="A, B，C、D">各自表态</clawbench-mention>`)
-	if !reflect.DeepEqual(r3.Speakers, []string{"A", "B", "C", "D"}) {
-		t.Fatalf("mixed delimiters speakers=%v", r3.Speakers)
+func TestParseTargetsTrimmedAndEmptiesDropped(t *testing.T) {
+	r := Parse(mention(`{"targets":[" ","A",""],"text":"x"}`))
+	if !reflect.DeepEqual(r.Speakers, []string{"A"}) {
+		t.Fatalf("speakers=%v", r.Speakers)
 	}
 }
 
-// Mirror of the same-named case in web/src/utils/__tests__/groupRouting.test.ts:
-// both sides must split (and keep) exactly the same targets.
-func TestParseTargetsCJKSeparatorsInsideParens(t *testing.T) {
-	cases := []struct {
-		label string
-		raw   string
-		want  []string
-	}{
-		{
-			label: "balanced parens keep CJK separators",
-			raw:   `<clawbench-mention targets="ZCode（写码、调试）、Q">x</clawbench-mention>`,
-			want:  []string{"ZCode（写码、调试）", "Q"},
-		},
-		{
-			label: "unbalanced parens fall back to ASCII comma",
-			raw:   `<clawbench-mention targets="ZCode（写码、调试">x</clawbench-mention>`,
-			want:  []string{"ZCode（写码、调试"},
-		},
-		{
-			label: "ASCII comma still splits when unbalanced",
-			raw:   `<clawbench-mention targets="A,B（C">x</clawbench-mention>`,
-			want:  []string{"A", "B（C"},
-		},
-	}
-	for _, c := range cases {
-		if got := Parse(c.raw).Speakers; !reflect.DeepEqual(got, c.want) {
-			t.Fatalf("%s: speakers=%v want=%v", c.label, got, c.want)
-		}
+func TestParseTargetsKeepCJKParenthesizedNames(t *testing.T) {
+	r := Parse(mention(`{"targets":["ZCode（写码、调试）","Bob"],"text":"x"}`))
+	if !reflect.DeepEqual(r.Speakers, []string{"ZCode（写码、调试）", "Bob"}) {
+		t.Fatalf("speakers=%v", r.Speakers)
 	}
 }
 
 func TestParseEndSignal(t *testing.T) {
-	r := Parse(`讨论已充分。<clawbench-group-end/>`)
+	r := Parse("讨论已充分。\n" + groupEnd)
 	if !r.End {
 		t.Fatal("expected End=true")
 	}
 }
 
-// TestParseMentionAndEnd: a message may carry a mention AND an end tag.
+// A message may carry a mention AND an end signal.
 func TestParseMentionAndEnd(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="B">请回应</clawbench-mention><clawbench-group-end/>`)
+	r := Parse(mention(`{"targets":["B"],"text":"请回应"}`) + "\n" + groupEnd)
 	if !r.End {
 		t.Fatal("expected End=true")
 	}
@@ -95,28 +110,43 @@ func TestParseMentionAndEnd(t *testing.T) {
 	}
 }
 
-func TestParseMalformedKeepsRaw(t *testing.T) {
-	in := `<clawbench-mention targets="">空名单</clawbench-mention>`
-	r := Parse(in)
-	if r.Found {
-		t.Fatal("empty targets must not be Found")
-	}
-	if r.Raw != "" && r.Raw != in {
-		t.Fatalf("Raw must equal source or be empty, got %q", r.Raw)
+// A malformed mention block (empty targets) is not Found and never parsed.
+func TestParseMalformedNotParsed(t *testing.T) {
+	for _, in := range []string{
+		mention(`{"targets":[],"text":"空名单"}`),
+		mention(`{"text":"没有 targets"}`),
+		mention(`{"targets":"A","text":"字符串"}`),
+		mention(`{"targets":["A",7],"text":"数字"}`),
+		blk(`{"schedule":"group-mention","data":{"targets":["A"],`),
+		blk(`{"schedule":"group-mention","data":{"targets":["A"]},"title":"多字段"}`),
+		blk(`["group-mention"]`),
+	} {
+		r := Parse(in)
+		if r.Found || len(r.Mentions) != 0 || len(r.Bcc) != 0 {
+			t.Errorf("malformed block %q must not parse: %+v", in, r)
+		}
 	}
 }
 
-func TestParseNoTag(t *testing.T) {
+// Legacy XML tags are not recognised at all (intentionally unparseable).
+func TestParseLegacyXMLIgnored(t *testing.T) {
+	r := Parse(`<clawbench-mention targets="B">请回应</clawbench-mention><clawbench-group-end/>`)
+	if r.Found || r.End || r.GoalSatisfied || len(r.Mentions) != 0 {
+		t.Fatalf("legacy XML must be ignored: %+v", r)
+	}
+}
+
+func TestParseNoBlock(t *testing.T) {
 	r := Parse("普通发言，没有标签")
 	if r.Found || r.End {
-		t.Fatal("expected no tag")
+		t.Fatal("expected no signal")
 	}
 }
 
-// TestParseBeforeAfter: prose outside the tag is the speaker's background
-// (Before) and trailing prose (After).
+// Prose outside every engine block is the speaker's background (Before) and
+// trailing prose (After).
 func TestParseBeforeAfter(t *testing.T) {
-	r := Parse(`背景在此 <clawbench-mention targets="B">请回应</clawbench-mention> 收尾语`)
+	r := Parse("背景在此\n" + mention(`{"targets":["B"],"text":"请回应"}`) + "\n收尾语")
 	if r.Before != "背景在此" {
 		t.Fatalf("before=%q want %q", r.Before, "背景在此")
 	}
@@ -125,10 +155,10 @@ func TestParseBeforeAfter(t *testing.T) {
 	}
 }
 
-// TestParseBeforeMalformed: a malformed tag is not Found, but Before still
-// slices the prose ahead of it (Parse never strips).
+// A malformed mention block is not Found, but Before still slices the prose
+// ahead of it (Parse never strips).
 func TestParseBeforeMalformed(t *testing.T) {
-	r := Parse(`背景在此 <clawbench-mention targets="">空</clawbench-mention>`)
+	r := Parse("背景在此\n" + mention(`{"targets":[],"text":"空"}`))
 	if r.Found {
 		t.Fatal("empty targets must not be Found")
 	}
@@ -137,18 +167,18 @@ func TestParseBeforeMalformed(t *testing.T) {
 	}
 }
 
-// StripEndTag removes the end-signal tag and leaves everything else.
+// StripEndTag removes the end-signal and goal-satisfied blocks and leaves
+// everything else.
 func TestStripEndTag(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"no tag here", "no tag here"},
-		{"讨论充分。<clawbench-group-end/> 结论：可以发布", "讨论充分。 结论：可以发布"},
-		{"<clawbench-group-end/>", ""},
-		{"a <clawbench-group-end/> b <clawbench-group-end/> c", "a  b  c"},
-		// goal-satisfied is stripped by the same primitive (both are internal
-		// protocol that must not leak into an injected context or a bubble).
-		{"完成。<clawbench-goal-satisfied/>", "完成。"},
-		{"<clawbench-goal-satisfied/>", ""},
-		{"结论 <clawbench-goal-satisfied/> <clawbench-group-end/>", "结论"},
+		{"no block here", "no block here"},
+		{"讨论充分。\n" + groupEnd + "\n结论：可以发布", "讨论充分。\n\n结论：可以发布"},
+		{groupEnd, ""},
+		{"完成。\n" + goalSatisfied, "完成。"},
+		{goalSatisfied, ""},
+		{"结论\n" + goalSatisfied + "\n" + groupEnd, "结论"},
+		// legacy XML stays put (not recognised)
+		{"讨论充分。<clawbench-group-end/>", "讨论充分。<clawbench-group-end/>"},
 	}
 	for _, tc := range cases {
 		if got := StripEndTag(tc.in); got != tc.want {
@@ -157,20 +187,17 @@ func TestStripEndTag(t *testing.T) {
 	}
 }
 
-// TestStripGoalSatisfied pins the SINGLE-CHAT strip primitive: it removes only
-// the completion signal and leaves mention-like prose untouched (a single chat
-// must not be parsed for mentions — regression 58879). Mirrors the TS
-// stripGoalSatisfiedTag.
+// StripGoalSatisfied is the SINGLE-CHAT primitive: only the goal-satisfied
+// block goes, mention blocks and prose stay untouched.
 func TestStripGoalSatisfied(t *testing.T) {
+	m := mention(`{"targets":["A"],"text":"请继续"}`)
 	cases := []struct{ in, want string }{
-		{"no tag here", "no tag here"},
-		{"任务已完成。<clawbench-goal-satisfied/>", "任务已完成。"},
-		{"<clawbench-goal-satisfied/>", ""},
-		{"a <clawbench-goal-satisfied/> b", "a  b"},
-		// The end tag is NOT this primitive's job — it stays put.
-		{"done <clawbench-goal-satisfied/> <clawbench-group-end/>", "done  <clawbench-group-end/>"},
-		// Mention-like prose must survive verbatim (58879).
-		{"写 `<clawbench-mention private>` 是语法", "写 `<clawbench-mention private>` 是语法"},
+		{"no block here", "no block here"},
+		{"任务已完成。\n" + goalSatisfied, "任务已完成。"},
+		{goalSatisfied, ""},
+		{"a\n" + goalSatisfied + "\nb", "a\n\nb"},
+		{"done\n" + goalSatisfied + "\n" + groupEnd, "done\n\n" + groupEnd},
+		{m, m},
 	}
 	for _, tc := range cases {
 		if got := StripGoalSatisfied(tc.in); got != tc.want {
@@ -180,13 +207,9 @@ func TestStripGoalSatisfied(t *testing.T) {
 }
 
 // ── Auto-cruise completion signal (goal-satisfied) ───────────────────────
-//
-// <clawbench-goal-satisfied/> is the auto-cruise completion declaration. It is
-// computed OUTSIDE every mention span (like End), so a signal inside a private
-// note never counts.
 
 func TestParseGoalSatisfied(t *testing.T) {
-	r := Parse("任务已完成，验收通过。<clawbench-goal-satisfied/>")
+	r := Parse("任务已完成，验收通过。\n" + goalSatisfied)
 	if !r.GoalSatisfied {
 		t.Fatal("expected GoalSatisfied=true")
 	}
@@ -196,56 +219,44 @@ func TestParseGoalSatisfied(t *testing.T) {
 }
 
 func TestParseGoalSatisfiedAbsent(t *testing.T) {
-	r := Parse("还在讨论中，未完成。")
-	if r.GoalSatisfied {
+	if Parse("还在讨论中，未完成。").GoalSatisfied {
 		t.Fatal("expected GoalSatisfied=false")
 	}
 }
 
-// TestParseGoalSatisfiedWithEnd: the two signals are independent; a message may
-// carry both (host writes the end tag, then declares satisfaction).
 func TestParseGoalSatisfiedWithEnd(t *testing.T) {
-	r := Parse("<clawbench-goal-satisfied/><clawbench-group-end/>")
+	r := Parse(goalSatisfied + "\n" + groupEnd)
 	if !r.GoalSatisfied || !r.End {
 		t.Fatalf("goalSatisfied=%v end=%v, want both true", r.GoalSatisfied, r.End)
 	}
 }
 
-// TestParseGoalSatisfiedInsidePrivateNotCounted: a signal inside a private note
-// is addressed to its target, not a public declaration, so it must not count.
-func TestParseGoalSatisfiedInsidePrivateNotCounted(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A" private>我想结束 <clawbench-goal-satisfied/></clawbench-mention>`)
-	if r.GoalSatisfied {
-		t.Fatal("a goal-satisfied inside a private note must not count")
+// A goal-satisfied written inside a mention's text string is prose (a JSON
+// string), not a top-level block, so it never counts as the signal.
+func TestParseGoalSatisfiedInsideMentionTextNotCounted(t *testing.T) {
+	r := Parse(mention(`{"targets":["A"],"text":"我想结束 ` + blk(`{\"schedule\":\"goal-satisfied\"}`) + `"}`))
+	if r.GoalSatisfied || r.End {
+		t.Fatal("a status word inside a mention text must not count as a signal")
 	}
 }
 
-// TestParseGoalSatisfiedUnclosedNotMatched: an unclosed tag is not a signal.
-func TestParseGoalSatisfiedUnclosedNotMatched(t *testing.T) {
-	if Parse("<clawbench-goal-satisfied").GoalSatisfied {
-		t.Fatal("an unclosed goal-satisfied must not match")
+// status blocks are fail-closed: a truncated/malformed JSON naming the card
+// still reports the signal (streaming must not leak or lose the stop).
+func TestParseMalformedStatusStillRecognisedAndStripped(t *testing.T) {
+	bad := "```cb-schedule\n{\"schedule\":\"goal-satisfied\"\n```"
+	if !Parse("结论。\n" + bad).GoalSatisfied {
+		t.Fatal("malformed goal-satisfied block must still be recognised")
+	}
+	if got := StripProtocolTags("结论。\n" + bad); got != "结论。" {
+		t.Fatalf("malformed status block must be stripped, got %q", got)
 	}
 }
 
-// TestParseGoalSatisfiedWhitespace: the tag tolerates whitespace before `/>`,
-// matching the group-end contract (and JS parity).
-func TestParseGoalSatisfiedWhitespace(t *testing.T) {
-	if !Parse("<clawbench-goal-satisfied  />").GoalSatisfied {
-		t.Fatal("whitespace before /> must still match")
-	}
-}
-
-// ── Private notes (密送) ──────────────────────────────────────────────────
-//
-// A private note is a mention carrying the `private` attribute:
-//
-//	<clawbench-mention targets="A" private>只有 A 看得到的话</clawbench-mention>
-//
-// It is parsed for the DISPLAY card and, on the injection boundary, removed
-// entirely (fail-closed).
+// ── Private notes (密送) ─────────────────────────────────────────────────
 
 func TestParsePrivateSingleTarget(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A">请表态</clawbench-mention><clawbench-mention targets="A" private>你重点看性能</clawbench-mention>`)
+	r := Parse(mention(`{"targets":["A"],"text":"请表态"}`) + "\n" +
+		mention(`{"targets":["A"],"private":true,"text":"你重点看性能"}`))
 	if len(r.Bcc) != 1 {
 		t.Fatalf("bcc=%v want 1 entry", r.Bcc)
 	}
@@ -255,7 +266,6 @@ func TestParsePrivateSingleTarget(t *testing.T) {
 	if r.Bcc[0].Content != "你重点看性能" {
 		t.Fatalf("content=%q", r.Bcc[0].Content)
 	}
-	// The private note must NOT survive in the public directive.
 	if r.Instruction != "请表态" {
 		t.Fatalf("instruction=%q want %q", r.Instruction, "请表态")
 	}
@@ -265,19 +275,16 @@ func TestParsePrivateSingleTarget(t *testing.T) {
 }
 
 func TestParsePrivateMultipleTargetsTrimmed(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A,B" private>都注意</clawbench-mention>`)
-	if len(r.Bcc) != 1 {
+	r := Parse(mention(`{"targets":[" A ","B"],"private":true,"text":"都注意"}`))
+	if len(r.Bcc) != 1 || !reflect.DeepEqual(r.Bcc[0].Targets, []string{"A", "B"}) {
 		t.Fatalf("bcc=%v", r.Bcc)
-	}
-	if !reflect.DeepEqual(r.Bcc[0].Targets, []string{"A", "B"}) {
-		t.Fatalf("targets=%v", r.Bcc[0].Targets)
 	}
 }
 
-// TestParsePrivateBeforeTagNotInBefore: a private span placed BEFORE a public
-// mention must not leak into Before (the shared background).
-func TestParsePrivateBeforeTagNotInBefore(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A" private>私下话</clawbench-mention>背景在此 <clawbench-mention targets="A">请回应</clawbench-mention>`)
+// A private block placed BEFORE a public mention must not leak into Before.
+func TestParsePrivateBeforeBlockNotInBefore(t *testing.T) {
+	r := Parse(mention(`{"targets":["A"],"private":true,"text":"私下话"}`) + "\n背景在此\n" +
+		mention(`{"targets":["A"],"text":"请回应"}`))
 	if strings.Contains(r.Before, "私下话") {
 		t.Fatalf("private note leaked into before: %q", r.Before)
 	}
@@ -289,11 +296,10 @@ func TestParsePrivateBeforeTagNotInBefore(t *testing.T) {
 	}
 }
 
-// TestParsePrivateOrderPreserved: multiple notes keep their order.
 func TestParsePrivateOrderPreserved(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A,B">表态</clawbench-mention>` +
-		`<clawbench-mention targets="A" private>给A一</clawbench-mention>` +
-		`<clawbench-mention targets="B" private>给B二</clawbench-mention>`)
+	r := Parse(mention(`{"targets":["A","B"],"text":"表态"}`) + "\n" +
+		mention(`{"targets":["A"],"private":true,"text":"给A一"}`) + "\n" +
+		mention(`{"targets":["B"],"private":true,"text":"给B二"}`))
 	if len(r.Bcc) != 2 {
 		t.Fatalf("bcc=%v", r.Bcc)
 	}
@@ -302,73 +308,36 @@ func TestParsePrivateOrderPreserved(t *testing.T) {
 	}
 }
 
-// TestParsePrivateMalformedKept: a malformed private-ish span (single quotes /
-// no targets / empty targets / uppercase attr) is NOT recognized as a note (no
-// card) — the display contract stays fail-open. The INJECTION contract is the
-// opposite (see StripProtocolTags).
-func TestParsePrivateMalformedKept(t *testing.T) {
-	cases := []string{
-		`<clawbench-mention private>无 targets</clawbench-mention>`,
-		`<clawbench-mention targets="" private>空名单</clawbench-mention>`,
-		`<clawbench-mention targets='A' private>单引号</clawbench-mention>`,
-		`<clawbench-mention Targets="A" private>大写</clawbench-mention>`,
-	}
-	for _, in := range cases {
-		r := Parse(in)
-		if len(r.Bcc) != 0 {
-			t.Errorf("malformed %q must not parse a private note, got %v", in, r.Bcc)
-		}
-	}
-	// Fail-closed: an unclosed note's tail must NOT reach the instruction.
-	r := Parse(`<clawbench-mention targets="A">请谈</clawbench-mention> <clawbench-mention targets="A" private>未闭合`)
-	if strings.Contains(r.Instruction, "未闭合") || strings.Contains(r.Instruction, "clawbench-mention") {
-		t.Fatalf("an unclosed note leaked into the instruction (fail-closed): %q", r.Instruction)
-	}
-	if r.Instruction != "请谈" {
-		t.Fatalf("instruction=%q want %q", r.Instruction, "请谈")
-	}
-}
-
-// TestParseEndInsidePrivateNotEnd: an end tag INSIDE a private note is private
-// instruction to the target, not a discussion-ending signal for the group.
-func TestParseEndInsidePrivateNotEnd(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A">表态</clawbench-mention> <clawbench-mention targets="A" private>如果没意见就 <clawbench-group-end/> 收尾</clawbench-mention>`)
-	if r.End {
-		t.Fatal("an end tag inside a private note must not end the discussion")
-	}
-	if len(r.Bcc) != 1 || !strings.Contains(r.Bcc[0].Content, "收尾") {
-		t.Fatalf("bcc=%v", r.Bcc)
-	}
-}
-
-// TestParsePrivateWithEndTag: a real end tag alongside a private note is honored.
-func TestParsePrivateWithEndTag(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A">表态</clawbench-mention> <clawbench-mention targets="A" private>私</clawbench-mention><clawbench-group-end/>`)
+// A real end block alongside a private note is honored.
+func TestParsePrivateWithEnd(t *testing.T) {
+	r := Parse(mention(`{"targets":["A"],"text":"表态"}`) + "\n" +
+		mention(`{"targets":["A"],"private":true,"text":"私"}`) + "\n" + groupEnd)
 	if !r.End {
 		t.Fatal("expected End=true")
 	}
 	if len(r.Bcc) != 1 {
 		t.Fatalf("bcc=%v", r.Bcc)
 	}
-	if strings.Contains(r.Instruction, "clawbench-group-end") || strings.Contains(r.Instruction, "私") {
+	if strings.Contains(r.Instruction, "group-end") || strings.Contains(r.Instruction, "私") {
 		t.Fatalf("leak into instruction: %q", r.Instruction)
 	}
 }
 
 // ── Fail-closed stripping for injection ───────────────────────────────────
-//
-// StripProtocolTags unwraps public mentions (their body survives), removes
-// private mentions entirely, and drops the end signal. It is the security
-// boundary: a private note must never reach a non-target member.
 
 func TestStripProtocolTags(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"no tag here", "no tag here"},
-		{`<clawbench-mention targets="A">请回应</clawbench-mention>`, "请回应"},
-		{`前 <clawbench-mention targets="A">中</clawbench-mention> 后`, "前 中 后"},
-		{`<clawbench-mention targets="A" private>秘密</clawbench-mention>`, ""},
-		{`公开<clawbench-mention targets="A" private>秘密</clawbench-mention>尾巴`, "公开尾巴"},
-		{`收尾 <clawbench-group-end/>`, "收尾"},
+		{"no block here", "no block here"},
+		{mention(`{"targets":["A"],"text":"请回应"}`), "请回应"},
+		{"前\n" + mention(`{"targets":["A"],"text":"中"}`) + "\n后", "前\n中\n后"},
+		{mention(`{"targets":["A"],"private":true,"text":"秘密"}`), ""},
+		{"公开\n" + mention(`{"targets":["A"],"private":true,"text":"秘密"}`) + "\n尾巴", "公开\n\n尾巴"},
+		{"收尾\n" + groupEnd, "收尾"},
+		// A malformed mention block is dropped whole (fail-closed at the
+		// injection boundary): its text is not addressed to the reader.
+		{"前\n" + mention(`{"targets":[],"text":"秘密"}`) + "\n后", "前\n\n后"},
+		// An unknown card block is NOT an engine signal and stays verbatim.
+		{"前\n" + blk(`{"card":"todo","data":{"id":1}}`) + "\n后", "前\n" + blk(`{"card":"todo","data":{"id":1}}`) + "\n后"},
 	}
 	for _, tc := range cases {
 		if got := StripProtocolTags(tc.in); got != tc.want {
@@ -377,46 +346,53 @@ func TestStripProtocolTags(t *testing.T) {
 	}
 }
 
-// A malformed private-like span is removed entirely by the injection boundary
-// (fail-closed), whatever its shape.
-func TestStripProtocolTags_FailClosedMalformed(t *testing.T) {
-	cases := []string{
-		`<clawbench-mention targets='A' private>秘密一</clawbench-mention>`,
-		`<clawbench-mention private>秘密二</clawbench-mention>`,
-		`<clawbench-mention Targets="A" private>秘密三</clawbench-mention>`,
-		`<clawbench-mention targets="A" private>未闭合秘密`,
-	}
-	for _, in := range cases {
-		got := StripProtocolTags(in)
-		if strings.Contains(got, "秘密") || strings.Contains(got, "clawbench-mention") {
-			t.Errorf("StripProtocolTags(%q) = %q, must drop the whole span", in, got)
+// ReplaceMentions hands malformed mention blocks to fn with a nil entry.
+func TestReplaceMentionsMalformedNil(t *testing.T) {
+	calls := 0
+	got := ReplaceMentions("前\n"+mention(`{"targets":[],"text":"坏"}`)+"\n后", func(e *MentionEntry) string {
+		calls++
+		if e != nil {
+			t.Errorf("malformed block must hand nil, got %+v", e)
 		}
+		return "REPLACED"
+	})
+	if calls != 1 {
+		t.Fatalf("calls=%d", calls)
 	}
-}
-
-// Nested / stray closing tags must not leave protocol residue.
-func TestStripProtocolTags_NestedAndStray(t *testing.T) {
-	nested := `<clawbench-mention targets="A">外<clawbench-mention targets="B">内</clawbench-mention></clawbench-mention>`
-	got := StripProtocolTags(nested)
-	if strings.Contains(got, "clawbench-mention") {
-		t.Fatalf("nested tags left residue: %q", got)
-	}
-	stray := `<clawbench-mention targets="A">笔记</clawbench-mention></clawbench-mention>`
-	if got := StripProtocolTags(stray); strings.Contains(got, "clawbench-mention") {
-		t.Fatalf("stray closing tag left residue: %q", got)
+	if got != "前\nREPLACED\n后" {
+		t.Fatalf("got %q", got)
 	}
 }
 
 // ── Public-mention joining ────────────────────────────────────────────────
 
-// TestParseDedupSpeakersAcrossMentions: the flat Speakers view de-duplicates
-// targets across several public mentions while Instruction joins every body.
 func TestParseDedupSpeakersAcrossMentions(t *testing.T) {
-	r := Parse(`<clawbench-mention targets="A">先说</clawbench-mention><clawbench-mention targets="A,B">再说</clawbench-mention>`)
+	r := Parse(mention(`{"targets":["A"],"text":"先说"}`) + "\n" + mention(`{"targets":["A","B"],"text":"再说"}`))
 	if !reflect.DeepEqual(r.Speakers, []string{"A", "B"}) {
 		t.Fatalf("speakers=%v", r.Speakers)
 	}
 	if r.Instruction != "先说\n\n再说" {
 		t.Fatalf("instruction=%q", r.Instruction)
+	}
+}
+
+func TestParseModeParallel(t *testing.T) {
+	r := Parse(mention(`{"targets":["A","B"],"mode":"parallel","text":"同时"}`))
+	if len(r.Groups) != 1 || !r.Groups[0].Parallel {
+		t.Fatalf("groups=%+v", r.Groups)
+	}
+	for _, tc := range []struct {
+		mode string
+		want bool
+	}{
+		{`"sequential"`, false},
+		{`"PARALLEL"`, true},
+		{`"turbo"`, false},
+		{`1`, false},
+	} {
+		r := Parse(mention(`{"targets":["A"],"mode":` + tc.mode + `,"text":"x"}`))
+		if len(r.Groups) != 1 || r.Groups[0].Parallel != tc.want {
+			t.Errorf("mode=%s → groups=%+v", tc.mode, r.Groups)
+		}
 	}
 }

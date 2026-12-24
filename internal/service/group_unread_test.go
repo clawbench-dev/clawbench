@@ -57,8 +57,8 @@ func TestGroupUnread_MemberSpeechesDoNotCountIndividually(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A,B">请分别表态</clawbench-mention>`,
-			`讨论充分。<clawbench-group-end/> 结论：一致。`,
+			gm("请分别表态", "A", "B"),
+			"讨论充分。" + gEnd + " 结论：一致。",
 		},
 		byName["A"]: {"A 的观点"},
 		byName["B"]: {"B 的观点"},
@@ -118,9 +118,9 @@ func TestGroupUnread_CruiseSatisfiedRaisesUnread(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
-			`差不多了。<clawbench-group-end/>`,
-			`确认完成。<clawbench-goal-satisfied/>`,
+			gm("先做", "A"),
+			"差不多了。" + gEnd,
+			"确认完成。" + gGoal,
 		},
 		byName["A"]: {"A 做完了"},
 	}
@@ -144,7 +144,7 @@ func TestGroupUnread_OverviewAgreesWithList(t *testing.T) {
 	groupID, hostID, _ := createHostGroup(t, project, "A")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">说说</clawbench-mention>`, `<clawbench-group-end/>`},
+		hostID: {gm("说说", "A"), gEnd},
 	}
 	runner, _ := newScriptedRunner(t, groupID, project, script)
 	o := NewGroupOrchestrator(groupID)
@@ -182,7 +182,7 @@ func TestGroupUnread_PendingEventSuppressedAfterRead(t *testing.T) {
 	groupID, hostID, _ := createHostGroup(t, project, "A")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">说说</clawbench-mention>`, `<clawbench-group-end/>`},
+		hostID: {gm("说说", "A"), gEnd},
 	}
 	runner, _ := newScriptedRunner(t, groupID, project, script)
 	o := NewGroupOrchestrator(groupID)
@@ -246,7 +246,7 @@ func TestGroupUnread_MidDrainDoesNotRaiseBadge(t *testing.T) {
 			return groupMemberResult{}
 		}
 		_, _ = AddChatMessageWithAgent(project, "codebuddy", gid, "assistant",
-			assistantText(`<clawbench-mention targets="A">做</clawbench-mention>`), nil, false, "", hostID)
+			assistantText(gm("做", "A")), nil, false, "", hostID)
 		return groupMemberResult{}
 	}
 	restoreRunner := SetGroupDrainRunnerForTest(memberRunner)

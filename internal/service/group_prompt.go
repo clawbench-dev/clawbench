@@ -5,6 +5,34 @@ import "strings"
 // group_prompt.go holds the system-prompt fragments injected into a group
 // chat's host agent so it emits parseable routing decisions. See
 // docs/plans/2026-10-04-ai-group-chat-design.md §5.3.
+//
+// The routing signals are cb-schedule fenced JSON blocks (engine-internal, parsed
+// by internal/grouprouting; see internal/blockfence):
+//
+//	```cb-schedule
+//	{"schedule":"group-mention","data":{"targets":["A","B"],"text":"给 A、B 的内容"}}
+//	```
+//	```cb-schedule
+//	{"schedule":"group-end"}
+//	```
+//	```cb-schedule
+//	{"schedule":"goal-satisfied"}
+//	```
+
+// The literal block examples every prompt quotes. Built from one string each so
+// the prompts and internal/grouprouting can never teach two different shapes.
+const (
+	promptMentionExample = "```cb-schedule\n" +
+		`{"schedule":"group-mention","data":{"targets":["成员名"],"text":"给该成员的指令"}}` + "\n```"
+	promptMentionMulti = "```cb-schedule\n" +
+		`{"schedule":"group-mention","data":{"targets":["A","B"],"text":"请分别表态"}}` + "\n```"
+	promptMentionParallel = "```cb-schedule\n" +
+		`{"schedule":"group-mention","data":{"targets":["A","B"],"mode":"parallel","text":"请你们各自独立作答"}}` + "\n```"
+	promptMentionPrivate = "```cb-schedule\n" +
+		`{"schedule":"group-mention","data":{"targets":["成员名"],"private":true,"text":"只有该成员能看到的内容"}}` + "\n```"
+	promptGroupEndExample = "```cb-schedule\n" + `{"schedule":"group-end"}` + "\n```"
+	promptGoalDoneExample = "```cb-schedule\n" + `{"schedule":"goal-satisfied"}` + "\n```"
+)
 
 // HostMemberInfo is one member as presented to the host: the display name it
 // may route to, plus the context that makes routing sensible (decision #39).
@@ -132,16 +160,16 @@ func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 	b.WriteString("  - 具体工作（写代码、改文件、跑命令、查资料等）交给合适的成员去做——点名时把要求写清楚，不要自己先做完再通知他们；严禁使用你自带的 Agent/subagent/wait 工具私自模拟或替代群成员执行。\n")
 	b.WriteString("  - 例外：群内没有其他成员，或用户本轮明确要求你本人直接执行/由你启动子任务（如 /cb-* 命令等）时，由你自己完成。\n")
 	b.WriteString(selfIdentityLine(selfName))
-	b.WriteString("每次发言必须包含一个路由标签，指定接下来该谁发言，并把你对他们说的话写在标签里：\n")
-	b.WriteString("  <clawbench-mention targets=\"成员名\">给该成员的指令</clawbench-mention>\n")
-	b.WriteString("可一次点名多个成员（逗号分隔），默认**串行**：他们按顺序依次发言，后发言者能看到前者本轮内容。\n")
-	b.WriteString("  <clawbench-mention targets=\"A,B\">请分别表态</clawbench-mention>\n")
-	b.WriteString("若你希望多人**同时**发言、各自独立互不影响（并发执行也更快），加 mode=\"parallel\"：\n")
-	b.WriteString("  <clawbench-mention targets=\"A,B\" mode=\"parallel\">请你们各自独立作答</clawbench-mention>\n")
+	b.WriteString("每次发言必须包含一个路由块（cb-schedule 围栏代码块，内容是给该成员的指令写在 data.text 里），指定接下来该谁发言：\n")
+	b.WriteString(promptMentionExample + "\n")
+	b.WriteString("可一次点名多个成员（targets 数组里放多个名字），默认**串行**：他们按顺序依次发言，后发言者能看到前者本轮内容。\n")
+	b.WriteString(promptMentionMulti + "\n")
+	b.WriteString("若你希望多人**同时**发言、各自独立互不影响（并发执行也更快），在 data 里加 \"mode\":\"parallel\"：\n")
+	b.WriteString(promptMentionParallel + "\n")
 	b.WriteString("如何选择：需要**互相补充、层层深入、后发言者回应前者**时用串行（默认）；需要**彼此不受影响的独立意见**时用 parallel——例如独立评审、各自出方案、分别估算，或你不希望后发言者被前者的观点带偏。\n")
-	b.WriteString("当讨论已充分、可以收敛时，输出结束标签：\n")
-	b.WriteString("  <clawbench-group-end/>\n")
-	b.WriteString("在结束标签之后，必须再写一段简短的讨论结论（最终汇总），供用户阅读。\n")
+	b.WriteString("当讨论已充分、可以收敛时，输出结束块：\n")
+	b.WriteString(promptGroupEndExample + "\n")
+	b.WriteString("在结束块之后，必须再写一段简短的讨论结论（最终汇总），供用户阅读。\n")
 	b.WriteString("注意：你本人不在可点名名单里，**不要点名你自己**——只能点名下列其他成员（点名 targets 中只填成员名，不要包含括号及特长说明）。\n")
 	// The routable list contains only members that can actually speak right now:
 	// a disabled member is dropped here (and named separately below), so the host
@@ -179,14 +207,14 @@ func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 
 	// Private notes (密送): a way to tell ONE participant something the others
 	// must not see. It is the SAME tag with the `private` attribute. Documented
-	// only here (not in the summary prompt, where tags are ignored) and only
+	// only here (not in the summary prompt, where blocks are ignored) and only
 	// when there is someone to address.
 	b.WriteString("\n可选：密送（只给个别成员看，其他成员看不到）\n")
-	b.WriteString("若你想对个别成员或用户单独交代、不希望其他人看到，改用 private 属性：\n")
-	b.WriteString("  <clawbench-mention targets=\"成员名\" private>只有该成员能看到的内容</clawbench-mention>\n")
-	b.WriteString("targets 可写多个，用逗号分隔，如 targets=\"A,B\"；targets=\"" + userTarget + "\" 即密送给用户。\n")
+	b.WriteString("若你想对个别成员或用户单独交代、不希望其他人看到，在 data 里加 \"private\":true：\n")
+	b.WriteString(promptMentionPrivate + "\n")
+	b.WriteString("targets 可写多个名字，如 [\"A\",\"B\"]；[\"" + userTarget + "\"] 即密送给用户。\n")
 	b.WriteString("密送可以发给本轮未被点名的成员：会在该成员下次被点名时送达。\n")
-	b.WriteString("公共指令（所有被点名者都能看到）照常写在不带 private 的标签里，密送可与它并存。\n")
+	b.WriteString("公共指令（所有被点名者都能看到）照常写在不带 private 的块里，密送可与它并存。\n")
 	b.WriteString("成员之间**不能**互发密送——需要让某人知道什么，由你转达或公开说明。\n")
 	return b.String()
 }
@@ -212,17 +240,17 @@ func BuildMemberSystemPrompt(members []HostMemberInfo, selfName, hostName string
 	b.WriteString("\n\n[群聊成员] 你是一个多专家群聊中的**参与者**，**不是主持人**。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("主持人负责控场、点名和汇总；你只负责在被点名时，就当前话题发表你自己的看法。\n")
-	b.WriteString("你**不要**替主持人安排别人发言，也**不要**输出以下协议标签（那是主持人专用的，你输出会打乱秩序）：\n")
-	b.WriteString("  <clawbench-mention …>…</clawbench-mention>\n")
-	b.WriteString("  <clawbench-group-end/>\n")
+	b.WriteString("你**不要**替主持人安排别人发言，也**不要**输出以下路由块（那是主持人专用的，你输出会打乱秩序）：\n")
+	b.WriteString("  " + promptMentionExample + "\n")
+	b.WriteString("  " + promptGroupEndExample + "\n")
 	b.WriteString("发言要求：紧扣话题、简洁、直接给出你的观点；不要复述或模仿主持人的指令格式。\n")
 	// The one private channel a member DOES have. Stating it explicitly keeps a
-	// member from writing private tags to peers, which the orchestrator drops
+	// member from writing private blocks to peers, which the orchestrator drops
 	// silently (noteAllowed) — a silent drop the model would otherwise read as
 	// "it worked". The host is named concretely (see hostName above).
 	if host := strings.TrimSpace(hostName); host != "" {
-		b.WriteString("若你有话只能让主持人或用户看到，用密送（给标签加 private 属性，targets 写主持人「" + host + "」或用户「" + groupUserTarget() + "」）：\n")
-		b.WriteString("  <clawbench-mention targets=\"" + host + "\" private>只给主持人看的话</clawbench-mention>\n")
+		b.WriteString("若你有话只能让主持人或用户看到，用密送（data 里加 \"private\":true，targets 写主持人「" + host + "」或用户「" + groupUserTarget() + "」）：\n")
+		b.WriteString("```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"" + host + "\"],\"private\":true,\"text\":\"只给主持人看的话\"}}\n```\n")
 		b.WriteString("**不要**给其他成员发密送——成员之间不传递私密信息，会被系统丢弃。\n")
 	}
 
@@ -245,7 +273,7 @@ func BuildHostSummaryPrompt(selfName string, members []HostMemberInfo) string {
 	b.WriteString("\n\n[群聊主持人] 讨论轮数已达上限，现在只做收尾。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("请直接写一段简短的讨论结论（最终汇总），总结各成员观点与你的判断，供用户阅读。\n")
-	b.WriteString("不要再输出任何路由标签或结束标签。\n")
+	b.WriteString("不要再输出任何路由块或结束块。\n")
 	b.WriteString("参与成员：")
 	b.WriteString(renderMemberList(members))
 	b.WriteString("。\n")
@@ -270,24 +298,24 @@ func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) stri
 	b.WriteString("\n\n[自由群聊] 你是一个多专家自由群聊中的参与者，没有主持人，大家平等对话。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("轮到你时，直接就当前话题发表你的看法即可（简洁、直接）。\n")
-	b.WriteString("如果你希望某位成员接着发言（补充、反驳、回应你），就把话筒递给他——在你的发言里写：\n")
-	b.WriteString("  <clawbench-mention targets=\"成员名\">你想对他说的话</clawbench-mention>\n")
-	b.WriteString("可一次 @ 多个成员（逗号分隔），默认**串行**：他们会依次发言，后发言者能看到前者本轮内容。\n")
-	b.WriteString("  <clawbench-mention targets=\"A,B\">请你们分别表态</clawbench-mention>\n")
-	b.WriteString("若你希望多人**同时**发言、各自独立互不影响（并发执行也更快），加 mode=\"parallel\"：\n")
-	b.WriteString("  <clawbench-mention targets=\"A,B\" mode=\"parallel\">请你们各自独立作答</clawbench-mention>\n")
+	b.WriteString("如果你希望某位成员接着发言（补充、反驳、回应你），就把话筒递给他——在你的发言里写一个路由块（cb-schedule 围栏代码块，想对他说的话写在 data.text 里）：\n")
+	b.WriteString(promptMentionExample + "\n")
+	b.WriteString("可一次 @ 多个成员（targets 数组里放多个名字），默认**串行**：他们会依次发言，后发言者能看到前者本轮内容。\n")
+	b.WriteString(promptMentionMulti + "\n")
+	b.WriteString("若你希望多人**同时**发言、各自独立互不影响（并发执行也更快），在 data 里加 \"mode\":\"parallel\"：\n")
+	b.WriteString(promptMentionParallel + "\n")
 	b.WriteString("如何选择：需要**互相补充、层层深入、后发言者回应前者**时用串行（默认）；需要**彼此不受影响的独立意见**时用 parallel——例如独立评审、各自出方案、分别估算，或你不希望后发言者被前者的观点带偏。\n")
-	b.WriteString("**如果没有人需要继续说，就不要输出任何 mention 标签**——讨论到此自然结束。\n")
+	b.WriteString("**如果没有人需要继续说，就不要输出任何路由块**——讨论到此自然结束。\n")
 	b.WriteString("你也可以 @ " + groupUserTarget() + "（即用户本人）把话筒交回给用户，用户回复后讨论继续。\n")
-	// Private notes: same tag with the `private` attribute. Delivered on the
+	// Private notes: the same mention block with "private": true. Delivered on the
 	// target's next turn (the group_pending_bcc contract), so a note to someone
 	// not yet speaking still lands.
 	//
 	// Free mode has NO host, so every pair is allowed here (noteAllowed returns
 	// true unconditionally) — unlike the host-mode member prompt, which limits a
 	// member to the host and the user.
-	b.WriteString("可选：密送（只给个别成员看，其他成员看不到）——给标签加 private 属性：\n")
-	b.WriteString("  <clawbench-mention targets=\"成员名\" private>只有该成员能看到的内容</clawbench-mention>\n")
+	b.WriteString("可选：密送（只给个别成员看，其他成员看不到）——data 里加 \"private\":true：\n")
+	b.WriteString(promptMentionPrivate + "\n")
 	b.WriteString("本群没有主持人，你可以密送给任何成员或用户。\n")
 
 	b.WriteString(othersLine(members, selfName))
@@ -304,10 +332,10 @@ func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) stri
 
 // BuildCruiseHostAddendum is appended to the HOST's system prompt when the group
 // runs in AUTO-CRUISE mode. It changes the END rule: the host's
-// <clawbench-group-end/> no longer ends the discussion directly — it triggers a
+// `group-end` block no longer ends the discussion directly — it triggers a
 // system confirmation round in which the host is asked whether the goal is met,
-// and only <clawbench-goal-satisfied/> actually ends it. An UNSOLICITED
-// <clawbench-goal-satisfied/> does not end it either (it just triggers the same
+// and only the `goal-satisfied` block actually ends it. An UNSOLICITED
+// `goal-satisfied` block does not end it either (it just triggers the same
 // confirmation round), so the host is told to wait to be asked. Without this
 // addendum the host keeps emitting group-end expecting to stop, and the
 // confirmation would look like an error to it.
@@ -323,11 +351,11 @@ func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) stri
 func BuildCruiseHostAddendum() string {
 	var b strings.Builder
 	b.WriteString("\n\n[自动巡航模式] 本群已开启自动巡航：讨论将持续进行，直到你（主持人）确认任务已完成。\n")
-	b.WriteString("注意：巡航模式下 <clawbench-group-end/> **不再直接结束讨论**——它会让系统向你发起一次「完成确认」，由你判断是否真正完成。\n")
+	b.WriteString("注意：自动巡航模式下结束块（\n" + promptGroupEndExample + "\n）**不再直接结束讨论**——它会让系统向你发起一次「完成确认」，由你判断是否真正完成。\n")
 	b.WriteString("当系统向你确认时：\n")
-	b.WriteString("  - 若你认为已经满足用户的要求，输出结束信号：<clawbench-goal-satisfied/>，**并在同一条回复里写出最终结论**（供用户阅读，不要再点名）。\n")
-	b.WriteString("  - 若尚未完成，就照常点名（<clawbench-mention targets=\"…\">）继续推进，不要输出 goal-satisfied。\n")
-	b.WriteString("不要主动输出 <clawbench-goal-satisfied/>——只有系统向你确认时才判断；提前输出不会结束讨论，只会再触发一次确认。\n")
+	b.WriteString("  - 若你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n**并在同一条回复里写出最终结论**（供用户阅读，不要再点名）。\n")
+	b.WriteString("  - 若尚未完成，就照常点名（输出路由块）继续推进，不要输出 goal-satisfied 块。\n")
+	b.WriteString("不要主动输出完成块——只有系统向你确认时才判断；提前输出不会结束讨论，只会再触发一次确认。\n")
 	b.WriteString("巡航期间**不要向用户提问**——不要写 ask 卡片块（{\"card\":\"ask\",…}），也不要用大白话问「要不要继续」「先做哪个」之类的选择；用户不会立即回复，所有不明确之处请自己按最合理的方案定下来并在结论里说明你选了什么、为什么。\n")
 	b.WriteString("点名成员和写结论是你的本职：能派活就先派活，派完在正文里说明你替用户做了什么决定即可。\n")
 	b.WriteString("请持续组织成员推进工作，直到确实完成，不要为了收工而过早确认。\n")
@@ -337,13 +365,13 @@ func BuildCruiseHostAddendum() string {
 // BuildCruiseFreeMemberAddendum is appended to a FREE-mode member's system
 // prompt when the group runs in AUTO-CRUISE mode. It teaches the completion
 // declaration: a member that judges the goal met emits
-// <clawbench-goal-satisfied/>. It also forbids asking the user, since the floor
+// a `goal-satisfied` block. It also forbids asking the user, since the floor
 // never returns to the human while cruising.
 func BuildCruiseFreeMemberAddendum() string {
 	var b strings.Builder
 	b.WriteString("\n\n[自动巡航模式] 本群已开启自动巡航：讨论将持续进行，直到至少半数成员确认任务已完成。\n")
-	b.WriteString("如果你认为已经满足用户的要求，输出结束信号：<clawbench-goal-satisfied/>（可与你的发言并存）。\n")
-	b.WriteString("如果尚未完成，继续正常讨论与 @ 接力，不要输出 goal-satisfied。\n")
+	b.WriteString("如果你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n（可与你的发言并存）。\n")
+	b.WriteString("如果尚未完成，继续正常讨论与 @ 接力，不要输出 goal-satisfied 块。\n")
 	b.WriteString("巡航期间**不要向用户提问**——用户不会立即回复，所有不明确之处请通过探索、实验、思考与讨论自行决定。\n")
 	return b.String()
 }
@@ -355,7 +383,7 @@ func BuildCruiseFreeMemberAddendum() string {
 // into the participants' context for that round.
 //
 // freeMode selects the wording: a free member is asked to evaluate and emit
-// <clawbench-goal-satisfied/>; the host is asked to either confirm (goal tag,
+// the `goal-satisfied` block; the host is asked to either confirm (goal block,
 // with the final conclusion written in the SAME reply) or keep routing. Both
 // variants forbid asking the user.
 //
@@ -372,14 +400,14 @@ func BuildCruiseConfirmPrompt(freeMode bool) string {
 	b.WriteString("所有不明确之处，请通过自主探索、实验、思考与讨论自行决定。\n")
 	b.WriteString("请评估：当前任务是否已经满足了用户最初的要求？\n")
 	if freeMode {
-		b.WriteString("若仍存在遗留工作没有完成，不要输出 <clawbench-goal-satisfied/>。\n")
-		b.WriteString("若确认已完成，输出 <clawbench-goal-satisfied/>；否则继续推进尚未完成的部分。\n")
+		b.WriteString("若仍存在遗留工作没有完成，不要输出完成块。\n")
+		b.WriteString("若确认已完成，输出完成块：\n" + promptGoalDoneExample + "\n若尚未完成，继续推进尚未完成的部分。\n")
 		b.WriteString("本轮只做表态，不要 @ 任何人。\n")
 	} else {
-		b.WriteString("若仍存在遗留工作没有完成（未改完的代码、未跑通的验证、未处理的报错、未回答的问题等），不要输出 <clawbench-goal-satisfied/>：点名合适的成员去完成（若群内没有其他成员，则由你自己完成），他们完成后再确认。\n")
-		b.WriteString("若确认已完成：输出 <clawbench-goal-satisfied/>，**并在同一条回复里直接写出最终结论**（汇总各成员观点与你的判断，供用户阅读，不要再提问或点名）。\n")
-		b.WriteString("例外：若你上一条回复已经写出了完整的最终结论，本轮只需输出 <clawbench-goal-satisfied/> 并加一句确认（如「结论同上」），**不要重复展开**。\n")
-		b.WriteString("若尚未完成，照常点名下一批成员（<clawbench-mention targets=\"…\">）继续推进，不要输出 goal-satisfied。\n")
+		b.WriteString("若仍存在遗留工作没有完成（未改完的代码、未跑通的验证、未处理的报错、未回答的问题等），不要输出完成块：点名合适的成员去完成（若群内没有其他成员，则由你自己完成），他们完成后再确认。\n")
+		b.WriteString("若确认已完成：输出完成块：\n" + promptGoalDoneExample + "\n**并在同一条回复里直接写出最终结论**（汇总各成员观点与你的判断，供用户阅读，不要再提问或点名）。\n")
+		b.WriteString("例外：若你上一条回复已经写出了完整的最终结论，本轮只需输出完成块并加一句确认（如「结论同上」），**不要重复展开**。\n")
+		b.WriteString("若尚未完成，照常点名下一批成员（输出路由块，例如 " + promptMentionExample + "）继续推进，不要输出 goal-satisfied 块。\n")
 	}
 	return b.String()
 }
@@ -396,8 +424,8 @@ func BuildCruiseConfirmPrompt(freeMode bool) string {
 // session's cruise switch is on. It teaches the lone AI three things it cannot
 // infer: the conversation will not return to the user until it confirms
 // completion, it must not ask the user questions, and the completion signal is
-// <clawbench-goal-satisfied/> — emitted ONLY when the system asks (an
-// unsolicited tag does not end the run).
+// a `goal-satisfied` block — emitted ONLY when the system asks (an
+// unsolicited block does not end the run).
 //
 // It is prepended to the turn PROMPT (not the system prompt) on purpose: a CLI
 // resume does not necessarily re-send the system prompt (see
@@ -409,8 +437,8 @@ func BuildCruiseSingleAddendum() string {
 	b.WriteString("\n\n[自动巡航模式] 本会话已开启自动巡航：在你（AI）确认任务已完成之前，对话不会交回用户。\n")
 	b.WriteString("请持续自主推进用户的要求，直到确实完成，不要为了收工而过早收尾。\n")
 	b.WriteString("巡航期间不要向用户提问，也不要等待用户确认——所有不明确之处，请通过自主探索、实验与思考自行决定。\n")
-	b.WriteString("当系统向你发起「完成确认」时，若你认为已经满足用户的要求，输出结束信号 <clawbench-goal-satisfied/>，并在同一条回复里写出最终结论；若尚未完成，就继续推进尚未完成的部分，不要输出该信号。\n")
-	b.WriteString("不要主动输出 <clawbench-goal-satisfied/>——只有系统向你确认时才判断（提前输出不算数）。\n")
+	b.WriteString("当系统向你发起「完成确认」时，若你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n并在同一条回复里写出最终结论；若尚未完成，就继续推进尚未完成的部分，不要输出该块。\n")
+	b.WriteString("不要主动输出完成块——只有系统向你确认时才判断（提前输出不算数）。\n")
 	return b.String()
 }
 
@@ -431,9 +459,9 @@ func BuildCruiseSingleConfirmPrompt() string {
 	b.WriteString("\n\n[自动巡航·完成确认] 当前没有新的用户消息，请不要向用户提问，也不要等待用户确认。\n")
 	b.WriteString("所有不明确之处，请通过自主探索、实验、思考自行决定。\n")
 	b.WriteString("请评估：当前任务是否已经满足了用户最初的要求？\n")
-	b.WriteString("若仍存在遗留工作没有完成（未改完的代码、未跑通的验证、未处理的报错、未回答的问题等），请先继续完成它们，不要输出 <clawbench-goal-satisfied/>。\n")
-	b.WriteString("若确认已完成：输出 <clawbench-goal-satisfied/>，并在同一条回复里直接写出最终结论（供用户阅读，不要再提问）。\n")
-	b.WriteString("例外：若你上一条回复已经写出了完整的最终结论，本轮只需输出 <clawbench-goal-satisfied/> 并加一句确认（如「结论同上」），不要重复展开。\n")
+	b.WriteString("若仍存在遗留工作没有完成（未改完的代码、未跑通的验证、未处理的报错、未回答的问题等），请先继续完成它们，不要输出完成块。\n")
+	b.WriteString("若确认已完成：输出完成块：\n" + promptGoalDoneExample + "\n并在同一条回复里直接写出最终结论（供用户阅读，不要再提问）。\n")
+	b.WriteString("例外：若你上一条回复已经写出了完整的最终结论，本轮只需输出完成块并加一句确认（如「结论同上」），不要重复展开。\n")
 	b.WriteString("若尚未完成：继续推进尚未完成的部分，不要输出 goal-satisfied。\n")
 	return b.String()
 }

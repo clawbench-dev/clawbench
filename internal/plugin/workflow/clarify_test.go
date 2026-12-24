@@ -11,15 +11,15 @@ import (
 // 后的多轮提问行为（没有轮次上限；定时运行不进入等待）。
 
 func TestClarifyTags(t *testing.T) {
-	require.True(t, hasClarifyDone(`好的。<clawbench-clarify-done/>`))
-	require.True(t, hasClarifyDone(`好的。<clawbench-clarify-done>`))
+	require.True(t, hasClarifyDone("好的。\n"+clarifyDoneBlock()))
+	require.True(t, hasClarifyDone("```cb-schedule\n{\"schedule\":\"clarify-done\"\n```"), "JSON 不合格也认（fail-closed）")
 	require.False(t, hasClarifyDone("没有标记"))
+	require.False(t, hasClarifyDone("好的。<clawbench-clarify-done/>"), "旧 XML 标签不再识别")
 
-	require.Equal(t, "好的。", stripClarifyDone("好的。\n\n<clawbench-clarify-done/>"))
-	require.Equal(t, "好的。", stripClarifyDone("好的。<clawbench-clarify-done>"))
-	// 半截标签也不能留给用户看。
-	require.Equal(t, "好的。", stripClarifyDone("好的。<clawbench-clarify-done"))
+	require.Equal(t, "好的。", stripClarifyDone("好的。\n\n"+clarifyDoneBlock()))
+	require.Equal(t, "好的。", stripClarifyDone("好的。\n```cb-schedule\n{\"schedule\":\"clarify-done\"\n```"))
 	require.Equal(t, "原文", stripClarifyDone("原文"))
+	require.Equal(t, "原文 <clawbench-clarify-done/>", stripClarifyDone("原文 <clawbench-clarify-done/>"), "旧 XML 标签原样保留")
 }
 
 // 入口澄清的完整来回：第一轮停在提问 → 用户回答 → 第二轮给出结论和结束标记

@@ -357,7 +357,7 @@ func (e *engine) limit() int {
 
 // finishNode 在写回成功后更新账本、判定出边。
 func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *RunNode, out nodeOutcome) (bool, runResult, bool) {
-	// 路由标签在写回之后统一解析：执行器不一定替我们做（测试的假执行器就不做），
+	// 路由块在写回之后统一解析：执行器不一定替我们做（测试的假执行器就不做），
 	// 真实执行器的产出里标签也还在（cleanNodeOutput 只删正文、不改 Output）。
 	if len(out.Routes) == 0 && out.Output != "" {
 		out.Routes = parseRoutes(out.Output)

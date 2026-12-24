@@ -159,10 +159,23 @@ const acpMockAskMarker = "[mock:ask]"
 const acpMockClarifyMarker = "[mock:clarify]"
 
 // acpMockRoutePrefix makes that turn end with a workflow route tag, e.g.
-// "[mock:route:pass]" replies `<clawbench-route value="pass"/>`. The workflow
+// "[mock:route:pass]" replies a workflow-route cb-schedule block. The workflow
 // engine reads the tag to pick a branch; without it the mock's fixed greeting
 // carries no tag and every route edge is a miss.
 const acpMockRoutePrefix = "[mock:route:"
+
+// mockSchedule wraps one engine-signal JSON object in a cb-schedule fence (the
+// shape internal/blockfence reads), surrounded by newlines so the block stands
+// on its own lines.
+func mockSchedule(payload string) string {
+	return "\n```cb-schedule\n" + payload + "\n```\n"
+}
+
+// mockJSON quotes a string as JSON (mockJSON("a\"b") → `"a\"b"`).
+func mockJSON(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
 
 // routeTagValue returns the workflow route label requested by the prompt.
 func routeTagValue(prompt string) string {
@@ -747,7 +760,7 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	if strings.Contains(userText, acpMockClarifyMarker) && strings.Contains(userText, "人工补充：") {
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
-			Update:    acp.UpdateAgentMessageText("好的，目标已确认：写一份报告。\n<clawbench-clarify-done/>"),
+			Update:    acp.UpdateAgentMessageText("好的，目标已确认：写一份报告。\n" + mockSchedule(`{"schedule":"clarify-done"}`)),
 		}); err != nil {
 			return err
 		}
@@ -814,7 +827,7 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	}
 	response := "Hello! I am a mock ACP agent for E2E testing. I received your message and processed it successfully."
 	if v := routeTagValue(userText); v != "" {
-		response = "Done.\n\n<clawbench-route value=\"" + v + "\"/>"
+		response = "Done.\n\n" + mockSchedule(`{"schedule":"workflow-route","data":{"route":`+mockJSON(v)+`}}`)
 	}
 	if strings.Contains(userText, acpMockLongReplyMarker) {
 		response = strings.Repeat("The quick brown fox jumps over the lazy dog. ", 80)
@@ -1058,7 +1071,7 @@ func groupRoutingReply(sid, prompt string) string {
 		return ""
 	}
 	if routingBudgetExceeded(sid, prompt) {
-		return "讨论差不多了。<clawbench-group-end/>"
+		return "讨论差不多了。" + mockSchedule(`{"schedule":"group-end"}`)
 	}
 	rest := prompt[idx+len(marker):]
 	// The list ends at the first newline (BuildHostSystemPrompt appends "。\n").
@@ -1068,7 +1081,7 @@ func groupRoutingReply(sid, prompt string) string {
 	rest = strings.TrimSuffix(strings.TrimSpace(rest), "。")
 	if rest == "" || strings.HasPrefix(rest, "（") {
 		// No addressable member: end the discussion.
-		return "讨论结束。<clawbench-group-end/> 结论：群内暂无其他成员。"
+		return "讨论结束。" + mockSchedule(`{"schedule":"group-end"}`) + " 结论：群内暂无其他成员。"
 	}
 	// First name only. A roster entry is rendered as "Name（specialty）" and the
 	// entries are joined by "、", so the NAME ends at whichever comes first: the
@@ -1085,7 +1098,7 @@ func groupRoutingReply(sid, prompt string) string {
 	}
 	name := strings.TrimSpace(rest[:end])
 	if name == "" {
-		return "讨论结束。<clawbench-group-end/> 结论：无人可点。"
+		return "讨论结束。" + mockSchedule(`{"schedule":"group-end"}`) + " 结论：无人可点。"
 	}
 	// The host always attaches a private note (密送) to the named member: it
 	// makes the group-chat BCC path exercised by EVERY group e2e (the card must
@@ -1095,9 +1108,9 @@ func groupRoutingReply(sid, prompt string) string {
 	// When the group has no AI members the only name in the list is the user
 	// ("User"), so this routes to the user and notes them — which is exactly
 	// what the user-participation e2e relies on (no extra env needed).
-	reply := "<clawbench-mention targets=\"" + name + "\">请你发表看法。</clawbench-mention>"
+	reply := mockSchedule(`{"schedule":"group-mention","data":{"targets":[` + mockJSON(name) + `],"text":"请你发表看法。"}}`)
 	if os.Getenv("ACP_MOCK_NO_BCC") != "1" {
-		reply += " <clawbench-mention targets=\"" + name + "\" private>SECRET_BCC_FOR_" + name + "</clawbench-mention>"
+		reply += "\n" + mockSchedule(`{"schedule":"group-mention","data":{"targets":[`+mockJSON(name)+`],"private":true,"text":"SECRET_BCC_FOR_`+name+`"}}`)
 	}
 	return reply
 }
@@ -1114,7 +1127,7 @@ func cruiseConfirmReply(prompt string) string {
 	if os.Getenv("ACP_MOCK_NO_CRUISE_CONFIRM") == "1" {
 		return "还没有完成，继续。"
 	}
-	return "任务已完成，验收通过。<clawbench-goal-satisfied/>"
+	return "任务已完成，验收通过。" + mockSchedule(`{"schedule":"goal-satisfied"}`)
 }
 
 // freeMemberReply returns a free-chat mode member's @-mention reply when the
@@ -1147,7 +1160,7 @@ func freeMemberReply(sid, prompt string) string {
 	if name == "" {
 		return "我没有别的要补充了。"
 	}
-	return "<clawbench-mention targets=\"" + name + "\">请你也说说看。</clawbench-mention>"
+	return mockSchedule(`{"schedule":"group-mention","data":{"targets":[` + mockJSON(name) + `],"text":"请你也说说看。"}}`)
 }
 
 // firstOtherMember extracts the first display name after "本群其他成员：" in a

@@ -301,7 +301,7 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	}}
 	g.Edges = []Edge{
 		{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "如果成功"}, Label: "成功"},
-		{ID: "e2", From: "b", To: "a", When: WhenFailure, Condition: Condition{Type: ConditionRoute, Values: []string{"x", "y"}}},
+		{ID: "e2", From: "b", To: "a", When: WhenFailure, Condition: Condition{Type: ConditionPrompt, Prompt: "x 或 y"}},
 	}
 	wf := &Workflow{Name: "流", Description: " 描述 ", Graph: g.normalized()}
 	text := workflowDefinitionText(wf)
@@ -310,7 +310,7 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	require.Contains(t, text, "专家步骤")
 	require.Contains(t, text, "脚本步骤")
 	require.Contains(t, text, "条件：如果成功")
-	require.Contains(t, text, "标签：x/y")
+
 	require.Contains(t, text, "名称：成功")
 
 	w := httptest.NewRecorder()

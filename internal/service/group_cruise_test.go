@@ -80,11 +80,11 @@ func TestCruiseHost_EndTagTriggersConfirmationAndHostConfirms(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A.
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: host thinks it is done -> end tag (triggers confirmation).
-			`差不多了。<clawbench-group-end/>`,
+			"差不多了。" + gEnd,
 			// Round 3: confirmation round -> host confirms.
-			`确认完成。<clawbench-goal-satisfied/>`,
+			"确认完成。" + gGoal,
 		},
 		byName["A"]: {"A 完成了一部分"},
 	}
@@ -133,11 +133,11 @@ func TestCruiseHost_UserMentionDoesNotSpin(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A so the discussion starts.
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: name the USER -> must trigger confirmation, not loop.
-			`你来定。<clawbench-mention targets="User">该你决定了</clawbench-mention>`,
+			"你来定。" + gm("该你决定了", "User"),
 			// Round 3 (confirmation): confirm, ending the turn.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -189,12 +189,12 @@ func TestCruiseHost_UnsolicitedGoalSatisfiedTriggersConfirmation(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: UNSOLICITED declaration, ALONE. It must NOT end directly —
 			// it enters a confirmation round.
-			`都好了。<clawbench-goal-satisfied/>`,
+			"都好了。" + gGoal,
 			// Round 3 (confirmation): confirm.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -235,15 +235,15 @@ func TestCruiseHost_NotConfirmedKeepsRouting(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A.
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: end tag -> triggers confirmation.
-			`差不多了。<clawbench-group-end/>`,
+			"差不多了。" + gEnd,
 			// Round 3 (confirmation): not done -> route to B instead.
-			`还没完。<clawbench-mention targets="B">你接手</clawbench-mention>`,
+			"还没完。" + gm("你接手", "B"),
 			// Round 4: end tag again -> confirmation.
-			`好了。<clawbench-group-end/>`,
+			"好了。" + gEnd,
 			// Round 5 (confirmation): confirm.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 		byName["B"]: {"B 接手做了"},
@@ -283,7 +283,7 @@ func TestCruiseHost_SilentHostBoundedByCap(t *testing.T) {
 	// round therefore always falls back. The cap must stop it.
 	script := map[string][]string{}
 	for range 40 {
-		script[hostID] = append(script[hostID], `结束。<clawbench-group-end/>`)
+		script[hostID] = append(script[hostID], "结束。"+gEnd)
 	}
 	script[byName["A"]] = []string{"A 说"}
 	runner, order := newScriptedRunner(t, groupID, project, script)
@@ -308,7 +308,7 @@ func TestCruiseHost_SilentHostBoundedByCap(t *testing.T) {
 // A host that considers the task done simply writes a closing paragraph with NO
 // routing tag — the most common "hand the floor back" shape in practice. In
 // cruise mode this MUST trigger a confirmation round, exactly like an explicit
-// <clawbench-group-end/>. Before the fix it fell into the consecutive-parse-
+// (group-end block). Before the fix it fell into the consecutive-parse-
 // failure abort (summarize + stop), so cruise never confirmed — the reported
 // "cruise is on but no confirmation round ever happens".
 //
@@ -324,14 +324,14 @@ func TestCruiseHost_UntaggedClosingProseTriggersConfirmation(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: normal routing so the discussion starts.
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: untagged prose -> parse failure #1 (tolerated, fallback).
 			`都差不多了，先汇报一下进展。`,
 			// Round 3: untagged prose again -> escalation. In cruise this is a
 			// confirmation trigger, NOT an abort.
 			`这是最终结论，大家都辛苦了。`,
 			// Round 4 (confirmation round): confirm completion.
-			`确认完成。<clawbench-goal-satisfied/>`,
+			"确认完成。" + gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -412,11 +412,11 @@ func TestCruiseHost_ProseQuestionAfterRouteStillDispatches(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A, then ask the user a question in prose.
-			"先派活。\n\n<clawbench-mention targets=\"A\">先做</clawbench-mention>\n\n**要我继续推进吗？**",
+			"先派活。\n\n" + gm("先做", "A") + "\n\n**要我继续推进吗？**",
 			// Round 2: declare done -> confirmation round.
-			`好了。<clawbench-goal-satisfied/>`,
+			"好了。" + gGoal,
 			// Round 3 (confirmation): confirm.
-			`确认完成。<clawbench-goal-satisfied/>`,
+			"确认完成。" + gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -464,11 +464,11 @@ func TestCruiseHost_ProseQuestionWithoutRouteTriggersConfirmation(t *testing.T) 
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A so the discussion starts.
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: no route, just a question to the human -> confirmation.
 			`我做完了。\n\n要我继续推进吗？`,
 			// Round 3 (confirmation): confirm.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -500,10 +500,9 @@ func TestCruiseHost_AskQuestionCardAfterRouteStillDispatches(t *testing.T) {
 	enableCruise(t, groupID)
 
 	// Round 1: route to A and B in parallel AND ask the user a question.
-	round1 := "先派活。\n\n<clawbench-mention targets=\"A,B\" mode=\"parallel\">各自出方案</clawbench-mention>\n\n另外问一下用户。" +
-		"\n<clawbench-ask-question>\n**首发集**\n先做哪一集？\n- EP01\n- EP02\n</clawbench-ask-question>"
+	round1 := "先派活。\n\n" + gmPar("各自出方案", "A", "B") + "\n\n另外问一下用户。[mock:ask-card]"
 	texts := map[string][]string{
-		hostID:      {round1, `好了。<clawbench-goal-satisfied/>`, `<clawbench-goal-satisfied/>`},
+		hostID:      {round1, "好了。" + gGoal, gGoal},
 		byName["A"]: {"A 出了方案"},
 		byName["B"]: {"B 出了方案"},
 	}
@@ -529,8 +528,9 @@ func TestCruiseHost_AskQuestionCardAfterRouteStillDispatches(t *testing.T) {
 			text = seq[i]
 		}
 		content := `{"blocks":[{"type":"text","text":` + jsonQuote(text) + `}]}`
-		if strings.Contains(text, "<clawbench-ask-question>") {
-			// Persist the CONVERTED form, which is what memberAskedQuestion reads.
+		if strings.Contains(text, "[mock:ask-card]") {
+			// Persist the CONVERTED form (the ask card block), which is what
+			// memberAskedQuestion reads.
 			content = askQuestionBlocks(text)
 		}
 		if _, err := AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
@@ -580,13 +580,13 @@ func TestRouteHasDispatchableMembers(t *testing.T) {
 		want bool
 	}{
 		{"no route", "没有标签", false},
-		{"live member", `<clawbench-mention targets="A">做</clawbench-mention>`, true},
-		{"disabled member only", `<clawbench-mention targets="B">做</clawbench-mention>`, false},
-		{"user only", `<clawbench-mention targets="User">你来定</clawbench-mention>`, false},
-		{"unknown name only", `<clawbench-mention targets="Nope">做</clawbench-mention>`, false},
-		{"host only", `<clawbench-mention targets="Host">我自己来</clawbench-mention>`, false},
-		{"mixed user and member", `<clawbench-mention targets="User,A">都来</clawbench-mention>`, true},
-		{"private note only", `<clawbench-mention targets="A" private>悄悄说</clawbench-mention>`, false},
+		{"live member", gm("做", "A"), true},
+		{"disabled member only", gm("做", "B"), false},
+		{"user only", gm("你来定", "User"), false},
+		{"unknown name only", gm("做", "Nope"), false},
+		{"host only", gm("我自己来", "Host"), false},
+		{"mixed user and member", gm("都来", "User", "A"), true},
+		{"private note only", gmPriv("悄悄说", "A"), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -623,11 +623,11 @@ func TestCruiseHost_ProseQuestionIgnoresMemberQuestions(t *testing.T) {
 		hostID: {
 			// Round 1: the ONLY question is inside the mention span, and it is
 			// the last thing in the message.
-			"派活。\n\n<clawbench-mention targets=\"A\">这个方案行不行？</clawbench-mention>",
+			"派活。\n\n" + gm("这个方案行不行？", "A"),
 			// Round 2: real end tag -> confirmation.
-			`差不多了。<clawbench-group-end/>`,
+			"差不多了。" + gEnd,
 			// Round 3 (confirmation): confirm.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -672,8 +672,8 @@ func TestHostAsksUserInProse(t *testing.T) {
 		// rhetorical question must NOT count, or every routing turn would divert.
 		{"question not on the last line", "为什么没挡住？\n\n我已经修好了，派 A 继续。", false},
 		// A mention span ends with `>`, so it can never be the last-line question.
-		{"question inside a mention span", `<clawbench-mention targets="A">这个方案行不行？</clawbench-mention>`, false},
-		{"question inside a mention then routed", "要我继续吗？\n\n<clawbench-mention targets=\"A\">继续做</clawbench-mention>", false},
+		{"question inside a mention span", gm("这个方案行不行？", "A"), false},
+		{"question inside a mention then routed", "要我继续吗？\n\n" + gm("继续做", "A"), false},
 		// A code span ends with a backtick, so the suffix test fails as desired.
 		{"question in a code fence", "看这段：\n\n```\nls -la?\n```", false},
 		{"question in inline code", "路径是 `ls -la?` 那个。", false},
@@ -706,7 +706,7 @@ func TestCruiseOff_HostQuestionHandsFloorBack(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			`我做完了一版。\n\n要我继续吗？`,
 		},
 		byName["A"]: {"A 做了"},
@@ -734,8 +734,8 @@ func TestCruiseHost_OffEndsDirectly(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
-			`结束。<clawbench-group-end/> 结论。`,
+			gm("先做", "A"),
+			"结束。" + gEnd + " 结论。",
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -774,7 +774,7 @@ func TestCruiseFree_ConfirmationReachesHalf(t *testing.T) {
 
 	script := map[string][]string{
 		// Discussion seed (user mentions nobody -> both speak).
-		byName["A"]: {"A 说", `<clawbench-goal-satisfied/>`},
+		byName["A"]: {"A 说", gGoal},
 		byName["B"]: {"B 说", "B 觉得还不行"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
@@ -846,7 +846,7 @@ func TestCruiseFree_EarlierVoteDoesNotCount(t *testing.T) {
 	// A: seed vote, then its confirmation turn ERRORS (no output written).
 	// B: never votes.
 	script := map[string][]string{
-		byName["A"]: {`完成 <clawbench-goal-satisfied/>`},
+		byName["A"]: {"完成 " + gGoal},
 		byName["B"]: {"B 说", "B 说"},
 	}
 	base, order := freeScriptedRunner(t, project, groupID, script)
@@ -887,8 +887,8 @@ func TestCruiseFree_ThreeMembersTwoVotesConfirms(t *testing.T) {
 	enableCruise(t, groupID)
 
 	script := map[string][]string{
-		byName["A"]: {"A 说", `<clawbench-goal-satisfied/>`},
-		byName["B"]: {"B 说", `<clawbench-goal-satisfied/>`},
+		byName["A"]: {"A 说", gGoal},
+		byName["B"]: {"B 说", gGoal},
 		byName["C"]: {"C 说", "C 保留意见"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
@@ -919,10 +919,10 @@ func TestCruiseFree_ConfirmRoundDiscardsMentions(t *testing.T) {
 
 	script := map[string][]string{
 		// Seed: A @s B so B speaks; B says plain.
-		byName["A"]: {`<clawbench-mention targets="B">B 补充</clawbench-mention>`, `<clawbench-goal-satisfied/>`},
+		byName["A"]: {gm("B 补充", "B"), gGoal},
 		// B, during confirmation, @s A. That must be discarded (no extra A turn);
 		// A's confirmation vote alone reaches the 1/2 threshold and ends the turn.
-		byName["B"]: {"B 补充", `<clawbench-mention targets="A">A 你再看</clawbench-mention>`},
+		byName["B"]: {"B 补充", gm("A 你再看", "A")},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
@@ -978,8 +978,8 @@ func TestCruiseFree_UserMentionDoesNotHandBack(t *testing.T) {
 
 	script := map[string][]string{
 		// A hands the floor to the user; in cruise this must be ignored.
-		byName["A"]: {`<clawbench-mention targets="User">你来定</clawbench-mention>`, `<clawbench-goal-satisfied/>`},
-		byName["B"]: {"B 说", `<clawbench-goal-satisfied/>`},
+		byName["A"]: {gm("你来定", "User"), gGoal},
+		byName["B"]: {"B 说", gGoal},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
@@ -1047,12 +1047,12 @@ func TestCruiseHost_SwitchToggledMidTurnTakesEffect(t *testing.T) {
 		hostID: {
 			// Round 1: route to A. The runner flips cruise ON while this turn
 			// runs (see the wrapper below).
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
+			gm("先做", "A"),
 			// Round 2: end tag. Cruise is now ON, so this must trigger a
 			// confirmation round rather than ending the turn.
-			`差不多了。<clawbench-group-end/>`,
+			"差不多了。" + gEnd,
 			// Round 3 (confirmation): confirm.
-			`<clawbench-goal-satisfied/>`,
+			gGoal,
 		},
 		byName["A"]: {"A 做了"},
 	}
@@ -1221,8 +1221,8 @@ func TestCruiseHost_PermanentConfirmFailureStops(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">先做</clawbench-mention>`,
-			`差不多了。<clawbench-group-end/>`,
+			gm("先做", "A"),
+			"差不多了。" + gEnd,
 		},
 		byName["A"]: {"A 完成了一部分"},
 	}

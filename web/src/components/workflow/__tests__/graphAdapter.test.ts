@@ -60,15 +60,6 @@ describe('templates prefill the default agent', () => {
 
 
 describe('revision: condition prompt, auto approve, node overrides', () => {
-  it('migrates legacy route conditions to an editable condition prompt', () => {
-    const edge = normalizeEdgeData({
-      id: 'e1', from: 'a', to: 'b', when: 'success',
-      condition: { type: 'route', values: ['需修改', '没问题'] },
-      maxLoops: 3,
-    } as never)
-    expect(edge.condition).toEqual({ type: 'prompt', prompt: '需修改 或 没问题' })
-  })
-
   it('keeps condition prompt text as typed', () => {
     const edge = normalizeEdgeData({
       id: 'e1', from: 'a', to: 'b', when: 'success',
@@ -108,12 +99,12 @@ describe('condition prompt is only kept when the source is an agent', () => {
     expect(edge.condition).toEqual({ type: 'none', prompt: '' })
   })
 
-  it('drops a legacy route condition on an edge leaving a script node', () => {
+  it('drops a condition prompt on an edge leaving a script node', () => {
     const edge = normalizeEdgeData({
       id: 'e1', from: 's', to: 'a', when: 'success',
-      condition: { type: 'route', values: ['需修改'] },
+      condition: { type: 'prompt', prompt: '需修改' },
       maxLoops: 3,
-    } as never, false)
+    }, false)
     expect(edge.condition).toEqual({ type: 'none', prompt: '' })
   })
 

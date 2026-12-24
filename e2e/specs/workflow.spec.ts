@@ -416,7 +416,7 @@ test.describe('Workflow P3 — loop cap', () => {
 const CLARIFY_GRAPH: Graph = {
   version: 1,
   nodes: [
-    { ...agentNode('q1', '澄清', 80, '先问清楚要做什么。\n\n[mock:clarify]\n\n{{input}}'), clarify: true },
+    { ...agentNode('q1', '澄清', 80, '先问清楚要做什么。\n\n[mock:clarify]\n\n{{input}}'), allowQuestion: true },
     agentNode('q2', '执行', 360, '按确认的目标执行。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'q1', 'q2')],
@@ -443,6 +443,6 @@ test.describe('Workflow P6 — entry clarification', () => {
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
     await expect(page.getByText('执行', { exact: true }).first()).toBeVisible({ timeout: 10000 })
     // 结束标记是引擎标记，不能漏进气泡。
-    await expect(page.getByText('<clawbench-clarify-done').first()).toHaveCount(0)
+    await expect(page.locator('.chat-message.assistant').last()).not.toContainText('clarify-done')
   })
 })

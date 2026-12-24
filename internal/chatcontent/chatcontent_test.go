@@ -25,7 +25,7 @@ func TestPreview(t *testing.T) {
 	assert.Equal(t, "plain answer", Preview("plain answer", false))
 	assert.Equal(t, "the conclusion", Preview(`{"blocks":[{"type":"tool_use","name":"Bash"},{"type":"text","text":"the conclusion"}]}`, false))
 
-	tagged := `{"blocks":[{"type":"text","text":"公开内容 <clawbench-mention targets=\"A\" private>SECRET</clawbench-mention>"}]}`
+	tagged := "{\"blocks\":[{\"type\":\"text\",\"text\":\"公开内容\\n```cb-schedule\\n{\\\"schedule\\\":\\\"group-mention\\\",\\\"data\\\":{\\\"targets\\\":[\\\"A\\\"],\\\"private\\\":true,\\\"text\\\":\\\"SECRET\\\"}}\\n```\"}]}"
 	assert.NotContains(t, Preview(tagged, true), "SECRET", "a group preview must not leak a private mention")
 	assert.Contains(t, Preview(tagged, false), "SECRET")
 }
