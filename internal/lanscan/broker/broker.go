@@ -1,4 +1,12 @@
-package lanscan
+// Package lanscanbroker 是「客户端代扫」的服务端中转：服务端自己扫不到客户端
+// 那边的网段（手机在内网、服务端在公网），所以「扫客户端所在网段」要推一条 WS
+// 事件给一台在线客户端，等它扫完用鉴权过的 HTTP 接口把结果交回来。形状与
+// internal/plugin/browser 完全一致。
+//
+// 单独成包是为了依赖方向：它要引 internal/ws（进而拖进 ai / i18n / yaml /
+// 图片解码器），而这些只有服务端用得上。扫描本身的实现在父包
+// internal/lanscan，桥接器（cmd/bridge）只引那一个。
+package lanscanbroker
 
 import (
 	"context"
@@ -10,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/lanscan"
 	"clawbench/internal/ws"
 )
 
@@ -56,10 +65,10 @@ type Command struct {
 
 // ClientResult 是客户端交回的扫描结果。
 type ClientResult struct {
-	ID     string  `json:"id"`
-	OK     bool    `json:"ok"`
-	Result *Result `json:"result,omitempty"`
-	Error  string  `json:"error,omitempty"`
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result *lanscan.Result `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
 }
 
 type pendingScan struct {
@@ -197,16 +206,16 @@ func (b *Broker) SetHooksForTest(
 }
 
 // Request 请一台在线客户端扫 cidr，阻塞到它交回结果、超时或服务退出。
-func (b *Broker) Request(ctx context.Context, cidr string) (Result, error) {
+func (b *Broker) Request(ctx context.Context, cidr string) (lanscan.Result, error) {
 	clients := capableClients(b.onlineClients())
 	if len(clients) == 0 {
-		return Result{}, ErrNoClient
+		return lanscan.Result{}, ErrNoClient
 	}
 
 	b.mu.Lock()
 	if b.closing {
 		b.mu.Unlock()
-		return Result{}, ErrShuttingDown
+		return lanscan.Result{}, ErrShuttingDown
 	}
 	id := newScanID()
 	p := &pendingScan{decided: make(chan ClientResult, 1)}
@@ -229,7 +238,7 @@ func (b *Broker) Request(ctx context.Context, cidr string) (Result, error) {
 		}
 	}
 	if !sent {
-		return Result{}, ErrNoClient
+		return lanscan.Result{}, ErrNoClient
 	}
 
 	timer := time.NewTimer(timeout)
@@ -238,23 +247,23 @@ func (b *Broker) Request(ctx context.Context, cidr string) (Result, error) {
 	select {
 	case res := <-p.decided:
 		if p.shutdown {
-			return Result{}, ErrShuttingDown
+			return lanscan.Result{}, ErrShuttingDown
 		}
 		if !res.OK {
 			msg := res.Error
 			if msg == "" {
 				msg = "the client could not complete the scan"
 			}
-			return Result{}, errors.New(msg)
+			return lanscan.Result{}, errors.New(msg)
 		}
 		if res.Result == nil {
-			return Result{}, errors.New("the client returned an empty scan result")
+			return lanscan.Result{}, errors.New("the client returned an empty scan result")
 		}
 		return *res.Result, nil
 	case <-timer.C:
-		return Result{}, ErrTimeout
+		return lanscan.Result{}, ErrTimeout
 	case <-ctx.Done():
-		return Result{}, ErrShuttingDown
+		return lanscan.Result{}, ErrShuttingDown
 	}
 }
 

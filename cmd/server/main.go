@@ -42,7 +42,7 @@ import (
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
-	"clawbench/internal/lanscan"
+	lanscanbroker "clawbench/internal/lanscan/broker"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
@@ -2300,7 +2300,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
-		lanscan.Default().Close()
+		lanscanbroker.Default().Close()
 		// Wake every device-broker waiter (probe/scan/stream handshakes) now,
 		// not at the HTTP drain timeout: a shutdown must not leave a request
 		// hanging on a device channel that is about to die with the process.

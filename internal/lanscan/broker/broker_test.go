@@ -1,4 +1,4 @@
-package lanscan
+package lanscanbroker
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"clawbench/internal/lanscan"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +81,7 @@ func TestBrokerIgnoresBackgroundClient(t *testing.T) {
 func TestBrokerResolveDeliversResult(t *testing.T) {
 	env := newBrokerEnv(t, 2*time.Second, "client-1")
 
-	done := make(chan Result, 1)
+	done := make(chan lanscan.Result, 1)
 	errCh := make(chan error, 1)
 	go func() {
 		res, err := env.b.Request(context.Background(), "192.168.1.0/24")
@@ -104,7 +106,7 @@ func TestBrokerResolveDeliversResult(t *testing.T) {
 	require.NoError(t, env.b.Resolve(ClientResult{
 		ID:     cmd.ID,
 		OK:     true,
-		Result: &Result{Subnet: "192.168.1.0/24", Scanned: 254},
+		Result: &lanscan.Result{Subnet: "192.168.1.0/24", Scanned: 254},
 	}))
 
 	select {
@@ -138,8 +140,8 @@ func TestBrokerResolveTwiceIsRejected(t *testing.T) {
 		return true
 	}, time.Second, 5*time.Millisecond)
 
-	require.NoError(t, env.b.Resolve(ClientResult{ID: id, OK: true, Result: &Result{}}))
-	assert.ErrorIs(t, env.b.Resolve(ClientResult{ID: id, OK: true, Result: &Result{}}), ErrUnknownID)
+	require.NoError(t, env.b.Resolve(ClientResult{ID: id, OK: true, Result: &lanscan.Result{}}))
+	assert.ErrorIs(t, env.b.Resolve(ClientResult{ID: id, OK: true, Result: &lanscan.Result{}}), ErrUnknownID)
 }
 
 // TestBrokerTimeout 钉住超时报的是 ErrTimeout（不是一句含糊的取消）。

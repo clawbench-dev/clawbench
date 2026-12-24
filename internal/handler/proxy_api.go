@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"clawbench/internal/lanscan"
+	lanscanbroker "clawbench/internal/lanscan/broker"
 	"clawbench/internal/model"
 	"clawbench/internal/portregistry"
 )
@@ -256,7 +257,7 @@ func ServeProxyDetect(w http.ResponseWriter, r *http.Request) {
 // Where 决定谁去扫：
 //   - "server"（默认）：服务端扫它自己所在网段，同步返回结果；
 //   - "client"：服务端没有客户端那边的网卡，所以要请一台在线客户端代扫
-//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker.go）。
+//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker/broker.go）。
 type lanScanRequest struct {
 	Where string `json:"where"`
 	CIDR  string `json:"cidr"`
@@ -300,7 +301,7 @@ func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, res)
 	case "client":
-		res, err := lanscan.Default().Request(r.Context(), req.CIDR)
+		res, err := lanscanbroker.Default().Request(r.Context(), req.CIDR)
 		if err != nil {
 			writeLanScanError(w, r, err)
 			return
@@ -318,11 +319,11 @@ func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
 // 「我没权限」，于是它不再尝试，用户也看不到该做的那一步（打开客户端）。
 func writeLanScanError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, lanscan.ErrNoClient):
+	case errors.Is(err, lanscanbroker.ErrNoClient):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanNoClient")
-	case errors.Is(err, lanscan.ErrTimeout):
+	case errors.Is(err, lanscanbroker.ErrTimeout):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanTimeout")
-	case errors.Is(err, lanscan.ErrShuttingDown):
+	case errors.Is(err, lanscanbroker.ErrShuttingDown):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanShuttingDown")
 	default:
 		// 客户端自己报的原因（比如「这台设备没有可扫描的网段」）：原样转达，
@@ -380,7 +381,7 @@ func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxLanScanResultBody)
-	var res lanscan.ClientResult
+	var res lanscanbroker.ClientResult
 	if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
@@ -389,7 +390,7 @@ func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	if err := lanscan.Default().Resolve(res); err != nil {
+	if err := lanscanbroker.Default().Resolve(res); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, err.Error()))
 		return
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"clawbench/internal/lanscan"
+	lanscanbroker "clawbench/internal/lanscan/broker"
 )
 
 // scanPushLog is the push record with its own mutex: the push hook runs on the
@@ -20,28 +20,28 @@ import (
 // there is a data race (the race detector flagged it).
 type scanPushLog struct {
 	mu   sync.Mutex
-	cmds []lanscan.Command
+	cmds []lanscanbroker.Command
 }
 
-func (p *scanPushLog) add(ev lanscan.Command) {
+func (p *scanPushLog) add(ev lanscanbroker.Command) {
 	p.mu.Lock()
 	p.cmds = append(p.cmds, ev)
 	p.mu.Unlock()
 }
 
-func (p *scanPushLog) snapshot() []lanscan.Command {
+func (p *scanPushLog) snapshot() []lanscanbroker.Command {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]lanscan.Command(nil), p.cmds...)
+	return append([]lanscanbroker.Command(nil), p.cmds...)
 }
 
 // withFakeScanBroker 把进程级扫描通道换成可控的测试版，返回它的「推送」记录。
 func withFakeScanBroker(t *testing.T, clients ...string) *scanPushLog {
 	t.Helper()
-	orig := lanscan.Default()
-	b := lanscan.NewBroker()
-	lanscan.SetDefaultForTest(b)
-	t.Cleanup(func() { lanscan.SetDefaultForTest(orig) })
+	orig := lanscanbroker.Default()
+	b := lanscanbroker.NewBroker()
+	lanscanbroker.SetDefaultForTest(b)
+	t.Cleanup(func() { lanscanbroker.SetDefaultForTest(orig) })
 
 	pushed := &scanPushLog{}
 	clientsCopy := append([]string(nil), clients...)
@@ -52,7 +52,7 @@ func withFakeScanBroker(t *testing.T, clients ...string) *scanPushLog {
 	restore := b.SetHooksForTest(
 		func() []string { return clientsCopy },
 		func(id string) bool { return online[id] },
-		func(_ string, ev lanscan.Command) bool {
+		func(_ string, ev lanscanbroker.Command) bool {
 			pushed.add(ev)
 			return true
 		},
@@ -114,7 +114,7 @@ func TestServeProxyLanScanClientRoundTrip(t *testing.T) {
 	}()
 
 	// 等事件推出来，拿到 id，再以客户端身份交回结果。
-	var cmd lanscan.Command
+	var cmd lanscanbroker.Command
 	require.Eventually(t, func() bool {
 		got := pushed.snapshot()
 		if len(got) == 0 {
