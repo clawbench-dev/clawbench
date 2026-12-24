@@ -161,6 +161,8 @@ func classifyPort(port int, processName string, probe tlsProbe) string {
 // detectTLS attempts a TLS handshake to determine if a port speaks HTTPS.
 // The target is always loopback, so the timeouts stay short — see the tuning
 // constants above for why that matters.
+//
+//nolint:noctx // 本机回环的短超时探测，超时由 DialTimeout / SetDeadline 约束，无上下文可传
 func detectTLS(port int) bool {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	conn, err := net.DialTimeout("tcp", addr, DialTimeout)
@@ -171,7 +173,7 @@ func detectTLS(port int) bool {
 
 	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
 	_ = conn.SetDeadline(time.Now().Add(HandshakeTimeout))
-	err = tlsConn.Handshake()
+	err = tlsConn.Handshake() //nolint:noctx // 同上：deadline 已设，握手被它约束
 	return err == nil
 }
 
@@ -352,6 +354,8 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 }
 
 // parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseLsof() []detectedPortInfo {
 	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
 	platform.HideWindow(cmd)
@@ -402,6 +406,8 @@ func parseLsof() []detectedPortInfo {
 }
 
 // parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseNetstat() []detectedPortInfo {
 	cmd := exec.Command("netstat", "-ano")
 	platform.HideWindow(cmd)
@@ -455,6 +461,8 @@ func parseNetstat() []detectedPortInfo {
 }
 
 // resolveWindowsPIDs uses tasklist to map PIDs to process names.
+//
+//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func resolveWindowsPIDs(portPID map[int]int) map[int]string {
 	pidProcess := make(map[int]string)
 	if len(portPID) == 0 {

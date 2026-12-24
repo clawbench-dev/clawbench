@@ -247,8 +247,8 @@ func ServeConnectionDeviceListenPorts(w http.ResponseWriter, r *http.Request) {
 // capabilityLabel 把能力位（闭合集合的标识符）翻成当前语言的显示名，
 // 用在「这台设备不具备某能力」这类报错里——模型/用户看到的应该是中文，不是 `tcp_probe`。
 // 未知值原样返回（新客户端声明了服务端还不认识的能力位时不至于显示空）。
-func capabilityLabel(r *http.Request, cap string) string {
-	switch cap {
+func capabilityLabel(r *http.Request, capability string) string {
+	switch capability {
 	case "tcp_probe":
 		return T(r, "CapabilityTcpProbe")
 	case "lan_scan":
@@ -260,7 +260,7 @@ func capabilityLabel(r *http.Request, cap string) string {
 	case "serial":
 		return T(r, "CapabilitySerial")
 	}
-	return cap
+	return capability
 }
 
 // localizeScanError maps the device's error text to a localized message. The

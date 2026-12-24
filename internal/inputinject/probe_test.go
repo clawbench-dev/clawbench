@@ -56,7 +56,7 @@ func TestPickWindowUnderPoint_SkipsOnlyTheOverlayWindow(t *testing.T) {
 
 func TestPickWindowUnderPoint_AnotherWindowOfOurProcessIsAPickTarget(t *testing.T) {
 	// The app's main window is a visible window like any other. Excluding the
-	// whole process (as the first version did) made its covering neighbour get
+	// whole process (as the first version did) made its covering neighbor get
 	// picked instead — the user saw a window outlined while pointing at a
 	// different, clearly visible one.
 	mainWindow := win(1, 42, 100, 100, 800, 600)

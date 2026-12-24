@@ -181,7 +181,7 @@ func TestConfirm_RejectHasNoReworkCap(t *testing.T) {
 	run.State.Verdicts = map[string]bool{"es": true}
 	require.NoError(t, insertRun(run))
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		run.State.NodeStatuses["a"] = NodeWaitingApproval
 		run.State.NodeStatuses["s"] = NodeSucceeded
 		applyReject(run, "a", "s", fmt.Sprintf("第 %d 次意见", i+1))
@@ -244,7 +244,7 @@ func TestConfirm_CardInputRoundTripsThroughContent(t *testing.T) {
 			"runId": "r1", "nodeId": "a", "title": "t", "preview": "p",
 			"rejectTargets": []confirmTarget{{ID: "s", Name: "s"}},
 		},
-		Done:  false,
+		Done: false,
 	}
 	// 生产写卡片走 defaultCardMessage：对象信封（{"blocks":[…]}）。裸数组会让
 	// 前端把整段 JSON 当正文渲染，刷新后卡片消失——这里按同一形状断言。

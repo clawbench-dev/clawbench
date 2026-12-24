@@ -483,13 +483,7 @@ func (a *Agent) DefaultModelID() string {
 		}
 	}
 	if p := a.Provider(); p != nil && len(p.Models) > 0 {
-		if pref := a.PreferredModel; pref != "" && a.providerAcceptsPin(p, pref) {
-			return a.providerModelID(p, pref)
-		}
-		if p.DefaultModel != "" {
-			return ProviderModelIDFor(a.Backend, p.Protocol, p.DefaultModel)
-		}
-		return ProviderModelIDFor(a.Backend, p.Protocol, p.Models[0])
+		return a.boundProviderDefaultModel(p)
 	}
 	// An uncurated provider still has to honor a pin: the "custom…" escape
 	// hatch exists exactly for an endpoint that publishes no model list.
@@ -504,16 +498,35 @@ func (a *Agent) DefaultModelID() string {
 			return a.PreferredModel
 		}
 	}
+	return a.selectableDefaultModelID()
+}
+
+// boundProviderDefaultModel resolves the default model of a curated provider:
+// the user's pin when the endpoint can accept it, otherwise the provider's
+// default model, otherwise the first listed.
+func (a *Agent) boundProviderDefaultModel(p *Provider) string {
+	if pref := a.PreferredModel; pref != "" && a.providerAcceptsPin(p, pref) {
+		return a.providerModelID(p, pref)
+	}
+	if p.DefaultModel != "" {
+		return ProviderModelIDFor(a.Backend, p.Protocol, p.DefaultModel)
+	}
+	return ProviderModelIDFor(a.Backend, p.Protocol, p.Models[0])
+}
+
+// selectableDefaultModelID picks from the agent's selectable provider models:
+// the first flagged default, else the first listed, else the backend's base id.
+func (a *Agent) selectableDefaultModelID() string {
+	// A backend that calls the endpoint itself (the built-in agent) needs
+	// no provider BINDING: the provider travels in the model id (issue
+	// #753), so its settings page offers no binding at all. With no
+	// preferred model there is still a provider configured, and refusing
+	// here left DefaultModelID empty — a turn started without an explicit
+	// model (a session created in the background, a background task) then
+	// failed with "no model provider configured" even though the picker
+	// showed models. Same pick as the picker's own default: the first
+	// model flagged default, else the first one listed.
 	if models := a.SelectableProviderModels(); len(models) > 0 {
-		// A backend that calls the endpoint itself (the built-in agent) needs
-		// no provider BINDING: the provider travels in the model id (issue
-		// #753), so its settings page offers no binding at all. With no
-		// preferred model there is still a provider configured, and refusing
-		// here left DefaultModelID empty — a turn started without an explicit
-		// model (a session created in the background, a background task) then
-		// failed with "no model provider configured" even though the picker
-		// showed models. Same pick as the picker's own default: the first
-		// model flagged default, else the first one listed.
 		for _, m := range models {
 			if m.Default {
 				return m.ID

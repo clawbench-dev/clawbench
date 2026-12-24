@@ -181,22 +181,22 @@ func ServeConnectorRelease(w http.ResponseWriter, r *http.Request) {
 	for _, p := range connectorPlatforms {
 		if asset, ok := connectorAssetFor(p.Platform); ok {
 			assets = append(assets, map[string]any{
-				"platform": asset.Platform,
-				"filename": asset.Filename,
-				"size":     asset.Size,
-				"sha256":   asset.SHA256,
-				"source":   "local",
-				"url":      "/api/connections/bridge/download?platform=" + url.QueryEscape(asset.Platform),
+				"platform":    asset.Platform,
+				"filename":    asset.Filename,
+				"size":        asset.Size,
+				"sha256":      asset.SHA256,
+				jsonKeySource: "local",
+				jsonURL:       "/api/connections/bridge/download?platform=" + url.QueryEscape(asset.Platform),
 			})
 			continue
 		}
 		if urls := connectorRemoteURLs(p.Platform, tag); len(urls) > 0 {
 			assets = append(assets, map[string]any{
-				"platform": p.Platform,
-				"filename": connectorReleaseAssetName(connectorPlatformFiles()[p.Platform], tag),
-				"source":   "github",
-				"url":      urls[0],
-				"urls":     urls,
+				"platform":    p.Platform,
+				"filename":    connectorReleaseAssetName(connectorPlatformFiles()[p.Platform], tag),
+				jsonKeySource: "github",
+				jsonURL:       urls[0],
+				"urls":        urls,
 			})
 		}
 	}

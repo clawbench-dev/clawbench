@@ -72,6 +72,7 @@ func validateRewindRequest(w http.ResponseWriter, r *http.Request, sessionID str
 	return nil
 }
 
+//nolint:gocyclo // 顺序校验 + 执行回退，拆分反而难读
 func ServeSessionRewind(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return

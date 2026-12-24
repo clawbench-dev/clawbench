@@ -22,6 +22,7 @@ const {
   mockRenameWorkflow,
   mockGenerateWorkflowName,
   mockPrompt,
+  mockConfirm,
   mockToastShow,
 } = vi.hoisted(() => ({
   mockListWorkflows: vi.fn(),
@@ -31,6 +32,7 @@ const {
   mockRenameWorkflow: vi.fn(),
   mockGenerateWorkflowName: vi.fn(),
   mockPrompt: vi.fn(),
+  mockConfirm: vi.fn(),
   mockToastShow: vi.fn(),
 }))
 
@@ -48,16 +50,19 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
 })
 
 vi.mock('@/composables/useAgents', () => ({
+  // AvatarStack 直接从模块里命名导入 getAgentAvatar，因此 mock 需同时导出它。
+  getAgentAvatar: () => '',
   useAgents: () => ({
     getAgent: (id: string) => (id === 'codebuddy' ? { id } : undefined),
     getAgentName: (id: string) => (id === 'codebuddy' ? 'CodeBuddy' : id),
+    getAgentBackend: (id: string) => (id === 'codebuddy' ? 'codebuddy' : ''),
     defaultAgentId: ref('codebuddy'),
     selectableAgents: ref([{ id: 'codebuddy', name: 'CodeBuddy' }]),
   }),
 }))
 
 vi.mock('@/composables/useDialog', () => ({
-  useDialog: () => ({ prompt: mockPrompt }),
+  useDialog: () => ({ prompt: mockPrompt, confirm: mockConfirm }),
 }))
 
 vi.mock('@/composables/useToast', () => ({
@@ -101,6 +106,7 @@ describe('WorkflowList', () => {
     vi.clearAllMocks()
     mockListWorkflows.mockResolvedValue([])
     mockPrompt.mockResolvedValue(null)
+    mockConfirm.mockResolvedValue(true)
   })
 
   afterEach(() => {
@@ -130,18 +136,18 @@ describe('WorkflowList', () => {
     const icon = wrapper.find('.wf-list-header .panel-header-icon')
     expect(icon.exists()).toBe(true)
     expect(icon.find('svg').exists()).toBe(true)
-    expect(wrapper.find('.workflow-list-title').text()).toBe('workflow.list.title')
+    expect(wrapper.find('.workflow-list-title').text()).toBe('nav.workflow')
     expect(wrapper.find('.wf-list-count').text()).toContain('workflow.list.count')
 
     const cards = wrapper.findAll('.workflow-card')
     expect(cards).toHaveLength(3)
     expect(cards[0].find('.workflow-card-name').text()).toBe('Review flow')
-    expect(cards[0].find('.wf-fact-agents').text()).toContain('CodeBuddy')
-    expect(cards[0].find('.wf-fact-agents').text()).toContain('ghost-agent')
+    // 卡片上的智能体改成了头像堆叠（AvatarStack），名字在 title 里。
+    expect(cards[0].find('.wf-fact-agents').attributes('title')).toContain('CodeBuddy')
+    expect(cards[0].find('.wf-fact-agents').attributes('title')).toContain('ghost-agent')
     expect(cards[1].find('.wf-app-badge').exists()).toBe(true)
-    expect(cards[1].find('.workflow-card-run').attributes('data-tone')).toBe('running')
-    expect(cards[1].find('.workflow-card-run-label').text()).toContain('1/4')
-    expect(cards[2].find('.workflow-card-run').attributes('data-tone')).toBe('bad')
+    // 运行状态不在列表卡片上显示（归档/删除会话以取消运行为准）。
+    expect(cards[1].find('.workflow-card-run').exists()).toBe(false)
 
     await cards[0].trigger('click')
     expect(wrapper.emitted('open')).toEqual([['wf-1']])
@@ -190,11 +196,9 @@ describe('WorkflowList', () => {
     await wrapper.findAll('.workflow-card-more')[1].trigger('click')
     await nextTick()
     menuItem('common.delete').click()
-    await nextTick()
-    const confirm = document.body.querySelector('.fbtn-danger') as HTMLElement
-    expect(confirm).not.toBeNull()
-    confirm.click()
     await flushPromises()
+    // 删除确认走全站统一的确认对话框（useDialog.confirm），不再自建模态框。
+    expect(mockConfirm).toHaveBeenCalled()
     expect(mockDeleteWorkflow).toHaveBeenCalledWith('wf-1')
     expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
   })
