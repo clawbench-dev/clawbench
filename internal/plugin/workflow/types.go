@@ -74,7 +74,6 @@ type Node struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	ModeID         string `json:"modeId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
-	AllowQuestion  bool   `json:"allowQuestion,omitempty"`
 
 	// script 节点。
 	ScriptLanguage string `json:"scriptLanguage,omitempty"`
@@ -204,9 +203,15 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
-	"allowQuestion", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
+	"scriptLanguage", "script", "maxRetries", "retryDelaySec",
 	"timeoutSec",
 }
+
+// retiredNodeKeys 是已经从节点上删掉、但老流程的 graph_json 里还存着的键。
+// 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
+//   - allowQuestion：提问与否不再按节点开关，交互模式一律停下等回答、无人值守不问
+//   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
+var retiredNodeKeys = []string{"allowQuestion", "clarify", "confirm"}
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 
@@ -260,6 +265,11 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 	allowed := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		allowed[k] = true
+	}
+	if kind == "node" {
+		for _, k := range retiredNodeKeys {
+			allowed[k] = true
+		}
 	}
 	for k := range obj {
 		if !allowed[k] {

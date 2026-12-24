@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"clawbench/internal/service"
 	"clawbench/internal/store"
@@ -22,6 +24,29 @@ func registerSchedulerHook() {
 	})
 	// 归档/删除运行会话时把对应运行结束掉（见 cancelRunsForSession）。
 	service.SetWorkflowRunCancelHook(cancelRunsForSession)
+	// 提问卡片的答案喂回正在等回答的节点执行。
+	service.SetWorkflowCardAnswerHook(deliverCardAnswerToNode)
+}
+
+// deliverCardAnswerToNode 把节点会话里提问卡的答案送回工作流引擎。
+//
+// 只在「这条节点会话确实是一次正在等回答的执行」时接管；其他情况返回 false，
+// 调用方按普通会话发送。AnswerQuestion 自己会写节点会话的用户消息、记人工补充、
+// 标 pending 并重新调度，所以这里不重复发消息。
+func deliverCardAnswerToNode(sessionID, content string) bool {
+	if sessionID == "" || strings.TrimSpace(content) == "" {
+		return false
+	}
+	runID, nodeID, ok := findWaitingNodeForSession(sessionID)
+	if !ok {
+		return false
+	}
+	if _, err := AnswerQuestion(runID, nodeID, content); err != nil {
+		slog.Warn("workflow: resume node from card answer failed",
+			"session", sessionID, "run", runID, "node", nodeID, "err", err)
+		return false
+	}
+	return true
 }
 
 // startTaskRun 是定时触发的一半：创建运行并立即返回。
@@ -60,4 +85,25 @@ func startTaskRun(req service.WorkflowTaskRequest) (service.WorkflowTaskStart, e
 		SessionID: run.SessionID,
 		Cancel:    func() { _ = CancelRun(run.ID) },
 	}, nil
+}
+
+// findWaitingNodeForSession 找这条节点会话对应的、正在等回答的那次节点执行。
+func findWaitingNodeForSession(sessionID string) (runID, nodeID string, ok bool) {
+	if !dbReady() {
+		return "", "", false
+	}
+	err := readDB().QueryRow(
+		`SELECT n.run_id, n.node_id
+		   FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE n.session_id = ?
+		    AND n.status = 'waiting_input'
+		    AND r.status = 'waiting_input'
+		  ORDER BY n.started_at DESC LIMIT 1`,
+		sessionID,
+	).Scan(&runID, &nodeID)
+	if err != nil {
+		return "", "", false
+	}
+	return runID, nodeID, true
 }

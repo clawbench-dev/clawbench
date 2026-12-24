@@ -162,6 +162,10 @@ func EnqueueCardAnswerMessage(sessionID, content string) error {
 		_, err := EnqueueGroupMessage(sessionID, content, nil, "")
 		return err
 	}
+	// 工作流节点会话：答案必须喂回工作流引擎那一轮，而不是另起普通对话。
+	if WorkflowCardAnswerHook != nil && WorkflowCardAnswerHook(sessionID, content) {
+		return nil
+	}
 	_, _, err := EnqueueAndMaybeStart(EnqueueStartConfig{
 		SessionID:   sessionID,
 		ProjectPath: info.ProjectPath,

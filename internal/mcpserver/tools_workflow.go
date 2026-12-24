@@ -42,12 +42,13 @@ type workflowNodeInput struct {
 	Prompt         string  `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
 	ThinkingEffort string  `json:"thinkingEffort,omitempty" jsonschema:"agent 节点可选：思考深度（不填用该专家默认）"`
 	ModeID         string  `json:"modeId,omitempty" jsonschema:"agent 节点可选：模式 id（不填用该专家默认）"`
-	AllowQuestion  bool    `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务与无人值守里自动失效）"`
 	ScriptLanguage string  `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
 	Script         string  `json:"script,omitempty" jsonschema:"script 节点必填：脚本内容"`
 	MaxRetries     int     `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
 	RetryDelaySec  int     `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
 	TimeoutSec     int     `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
+	// 没有 allowQuestion：提问与否不是节点级开关——交互模式下节点提问就停下来
+	// 等回答，无人值守时不问。
 	// 没有 confirm：流转确认是交互模式的固定行为（每个节点跑完都停），
 	// 不是逐节点配置；定时触发（无人值守）时自动不问。
 }
@@ -380,7 +381,7 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
 			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）；路由块、入口澄清的结束块由引擎自动追加说明，提示词里不用写。" +
-			"入口节点要「开跑先跟用户聊清楚」就把 allowQuestion 打开，并在提示词里让专家先问。创建后用 check_workflow 确认没有配置缺失。",
+			"交互模式下节点可以提问、会停下来等用户回答；无人值守时不问。创建后用 check_workflow 确认没有配置缺失。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, nil, fmt.Errorf("流程名不能为空")

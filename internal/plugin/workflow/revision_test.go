@@ -51,13 +51,14 @@ func TestValidateEdge_PromptConditionRequiresText(t *testing.T) {
 	require.Contains(t, issues[0].Message, "条件提示词不能为空")
 }
 
-// 旧的 clarify 字段已从 schema 里删除：带它的老图解析时按未知键拒绝
-// （项目未发布，老图由用户重画/清掉），不再有兼容分支。
-func TestGraphParse_ClarifyFieldRejected(t *testing.T) {
-	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true}],"edges":[]}`)
-	_, err := parseGraph(raw)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "clarify")
+// 旧的 clarify / allowQuestion / confirm 字段已从节点上删除：老图的 graph_json
+// 里还存着它们，解码时忽略（不要因为多一个键就打不开），保存时自然不再写。
+func TestGraphParse_RetiredNodeKeysIgnored(t *testing.T) {
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"allowQuestion":true,"confirm":{"enabled":true}}],"edges":[]}`)
+	g, err := parseGraph(raw)
+	require.NoError(t, err)
+	require.Len(t, g.Nodes, 1)
+	require.Equal(t, "a", g.Nodes[0].ID)
 }
 
 func TestGraphParse_PromptConditionAndNodeOptions(t *testing.T) {
@@ -173,15 +174,15 @@ func TestPauseResume_WaitingStaysWaiting(t *testing.T) {
 	require.Equal(t, NodeWaitingInput, got.State.NodeStatuses["a"])
 }
 
-// 「无人值守时提问自动跳过」不再在判定这一层做：模式决定的是 Interactive
-// （是否把 ask 卡识别成等待），识别不到就不存在「停不停」的问题。这里钉住
-// 判定本身只看节点开关与执行结局。
-func TestNodeAsked_ReadsNodeSwitchAndOutcome(t *testing.T) {
-	n := Node{ID: "c", AllowQuestion: true}
+// 「无人值守时提问自动跳过」不在判定这一层做：模式决定的是 Interactive
+// （是否把 ask 卡识别成等待）。判定本身只看执行结局——模型提了问就停，
+// 不再有节点级开关。
+func TestNodeAsked_ReadsOutcome(t *testing.T) {
+	n := Node{ID: "c"}
 	out := nodeOutcome{Status: NodeSucceeded, Asked: true}
 	require.True(t, nodeAsked(n, &Run{}, out))
-	require.False(t, nodeAsked(Node{ID: "c"}, &Run{}, out), "没开允许提问的节点不算提问")
-	require.True(t, nodeAsked(Node{ID: "c"}, &Run{}, nodeOutcome{Status: NodeWaitingInput}), "已经停在等回答")
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}), "已经停在等回答")
+	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 }
 
 // 流程级「自动同意审批」随快照传给每个节点的执行入口。

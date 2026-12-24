@@ -21,7 +21,7 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 ## 字段约束（写错就 400）
 - **不要传 `version`**：工具入参的 schema 里没有这个字段，写了直接报 `unexpected additional properties ["version"]`，工具自己会补。
 - 节点：`id`（唯一）、`type`（`agent` 或 `script`）、`name`。
-  - agent 节点：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`allowQuestion`、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)。**没有 `confirm{enabled}` 这个开关了**（旧图里还带着这个键的话解码时忽略）：流转确认是交互模式的固定行为，不是逐节点配置。
+  - agent 节点：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)。**没有 `allowQuestion` / `confirm{enabled}` 这两个开关了**（旧图里还带着这些键的话解码时忽略）：交互模式下节点提问就停下来等你回答、每个节点成功产出后停在流转确认；无人值守时都不问。
   - script 节点：`script` 必填、`scriptLanguage` 目前只有 `shell`。
 - 边：`id`（唯一）、`from`、`to`、`when`（`success` 默认 / `failure` / `always`）、`condition{type,prompt}`、`default`、`label`、`maxLoops`(1–20)。
 - 提示词变量：`{{input}}` `{{prev}}` `{{step:节点id}}` `{{now}}` `{{round}}` `{{trigger}}` `{{project.path}}`。
@@ -44,7 +44,7 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 
 ## 坑
 - **报错只给一句话时**，别硬猜：先 `check_workflow` 看逐条问题清单（`details` 现在也会拼进错误文本里）。
-- **执行模式是运行级的，不是图里的配置**：手动运行默认**交互式**（每个节点成功产出后停在流转确认点，等用户「通过 / 打回某步 / 终止」），定时触发默认**无人值守**（审批自动通过、提问跳过、流转不确认）。定时跑时 `allowQuestion` 自动失效（无人值守不问），设计给定时任务跑的流程别依赖「停下等人」。
+- **执行模式是运行级的，不是图里的配置**：手动运行默认**交互式**（每个节点成功产出后停在流转确认点，等用户「通过 / 打回某步 / 终止」），定时触发默认**无人值守**（审批自动通过、提问跳过、流转不确认）。无人值守时不问，提示词里会要求模型按最合理假设继续；设计给定时任务跑的流程别依赖「停下等人」。
 - 别在提示词里让节点「等用户确认再继续」——交互式的确认点是引擎在节点产出之后自己停的，不需要提示词配合。
 - 建错了又没有 update 工具可用时，只能 `delete_workflow` 重建（删除要用户确认）。
 - 第一次建漏了 `agentId` 时保存能过、`check_workflow` 才报错——所以第 4 步不能省。

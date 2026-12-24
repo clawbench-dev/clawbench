@@ -27,11 +27,9 @@ function agentNode(id: string, name: string, x: number, prompt: string) {
     agentId: 'acp-mock',
     model: 'mock-pro',
     prompt,
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false },
   }
 }
 
@@ -57,11 +55,9 @@ function scriptNode(id: string, name: string, x: number, script: string) {
     y: 120,
     scriptLanguage: 'shell',
     script,
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 120,
-    confirm: { enabled: false },
   }
 }
 
@@ -77,6 +73,15 @@ function edge(id: string, from: string, to: string, extra: Record<string, unknow
     maxLoops: 3,
     ...extra,
   }
+}
+
+/**
+ * 点「运行」并在运行输入弹窗里确认（输入可以留空）。
+ * 运行按钮现在先弹输入框问「这次要做什么」，{{input}} 就是它。
+ */
+async function clickRun(page: { locator: (sel: string) => any }) {
+  await page.locator('[data-action="workflow-run"]').click()
+  await page.locator('[data-action="workflow-run-start"]').click()
 }
 
 async function createFlow(name: string, graph: Graph = LINEAR_GRAPH): Promise<{ id: string; name: string }> {
@@ -103,7 +108,7 @@ test.describe('Workflow P1 — linear run', () => {
     await expect(page.locator('.wf-canvas-shell')).toBeVisible({ timeout: 15000 })
 
     // Run through the UI: open the input dialog, start.
-    await page.locator('[data-action="workflow-run"]').click()
+    await clickRun(page)
 
     // The run session opens in the chat panel; the run panel wraps it.
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
@@ -193,7 +198,7 @@ test.describe('Workflow P2 — branch + script', () => {
     await page.goto('/')
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
-    await page.locator('[data-action="workflow-run"]').click()
+    await clickRun(page)
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
@@ -238,7 +243,7 @@ test.describe('Workflow P4 — parallel fan-out and join', () => {
     await page.goto('/')
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
-    await page.locator('[data-action="workflow-run"]').click()
+    await clickRun(page)
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
@@ -252,14 +257,14 @@ test.describe('Workflow P4 — parallel fan-out and join', () => {
 /**
  * Workflow P5: a node that stops mid-run to ask the user a question.
  *
- * The node runs interactive (allowQuestion) and the mock ends its turn on a
+ * The run is interactive and the mock ends its turn on a
  * native AskUserQuestion card; the run parks in waiting_input, the answer goes
  * back through the run API, and the node reruns to completion.
  */
 const QUESTION_GRAPH: Graph = {
   version: 1,
   nodes: [
-    { ...agentNode('q1', '澄清', 80, '先问清楚再动手。\n\n[mock:ask]\n\n{{input}}'), allowQuestion: true },
+    agentNode('q1', '澄清', 80, '先问清楚再动手。\n\n[mock:ask]\n\n{{input}}'),
     agentNode('q2', '收尾', 360, '按答案继续。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'q1', 'q2')],
@@ -273,7 +278,7 @@ test.describe('Workflow P5 — mid-run question', () => {
     await page.goto('/')
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
-    await page.locator('[data-action="workflow-run"]').click()
+    await clickRun(page)
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     // Parked on the question: status text flips to waiting, card is on screen.
@@ -304,7 +309,7 @@ const CONFIRM_GRAPH: Graph = {
   version: 1,
   nodes: [
     agentNode('c1', '执行', 80, '做一步。\n\n{{input}}'),
-    { ...agentNode('c2', '收尾', 360, '收尾。\n\n{{prev}}'), confirm: { enabled: false } },
+    agentNode('c2', '收尾', 360, '收尾。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'c1', 'c2')],
 }
@@ -314,7 +319,7 @@ const REWORK_GRAPH: Graph = {
   version: 1,
   nodes: [
     agentNode('r0', '准备', 80, '准备材料。\n\n{{input}}'),
-    { ...agentNode('r1', '评审', 360, '评审材料。\n\n{{prev}}'), confirm: { enabled: true } },
+    agentNode('r1', '评审', 360, '评审材料。\n\n{{prev}}'),
     agentNode('r2', '收尾', 640, '收尾。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'r0', 'r1'), edge('e2', 'r1', 'r2')],
@@ -324,7 +329,7 @@ async function startFlow(page, name: string) {
   await page.goto('/')
   await page.locator('[data-tab="workflow"]').click()
   await page.locator('.workflow-card').filter({ hasText: name }).first().click()
-  await page.locator('[data-action="workflow-run"]').click()
+  await clickRun(page)
   await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
 }
 
@@ -416,7 +421,7 @@ test.describe('Workflow P3 — loop cap', () => {
 const CLARIFY_GRAPH: Graph = {
   version: 1,
   nodes: [
-    { ...agentNode('q1', '澄清', 80, '先问清楚要做什么。\n\n[mock:clarify]\n\n{{input}}'), allowQuestion: true },
+    agentNode('q1', '澄清', 80, '先问清楚要做什么。\n\n[mock:clarify]\n\n{{input}}'),
     agentNode('q2', '执行', 360, '按确认的目标执行。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'q1', 'q2')],

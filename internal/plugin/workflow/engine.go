@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -220,24 +221,42 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 	n := e.nodeByID[nodeID]
 	iter := state.Rounds[nodeID]
 
-	e.streamStepStart(run, n)
-
-	row, err := e.startNodeRow(n, iter, state)
-	if err != nil {
-		// 连节点记录都写不进去：这一步算失败，按失败出边处理。
-		slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
-		go func() {
-			e.jobs <- nodeJob{
-				n: n, iter: iter, finished: true,
-				out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error()},
-			}
-		}()
-		return
-	}
-
 	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
 	// 提问 / 重启后继续 = 同一次；循环回边、手动重跑、自动重试 = 新的一次）。
 	d := e.decideLaunch(state, nodeID)
+
+	var row *RunNode
+	if d.row != nil {
+		// 同一次执行的延续：复用那一条节点记录，不另起一行、不再写「第 N 步」
+		// 分隔行（那条在首次启动时已经写过了）。
+		ok, rerr := resumeRunNode(d.row.ID, d.row.ExecSeq)
+		if rerr == nil && ok {
+			row = d.row
+			row.Status = NodeRunning
+			row.FinishedAt = ""
+			state.NodeStatuses[nodeID] = NodeRunning
+		} else {
+			slog.Warn("workflow: resume node row failed, starting fresh",
+				"run", e.runID, "node", nodeID, "row", d.row.ID, "err", rerr)
+			d = launchDecision{}
+		}
+	}
+	if row == nil {
+		e.streamStepStart(run, n)
+		var err error
+		row, err = e.startNodeRow(n, iter, state)
+		if err != nil {
+			// 连节点记录都写不进去：这一步算失败，按失败出边处理。
+			slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
+			go func() {
+				e.jobs <- nodeJob{
+					n: n, iter: iter, finished: true,
+					out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error()},
+				}
+			}()
+			return
+		}
+	}
 
 	prompt, perr := e.nodePromptFor(run, n, state, d)
 	if perr != nil {
@@ -270,8 +289,8 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		Prompt:       prompt,
 		// 这次执行要接着用的节点会话（空 = 新开一条）。
 		NodeSessionID: d.sessionID,
-		// 允许提问的节点在交互模式下才会停下来等人；无人值守时一律不问。
-		Interactive: n.AllowQuestion && !run.Unattended,
+		// 交互模式下节点提问就会停下来等人（不再有节点级开关）；无人值守不问。
+		Interactive: !run.Unattended,
 		AutoApprove: run.Snapshot.AutoApprove || run.Unattended,
 	}
 	e.running[nodeID] = row
@@ -799,7 +818,25 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 		return "", err
 	}
 	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
-	return prompt, nil
+	return appendUnattendedNote(prompt, run), nil
+}
+
+// unattendedNote 是无人值守模式追加给模型的一句要求。
+//
+// 无人值守时没人能回答提问卡片，引擎也不会把提问识别成等待；与其让卡片画出来
+// 没人答，不如直接要求模型别问、按最合理的假设继续（与群聊无人值守同一口径）。
+const unattendedNote = "本次运行是无人值守模式：不要向用户提问（不要写 ask 卡片块），" +
+	"信息不足就按最合理的假设继续，并在产出里说明你选了什么、为什么。"
+
+// appendUnattendedNote 在无人值守的运行里给提示词追加「不要提问」的说明。
+func appendUnattendedNote(prompt string, run *Run) string {
+	if run == nil || !run.Unattended || strings.Contains(prompt, unattendedNote) {
+		return prompt
+	}
+	if prompt == "" {
+		return unattendedNote
+	}
+	return prompt + "\n\n" + unattendedNote
 }
 
 // resumeOpening 是短提示词的开头一句（按续跑原因取）。
@@ -823,7 +860,8 @@ func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
 		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
 	}
-	return injectRouteLabels(prompt, e.routeLabels(n.ID))
+	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
+	return appendUnattendedNote(prompt, run)
 }
 
 // launchDecision 描述这次启动的「会话归属」：接回哪条节点会话、发哪种提示词。
@@ -837,6 +875,8 @@ type launchDecision struct {
 	sessionID string
 	// resumeReason 空 = 发完整任务书；"answer" / "restart" = 发短提示词。
 	resumeReason string
+	// row 是续跑时复用的那条节点记录（nil = 新开一条）。
+	row *RunNode
 }
 
 // decideLaunch 判定这次启动是「接回同一次执行」还是「新的一次执行」。
@@ -854,11 +894,20 @@ func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	if err != nil || row == nil || row.SessionID == "" || !nodeSessionAlive(row.SessionID) {
 		return launchDecision{}
 	}
-	if store.GetExternalSessionID(row.SessionID) == "" {
+	if store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID) {
 		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
 		return launchDecision{}
 	}
-	return launchDecision{sessionID: row.SessionID, resumeReason: reason}
+	return launchDecision{sessionID: row.SessionID, resumeReason: reason, row: row}
+}
+
+// builtinSessionCanResume 报告内置专家（进程内）的节点会话能否接着聊。
+//
+// 内置专家不落 external_session_id：它每轮从自己的 chat_history 重放上下文
+// （见 service.buildBuiltinHistory）。所以「有没有记忆」看的是这条会话里是否
+// 已经有助手回复，而不是后端会话 id。外部 CLI / ACP 仍然以 external id 为准。
+func builtinSessionCanResume(sessionID string) bool {
+	return service.GetSessionBackend(sessionID) == "builtin" && service.SessionHasAssistant(sessionID)
 }
 
 // nodePromptFor 决定这次节点启动发什么提示词：接回同一次执行时发短提示词，
@@ -1026,12 +1075,12 @@ func needsFlowConfirm(run *Run) bool {
 //
 // 模型真的提了问（交互模式下才会被识别成 ask 卡）才停。无人值守时
 // Interactive=false，ask 卡根本不被识别成等待，所以这里不必再看触发来源。
-func nodeAsked(n Node, _ *Run, out nodeOutcome) bool {
+func nodeAsked(_ Node, _ *Run, out nodeOutcome) bool {
 	if out.Status == NodeWaitingInput {
 		return true
 	}
 	if out.Status != NodeSucceeded || !out.Asked {
 		return false
 	}
-	return n.AllowQuestion
+	return true
 }

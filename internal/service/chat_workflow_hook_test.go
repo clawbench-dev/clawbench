@@ -86,3 +86,27 @@ func TestSessionArchiveDelete_HookMayWriteDBWithoutDeadlock(t *testing.T) {
 	}
 }
 
+// 工作流节点会话里的提问卡答案不能当普通聊天消息发出去——那会另起一轮对话，
+// 而工作流运行永远停在「等你回答」。必须交给工作流钩子续跑。
+func TestEnqueueCardAnswerMessage_RoutesToWorkflowHook(t *testing.T) {
+	setupDB(t)
+
+	old := service.WorkflowCardAnswerHook
+	t.Cleanup(func() { service.WorkflowCardAnswerHook = old })
+
+	var gotSession, gotContent string
+	service.WorkflowCardAnswerHook = func(sessionID, content string) bool {
+		gotSession, gotContent = sessionID, content
+		return true
+	}
+
+	sid := helperCreateSession(t, "/project", "claude", "节点会话")
+	require.NoError(t, service.EnqueueCardAnswerMessage(sid, "**1. 问题**\nAnswer: 答案"))
+
+	require.Equal(t, sid, gotSession)
+	require.Equal(t, "**1. 问题**\nAnswer: 答案", gotContent)
+	// 被钩子接管后不能再按普通消息落库。
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
+	require.NoError(t, err)
+	require.Empty(t, msgs)
+}

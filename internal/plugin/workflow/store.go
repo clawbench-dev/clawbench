@@ -51,7 +51,7 @@ type Run struct {
 	//
 	// 它不是流程配置：画布上的「自动同意审批」是另一回事（见 Graph.AutoApprove），
 	// 两者是「或」的关系——谁开都算开。
-	Unattended bool
+	Unattended   bool
 	Trigger      string
 	TriggerRef   string
 	SessionID    string
@@ -650,6 +650,22 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 		    SET status = ?, output = ?, error = ?, message_id = ?, finished_at = ?
 		  WHERE id = ? AND exec_seq = ? AND status IN ('running','waiting_input','waiting_approval')`,
 		string(status), output, errMsg, messageID, now(), nodeRowID, execSeq,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// resumeRunNode 把一条等待/中断中的节点记录改回执行中（同一次执行续跑）。
+// 返回 false 表示记录状态已经不是可续跑的了。
+func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
+	res, err := writeExec(
+		`UPDATE workflow_run_nodes
+		    SET status = 'running', error = '', finished_at = ''
+		  WHERE id = ? AND exec_seq = ? AND status IN ('running','pending','waiting_input','waiting_approval','interrupted')`,
+		nodeRowID, execSeq,
 	)
 	if err != nil {
 		return false, err

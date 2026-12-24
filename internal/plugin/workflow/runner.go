@@ -50,8 +50,8 @@ type nodeStart struct {
 
 	// Prompt 是替换变量后的提示词。
 	Prompt string
-	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片）。
-	// allowQuestion 的节点一直是；入口澄清只在手动运行时才是（定时没人回答）。
+	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片并停下来等人）。
+	// 交互模式（Unattended=false）下一直是 true；无人值守时 false。
 	Interactive bool
 	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
 	AutoApprove bool
@@ -218,6 +218,11 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	if res.Asked {
 		return nodeOutcome{Status: NodeWaitingInput, MsgID: res.MsgID, Asked: true}
 	}
+	// 无人值守（非交互）时没人能答：模型若仍写了 ask 卡片，不把这一轮当成功。
+	// 用一句「别问了，按最合理假设继续」敦促它重跑，直到它不再提问。
+	if !st.Interactive && res.MsgID > 0 && messageHasAskCard(nodeSess, res.MsgID) {
+		return e.retryAfterAskUnattended(ctx, st, nodeSess, res.MsgID)
+	}
 	if res.Err != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
 	}
@@ -246,6 +251,88 @@ func backendForAgent(agentID string) string {
 		return ""
 	}
 	return a.Backend
+}
+
+// messageHasAskCard 报告一条助手消息里有没有「问用户」的 ask 卡片块。
+//
+// 无人值守时执行器不把 ask 卡识别成 Asked（Mode 不是交互），但模型仍可能写出
+// 卡片。读库里的块判断，不看模型说了什么。
+func messageHasAskCard(sessionID string, msgID int64) bool {
+	if msgID <= 0 {
+		return false
+	}
+	var content string
+	err := readDB().QueryRow(
+		`SELECT content FROM chat_history WHERE id = ? AND session_id = ?`,
+		msgID, sessionID,
+	).Scan(&content)
+	if err != nil {
+		return false
+	}
+	blocks, ok := parseContentBlocks(content)
+	if !ok {
+		return false
+	}
+	for _, b := range blocks {
+		if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+			return true
+		}
+	}
+	return false
+}
+
+// unattendedNudge 是无人值守里模型提问后的敦促语（与群聊无人值守同一口径）。
+const unattendedNudge = "当前是无人值守模式，没有人能回答你的问题。" +
+	"请不要向用户提问、不要等待确认，按最合理的假设直接继续完成任务，并在产出里说明你的假设。"
+
+// retryAfterAskUnattended 在无人值守下模型提问后敦促它继续：同一节点会话里再跑
+// 一轮，发一句「别问了，自己定」。最多重试 maxUnattendedAskNudges 次，避免模型
+// 反复提问把节点转成死循环（到顶就按这一轮的正文当产出）。
+const maxUnattendedAskNudges = 2
+
+func (e *engine) retryAfterAskUnattended(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
+	for i := 0; i < maxUnattendedAskNudges; i++ {
+		req := service.BuildChatRequest(unattendedNudge, nodeSess, st.ProjectPath, backendForAgent(st.Node.AgentID),
+			st.Node.AgentID, st.Node.Model, st.Node.ThinkingEffort, st.Node.ModeID, service.ResolveFileDir(st.ProjectPath), false)
+		service.ApplyNodeResumeOverrides(&req, nodeSess, st.Node.AgentID)
+		res := service.RunTurn(service.TurnSpec{
+			Ctx:                    ctx,
+			Mode:                   service.ModeScheduled,
+			ProjectPath:            st.ProjectPath,
+			BackendName:            backendForAgent(st.Node.AgentID),
+			SessionID:              nodeSess,
+			AgentID:                st.Node.AgentID,
+			TimelineSessionID:      st.RunSessionID,
+			PersistSessionID:       nodeSess,
+			SpeakerID:              nodeSess,
+			SuppressRecommendation: true,
+			DrainOnFinalize:        true,
+			ChatReq:                req,
+			FileDir:                service.ResolveFileDir(st.ProjectPath),
+		})
+		emitNodeFinalize(st.RunSessionID, res.MsgID)
+		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
+		if res.Err != "" {
+			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
+		}
+		if res.CancelReason != "" {
+			return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
+		}
+		if !res.ReceivedTerminal {
+			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
+		}
+		if res.AbnormalReason != "" {
+			return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}
+		}
+		if res.MsgID > 0 && !messageHasAskCard(nodeSess, res.MsgID) {
+			out := assistantOutput(nodeSess, res.MsgID)
+			return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: res.MsgID})
+		}
+		lastMsgID = res.MsgID
+	}
+	// 敦促到顶还在问：按最后一条正文当产出，不把节点卡死。
+	out := assistantOutput(nodeSess, lastMsgID)
+	return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: lastMsgID})
 }
 
 // assistantOutput 读一条助手消息的正文（节点会话里那条）。

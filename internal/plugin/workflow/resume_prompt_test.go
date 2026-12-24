@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
 
@@ -122,6 +123,43 @@ func TestResumePrompt_FallsBackWithoutExternalSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, prompt, "做一件事", "退回完整任务书")
 	require.Equal(t, "", run.State.Resume["a"])
+}
+
+// 内置专家没有 external_session_id，但会话里已有助手回复就能接着聊。
+func TestDecideLaunch_BuiltinResumesFromHistoryWithoutExternalSession(t *testing.T) {
+	run, e := resumeFixture(t, "a")
+	_, err := writeExec(`UPDATE chat_sessions SET external_session_id = '', backend = 'builtin' WHERE id = ?`, "node_sess_1")
+	require.NoError(t, err)
+	_, err = writeExec(`INSERT INTO chat_history (session_id, role, content, streaming) VALUES (?, 'assistant', '上一轮产出', 0)`, "node_sess_1")
+	require.NoError(t, err)
+	markResume(run, "a", "answer")
+
+	d := e.decideLaunch(&run.State, "a")
+	require.Equal(t, "node_sess_1", d.sessionID, "内置专家按自己的会话历史续跑")
+	require.Equal(t, "answer", d.resumeReason)
+	require.NotNil(t, d.row, "续跑要复用原节点记录")
+}
+
+// 续跑复用同一条节点记录，而不是另起一行。
+func TestResumeRunNode_ReusesSameRecord(t *testing.T) {
+	useFixtureDB(t)
+
+	row := &RunNode{RunID: "r1", NodeID: "a", NodeName: "执行", NodeType: "agent", ExecSeq: 0, Status: NodeWaitingInput, SessionID: "s1"}
+	require.NoError(t, insertRunNode(row))
+
+	ok, err := resumeRunNode(row.ID, row.ExecSeq)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	got, err := latestRunNode("r1", "a", 0)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, NodeRunning, got.Status)
+	require.Equal(t, "s1", got.SessionID)
+
+	ok, err = resumeRunNode(row.ID, row.ExecSeq+1)
+	require.NoError(t, err)
+	require.False(t, ok, "exec_seq 对不上不能续跑")
 }
 
 // 会话行已经不在了 → 同样退回完整任务书。
@@ -304,4 +342,38 @@ func TestListRunNodes_SameSecondFallsBackToInsertOrder(t *testing.T) {
 	got, err := listRunNodes("r_order2")
 	require.NoError(t, err)
 	require.Equal(t, []string{"b", "a"}, []string{got[0].NodeID, got[1].NodeID}, "同一秒内按插入顺序")
+}
+
+// 无人值守时模型仍写出 ask 卡片：按卡片判定，不当作成功。
+func TestMessageHasAskCard(t *testing.T) {
+	useWorkflowRunDB(t)
+
+	insert := func(sid, content string) int64 {
+		res, err := writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, ?, 'assistant', 'workflow', ?, 0)`, sid, content)
+		require.NoError(t, err)
+		id, _ := res.LastInsertId()
+		return id
+	}
+
+	askContent, err := marshalBlocks([]model.ContentBlock{{Type: "card", Name: "ask", Input: map[string]any{"questions": []any{}}}}, "")
+	require.NoError(t, err)
+	textContent, err := marshalBlocks([]model.ContentBlock{{Type: "text", Text: "结论"}}, "")
+	require.NoError(t, err)
+
+	require.True(t, messageHasAskCard("s_ask", insert("s_ask", askContent)))
+	require.False(t, messageHasAskCard("s_text", insert("s_text", textContent)))
+	require.False(t, messageHasAskCard("s_ask", 0))
+	require.False(t, messageHasAskCard("s_ask", 99999))
+	// 别的会话的消息不算。
+	require.False(t, messageHasAskCard("other", 0))
+}
+
+// 无人值守时提示词里带「不要提问」的说明；交互式不带。
+func TestAppendUnattendedNote(t *testing.T) {
+	require.Contains(t, appendUnattendedNote("做一件事", &Run{Unattended: true}), unattendedNote)
+	require.Equal(t, "做一件事", appendUnattendedNote("做一件事", &Run{}))
+	require.Equal(t, "做一件事", appendUnattendedNote("做一件事", nil))
+	// 已经写过的不重复追加。
+	once := appendUnattendedNote("做一件事", &Run{Unattended: true})
+	require.Equal(t, once, appendUnattendedNote(once, &Run{Unattended: true}))
 }

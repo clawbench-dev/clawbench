@@ -2857,6 +2857,19 @@ func SetWorkflowRunCancelHook(fn func(sessionID string)) {
 	WorkflowRunCancelHook = fn
 }
 
+// WorkflowCardAnswerHook 把节点会话里提问卡的答案交给工作流引擎续跑。
+//
+// 普通会话的提问卡答案由 EnqueueCardAnswerMessage 作为一条用户消息发出、
+// 直接起一轮对话；工作流节点会话不同：阻塞方是 workflow 引擎里的那次节点
+// 执行，答案必须走 AnswerQuestion 才会把节点标回 pending 并重新调度。返回
+// true 表示已由工作流引擎接管，调用方不再按普通聊天消息发送。
+var WorkflowCardAnswerHook func(sessionID, content string) bool
+
+// SetWorkflowCardAnswerHook installs the hook from the workflow plugin's init().
+func SetWorkflowCardAnswerHook(fn func(sessionID, content string) bool) {
+	WorkflowCardAnswerHook = fn
+}
+
 // HasActiveWorkflowRun reports whether this task already has an unfinished
 // workflow run. taskRunning is an in-memory flag released when executeTask
 // returns, and a workflow trigger returns as soon as the run is created, so the

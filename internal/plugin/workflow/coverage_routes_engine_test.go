@@ -521,12 +521,10 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Contains(t, res.errMsg, "没有可走的失败分支")
 	require.Equal(t, "", e2.nodeFailureDetail(s2, "a"))
 
-	// nodeAsked 的判定只看节点开关与执行结局（模式决定的是 Interactive）。
-	n := Node{ID: "a", AllowQuestion: true}
-	require.True(t, nodeAsked(Node{ID: "a", AllowQuestion: true}, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
+	// nodeAsked 只看执行结局：模型提了问就停（交互模式才会识别成 Asked）。
+	n := Node{ID: "a"}
 	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
 	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(Node{ID: "a"}, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
 	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 
 	// finishEngineRun 终态写 finished_at；非终态不写。

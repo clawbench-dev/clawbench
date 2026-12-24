@@ -28,7 +28,7 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
@@ -71,7 +71,7 @@ func TestEngine_AllowQuestionHasNoRoundCap(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
@@ -101,7 +101,7 @@ func TestEngine_ClarifySkippedForScheduledRun(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
