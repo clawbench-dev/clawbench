@@ -325,16 +325,23 @@ const (
 	// budget. That one is a permanent failure for classification purposes —
 	// resuming would spend another full budget — whereas a stall ended early
 	// with the budget untouched, so resuming is exactly the right response.
-	ReasonStalled       = "stalled"
-	ReasonUserCancel    = "user_cancel"    // User explicitly cancelled
-	ReasonContextCancel = "context_cancel" // Context cancelled (generic interruption)
-	ReasonEmpty         = "empty"          // AI returned no content
-	ReasonParseError    = "parse_error"    // CLI output parsing error
-	ReasonBackendExit   = "backend_exit"   // CLI process exited abnormally
-	ReasonRequestFailed = "request_failed" // Codex turn.failed
-	ReasonRefused       = "refused"        // ACP stopReason=refusal (agent declined / model unavailable / upstream error)
-	ReasonPanic         = "panic"          // AI goroutine panicked
-	ReasonRestart       = "restart"        // Server restart/graceful shutdown interrupted the stream
+	ReasonStalled = "stalled"
+	// ReasonBackgroundStopped: the agent itself stopped an agent-initiated
+	// (background) reply, reporting its task state as "stopped".
+	//
+	// Distinct from ReasonStalled (the host watchdog closed a silent turn) and
+	// ReasonContextCancel (the host cancelled the turn): the reply is short
+	// because the agent chose to stop it, not because it hung or was killed.
+	ReasonBackgroundStopped = "background_stopped"
+	ReasonUserCancel        = "user_cancel"    // User explicitly cancelled
+	ReasonContextCancel     = "context_cancel" // Context cancelled (generic interruption)
+	ReasonEmpty             = "empty"          // AI returned no content
+	ReasonParseError        = "parse_error"    // CLI output parsing error
+	ReasonBackendExit       = "backend_exit"   // CLI process exited abnormally
+	ReasonRequestFailed     = "request_failed" // Codex turn.failed
+	ReasonRefused           = "refused"        // ACP stopReason=refusal (agent declined / model unavailable / upstream error)
+	ReasonPanic             = "panic"          // AI goroutine panicked
+	ReasonRestart           = "restart"        // Server restart/graceful shutdown interrupted the stream
 	// ReasonAgentNoRun is a structurally successful ACP turn (stopReason=end_turn,
 	// no transport error) that consumed no tokens and produced no content — i.e.
 	// the agent accepted the prompt but never ran the model.

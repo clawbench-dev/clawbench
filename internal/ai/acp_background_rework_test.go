@@ -147,7 +147,7 @@ func TestAdoptedTurnAfterStallAndOnDisconnect(t *testing.T) {
 		sendBackgroundEdge(conn, "live", "turn", "started")
 		close(hold)
 		require.Equal(t, "|done"+ReasonStalled, <-replies)
-		require.Equal(t, "partial|done"+ReasonContextCancel, <-replies, "the executor only ends on done or error")
+		require.Equal(t, "partial|done"+ReasonBackgroundStopped, <-replies, "an agent-stopped reply has its own reason")
 		conn.mu.Lock()
 		conn.clearBackgroundStateLocked()
 		conn.mu.Unlock()
@@ -166,6 +166,27 @@ func TestRepeatedStartDoesNotReviveFinishedTask(t *testing.T) {
 	sendBackgroundEdge(conn, "shell", "shell", "started")
 	require.False(t, conn.HasBackgroundWork())
 	require.False(t, conn.backgroundTasksRunning.Load())
+}
+
+func TestRepeatedStartDoesNotReviveFinishedTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, requests, send := backgroundPromptPeer(t, true)
+		detachedPrompt(t, conn, requests, send, nil)
+		hold := make(chan struct{})
+		close(hold)
+		replies := recordAdoptedTurns(t, hold)
+
+		sendBackgroundEdge(conn, "report", "turn", "started")
+		sendBackgroundText(t, conn, "once")
+		sendBackgroundEdge(conn, "report", "", "completed")
+		require.Equal(t, "once|done", <-replies)
+		synctest.Wait()
+		require.False(t, conn.HasBackgroundWork())
+
+		sendBackgroundEdge(conn, "report", "turn", "started")
+		synctest.Wait()
+		require.False(t, conn.HasBackgroundWork(), "a repeated turn announcement must not open a second turn")
+	})
 }
 
 // openPermission sends a request for id, as an agent does that leaves out the

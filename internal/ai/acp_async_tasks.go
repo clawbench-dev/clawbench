@@ -421,16 +421,26 @@ func (c *ClawBenchACPClient) onBackgroundEvent(sid string, value any) {
 		c.mu.Unlock()
 		return
 	}
-	if state == "started" && kind != "turn" {
-		_, live := c.backgroundTasks[id]
-		_, over := c.finishedTasks[id]
-		if live || over {
-			c.mu.Unlock()
-			return
+	if state == "started" {
+		if kind == "turn" {
+			if _, over := c.finishedTasks[id]; over {
+				c.mu.Unlock()
+				return
+			}
+		} else {
+			_, live := c.backgroundTasks[id]
+			_, over := c.finishedTasks[id]
+			if live || over {
+				c.mu.Unlock()
+				return
+			}
+			c.backgroundTasks[id] = struct{}{}
 		}
-		c.backgroundTasks[id] = struct{}{}
-	} else if state != "started" {
-		if _, live := c.backgroundTasks[id]; live {
+	} else {
+		// Remember every finished id, not only live tasks: an autonomous turn
+		// (kind "turn") never enters backgroundTasks, and a repeated start
+		// announcement for it must not open a second empty turn.
+		if id != "" {
 			if c.finishedTasks == nil {
 				c.finishedTasks = make(map[string]struct{})
 			}

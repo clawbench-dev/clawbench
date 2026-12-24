@@ -2064,13 +2064,17 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 		blocks = append(blocks, model.ContentBlock{Type: blockTypeWarning, Text: "AI response timed out (30 min)", Reason: ai.ReasonTimeout})
 	} else if e.terminalReason != "" {
 		// The turn ended without being cancelled and without the backend saying
-		// it finished: the stall watchdog closed it because the agent stopped
-		// producing anything. Say so, and label it retryable (ReasonStalled is
-		// in retryableWarningReasons) so the user gets a "continue" instead of a
-		// reply that appears to just stop mid-sentence.
+		// it finished. A watchdog stall closed it because the agent stopped
+		// producing anything; an agent-stopped background reply says so instead.
+		// ReasonStalled is in retryableWarningReasons so the user gets a
+		// "continue" instead of a reply that appears to just stop mid-sentence.
+		text := "AI stopped making progress, reply may be incomplete"
+		if e.terminalReason == ai.ReasonBackgroundStopped {
+			text = "AI stopped this background reply, it may be incomplete"
+		}
 		blocks = append(blocks, model.ContentBlock{
 			Type:   blockTypeWarning,
-			Text:   "AI stopped making progress, reply may be incomplete",
+			Text:   text,
 			Reason: e.terminalReason,
 		})
 	}

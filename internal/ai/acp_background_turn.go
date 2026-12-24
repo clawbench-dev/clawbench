@@ -539,8 +539,9 @@ func (c *ClawBenchACPClient) finishBackgroundTurn(acpSessionID, requestID, state
 	case "stopped":
 		// The executor ends a stream on done or error only. A stop the user
 		// asked for has already cancelled the consumer; this one says why the
-		// reply is short when the agent stopped the turn by itself.
-		terminal.Reason = ReasonContextCancel
+		// reply is short when the agent stopped the turn by itself. Its own
+		// reason keeps that apart from a watchdog stall and a host cancel.
+		terminal.Reason = ReasonBackgroundStopped
 	}
 	c.mu.Lock()
 	box := c.backgroundTurns[acpSessionID]
