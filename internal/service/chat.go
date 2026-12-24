@@ -2177,8 +2177,18 @@ func DeleteSession(projectPath, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	defer store.WriteUnlock()
-	defer tx.Rollback()
+	// writeMu is held from WriteBegin until the explicit WriteUnlock below:
+	// the WorkflowRunCancelHook takes the same global write lock (it cancels
+	// the run via store.WriteExec), and writeMu is a non-reentrant Mutex — a
+	// hook called while still holding it wedges every writer in the process
+	// (no CPU, no error: messages stop getting replies).
+	unlocked := false
+	defer func() {
+		_ = tx.Rollback() // no-op after Commit
+		if !unlocked {
+			store.WriteUnlock()
+		}
+	}()
 
 	res, err := tx.Exec(
 		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ? AND deleted_at IS NULL",
@@ -2220,6 +2230,11 @@ func DeleteSession(projectPath, sessionID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	// Release the global writeMu BEFORE the workflow hook: it cancels the run
+	// through store.WriteExec, which locks writeMu again — non-reentrant, so
+	// calling it while still holding the lock deadlocks the whole process.
+	store.WriteUnlock()
+	unlocked = true
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
@@ -3710,8 +3725,16 @@ func HardDeleteSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	defer store.WriteUnlock()
-	defer tx.Rollback()
+	// writeMu is held from WriteBegin until the explicit WriteUnlock below:
+	// the WorkflowRunCancelHook takes the same non-reentrant write lock, so
+	// calling it while still holding it deadlocks every writer in the process.
+	unlocked := false
+	defer func() {
+		_ = tx.Rollback() // no-op after Commit
+		if !unlocked {
+			store.WriteUnlock()
+		}
+	}()
 
 	_, _ = tx.Exec("DELETE FROM chat_tool_calls WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id = ?", sessionID)
@@ -3758,6 +3781,9 @@ func HardDeleteSession(sessionID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	// Release the global writeMu BEFORE the workflow hook (see DeleteSession).
+	store.WriteUnlock()
+	unlocked = true
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
