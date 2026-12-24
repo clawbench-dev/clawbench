@@ -33,6 +33,7 @@ func mountRoutes(m plugins.Mount) {
 	auth("sessions", sessionsRoute)
 	auth("sessions/", sessionsRoute)
 	auth("context", contextRoute)
+	auth("capabilities", capabilitiesRoute)
 	auth("tasks", submitRoute)
 	auth("tasks/", stopRoute)
 	auth("approvals/", approvalRoute)
@@ -43,7 +44,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &v):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, v.key, v.data)
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, errMemberMissing):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "DelegateNotFound")
 	case errors.Is(err, errSessionLimit):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SessionLimitReached", map[string]any{"MaxCount": model.SessionMaxCount})
@@ -171,8 +172,9 @@ func contextRoute(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]bool{"lead": lead})
 }
 
-func writeTask(w http.ResponseWriter, r *http.Request, lead, id string) {
-	tasks, err := queryTasks("WHERE id=? AND lead_session_id=?", id, lead)
+func writeTask(w http.ResponseWriter, r *http.Request, lead, id string, limit int, mcp bool) {
+	tasks, err := queryTasks(`WHERE id=? AND lead_session_id=? AND EXISTS
+		(SELECT 1 FROM chat_sessions s WHERE s.id=lead_session_id AND s.deleted_at IS NULL)`, id, lead)
 	if err == nil && len(tasks) != 1 {
 		err = sql.ErrNoRows
 	}
@@ -180,7 +182,7 @@ func writeTask(w http.ResponseWriter, r *http.Request, lead, id string) {
 		writeError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, tasks[0])
+	writeReport(w, r, tasks[0], limit, mcp)
 }
 
 func createSessionRoute(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +208,11 @@ func createSessionRoute(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, 400, "DelegateGroupUnavailable", map[string]any{"Issues": strings.Join(issues, " / ")})
 		return
 	}
-	out, err := createLead(pid, g)
+	title := httpx.T(r, "NewSession")
+	if n, numberErr := runtime.NextNumber(middleware.GetProjectFromCookie(r), title); numberErr == nil {
+		title = httpx.T(r, "NewSessionN", map[string]any{"N": n})
+	}
+	out, err := createLead(pid, g, title)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -216,10 +222,22 @@ func createSessionRoute(w http.ResponseWriter, r *http.Request) {
 
 func sessionsRoute(w http.ResponseWriter, r *http.Request) {
 	sid := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix+"sessions"), "/")
+	if lead, action, found := strings.Cut(sid, "/"); found {
+		if action == "member" {
+			memberRoute(w, r, lead)
+			return
+		}
+		controlRoute(w, r, lead, action)
+		return
+	}
 	if sid == "" {
 		createSessionRoute(w, r)
 		return
 	}
+	readSessionRoute(w, r, sid)
+}
+
+func readSessionRoute(w http.ResponseWriter, r *http.Request, sid string) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
@@ -236,6 +254,11 @@ func sessionsRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := snapshot(sid)
 	if errors.Is(err, sql.ErrNoRows) {
+		var parent string
+		if !mcp && store.ReadDB().QueryRow("SELECT lead_session_id FROM delegate_members WHERE session_id=?", sid).Scan(&parent) == nil {
+			httpx.WriteJSON(w, 200, map[string]any{"delegate": false, "parentId": parent})
+			return
+		}
 		httpx.WriteJSON(w, 200, map[string]bool{"delegate": false})
 		return
 	}
@@ -243,8 +266,8 @@ func sessionsRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if taskID := r.URL.Query().Get("taskId"); taskID != "" && mcp {
-		writeTask(w, r, sid, taskID)
+	if taskID := r.URL.Query().Get("taskId"); taskID != "" {
+		writeTask(w, r, sid, taskID, g.SummaryLimit, mcp)
 		return
 	}
 	state, err := readState(sid, g)
@@ -253,6 +276,14 @@ func sessionsRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mcp {
+		state.Tasks = state.Tasks[:min(len(state.Tasks), 12)]
+		for i := range state.Tasks {
+			state.Tasks[i].Task = clip(state.Tasks[i].Task, 80)
+			state.Tasks[i].Result = ""
+		}
+		for i := range state.Members {
+			state.Members[i].Brief = clip(state.Members[i].Brief, 160)
+		}
 		httpx.WriteJSON(w, 200, withAgentNames(state))
 		return
 	}
@@ -298,12 +329,7 @@ func submitRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if e := current.Load(); e != nil {
-		select {
-		case e.wake <- struct{}{}:
-		default:
-		}
-	}
+	Wake()
 	out := make([]map[string]string, 0, len(tasks))
 	for _, t := range tasks {
 		out = append(out, map[string]string{"id": t.ID, "member": t.Member, "kind": t.Kind, "status": t.Status})

@@ -17,7 +17,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  *   2. Each caller only releases what it claimed (`stopBusy('fork')` /
  *      guarded by `claimed`), so a late `finally` cannot clear someone else.
  */
-const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
+const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue').replace(/\r\n/g, '\n')
 
 /** Source of a function, from its declaration to the next top-level `\n}`. */
 function fnBody(name: string): string {
@@ -102,7 +102,7 @@ describe('chat panel model-init lock wiring', () => {
     const line = PANEL.split('\n').find(l => l.includes('const effectiveInputDisabled'))
     expect(line, 'effectiveInputDisabled must exist').toBeTruthy()
     expect(line!.trim()).toBe(
-      'const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || isDelegateMember.value)',
+      'const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || delegateLocked.value)',
     )
   })
 

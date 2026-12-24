@@ -5,16 +5,16 @@
         {{ t('delegate.groupName') }}
         <input v-model="draft.name" class="meeting-input" />
       </label>
+      <DelegateBrief v-model="draft.rules" class="delegate-rules"
+        :label="t('delegate.rules')" :placeholder="t('delegate.rulesPlaceholder')" />
       <div class="meeting-section">{{ t('delegate.lead') }}</div>
       <DelegateAgentFields :config="draft.lead" />
-      <div class="delegate-approval">
-        <label class="settings-item__switch">
-          <input v-model="draft.leadApproves" type="checkbox" class="settings-item__switch-input" :aria-label="t('delegate.leadApproves')" />
-          <span class="settings-item__switch-track" />
-        </label>
-        {{ t('delegate.leadApproves') }}
+      <div class="delegate-approval" role="group" :aria-label="t('delegate.summary')">
+        <span>{{ t('delegate.summary') }}</span>
+        <button v-for="limit in [120, 300, 600]" :key="limit" type="button" class="fbtn"
+          :class="{ 'is-selected': draft.summaryLimit === limit }" :aria-pressed="draft.summaryLimit === limit"
+          @click="draft.summaryLimit = limit">{{ t('delegate.characters', { limit }) }}</button>
       </div>
-      <p class="meeting-hint">{{ t('delegate.approvalHint') }}</p>
 
       <template v-for="zone in zones" :key="zone">
         <div class="meeting-section delegate-section">
@@ -37,10 +37,7 @@
           </div>
           <p v-if="nameErrors[index]" class="meeting-hint meeting-hint--required">{{ t(`delegate.${nameErrors[index]}`) }}</p>
           <DelegateAgentFields :config="member" @agent-change="(prev, next) => updateDefaultName(member, prev, next)" />
-          <label class="delegate-field">
-            {{ t('delegate.brief') }}
-            <textarea v-model="member.brief" rows="2" :placeholder="t('delegate.briefPlaceholder')" />
-          </label>
+          <DelegateBrief v-model="member.brief" />
           <div v-if="zone === 'readonly'" class="delegate-uses">
             <label v-for="use in readonlyUses" :key="use" class="meeting-check">
               <input v-model="member.uses" type="checkbox" class="settings-item__choice" :value="use" />
@@ -72,6 +69,7 @@ import WarningBanner from '@/components/common/WarningBanner.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useDialog } from '@/composables/useDialog'
 import DelegateAgentFields from './DelegateAgentFields.vue'
+import DelegateBrief from './DelegateBrief.vue'
 import { defaultMemberName, memberNameError } from './memberNames'
 import { deleteGroup, saveGroup, type Group, type GroupInput, type Member } from './api'
 import '@/assets/meeting-form.css'
@@ -86,8 +84,10 @@ const zones = ['execute', 'readonly'] as const
 const readonlyUses = ['discuss', 'review'] as const
 const firstAgent = () => selectableAgents.value[0]?.id || ''
 const draft = reactive<GroupInput>(props.group
-  ? { name: props.group.name, lead: { ...props.group.lead }, members: props.group.members.map(m => ({ ...m, uses: [...m.uses] })), leadApproves: props.group.leadApproves }
-  : { name: '', lead: { agentId: firstAgent(), model: '', thinkingEffort: '' }, members: [], leadApproves: true })
+  ? { name: props.group.name, rules: props.group.rules ?? '', lead: { ...props.group.lead }, members: props.group.members.map(m => ({
+    ...m, uses: [...m.uses], autoApprove: m.autoApprove ?? !props.group?.leadApproves,
+  })), leadApproves: props.group.leadApproves, summaryLimit: props.group.summaryLimit || 300 }
+  : { name: '', rules: '', lead: { agentId: firstAgent(), model: '', thinkingEffort: '' }, members: [], leadApproves: false, summaryLimit: 300 })
 const busy = ref(false)
 const error = ref('')
 const nameErrors = computed(() => draft.members.map((m, i) =>
@@ -102,7 +102,7 @@ function addMember(zone: Member['zone']) {
   draft.members.push({
     id: '', name: defaultMemberName(agent.name, draft.members.map(m => m.name)),
     zone, uses: zone === 'readonly' ? [...readonlyUses] : [], brief: '',
-    agentId: agent.id, model: '', thinkingEffort: '',
+    agentId: agent.id, model: '', thinkingEffort: '', autoApprove: true,
   })
 }
 
@@ -162,16 +162,9 @@ async function removeGroup() {
   min-width: 0;
   font-size: var(--font-size-sm);
 }
-.delegate-field textarea {
-  resize: vertical;
-  width: 100%;
-  padding: var(--space-4);
-  font: inherit;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-}
+.delegate-approval { flex-wrap: wrap; font-size: var(--font-size-sm); }
+.delegate-approval span { margin-right: auto; }
+.delegate-approval .is-selected { color: var(--accent-color); background: var(--bg-tertiary); font-weight: var(--font-weight-semibold); }
 .delegate-section, .delegate-approval, .delegate-member-name, .delegate-uses {
   display: flex;
   align-items: center;

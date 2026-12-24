@@ -60,6 +60,48 @@ function mountCards(sessions: Array<Record<string, unknown>>) {
   })
 }
 
+it('marks a standby delegation on the card but prioritizes pending and running indicators on rows', () => {
+  const lead = { title: 'Lead', delegateGroup: 'Review', delegateStandby: true }
+  const wrapper = mountCards([
+    { ...lead, id: 'idle' },
+    { ...lead, id: 'active', running: true },
+    { ...lead, id: 'blocked', pendingCard: true },
+  ])
+  expect(wrapper.get('.pcard-head .delegate-light').attributes('title')).toBe('delegate.standby')
+  const idle = wrapper.get('[data-session-id="idle"]')
+  expect(idle.get('svg.lucide-network').attributes('aria-label')).toBe('Review')
+  expect(idle.get('.pcard-row-title').attributes('title')).toBe('Review')
+  expect(idle.find('.delegate-light').exists()).toBe(true)
+  expect(wrapper.findAll('.pcard-row .delegate-light')).toHaveLength(1)
+  expect(wrapper.find('[data-session-id="active"] .pcard-row-ring').exists()).toBe(true)
+  expect(wrapper.find('[data-session-id="blocked"] .pcard-row-pending').exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('switches the compact standby light to a full frame only on the expanded standby row', async () => {
+  const sessions = [
+    { id: 'lead', title: 'Lead', delegateStandby: true },
+    { id: 'busy', title: 'Busy', delegateStandby: true, running: true },
+    { id: 'paused', title: 'Paused', delegateStandby: true, delegatePaused: true },
+  ]
+  const wrapper = mountCards(sessions)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ sessions }) }))
+  try {
+    expect(wrapper.find('.delegate-standby-frame').exists()).toBe(false)
+    await wrapper.get('.pcard-head').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.delegate-light').exists()).toBe(false)
+    expect(wrapper.findAll('.delegate-standby-frame')).toHaveLength(1)
+    expect(wrapper.get('[data-session-id="lead"] > .delegate-standby-frame').attributes('aria-label')).toBe('delegate.standby')
+    await wrapper.get('.pcard-head').trigger('click')
+    expect(wrapper.find('.delegate-standby-frame').exists()).toBe(false)
+    expect(wrapper.find('[data-session-id="lead"] .delegate-light').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('other-project card — row recency', () => {
   it('renders the relative time on every row, using the shared formatter', () => {
     const wrapper = mountCards([

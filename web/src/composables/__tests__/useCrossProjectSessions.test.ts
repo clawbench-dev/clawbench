@@ -76,6 +76,17 @@ describe('useCrossProjectSessions', () => {
     expect(total.value).toBe(1)
   })
 
+  it('refreshes delegation metadata without leaving a stale standby marker', async () => {
+    const lead = session('lead', '2026-02-01', { delegateGroup: 'Review', delegateStandby: true })
+    mockFetch.mockResolvedValueOnce(overviewPayload([{ name: '/proj/b', sessions: [lead] }]))
+      .mockResolvedValueOnce(overviewPayload([{ name: '/proj/b', sessions: [session('lead', '2026-02-02')] }]))
+    await refresh()
+    const { groups } = useCrossProjectSessions()
+    expect(groups.value[0].sessions[0]).toMatchObject({ delegateGroup: 'Review', delegateStandby: true })
+    await refresh()
+    expect(groups.value[0].sessions[0]).toMatchObject({ delegateGroup: undefined, delegateStandby: false })
+  })
+
   it('drops groups that have no sessions after filtering', async () => {
     mockFetch.mockResolvedValue(overviewPayload([
       { name: '/proj/a', sessions: [session('a1', '2026-01-02')] },

@@ -220,13 +220,16 @@ type ChatMessage struct {
 
 // ChatSession represents a chat session
 type ChatSession struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Backend     string `json:"backend"`
-	AgentID     string `json:"agentId,omitempty"`
-	AgentSource string `json:"agentSource,omitempty"`
-	Model       string `json:"model,omitempty"`
-	SessionType string `json:"sessionType,omitempty"` // "chat" | "scheduled" | "group" | "group_member"
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	Backend         string `json:"backend"`
+	AgentID         string `json:"agentId,omitempty"`
+	AgentSource     string `json:"agentSource,omitempty"`
+	DelegateGroup   string `json:"delegateGroup,omitempty"`
+	DelegateStandby bool   `json:"delegateStandby,omitempty"`
+	DelegatePaused  bool   `json:"delegatePaused,omitempty"`
+	Model           string `json:"model,omitempty"`
+	SessionType     string `json:"sessionType,omitempty"` // "chat" | "scheduled" | "group" | "group_member"
 	// SourceSessionID records where this session was derived from. Three
 	// writers share the column, so it is NOT always a session id:
 	//   - ForkSession            → the source session's id

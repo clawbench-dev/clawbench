@@ -410,6 +410,8 @@ func reassignDelegateMembersTx(ctx context.Context, tx *sql.Tx, agentID, replace
 		for _, item := range members {
 			if m, ok := item.(map[string]any); ok && m["agentId"] == agentID {
 				m["agentId"], m["model"], m["thinkingEffort"] = replacementID, "", ""
+				delete(m, "modeId")
+				delete(m, "configOptions")
 			}
 		}
 		raw, err := json.Marshal(snapshot)

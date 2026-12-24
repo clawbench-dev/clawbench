@@ -262,6 +262,15 @@ UNIQUE：`(message_id)`
 | snapshot_json | TEXT | NOT NULL | — | 分组配置快照 |
 | created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |
 
+### delegate_pauses（整组暂停）
+
+暂停时写入，继续时移除。主持人和成员共用主会话的暂停状态。主会话永久删除时同时清除暂停记录、任务及报告。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| lead_session_id | TEXT | PRIMARY KEY | — | 外键 `delegate_sessions.session_id`，级联删除 |
+| resume_lead | INTEGER | NOT NULL | 0 | 主持人是否有被暂停打断的回合 |
+
 ### delegate_members（委派成员会话）
 
 成员第一次接到任务时写入，之后的任务续用同一个会话。
@@ -296,8 +305,8 @@ UNIQUE：`(message_id)`
 | kind | TEXT | NOT NULL | — | execute / discuss / review |
 | task | TEXT | NOT NULL | — | 任务内容 |
 | acceptance | TEXT | NOT NULL | `''` | 验收要求 |
-| status | TEXT | NOT NULL | `'queued'` | queued / running / done / failed / cancelled / needs_input |
-| result | TEXT | NOT NULL | `''` | 结果正文，最多 3 万字 |
+| status | TEXT | NOT NULL | `'queued'` | queued / running / paused / done / failed / cancelled / needs_input |
+| result | TEXT | NOT NULL | `''` | 完整 Markdown 结果。回传时提取短摘要，下载时生成 `.md` 附件 |
 | error | TEXT | NOT NULL | `''` | 失败原因 |
 | warning | TEXT | NOT NULL | `''` | 例如只读成员运行期间项目文件有变化 |
 | created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | |

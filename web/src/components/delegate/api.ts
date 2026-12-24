@@ -4,6 +4,9 @@ export interface AgentConfig {
   agentId: string
   model: string
   thinkingEffort: string
+  modeId?: string
+  configOptions?: Record<string, string>
+  autoApprove?: boolean
 }
 
 export interface Member extends AgentConfig {
@@ -15,6 +18,8 @@ export interface Member extends AgentConfig {
 }
 
 export interface GroupInput {
+  rules?: string
+  summaryLimit?: number
   name: string
   lead: AgentConfig
   members: Member[]
@@ -29,6 +34,7 @@ export interface Group extends GroupInput {
 }
 
 export interface TaskState {
+  report?: boolean
   id: string
   batchId: string
   memberId: string
@@ -45,11 +51,14 @@ export interface TaskState {
 }
 
 export interface MemberState extends Member {
+  direct?: boolean
   sessionId: string
-  status: 'idle' | 'queued' | 'running' | 'waiting_approval'
+  status: 'idle' | 'queued' | 'running' | 'waiting_approval' | 'waiting_user' | 'paused'
 }
 
 export interface SessionState {
+  paused?: boolean
+  summaryLimit?: number
   delegate: true
   groupName: string
   leadApproves: boolean
@@ -85,7 +94,23 @@ export function createDelegateSession(groupId: string) {
 }
 
 export function getDelegateSession(sessionId: string, signal?: AbortSignal) {
-  return apiGet<SessionState | { delegate: false }>(`${base}/sessions/${encodeURIComponent(sessionId)}`, { signal })
+  return apiGet<SessionState | { delegate: false; parentId?: string }>(`${base}/sessions/${encodeURIComponent(sessionId)}`, { signal })
+}
+
+export function controlGroup(id: string, pause: boolean) {
+  return apiPost<{ paused: boolean }>(`${base}/sessions/${encodeURIComponent(id)}/${pause ? 'pause' : 'resume'}`, {})
+}
+
+export function updateMember(id: string, member: Member) {
+  return apiPut<{ ok: boolean }>(`${base}/sessions/${encodeURIComponent(id)}/member`, member)
+}
+
+export function openMemberSession(leadId: string, id: string) {
+  return apiPost<{ sessionId: string }>(`${base}/sessions/${encodeURIComponent(leadId)}/member`, { id })
+}
+
+export function reportUrl(id: string, taskId: string) {
+  return `${base}/sessions/${encodeURIComponent(id)}?taskId=${encodeURIComponent(taskId)}`
 }
 
 export function stopTask(id: string) {

@@ -15,7 +15,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  * silent — no throw, no toast, just the wrong audio — so a behavioural test of
  * the queue alone cannot see whether the panel ever calls the stop.
  */
-const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
+const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue').replace(/\r\n/g, '\n')
 
 /** Source of a function, from its declaration to the next top-level `\n}`. */
 function fnBody(decl: string): string {
@@ -48,7 +48,7 @@ describe('sendMessage stops read-aloud', () => {
     // 2. Composer send on an idle session (sendMessageNow goes out directly).
     // Both are the same user action and must both cut the old playback. Stop
     // once, before the split, so a future branch cannot forget it.
-    const enqueueBranch = body.indexOf('if (loading.value)')
+    const enqueueBranch = body.indexOf('await enqueueAndMaybeStart(')
     const directSend = body.indexOf('sendMessageNow(inputText')
     expect(enqueueBranch, 'the enqueue branch should exist').toBeGreaterThan(stopAt)
     expect(directSend, 'the direct-send branch should exist').toBeGreaterThan(stopAt)

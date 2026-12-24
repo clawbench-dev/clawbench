@@ -780,6 +780,10 @@ CREATE TABLE IF NOT EXISTS delegate_sessions (
     snapshot_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS delegate_pauses (
+    lead_session_id TEXT PRIMARY KEY REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
+    resume_lead INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS delegate_members (
     session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
     lead_session_id TEXT NOT NULL REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
@@ -812,6 +816,21 @@ CREATE TABLE IF NOT EXISTS delegate_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_delegate_tasks_lead ON delegate_tasks(lead_session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_delegate_tasks_batch ON delegate_tasks(batch_id, status);
+`
+
+// DelegatePurgeDDL needs both the session and delegation schemas.
+const DelegatePurgeDDL = `
+-- A pooled SQLite connection may lack the per-connection foreign_keys pragma.
+-- Purge the reports on physical deletion even on such connections.
+CREATE TRIGGER IF NOT EXISTS delegate_purge_lead AFTER DELETE ON chat_sessions
+WHEN EXISTS (SELECT 1 FROM delegate_sessions WHERE session_id=OLD.id)
+BEGIN
+    DELETE FROM delegate_tasks WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_batches WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_pauses WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_members WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_sessions WHERE session_id=OLD.id;
+END;
 `
 
 // WorkflowsDDL is the workflow definition. The graph (nodes + edges + canvas

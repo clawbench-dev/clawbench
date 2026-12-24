@@ -57,6 +57,7 @@ vi.mock('@/composables/useAgents', () => ({
 vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: {
     name: 'BottomSheet',
+    props: ['open'],
     template: '<div class="bottom-sheet-stub" :data-open="open"><slot name="header" /><slot /><slot name="footer" /></div>',
     methods: { close: vi.fn() },
   },
@@ -147,6 +148,16 @@ describe('AgentSelectorDrawer', () => {
   })
 
   describe('rendering', () => {
+    it('renders the Network SVG next to the delegate drawer title', () => {
+      const wrapper = mountDrawer({ delegateMode: true }, {
+        global: { stubs: { DelegateGroupPicker: true } },
+      })
+      const icon = wrapper.get('svg.bs-header-icon.lucide-network')
+      expect(icon.get('path').attributes('d')).toBeTruthy()
+      expect(icon.element.nextElementSibling).toBe(wrapper.get('.agent-header-title').element)
+      wrapper.unmount()
+    })
+
     it('renders agent options from useAgents', () => {
       const wrapper = mountDrawer()
       const options = wrapper.findAll('.agent-option')

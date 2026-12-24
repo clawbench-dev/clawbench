@@ -1,42 +1,39 @@
 <template>
-  <div class="delegate-agent-fields">
-    <label>{{ t('delegate.agent') }}
+  <div class="delegate-agent-fields" :class="{ fixed: fixedAgent }">
+    <label v-if="!fixedAgent">{{ t('delegate.agent') }}
       <MenuSelect block :model-value="config.agentId" :options="agentOptions"
         :placeholder="config.agentId || t('session.selectAgent')" @update:model-value="changeAgent" />
     </label>
-    <label>{{ t('delegate.model') }}
-      <MenuSelect block :model-value="config.model" :options="modelOptions"
-        :placeholder="config.model" :disabled="!config.agentId" @update:model-value="config.model = String($event)" />
-    </label>
-    <label>{{ t('delegate.thinkingEffort') }}
-      <MenuSelect block :model-value="config.thinkingEffort" :options="effortOptions"
-        :placeholder="config.thinkingEffort" :disabled="!config.agentId" @update:model-value="config.thinkingEffort = String($event)" />
-    </label>
+    <div class="delegate-model">
+      <span>{{ t('delegate.model') }}</span>
+      <button type="button" class="meeting-input" :disabled="!config.agentId" :title="label" @click="open = true">
+        <AgentIcon :backend="agent?.backend || config.agentId" :name="agent?.name || config.agentId" :avatar="agent?.avatar" size="sm" />
+        <span>{{ label }}</span><SlidersHorizontal :size="14" />
+      </button>
+    </div>
+    <SessionDrawer v-if="open" :open="true" :draft="config" :agent-id="config.agentId" @close="open = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
+import { SlidersHorizontal } from 'lucide-vue-next'
+import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useI18n } from 'vue-i18n'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import { useAgents } from '@/composables/useAgents'
-import { effortDisplayName } from '@/utils/optionDisplay'
+import { settingsLabel } from './settings'
 import type { AgentConfig } from './api'
 
-const props = defineProps<{ config: AgentConfig }>()
+const SessionDrawer = defineAsyncComponent(() => import('@/components/chat/SessionDrawer.vue'))
+const props = defineProps<{ config: AgentConfig; fixedAgent?: boolean }>()
 const emit = defineEmits<{ agentChange: [previous: string, next: string] }>()
 const { t } = useI18n()
-const { selectableAgents, getAgentModels, getAgentThinkingEffortLevelsIncludingACP } = useAgents()
+const { selectableAgents, getAgent, getAgentModels, getAgentDefaultModelName } = useAgents()
+const open = ref(false)
+const agent = computed(() => getAgent(props.config.agentId))
+const label = computed(() => settingsLabel(props.config, getAgentModels, getAgentDefaultModelName, t))
 const agentOptions = computed(() => selectableAgents.value.map(a => ({ value: a.id, label: a.name })))
-const defaultOption = computed(() => ({ value: '', label: t('delegate.default') }))
-const modelOptions = computed(() => [
-  defaultOption.value,
-  ...getAgentModels(props.config.agentId).map(m => ({ value: m.id, label: m.name })),
-])
-const effortOptions = computed(() => [
-  defaultOption.value,
-  ...getAgentThinkingEffortLevelsIncludingACP(props.config.agentId).map(id => ({ value: id, label: effortDisplayName({ id }) })),
-])
 
 function changeAgent(value: unknown) {
   const previous = props.config.agentId
@@ -44,6 +41,8 @@ function changeAgent(value: unknown) {
   props.config.agentId = String(value)
   props.config.model = ''
   props.config.thinkingEffort = ''
+  props.config.modeId = ''
+  props.config.configOptions = {}
   emit('agentChange', previous, props.config.agentId)
 }
 </script>
@@ -51,10 +50,10 @@ function changeAgent(value: unknown) {
 <style scoped>
 .delegate-agent-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: var(--space-3);
 }
-.delegate-agent-fields label {
+.delegate-agent-fields label, .delegate-model {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -62,7 +61,31 @@ function changeAgent(value: unknown) {
   color: var(--text-secondary);
   min-width: 0;
 }
-.delegate-agent-fields label:first-child {
-  grid-column: 1 / -1;
+.delegate-agent-fields.fixed { grid-template-columns: minmax(0, 1fr); }
+.delegate-agent-fields:not(.fixed) > :is(label, .delegate-model) { justify-content: flex-end; }
+.delegate-agent-fields label :deep(.menu-select),
+.delegate-model button {
+  min-width: 0;
+  min-height: calc(40 * var(--dp));
+}
+.delegate-agent-fields label :deep(.menu-select) {
+  padding: 0 var(--space-6);
+  background: var(--bg-secondary);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-lg);
+}
+.delegate-agent-fields label :deep(.menu-select-label) { min-width: 0; }
+.delegate-model button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+.delegate-model button span {
+  text-align: left;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 </style>

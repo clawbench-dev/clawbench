@@ -1385,8 +1385,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
 	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
 	service.TurnPromptAddendum = delegate.LeadPrompt
+	service.QueuePaused = delegate.Paused
+	service.WakeDelegateQueue = delegate.Wake
 	ai.PermissionHook = delegate.Permission
 	delegate.Wire(delegate.Runtime{
+		Chat:  service.RunMemberChat,
 		Claim: service.TryClaimSessionRun, Cancel: service.CancelSession, ShuttingDown: service.IsShuttingDown,
 		Finish: func(owner context.Context, sid string) bool {
 			finished := service.FinishClaimedSessionRun(owner, sid)
@@ -1394,7 +1397,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			ws.EmitToSession(sid, ai.StreamEvent{Type: "done"})
 			return finished
 		},
-		PersistThinking: service.PersistThinkingEffortPick,
+		InitialState: service.InitialSessionSettings, NextNumber: service.NextSessionNumber,
+		Running: service.IsSessionRunning,
+		Pause:   service.PauseSession, ResumeQueue: service.EnsureConsumer,
+		Changed: func(sid string) { service.EmitSessionEventWSOnly(sid, "delegate_changed", false) },
 		Run: func(ctx context.Context, sid, project, backend, agent, modelID, effort, mode, prompt string) delegate.TurnResult {
 			fileDir := service.ResolveFileDir(project)
 			req := service.BuildChatRequest(prompt, sid, project, backend, agent, modelID, effort, mode, fileDir, false)
@@ -1412,13 +1418,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 				AbnormalReason: res.AbnormalReason, Asked: res.Asked, ReceivedTerminal: res.ReceivedTerminal, Empty: res.Empty,
 			}
 		},
-		Enqueue: func(lead, project, backend, agent, queueID, message string) error {
-			_, _, err := service.EnqueueAndMaybeStart(service.EnqueueStartConfig{
-				SessionID: lead, ProjectPath: project,
-				BackendName: backend, AgentID: agent, QueueID: queueID, Message: message, Source: "delegate",
-			})
-			return err
-		},
+		Enqueue: service.EnqueueDelegateMessage,
 	})
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy

@@ -1516,7 +1516,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			return fmt.Errorf("failed to create workflow tables: %w", err)
 		}
 	}
-	if _, err := store.WriteExec(dbschema.DelegateDDL); err != nil {
+	if _, err := store.WriteExec(dbschema.DelegateDDL + dbschema.DelegatePurgeDDL); err != nil {
 		return fmt.Errorf("failed to create delegate tables: %w", err)
 	}
 	// workflows.source_app / source_key：应用自带的工作流的归属（老库没有这两列）。

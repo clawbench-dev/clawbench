@@ -20,21 +20,23 @@ type taskInput struct {
 }
 
 type taskState struct {
-	Member     string `json:"member"`
-	Kind       string `json:"kind"`
-	Task       string `json:"task"`
-	Acceptance string `json:"-"`
-	ID         string `json:"id"`
-	BatchID    string `json:"batchId"`
-	LeadID     string `json:"-"`
-	MemberID   string `json:"memberId"`
-	Status     string `json:"status"`
-	Result     string `json:"result"`
-	Error      string `json:"error"`
-	Warning    string `json:"warning"`
-	CreatedAt  string `json:"createdAt"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt"`
+	Member       string `json:"member"`
+	Kind         string `json:"kind"`
+	Task         string `json:"task"`
+	Acceptance   string `json:"-"`
+	ID           string `json:"id"`
+	BatchID      string `json:"batchId"`
+	LeadID       string `json:"-"`
+	MemberID     string `json:"memberId"`
+	Status       string `json:"status"`
+	Result       string `json:"result"`
+	Error        string `json:"error"`
+	Warning      string `json:"warning"`
+	CreatedAt    string `json:"createdAt"`
+	StartedAt    string `json:"startedAt"`
+	FinishedAt   string `json:"finishedAt"`
+	Report       bool   `json:"report,omitempty"`
+	SummaryLimit int    `json:"-"`
 }
 
 const taskColumns = "id,batch_id,lead_session_id,member_id,member_name,kind,task,acceptance,status,result,error,warning,created_at,started_at,finished_at"
@@ -111,7 +113,8 @@ func submit(leadID string, inputs []taskInput) (string, []taskState, error) {
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(context.Background(), `INSERT INTO delegate_batches(id,lead_session_id,queue_id)
-		SELECT ?,id,? FROM chat_sessions WHERE id=? AND archived=0`, batch, "delegate-"+batch, leadID)
+		SELECT ?,id,? FROM chat_sessions WHERE id=? AND archived=0 AND NOT EXISTS
+		(SELECT 1 FROM delegate_pauses WHERE lead_session_id=chat_sessions.id)`, batch, "delegate-"+batch, leadID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -131,12 +134,15 @@ func submit(leadID string, inputs []taskInput) (string, []taskState, error) {
 
 type memberState struct {
 	member
+	Direct    bool   `json:"direct,omitempty"`
 	SessionID string `json:"sessionId"`
 	Status    string `json:"status"`
 }
 
 type sessionState struct {
+	SummaryLimit int           `json:"summaryLimit"`
 	Delegate     bool          `json:"delegate"`
+	Paused       bool          `json:"paused"`
 	GroupName    string        `json:"groupName"`
 	LeadApproves bool          `json:"leadApproves"`
 	Members      []memberState `json:"members"`
@@ -145,19 +151,32 @@ type sessionState struct {
 
 func readState(lead string, g group) (sessionState, error) {
 	s := sessionState{Delegate: true, GroupName: g.Name, LeadApproves: g.LeadApproves, Members: []memberState{}}
-	tasks, err := queryTasks(`WHERE lead_session_id=? AND (status IN ('queued','running')
+	s.Paused = Paused(lead)
+	s.SummaryLimit = summaryLimit(g.SummaryLimit)
+	tasks, err := queryTasks(`WHERE lead_session_id=? AND (status IN ('queued','running','paused')
 		OR rowid IN (SELECT rowid FROM delegate_tasks WHERE lead_session_id=? ORDER BY rowid DESC LIMIT 50)) ORDER BY rowid DESC`, lead, lead)
 	if err != nil {
 		return s, err
 	}
 	for i := range tasks {
-		tasks[i].Result = clip(tasks[i].Result, 2000)
+		summarize(&tasks[i], s.SummaryLimit)
 	}
 	s.Tasks = tasks
 	for _, m := range g.Members {
 		ms := memberState{member: m, Status: "idle"}
-		_ = store.ReadDB().QueryRow("SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", lead, m.ID).Scan(&ms.SessionID)
-		_ = store.ReadDB().QueryRow(`SELECT status FROM delegate_tasks WHERE lead_session_id=? AND member_id=? AND status IN ('queued','running') ORDER BY status DESC LIMIT 1`, lead, m.ID).Scan(&ms.Status)
+		auto := m.automatic(g.LeadApproves)
+		ms.AutoApprove = &auto
+		var queued bool
+		_ = store.ReadDB().QueryRow(`SELECT session_id, EXISTS(SELECT 1 FROM queued_messages WHERE session_id=dm.session_id)
+			FROM delegate_members dm WHERE lead_session_id=? AND member_id=?`, lead, m.ID).Scan(&ms.SessionID, &queued)
+		_ = store.ReadDB().QueryRow(`SELECT status FROM delegate_tasks WHERE lead_session_id=? AND member_id=? AND status IN ('queued','running','paused') ORDER BY status DESC LIMIT 1`, lead, m.ID).Scan(&ms.Status)
+		if ms.SessionID != "" && ms.Status != "running" && ms.Status != "paused" {
+			if runtime.Running(ms.SessionID) {
+				ms.Status, ms.Direct = "running", true
+			} else if queued {
+				ms.Status, ms.Direct = "queued", true
+			}
+		}
 		if e := current.Load(); e != nil && e.waiting(ms.SessionID) {
 			ms.Status = "waiting_approval"
 		}
@@ -173,7 +192,10 @@ func taskMessage(m member, t taskState) string {
 			p += "\n\n" + part[0] + "：" + part[1]
 		}
 	}
-	p += "\n\n你不能再派活。最后用一段话总结结果。"
+	p += fmt.Sprintf("\n\n你不能再派活。最终答复第一段以「摘要：」开头，%d 字以内写明结论、验证结果、风险和待决定事项。需要长报告时另起一行写「## 详情」，下方用 Markdown 给出证据、文件位置及复现步骤。平台自动保存 .md 报告，无需自行写文件。", summaryLimit(t.SummaryLimit))
+	if t.StartedAt != "" {
+		p += "\n\n本任务曾暂停。请先核实之前的进度，从中断处继续，不要重复已完成的操作。"
+	}
 	if m.Zone == zoneReadonly {
 		p += "\n\n你是只读成员，不得修改项目文件，直接用文字给结论。"
 	}

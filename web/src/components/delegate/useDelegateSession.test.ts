@@ -58,6 +58,21 @@ describe('useDelegateSession', () => {
     expect(session.state.value).toBeNull()
   })
 
+  it('resolves the parent of a reopened member and refreshes the group lock', async () => {
+    const api = vi.mocked(getDelegateSession)
+    const data = { ...snapshot('done'), members: [{ sessionId: 'worker' } as SessionState['members'][number]] }
+    api.mockResolvedValueOnce({ delegate: false, parentId: 'parent' })
+      .mockResolvedValueOnce({ ...data, paused: true }).mockResolvedValueOnce({ ...data, paused: false })
+    const session = scope.run(() => useDelegateSession(ref('worker'), ref(true), ref(false), ref(true)))!
+    await flushPromises()
+    expect(session.parentId.value).toBe('parent')
+    expect(session.state.value?.paused).toBe(true)
+    session.refresh()
+    await flushPromises()
+    expect(api.mock.calls.map(call => call[0])).toEqual(['worker', 'parent', 'parent'])
+    expect(session.state.value?.paused).toBe(false)
+  })
+
   it('keeps polling while the lead is replying', async () => {
     const api = vi.mocked(getDelegateSession)
     api.mockResolvedValue({ ...snapshot('done'), tasks: [] })

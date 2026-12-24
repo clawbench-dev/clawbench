@@ -716,7 +716,9 @@ func checkSessionLimitByProjectID(projectID int64) error {
 // database assign CURRENT_TIMESTAMP guarantees format consistency; message
 // ordering relies on the auto-increment id, not created_at.
 func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID int64) (map[int64]int64, error) {
-	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0"
+	// A delegate delivery also has role=user. Losing its source would expose it
+	// as typed input in the new session, including during a rewind.
+	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id, source FROM chat_history WHERE session_id = ? AND streaming = 0"
 	args := []any{sourceSessionID}
 	if beforeMessageID > 0 {
 		query += " AND id <= ?"
@@ -738,11 +740,12 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 		files     sql.NullString
 		backend   string
 		agentID   string
+		source    string
 	}
 	var messages []sourceMsg
 	for rows.Next() {
 		var m sourceMsg
-		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID); err != nil {
+		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID, &m.source); err != nil {
 			return nil, fmt.Errorf("failed to scan source message: %w", err)
 		}
 		messages = append(messages, m)
@@ -751,8 +754,8 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 	idMap := make(map[int64]int64)
 	for _, m := range messages {
 		result, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
-			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID,
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID, m.source,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to copy message %d: %w", m.id, err)
@@ -1190,13 +1193,17 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 		if len(queued) == 0 {
 			return res, nil
 		}
-		res.RestoredText = ExtractPlainText(queued[0].Text)
-		if err := ClearQueuedMessagesAndNotify(sessionID); err != nil {
+		ids, err := ClearUserQueue(sessionID)
+		if err != nil {
 			return res, err
 		}
+		if len(ids) == 0 {
+			return res, nil
+		}
+		res.RestoredText = ExtractPlainText(queued[0].Text)
 		// Reported so the handler knows a real rewind happened (it must not
 		// answer NothingToRewind after discarding a message the user queued).
-		res.QueuedCount = int64(len(queued))
+		res.QueuedCount = int64(len(ids))
 		return res, nil
 	}
 
@@ -1205,14 +1212,13 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 	//    deliberately — it is a user-typed input the rewind discards, so it
 	//    belongs in the input box for re-editing.
 	//
-	//    Queued messages are NOT in chat_history any more. They are cleared
-	//    wholesale below (rewind discards everything after the anchor, and the
-	//    queue is by definition work that has not run yet). When nothing was
+	//    Rewind clears the user queue below. Pending delegate deliveries
+	//    belong to the scheduler and must survive the rewind. When nothing was
 	//    removed from chat_history but the queue is non-empty, the first queued
 	//    message is the input the user most likely wants back.
 	var removedContent sql.NullString
 	err = store.ReadDB().QueryRow(
-		"SELECT content FROM chat_history WHERE session_id = ? AND id > ? AND role = 'user' ORDER BY id ASC LIMIT 1",
+		"SELECT content FROM chat_history WHERE session_id = ? AND id > ? AND role = 'user' AND source <> 'delegate' ORDER BY id ASC LIMIT 1",
 		sessionID, anchorID,
 	).Scan(&removedContent)
 	if err == nil && removedContent.Valid {
@@ -1293,7 +1299,7 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 	// truncated history with an orphaned queue, or vice versa). Counted so the
 	// handler can tell "this was a real rewind" from "nothing followed the
 	// anchor" — a queue-only rewind must not answer NothingToRewind.
-	qres, err := tx.Exec("DELETE FROM queued_messages WHERE session_id = ?", sessionID)
+	qres, err := tx.Exec("DELETE FROM queued_messages WHERE session_id = ? AND "+userQueueFilter, sessionID)
 	if err != nil {
 		return res, err
 	}

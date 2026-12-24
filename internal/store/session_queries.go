@@ -775,6 +775,7 @@ func CleanDeletedDelegateMember(sessionID string) error {
 
 func deleteDelegateHistory(tx *sql.Tx, memberIDs string, args []any) error {
 	for _, query := range []string{
+		"DELETE FROM queued_messages WHERE session_id IN (" + memberIDs + ")",
 		"DELETE FROM chat_tool_calls WHERE session_id IN (" + memberIDs + ")",
 		"DELETE FROM chat_thinking WHERE session_id IN (" + memberIDs + ")",
 		"DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id IN (" + memberIDs + "))",

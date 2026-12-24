@@ -45,6 +45,7 @@ type LiveStreamState struct {
 	MessageID       int64
 	QuestionID      int64
 	QuestionContent string
+	QuestionSource  string // chat_history.source of the question, empty for manual input.
 	// QuestionFiles are the question row's attachments, carried so the
 	// recovery user_message renders the same bubble the live broadcast would
 	// have. Omitting them left a late subscriber's bubble with NO attachment
@@ -657,6 +658,9 @@ func userMessagePayload(event ai.StreamEvent) any {
 	if event.UserMessage.QueueID != "" {
 		payload["queueId"] = event.UserMessage.QueueID
 	}
+	if event.UserMessage.Source != "" {
+		payload["source"] = event.UserMessage.Source
+	}
 	// Merge-only mid-turn injection: carried so the LIVE bubble shows the
 	// "回复已并入上一轮" hint immediately, matching what a reload reads back from
 	// chat_history.injected. Without it the hint only appeared after switching
@@ -697,6 +701,9 @@ func queueAddedPayload(event ai.StreamEvent) any {
 	}
 	if event.QueueAdded.SenderClientID != "" {
 		payload["senderClientId"] = event.QueueAdded.SenderClientID
+	}
+	if event.QueueAdded.Source != "" {
+		payload["source"] = event.QueueAdded.Source
 	}
 	return payload
 }
@@ -887,13 +894,14 @@ func (h *StreamHub) EmitStreamStartEvent(clientID, sessionID string, messageID i
 // `files`: the recovery copy carried only messageId+content, so a queued
 // message's bubble came out with no attachment cards while the live broadcast
 // of the very same row had them.
-func (h *StreamHub) EmitUserMessageEvent(clientID, sessionID string, messageID int64, content string, files []model.FileEntry) {
+func (h *StreamHub) EmitUserMessageEvent(clientID, sessionID string, messageID int64, content string, files []model.FileEntry, source string) {
 	payload := userMessagePayload(ai.StreamEvent{
 		Type: eventTypeUserMessage,
 		UserMessage: &ai.UserMessageData{
 			MessageID: messageID,
 			Content:   content,
 			Files:     files,
+			Source:    source,
 		},
 	})
 	h.emitStateEvent(clientID, sessionID, eventTypeUserMessage, payload)
@@ -946,7 +954,7 @@ func (h *StreamHub) EmitLiveRunStateToClient(clientID, sessionID string) {
 			continue
 		}
 		if st.QuestionID > 0 {
-			h.EmitUserMessageEvent(clientID, sessionID, st.QuestionID, st.QuestionContent, st.QuestionFiles)
+			h.EmitUserMessageEvent(clientID, sessionID, st.QuestionID, st.QuestionContent, st.QuestionFiles, st.QuestionSource)
 		}
 		h.EmitStreamStartEvent(clientID, sessionID, st.MessageID, st.SpeakerID)
 	}

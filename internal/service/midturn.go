@@ -81,7 +81,7 @@ func InjectQueuedMessage(sessionID, queueID string) (bool, int64, error) {
 	// the row entirely (RequeueMaterialized), so an optimistic flag here can
 	// never leak onto a message that was never injected.
 	mergeOnly := !model.BackendMidTurnSplitsReply(store.GetSessionBackend(sessionID))
-	row, msgID, ok, err := ClaimByQueueIDAndMaterialize(sessionID, queueID, mergeOnly)
+	row, msgID, ok, err := claimQueuedForInjection(sessionID, queueID, mergeOnly)
 	if err != nil {
 		slog.Warn("midturn: failed to claim queued message for injection",
 			"session", sessionID, "queue_id", queueID, "err", err)

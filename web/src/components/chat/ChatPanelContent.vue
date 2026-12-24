@@ -6,10 +6,15 @@
          Also mirrored by a sticky toast (startBusy) for the elapsed counter. -->
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
+    <DelegateMemberBar v-if="isDelegateMember" :key="identity.currentSessionId.value"
+      :session-id="identity.currentSessionId.value" :group="delegateSession.state.value"
+      :parent="delegateSession.parentId.value" @refresh="delegateSession.refresh" @back="returnToDelegateLead" />
     <DelegatePanel
-      v-if="delegateSession.state.value"
+      v-if="!isDelegateMember && delegateSession.state.value"
       :key="identity.currentSessionId.value"
       :state="delegateSession.state.value"
+      :lead-id="identity.currentSessionId.value"
+      :lead-running="loading"
       @open="openDelegateMember"
       @refresh="delegateSession.refresh"
     />
@@ -238,10 +243,9 @@
     />
 
     <QueuedMessageBar
-      v-if="!isDelegateMember"
       :messages="queuedMessages"
       :midTurnSupported="midTurnSupported"
-      :busy="pendingActionBusy"
+      :busy="delegateLocked ? 'paused' : pendingActionBusy"
       :editBusy="editBusy"
       :mergeBusy="mergeBusy"
       @remove="handleRemovePending"
@@ -253,7 +257,8 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="!isDelegateMember && agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
+      :isDelegateMember="isDelegateMember"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -322,12 +327,6 @@
       @toggle-group-cruise="$emit('toggle-group-cruise', $event)"
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
     />
-    <div v-else-if="isDelegateMember" class="delegate-member-notice">
-      <span>{{ t('delegate.memberSessionHint') }}</span>
-      <button v-if="delegateParentId" type="button" class="fbtn" @click="returnToDelegateLead">
-        {{ t('delegate.backToLead') }}
-      </button>
-    </div>
 
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
@@ -510,6 +509,7 @@ import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
 import TeamPanel from './TeamPanel.vue'
 import DelegatePanel from '@/components/delegate/DelegatePanel.vue'
+import DelegateMemberBar from '@/components/delegate/DelegateMemberBar.vue'
 import { useDelegateSession } from '@/components/delegate/useDelegateSession'
 import '@/assets/modal-footer-btn.css'
 import GroupMemberPanel from './GroupMemberPanel.vue'
@@ -831,7 +831,7 @@ watch(
 // before it could ever be shown.)
 
 /** What ChatInputBar binds: either reason locks the box. */
-const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || isDelegateMember.value)
+const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || delegateLocked.value)
 
 /** A group-chat session (multiple agents). Derived from the session's stored
  *  TYPE, not the member roster: useGroupMembers clears the roster on any fetch
@@ -842,10 +842,8 @@ const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPe
 const isGroupSession = computed(() => identity.currentSessionType.value === 'group')
 const isDelegateMember = computed(() => identity.currentSessionType.value === 'delegate_member')
 const delegateSession = useDelegateSession(identity.currentSessionId, computed(() =>
-  props.active && !isDelegateMember.value && !isGroupSession.value && identity.currentSessionType.value !== 'workflow'), loading)
-const delegateParentId = computed(() => isDelegateMember.value
-  ? sessionStorage.getItem(`clawbench_delegate_parent:${identity.currentSessionId.value}`) || ''
-  : '')
+  props.active && !isGroupSession.value && identity.currentSessionType.value !== 'workflow'), loading, isDelegateMember)
+const delegateLocked = computed(() => !!delegateSession.state.value?.paused || (isDelegateMember.value && !delegateSession.state.value))
 
 async function openDelegateMember(memberId) {
   sessionStorage.setItem(`clawbench_delegate_parent:${memberId}`, identity.currentSessionId.value)
@@ -853,9 +851,9 @@ async function openDelegateMember(memberId) {
   identity.openChatPanel()
 }
 
-async function returnToDelegateLead() {
-  if (!delegateParentId.value) return
-  await identity.switchSession(delegateParentId.value)
+async function returnToDelegateLead(parentId) {
+  if (!parentId) return
+  await identity.switchSession(parentId)
   identity.openChatPanel()
 }
 
@@ -1851,7 +1849,7 @@ async function sendVoiceMessage(text) {
   // the lock has to be re-checked at the moment of sending (a dialog already
   // open when the session switched to a model-locked agent stays open).
   if (effectiveInputDisabled.value) return false
-  if (loading.value) {
+  if (loading.value || isDelegateMember.value) {
     // Session busy: queue it, same as the composer path, but leave the composer
     // alone. The queue panel is the feedback.
     try {
@@ -1965,7 +1963,7 @@ async function onStreamEnd(reason, opts) {
     store.loadGitBranch().catch(() => {})
   } else if (reason === 'cancelled') {
     // Backend already cleared queue; clear locally for immediate UI response
-    clearQueue(identity.currentSessionId.value)
+    if (!isDelegateMember.value && !delegateSession.state.value) clearQueue(identity.currentSessionId.value)
     // 取消就是「别再念了」：分段器里攒着的半段不该再交出去，待读的也一起丢掉。
     resetStreamSpeech()
     pendingAfterIds.value = new Set()
@@ -2135,7 +2133,9 @@ const stream = useChatStream({
   isOpen: toRef(props, 'active'),
   onParseAssistantContent: (content, opts) => render.parseAssistantContent(content, opts),
   onToast: (msg, opts) => toast.show(msg, opts),
-  onNotification: (title, opts) => notification.show(title, opts),
+  onNotification: (title, opts) => {
+    if (!isDelegateMember.value) notification.show(title, opts)
+  },
   onStreamEnd,
   onTurnBoundary: handleTurnBoundary,
   onMemberFinalize: handleMemberFinalize,
@@ -2251,7 +2251,7 @@ manager.registerIdentityActions({
   // reloaded the queue snapshot. The optimistic push is what makes the send
   // visible the moment it happens, for the active session and for any other.
   enqueueToSession: (sessionId, text, entries, queueId) =>
-    sessionId === identity.currentSessionId.value && isDelegateMember.value ? Promise.resolve(false) : enqueueAndMaybeStart({
+    sessionId === identity.currentSessionId.value && delegateLocked.value ? Promise.resolve(false) : enqueueAndMaybeStart({
       sessionId,
       text,
       attachedFiles: entries,
@@ -3172,7 +3172,8 @@ async function sendMessage(text) {
      autoSpeech.stopAudio()
 
      // If AI is generating, enqueue the message instead of sending immediately
-     if (loading.value) {
+     if (loading.value || isDelegateMember.value) {
+       const targetSession = identity.currentSessionId.value
        // Capture file arrays before clearing (they're passed by reference)
        const capturedAttached = [...attachedFiles.value, ...quoteEntries]
        const capturedPending = pendingFiles.value.filter(f => f.path).map(f => ({ path: f.path, isDir: false }))
@@ -3187,7 +3188,7 @@ async function sendMessage(text) {
        // AskUserQuestion-card path for identical enqueue behavior.
        try {
          await enqueueAndMaybeStart({
-           sessionId: identity.currentSessionId.value,
+           sessionId: targetSession,
            text: inputText || '',
            attachedFiles: capturedAttached,
            pendingFiles: capturedPending,
@@ -3195,12 +3196,13 @@ async function sendMessage(text) {
            enqueue: (sid, text, attached, pending, qid) => manager.enqueueMessage(sid, text, attached, pending, qid),
          })
          // The attachments were queued with the message — drop the snapshot.
-         discardAttachmentDraft(identity.currentSessionId.value)
+         discardAttachmentDraft(targetSession)
        } catch (err) {
          // Enqueue failed (network down / 5xx) — the message was not delivered.
          // enqueueMessage already toasted queueFailed; here we just restore the
          // input so the user's text isn't lost.
          appLog.w(TAG, 'enqueue path failed, restoring input', err)
+         if (identity.currentSessionId.value !== targetSession) return false
          try {
            // Restore the user's OWN text, not the serialized form: putting the
            // raw protocol tags back in the textarea is the exact ugliness the
@@ -3277,6 +3279,13 @@ async function sendMessageNow(text, filePaths, files) {
     // forgot it — a turn carrying an unknown model is the one thing the lock
     // exists to prevent.
     if (effectiveInputDisabled.value) return false
+    if (isDelegateMember.value) {
+      return enqueueAndMaybeStart({
+        sessionId: identity.currentSessionId.value, text, attachedFiles: files, pendingFiles: [],
+        onPendingRendered: () => { render.updateRenderedContents(); scrollBottom(true) },
+        enqueue: (sid, msg, attached, pending, qid) => manager.enqueueMessage(sid, msg, attached, pending, qid),
+      })
+    }
     // Pre-generate a pending- ID in case the session is already running and
     // the message gets enqueued. This avoids in-place ID mutation (v-for key
     // instability) and ensures the backend receives queueId for precise matching.
@@ -3431,7 +3440,7 @@ function currentWorkflowAnswerTarget() {
 }
 
 async function handleToolSendMessage(text) {
-    if (!text || isDelegateMember.value) return
+    if (!text || delegateLocked.value) return
     // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。
     // 返回 false 表示不是卡片答案，照常走下面的聊天发送。
     if (await routeWorkflowAskAnswer(text)) return
@@ -3620,7 +3629,7 @@ function handleRemovePending(queueId) {
  *  what it does; the button label already told the user which, so here we only
  *  route to the matching endpoint. */
 async function handlePendingAction(queueId, mode) {
-    if (!queueId || pendingActionBusy.value) return
+    if (!queueId || pendingActionBusy.value || delegateLocked.value) return
     pendingActionBusy.value = String(queueId)
     try {
         await manager.handlePendingAction(
@@ -3756,6 +3765,7 @@ function showMetadata(msg) {
 const { onEvent } = useGlobalEvents()
 const removeEventHandler = onEvent((event, data) => {
     if (event === 'session_update') {
+        if (data?.status === 'delegate_changed' && data.session_id === (delegateSession.parentId.value || identity.currentSessionId.value)) delegateSession.refresh()
         session.onSessionEvent(data)
     }
 })
@@ -3789,7 +3799,7 @@ async function handleResetSession() {
         await apiPost('/api/ai/session/reset', { sessionId: sid })
         // Re-send the last persisted user message so the conversation continues
         // in the freshly-reset agent session.
-        const lastUserMsg = [...messages.value].reverse().find(m => m.role === 'user')
+        const lastUserMsg = [...messages.value].reverse().find(m => m.role === 'user' && m.source !== 'delegate')
         if (!lastUserMsg) return
 
         // Replay its ATTACHMENTS too, not just its text — see buildRetryPayload.
@@ -3933,17 +3943,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.delegate-member-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border-top: 1px solid var(--border-color);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-}
 .chat-panel-content {
   position: relative;
   display: flex;

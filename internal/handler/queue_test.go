@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,51 @@ func TestQueueHandler_Enqueue_Success(t *testing.T) {
 
 	// Cancel to stop the started goroutine before teardown.
 	service.CancelSession(sessionID)
+}
+
+func TestDelegateMemberQueueAndChatUseSameScheduler(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	lead, err := service.CreateSession(env.ProjectDir, "claude", "Lead", "claude", "", "default", store.SessionTypeChat)
+	require.NoError(t, err)
+	member, err := service.CreateSession(env.ProjectDir, "claude", "Writer", "claude", "", "default", store.SessionTypeDelegateMember)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET group_id=? WHERE id=?", lead, member)
+	require.NoError(t, err)
+	_, err = store.WriteExec("INSERT INTO delegate_sessions(session_id,group_id,group_name,snapshot_json) VALUES(?,'g','g','{}')", lead)
+	require.NoError(t, err)
+	_, err = store.WriteExec("INSERT INTO delegate_members(session_id,lead_session_id,member_id) VALUES(?,?,'writer')", member, lead)
+	require.NoError(t, err)
+
+	oldWake, oldPause := service.WakeDelegateQueue, service.QueuePaused
+	t.Cleanup(func() { service.WakeDelegateQueue, service.QueuePaused = oldWake, oldPause })
+	wakes := 0
+	service.WakeDelegateQueue = func() { wakes++ }
+	service.QueuePaused = func(id string) bool { return id == member }
+	path := "/api/ai/queue?session_id=" + member
+	send := func(agent string) *httptest.ResponseRecorder {
+		req := newRequest(t, http.MethodPost, path, map[string]string{"message": "review", "agentId": agent})
+		return callHandler(QueueHandler, withProjectCookie(req, env.ProjectDir))
+	}
+	require.Equal(t, http.StatusConflict, send("").Code)
+	service.QueuePaused = nil
+	const other = "queue-other-delegate"
+	model.Agents[other] = &model.Agent{ID: other, Backend: "claude"}
+	t.Cleanup(func() { delete(model.Agents, other) })
+	require.Equal(t, http.StatusForbidden, send(other).Code)
+	require.Zero(t, wakes)
+	require.Zero(t, service.GetQueuedCount(member))
+	require.JSONEq(t, `{"ok":true,"started":false}`, send("").Body.String())
+
+	// A reply from the cross-project popover still belongs to the member's project.
+	target := "/api/ai/chat?session_id=" + member + "&project_path=" + url.QueryEscape(env.ProjectDir)
+	req := newRequest(t, http.MethodPost, target, map[string]string{"message": "follow up"})
+	w := callHandler(AIChat, withProjectCookie(req, t.TempDir()))
+	require.JSONEq(t, `{"running":true,"queued":true}`, w.Body.String())
+	require.Equal(t, 2, wakes)
+	require.Equal(t, 2, service.GetQueuedCount(member))
+	require.Zero(t, service.GetQueuedCount(lead))
+	require.False(t, service.IsSessionRunning(member))
 }
 
 func TestQueueHandler_Enqueue_FilePathsMissing(t *testing.T) {

@@ -22,6 +22,7 @@
              top bar name the same thing, so they read with the same glyph. -->
         <Projector :size="12" class="pcard-icon" aria-hidden="true" />
         <span class="pcard-name">{{ group.displayName }}</span>
+        <DelegateLight v-if="expandedProject !== group.name && group.sessions.some(isStandby)" />
         <!-- Active card: the count. Idle card: when it was last touched, in
              the same slot, so the header keeps one rhythm either way. -->
         <span v-if="group.sessions.length > 0" class="pcard-count">{{ cardCount(group) }}</span>
@@ -54,6 +55,7 @@
         :data-session-id="session.id"
         @click="emit('select', session, group.name)"
       >
+        <DelegateLight v-if="expandedProject === group.name && isStandby(session)" frame />
         <!-- One fixed slot for every state, so the titles of a running,
              blocked and unread row all start on the same x. Pending still
              outranks everything: the user is the blocker there. Running is
@@ -61,7 +63,7 @@
              are compact and a travelling light along a 36dp row reads as
              noise. Unread keeps its dot, centred in the same slot. -->
         <span
-          v-if="rowStatus(session) || session.running"
+          v-if="rowStatus(session) || session.running || (expandedProject !== group.name && isStandby(session))"
           class="pcard-row-status"
         >
           <span
@@ -71,6 +73,7 @@
             :aria-label="statusLabel(session)"
             role="img"
           ><ShieldAlert :size="14" /></span>
+          <DelegateLight v-else-if="expandedProject !== group.name && isStandby(session)" />
           <LoadingIndicator
             v-else-if="session.running"
             class="pcard-row-ring"
@@ -86,7 +89,8 @@
             role="img"
           />
         </span>
-        <span class="pcard-row-title">{{ session.title }}</span>
+        <Network v-if="session.delegateGroup" :size="12" :aria-label="session.delegateGroup" />
+        <span class="pcard-row-title" :title="session.delegateGroup">{{ session.title }}</span>
         <!-- When the session was last touched, in the same relative form the
              current project's rows use. A card can hold several unread rows;
              without this the reader has to open each one to tell which was
@@ -100,7 +104,8 @@
 <script setup>
 import { ref, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronUp, Projector, ShieldAlert } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Projector, ShieldAlert, Network } from 'lucide-vue-next'
+import DelegateLight from '@/components/delegate/DelegateLight.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { formatRelativeTime } from '@/utils/format.ts'
 import { projectTintStyle } from '@/utils/projectTint'
@@ -158,6 +163,10 @@ let expandGeneration = 0
 /** Rows to render for a card: the full list when expanded, active ones otherwise. */
 function cardRows(group) {
   return expandedProject.value === group.name ? expandedSessions.value : group.sessions
+}
+
+function isStandby(session) {
+  return session.delegateStandby && !session.running && !session.delegatePaused && rowStatus(session) !== 'pending'
 }
 
 /** Header count: the full list once it is loaded, otherwise the active count. */

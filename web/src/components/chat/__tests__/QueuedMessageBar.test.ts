@@ -5,7 +5,7 @@ import { createI18n } from 'vue-i18n'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import QueuedMessageBar from '../QueuedMessageBar.vue'
-import { queuedMessages, addQueued, removeQueued, setActiveQueueSession, resetQueuesForTest } from '@/composables/useMessageQueue'
+import { queuedMessages, addQueued, removeQueued, setActiveQueueSession, resetQueuesForTest, syncFromHistory } from '@/composables/useMessageQueue'
 import enLocale from '@/i18n/locales/en'
 
 // The panel reads the real store, so the store's reactivity contract is what is
@@ -32,12 +32,25 @@ const Host = defineComponent({
 describe('QueuedMessageBar (collapsed count)', () => {
   beforeEach(() => resetQueuesForTest())
 
-  it('labels queued delegation results', async () => {
+  it('keeps background deliveries out of the bar, count, merge and insert actions', async () => {
     setActiveQueueSession('s1')
-    addQueued('s1', { queueId: 'q1', text: 'result', source: 'delegate' })
+    const result = { queueId: 'q1', text: 'Private worker output', source: 'delegate' }
+    const mine = { queueId: 'q2', text: 'My follow-up' }
+    addQueued('s1', result)
     const wrapper = mount(Host, { global: { plugins: [i18n] } })
+    expect(wrapper.find('.queued-bar').exists()).toBe(false)
+    syncFromHistory('s1', [result, mine, { ...result, queueId: 'q3' }])
+    await nextTick()
+    expect(wrapper.find('.queued-bar-preview').text()).toBe(mine.text)
+    await wrapper.find('.queued-bar-header-action').trigger('click')
+    expect(wrapper.getComponent(QueuedMessageBar).emitted('action')).toEqual([['q2', 'insert']])
     await wrapper.find('.queued-bar-header').trigger('click')
-    expect(wrapper.find('.queued-bar-source').text()).toBe('Delegation result')
+    expect(wrapper.get('.queued-bar-count').text()).toBe('1')
+    expect(wrapper.find('.queued-bar-footer').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(result.text)
+    removeQueued('s1', mine.queueId)
+    await nextTick()
+    expect(wrapper.find('.queued-bar').exists()).toBe(false)
     wrapper.unmount()
   })
   it('the collapsed header count grows with each queued message', async () => {

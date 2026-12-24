@@ -96,6 +96,7 @@
                 <i v-if="row.status === 'pending'" class="session-running-band"></i>
                 <i v-else v-running-sweep class="session-running-band"></i>
               </span>
+              <DelegateLight v-else-if="row.session.delegateStandby && !row.session.delegatePaused && row.status !== 'pending'" frame />
               <div
                 class="session-item"
                 :class="{ active: row.session.id === currentSessionId }"
@@ -103,7 +104,9 @@
               >
                 <div class="session-item-info">
                   <div class="session-item-header">
+                    <Network v-if="row.session.delegateGroup" :size="14" class="delegate-glyph" :aria-label="t('delegate.title')" />
                     <span class="session-item-title">{{ row.session.title }}</span>
+                    <CirclePause v-if="row.session.delegatePaused" :size="14" :aria-label="t('delegate.status.paused')" />
                     <!-- Workflow runs are sessions with a fixed icon + a tag: the
                          run's identity is the flow, not an agent, so the agent
                          chip below is skipped and this line carries the type. -->
@@ -135,7 +138,8 @@
                         · {{ t('workflow.run.round', { n: workflowRows[row.session.id].round }) }}
                       </template>
                     </span>
-                    <span v-if="row.session.sessionType === 'group'" class="session-item-group">
+                    <span v-if="row.session.delegateGroup" class="session-item-agent delegate-group" :title="row.session.delegateGroup">{{ t('delegate.groupLabel') }} · {{ row.session.delegateGroup }}</span>
+                    <span v-else-if="row.session.sessionType === 'group'" class="session-item-group">
                       <Users :size="12" />
                       <GroupMemberStack :members="row.session.groupMembers || []" />
                     </span>
@@ -352,7 +356,8 @@ import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import { Network } from 'lucide-vue-next'
+import { Network, CirclePause } from 'lucide-vue-next'
+import DelegateLight from '@/components/delegate/DelegateLight.vue'
 import { getRunBySession, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { buildRunTrack } from '@/components/workflow/runTrack'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
@@ -1976,6 +1981,14 @@ onUnmounted(() => {
    layout) — the slot was flush against the text while 10px sat unused on the
    other side of it. See the padding-right on .session-item for the other half
    of that move. */
+.delegate-glyph { flex: none; color: var(--text-secondary); }
+.session-item-agent.delegate-group {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .session-status {
   flex-shrink: 0;
   width: calc(14 * var(--dp));

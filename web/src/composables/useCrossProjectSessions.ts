@@ -34,6 +34,8 @@ const RELOAD_DEBOUNCE_MS = 400
 const OVERVIEW_TIMEOUT_MS = 5000
 
 export interface CrossProjectSession {
+  delegateGroup?: string
+  delegateStandby?: boolean
   id: string
   title: string
   backend?: string
@@ -126,6 +128,8 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
     // Field-by-field mapping: anything the server adds must be listed here or it
     // silently disappears in this pane.
     model: raw.model ? String(raw.model) : undefined,
+    delegateGroup: raw.delegateGroup ? String(raw.delegateGroup) : undefined,
+    delegateStandby: !!raw.delegateStandby,
     sessionType: raw.sessionType ? String(raw.sessionType) : undefined,
     groupMembers: Array.isArray(raw.groupMembers)
       ? (raw.groupMembers as GroupMemberPreview[])

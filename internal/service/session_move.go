@@ -200,25 +200,8 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 	}
 
 	if err := moveInTransaction(func(tx *sql.Tx) error {
-		// Checked here because the scheduler starts queued tasks on its own: a
-		// task it picked up before this transaction would run in the old project.
-		// A finished batch is on its way to the lead while it is 'delivering', and
-		// afterwards the lead itself runs, both with the project read before.
-		// The count catches a member whose first task started and ended since the
-		// members were listed: it would be left behind.
-		var pending bool
-		var memberCount int
-		if err := tx.QueryRowContext(
-			context.Background(),
-			`SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running'))
-					OR EXISTS(SELECT 1 FROM delegate_batches WHERE lead_session_id = ? AND state = 'delivering'),
-				(SELECT COUNT(*) FROM chat_sessions WHERE group_id = ? AND session_type = ?)`,
-			sessionID, sessionID, sessionID, store.SessionTypeDelegateMember,
-		).Scan(&pending, &memberCount); err != nil {
-			return fmt.Errorf("check delegated tasks: %w", err)
-		}
-		if pending || memberCount != len(members) || (len(members) > 0 && IsSessionRunning(sessionID)) {
-			return ErrMoveDelegateBusy
+		if err := checkDelegateMoveTx(tx, sessionID, members); err != nil {
+			return err
 		}
 		for i, id := range sessionIDs {
 			if err := moveChatRowTx(tx, id, forkContexts[i], targetProjectID, sortOrder); err != nil {
@@ -237,6 +220,33 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 		reattributeMovedRAG(id, targetProjectID)
 	}
 	return true, nil
+}
+
+// Check under the move's write lock because the scheduler can start work in
+// the old project. The count also catches a new member created since listing.
+func checkDelegateMoveTx(tx *sql.Tx, sessionID string, members []string) error {
+	var pending bool
+	var memberCount int
+	if err := tx.QueryRowContext(
+		context.Background(),
+		`SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running'))
+				OR EXISTS(SELECT 1 FROM delegate_batches WHERE lead_session_id = ? AND state = 'delivering')
+				OR EXISTS(SELECT 1 FROM queued_messages q JOIN chat_sessions m ON m.id=q.session_id
+					WHERE m.group_id=? AND m.session_type=?),
+			(SELECT COUNT(*) FROM chat_sessions WHERE group_id = ? AND session_type = ?)`,
+		sessionID, sessionID, sessionID, store.SessionTypeDelegateMember, sessionID, store.SessionTypeDelegateMember,
+	).Scan(&pending, &memberCount); err != nil {
+		return fmt.Errorf("check delegated tasks: %w", err)
+	}
+	if pending || memberCount != len(members) || (len(members) > 0 && IsSessionRunning(sessionID)) {
+		return ErrMoveDelegateBusy
+	}
+	for _, memberID := range members {
+		if IsSessionRunning(memberID) {
+			return ErrMoveDelegateBusy
+		}
+	}
+	return nil
 }
 
 // moveChatRowTx re-files one conversation row and drops its native session id.

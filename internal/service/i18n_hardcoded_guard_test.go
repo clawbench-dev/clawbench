@@ -471,7 +471,8 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// Frontend files whose CJK is legitimate. Each entry states why.
 	allow := map[string]string{
 		// Frontend mirrors of backend parser regexes / probes.
-		"utils/groupRouting.ts": "mention-tag parser (mirrors internal/grouprouting)",
+		"utils/groupRouting.ts":          "mention-tag parser (mirrors internal/grouprouting)",
+		"components/delegate/message.ts": "match persisted approval and resume prompt prefixes from internal/plugin/delegate",
 		// Not copy: these are PATTERNS matched against an agent CLI's own error
 		// prose to decide whether the failure means "sign in". The Chinese
 		// alternatives exist because a backend or proxy may answer in Chinese; no

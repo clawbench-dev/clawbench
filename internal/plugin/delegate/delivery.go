@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"clawbench/internal/store"
 )
@@ -33,8 +32,10 @@ type readyBatch struct{ id, lead, state, queueID string }
 func readyBatches() ([]readyBatch, error) {
 	rows, err := store.ReadDB().Query(`SELECT b.id,b.lead_session_id,b.state,b.queue_id FROM delegate_batches b
 		JOIN chat_sessions s ON s.id=b.lead_session_id AND s.archived=0
-		WHERE b.state IN ('open','delivering') AND NOT EXISTS (
-			SELECT 1 FROM delegate_tasks t WHERE t.batch_id=b.id AND t.status IN ('queued','running'))
+		WHERE b.state IN ('open','delivering')
+		AND NOT EXISTS (SELECT 1 FROM delegate_pauses WHERE lead_session_id=b.lead_session_id)
+		AND NOT EXISTS (
+			SELECT 1 FROM delegate_tasks t WHERE t.batch_id=b.id AND t.status IN ('queued','running','paused'))
 		ORDER BY b.rowid`)
 	if err != nil {
 		return nil, err
@@ -98,24 +99,11 @@ func (e *engine) deliver(batch, lead, state, queueID string) error {
 		if readErr != nil {
 			return readErr
 		}
-		var b strings.Builder
-		b.WriteString(batchHeader(batch))
-		for _, t := range tasks {
-			fmt.Fprintf(&b, "\n\n---\n\n- 成员：%s\n- 类型：%s\n- 任务编号：%s\n- 状态：%s", t.Member, t.Kind, t.ID, t.Status)
-			if t.Error != "" {
-				b.WriteString("\n- 错误：" + t.Error)
-			}
-			if t.Warning != "" {
-				b.WriteString("\n- 警告：" + t.Warning)
-			}
-			if t.Result != "" {
-				b.WriteString("\n\n结果：\n\n" + clip(t.Result, 4000))
-				if t.Result != clip(t.Result, 4000) {
-					b.WriteString("\n\n（结果已截断，可用 delegate_status 取全文）")
-				}
-			}
+		g, readErr := snapshot(lead)
+		if readErr != nil {
+			return readErr
 		}
-		err = e.send(lead, queueID, b.String())
+		err = e.send(lead, queueID, batchMessage(batch, tasks, summaryLimit(g.SummaryLimit)))
 		if err != nil {
 			return err
 		}

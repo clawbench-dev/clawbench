@@ -724,6 +724,59 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.chat-attach-btn').exists()).toBe(true)
   })
 
+  describe('delegate member composer', () => {
+    it('keeps only the native input row even when extra strips have content', async () => {
+      const wrapper = mountBar({
+        isDelegateMember: true,
+        currentSessionId: 's1',
+        messages: ASSISTANT_LAST_MSG,
+        freeDialogPhase: 'listening',
+      })
+      dispatchRecommendation('next step')
+      await nextTick()
+      expect(wrapper.find('.chat-composer-actions, .chat-top-actions, .chat-action-btn').exists()).toBe(false)
+      expect(wrapper.find('.free-dialog-slot, .recommendation-slot, .chat-session-info').exists()).toBe(false)
+      expect(wrapper.find('.chat-schedule-btn, .usage-popup').exists()).toBe(false)
+      expect(wrapper.findComponent(ScheduleSendPopover).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'SessionDrawer' }).exists()).toBe(false)
+      const row = wrapper.get('.chat-input-row')
+      expect(row.find('.chat-attach-btn').exists()).toBe(true)
+      expect(row.find('.chat-stop-btn').exists()).toBe(false)
+      await row.get('.chat-textarea').setValue('hello')
+      await row.get('.chat-send-btn').trigger('click')
+      expect(wrapper.emitted('send')).toEqual([['hello']])
+      wrapper.unmount()
+    })
+
+    it('keeps queue and two-click stop available while busy', async () => {
+      const wrapper = mountBar({ isDelegateMember: true, currentSessionId: 'member', loading: true })
+      await wrapper.get('.chat-textarea').setValue('next')
+      await wrapper.get('.chat-send-btn.queued').trigger('click')
+      expect(wrapper.emitted('send')).toEqual([['next']])
+      await wrapper.get('.chat-stop-btn').trigger('click')
+      expect(wrapper.emitted('cancel')).toBeUndefined()
+      await wrapper.get('.chat-stop-btn.primed').trigger('click')
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('restores ordinary controls without reopening a previous schedule picker', async () => {
+      const wrapper = mountBar({ currentSessionId: 'normal' })
+      await wrapper.get('.chat-textarea').setValue('later')
+      await wrapper.get('.chat-schedule-btn').trigger('click')
+      expect(wrapper.getComponent(ScheduleSendPopover).props('show')).toBe(true)
+      await wrapper.setProps({ currentSessionId: 'member', isDelegateMember: true })
+      expect(wrapper.findComponent(ScheduleSendPopover).exists()).toBe(false)
+      expect(wrapper.find('.chat-top-actions, .chat-session-info, .chat-schedule-btn').exists()).toBe(false)
+      await wrapper.setProps({ currentSessionId: 'normal', isDelegateMember: false })
+      expect(wrapper.find('.chat-top-actions').exists()).toBe(true)
+      expect(wrapper.find('.chat-session-info').exists()).toBe(true)
+      expect(wrapper.find('.chat-schedule-btn').exists()).toBe(true)
+      expect(wrapper.getComponent(ScheduleSendPopover).props('show')).toBe(false)
+      wrapper.unmount()
+    })
+  })
+
   it('drives the edge fade from a CSS mask, not an opaque gradient overlay', () => {
     // Source contract: the composer sits on a translucent island when a
     // wallpaper is active, so an overlay painted in the background colour would
@@ -3830,6 +3883,25 @@ describe('ChatInputBar', () => {
       await flushPromises()
       await wrapper.vm.$nextTick()
     }
+
+    it('skips delegate deliveries, approvals and resume notices without matching user text', async () => {
+      const wrapper = mountBar({ currentSessionId: 'lead', messages: [
+        { id: 1, role: 'user', content: 'first' },
+        { id: 2, role: 'user', source: 'delegate', content: 'result' },
+        { id: 3, role: 'user', content: '委派已继续' },
+        { id: 4, role: 'user', source: 'delegate', content: '委派已继续' },
+        { id: 5, role: 'user', source: 'delegate', content: 'approval' },
+      ] })
+      await pressArrow(wrapper, 'ArrowUp')
+      expect(wrapper.vm.inputText).toBe('委派已继续')
+      await pressArrow(wrapper, 'ArrowUp')
+      expect(wrapper.vm.inputText).toBe('first')
+      await pressArrow(wrapper, 'ArrowDown')
+      expect(wrapper.vm.inputText).toBe('委派已继续')
+      await pressArrow(wrapper, 'ArrowDown')
+      expect(wrapper.vm.inputText).toBe('')
+      wrapper.unmount()
+    })
 
     it('ArrowUp walks history newest-first and ArrowDown walks back', async () => {
       const wrapper = mountBar({ currentSessionId: 's1', messages: HISTORY })

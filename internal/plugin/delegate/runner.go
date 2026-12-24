@@ -21,6 +21,8 @@ import (
 	"clawbench/internal/store"
 )
 
+var errMemberMissing = errors.New("成员不存在")
+
 type runningTask struct {
 	taskState
 	project, session string
@@ -63,9 +65,8 @@ func (e *engine) stopTask(id string) error {
 	if r := e.active[id]; r != nil {
 		r.stopped.Store(true)
 		runtime.Cancel(r.session)
-		return nil
 	}
-	_, err := store.WriteExec("UPDATE delegate_tasks SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", id)
+	_, err := store.WriteExec("UPDATE delegate_tasks SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('queued','paused')", id)
 	return err
 }
 
@@ -91,6 +92,7 @@ func (e *engine) schedule() {
 			_ = e.stopTask(id)
 		}
 	}
+	e.scheduleMemberChats()
 	tasks, err := queryTasks("WHERE status='queued' ORDER BY rowid")
 	if err != nil {
 		slog.Error("delegate: read queued tasks", "err", err)
@@ -132,6 +134,9 @@ func (e *engine) start(t taskState) error {
 		return nil
 	}
 	r := &runningTask{taskState: t, project: project, session: sid}
+	if g, err := snapshot(t.LeadID); err == nil {
+		r.SummaryLimit = g.SummaryLimit
+	}
 	e.markOverlap(r)
 	e.active[t.ID] = r
 	e.workers.Add(1)
@@ -170,9 +175,13 @@ func memberOf(q rowQueryer, leadID, memberID string) (member, error) {
 	if err != nil {
 		return member{}, err
 	}
+	return g.memberByID(memberID)
+}
+
+func (g group) memberByID(memberID string) (member, error) {
 	i := slices.IndexFunc(g.Members, func(m member) bool { return m.ID == memberID })
 	if i < 0 {
-		return member{}, errors.New("成员不存在")
+		return member{}, errMemberMissing
 	}
 	return g.Members[i], nil
 }
@@ -192,7 +201,14 @@ func claimTask(t taskState) (member, error) {
 	if err != nil {
 		return member{}, err
 	}
-	if _, err := tx.ExecContext(context.Background(), "UPDATE delegate_tasks SET status='running',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", t.ID); err != nil {
+	res, err := tx.ExecContext(context.Background(), "UPDATE delegate_tasks SET status='running',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", t.ID)
+	if err != nil {
+		return member{}, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return member{}, sql.ErrNoRows
+	}
+	if err := applyMemberSettings(tx, t.LeadID, m); err != nil {
 		return member{}, err
 	}
 	return m, tx.Commit()
@@ -203,12 +219,21 @@ func memberSession(leadID, project, memberID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return openMemberSession(leadID, pid, memberID)
+}
+
+func openMemberSession(leadID string, pid int64, memberID string) (string, error) {
 	tx, err := store.WriteBegin()
 	if err != nil {
 		return "", err
 	}
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if lookupErr := tx.QueryRowContext(context.Background(), `SELECT 1 FROM chat_sessions
+		WHERE id=? AND project_id=? AND archived=0 AND deleted_at IS NULL`, leadID, pid).Scan(&exists); lookupErr != nil {
+		return "", lookupErr
+	}
 	var id string
 	err = tx.QueryRowContext(context.Background(), "SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", leadID, memberID).Scan(&id)
 	if err == nil {
@@ -220,6 +245,9 @@ func memberSession(leadID, project, memberID string) (string, error) {
 	m, err := memberOf(tx, leadID, memberID)
 	if err != nil {
 		return "", err
+	}
+	if !agentAvailable(m.AgentID, pid) {
+		return "", sql.ErrNoRows
 	}
 	id, _, _, err = insertSession(tx, pid, m.agentConfig, m.Name, store.SessionTypeDelegateMember, leadID, m.Name)
 	if err == nil {
@@ -233,7 +261,7 @@ func memberSession(leadID, project, memberID string) (string, error) {
 
 func readonlyMode(m member) string {
 	if m.Zone != zoneReadonly {
-		return ""
+		return m.ModeID
 	}
 	if state := ai.GetAgentCapabilityRegistry().GetModeState(m.AgentID, ""); state != nil {
 		for _, preferred := range []string{"read-only", "plan", model.ModeRead} {
@@ -252,7 +280,7 @@ func (e *engine) run(owner context.Context, r *runningTask, m member) {
 	defer cancel()
 	stop := context.AfterFunc(e.ctx, cancel)
 	defer stop()
-	e.turns.Store(r.session, ctx)
+	e.turns.Store(r.session, memberTurn{ctx, m.AutoApprove})
 	defer e.turns.Delete(r.session)
 	var status, result, failure, warning string
 	defer func() {
@@ -261,7 +289,9 @@ func (e *engine) run(owner context.Context, r *runningTask, m member) {
 		} else if r.stopped.Load() || owner.Err() != nil || store.GetSessionFullInfo(r.LeadID) == nil {
 			status, failure = statusCancelled, ""
 		}
-		e.finish(r.ID, status, result, failure, warning)
+		// A late cancellation after a rapid pause/resume must not finish
+		// the queued retry. The scheduler keeps this member busy until exit.
+		e.finishRunning(r.ID, status, result, failure, warning)
 		if store.GetSessionFullInfoAny(r.session) == nil {
 			if err := store.CleanDeletedDelegateMember(r.session); err != nil {
 				slog.Error("delegate: clean deleted member history", "session", r.session, "err", err)
@@ -317,7 +347,7 @@ func outcome(session string, res TurnResult) (status, result, failure string) {
 		if questions == "" {
 			questions = chatcontent.ExtractPlainText(raw)
 		}
-		return "needs_input", clip(questions, 30000), ""
+		return "needs_input", questions, ""
 	}
 	switch res.CancelReason {
 	case "":
@@ -349,12 +379,20 @@ func outcome(session string, res TurnResult) (status, result, failure string) {
 	if result == "" || res.Empty {
 		return statusFailed, "", "专家没有返回正文"
 	}
-	return "done", clip(result, 30000), ""
+	return "done", result, ""
 }
 
 func (e *engine) finish(id, status, result, failure, warning string) {
-	if _, err := store.WriteExec("UPDATE delegate_tasks SET status=?,result=?,error=?,warning=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('running','queued')",
-		status, result, failure, warning, id); err != nil {
+	e.finishTask(id, status, result, failure, warning, true)
+}
+
+func (e *engine) finishRunning(id, status, result, failure, warning string) {
+	e.finishTask(id, status, result, failure, warning, false)
+}
+
+func (e *engine) finishTask(id, status, result, failure, warning string, allowQueued bool) {
+	if _, err := store.WriteExec("UPDATE delegate_tasks SET status=?,result=?,error=?,warning=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND (status='running' OR (? AND status='queued'))",
+		status, result, failure, warning, id, allowQueued); err != nil {
 		slog.Error("delegate: finish task", "task", id, "err", err)
 	}
 }

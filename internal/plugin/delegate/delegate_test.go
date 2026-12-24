@@ -24,7 +24,7 @@ func setup(t *testing.T) (string, int64, group) {
 	t.Helper()
 	env, cleanup := handlertest.Setup(t)
 	t.Cleanup(cleanup)
-	for _, ddl := range []string{handlertest.FullSchema, dbschema.DelegateDDL, dbschema.NotificationsDDL, "PRAGMA foreign_keys=ON"} {
+	for _, ddl := range []string{handlertest.FullSchema, dbschema.DelegateDDL, dbschema.DelegatePurgeDDL, dbschema.NotificationsDDL, "PRAGMA foreign_keys=ON"} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}
@@ -42,7 +42,9 @@ func setup(t *testing.T) (string, int64, group) {
 	t.Cleanup(func() { Wire(previous) })
 	Wire(Runtime{
 		Claim: service.TryClaimSessionRun, Finish: service.FinishClaimedSessionRun, Cancel: service.CancelSession,
-		ShuttingDown: func() bool { return false }, PersistThinking: service.PersistThinkingEffortPick,
+		ShuttingDown: func() bool { return false }, InitialState: service.InitialSessionSettings,
+		Running: service.IsSessionRunning, NextNumber: service.NextSessionNumber,
+		Pause: service.PauseSession, ResumeQueue: func(string) bool { return false }, Changed: func(string) {},
 		Enqueue: func(lead, project, backend, agent, qid, text string) error {
 			_, err := service.AddQueuedMessage(project, backend, lead, text, nil, qid, "", "delegate")
 			return err
@@ -61,7 +63,7 @@ func setup(t *testing.T) (string, int64, group) {
 
 func lead(t *testing.T, pid int64, g group) string {
 	t.Helper()
-	out, err := createLead(pid, g)
+	out, err := createLead(pid, g, "New session")
 	require.NoError(t, err)
 	return out["sessionId"]
 }
@@ -315,6 +317,8 @@ func TestReadonlyRetryAfterDeniedEdit(t *testing.T) {
 		require.NoError(t, err)
 		return TurnResult{MsgID: msg, ReceivedTerminal: true}
 	}
+	_, err = claimTask(tasks[0])
+	require.NoError(t, err)
 	e.run(context.Background(), &runningTask{taskState: tasks[0], project: project, session: memberSessionID}, g.Members[1])
 	require.Len(t, prompts, 2)
 	require.Contains(t, prompts[1], "编辑已被拒绝")

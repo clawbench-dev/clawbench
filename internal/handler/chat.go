@@ -337,6 +337,13 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Private member messages share the scheduler with delegated tasks.
+	if service.IsDelegateMemberSession(sessionID) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxChatBodySize)
+		enqueueOwnedSession(w, r, projectPath, sessionID)
+		return
+	}
+
 	// Decode request body BEFORE the running check so we can enqueue when busy
 	var req struct {
 		Message        string            `json:"message"`
@@ -561,7 +568,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// is running": give the claim back and let the enqueue block below hold the
 	// message until the compaction finishes (it wakes the queue on completion).
 	if claimed && service.IsGroupSession(sessionID) && service.GroupHasCompactingMember(sessionID) {
-		service.SetSessionRunning(sessionID, false, true)
+		service.FinishClaimedSessionRun(runCtx, sessionID)
 		claimed = false
 	}
 
@@ -581,7 +588,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			// into the timeline, then drain the queue with the group runner.
 			msgID, saveErr := service.AddChatMessage(projectPath, backendName, sessionID, "user", req.Message, allFiles, false, T(r, "FileMessage"))
 			if saveErr != nil {
-				service.FinishSessionRun(sessionID)
+				service.FinishClaimedSessionRun(runCtx, sessionID)
 				model.WriteError(w, model.Internal(fmt.Errorf("failed to save message")))
 				return
 			}
@@ -618,9 +625,20 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// single chat), so the running group drain loop claims it.
 	}
 
-	if !claimed {
-		// Session already running — enqueue the message. The running drain loop
-		// claims and materializes it.
+	var msgID int64
+	if claimed {
+		var saveErr error
+		msgID, saveErr = service.AddClaimedUserMessage(runCtx, projectPath, backendName, sessionID, req.Message, allFiles, T(r, "FileMessage"))
+		if saveErr != nil || msgID == 0 {
+			service.FinishClaimedSessionRun(runCtx, sessionID)
+		}
+		if saveErr != nil {
+			model.WriteError(w, model.Internal(fmt.Errorf("failed to save message")))
+			return
+		}
+	}
+	if msgID == 0 {
+		// Session busy or paused, including a pause that won the write race.
 		//
 		// Deliberately NOT auto-injecting into the running turn here: joining
 		// the current reply is an explicit choice the user makes on the queued
@@ -681,12 +699,6 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msgID, err := service.AddChatMessage(projectPath, backendName, sessionID, "user", req.Message, allFiles, false, T(r, "FileMessage"))
-	if err != nil {
-		service.SetSessionRunning(sessionID, false, true) // skipEvent: session never actually started
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to save message")))
-		return
-	}
 	// Emit user_message to other session subscribers for cross-device sync.
 	// SenderClientID allows the sending device to skip its own echo; QueueID is
 	// the frontend-generated id so the sender can adopt this message's DB id
@@ -720,6 +732,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// after the last turn returns. See service.BeginSessionRunActivity.
 		sessionRunDone := service.BeginSessionRunActivity()
 		defer sessionRunDone()
+		defer service.FinishClaimedSessionRun(runCtx, sessionID)
 
 		defer func() {
 			if r := recover(); r != nil {
@@ -729,9 +742,9 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 					slog.Any("panic", r),
 					slog.String("stack", string(debug.Stack())),
 				)
-				// Retire the runner and cancel its context in one step, so the
-				// session cannot be left running with nothing to cancel it.
-				service.FinishSessionRun(sessionID)
+				if !service.FinishClaimedSessionRun(runCtx, sessionID) {
+					return
+				}
 				// The run ended here (the panic unwound the drain loop before any of
 				// its terminal exits), so auto-cruise must not stay armed.
 				service.DisarmCruiseOnRunEnd(sessionID)
@@ -746,20 +759,8 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		slog.Info("ai goroutine started", slog.String("project", projectPath))
-		// Single cleanup: removes the runner and cancels its context. Replaces the
-		// previous three separate defers (clear flag / cancel / unregister) whose
-		// execution order was load-bearing and left a window where the session was
-		// still "running" with no cancel func registered.
-		defer service.FinishClaimedSessionRun(runCtx, sessionID)
-		// Mark session as not-running BEFORE sending terminal WS event.
-		// Without this, a race exists: the "done" event reaches the client,
-		// which calls loadHistory(), but the deferred SetSessionRunning(false)
-		// hasn't run yet, so the API returns running=true and the frontend
-		// reconnects WS in a loop — leaving the stop button stuck.
-		// By setting running=false first, loadHistory() always sees the
-		// correct terminal state.
+		// The drain releases its own claim before sending the terminal event.
 		markDoneAndSendFinal := func(event ai.StreamEvent) {
-			service.SetSessionRunning(sessionID, false, true) // skip event — we emit directly
 			// Emit terminal event to WS clients via StreamHub
 			ws.EmitToSession(sessionID, event)
 			// DingTalk/Feishu push — EmitSessionEvent is skipped above, so push
@@ -815,6 +816,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 
 		// Drain loop: keep executing queued messages after normal completion
 		service.RunDrainLoop(service.DrainConfig{
+			Owner:       runCtx,
 			SessionID:   sessionID,
 			ProjectPath: projectPath,
 			BackendName: backendName,
@@ -1196,6 +1198,9 @@ func executeStreamRun(
 	chatReq ai.ChatRequest,
 	fileDir string,
 ) streamRunResult {
+	if !service.BeginSessionTurn(ctx, sessionID) {
+		return streamRunResult{cancelReason: "user"}
+	}
 	// Delegate the whole turn to the service layer's single implementation,
 	// shared with the queue/push path and the scheduler. runTurn owns the
 	// per-turn context, the turn-cancel registration, backend creation, the

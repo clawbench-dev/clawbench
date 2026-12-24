@@ -21,15 +21,31 @@ var (
 // Ready releases recovery after the HTTP listener and MCP token are prepared.
 func Ready() { readyOnce.Do(func() { close(ready) }) }
 
+// Wake schedules both explicitly delegated work and private member messages.
+func Wake() {
+	if e := current.Load(); e != nil {
+		select {
+		case e.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // Runtime is wired by the composition root to avoid adding a service importer.
 type Runtime struct {
-	Claim           func(string) (context.Context, bool)
-	Finish          func(context.Context, string) bool
-	Cancel          func(string) bool
-	ShuttingDown    func() bool
-	PersistThinking func(string, string, string)
-	Run             func(context.Context, string, string, string, string, string, string, string, string) TurnResult
-	Enqueue         func(lead, project, backend, agent, queueID, message string) error
+	Claim        func(string) (context.Context, bool)
+	Finish       func(context.Context, string) bool
+	Cancel       func(string) bool
+	ShuttingDown func() bool
+	InitialState func(string, string, string, map[string]string) (string, error)
+	NextNumber   func(string, string) (int, error)
+	Running      func(string) bool
+	Pause        func(string) bool
+	ResumeQueue  func(string) bool
+	Changed      func(string)
+	Chat         func(context.Context, string, string, func() (string, string, string, string, error))
+	Run          func(context.Context, string, string, string, string, string, string, string, string) TurnResult
+	Enqueue      func(lead, project, backend, agent, queueID, message string) error
 }
 
 type TurnResult struct {
@@ -73,6 +89,8 @@ type engine struct {
 	cancel          context.CancelFunc
 	finished        chan struct{}
 	stops           chan stopRequest
+	controls        chan controlRequest
+	sendMu          sync.Mutex // approval delivery and group pause share this boundary
 	completed       chan string
 	wake            chan struct{} // a batch was submitted
 	workers         sync.WaitGroup
@@ -92,7 +110,8 @@ func newEngine() *engine {
 	return &engine{
 		ctx: ctx, cancel: cancel, finished: make(chan struct{}),
 		stops: make(chan stopRequest), completed: make(chan string), wake: make(chan struct{}, 1),
-		active: map[string]*runningTask{}, approvals: map[string]*approval{}, undelivered: map[string]string{},
+		controls: make(chan controlRequest),
+		active:   map[string]*runningTask{}, approvals: map[string]*approval{}, undelivered: map[string]string{},
 		runTurn: runtime.Run, enqueue: runtime.Enqueue,
 		approvalTimeout: 10 * time.Minute,
 	}
@@ -127,6 +146,8 @@ func (e *engine) loop(start <-chan struct{}) {
 			delete(e.active, id)
 		case req := <-e.stops:
 			req.done <- e.stopTask(req.id)
+		case req := <-e.controls:
+			req.done <- e.control(req.lead, req.pause)
 		case <-e.wake:
 		case <-ticker.C:
 		}

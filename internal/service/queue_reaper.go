@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -171,7 +172,7 @@ func (w *QueueReaper) reap() {
 	for _, sid := range sessionIDs {
 		// Re-check running state here rather than filtering in SQL: the flag
 		// lives in memory, and a session may have been claimed since the scan.
-		if IsSessionRunning(sid) {
+		if IsSessionRunning(sid) || queuePaused(sid) {
 			continue
 		}
 		if w.reapFn(sid) {
@@ -222,8 +223,8 @@ func findStrandedQueuedSessions(grace time.Duration) ([]string, error) {
 // execution, false when the session was already running (nothing to recover)
 // or could not be started.
 //
-// The first queued row IS claimed and materialized here (via the shared
-// dequeueQueuedMessage indirection), then handed to the execution directly:
+// The first queued row IS claimed and materialized here under this owner,
+// then handed to the execution directly:
 // LaunchSessionExecution runs cfg.Message, so the row must be consumed before
 // the launch or the drain loop would run it a second time. A failed launch
 // leaves the materialized row visible in history rather than losing it.
@@ -259,6 +260,13 @@ func EnsureConsumer(sessionID string) bool {
 		return false
 	}
 
+	if info.SessionType == store.SessionTypeDelegateMember {
+		if WakeDelegateQueue != nil {
+			WakeDelegateQueue()
+		}
+		return false
+	}
+
 	// A group member compaction drives that member's ACP connection directly and
 	// does NOT hold the group's runner claim, so claiming here would start a
 	// group turn that sends a second prompt on the same ACP session (the agent
@@ -286,20 +294,13 @@ func EnsureConsumer(sessionID string) bool {
 
 	// Re-verify there is still something to run: the queue may have been
 	// cleared (user cancel) or drained between the scan and the claim.
-	row, msgID, ok, err := dequeueQueuedMessage(sessionID)
-	if err != nil {
-		// A real DB error, not an empty queue. Release the claim so the next
-		// pass can retry instead of leaving the session stuck as "running"
-		// with nothing consuming it.
-		slog.Error("queue reaper: dequeue failed, releasing claim",
-			slog.String("session", sessionID), slog.String("err", err.Error()))
-		SetSessionRunning(sessionID, false, true)
-		return false
-	}
-	if !ok {
-		// Queue emptied (cancelled or drained elsewhere) — release the claim
-		// rather than launching an execution with nothing to do.
-		SetSessionRunning(sessionID, false, true)
+	row, msgID, ok, err := dequeueForRun(runCtx, sessionID)
+	if err != nil || !ok {
+		if err != nil && !errors.Is(err, errRunPaused) {
+			slog.Error("queue reaper: dequeue failed, releasing claim",
+				slog.String("session", sessionID), slog.String("err", err.Error()))
+		}
+		FinishClaimedSessionRun(runCtx, sessionID)
 		return false
 	}
 
@@ -333,6 +334,8 @@ func EnsureConsumer(sessionID string) bool {
 		BackendName: info.Backend,
 		AgentID:     info.AgentID,
 		Message:     row.Content,
+		QueueID:     row.QueueID,
+		MessageID:   msgID,
 		Files:       row.Files,
 		RunCtx:      runCtx,
 		// Carried so the recovered turn still pins its reply to the execution

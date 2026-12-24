@@ -924,6 +924,7 @@ func TestDeleteDelegateMembers(t *testing.T) {
 	fill := func(session string) {
 		id := insertHistory(t, session, "text", false, false)
 		for _, q := range []string{
+			"INSERT INTO queued_messages (id, session_id) VALUES (?, ?)",
 			"INSERT INTO chat_tool_calls (message_id, session_id, tool_id, name) VALUES (?, ?, 't', 'tool')",
 			"INSERT INTO chat_thinking (message_id, session_id, think_id) VALUES (?, ?, 'k')",
 			"INSERT INTO tts_summaries (message_id, summary) VALUES (?, ?)",
@@ -936,6 +937,7 @@ func TestDeleteDelegateMembers(t *testing.T) {
 		require.NoError(t, db.QueryRow(`SELECT
 			(SELECT COUNT(*) FROM chat_sessions WHERE id = ?1) + (SELECT COUNT(*) FROM chat_history WHERE session_id = ?1) +
 			(SELECT COUNT(*) FROM chat_tool_calls WHERE session_id = ?1) + (SELECT COUNT(*) FROM chat_thinking WHERE session_id = ?1) +
+			(SELECT COUNT(*) FROM queued_messages WHERE session_id = ?1) +
 			(SELECT COUNT(*) FROM tts_summaries WHERE summary = ?1)`, session).Scan(&n))
 		return n
 	}
@@ -950,16 +952,16 @@ func TestDeleteDelegateMembers(t *testing.T) {
 	fill("other")
 
 	remove("other") // has no members
-	require.Equal(t, 5, rows("member"))
+	require.Equal(t, 6, rows("member"))
 	require.NoError(t, CleanDeletedDelegateMember("member"))
-	require.Equal(t, 5, rows("member"), "an existing member keeps its history")
+	require.Equal(t, 6, rows("member"), "an existing member keeps its history")
 
 	remove("lead")
 	require.Zero(t, rows("member"))
 	fill("member") // a turn that was still finishing
 	require.NoError(t, CleanDeletedDelegateMember("member"))
 	require.Zero(t, rows("member"))
-	require.Equal(t, 5, rows("other"))
+	require.Equal(t, 6, rows("other"))
 }
 
 // A failure half way must reach the caller, which then rolls everything back:

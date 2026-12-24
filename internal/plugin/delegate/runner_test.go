@@ -178,6 +178,8 @@ func TestReadonlyMemberThatChangesFilesIsReported(t *testing.T) {
 			require.NoError(t, err)
 			return TurnResult{MsgID: id, ReceivedTerminal: true}
 		}
+		_, err = claimTask(tasks[0])
+		require.NoError(t, err)
 		e.run(context.Background(), &runningTask{taskState: tasks[0], project: project, session: session}, g.Members[1])
 		e.cancel()
 		got, err := queryTasks("WHERE id=?", tasks[0].ID)

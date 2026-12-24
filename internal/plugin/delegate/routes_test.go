@@ -130,7 +130,7 @@ func TestMemberAgentMustExist(t *testing.T) {
 	}
 	require.Equal(t, "gone", agentName("gone"))
 	g.Lead.AgentID = "gone"
-	_, err := createLead(pid, g)
+	_, err := createLead(pid, g, "New session")
 	require.ErrorContains(t, err, "gone")
 }
 
@@ -182,6 +182,101 @@ func TestSessionRoute(t *testing.T) {
 	hideTable(t, "delegate_sessions")
 	require.Equal(t, 500, call(userRequest(t, "GET", "sessions/"+sid, project, nil)).Code)
 	require.Equal(t, 500, call(userRequest(t, "POST", "sessions", project, map[string]string{"groupId": g.ID})).Code)
+}
+
+func TestControlRoute(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	memberID := openChatMember(t, project, sid, g.Members[0].ID)
+	path := "sessions/" + sid + "/"
+	post := func(action string) *httptest.ResponseRecorder {
+		return handlertest.Call(sessionsRoute, userRequest(t, "POST", path+action, project, nil))
+	}
+	require.Equal(t, 405, handlertest.Call(sessionsRoute, userRequest(t, "GET", path+"pause", project, nil)).Code)
+	require.Equal(t, 403, handlertest.Call(sessionsRoute, userRequest(t, "POST", path+"pause", t.TempDir(), nil)).Code)
+	require.Equal(t, 403, post("restart").Code)
+	require.Equal(t, 404, handlertest.Call(sessionsRoute, userRequest(t, "POST", "sessions/"+memberID+"/pause", project, nil)).Code)
+	require.Equal(t, 503, post("pause").Code)
+
+	// Only the lead was interrupted. Resume must queue exactly one continuation.
+	_, err := service.AddQueuedMessage(project, "custom-acp", sid, "approval", nil, "delegate-approval-stale", "", "delegate")
+	require.NoError(t, err)
+	runtime.Running = func(id string) bool { return id == sid }
+	resumed := make(chan string, 1)
+	runtime.ResumeQueue = func(id string) bool {
+		resumed <- id
+		return true
+	}
+	runEngine(t, func(context.Context, string) TurnResult { return TurnResult{} })
+	require.Equal(t, map[string]bool{"paused": true}, decode[map[string]bool](t, post("pause"), 200))
+	require.True(t, Paused(sid))
+	require.True(t, Paused(memberID))
+	require.Zero(t, service.GetQueuedCount(sid))
+	require.Equal(t, map[string]bool{"paused": false}, decode[map[string]bool](t, post("resume"), 200))
+	require.False(t, Paused(memberID))
+	require.Equal(t, sid, await(t, resumed))
+	require.Equal(t, 200, post("resume").Code)
+	require.Empty(t, resumed)
+	require.Equal(t, 1, service.GetQueuedCount(sid))
+
+	require.NoError(t, service.ArchiveSession(project, "custom-acp", sid))
+	require.Equal(t, 403, post("pause").Code)
+}
+
+func TestControlWhileSchedulerStarting(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	path := "sessions/" + sid + "/pause"
+	e := runEngine(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := userRequest(t, "POST", path, project, nil).WithContext(ctx)
+	require.Empty(t, handlertest.Call(sessionsRoute, r).Body.String())
+	e.cancel()
+	require.Equal(t, 503, handlertest.Call(sessionsRoute, userRequest(t, "POST", path, project, nil)).Code)
+	require.False(t, Paused(sid))
+}
+
+func TestCapabilitiesRoute(t *testing.T) {
+	project, pid, g := setup(t)
+	a := &model.Agent{ID: g.Lead.AgentID, Backend: "custom-acp", PreferredModel: "default-model", ProjectID: &pid}
+	model.ReplaceAgents(map[string]*model.Agent{a.ID: a}, []*model.Agent{a})
+	path := "capabilities?agentId=" + a.ID
+	call := func(r *http.Request) *httptest.ResponseRecorder { return handlertest.Call(capabilitiesRoute, r) }
+	for query, want := range map[string]string{"": "default-model", "&model=selected": "selected"} {
+		got := decode[map[string]any](t, call(userRequest(t, "GET", path+query, project, nil)), 200)
+		require.Equal(t, want, got["modelId"])
+		require.Contains(t, got, "modeState")
+		require.Contains(t, got, "thinkingEffortState")
+		require.Contains(t, got, "configOptions")
+	}
+	require.Equal(t, 403, call(mcpRequest(t, "GET", path, project, lead(t, pid, g), nil)).Code)
+	require.Equal(t, 405, call(userRequest(t, "POST", path, project, nil)).Code)
+	require.Equal(t, 404, call(userRequest(t, "GET", "capabilities?agentId=missing", project, nil)).Code)
+	require.Equal(t, 404, call(userRequest(t, "GET", path, t.TempDir(), nil)).Code)
+	require.NotEqual(t, 200, call(handlertest.NewRequest(t, "GET", prefix+path, nil)).Code)
+}
+
+func TestMemberSettingsRoute(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	path := "sessions/" + sid + "/member"
+	call := func(method string, body any) int {
+		return handlertest.Call(sessionsRoute, userRequest(t, method, path, project, body)).Code
+	}
+	m := g.Members[1]
+	m.Model, m.ModeID = "selected", "write"
+	require.Equal(t, 200, call("PUT", m))
+	saved, err := snapshot(sid)
+	require.NoError(t, err)
+	require.Equal(t, m.Model, saved.Members[1].Model)
+	require.Empty(t, saved.Members[1].ModeID)
+	require.Equal(t, 405, call("GET", nil))
+	require.Equal(t, 400, call("PUT", "not an object"))
+	m.AgentID = "different"
+	require.Equal(t, 400, call("PUT", m))
+	m.ID = "missing"
+	require.Equal(t, 404, call("PUT", m))
 }
 
 func TestContextRoute(t *testing.T) {
@@ -305,7 +400,8 @@ func TestPluginLifecycle(t *testing.T) {
 
 	routes := map[string]http.HandlerFunc{}
 	p.MountRoutes(plugins.Mount{Auth: func(pattern string, h http.HandlerFunc) { routes[pattern] = h }})
-	require.Len(t, routes, 8)
+	require.Len(t, routes, 9)
+	require.Contains(t, routes, prefix+"capabilities")
 	sid := lead(t, pid, g)
 	// The lead reads the error text, so an agent's request is always answered in
 	// Chinese; a user's keeps the language of the browser.

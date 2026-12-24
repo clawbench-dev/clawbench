@@ -70,7 +70,7 @@ func CollectSessionUserMessages(sessionID, extraText string) []string {
 	out := make([]string, 0, len(messages)+1)
 	last := ""
 	for _, m := range messages {
-		if m.Role != roleUser {
+		if m.Role != roleUser || m.Source == delegateMessageSource {
 			continue
 		}
 		text := strings.TrimSpace(clean(userMessageTitleText(m.Content, m.Files)))

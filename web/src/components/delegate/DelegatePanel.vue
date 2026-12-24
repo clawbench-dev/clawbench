@@ -1,65 +1,180 @@
 <template>
-  <div class="delegate-panel" :class="{ expanded: !collapsed }">
-    <button type="button" class="delegate-header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-      <Network :size="14" />
-      <span class="delegate-title">{{ state.groupName }}</span>
-      <span v-if="waitingCount" class="delegate-waiting">{{ t('delegate.status.waiting_approval') }} {{ waitingCount }}</span>
-      <span class="delegate-count">{{ runningCount }}/{{ state.members.length }}</span>
-      <ChevronDown v-if="collapsed" :size="12" />
-      <ChevronUp v-else :size="12" />
-    </button>
+  <div v-tip class="delegate-panel" :class="{ expanded: !collapsed }">
+    <div class="delegate-bar" :class="{ 'is-waiting': collapsed && waiting.length }">
+      <DelegateLight v-if="standby && !collapsed" frame />
+      <button type="button" class="delegate-header" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+        <Network :size="14" aria-hidden="true" />
+        <span class="delegate-title" :title="state.groupName">{{ state.groupName }}</span>
+        <span class="delegate-metrics">
+          <CirclePause v-if="state.paused" :size="14" role="img"
+            :aria-label="t('delegate.status.paused')" :title="t('delegate.status.paused')" />
+          <DelegateLight v-else-if="standby && collapsed" />
+          <span v-for="{ status, count, label } in waiting" :key="status" class="delegate-waiting"
+            :title="label" :aria-label="`${label} ${count}`" role="img">
+            <component :is="statusIcons[status]" :size="14" aria-hidden="true" />{{ count }}
+          </span>
+          <span class="delegate-count">{{ runningCount }}/{{ state.members.length }}</span>
+        </span>
+        <ChevronDown v-if="collapsed" :size="12" aria-hidden="true" />
+        <ChevronUp v-else :size="12" aria-hidden="true" />
+      </button>
+      <button type="button" class="icon-btn delegate-control" :title="controlLabel" :aria-label="controlLabel"
+        :disabled="controlling || !leadId" @click="toggleGroup">
+        <Play v-if="state.paused" :size="14" aria-hidden="true" />
+        <Pause v-else :size="14" aria-hidden="true" />
+      </button>
+      <span v-if="collapsed && !standby && !state.paused && !waiting.length && (leadRunning || runningCount)"
+        class="delegate-track" aria-hidden="true">
+        <i v-if="!reducedMotion" v-running-sweep />
+      </span>
+    </div>
     <div v-if="!collapsed" class="delegate-roster">
-      <div v-for="{ member, task } in rows" :key="member.id" class="delegate-row">
-        <button type="button" class="delegate-member" @click="openMember(member)">
-          <span class="delegate-identity">
-            <strong>{{ member.name }}</strong>
-            <span>{{ getAgentName(member.agentId) }}</span>
+      <div v-for="{ member, agent, task, status, label, summary } in rows" :key="member.id"
+        class="delegate-row" :class="{ 'is-waiting': isWaiting(status) }" :data-status="status">
+        <button type="button" class="delegate-member" :disabled="opening" :data-tip="label" @click="openMember(member)">
+          <AgentIcon :backend="agent?.backend || member.agentId" :name="agent?.name || member.agentId"
+            :avatar="agent?.avatar" :title="agent?.name || member.agentId" size="lg" aria-hidden="true" />
+          <span class="delegate-details">
+            <span class="delegate-identity">
+              <strong :title="member.name">{{ member.name }}</strong>
+              <span v-if="agent?.name && agent.name !== member.name" class="delegate-agent" :title="agent.name">
+                {{ agent.name }}
+              </span>
+              <span v-if="task?.warning" role="img" class="delegate-warning" :title="task.warning" :aria-label="task.warning">
+                <AlertTriangle :size="14" aria-hidden="true" /><span>{{ task.warning }}</span>
+              </span>
+            </span>
+            <span class="delegate-summary" :title="summary">{{ summary }}</span>
           </span>
-          <span class="delegate-status" :class="{ 'delegate-waiting': member.status === 'waiting_approval' }">
-            {{ t(`delegate.status.${member.status === 'idle' && task ? task.status : member.status}`) }}
-          </span>
-          <span v-if="task" class="delegate-summary" :title="task.task">{{ task.task }}</span>
-          <span v-if="task?.warning" class="delegate-warning">
-            <AlertTriangle :size="14" />{{ task.warning }}
+          <span class="delegate-status" role="img" :title="label" :aria-label="label">
+            <component :is="statusIcons[status] ?? CircleDashed" :size="16" aria-hidden="true" />
           </span>
         </button>
-        <button v-if="task && isActiveTask(task)" type="button" class="icon-btn icon-btn--danger"
-          :title="t('delegate.stopTask')" :disabled="stopping.includes(task.id)" @click="stop(task.id)">
-          <Square :size="14" />
-        </button>
+        <div class="delegate-actions">
+          <a v-if="task?.report" class="icon-btn" :href="reportUrl(leadId, task.id)" download
+            :title="t('delegate.download')" :aria-label="t('delegate.download')">
+            <Download :size="14" aria-hidden="true" />
+          </a>
+          <button v-if="task && canStop(task)" type="button" class="icon-btn icon-btn--danger"
+            :title="t('delegate.stopTask')" :aria-label="t('delegate.stopTask')"
+            :disabled="stopping.includes(task.id)" @click="stop(task.id)">
+            <Square :size="14" aria-hidden="true" />
+          </button>
+        </div>
+        <span v-if="status === 'running'" class="delegate-track" aria-hidden="true">
+          <i v-if="!reducedMotion" v-running-sweep />
+        </span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronDown, ChevronUp, Network, Square } from 'lucide-vue-next'
+import {
+  Activity, AlertTriangle, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CirclePause,
+  CircleSlash, CircleX, Clock, Download, MessageCircleQuestion, Network, Pause, Play, ShieldAlert,
+  Square, UserRoundCheck,
+} from 'lucide-vue-next'
+import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
-import { isActiveTask, stopTask, type MemberState, type SessionState } from './api'
+import DelegateLight from './DelegateLight.vue'
+import { controlGroup, isActiveTask, openMemberSession, reportUrl, stopTask, type MemberState, type SessionState, type TaskState } from './api'
 
-const props = defineProps<{ state: SessionState }>()
+const props = defineProps<{ state: SessionState; leadId: string; leadRunning: boolean }>()
 const emit = defineEmits<{ open: [sessionId: string]; refresh: [] }>()
 const { t } = useI18n()
-const { getAgentName } = useAgents()
+const { getAgent } = useAgents()
 const toast = useToast()
 const collapsed = ref(true)
+const controlling = ref(false)
+const opening = ref(false)
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+const controlLabel = computed(() => t(props.state.paused ? 'delegate.resumeGroup' : 'delegate.pauseGroup'))
 const stopping = ref<string[]>([])
-const runningCount = computed(() => props.state.members.filter(m => m.status === 'running' || m.status === 'waiting_approval').length)
-const waitingCount = computed(() => props.state.members.filter(m => m.status === 'waiting_approval').length)
+
+// The sweep uses Web Animations, so a CSS animation override cannot stop it.
+const motionQuery = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined
+const reducedMotion = ref(motionQuery?.matches ?? false)
+function syncMotion() {
+  reducedMotion.value = motionQuery?.matches ?? false
+}
+motionQuery?.addEventListener?.('change', syncMotion)
+onBeforeUnmount(() => motionQuery?.removeEventListener?.('change', syncMotion))
+
+const statusIcons: Record<string, typeof CircleCheck> = {
+  idle: CircleDashed,
+  queued: Clock,
+  running: Activity,
+  waiting_approval: ShieldAlert,
+  waiting_user: UserRoundCheck,
+  paused: CirclePause,
+  done: CircleCheck,
+  failed: CircleX,
+  cancelled: CircleSlash,
+  needs_input: MessageCircleQuestion,
+}
+
+function isWaiting(status: string) {
+  return status === 'waiting_approval' || status === 'waiting_user'
+}
+
+function canStop(task: TaskState) {
+  return isActiveTask(task) || task.status === 'paused'
+}
+
 const rows = computed(() => props.state.members.map(member => {
   const tasks = props.state.tasks.filter(task => task.memberId === member.id)
-  return { member, task: tasks.find(task => task.status === 'running') || tasks.find(isActiveTask) || tasks[0] }
-}))
+  const task = member.direct ? undefined : tasks.find(task => task.status === 'running') || tasks.find(canStop) || tasks[0]
+  const current = member.status === 'idle' && task ? task.status : member.status
+  const status = props.state.paused && (current === 'running' || current === 'queued' || isWaiting(current))
+    ? 'paused' : current
+  return {
+    member, task, status, agent: getAgent(member.agentId),
+    label: t(`delegate.status.${status}`),
+    summary: member.direct ? t('delegate.directChat') : task?.task || member.brief || t('delegate.noTaskYet'),
+  }
+}).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running')))
+const runningCount = computed(() => rows.value.filter(row => row.status === 'running' || isWaiting(row.status)).length)
+const waiting = computed(() => ['waiting_user', 'waiting_approval'].map(status => ({
+  status, count: rows.value.filter(row => row.status === status).length, label: t(`delegate.status.${status}`),
+})).filter(item => item.count))
+const standby = computed(() => !props.leadRunning && !props.state.paused && !waiting.value.length &&
+  rows.value.some(row => !row.member.direct && (row.status === 'running' || row.status === 'queued')))
 
-function openMember(member: MemberState) {
-  if (member.sessionId) emit('open', member.sessionId)
-  else toast.show(t('delegate.noTaskYet'), { type: 'info' })
+async function openMember(member: MemberState) {
+  const lead = props.leadId
+  if (!lead || opening.value) return
+  if (member.sessionId) return emit('open', member.sessionId)
+  opening.value = true
+  try {
+    const { sessionId } = await openMemberSession(lead, member.id)
+    if (!disposed && lead === props.leadId) emit('open', sessionId)
+  } catch (err) {
+    if (!disposed && lead === props.leadId) toast.show(err instanceof Error ? err.message : String(err), { type: 'error' })
+  } finally {
+    opening.value = false
+  }
+}
+
+async function toggleGroup() {
+  if (controlling.value || !props.leadId) return
+  controlling.value = true
+  try {
+    await controlGroup(props.leadId, !props.state.paused)
+    emit('refresh')
+  } catch (err) {
+    toast.show(String(err instanceof Error ? err.message : err), { type: 'error' })
+  } finally {
+    controlling.value = false
+  }
 }
 
 async function stop(id: string) {
+  if (stopping.value.includes(id)) return
   stopping.value.push(id)
   try {
     await stopTask(id)
@@ -74,7 +189,10 @@ async function stop(id: string) {
 
 <style scoped>
 .delegate-panel {
+  container-type: inline-size;
   flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
   margin: var(--space-3) var(--chat-content-card-gutter);
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
@@ -84,79 +202,179 @@ async function stop(id: string) {
   background: var(--bg-secondary);
   border-radius: var(--radius-sm);
 }
-.delegate-header, .delegate-member {
+.delegate-bar, .delegate-row {
+  position: relative;
   display: flex;
   align-items: center;
+  padding-right: var(--space-3);
+}
+.delegate-header, .delegate-member {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: var(--space-3);
-  width: 100%;
   min-width: 0;
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--font-size-sm);
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
-.delegate-title {
+.delegate-header:focus-visible, .delegate-member:focus-visible {
+  outline: 1px solid var(--accent-color);
+  outline-offset: -1px;
+}
+@media (hover: hover) {
+  .delegate-header:hover, .delegate-member:hover {
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+}
+.delegate-title, .delegate-details {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
-.delegate-header > svg {
-  flex-shrink: 0;
+.delegate-header > svg, .delegate-warning > svg {
+  flex: none;
 }
-.delegate-count, .delegate-status {
-  flex-shrink: 0;
+.delegate-metrics {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+}
+.delegate-count, .delegate-waiting {
+  flex: none;
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 .delegate-roster {
-  max-height: calc(240 * var(--dp));
+  max-height: min(calc(240 * var(--dp)), 35vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .delegate-row {
-  display: flex;
-  align-items: center;
   border-top: 1px solid var(--border-color);
-  padding-right: var(--space-3);
 }
 .delegate-member {
-  flex: 1;
-  flex-wrap: wrap;
+  gap: var(--space-4);
 }
-.delegate-member:hover {
-  background: var(--bg-tertiary);
+.delegate-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
 }
 .delegate-identity {
-  flex: 1;
-  min-width: 0;
   display: flex;
-  flex-direction: column;
-  overflow-wrap: anywhere;
+  align-items: baseline;
+  gap: var(--space-3);
 }
 .delegate-identity strong {
   color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
 }
-.delegate-identity span, .delegate-summary, .delegate-warning {
+.delegate-agent {
+  flex-shrink: 2;
+}
+.delegate-agent, .delegate-summary, .delegate-warning {
   font-size: var(--font-size-xs);
 }
-.delegate-summary, .delegate-warning {
-  flex-basis: 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.delegate-summary {
+.delegate-title, .delegate-identity strong, .delegate-agent, .delegate-summary, .delegate-warning span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.delegate-warning, .delegate-waiting {
-  color: var(--color-orange);
-}
 .delegate-warning {
+  align-self: center;
+  min-width: var(--icon-size-sm);
+  max-width: 45%;
+}
+.delegate-warning, .delegate-waiting, .delegate-status, .delegate-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+}
+.delegate-actions {
+  flex: none;
+  min-width: var(--toolbar-btn-size);
+}
+.delegate-status {
+  flex: none;
+}
+@container (max-width: 20rem) {
+  .delegate-agent {
+    display: none;
+  }
+}
+@container (max-width: 14rem) {
+  .delegate-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
+  }
+  .delegate-metrics {
+    grid-area: 2 / 1 / 3 / -1;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .delegate-member {
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+  .delegate-warning span {
+    display: none;
+  }
+}
+.delegate-warning, .delegate-waiting, .is-waiting .delegate-status,
+[data-status="needs_input"] .delegate-status {
+  color: var(--status-dot-pending);
+}
+[data-status="running"] .delegate-status {
+  color: var(--running-head);
+}
+[data-status="done"] .delegate-status {
+  color: var(--color-green);
+}
+[data-status="failed"] .delegate-status {
+  color: var(--color-red);
+}
+.delegate-track, .is-waiting::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(3 * var(--dp));
+  overflow: hidden;
+  background: var(--running-track);
+  pointer-events: none;
+}
+/* The shared sweep's travel is expressed as a percentage of this 38% band. */
+.delegate-track i {
+  display: block;
+  width: 38%;
+  height: 100%;
+  transform: translateX(-105.26%);
+  background: linear-gradient(90deg, transparent, var(--running-comet) 72%, var(--running-head));
+  filter: drop-shadow(0 0 calc(4 * var(--dp)) var(--running-comet));
+}
+.is-waiting::after {
+  content: '';
+  background: var(--pending-comet);
+}
+.is-waiting::after, .is-waiting .delegate-status, .delegate-waiting svg, [data-status="running"] .delegate-status {
+  animation: delegate-pulse 1.7s ease-in-out infinite;
+}
+@keyframes delegate-pulse {
+  0%, 100% { opacity: var(--opacity-muted); }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-waiting::after, .is-waiting .delegate-status, .delegate-waiting svg, [data-status="running"] .delegate-status {
+    animation: none;
+  }
+  .delegate-track {
+    background: var(--running-comet);
+  }
 }
 </style>

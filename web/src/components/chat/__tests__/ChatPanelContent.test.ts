@@ -2,15 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { parseMessages, buildMessageSnapshot } from '@/utils/chatSessionUtils'
 
 describe('delegate member session wiring', () => {
-  it('hides the composer and guards regular and tool-triggered sends by session type', async () => {
+  it('keeps the native composer and routes member messages through the group lock and queue', async () => {
     const { default: src } = await import('../ChatPanelContent.vue?raw')
     expect(src).toContain("identity.currentSessionType.value === 'delegate_member'")
-    expect(src).toMatch(/<ChatInputBar\s+v-if="!isDelegateMember/)
-    expect(src).toMatch(/effectiveInputDisabled = computed\(\(\) => [^\n]*isDelegateMember\.value/)
+    expect(src).toMatch(/<ChatInputBar\s+v-if="agentsList[^"]*"\s+:isDelegateMember="isDelegateMember"/)
+    expect(src).toContain('if (loading.value || isDelegateMember.value)')
+    expect(src).toContain('const delegateLocked = computed(() => !!delegateSession.state.value?.paused')
     expect(src).toMatch(/async function sendMessageNow\([^)]*\) \{[\s\S]*?if \(effectiveInputDisabled\.value\) return false/)
-    expect(src).toMatch(/async function handleToolSendMessage\(text\) \{\s*if \(!text \|\| isDelegateMember\.value\) return/)
-    expect(src).toContain("t('delegate.memberSessionHint')")
+    expect(src).toMatch(/async function handleToolSendMessage\(text\) \{\s*if \(!text \|\| delegateLocked\.value\) return/)
+    expect(src).toContain('<DelegateMemberBar v-if="isDelegateMember"')
     expect(src, 'a member finishing is not a reply to the user').toContain('if (!replayed && !isDelegateMember.value) playNotificationSound()')
+    expect(src).toContain('if (!isDelegateMember.value) notification.show(title, opts)')
   })
 })
 // ── parseMessages ──

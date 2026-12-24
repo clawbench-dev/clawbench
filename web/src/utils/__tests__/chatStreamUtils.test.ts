@@ -1754,6 +1754,19 @@ describe('duplicate message root causes (regression)', () => {
     expect(users[0]._remoteQueueId).toBeUndefined()
   })
 
+  it('restores a missing source by DB id on replay or history, never by prompt text', () => {
+    const content = '以下是平台转来的委派结果'
+    const live = () => chatMessageReducer([], { type: 'ws_user_message', data: { messageId: 21, content } })
+    const data = { messageId: 21, content, source: 'delegate' }
+    const replay = chatMessageReducer(live(), { type: 'ws_user_message', data })
+    expect(replay.map(m => m.source)).toEqual(['delegate'])
+    const history = rebuildFromDb(live(), [
+      { role: 'user', id: 20, content, blocks: [] },
+      { role: 'user', id: 21, content, blocks: [], source: 'delegate' },
+    ])
+    expect(history.map(m => m.source)).toEqual([undefined, 'delegate'])
+  })
+
   it('rebuildFromDb fills a _remote bubble\'s attachments from the DB row (fill-only)', () => {
     // A queued message carries NO optimistic bubble, so its bubble is built from
     // whatever the WS event says. The subscribe-time recovery user_message used

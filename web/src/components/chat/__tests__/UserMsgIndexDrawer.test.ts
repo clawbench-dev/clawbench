@@ -27,6 +27,7 @@ vi.mock('@/components/common/BottomSheet.vue', () => ({
 vi.mock('@/components/common/SearchInput.vue', () => ({
   default: {
     name: 'SearchInput',
+    methods: { focus: vi.fn() },
     props: { modelValue: { type: String, default: '' }, placeholder: { type: String, default: '' } },
     emits: ['update:modelValue', 'enter', 'down', 'up'],
     template:
@@ -71,6 +72,21 @@ function mountSheet(props = {}, opts: { attach?: boolean } = {}) {
 }
 
 describe('UserMsgIndexDrawer', () => {
+  it('counts only visible rows and keeps their ordinals during search', async () => {
+    const user = { id: 3, role: 'user', content: 'same input' }
+    const w = mountSheet({ messages: [
+      { id: 1, role: 'assistant', preview: 'reply' },
+      { ...user, id: 2, source: 'delegate' },
+      user,
+    ] })
+    expect(w.find('.panel-count').text()).toBe('2')
+    await w.find('.search-stub').setValue('same input')
+    expect(w.find('.panel-count').text()).toBe('1/2')
+    expect(w.find('.msg-index').text()).toBe('2')
+    await w.find('.msg-item').trigger('click')
+    expect(w.emitted('select')?.[0]).toEqual([user])
+  })
+
   describe('truncateText', () => {
     it('truncates long message text with an ellipsis', () => {
       const longContent = 'A'.repeat(120)
@@ -397,6 +413,7 @@ describe('UserMsgIndexDrawer', () => {
 
       expect(wrapper.findAll('.msg-item')).toHaveLength(3)
       expect(wrapper.vm.searchQuery).toBe('')
+      wrapper.unmount()
     })
 
     it('resets the query when the messages prop changes', async () => {

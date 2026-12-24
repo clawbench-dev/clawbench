@@ -23,6 +23,9 @@ import (
 
 // overviewSession is one row of the cross-project overview response.
 type overviewSession struct {
+	DelegateGroup     string                     `json:"delegateGroup,omitempty"`
+	DelegateStandby   bool                       `json:"delegateStandby,omitempty"`
+	DelegatePaused    bool                       `json:"delegatePaused,omitempty"`
 	ID                string                     `json:"id"`
 	Title             string                     `json:"title"`
 	Backend           string                     `json:"backend"`
@@ -116,6 +119,7 @@ func projectDirExists(path string) bool {
 // buildOverviewGroups keeps only rows worth showing (running, pending approval
 // or unread) and groups them by project in first-seen order.
 func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet map[string]bool, callerProject string) ([]*overviewProjectGroup, []string, int) {
+	service.DecorateDelegates(sessions, runningSet)
 	groups := []*overviewProjectGroup{}
 	groupByName := map[string]*overviewProjectGroup{}
 	groupIDs := []string{}
@@ -123,7 +127,7 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 	for _, s := range sessions {
 		running := runningSet[s.ID]
 		pending := pendingSet[s.ID]
-		if !running && !pending && s.UnreadCount <= 0 {
+		if !running && !pending && !s.DelegateStandby && s.UnreadCount <= 0 {
 			continue
 		}
 		g, ok := groupByName[s.ProjectPath]
@@ -140,6 +144,7 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 			agentName, agentAvatar = agentDisplayIdentity(s.AgentID, callerProject)
 		}
 		g.Sessions = append(g.Sessions, overviewSession{
+			DelegateGroup: s.DelegateGroup, DelegateStandby: s.DelegateStandby, DelegatePaused: s.DelegatePaused,
 			ID:                s.ID,
 			Title:             s.Title,
 			Backend:           s.Backend,
@@ -235,6 +240,7 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 		sessions[i].Running = runningSet[sessions[i].ID]
 		sessions[i].PendingCard = pendingCardSet[sessions[i].ID]
 	}
+	service.DecorateDelegates(sessions, runningSet)
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)
 	attachAgentIdentity(sessions, projectPath)
