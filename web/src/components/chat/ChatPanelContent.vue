@@ -2989,8 +2989,9 @@ async function scheduleMessage(sendAtISO) {
 
   const quoteEntries = materializeQuotes(stagedQuotes.value)
   const mentionText = serializeMentionCards(stagedMentions.value)
+  // 换行拼接：调度块的围栏必须独占一行才会被解析（blockfence 围栏规则）。
   const inputText = mentionText
-    ? (rawText ? rawText + ' ' + mentionText : mentionText)
+    ? (rawText ? rawText + '\n' + mentionText : mentionText)
     : rawText
 
   const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
@@ -3114,12 +3115,13 @@ async function sendMessage(text) {
      const quoteEntries = materializeQuotes(stagedQuotes.value)
 
      // Group member cards (@ cards) ARE baked into the text: the protocol is a
-     // text tag and the backend parser only reads text. Serialize them here —
-     // the ONE conversion point — so the direct and enqueue paths agree. A card
-     // with a note also emits a `private` (密送) tag.
+     // cb-schedule block and the backend parser only reads text. Serialize them
+     // here — the ONE conversion point — so the direct and enqueue paths agree.
+     // A card with a note also emits a `"private":true` (密送) block. Joined with
+     // a NEWLINE: the fence must stand on its own line or nothing parses it.
      const mentionText = serializeMentionCards(stagedMentions.value)
      const inputText = mentionText
-       ? (rawText ? rawText + ' ' + mentionText : mentionText)
+       ? (rawText ? rawText + '\n' + mentionText : mentionText)
        : rawText
 
      // Snapshot the cards that clearAll() is about to drop. On a send failure the

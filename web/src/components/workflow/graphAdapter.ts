@@ -182,13 +182,9 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
 }
 
 export function normalizeEdgeData(e: WorkflowEdge, conditionSupported = true): WorkflowEdge {
-  // 旧版「标签匹配」在界面里统一呈现为「条件提示词」：把原来的标签拼成一句
-  // 可编辑的条件，保存后就是新的 prompt 条件。
   let condition: WorkflowEdge['condition']
   if (!conditionSupported) {
     condition = { type: 'none', prompt: '' }
-  } else if (e.condition?.type === 'route') {
-    condition = { type: 'prompt', prompt: (e.condition.values ?? []).join(' 或 ') }
   } else if (e.condition?.type === 'prompt') {
     condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }
   } else {
@@ -213,9 +209,6 @@ export function edgeDisplayLabel(e: WorkflowEdge, t: (key: string) => string): s
   if (e.condition?.type === 'prompt' && e.condition.prompt?.trim()) {
     const cond = e.condition.prompt.trim()
     return cond.length > 16 ? cond.slice(0, 16) + '…' : cond
-  }
-  if (e.condition?.type === 'route' && e.condition.values?.length) {
-    return t('workflow.edge.condRoute') + ' ' + e.condition.values.join('/')
   }
   if (e.when === 'failure') return t('workflow.edge.whenFailure')
   return t('workflow.edge.whenSuccess')

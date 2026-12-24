@@ -34,8 +34,8 @@ type workflowConfirmInput struct {
 
 // workflowConditionInput 对应 Edge.condition。
 type workflowConditionInput struct {
-	Type   string   `json:"type" jsonschema:"条件类型：none（默认，无条件）或 route（按上一步输出的路由标签）"`
-	Values []string `json:"values,omitempty" jsonschema:"route 时的标签列表：上一步输出命中任一标签就走这条边"`
+	Type   string `json:"type" jsonschema:"条件类型：none（默认，无条件）或 prompt（按上一步输出是否符合提示词条件）"`
+	Prompt string `json:"prompt,omitempty" jsonschema:"prompt 时的条件：用一句白话写什么情况下走这条边，专家按它判断"`
 }
 
 // workflowNodeInput 对应 types.Node。
