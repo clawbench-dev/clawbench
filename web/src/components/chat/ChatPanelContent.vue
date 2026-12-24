@@ -845,8 +845,32 @@ const visibleMessages = computed(() => {
   return filterMessagesForNode(renderedMessages.value, workflowNode.value)
 })
 
+/**
+ * 运行停在提问上的那次执行（可能属于别的节点：比如打回后重做的上游步骤）。
+ * 没在等回答时为空。
+ */
+const workflowWaitingRow = computed(() => {
+  const run = workflowRun.value
+  if (!run || run.status !== 'waiting_input') return null
+  return (run.nodes ?? [])
+    .filter((n) => n.status === 'waiting_input')
+    .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
+})
+
+/**
+ * 输入框里的文字是不是在回答这次等待：节点视图正看着**同一次**执行，或者
+ * 没在看任何节点（整条运行视图）。看别的节点/别的执行时，输入框是在追问
+ * 当前那一步，不能抢去当提问的答案。
+ */
+const viewingWorkflowWaitingNode = computed(() => {
+  const row = workflowWaitingRow.value
+  if (!row) return false
+  const node = workflowNode.value
+  return !node || (node.nodeId === row.nodeId && (!node.execId || node.execId === row.id))
+})
+
 const workflowInputPlaceholder = computed(() => {
-  if (workflowRun.value?.status === 'waiting_input') return t('workflow.run.clarifyPlaceholder')
+  if (viewingWorkflowWaitingNode.value) return t('workflow.run.clarifyPlaceholder')
   return t('workflow.run.chatPlaceholder')
 })
 
@@ -3055,20 +3079,15 @@ async function sendWorkflowAnswer(text) {
   const run = workflowRun.value
   // 运行停在提问上：仍走 answer 接口续跑那一轮（节点会话视图/整条运行视图都一样）。
   const waiting = currentWorkflowAnswerTarget()
-  const waitingRow = waiting
-    ? (run?.nodes ?? [])
-        .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
-        .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
-    : null
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
-  // answer。看的是这个节点的另一次执行时不抢：那次追问走节点会话自己的 chat。
-  const viewingWaitingNode = !workflowNode.value
-    || (waitingRow && workflowNode.value.nodeId === waitingRow.nodeId
-        && (!workflowNode.value.execId || workflowNode.value.execId === waitingRow.id))
-  if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
+  // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
+  if (run?.status === 'waiting_input' && waiting && viewingWorkflowWaitingNode.value) {
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
-      inputBarRef.value?.clearAll?.()
+      clearAll()
+      resetQuotePin()
+      inputBarRef.value?.clearInput()
+      clearPendingFiles()
       scrollBottom(true)
     } catch (err) {
       appLog.w('ChatPanel', 'workflow answer failed', err)
@@ -3099,7 +3118,10 @@ async function sendWorkflowAnswer(text) {
   }
   try {
     await chatWithNode(run.id, targetNode.nodeId, raw)
-    inputBarRef.value?.clearAll?.()
+    clearAll()
+    resetQuotePin()
+    inputBarRef.value?.clearInput()
+    clearPendingFiles()
     await session.loadHistory(false, false, true)
     scrollBottom(true)
   } catch (err) {
@@ -3392,7 +3414,12 @@ async function sendMessageNow(text, filePaths, files) {
  * 同时重拉一次消息：卡片是否已处理以落库的 output 为准（confirmCard.ts），
  * 不重拉的话卡片会一直停在「等你确认」，直到切走再切回。
  */
-function onWorkflowConfirmSubmitted() {
+function onWorkflowConfirmSubmitted(action) {
+    // 确认点的决定结束了这一步的交互：同意后运行会走到下一步、打回会重做上游
+    // 那一步（新执行新会话）、终止会结束运行。留在旧执行的节点视图里看不到这些
+    // 变化（节点视图状态条不显示运行态），退回全景让用户看到结果。
+    void action
+    if (workflowNode.value) closeWorkflowNode()
     if (!runPanelRef.value) return
     void runPanelRef.value.reload(true)
     void session.loadHistory(false, false, true)

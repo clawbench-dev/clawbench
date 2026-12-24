@@ -813,7 +813,9 @@ const chatSession = inject('chatSession', {})
 
 const { renderTextBlock, toolCallSummary, formatToolInput, truncate, hasImagesInContent } = chatRender
 const { getAgentBackend, getAgentName, getAgentAvatar } = chatSession
-const sessionId = computed(() => chatSession.sessionId?.() || '')
+// 聚合视图（工作流运行）里的消息来自各自的节点会话，消息自己带着 sessionId；
+// 卡片作答 / 工具详情必须回到消息所属的会话，不能用外层当前会话（运行会话）。
+const sessionId = computed(() => props.msg?.sessionId || chatSession.sessionId?.() || '')
 
 // Private-note (密送) card bodies render through the SAME markdown pipeline as
 // the bubble body, so an agent that formats its note (bold, lists, inline code,

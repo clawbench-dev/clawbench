@@ -105,8 +105,8 @@ vi.mock('@/composables/useTabDrawer', () => ({
 vi.mock('@/components/chat/ContentBlocks.vue', () => ({
   default: {
     name: 'ContentBlocks',
-    props: ['msgId', 'readOnly'],
-    template: '<div class="content-blocks-stub" />',
+    props: ['msgId', 'readOnly', 'sessionId'],
+    template: '<div class="content-blocks-stub" :data-session-id="sessionId" />',
   },
 }))
 vi.mock('@/components/chat/FileAttachmentList.vue', () => ({
@@ -1261,6 +1261,34 @@ describe('ChatMessageItem — sessionId reaches ContentBlocks', () => {
     const region = src.slice(start, src.indexOf('>', src.indexOf(':staticBlockCache', start)))
     // camelCase, matching the neighbouring props in this file.
     expect(region).toMatch(/:sessionId="sessionId"/)
+  })
+
+  it('prefers the message own sessionId over the outer chat session (workflow node sessions)', () => {
+    const wrapper = createWrapper(
+      {
+        msg: { id: 'n1', role: 'assistant', content: 'ask', sessionId: 'node-session', blocks: [{ type: 'text', text: 'ask' }] },
+      },
+      { chatSession: {
+        sessionId: () => 'run-session',
+        getAgentBackend: vi.fn(() => ''),
+        getAgentName: vi.fn(() => ''),
+        getAgentAvatar: vi.fn(() => ''),
+      } },
+    )
+    expect(wrapper.find('.content-blocks-stub').attributes('data-session-id')).toBe('node-session')
+  })
+
+  it('falls back to the outer chat session when the message carries no sessionId', () => {
+    const wrapper = createWrapper(
+      { msg: { id: 'n2', role: 'assistant', content: 'hi', blocks: [{ type: 'text', text: 'hi' }] } },
+      { chatSession: {
+        sessionId: () => 'current-session',
+        getAgentBackend: vi.fn(() => ''),
+        getAgentName: vi.fn(() => ''),
+        getAgentAvatar: vi.fn(() => ''),
+      } },
+    )
+    expect(wrapper.find('.content-blocks-stub').attributes('data-session-id')).toBe('current-session')
   })
 
   it('passes the message role down to ContentBlocks', async () => {
