@@ -89,10 +89,11 @@ sequenceDiagram
   点一条就 `POST /api/terminal/ssh/connect`（`{connection_id}`）或 `POST /api/terminal/serial/connect`
   （`{local_port}`）并开一个标签；底部是「新建 SSH 连接 / 打开串口 / 管理 SSH 连接…」。
   **「管理 SSH 连接…」从「+」菜单挪到了这里**（「+」菜单只剩本地终端 / SSH 连接… / 串口…）。
-- **空状态有最近连接和快捷操作**：没有标签时除「创建会话」外，还显示「最近的连接」（本机 localStorage
+- **空状态有最近连接和快捷操作**：没有标签时除主按钮「创建本地会话」外，还显示「最近的连接」（本机 localStorage
   `clawbench-terminal-recent-connections`，按设备记 SSH + 串口的最近成功连接，最多 6 条，点一下重连；
   串口记录带 `mappingLocalPort` 才能重连）和四个快捷按钮（新建 SSH / 打开串口 / 管理 SSH 连接 / 本地终端）。
-  连接对话框和连接管理抽屉挂在页签 `v-else` 之外，空状态才能打开它们。
+  空状态 header 右侧也带新建标签（`data-action="new-tab"`）与服务器列表（`data-action="conn-list"`）两个图标按钮，
+  与标签栏上那两个入口一致（无终端能力的平台不显示）。连接对话框和连接管理抽屉挂在页签 `v-else` 之外，空状态才能打开它们。
 - **串口标签**：选一条已启用的串口映射（服务端在 `127.0.0.1:<local_port>` 监听并直推桥接器的串口），
   `POST /api/terminal/serial/connect` 只收 `{local_port}`，返回 `sessionId` 后接
   `/api/terminal/ws?session=<id>&kind=serial`；映射停用/桥接器离线/串口被占用时通过错误码或错误行报回。

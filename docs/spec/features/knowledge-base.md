@@ -103,7 +103,7 @@ flowchart TD
 
 ### 支持的文件类型
 
-- 文本类：txt / md / 代码 / json / csv / html / yaml / 日志等。按内容判断二进制（NUL 字节），不只看扩展名；编码依次尝试 UTF-8（含 BOM）、UTF-16（BOM）、GB18030，最后用替换字符兜底。
+- 文本类：txt / md（含 `.markdown` / `.mdx` / `.mdc`）/ 代码 / json / csv / html / yaml / 日志等。按内容判断二进制（NUL 字节），不只看扩展名；编码依次尝试 UTF-8（含 BOM）、UTF-16（BOM）、GB18030，最后用替换字符兜底。
 - PDF：逐页提取文字。扫描件（图片型 PDF）没有可提取文字，返回「可能是扫描件」而不是假装成功。
 - Word / Excel / PPT：只支持 `.docx` / `.xlsx` / `.pptx`（OOXML，本质是 zip + XML，用标准库解析）。旧版 `.doc` / `.xls` / `.ppt` 是二进制格式，明确拒绝并提示另存为新格式。
 - 图片、音视频、压缩包、可执行文件、字体：明确拒绝并说明原因。**不做 OCR、不做音视频转写**。
