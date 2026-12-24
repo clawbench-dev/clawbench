@@ -72,6 +72,11 @@ func ExtractSummary(name string, input map[string]any) string {
 	// returns "" when the input does not match its shape, deferring to the
 	// next formatter or the generic priority chain below.
 	switch strings.ToLower(name) {
+	case strings.ToLower(CompactionToolName):
+		// A compaction pseudo-tool carries the whole compaction summary as its
+		// input description; never surface that wall of text as the one-line
+		// step summary (it would be pinned to the top of the step bar).
+		return ""
 	case "askuserquestion":
 		return extractAskUserQuestionSummary(input)
 	case "permissionapproval":

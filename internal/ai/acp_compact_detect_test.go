@@ -319,3 +319,31 @@ func TestMapACPSessionUpdate_AIRCompactionUpdateRetries(t *testing.T) {
 	assert.Equal(t, 1, drainCompactionEvents(t, ch), "the AIR update must retry the signal")
 	assert.True(t, conn.compactReported.Load())
 }
+
+// TestMapACPToolCall_CompactionSummaryIsShortLabel pins that the compaction
+// pseudo-tool never carries its raw compaction summary as the step summary:
+// agents put the whole summary into the tool call's text content, which the
+// generic mapper turns into {"description": <summary>}. The block must keep an
+// empty summary instead, while the full text stays in the tool input for the
+// detail drawer.
+func TestMapACPToolCall_CompactionSummaryIsShortLabel(t *testing.T) {
+	rawSummary := "Summary:\nPrimary Request and Intent:\nRefactor the parser"
+	tc := acp.SessionUpdateToolCall{
+		ToolCallId: acp.ToolCallId("compact-1"),
+		Title:      "Compact conversation",
+		Kind:       acp.ToolKindThink,
+		Content: []acp.ToolCallContent{{
+			Content: &acp.ToolCallContentContent{
+				Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: rawSummary}},
+			},
+		}},
+	}
+	evt := mapACPToolCall(tc, "codex", nil)
+	require.NotNil(t, evt.Tool)
+	assert.Equal(t, CompactionToolName, evt.Tool.Name)
+	assert.Contains(t, evt.Tool.Input, "Primary Request and Intent",
+		"the full summary must stay available in the tool input/detail")
+
+	meta := ExtractToolCallMeta(evt)
+	assert.Empty(t, meta.Summary, "raw compaction summary must not become the step summary")
+}

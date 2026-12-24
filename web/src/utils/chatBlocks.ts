@@ -145,6 +145,12 @@ export function parseAssistantContent(content: string, opts?: ParseAssistantCont
  * Shows full content — no artificial truncation.
  */
 export function toolCallSummary(block: ToolSummaryBlock): string {
+  const name = (block?.name || '').toLowerCase()
+  // A compaction pseudo-tool's input description IS the full compaction
+  // summary. Showing it as a one-line step summary pins a wall of text to the
+  // top of the step bar; the localized name ("压缩上下文") is enough, and the
+  // full text stays in the tool detail drawer.
+  if (name === 'contextcompaction') return ''
   // 1. The declaration's own rule (a card module or an app renderer states what
   //    it needs from the input; e.g. TaskUpdate builds "#id · status").
   const declared = block?.name ? resolveToolShellMeta(block.name)?.summary?.(block) : undefined
@@ -153,7 +159,6 @@ export function toolCallSummary(block: ToolSummaryBlock): string {
   if (block.summary) return block.summary
   // 3. Fallback: compute from input (old data or interactive tools)
   if (!block.input || typeof block.input !== 'object' || Array.isArray(block.input)) return ''
-  const name = (block.name || '').toLowerCase()
   if (block.input.description) return block.input.description as string
   const obj = block.input
   if (obj.file_path) return tailPath(obj.file_path as string)
