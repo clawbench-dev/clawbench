@@ -12,27 +12,25 @@ import (
 // Errs returned by SerialSpec validation.
 var ErrInvalidSerial = errors.New("invalid serial spec")
 
-// Protocol names a mapping may carry: http/https are browser-facing, ssh is a
-// terminal target, serial is a device UART exposed as a local TCP port.
+// Protocol names WHAT KIND OF TARGET a mapping points at:
+//   - tcp    — an ordinary TCP endpoint (the historical default);
+//   - serial — a device UART exposed as a local TCP port (bridge reverse only).
+//
+// http / https / ssh are NOT stored here: what a tcp target actually speaks is
+// probed on demand (see portregistry.DetectProtocols) and only drives the UI
+// badge and how the mapping is opened.
 const (
-	ProtoHTTP   = "http"
-	ProtoHTTPS  = "https"
-	ProtoSSH    = "ssh"
+	ProtoTCP    = "tcp"
 	ProtoSerial = "serial"
 )
 
-// NormalizeProtocol clamps unknown values to "http" (mirrors the historical
-// portregistry behavior) and keeps the four supported protocols.
+// NormalizeProtocol clamps unknown values (including the retired http / https
+// / ssh spellings) to "tcp" and keeps the two supported kinds.
 func NormalizeProtocol(protocol string) string {
-	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case ProtoHTTPS:
-		return ProtoHTTPS
-	case ProtoSSH:
-		return ProtoSSH
-	case ProtoSerial:
+	if strings.ToLower(strings.TrimSpace(protocol)) == ProtoSerial {
 		return ProtoSerial
 	}
-	return ProtoHTTP
+	return ProtoTCP
 }
 
 // Target kinds: where the far end of a mapping is.

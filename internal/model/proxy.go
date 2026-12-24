@@ -25,7 +25,11 @@ type ForwardedPort struct {
 	LocalPort int    `json:"localPort"` // Listening port (see Direction)
 	Host      string `json:"host"`      // Target host (see Direction; empty = 127.0.0.1)
 	Name      string `json:"name"`      // User-friendly name (e.g. "Vite Dev Server")
-	Protocol  string `json:"protocol"`  // http | https | ssh | serial (default: "http")
+	// Protocol is what KIND of target this mapping points at: "tcp" (an
+	// ordinary TCP endpoint) or "serial" (a device UART). What a tcp target
+	// actually speaks (http / https / ssh) is not stored — it is probed on
+	// demand and reported in DetectedProtocol.
+	Protocol  string `json:"protocol"`  // tcp | serial
 	Direction string `json:"direction"` // "forward" (default) or "reverse"
 	// TargetKind is "local" (the client; existing behavior) or "bridge" (a
 	// registered bridge device the server streams to). Empty values are local.
@@ -34,6 +38,11 @@ type ForwardedPort struct {
 	Serial     *SerialSpec `json:"serial,omitempty"`
 	Active     bool        `json:"active"`  // Whether the mapping is currently live
 	Enabled    bool        `json:"enabled"` // User-controlled enable/disable; disabled stops forwarding
+	// DetectedProtocol is what the target actually speaks on the wire
+	// ("http" / "https" / "ssh"), filled in from a probe for display only.
+	// Empty when the mapping is serial, was never probed, or the probe did not
+	// recognize the answer (then the UI just shows it as plain TCP).
+	DetectedProtocol string `json:"detectedProtocol,omitempty"`
 }
 
 // IsBridge reports whether the far end of this mapping is a bridge device.

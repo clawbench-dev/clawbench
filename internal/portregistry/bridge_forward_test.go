@@ -110,7 +110,7 @@ func TestBridgeForward_InboundStreamDialsServerSideTarget(t *testing.T) {
 	listenPort := getFreePort(t)
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: targetPort, Host: "127.0.0.1", Name: "fwd-bridge",
-		Protocol: "http", Direction: model.DirectionForward,
+		Protocol: model.ProtoTCP, Direction: model.DirectionForward,
 		TargetKind: model.TargetKindBridge, DeviceID: "dev-fwd",
 		LocalPort: listenPort,
 	})
@@ -176,7 +176,7 @@ func TestBridgeForward_ReverseMappingNotInbound(t *testing.T) {
 
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: getFreePort(t), Host: "192.168.1.9", Name: "rev-bridge",
-		Protocol: "http", Direction: model.DirectionReverse,
+		Protocol: model.ProtoTCP, Direction: model.DirectionReverse,
 		TargetKind: model.TargetKindBridge, DeviceID: "dev-rev",
 	})
 	require.NoError(t, err)

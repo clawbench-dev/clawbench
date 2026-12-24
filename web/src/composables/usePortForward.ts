@@ -458,6 +458,25 @@ export function usePortForward() {
     return data.ports
   }
 
+  /**
+   * Ask the server to probe the targets of mappings it has not probed yet and
+   * report what each speaks (`{services: {<localPort>: 'http'|'https'|'ssh'|''}}`).
+   *
+   * On demand, not on every poll: a probe dials the target up to three times,
+   * so it only runs when the mappings panel opens or the user refreshes. A
+   * probe that fails is not an error here — the list just shows those ports as
+   * plain TCP. The server caches answers, so calling this again is cheap until
+   * a new mapping appears.
+   */
+  async function detectMappingServices(): Promise<Record<string, string>> {
+    try {
+      const res = await apiPost<{ services?: Record<string, string> }>('/api/proxy/ports/detect-services', {})
+      return res?.services || {}
+    } catch {
+      return {}
+    }
+  }
+
   async function loadPorts(silent = false) {
     if (!silent) loading.value = true
     try {
@@ -1355,7 +1374,18 @@ export function usePortForward() {
     if (refreshing.value) return
     refreshing.value = true
     try {
-      await checkTunnelHealth(true)
+      // Probe in parallel with the round (the list load must start right away)
+      // and paint the answer onto the rows afterwards, so a mapping the user
+      // just added gets its badge in the same refresh.
+      const [services] = await Promise.all([detectMappingServices(), checkTunnelHealth(true)])
+      if (services && Object.keys(services).length > 0) {
+        ports.value = ports.value.map(p => {
+          const kind = services[String(p.localPort)]
+          return kind !== undefined && kind !== p.detectedProtocol
+            ? { ...p, detectedProtocol: kind }
+            : p
+        })
+      }
     } finally {
       refreshing.value = false
     }
@@ -1736,6 +1766,7 @@ export function usePortForward() {
     checkTunnelHealth,
     probeTunnelLink,
     refreshPortForward,
+    detectMappingServices,
     refreshActiveTransport,
     transportAnnotation,
     openPort,

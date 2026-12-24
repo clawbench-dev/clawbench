@@ -36,6 +36,7 @@ type proxyPortWire struct {
 	Host       string            `json:"host"`
 	Name       string            `json:"name"`
 	Protocol   string            `json:"protocol"`
+	Detected   string            `json:"detectedProtocol"`
 	Direction  string            `json:"direction"`
 	TargetKind string            `json:"targetKind"`
 	DeviceID   string            `json:"deviceId"`
@@ -68,7 +69,8 @@ type portMappingView struct {
 	Direction  string            `json:"direction" jsonschema:"forward = 服务端拨 host（ssh -L）；reverse = 对端拨 host（ssh -R）"`
 	TargetKind string            `json:"target_kind" jsonschema:"对端是谁：local = 本机客户端（默认）；bridge = 某台桥接器（此时 device_id 是其稳定设备 ID）。bridge 与 serial 只能是 reverse"`
 	DeviceID   string            `json:"device_id,omitempty" jsonschema:"桥接器（target_kind=bridge）的稳定设备 ID（从 list_devices 取）"`
-	Protocol   string            `json:"protocol" jsonschema:"http / https / ssh / serial"`
+	Protocol   string            `json:"protocol" jsonschema:"tcp（默认）或 serial（目标类型）"`
+	Detected   string            `json:"detectedProtocol,omitempty" jsonschema:"探测到的服务类型：http / https / ssh；空 = 串口、未探测或探测不认识"`
 	Serial     *model.SerialSpec `json:"serial,omitempty" jsonschema:"协议为 serial 时的串口规格"`
 	Name       string            `json:"name,omitempty" jsonschema:"用户起的名字"`
 	Active     bool              `json:"active" jsonschema:"此刻是否活着"`
@@ -137,7 +139,7 @@ type addPortMappingArgs struct {
 	DeviceID   string         `json:"device_id,omitempty" jsonschema:"桥接器的稳定设备 ID（target_kind=bridge 时必填；从 list_devices 取）"`
 	Host       string         `json:"host,omitempty" jsonschema:"目标主机，空 = 127.0.0.1。含义随 direction 变：forward 指服务端侧的主机，reverse 指对端（客户端或桥接器）侧的主机"`
 	Name       string         `json:"name,omitempty" jsonschema:"显示名，例如 dev-server"`
-	Protocol   string         `json:"protocol,omitempty" jsonschema:"http（默认）/ https / ssh / serial"`
+	Protocol   string         `json:"protocol,omitempty" jsonschema:"tcp（默认，普通 TCP 目标）/ serial（串口）"`
 	Serial     *serialSpecArg `json:"serial,omitempty" jsonschema:"串口规格（protocol 为 serial 时必填）；字段同 internal/model/serial.go"`
 }
 
@@ -155,7 +157,7 @@ type updatePortMappingArgs struct {
 	Port       int            `json:"port,omitempty" jsonschema:"新的目标端口；0 表示不改"`
 	Host       string         `json:"host,omitempty" jsonschema:"新的目标主机；不传表示不改（传了空的字符串仍表示不改）"`
 	Name       string         `json:"name,omitempty" jsonschema:"新的显示名；不传表示不改"`
-	Protocol   string         `json:"protocol,omitempty" jsonschema:"新的协议（http/https/ssh/serial）；不传表示不改"`
+	Protocol   string         `json:"protocol,omitempty" jsonschema:"新的目标类型（tcp / serial）；不传表示不改"`
 	TargetKind string         `json:"target_kind,omitempty" jsonschema:"新的对端类型：local 或 bridge；不传表示不改"`
 	DeviceID   string         `json:"device_id,omitempty" jsonschema:"新的桥接器设备 ID（从 list_devices 取）；不传表示不改"`
 	Serial     *serialSpecArg `json:"serial,omitempty" jsonschema:"新的串口规格（字段同 add_port_mapping 的 serial）；不传表示不改"`
@@ -531,7 +533,7 @@ func portMappingViewOf(p proxyPortWire) portMappingView {
 	return portMappingView{
 		LocalPort: p.LocalPort, Port: p.Port, Host: p.Host, Direction: p.Direction,
 		TargetKind: model.NormalizeTargetKind(p.TargetKind), DeviceID: p.DeviceID,
-		Protocol: p.Protocol, Serial: p.Serial, Name: p.Name, Active: p.Active, Enabled: p.Enabled,
+		Protocol: p.Protocol, Detected: p.Detected, Serial: p.Serial, Name: p.Name, Active: p.Active, Enabled: p.Enabled,
 	}
 }
 

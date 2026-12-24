@@ -17,7 +17,6 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/deviceaccess"
-
 	"clawbench/internal/localports"
 	"clawbench/internal/model"
 	"clawbench/internal/proxy"
@@ -33,6 +32,152 @@ type Registry struct {
 	reservedPorts map[int]bool                 // Ports reverse mappings must never bind (main port, SSH port)
 	bridge        *bridgeManager               // server-bound listeners of bridge mappings (own lock — see bridge.go)
 	cancel        context.CancelFunc
+	// services caches what each mapping's target was probed to speak
+	// ("http" / "https" / "ssh"), keyed by the probed address. Display-only
+	// metadata (and the http/https choice of the Host-rewriting reverse
+	// proxy); has its own lock so a probe (network I/O) never runs under r.mu.
+	svcMu    sync.Mutex
+	services map[string]string
+}
+
+// serviceDetector probes one address and reports what it speaks ("" = unknown).
+// Injected so tests never touch the network.
+type serviceDetector func(ctx context.Context, addr string) string
+
+var detectServiceFn serviceDetector = DetectService
+
+// SetServiceDetectorForTest swaps the service detector and returns a restore func.
+func SetServiceDetectorForTest(fn serviceDetector) func() {
+	prev := detectServiceFn
+	detectServiceFn = fn
+	return func() { detectServiceFn = prev }
+}
+
+// probeAddr is the address the server itself can dial to reach this mapping's
+// target: a forward mapping's target lives on the server's side, while a
+// reverse mapping's target lives on the peer — the server reaches it through
+// its own loopback listener for that mapping.
+func probeAddr(p *model.ForwardedPort) string {
+	host := p.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if p.IsReverse() {
+		host = "127.0.0.1"
+		return net.JoinHostPort(host, strconv.Itoa(p.LocalPort))
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p.Port))
+}
+
+// detectOnDemand returns the cached service type for addr, probing it when it
+// has not been probed yet (or force is set). Never called with r.mu held.
+func (r *Registry) detectOnDemand(ctx context.Context, addr string, force bool) string {
+	if !force {
+		r.svcMu.Lock()
+		got, ok := r.services[addr]
+		r.svcMu.Unlock()
+		if ok {
+			return got
+		}
+	}
+	kind := detectServiceFn(ctx, addr)
+	r.svcMu.Lock()
+	r.services[addr] = kind
+	r.svcMu.Unlock()
+	return kind
+}
+
+// cachedService returns the last probe result for addr without dialing.
+// ok=false means "never probed" — distinct from probed-and-unknown ("", true),
+// so an unrecognized target is not re-dialed on every list request.
+func (r *Registry) cachedService(addr string) (string, bool) {
+	r.svcMu.Lock()
+	defer r.svcMu.Unlock()
+	kind, ok := r.services[addr]
+	return kind, ok
+}
+
+// DetectProtocols probes the targets of the given mappings and returns what
+// each one speaks, keyed by localPort ("" = unknown / not a TCP target). A
+// mapping whose target was already probed reuses the cached answer unless
+// force is set. Serial mappings are never probed (a UART has no TCP endpoint).
+func (r *Registry) DetectProtocols(ctx context.Context, force bool) map[int]string {
+	ports := r.ListPorts()
+	type job struct {
+		localPort int
+		addr      string
+	}
+	jobs := make([]job, 0, len(ports))
+	for i := range ports {
+		p := &ports[i]
+		if !p.Enabled || p.Protocol == model.ProtoSerial || p.Port <= 0 {
+			continue
+		}
+		jobs = append(jobs, job{localPort: p.LocalPort, addr: probeAddr(p)})
+	}
+
+	out := make(map[int]string, len(jobs))
+	var mu sync.Mutex
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			kind := r.detectOnDemand(ctx, j.addr, force)
+			mu.Lock()
+			out[j.localPort] = kind
+			mu.Unlock()
+		}(j)
+	}
+	wg.Wait()
+	r.resyncProxySchemes()
+	return out
+}
+
+// proxySchemeFor is the scheme the server-side Host-rewriting reverse proxy
+// needs for a forward non-localhost target: https only when the target was
+// probed and answered a TLS handshake. Reads the cache only (never dials) — it
+// is called with r.mu held.
+//
+// An unprobed target is treated as plain http until DetectProtocols fills the
+// cache; that pass restarts the proxy when the answer was https.
+func (r *Registry) proxySchemeFor(addr string) string {
+	kind, _ := r.cachedService(addr)
+	return serviceScheme(kind)
+}
+
+// resyncProxySchemes restarts the Host-rewriting reverse proxy of every forward
+// non-localhost mapping whose running scheme disagrees with the freshly probed
+// answer. Called outside r.mu (it takes the lock itself).
+func (r *Registry) resyncProxySchemes() {
+	ports := r.ListPorts()
+	for i := range ports {
+		p := &ports[i]
+		if !p.Enabled || !mappingUsesHostProxy(p.Direction, p.TargetKind, p.Host) {
+			continue
+		}
+		addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+		want := r.proxySchemeFor(addr)
+		r.mu.Lock()
+		running := r.proxies[p.LocalPort]
+		var cur string
+		if running != nil {
+			cur = running.Protocol()
+		}
+		if running == nil || cur == want {
+			r.mu.Unlock()
+			continue
+		}
+		r.stopReverseProxy(p.LocalPort)
+		if err := r.startReverseProxy(p.LocalPort, p.Port, p.Host); err != nil {
+			slog.Warn("failed to resync reverse proxy after service detection",
+				slog.Int("local_port", p.LocalPort), slog.String("err", err.Error()))
+		}
+		r.mu.Unlock()
+	}
 }
 
 // allocateLocalPort finds an available local port for forwarding.
@@ -119,6 +264,7 @@ func NewProxyRegistry(selfPort int) *Registry {
 		selfPort:      selfPort,
 		reservedPorts: make(map[int]bool),
 		bridge:        newBridgeManager(),
+		services:      make(map[string]string),
 		cancel:        cancel,
 	}
 
@@ -329,7 +475,7 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 // bound port for a reverse one).
 //
 // Rules:
-//   - protocol is clamped to http/https/ssh/serial (model.NormalizeProtocol);
+//   - protocol is the target kind, clamped to tcp/serial (model.NormalizeProtocol);
 //   - a bridge target is always reverse and needs a device id;
 //   - a serial target is a bridge reverse mapping with a valid serial spec, and
 //     has no TCP host/port of its own (Port may be 0);
@@ -436,7 +582,7 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 	// Reverse mappings never need this (their target lives on the client), and
 	// bridge/serial mappings have no server-side target to proxy to.
 	if in.Direction == model.DirectionForward && in.TargetKind == model.TargetKindLocal && IsNonLocalhostTarget(in.Host) {
-		if err := r.startReverseProxy(listenPort, in.Port, in.Host, in.Protocol); err != nil {
+		if err := r.startReverseProxy(listenPort, in.Port, in.Host); err != nil {
 			// Log but don't fail — the port is still registered for SSH tunneling
 			slog.Warn(
 				"failed to start reverse proxy for non-localhost target",
@@ -548,7 +694,7 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 	r.startBridgeForwardLocked(newLocalPort, updated)
 
 	if needProxyRestart && newProxy {
-		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host, in.Protocol)
+		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host)
 	}
 
 	r.savePortToDB(updated)
@@ -625,7 +771,7 @@ func (r *Registry) RebindPort(localPort, newLocalPort int) error {
 	// The server-side Host-rewriting proxy is bound to the OLD port; move it.
 	if IsNonLocalhostTarget(entry.Host) {
 		r.stopReverseProxy(localPort)
-		if err := r.startReverseProxy(newLocalPort, entry.Port, entry.Host, entry.Protocol); err != nil {
+		if err := r.startReverseProxy(newLocalPort, entry.Port, entry.Host); err != nil {
 			slog.Warn(
 				"failed to move reverse proxy after rebind",
 				slog.Int("old_local_port", localPort),
@@ -702,8 +848,8 @@ func (r *Registry) updatedListenPort(localPort, port int, existing *model.Forwar
 // startReverseProxyAfterUpdate restarts the Host-rewriting proxy for a forward
 // mapping whose target changed. Failures are logged, not returned: the mapping
 // still works over the tunnel, just with the wrong Host header.
-func (r *Registry) startReverseProxyAfterUpdate(localPort, port int, host, protocol string) {
-	if err := r.startReverseProxy(localPort, port, host, protocol); err != nil {
+func (r *Registry) startReverseProxyAfterUpdate(localPort, port int, host string) {
+	if err := r.startReverseProxy(localPort, port, host); err != nil {
 		slog.Warn(
 			"failed to restart reverse proxy after UpdatePort",
 			slog.Int("local_port", localPort),
@@ -777,7 +923,7 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 		r.startBridgeForwardLocked(localPort, p)
 		// Restore reverse proxy for non-localhost targets (forward mappings only)
 		if !p.IsReverse() && !p.IsBridge() && IsNonLocalhostTarget(p.Host) {
-			if err := r.startReverseProxy(localPort, p.Port, p.Host, p.Protocol); err != nil {
+			if err := r.startReverseProxy(localPort, p.Port, p.Host); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy after enabling port",
 					slog.Int("local_port", localPort),
@@ -840,7 +986,13 @@ func (r *Registry) ListPorts() []model.ForwardedPort {
 
 	result := make([]model.ForwardedPort, 0, len(r.ports))
 	for _, p := range r.ports {
-		result = append(result, *p)
+		cp := *p
+		// Attach the last probe result (display only): an empty value means
+		// "not probed yet / unknown", which the UI shows as plain TCP.
+		if cp.Protocol != model.ProtoSerial && cp.Enabled && cp.Port > 0 {
+			cp.DetectedProtocol, _ = r.cachedService(probeAddr(&cp))
+		}
+		result = append(result, cp)
 	}
 
 	// Sort by local port number for stable output
@@ -1091,7 +1243,7 @@ func (r *Registry) loadPortsFromDB() {
 		// target is on the client — and bridge/serial mappings have no
 		// server-side target to proxy to.
 		if enabled && direction == model.DirectionForward && targetKind == model.TargetKindLocal && IsNonLocalhostTarget(host) {
-			if err := r.startReverseProxy(localPort, port, host, protocol); err != nil {
+			if err := r.startReverseProxy(localPort, port, host); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy on DB load",
 					slog.Int("local_port", localPort),
@@ -1198,8 +1350,9 @@ func IsNonLocalhostTarget(host string) bool {
 // startReverseProxy creates and starts an HTTP reverse proxy for a non-localhost target.
 // The proxy listens on 127.0.0.1:{localPort} and forwards to {host}:{port},
 // rewriting the Host header to match the target.
-func (r *Registry) startReverseProxy(localPort int, targetPort int, host string, protocol string) error {
+func (r *Registry) startReverseProxy(localPort int, targetPort int, host string) error {
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(targetPort))
+	protocol := r.proxySchemeFor(targetAddr)
 	rp, err := proxy.NewReverseProxy("127.0.0.1", localPort, targetAddr, protocol)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)

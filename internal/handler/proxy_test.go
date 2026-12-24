@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -263,6 +265,59 @@ func TestServeProxyDetect(t *testing.T) {
 	assertOK(t, w)
 }
 
+// TestServeProxyDetectServices probes the registered TCP mappings' targets and
+// reports what each speaks, keyed by localPort as a string. The detector is
+// injected so the test never dials a real address.
+func TestServeProxyDetectServices(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	restore := portregistry.SetServiceDetectorForTest(func(_ context.Context, addr string) string {
+		if strings.HasSuffix(addr, ":22") {
+			return portregistry.ServiceSSH
+		}
+		return portregistry.ServiceHTTP
+	})
+	defer restore()
+
+	_, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "10.0.0.5", Name: "nas", Protocol: "tcp",
+		Direction: model.DirectionForward,
+	})
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports/detect-services", nil)
+	w := callHandler(ServeProxyDetectServices, req)
+	assertOK(t, w)
+
+	var got struct {
+		Services map[string]string `json:"services"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	key := strconv.Itoa(findProxyLocalPort(portregistry.ProxyService, 22))
+	assert.Equal(t, portregistry.ServiceSSH, got.Services[key])
+
+	// The list exposes the cached result as detectedProtocol.
+	req = newRequest(t, http.MethodGet, "/api/proxy/ports", nil)
+	lw := callHandler(ServeProxyPortAction, req)
+	assertOK(t, lw)
+	var listed struct {
+		Ports []model.ForwardedPort `json:"ports"`
+	}
+	require.NoError(t, json.Unmarshal(lw.Body.Bytes(), &listed))
+	require.Len(t, listed.Ports, 1)
+	assert.Equal(t, portregistry.ServiceSSH, listed.Ports[0].DetectedProtocol)
+}
+
+func findProxyLocalPort(r *portregistry.Registry, port int) int {
+	for _, p := range r.ListPorts() {
+		if p.Port == port {
+			return p.LocalPort
+		}
+	}
+	return 0
+}
+
 func TestRegisterPort_EmptyName(t *testing.T) {
 	teardown := setupProxyTest(t)
 	defer teardown()
@@ -319,7 +374,8 @@ func TestRegisterPort_WithProtocol(t *testing.T) {
 	w := callHandler(ServeProxyPortAction, req)
 
 	assertOK(t, w)
-	assert.Equal(t, "https", getProxyPortProtocol(portregistry.ProxyService, 4443))
+	// The retired https spelling is stored as plain tcp now.
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 4443))
 }
 
 func TestRegisterPort_DefaultProtocol(t *testing.T) {
@@ -333,7 +389,7 @@ func TestRegisterPort_DefaultProtocol(t *testing.T) {
 	w := callHandler(ServeProxyPortAction, req)
 
 	assertOK(t, w)
-	assert.Equal(t, "http", getProxyPortProtocol(portregistry.ProxyService, 8080))
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 8080))
 }
 
 // --- Register with host ---
@@ -389,7 +445,7 @@ func TestUpdatePort_Valid(t *testing.T) {
 
 	assertOK(t, w)
 	assertJSONField(t, w, "status", "ok")
-	assert.Equal(t, "https", getProxyPortProtocol(portregistry.ProxyService, 8080))
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 8080))
 }
 
 func TestUpdatePort_WithHost(t *testing.T) {
@@ -813,7 +869,7 @@ func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
 		"port":       2222,
 		"host":       "10.0.0.5",
 		"name":       "nas",
-		"protocol":   "ssh",
+		"protocol":   "tcp",
 		"direction":  "reverse",
 		"targetKind": "bridge",
 		"deviceId":   "dev-1",
@@ -837,7 +893,7 @@ func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
 		assert.Equal(t, "dev-1", bridge.DeviceID)
 		assert.Equal(t, 2222, bridge.Port)
 		assert.Equal(t, model.DirectionReverse, bridge.Direction)
-		assert.Equal(t, model.ProtoSSH, bridge.Protocol)
+		assert.Equal(t, model.ProtoTCP, bridge.Protocol)
 	}
 
 	req = newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{

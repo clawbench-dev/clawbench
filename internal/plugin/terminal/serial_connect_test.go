@@ -93,7 +93,7 @@ func TestSerialConnect_NonSerialMappingIsRefused(t *testing.T) {
 		Port:       freeLocalPort(t),
 		Host:       "127.0.0.1",
 		Name:       "web",
-		Protocol:   model.ProtoHTTP,
+		Protocol:   model.ProtoTCP,
 		Direction:  model.DirectionReverse,
 		TargetKind: model.TargetKindBridge,
 		DeviceID:   dev.ID,
@@ -129,7 +129,7 @@ func TestSerialConnect_NonBridgeMappingIsRefused(t *testing.T) {
 		Port:      freeLocalPort(t),
 		Host:      "127.0.0.1",
 		Name:      "local",
-		Protocol:  model.ProtoHTTP,
+		Protocol:  model.ProtoTCP,
 		Direction: model.DirectionReverse,
 	})
 	require.NoError(t, err)

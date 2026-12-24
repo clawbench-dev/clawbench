@@ -176,7 +176,7 @@ func isTimeout(err error) bool {
 func registerTCPBridge(t *testing.T, r *Registry, deviceID string, targetPort int) int {
 	t.Helper()
 	localPort, err := r.RegisterMapping(MappingInput{
-		Port: targetPort, Host: "192.168.1.50", Name: "bridge-http", Protocol: "http",
+		Port: targetPort, Host: "192.168.1.50", Name: "bridge-tcp", Protocol: "tcp",
 		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: deviceID,
 	})
 	require.NoError(t, err)
@@ -411,7 +411,7 @@ func TestBridgeMapping_UpdateRestartsListener(t *testing.T) {
 	_ = c1.Close()
 
 	require.NoError(t, r.UpdateMapping(localPort, MappingInput{
-		Port: 2222, Host: "192.168.1.51", Name: "bridge-moved", Protocol: "ssh",
+		Port: 2222, Host: "192.168.1.51", Name: "bridge-moved", Protocol: "tcp",
 		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-2",
 	}))
 	assert.True(t, findPort(r, localPort).Active, "the updated bridge mapping listens again")
@@ -424,7 +424,7 @@ func TestBridgeMapping_UpdateRestartsListener(t *testing.T) {
 	second := dev2.framesOfKind("open")[0]
 	assert.Equal(t, 2222, second.Port, "the new target port must be pushed to the device")
 	assert.Equal(t, "192.168.1.51", second.Host)
-	assert.Equal(t, "ssh", second.Protocol)
+	assert.Equal(t, "tcp", second.Protocol)
 	assert.Equal(t, 1, len(dev.framesOfKind("open")), "the old device must not be dialed again")
 	_ = c2.Close()
 }
@@ -477,7 +477,7 @@ func TestBridgeMapping_LookupStatusCodes(t *testing.T) {
 
 	// A local (non-bridge) reverse mapping is not servable by a bridge listener.
 	local, err := r.RegisterMapping(MappingInput{
-		Port: 22, Host: "", Name: "local-rev", Protocol: "ssh", Direction: model.DirectionReverse,
+		Port: 22, Host: "", Name: "local-rev", Protocol: "tcp", Direction: model.DirectionReverse,
 	})
 	require.NoError(t, err)
 	_, code = r.lookupBridgeConfig(local)
@@ -497,7 +497,7 @@ func TestBridgeTCP_RelaysBothWays(t *testing.T) {
 	conn := dialBridge(t, localPort)
 	waitFor(t, 2*time.Second, "stream open", func() bool { return len(dev.framesOfKind("open")) == 1 })
 	open := dev.framesOfKind("open")[0]
-	assert.Equal(t, "http", open.Protocol)
+	assert.Equal(t, "tcp", open.Protocol)
 	assert.Equal(t, "192.168.1.50", open.Host)
 	assert.Equal(t, 80, open.Port)
 	streamID := open.StreamID

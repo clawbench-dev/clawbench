@@ -8,6 +8,19 @@
     <div ref="formRoot" class="map-form">
       <div v-if="error" class="map-form-error" role="alert" data-role="form-error">{{ error }}</div>
 
+      <!-- 0. Name (first: naming comes first) -->
+      <div class="map-field">
+        <label class="map-label" for="map-name">{{ t('proxy.formName') }}</label>
+        <input
+          id="map-name"
+          v-model="form.name"
+          type="text"
+          class="map-input"
+          data-role="name"
+          :placeholder="t('proxy.formNamePlaceholder')"
+        />
+      </div>
+
       <!-- 1. Direction -->
       <div class="map-field">
         <div class="map-label-row">
@@ -29,32 +42,56 @@
         </div>
       </div>
 
-      <!-- 2. Peer (both directions: the far end can be this device or a bridge) -->
+      <!-- 2. Device: this client, or another client / bridge (one picker, both directions) -->
       <div class="map-field">
-        <label class="map-label" for="map-peer">{{ t('proxy.formPeer') }}</label>
-        <select id="map-peer" v-model="form.peer" class="map-select" data-role="peer">
-          <option value="local">{{ t('proxy.formPeerLocal') }}</option>
-          <option value="bridge">{{ t('proxy.formPeerBridge') }}</option>
-        </select>
+        <label class="map-label" for="map-device">{{ t('proxy.formDevice') }}</label>
+        <div data-role="device" class="map-device-select">
+          <MenuSelect
+            ref="deviceSelectRef"
+            :model-value="form.deviceId"
+            :options="deviceSelectOptions"
+            block
+            :match-trigger-width="true"
+            :menu-width="320"
+            @update:model-value="(v) => pickDevice(String(v))"
+          >
+            <template #trigger="{ open }">
+              <span class="map-device-face">
+                <span class="map-device-dot" :class="{ on: selectedDevice.online }" aria-hidden="true"></span>
+                <span class="menu-select-label">{{ selectedDevice.name }}</span>
+                <span v-for="tag in selectedDevice.tags" :key="tag" class="map-device-tag">{{ tag }}</span>
+                <ChevronDown class="menu-select-caret" :class="{ 'is-open': open }" :size="14" />
+              </span>
+            </template>
+            <template #options>
+              <button
+                v-for="d in deviceOptions"
+                :key="d.value"
+                type="button"
+                class="menu-select-item map-device-option"
+                :class="{ active: form.deviceId === d.value }"
+                :data-device-id="d.value"
+                :title="d.name"
+                @click="pickDevice(d.value)"
+              >
+                <span class="map-device-option-face">
+                  <span class="map-device-dot" :class="{ on: d.online }" aria-hidden="true"></span>
+                  <span class="menu-select-item-label">{{ d.name }}</span>
+                  <span v-for="tag in d.tags" :key="tag" class="map-device-tag">{{ tag }}</span>
+                </span>
+                <Check v-if="form.deviceId === d.value" class="menu-select-item-check" :size="14" />
+              </button>
+            </template>
+          </MenuSelect>
+        </div>
         <div class="map-info-banner" data-role="peer-banner" role="note">
           <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
-          <span>{{ t('proxy.formPeerTip') }}</span>
+          <span>{{ t('proxy.formDeviceHint') }}</span>
         </div>
+        <div v-if="selectedDeviceOffline" class="map-hint" data-role="device-offline">{{ t('proxy.formDeviceOfflineHint') }}</div>
       </div>
 
-      <!-- 3. Which bridge -->
-      <div v-if="useBridge" class="map-field">
-        <label class="map-label" for="map-bridge">{{ t('proxy.formBridge') }}</label>
-        <select id="map-bridge" v-model="form.deviceId" class="map-select" data-role="bridge">
-          <option value="">{{ t('proxy.formBridgePlaceholder') }}</option>
-          <option v-for="b in bridges" :key="b.id" :value="b.id">
-            {{ b.name }}{{ b.online ? '' : ' (' + t('proxy.bridgeOffline') + ')' }}
-          </option>
-        </select>
-        <div class="map-hint">{{ bridgeHint }}</div>
-      </div>
-
-      <!-- 3b. Target picker (a bridge mapping can reuse a known target) -->
+      <!-- 3. Target picker (a device mapping can reuse a known target) -->
       <div v-if="useBridge && !isEdit && targetOptions.length > 0" class="map-field">
         <label class="map-label" for="map-target">{{ t('proxy.formTargetPick') }}</label>
         <select id="map-target" v-model="form.targetPick" class="map-select" data-role="target">
@@ -68,25 +105,30 @@
       <div class="map-field">
         <label class="map-label" for="map-protocol">{{ t('proxy.formProtocol') }}</label>
         <select id="map-protocol" v-model="form.protocol" class="map-select" data-role="protocol">
-          <option value="http">http — {{ t('proxy.formProtoHttpHint') }}</option>
-          <option value="https">https — {{ t('proxy.formProtoHttpHint') }}</option>
-          <option value="ssh">ssh — {{ t('proxy.formProtoSshHint') }}</option>
+          <option value="tcp">TCP — {{ t('proxy.formProtoTcpHint') }}</option>
           <option value="serial" :disabled="!serialAllowed">serial — {{ t('proxy.formProtoSerialHint') }}</option>
         </select>
-        <div v-if="!serialAllowed" class="map-hint">{{ t('proxy.formSerialNeedsBridge') }}</div>
       </div>
 
-      <!-- Target host / port (hidden for serial) -->
-      <div v-if="!isSerial && showHostPort" class="map-grid-2">
+      <!-- Target host / port: one field per row, explanation in a banner -->
+      <template v-if="!isSerial && showHostPort">
         <div class="map-field">
-          <label class="map-label" for="map-host">{{ hostLabel }}</label>
+          <label class="map-label" for="map-host">{{ t('proxy.formTargetHost') }}</label>
           <input id="map-host" v-model="form.host" type="text" class="map-input" data-role="host" placeholder="127.0.0.1" />
+          <div class="map-info-banner" data-role="host-banner" role="note">
+            <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
+            <span>{{ form.direction === 'reverse' ? t('proxy.formTargetHostHint') : t('proxy.formTargetHostHintForward') }}</span>
+          </div>
         </div>
         <div class="map-field">
-          <label class="map-label" for="map-port">{{ portLabel }}</label>
+          <label class="map-label" for="map-port">{{ t('proxy.formTargetPort') }}</label>
           <input id="map-port" v-model="form.port" type="number" min="1" max="65535" class="map-input" data-role="port" placeholder="1–65535" />
+          <div class="map-info-banner" data-role="port-banner" role="note">
+            <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
+            <span>{{ form.direction === 'reverse' ? t('proxy.formTargetPortHint') : t('proxy.formTargetPortHintForward') }}</span>
+          </div>
         </div>
-      </div>
+      </template>
 
       <!-- Serial spec fields -->
       <div v-if="isSerial" class="map-serial" data-role="serial-fields">
@@ -156,8 +198,8 @@
         </div>
       </div>
 
-      <!-- 6. Listening port: the server binds it for reverse, the bridge binds it for forward+bridge -->
-      <div v-if="form.direction === 'reverse' || form.peer === 'bridge'" class="map-field">
+      <!-- 6. Listening port: the server binds it for reverse, the device binds it for forward+device -->
+      <div v-if="form.direction === 'reverse' || useBridge" class="map-field">
         <label class="map-label" for="map-local-port">{{ t('proxy.formLocalPort') }}</label>
         <input
           id="map-local-port"
@@ -170,21 +212,12 @@
           :disabled="isEdit"
           :placeholder="t('proxy.formLocalPortPlaceholder')"
         />
-        <div v-if="!isEdit" class="map-hint">{{ t('proxy.formLocalPortHint') }}</div>
+        <div v-if="!isEdit" class="map-info-banner" data-role="local-port-banner" role="note">
+          <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
+          <span>{{ t('proxy.formLocalPortHint') }}</span>
+        </div>
       </div>
 
-      <!-- 7. Name -->
-      <div class="map-field">
-        <label class="map-label" for="map-name">{{ t('proxy.formName') }}</label>
-        <input
-          id="map-name"
-          v-model="form.name"
-          type="text"
-          class="map-input"
-          data-role="name"
-          :placeholder="t('proxy.formNamePlaceholder')"
-        />
-      </div>
       <div v-if="isEdit" class="map-hint" data-role="edit-locked">{{ t('proxy.formEditLocked', { port: localPort }) }}</div>
     </div>
 
@@ -207,8 +240,10 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import MenuSelect from '@/components/common/MenuSelect.vue'
 import ProxyDirectionExamplesModal from './ProxyDirectionExamplesModal.vue'
-import { AlertTriangle, Info, Server } from 'lucide-vue-next'
+import { AlertTriangle, Check, ChevronDown, Info, Server } from 'lucide-vue-next'
+import { nativeDeviceStatus } from '@/utils/clawbenchNative'
 
 const { t } = useI18n()
 
@@ -233,10 +268,10 @@ const formRoot = ref(null)
 
 const form = reactive({
   direction: 'forward',
-  peer: 'local',
+  // '' = this client (targetKind local); any other value = that device's id
   deviceId: '',
   targetPick: '__manual',
-  protocol: 'http',
+  protocol: 'tcp',
   host: '',
   port: '',
   localPort: '',
@@ -253,15 +288,85 @@ const form = reactive({
 const isEdit = computed(() => !!props.editing)
 const localPort = computed(() => props.editing?.localPort ?? null)
 const examplesOpen = ref(false)
-const useBridge = computed(() => form.peer === 'bridge')
+const deviceSelectRef = ref(null)
+/** A device (client or bridge) is picked; empty means this client. */
+const useBridge = computed(() => !!form.deviceId)
 const isSerial = computed(() => form.protocol === 'serial')
-/** Serial mappings are reverse + a bridge (contract §7.4). */
-const serialAllowed = computed(() => form.direction === 'reverse' && form.peer === 'bridge')
+/** Serial mappings are reverse + a bridge device (contract §7.4). */
+const serialAllowed = computed(() => form.direction === 'reverse' && useBridge.value)
 
-const hostLabel = computed(() =>
-  form.direction === 'reverse' ? t('proxy.formTargetHost') : t('proxy.formTargetHostForward'))
-const portLabel = computed(() =>
-  form.direction === 'reverse' ? t('proxy.formTargetPort') : t('proxy.formTargetPortForward'))
+/**
+ * This machine's own device row, when the host reports one: a native client
+ * registers itself as a device, so it is already in the list. Matched on the
+ * per-install local id the native shell reports (the server row carries it as
+ * `local_id`). Empty in a plain browser — then the list has no row for this
+ * machine and a synthetic one is added below.
+ */
+const localDeviceId = ref('')
+
+async function refreshLocalDeviceId() {
+  try {
+    const status = await nativeDeviceStatus()
+    localDeviceId.value = status?.deviceId || ''
+  } catch {
+    localDeviceId.value = ''
+  }
+}
+
+function isLocalDevice(d) {
+  const local = localDeviceId.value
+  return !!local && (d?.local_id === local || d?.localId === local)
+}
+
+/**
+ * Every pickable far end. The row for THIS machine carries value '' (which
+ * means targetKind=local — the local client target) and an extra 本机 tag, so
+ * there is no separate duplicate "客户端 · 本机" entry. When the list has no
+ * row for this machine (plain browser), a synthetic one is prepended so the
+ * local target stays reachable.
+ */
+const deviceOptions = computed(() => {
+  const rows = (props.bridges || []).map(b => {
+    const local = isLocalDevice(b)
+    const tags = [b.kind === 'connector' ? t('proxy.formDeviceTagBridge') : t('proxy.formDeviceTagClient')]
+    if (local) tags.push(t('proxy.formDeviceTagLocal'))
+    return {
+      value: local ? '' : b.id,
+      name: b.name || b.id,
+      tags,
+      online: !!b.online,
+    }
+  })
+  if (!rows.some(r => r.value === '')) {
+    // Plain browser: this machine has no registered device row. Keep the local
+    // target reachable with a single synthetic row, tagged 本机 only — the
+    // client/bridge rows below already carry their own kind tag.
+    rows.unshift({
+      value: '',
+      name: t('proxy.formDeviceLocal'),
+      tags: [t('proxy.formDeviceTagLocal')],
+      online: true,
+    })
+  }
+  return rows
+})
+
+/** What MenuSelect needs (value + label); the custom rows render the rest. */
+const deviceSelectOptions = computed(() =>
+  deviceOptions.value.map(d => ({ value: d.value, label: d.name })))
+
+const selectedDevice = computed(() =>
+  deviceOptions.value.find(d => d.value === form.deviceId) || deviceOptions.value[0])
+
+const selectedDeviceOffline = computed(() => !selectedDevice.value.online)
+
+function pickDevice(value) {
+  // Custom #options rows do not close the menu themselves (MenuSelect's own
+  // rows do); close it here, tolerating a stub without close().
+  const sel = deviceSelectRef.value
+  if (sel && typeof sel.close === 'function') sel.close()
+  form.deviceId = value
+}
 
 const showHostPort = computed(() => !useBridge.value || isEdit.value || form.targetPick === '__manual')
 
@@ -290,8 +395,8 @@ const targetOptions = computed(() => {
     const host = m.host || '127.0.0.1'
     const port = m.port
     if (!port) continue
-    add(`${m.protocol || 'http'}|${host}|${port}`, `${m.name || host + ':' + port} (${host}:${port})`, {
-      protocol: m.protocol || 'http',
+    add(`tcp|${host}|${port}`, `${m.name || host + ':' + port} (${host}:${port})`, {
+      protocol: 'tcp',
       host,
       port,
     })
@@ -300,10 +405,10 @@ const targetOptions = computed(() => {
   const devices = scan?.status === 'done' ? (scan.result?.devices || []) : []
   for (const d of devices) {
     for (const p of d.ports || []) {
-      const protocol = p.protocol === 'https' ? 'https' : 'http'
-      const key = `${protocol}|${d.ip}|${p.port}`
-      add(key, t('proxy.formTargetScanCandidate', { target: `${d.ip}:${p.port}` }), {
-        protocol,
+      // What the scanned port speaks is not stored on the mapping: a scan
+      // candidate is just a TCP target (the server probes it for display).
+      add(`tcp|${d.ip}|${p.port}`, t('proxy.formTargetScanCandidate', { target: `${d.ip}:${p.port}` }), {
+        protocol: 'tcp',
         host: d.ip,
         port: p.port,
       })
@@ -312,15 +417,7 @@ const targetOptions = computed(() => {
   return out
 })
 
-const bridgeHint = computed(() => {
-  if (!form.deviceId) return t('proxy.formBridgePickHint')
-  const b = props.bridges.find(x => x.id === form.deviceId)
-  if (!b) return ''
-  return b.online ? t('proxy.formBridgeOnlineHint') : t('proxy.formBridgeOfflineHint')
-})
-
 const canSubmit = computed(() => {
-  if (useBridge.value && !form.deviceId) return false
   if (isSerial.value) return !!String(form.serialPort).trim() && serialAllowed.value
   const p = parseInt(form.port, 10)
   return Number.isFinite(p) && p >= 1 && p <= 65535
@@ -331,12 +428,13 @@ function resetFrom(source) {
   const serial = m.serial || {}
   const isReverse = (m.direction || 'forward') === 'reverse'
   const targetKind = m.targetKind === 'bridge' ? 'bridge' : 'local'
+  // A bridge mapping that points at THIS machine is the local target row.
+  const ownDevice = targetKind === 'bridge' && (props.bridges || []).some(b => b.id === m.deviceId && isLocalDevice(b))
   Object.assign(form, {
     direction: isReverse ? 'reverse' : 'forward',
-    peer: targetKind === 'bridge' ? 'bridge' : 'local',
-    deviceId: m.deviceId || '',
+    deviceId: targetKind === 'bridge' && !ownDevice ? (m.deviceId || '') : '',
     targetPick: '__manual',
-    protocol: m.protocol || 'http',
+    protocol: m.protocol === 'serial' ? 'serial' : 'tcp',
     host: m.host || '',
     port: m.port !== undefined && m.port !== null && m.port !== 0 ? String(m.port) : '',
     localPort: m.localPort ? String(m.localPort) : '',
@@ -349,16 +447,22 @@ function resetFrom(source) {
     flow: serial.flow || 'none',
     keepSecs: serial.keepSecs ?? 60,
   })
-  // A serial mapping is always reverse + a bridge: make the form match an
+  // A serial mapping is always reverse + a device: make the form match an
   // imported/inherited prefilled state even if it arrives half-filled.
   if (form.protocol === 'serial') {
     form.direction = 'reverse'
-    form.peer = 'bridge'
   }
 }
 
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return
+  void refreshLocalDeviceId().then(() => {
+    // A mapping that points at this machine's own device row must land on the
+    // local row (value ''), which can only be decided once the local id is known.
+    if (isEdit.value && props.editing?.targetKind === 'bridge' && isLocalDevice(props.bridges?.find(b => b.id === props.editing.deviceId))) {
+      form.deviceId = ''
+    }
+  })
   resetFrom(props.editing || props.prefill || null)
   // ModalDialog reuses the same .modal-body across opens; without this a
   // reopened form starts halfway down (the last scroll position wins).
@@ -375,7 +479,7 @@ watch(() => props.open, (isOpen) => {
       if (match) form.targetPick = match.key
     }
   })
-})
+}, { immediate: true })
 
 watch(() => form.deviceId, (id, oldId) => {
   if (id === oldId || isEdit.value) return
@@ -411,10 +515,10 @@ watch(() => form.protocol, (proto) => {
   if (!opt || opt.protocol !== proto) form.targetPick = '__manual'
 })
 
-// Switching away from reverse+bridge makes `serial` illegal: fall back to http
+// Switching away from reverse+bridge makes `serial` illegal: fall back to tcp
 // rather than submitting a mapping the server will reject.
 watch(serialAllowed, (allowed) => {
-  if (!allowed && form.protocol === 'serial') form.protocol = 'http'
+  if (!allowed && form.protocol === 'serial') form.protocol = 'tcp'
 })
 
 function buildPayload() {
@@ -527,6 +631,55 @@ function handleClose() {
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   line-height: 1.45;
+}
+
+/* Device picker: MenuSelect trigger face = state dot + name + kind tag. */
+.map-device-select {
+  width: 100%;
+}
+
+.map-device-face,
+.map-device-option-face {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+
+.map-device-face .menu-select-label,
+.map-device-option-face .menu-select-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-device-dot {
+  flex-shrink: 0;
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
+  border-radius: 50%;
+  background: var(--color-red, #ef4444);
+}
+
+.map-device-dot.on {
+  background: var(--color-green, #22c55e);
+}
+
+.map-device-tag {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-secondary, #666) 12%, transparent);
+  color: var(--text-secondary, #666);
+  line-height: 1;
+}
+
+.map-device-option {
+  width: 100%;
 }
 
 /* Neutral information banner under a select: says what the chosen option

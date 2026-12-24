@@ -11,7 +11,13 @@
 | `targetKind` | `local`（默认） | 反向的对端是本机客户端：客户端经隧道自行申请绑定（SSH `tcpip-forward` / h2 控制流 `bind` + 客户端认领），服务端只负责配对转发 |
 | | `bridge` | 反向的对端是某台已登记桥接器（`deviceId`）：**服务端自己绑端口**，接受连接后经设备命令通道直推 `stream_open`，字节双向搬运；正向时反过来——**桥接器自己绑端口**（服务端发 `listen` 命令），每收到一条连接就经设备通道回一条 `stream_open`，服务端去拨映射的目标 |
 
-`protocol` 为 `http` / `https` / `ssh` / `serial`（未知值归 `http`）。`port` / `localPort` / `host` 的含义随方向翻转（见 [SSH 隧道](ssh-tunnel.md) 的方向语义表）；`serial` 目标没有 TCP host/port（`port` 固定 0）。映射作用域固定全局（无 `project_id`）。
+`protocol` 是**目标类型**，只有两个取值：`tcp`（普通 TCP 端点，默认；旧的 `http` / `https` / `ssh` 与任何未知值都按 `tcp` 存）与 `serial`（设备 UART）。`port` / `localPort` / `host` 的含义随方向翻转（见 [SSH 隧道](ssh-tunnel.md) 的方向语义表）；`serial` 目标没有 TCP host/port（`port` 固定 0）。映射作用域固定全局（无 `project_id`）。
+
+**目标说的是 HTTP / HTTPS 还是 SSH 不写在映射上**，而是按需探测并缓存（`detectedProtocol`）：
+- `POST /api/proxy/ports/detect-services` 探测所有启用且非 `serial` 的映射目标，返回 `{services: {"<localPort>": "http"|"https"|"ssh"|""}}`；按目标地址缓存，已探测过的不再拨号。
+- 探测顺序（`internal/portregistry/detect.go`）：先读对端主动发来的问候（`SSH-` → ssh、`HTTP/` → http），再试 TLS 握手（成 → https），最后发一次 `HEAD / HTTP/1.0`（回 `HTTP/` → http）；都不像则是空串（按普通 TCP 显示）。正向映射的目标从服务端拨 `host:port`；反向映射的目标在对端，服务端从该映射自己的回环监听口 `127.0.0.1:<localPort>` 探测。
+- 探测结果只驱动两件事：界面上的协议徽标 / 是否给「打开」按钮（ssh 不给），以及「打开」/「复制服务器侧地址」拼 `http://` 还是 `https://`；**不影响转发行为**——字节怎么搬与 `protocol` 无关。它也决定正向非 localhost 目标的 HTTP 反向代理连后端用 http 还是 https（探测到 https 后重同步）。
+- 前端在打开映射面板 / 点刷新时调一次 `detect-services`（`usePortForward.detectMappingServices`），不参与轮询；失败就按普通 TCP 显示。
 
 ## 一条映射的规则
 
@@ -72,7 +78,8 @@
 
 | 路由 | 说明 |
 |---|---|
-| `GET/POST/PUT/DELETE /api/proxy/ports` | 列表 / 新增 / 更新 / 删除（DELETE `?port=<localPort>`）；请求体含 `direction` / `targetKind` / `deviceId` / `serial` / `localPort`（可选） |
+| `GET/POST/PUT/DELETE /api/proxy/ports` | 列表 / 新增 / 更新 / 删除（DELETE `?port=<localPort>`）；请求体含 `direction` / `targetKind` / `deviceId` / `serial` / `localPort`（可选）；列表每项带 `detectedProtocol` |
+| `POST /api/proxy/ports/detect-services` | 探测映射目标说的是 http/https/ssh（按需 + 缓存） |
 | `PUT /api/proxy/ports/enabled` | 启停（`{localPort, enabled}`） |
 | `POST /api/proxy/ports/rebind` | 改绑本地监听端口（`{localPort, newLocalPort}`） |
 | `GET /api/proxy/detect` | 服务端本机监听端口检测 |
@@ -117,7 +124,7 @@
 - **客户端 Tab**：只列原生客户端（`kind != connector`，且过滤掉 `revoked`；自动登记、无撤销；无页脚动作；空状态一句话）；**桥接器 Tab**：只列独立桥接器（`kind = connector`，可撤销；底部动作 桥接器下载页 `/bridge/` + 添加桥接器生成配对码）。两张卡片的共同内容：卡头最左的类型图标——桌面客户端 `Monitor`、移动客户端 `Smartphone`（按 `platform` 判断：`android*` / `harmonyos*` / `ios*` 算移动端）、独立桥接器 `Router`；在线时图标着色、离线时变灰。**卡片默认展开**（本来就短，少一次点击），点头部可收起并记住折叠的那几台（存的是「已折叠」名单，新出现的桥接器也是展开的）：能力位（中文显示，原始标识在 `title` 里）、扫描区并排两个按钮——扫描本机端口（离线/无 `port_scan` 时禁用；无 `port_scan` 时在按钮下方写明原因：这台设备不支持读取本机监听端口，安卓与鸿蒙客户端受系统限制做不到）与扫描局域网（离线/无 `lan_scan` 时提示并禁用）、两种扫描各一份结果摘要 + 「查看结果」抽屉（本机端口进 `bridgePorts` 模式：单个分组 = 桥接器名，每行端口 + 进程名）、已有映射（最多列 3 条 + 「等 N 条」；**没有映射时整行隐藏**）、重连（`POST /api/connections/devices/reconnect`，断开当前通道令客户端重拨；**仅在线时显示**，离线时设备会自己重拨）/ 撤销（仅独立桥接器）。没有已撤销/不可撤销那句冗长提示。
 - **映射 Tab**：添加映射、清空全部（扫描入口已收进服务端卡片与桥接器卡片）；映射卡片上下四段：头部图标 + 状态圆点 + 名字 + 启停开关（顺序与服务端 / 桥接器卡片一致，状态只画圆点、文字放 `title`）；核心区左右两块「从哪里访问 → 连到哪里」（正向：这台设备的 `127.0.0.1:{localPort}` → Clawbench 服务端上的 `{host}:{port}`；反向：Clawbench 服务端的 `127.0.0.1:{localPort}` → 这台设备或某台桥接器上的目标，桥接器就写在目标那台设备的名字里并带在/离线状态点，离线时该行标红），中间箭头表示数据流向（反向用紫色），协议标签（TCP / HTTP / HTTPS / SSH / 串口）就挂在箭头下面；串口规格 + 「独占 1 条 · 保持 Ns」小标签另排一行（仅串口映射）；底部操作 打开（仅正向；串口是开终端）/ 复制服务器侧地址（反向）/ 重连 / 编辑 / 测试（仅正向与桥接 TCP）/ 删除。作用域不展示。
 - **扫描结果抽屉**：顶部搜索（IP/端口，服务器本机还搜进程名）+「只看未映射」；按设备分组默认折叠；端口是 chip 网格，已映射置灰；每设备默认 24 个 chip、默认 12 台设备，超出给「显示全部 / 其余」；计数行常驻；结果 `truncated` 显示提示。
-- **添加映射表单顺序**：方向（选项文案「让外部网络访问服务端」/「让服务端访问外部网络」，旁边有「看例子」按钮打开两个方向的示意图弹窗 `ProxyDirectionExamplesModal`） → 对端 本机/某台桥接器（两个方向都显示） → 选桥接器时选目标 → 协议 http/https/ssh/serial →（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 监听端口（反向是服务端监听；正向+桥接器是桥接器监听；可选，留空自动分配）→ 名字；编辑时方向与本地端口锁定。
+- **添加映射表单顺序**：名字（最前） → 方向（选项文案「让外部网络访问服务端」/「让服务端访问外部网络」，旁边有「看例子」按钮打开两个方向的示意图弹窗 `ProxyDirectionExamplesModal`） → 桥接设备（一个 `MenuSelect`：第一项是这台设备（标「本机」标签），后面是全部客户端/桥接器，行内左侧状态圆点绿=在线红=离线、名字后带「客户端」/「桥接器」标签；选这台设备 = `targetKind=local`，选设备 = `targetKind=bridge` + `deviceId`） → 选了设备时选目标 → 目标类型 tcp/serial（两个方向都显示，不再有协议提示）→ 目标主机（单独一行，说明在下方提示块）→ 目标端口（单独一行，说明在下方提示块）→（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 监听端口（反向是服务端监听；正向+设备是设备监听；可选，留空自动分配）→ 编辑时方向与本地端口锁定提示。说明文字一律放在字段下方的 `.map-info-banner` 提示块里，不写在 label 内。
 
 ## 其它
 

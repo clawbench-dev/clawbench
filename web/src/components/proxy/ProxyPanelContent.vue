@@ -163,6 +163,7 @@
               :host="p.host || ''"
               :name="p.name"
               :protocol="p.protocol"
+              :detected-protocol="p.detectedProtocol || ''"
               :direction="p.direction || 'forward'"
               :target-kind="p.targetKind || 'local'"
               :device-id="p.deviceId || ''"
@@ -847,7 +848,9 @@ function handleRescan() {
 /** A scanned candidate was clicked: prefill the add-mapping form. */
 function handleScanPick(candidate) {
   scanDrawer.close()
-  const protocol = ['http', 'https', 'ssh', 'serial'].includes(candidate.protocol) ? candidate.protocol : 'http'
+  // What a scanned port speaks is not stored on the mapping: every scan
+  // candidate becomes an ordinary TCP target (the server probes the service).
+  const protocol = 'tcp'
   let prefill
   if (candidate.kind === 'server') {
     prefill = { direction: 'forward', targetKind: 'local', protocol, host: '', port: candidate.port }
@@ -905,7 +908,7 @@ async function handleOpenMapping(localPort) {
     }))
     return
   }
-  openPortWithCheck(localPort, p.protocol, p.host || '')
+  openPortWithCheck(localPort, p.detectedProtocol || '', p.host || '')
 }
 
 async function handleTestMapping(localPort) {

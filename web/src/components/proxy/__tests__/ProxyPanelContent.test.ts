@@ -176,8 +176,8 @@ const SERVER_IFACES = [
   { name: 'docker0', ip: '172.17.0.1', cidr: '172.17.0.0/16', default: false },
 ]
 
-const forwardMapping = { localPort: 5173, port: 5173, host: '', name: 'Vite', protocol: 'http', direction: 'forward', targetKind: 'local', active: true, enabled: true }
-const bridgeMapping = { localPort: 8080, port: 22, host: '192.168.1.50', name: '办公室 SSH', protocol: 'ssh', direction: 'reverse', targetKind: 'bridge', deviceId: 'br-conn', active: true, enabled: true }
+const forwardMapping = { localPort: 5173, port: 5173, host: '', name: 'Vite', protocol: 'tcp', detectedProtocol: 'http', direction: 'forward', targetKind: 'local', active: true, enabled: true }
+const bridgeMapping = { localPort: 8080, port: 22, host: '192.168.1.50', name: '办公室 SSH', protocol: 'tcp', detectedProtocol: 'ssh', direction: 'reverse', targetKind: 'bridge', deviceId: 'br-conn', active: true, enabled: true }
 const serialMapping = {
   localPort: 8081, port: 0, host: '', name: 'Arduino 串口', protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'br-conn',
   serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 },
@@ -214,6 +214,25 @@ async function openBridgesTab(wrapper: ReturnType<typeof mountPanel>) {
 
 async function openMapsTab(wrapper: ReturnType<typeof mountPanel>) {
   await wrapper.find('[data-tab="maps"]').trigger('click')
+  await flushPromises()
+}
+
+/**
+ * Pick a device in the merged "桥接设备" picker. The picker's rows live in a
+ * teleported MenuSelect popup, so a real click goes through the trigger first;
+ * the stub-free panel test opens it by clicking the trigger button, then the row.
+ */
+async function pickDevice(wrapper: ReturnType<typeof mountPanel>, deviceId: string) {
+  const trigger = wrapper.find('[data-role="device"] .menu-select')
+  if (trigger.exists()) await trigger.trigger('click')
+  await flushPromises()
+  const row = document.body.querySelector(`.map-device-option[data-device-id="${deviceId}"]`) as HTMLElement | null
+  if (row) {
+    row.click()
+  } else {
+    const inTree = wrapper.find(`[data-role="device"] .map-device-option[data-device-id="${deviceId}"]`)
+    if (inTree.exists()) await inTree.trigger('click')
+  }
   await flushPromises()
 }
 
@@ -847,7 +866,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await w.find('[data-action="proxy-save"]').trigger('click')
     await flushPromises()
     expect(mockRegisterPort).toHaveBeenCalledWith(
-      3000, 'fixed port', 'http', '127.0.0.1', 'reverse',
+      3000, 'fixed port', 'tcp', '127.0.0.1', 'reverse',
       { targetKind: 'local', deviceId: '', serial: null, localPort: 9000 },
     )
   })
@@ -940,6 +959,8 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await openMapsTab(w)
     await w.find('[data-action="proxy-item-open"]').trigger('click')
+    // The scheme comes from the server-probed service type, not the stored
+    // protocol kind ('tcp').
     expect(mockOpenPortWithCheck).toHaveBeenCalledWith(5173, 'http', '')
   })
 
@@ -996,8 +1017,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('[data-role="protocol"] option[value="serial"]').attributes('disabled')).toBeDefined()
 
     await w.find('[data-role="direction"]').setValue('reverse')
-    await w.find('[data-role="peer"]').setValue('bridge')
-    await w.find('[data-role="bridge"]').setValue('br-conn')
+    await pickDevice(w, 'br-conn')
     expect(w.find('[data-role="protocol"] option[value="serial"]').attributes('disabled')).toBeUndefined()
     await w.find('[data-role="protocol"]').setValue('serial')
 
@@ -1025,18 +1045,17 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await w.find('[data-action="maps-add"]').trigger('click')
     await flushPromises()
     await w.find('[data-role="direction"]').setValue('reverse')
-    await w.find('[data-role="peer"]').setValue('bridge')
-    await w.find('[data-role="bridge"]').setValue('br-conn')
+    await pickDevice(w, 'br-conn')
     await flushPromises()
 
     const labels = w.findAll('[data-role="target"] option').map(o => o.text())
     expect(labels.some(l => l.includes('192.168.1.50:22'))).toBe(true)
 
-    await w.find('[data-role="target"]').setValue('ssh|192.168.1.50|22')
+    await w.find('[data-role="target"]').setValue('tcp|192.168.1.50|22')
     await flushPromises()
     expect(w.find('[data-role="host"]').exists()).toBe(false)
     expect(w.find('[data-role="serial-fields"]').exists()).toBe(false)
-    expect((w.find('[data-role="protocol"]').element as HTMLSelectElement).value).toBe('ssh')
+    expect((w.find('[data-role="protocol"]').element as HTMLSelectElement).value).toBe('tcp')
   })
 
   it('submits a forward mapping with targetKind=local', async () => {
@@ -1052,7 +1071,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await w.find('[data-action="proxy-save"]').trigger('click')
     await flushPromises()
     expect(mockRegisterPort).toHaveBeenCalledWith(
-      3000, 'api', 'http', '10.0.0.5', 'forward',
+      3000, 'api', 'tcp', '10.0.0.5', 'forward',
       { targetKind: 'local', deviceId: '', serial: null },
     )
   })
@@ -1070,7 +1089,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await w.find('[data-action="proxy-save"]').trigger('click')
     await flushPromises()
     expect(mockUpdatePort).toHaveBeenCalledWith(
-      8080, 22, '192.168.1.50', '改名了', 'ssh', 'reverse',
+      8080, 22, '192.168.1.50', '改名了', 'tcp', 'reverse',
       { targetKind: 'bridge', deviceId: 'br-conn', serial: null },
     )
   })

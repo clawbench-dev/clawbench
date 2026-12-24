@@ -15,6 +15,12 @@ import (
 )
 
 // ServeProxyPorts returns the list of registered forwarded ports with health status.
+//
+// Each entry's `detectedProtocol` carries the last probe result for its target
+// (http / https / ssh; empty = serial, never probed, or unrecognized). What a
+// TCP target speaks is not stored on the mapping and does not change how bytes
+// are forwarded — it only drives the UI badge and whether "open" builds an
+// http:// or https:// URL. Probe by calling ServeProxyDetectServices.
 func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
@@ -24,6 +30,28 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	}
 	ports := portregistry.ProxyService.ListPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
+}
+
+// ServeProxyDetectServices probes the targets of the registered TCP mappings
+// (only ones never probed before — results are cached) and reports what each
+// speaks: `{services: {<localPort>: "http"|"https"|"ssh"|""}}`.
+//
+// The UI calls this when the mappings panel is opened, so the badge and the
+// scheme used to open a port reflect the actual service rather than a value the
+// user had to pick when creating the mapping.
+func ServeProxyDetectServices(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	if !requireProxyRegistry(w, r) {
+		return
+	}
+	detected := portregistry.ProxyService.DetectProtocols(r.Context(), false)
+	services := make(map[string]string, len(detected))
+	for localPort, kind := range detected {
+		services[strconv.Itoa(localPort)] = kind
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"services": services})
 }
 
 // requireProxyRegistry writes a 503 and reports false when no registry exists.

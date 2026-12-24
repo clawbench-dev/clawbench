@@ -667,6 +667,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/ports", ServeProxyPortAction)
 	register("/api/proxy/ports/enabled", ServeProxySetPortEnabled)
 	register("/api/proxy/ports/rebind", ServeProxyRebind)
+	register("/api/proxy/ports/detect-services", ServeProxyDetectServices)
 	register("/api/proxy/detect", ServeProxyDetect)
 	// LAN device scan. `where=server` scans from the server itself (same network
 	// as the server); `where=client` asks an online client to scan the network

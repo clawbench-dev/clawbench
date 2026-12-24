@@ -132,7 +132,7 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	require.NoError(t, err)
 	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "192.168.1.50", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "192.168.1.50", "SSH")
 
 	conn := dialDeviceWS(t, credential)
 	deadline := time.Now().Add(2 * time.Second)
@@ -192,7 +192,7 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 	// lan_scan only: no tcp_probe.
 	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,
@@ -210,7 +210,7 @@ func TestConnectionTestBridgeOfflineIs409(t *testing.T) {
 	require.NoError(t, err)
 	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,
@@ -237,7 +237,7 @@ func TestConnectionTestLocalForwardDialsFromServer(t *testing.T) {
 	}()
 	port := listener.Addr().(*net.TCPAddr).Port
 	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
-		Port: port, Host: "127.0.0.1", Name: "echo", Protocol: model.ProtoHTTP,
+		Port: port, Host: "127.0.0.1", Name: "echo", Protocol: model.ProtoTCP,
 		Direction: model.DirectionForward, TargetKind: model.TargetKindLocal,
 	})
 	require.NoError(t, err)
@@ -275,7 +275,7 @@ func TestConnectionTestLocalReverseAndSerialAreBadRequest(t *testing.T) {
 	// A reverse mapping whose far end is a client cannot be reached by the
 	// server itself.
 	reverseLocal, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
-		Port: 22, Host: "", Name: "reverse", Protocol: model.ProtoSSH,
+		Port: 22, Host: "", Name: "reverse", Protocol: model.ProtoTCP,
 		Direction: model.DirectionReverse, TargetKind: model.TargetKindLocal,
 	})
 	require.NoError(t, err)

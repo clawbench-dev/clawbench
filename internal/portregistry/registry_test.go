@@ -49,7 +49,7 @@ func getPortProtocol(r *Registry, port int) string {
 			return p.Protocol
 		}
 	}
-	return "http"
+	return ""
 }
 
 func TestProxyRegistry_RegisterPort(t *testing.T) {
@@ -131,7 +131,7 @@ func TestProxyRegistry_RebindPort_MovesKeyAndKeepsFields(t *testing.T) {
 	// Target and metadata are untouched — only the listen port moved.
 	assert.Equal(t, 5173, moved.Port)
 	assert.Equal(t, "Vite Dev", moved.Name)
-	assert.Equal(t, "https", moved.Protocol)
+	assert.Equal(t, "tcp", moved.Protocol)
 	assert.Equal(t, local+1, moved.LocalPort, "the struct's own field must track the new key")
 }
 
@@ -279,20 +279,20 @@ func TestProxyRegistry_RegisterPort_Protocol(t *testing.T) {
 
 	ports := r.ListPorts()
 	assert.Len(t, ports, 1)
-	assert.Equal(t, "https", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 
 	_, err = r.RegisterPort(8080, "", "plain", "http", "")
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 4443)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 
 	protocol = getPortProtocol(r, 8080)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 
-	// Unregistered port defaults to http
+	// An unregistered port has no mapping at all
 	protocol = getPortProtocol(r, 9999)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "", protocol)
 }
 
 func TestProxyRegistry_RegisterPort_InvalidProtocolDefaultsToHTTP(t *testing.T) {
@@ -303,7 +303,7 @@ func TestProxyRegistry_RegisterPort_InvalidProtocolDefaultsToHTTP(t *testing.T) 
 	assert.NoError(t, err)
 
 	ports := r.ListPorts()
-	assert.Equal(t, "http", ports[0].Protocol) // non-https defaults to http
+	assert.Equal(t, "tcp", ports[0].Protocol) // unknown protocols clamp to tcp
 }
 
 // --- DB Persistence Tests ---
@@ -367,12 +367,12 @@ func TestProxyRegistry_PortPersistence_RegisterAndLoad(t *testing.T) {
 	err = testDB.QueryRow("SELECT name, protocol FROM forwarded_ports WHERE port = 5173").Scan(&name, &protocol)
 	assert.NoError(t, err)
 	assert.Equal(t, "Vite Dev", name)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 
 	err = testDB.QueryRow("SELECT name, protocol FROM forwarded_ports WHERE port = 8080").Scan(&name, &protocol)
 	assert.NoError(t, err)
 	assert.Equal(t, "API", name)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 func TestProxyRegistry_SetPortEnabled_PersistsAndReloads(t *testing.T) {
@@ -486,10 +486,10 @@ func TestProxyRegistry_PortPersistence_RestoreOnStartup(t *testing.T) {
 	assert.Len(t, ports, 2)
 	assert.Equal(t, 5173, ports[0].Port)
 	assert.Equal(t, "Vite Dev", ports[0].Name)
-	assert.Equal(t, "http", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 	assert.Equal(t, 8080, ports[1].Port)
 	assert.Equal(t, "API", ports[1].Name)
-	assert.Equal(t, "https", ports[1].Protocol)
+	assert.Equal(t, "tcp", ports[1].Protocol)
 
 	assert.True(t, isPortRegistered(r2, 5173))
 	assert.True(t, isPortRegistered(r2, 8080))
@@ -613,7 +613,7 @@ func TestProxyRegistry_GetPortProtocol_Registered(t *testing.T) {
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 8443)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 func TestProxyRegistry_GetPortProtocol_Unregistered(t *testing.T) {
@@ -621,7 +621,7 @@ func TestProxyRegistry_GetPortProtocol_Unregistered(t *testing.T) {
 	defer r.Stop()
 
 	protocol := getPortProtocol(r, 9999)
-	assert.Equal(t, "http", protocol, "unregistered port should default to http")
+	assert.Equal(t, "", protocol, "an unregistered port has no mapping")
 }
 
 func TestProxyRegistry_GetPortProtocol_EmptyProtocol(t *testing.T) {
@@ -633,7 +633,7 @@ func TestProxyRegistry_GetPortProtocol_EmptyProtocol(t *testing.T) {
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 8080)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 // ---------- hostDisplayName ----------
@@ -791,7 +791,7 @@ func TestProxyRegistry_UpdatePort_BasicUpdate(t *testing.T) {
 	ports := r.ListPorts()
 	assert.Len(t, ports, 1)
 	assert.Equal(t, "api-v2", ports[0].Name)
-	assert.Equal(t, "https", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 }
 
 func TestProxyRegistry_UpdatePort_ChangeHost(t *testing.T) {
@@ -871,7 +871,7 @@ func TestProxyRegistry_UpdatePort_ProtocolDefault(t *testing.T) {
 	assert.NoError(t, err)
 
 	ports := r.ListPorts()
-	assert.Equal(t, "http", ports[0].Protocol, "non-https should default to http")
+	assert.Equal(t, "tcp", ports[0].Protocol, "unknown protocols clamp to tcp")
 }
 
 func TestProxyRegistry_UpdatePort_ChangeTargetPort(t *testing.T) {
@@ -908,7 +908,7 @@ func TestProxyRegistry_UpdatePort_WithDB(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "192.168.1.100", host)
 	assert.Equal(t, "remote-api", name)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 // ---------- Host persistence in DB ----------
@@ -1219,7 +1219,7 @@ func TestProxyRegistry_StartReverseProxy_FailsOnUsedPort(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Manually start another reverse proxy on the same localPort — should fail
-	err = r.startReverseProxy(localPort, 9090, "192.168.1.200", "http")
+	err = r.startReverseProxy(localPort, 9090, "192.168.1.200")
 	assert.Error(t, err, "starting reverse proxy on already-used port should fail")
 	assert.Contains(t, err.Error(), "failed to create reverse proxy")
 }
@@ -1608,7 +1608,7 @@ func TestProxyRegistry_ReversePersistenceRoundTrip(t *testing.T) {
 	assert.Equal(t, model.DirectionReverse, p.Direction)
 	assert.Equal(t, port, p.Port)
 	assert.Equal(t, "10.0.0.5", p.Host)
-	assert.Equal(t, "https", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 	assert.False(t, p.Active, "restored reverse mapping waits for the client to reconnect")
 	assert.False(t, r2.HasReverseProxy(localPort), "restored reverse mapping must not start a reverse proxy")
 }
@@ -1691,21 +1691,18 @@ func TestProxyRegistry_RegisterMapping_Protocols(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
 
-	// ssh and https survive normalization; unknown protocols still clamp to http.
+	// Only two protocol kinds are stored now: tcp and serial. The retired
+	// http / https / ssh spellings and any unknown value collapse to tcp —
+	// what a tcp target speaks is probed, never stored.
 	sshPort := getFreePort(t)
 	_, err := r.RegisterMapping(MappingInput{Port: sshPort, Host: "", Name: "ssh-target", Protocol: "ssh"})
 	assert.NoError(t, err)
-	assert.Equal(t, "ssh", getPortProtocol(r, sshPort), "ssh must not be clamped to http")
-
-	httpsPort := getFreePort(t)
-	_, err = r.RegisterMapping(MappingInput{Port: httpsPort, Host: "", Name: "secure", Protocol: "https"})
-	assert.NoError(t, err)
-	assert.Equal(t, "https", getPortProtocol(r, httpsPort))
+	assert.Equal(t, model.ProtoTCP, getPortProtocol(r, sshPort), "the retired ssh spelling clamps to tcp")
 
 	unknownPort := getFreePort(t)
 	_, err = r.RegisterMapping(MappingInput{Port: unknownPort, Host: "", Name: "weird", Protocol: "gopher"})
 	assert.NoError(t, err)
-	assert.Equal(t, "http", getPortProtocol(r, unknownPort), "unknown protocol clamps to http")
+	assert.Equal(t, model.ProtoTCP, getPortProtocol(r, unknownPort), "unknown protocol clamps to tcp")
 }
 
 func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
@@ -1753,7 +1750,7 @@ func TestProxyRegistry_RegisterMapping_BridgeForwardAllowed(t *testing.T) {
 	port := getFreePort(t)
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: port, Host: "192.168.1.20", Name: "bridge-fwd",
-		Protocol: "http", Direction: model.DirectionForward,
+		Protocol: "tcp", Direction: model.DirectionForward,
 		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
 	})
 	assert.NoError(t, err)
@@ -1780,7 +1777,7 @@ func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing
 
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: 22, Host: "192.168.1.30", Name: "bridge-ssh",
-		Protocol: "ssh", Direction: model.DirectionReverse,
+		Protocol: "tcp", Direction: model.DirectionReverse,
 		TargetKind: model.TargetKindBridge, DeviceID: "dev-2",
 	})
 	assert.NoError(t, err, "allowed_ports must not bound a bridge target port")
@@ -1788,7 +1785,7 @@ func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing
 	p := findPort(r, localPort)
 	assert.NotNil(t, p)
 	assert.Equal(t, 22, p.Port)
-	assert.Equal(t, "ssh", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 	assert.GreaterOrEqual(t, localPort, base)
 	assert.LessOrEqual(t, localPort, base+20, "the server-side bind port must land inside the whitelist")
 }
@@ -1879,7 +1876,7 @@ func TestProxyRegistry_RegisterMapping_DedupeIncludesDeviceID(t *testing.T) {
 	assert.Equal(t, first, again, "the same bridge target must be idempotent")
 	p := findPort(r, first)
 	assert.Equal(t, "a", p.Name, "idempotent hit must not overwrite the existing name")
-	assert.Equal(t, "http", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 }
 
 func TestProxyRegistry_RegisterMapping_SerialDedupeKey(t *testing.T) {
@@ -1994,7 +1991,7 @@ func TestProxyRegistry_MappingPersistence_RoundTrip(t *testing.T) {
 	assert.NotNil(t, bp, "bridge mapping must survive a restart")
 	assert.Equal(t, model.TargetKindBridge, bp.TargetKind)
 	assert.Equal(t, "dev-9", bp.DeviceID)
-	assert.Equal(t, "ssh", bp.Protocol)
+	assert.Equal(t, "tcp", bp.Protocol)
 	assert.Equal(t, bridgePort, bp.Port)
 	assert.Equal(t, "192.168.1.60", bp.Host)
 	assert.Nil(t, bp.Serial)

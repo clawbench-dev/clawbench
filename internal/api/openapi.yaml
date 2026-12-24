@@ -12940,7 +12940,9 @@ paths:
         - `targetKind`：`local`（默认，对端是本机客户端）或 `bridge`（对端是某台桥接器，
           `deviceId` 必填）；空值按 `local`。
         - `deviceId`：`targetKind=bridge` 时的桥接器稳定设备 id。
-        - `protocol`：`http` / `https` / `ssh` / `serial`。
+        - `protocol`：`tcp` / `serial` —— 目标类型（普通 TCP 端点 / 串口）。
+        - `detectedProtocol`：探测目标说出的服务（`http` / `https` / `ssh`），仅用于界面
+          徽标与打开方式；空 = 串口、尚未探测或探测不认识。
         - `serial`：`protocol=serial` 时的串口规格
           `{port, usb?:{vid,pid,serial}, baud, dataBits, parity, stopBits, flow, keepSecs}`。
         - `port` / `localPort` / `host` 的含义随方向翻转（见「端口转发」说明）；serial 目标没有
@@ -12961,7 +12963,8 @@ paths:
         - `direction`：`forward`（默认）或 `reverse`；非法值按 `forward` 处理。
         - `localPort`（可选，>0）：指定监听端口，只对新注册生效；被占用（或对反向映射越出
           `allowed_ports`、命中保留端口、无法绑定）时直接报错而不是自动改分配。留空则自动分配。
-        - `protocol`：`http`（默认）/ `https` / `ssh` / `serial`。
+        - `protocol`：`tcp`（默认）/ `serial`；旧的 `http` / `https` / `ssh` 及任何未知值
+          都按 `tcp` 存储（目标说什么服务由探测决定，不写在映射上）。
         - `targetKind`：`local`（默认）或 `bridge`。`bridge` 必须同时给 `deviceId` 且
           `direction=reverse`（服务端自己监听端口并经设备通道直推桥接器）。
         - `protocol=serial`：必须是 `direction=reverse` + `targetKind=bridge`，并带 `serial`
@@ -13029,6 +13032,27 @@ paths:
         "409":
           description: 目标 localPort 已被占用
 
+  /api/proxy/ports/detect-services:
+    post:
+      tags: [Proxy]
+      summary: 探测映射目标说的是什么服务
+      operationId: proxyPortsDetectServices
+      description: |
+        对已注册的 TCP 映射（启用且非 serial）探测其目标说的是 `http` / `https` /
+        `ssh`，返回 `{services: {"<localPort>": "http"|"https"|"ssh"|""}}`
+        （空串 = 探测不认识，按普通 TCP 展示）。
+
+        - 结果按目标地址缓存：已探测过的目标不再拨号，首次探测可能多等一会儿；
+        - 探测顺序：先读对端主动发来的问候（`SSH-` / `HTTP/`），再试 TLS 握手（https），
+          最后发一次 HTTP 请求（http）；都不像则是未知。
+        - 该结果只影响界面上的协议徽标与「打开」用 http 还是 https 拼地址，**不影响
+          转发行为**（字节怎么搬与映射存储的 `protocol` 无关）。
+        - 串口映射与停用的映射不探测。
+        - 正向映射的目标从服务端拨（`host:port`）；反向映射的目标在对端，服务端从该
+          映射自己的回环监听口 `127.0.0.1:<localPort>` 探测。
+      responses:
+        "200":
+          description: 结果
   /api/proxy/detect:
     get:
       tags: [Proxy]

@@ -430,7 +430,7 @@ func TestSSHPortForward_AllowedPortsBoundsOnlyServerListenPorts(t *testing.T) {
 	// A reverse mapping binds a port on the server, so its local port stays
 	// inside allowed_ports while the target port is unconstrained.
 	serverPort, err := r.RegisterMapping(portregistry.MappingInput{
-		Port: 22, Host: "", Name: "rev", Protocol: model.ProtoSSH,
+		Port: 22, Host: "", Name: "rev", Protocol: model.ProtoTCP,
 		Direction: model.DirectionReverse, TargetKind: model.TargetKindLocal,
 	})
 	if err != nil {
