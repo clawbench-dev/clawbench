@@ -139,9 +139,10 @@ function handleClose() {
   color: var(--text-secondary);
 }
 
-/* Flow: zones (one network each) with the tunnel between them. */
+/* Flow: zones (one network each) stacked vertically with the tunnel between them. */
 .flow {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
   margin-top: calc(6 * var(--dp));
 }
@@ -163,6 +164,7 @@ function handleClose() {
 
 .zone-body {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
 }
 
@@ -197,9 +199,9 @@ function handleClose() {
   line-height: 1.4;
 }
 
-/* Two nodes inside one network. */
+/* Two nodes inside one network, stacked. */
 .same {
-  flex: 0 0 calc(72 * var(--dp));
+  flex: 0 0 calc(30 * var(--dp));
   position: relative;
   display: flex;
   align-items: center;
@@ -211,10 +213,10 @@ function handleClose() {
 .same::before {
   content: "";
   position: absolute;
-  left: calc(6 * var(--dp));
-  right: calc(6 * var(--dp));
-  top: 50%;
-  border-top: 1.5px solid var(--border-color);
+  left: 50%;
+  top: calc(4 * var(--dp));
+  bottom: calc(4 * var(--dp));
+  border-left: 1.5px solid var(--border-color);
 }
 
 .same span {
@@ -225,13 +227,14 @@ function handleClose() {
   white-space: nowrap;
 }
 
-/* The tunnel between two networks. */
+/* The tunnel between two networks, drawn vertically. */
 .tunnel {
-  flex: 0 0 calc(112 * var(--dp));
+  flex: 0 0 auto;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: calc(16 * var(--dp)) 0;
   font-size: var(--font-size-xs);
   color: var(--accent-color);
 }
@@ -239,10 +242,10 @@ function handleClose() {
 .tunnel::before {
   content: "";
   position: absolute;
-  left: calc(6 * var(--dp));
-  right: calc(6 * var(--dp));
-  top: 50%;
-  border-top: 2px dashed var(--accent-color);
+  left: 50%;
+  top: calc(4 * var(--dp));
+  bottom: calc(4 * var(--dp));
+  border-left: 2px dashed var(--accent-color);
 }
 
 .tunnel span {
@@ -254,33 +257,9 @@ function handleClose() {
 }
 
 @media (max-width: 700px) {
-  .flow {
-    flex-direction: column;
-  }
-  .tunnel {
-    flex: 0 0 calc(40 * var(--dp));
-  }
-  .tunnel::before {
-    left: 50%;
-    right: auto;
-    top: calc(4 * var(--dp));
-    bottom: calc(4 * var(--dp));
-    border-top: 0;
-    border-left: 2px dashed var(--accent-color);
-  }
-  .zone-body {
-    flex-direction: column;
-  }
-  .same {
-    flex: 0 0 calc(30 * var(--dp));
-  }
-  .same::before {
-    left: 50%;
-    right: auto;
-    top: calc(4 * var(--dp));
-    bottom: calc(4 * var(--dp));
-    border-top: 0;
-    border-left: 1.5px solid var(--border-color);
+  .tunnel span {
+    white-space: normal;
+    text-align: center;
   }
 }
 </style>
