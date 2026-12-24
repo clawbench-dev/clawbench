@@ -6,19 +6,6 @@
     </template>
 
     <div class="pair-content">
-      <div class="pair-field">
-        <label class="pair-label" for="pair-name">{{ t('proxy.pairNameLabel') }}</label>
-        <input
-          id="pair-name"
-          v-model="name"
-          type="text"
-          class="pair-input"
-          :placeholder="t('proxy.pairNamePlaceholder')"
-          maxlength="100"
-        />
-        <div class="pair-hint">{{ t('proxy.pairNameHint') }}</div>
-      </div>
-
       <div v-if="error" class="pair-error" role="alert" data-role="pair-error">{{ error }}</div>
 
       <div v-if="code" class="pair-box" data-role="pair-box">
@@ -45,9 +32,6 @@
 
     <template #footer>
       <button type="button" class="fbtn" @click="handleClose">{{ t('proxy.pairClose') }}</button>
-      <button type="button" class="fbtn fbtn-primary" data-action="pair-generate" :disabled="busy" @click="generate">
-        {{ busy ? '…' : t('proxy.pairGenerate') }}
-      </button>
     </template>
   </ModalDialog>
 </template>
@@ -71,7 +55,6 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'paired'])
 
-const name = ref('')
 const code = ref('')
 const expiresAt = ref('')
 const fingerprint = ref('')
@@ -99,12 +82,14 @@ function formatTime(value) {
 
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return
-  name.value = ''
   code.value = ''
   expiresAt.value = ''
   fingerprint.value = ''
   error.value = ''
   busy.value = false
+  // Opening the dialog IS the request for a code: one is issued right away,
+  // and "Regenerate" next to the code is the only way to ask for another.
+  void generate()
 })
 
 async function generate() {
@@ -139,35 +124,6 @@ function handleClose() {
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-5);
-}
-
-.pair-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.pair-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-}
-
-.pair-input {
-  width: 100%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  box-sizing: border-box;
-}
-
-.pair-input:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
 }
 
 .pair-hint {

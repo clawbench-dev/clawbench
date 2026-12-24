@@ -3483,9 +3483,6 @@ export default {
     bridgeRenameFailed: 'Rename failed',
     // Add bridge (pairing code)
     pairTitle: 'Add bridge',
-    pairNameLabel: 'Bridge name',
-    pairNamePlaceholder: 'e.g. Office workstation',
-    pairNameHint: 'After pairing it shows up in the bridge list under this name.',
     pairCodeLabel: 'One-time pairing code',
     pairExpires: 'Valid until {time}',
     pairRegenerate: 'Regenerate',
@@ -3495,7 +3492,6 @@ export default {
     pairFingerprintHint: 'The command carries the server certificate fingerprint; the bridge verifies it itself and refuses to connect on a mismatch.',
     pairOnceHint: 'The code is single-use and short-lived; the credential stays on the bridge only and the server stores just its hash.',
     pairClose: 'Close',
-    pairGenerate: 'Generate pairing code',
     pairFailed: 'Could not generate the pairing code',
     pairGenerated: 'Pairing code generated',
     // Mappings tab

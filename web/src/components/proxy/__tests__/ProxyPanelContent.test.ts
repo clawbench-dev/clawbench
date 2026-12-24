@@ -862,9 +862,11 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await openBridgesTab(w)
     await w.find('[data-action="bridge-add"]').trigger('click')
     await flushPromises()
-    await w.find('[data-action="pair-generate"]').trigger('click')
-    await flushPromises()
+    // Opening the dialog issues the code immediately — no second "generate"
+    // button to press, and no duplicate one in the footer.
     expect(apiPost).toHaveBeenCalledWith('/api/connections/pairing-codes', {})
+    expect(w.find('[data-action="pair-generate"]').exists()).toBe(false)
+    expect(w.find('#pair-name').exists()).toBe(false)
     const code = w.find('[data-role="pair-code"]')
     expect(code.text()).toBe('ABCD-EFGH-IJKL-MNOP')
     expect(w.find('[data-role="pair-cmd"]').text()).toContain('clawbench-bridge pair --server')
@@ -872,6 +874,11 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     // and the pin hint must stay hidden.
     expect(w.find('[data-role="pair-cmd"]').text()).not.toContain('--fingerprint')
     expect(w.find('[data-role="pair-fingerprint-hint"]').exists()).toBe(false)
+    // Regenerating is the one remaining way to ask for another code.
+    apiPost.mockClear()
+    await w.find('[data-action="pair-regenerate"]').trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/connections/pairing-codes', {})
   })
 
   it('pins the server certificate in the pairing command when the server returns a fingerprint', async () => {
@@ -886,8 +893,6 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await openBridgesTab(w)
     await w.find('[data-action="bridge-add"]').trigger('click')
-    await flushPromises()
-    await w.find('[data-action="pair-generate"]').trigger('click')
     await flushPromises()
     const cmd = w.find('[data-role="pair-cmd"]').text()
     expect(cmd).toContain('clawbench-bridge pair --server')

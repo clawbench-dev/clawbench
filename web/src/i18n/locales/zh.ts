@@ -3495,9 +3495,6 @@ export default {
     bridgeRenameFailed: '改名失败',
     // 添加桥接器（配对码）
     pairTitle: '添加桥接器',
-    pairNameLabel: '桥接器名字',
-    pairNamePlaceholder: '例如：办公室开发机',
-    pairNameHint: '配对成功后它会以这个名字出现在桥接器列表里。',
     pairCodeLabel: '一次性配对码',
     pairExpires: '有效期至 {time}',
     pairRegenerate: '重新生成',
@@ -3507,7 +3504,6 @@ export default {
     pairFingerprintHint: '命令里带了服务端的证书指纹，桥接器会自己核对；对不上就拒绝连接。',
     pairOnceHint: '配对码单次使用、短时有效；凭据只保存在桥接器本机，服务端只存摘要。',
     pairClose: '关闭',
-    pairGenerate: '生成配对码',
     pairFailed: '生成配对码失败',
     pairGenerated: '配对码已生成',
     // 映射 Tab
