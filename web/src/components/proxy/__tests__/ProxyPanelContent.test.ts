@@ -146,7 +146,7 @@ vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn((_t: string, ok?: () => vo
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: `<span class="${name}" />` })
   const names = [
-    'XCircle', 'AlertTriangle', 'Info', 'Plus', 'Search', 'Lock', 'Smartphone', 'ChevronDown',
+    'ArrowRight', 'XCircle', 'AlertTriangle', 'Info', 'Plus', 'Search', 'Lock', 'Smartphone', 'ChevronDown',
     'Cable', 'Server', 'CircleAlert', 'Settings', 'Trash2', 'Pencil', 'Copy', 'Check',
     'Link2', 'Link', 'Network', 'RefreshCw', 'RotateCw', 'RotateCcw', 'Box', 'ExternalLink',
     'Router', 'Monitor', 'Layers',
@@ -862,8 +862,8 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await openMapsTab(w)
     const items = w.findAll('.proxy-port-item')
     expect(items).toHaveLength(3)
-    // bridge mapping: bridge name + direction
-    expect(items[1].text()).toContain('经 办公室开发机')
+    // bridge mapping: the bridge IS the target device, named with its state
+    expect(items[1].text()).toContain('桥接器 · 办公室开发机（在线）')
     expect(items[1].text()).toContain('192.168.1.50:22')
     // serial mapping: keeps-open tag and "open terminal" action
     expect(items[2].text()).toContain('独占 1 条 · 保持 60s')

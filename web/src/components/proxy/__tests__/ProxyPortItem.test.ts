@@ -17,9 +17,14 @@ vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn((_t: string, ok?: () => vo
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: `<span class="${name}" />` })
   return {
+    ArrowRight: stub('icon-arrow-right'),
+    Cable: stub('icon-cable'),
     Check: stub('icon-check'),
     Copy: stub('icon-copy'),
+    Monitor: stub('icon-monitor'),
     Pencil: stub('icon-pencil'),
+    Router: stub('icon-router'),
+    Server: stub('icon-server'),
     Trash2: stub('icon-trash'),
     RefreshCw: stub('icon-refresh-cw'),
     RotateCw: stub('icon-rotate-cw'),
@@ -34,7 +39,7 @@ function mountItem(props: Record<string, any> = {}) {
       localPort: 8080,
       host: '',
       name: '',
-      protocol: 'http',
+      protocol: 'tcp',
       direction: 'forward',
       targetKind: 'local',
       active: true,
@@ -46,37 +51,81 @@ function mountItem(props: Record<string, any> = {}) {
 }
 
 describe('ProxyPortItem', () => {
-  it('renders the local port, protocol badge and direction', () => {
-    const w = mountItem({ protocol: 'https' })
-    expect(w.find('.port-number').text()).toBe('8080')
-    expect(w.find('.port-protocol').text()).toBe('HTTPS')
-    expect(w.find('.port-target-line').text()).toContain('服务器 → 本机')
+  it('renders the local port, protocol badge and flow endpoints', () => {
+    // The badge reads the probed service, not a stored protocol choice.
+    const w = mountItem({ detectedProtocol: 'https' })
+    expect(w.find('.port-number').text()).toBe(':8080')
+    const badge = w.find('.port-protocol')
+    expect(badge.text()).toBe('HTTPS')
+    // The protocol badge rides under the arrow, not in its own row.
+    expect(w.find('.port-link').element.contains(badge.element)).toBe(true)
+    // Left endpoint = where you visit it from, right endpoint = what it leads to.
+    expect(w.find('.port-entry').text()).toContain('从这台设备访问')
+    expect(w.find('.port-entry').text()).toContain('这台设备（当前客户端）')
+    expect(w.find('.port-target').text()).toContain('Clawbench 服务端')
+    expect(w.find('.port-target').text()).toContain('127.0.0.1')
+    expect(w.find('.port-target').text()).toContain(':8080')
   })
 
-  it('shows a reverse mapping with the local-client peer', () => {
-    const w = mountItem({ direction: 'reverse', host: '127.0.0.1', port: 3000 })
-    expect(w.find('.port-target-line').text()).toContain('反向')
-    expect(w.find('.port-target-line').text()).toContain('经 本机客户端')
-    expect(w.find('.port-target-line').text()).toContain('127.0.0.1:3000')
+  it('shows a plain TCP badge until the target was probed', () => {
+    const w = mountItem({ protocol: 'tcp', detectedProtocol: '' })
+    expect(w.find('.port-protocol').text()).toBe('TCP')
+    expect(w.find('.port-protocol').classes()).toContain('tcp')
+  })
+
+  it('shows SSH for an ssh target and offers no browser open action for it', () => {
+    const w = mountItem({ protocol: 'tcp', detectedProtocol: 'ssh', direction: 'forward' })
+    expect(w.find('.port-protocol').text()).toBe('SSH')
+    expect(w.find('[data-action="proxy-item-open"]').exists()).toBe(false)
+  })
+
+  it('keeps the browser open action for http / https targets', () => {
+    for (const kind of ['http', 'https']) {
+      const w = mountItem({ protocol: 'tcp', detectedProtocol: kind })
+      expect(w.find('[data-action="proxy-item-open"]').exists()).toBe(true)
+    }
+  })
+
+  it('shows a reverse mapping with this device as the target', () => {
+    const w = mountItem({ direction: 'reverse', host: '127.0.0.1', port: 3000, localPort: 9001 })
+    // The server listens; the arrow flips to the reverse color.
+    expect(w.find('.port-entry').text()).toContain('在服务端上访问')
+    expect(w.find('.port-entry').text()).toContain('Clawbench 服务端')
+    expect(w.find('.port-entry').text()).toContain(':9001')
+    expect(w.find('.port-link').classes()).toContain('is-reverse')
+    expect(w.find('.port-target').text()).toContain('这台设备（当前客户端）')
+    expect(w.find('.port-target').text()).toContain('127.0.0.1')
+    expect(w.find('.port-target').text()).toContain(':3000')
   })
 
   it('shows the bridge name and marks an offline bridge as the peer', () => {
     const w = mountItem({
       direction: 'reverse', targetKind: 'bridge', deviceId: 'br-1', bridgeName: '办公室', bridgeOnline: false,
-      host: '192.168.1.50', port: 22, active: false,
+      host: '192.168.1.50', port: 22, localPort: 2222, active: false,
     })
-    expect(w.find('.port-target-line').text()).toContain('经 办公室')
-    // The offline marker rides on the target line, not in a second tag row.
-    expect(w.find('.port-target-line').text()).toContain('离线')
-    expect(w.find('.port-state-text').text()).toBe('对端离线')
+    // The bridge IS the target device: offline state rides on the same line.
+    expect(w.find('.port-target').text()).toContain('桥接器 · 办公室（离线）')
+    expect(w.find('.port-target .peer-dot').exists()).toBe(true)
+    expect(w.find('.port-target .port-ep-device').classes()).toContain('is-offline')
+    expect(w.find('.port-target').text()).toContain('192.168.1.50')
+    expect(w.find('.port-target').text()).toContain(':22')
+    expect(w.find('.port-status').attributes('title')).toBe('对端离线')
+    expect(w.find('.port-status').attributes('aria-label')).toBe('对端离线')
     expect(w.classes()).toContain('offline')
-    // One state readout only: no duplicate "对端离线" pill.
-    expect(w.findAll('.port-tags').length).toBe(0)
   })
 
-  it('shows the state exactly once (no duplicate pill in a tag row)', () => {
+  it('shows the state as a dot only, with the words in the title', () => {
     const w = mountItem({ active: true, direction: 'reverse', targetKind: 'bridge', deviceId: 'b', host: '1.1.1.1', port: 22 })
-    expect(w.text().split('可用').length - 1).toBe(1)
+    // No visible state text: the dot sits between the icon and the name.
+    expect(w.text()).not.toContain('可用')
+    const dot = w.find('.port-head .port-status')
+    expect(dot.exists()).toBe(true)
+    expect(dot.attributes('title')).toBe('可用')
+    expect(dot.classes()).toContain('active')
+    const children = [...w.find('.port-head').element.children].map(el => el.className)
+    expect(children[0]).toContain('port-icon')
+    expect(children[1]).toContain('port-status')
+    expect(children[2]).toContain('port-name')
     // No standalone toggle text: the header switch is the enable/disable control.
     expect(w.find('[data-action="proxy-item-toggle"]').exists()).toBe(false)
     expect(w.find('.toggle-switch').exists()).toBe(true)
@@ -89,8 +138,8 @@ describe('ProxyPortItem', () => {
       serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 },
     })
     expect(w.find('.port-protocol').text()).toBe('串口')
-    expect(w.find('.port-target-line').text()).toContain('/dev/ttyUSB0')
-    expect(w.find('.port-target-line').text()).toContain('115200 8N1')
+    expect(w.find('.port-target').text()).toContain('/dev/ttyUSB0')
+    expect(w.find('.port-tags').text()).toContain('115200 8N1')
     expect(w.find('.port-tags').text()).toContain('独占 1 条 · 保持 60s')
   })
 
@@ -117,13 +166,14 @@ describe('ProxyPortItem', () => {
     expect(off.emitted('toggleEnabled')![0]).toEqual([8080, true])
   })
 
-  it('status reflects the local probe, active flag and bridge offline state', () => {
-    expect(mountItem({ active: true }).find('.port-state-text').text()).toBe('可用')
-    expect(mountItem({ active: false }).find('.port-state-text').text()).toBe('未连通')
-    expect(mountItem({ withTunnelReady: true, tunnelReady: false } as any).find('.port-state-text').text()).toBe('未连通')
-    expect(mountItem({ enabled: false }).find('.port-state-text').text()).toBe('已停用')
-    expect(mountItem({ targetKind: 'bridge', direction: 'reverse', deviceId: 'b', bridgeOnline: false, active: false })
-      .find('.port-state-text').text()).toBe('对端离线')
+  it('status dot reflects the local probe, active flag and bridge offline state', () => {
+    const title = (props: Record<string, any> = {}) => mountItem(props).find('.port-status').attributes('title')
+    expect(title({ active: true })).toBe('可用')
+    expect(title({ active: false })).toBe('未连通')
+    expect(title({ withTunnelReady: true, tunnelReady: false } as any)).toBe('未连通')
+    expect(title({ enabled: false })).toBe('已停用')
+    expect(title({ targetKind: 'bridge', direction: 'reverse', deviceId: 'b', bridgeOnline: false, active: false }))
+      .toBe('对端离线')
   })
 
   it('hides the open action and disables the switch for a disabled mapping', () => {
