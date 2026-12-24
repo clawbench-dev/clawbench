@@ -445,7 +445,7 @@
              finishes — the AI keeps confirming until it declares the goal met.
              Highlighted + labelled "Cruising" while on. -->
         <span class="session-info-divider"></span>
-        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Navigation :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Bot :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
         <template v-if="showUsageInfo">
           <span class="session-info-divider"></span>
           <span ref="usageElRef" class="session-info-usage" @click.stop="usageDrawer.toggle()">
@@ -461,7 +461,7 @@
            the single-chat bar; toggling emits up (App owns the group PATCH +
            roster refresh) so the group settings sheet stays in sync. -->
       <template v-else>
-        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': groupCruise }" :title="groupCruiseHint" @click.stop="onGroupCruiseClick"><Navigation :size="11" />{{ groupCruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': groupCruise }" :title="groupCruiseHint" @click.stop="onGroupCruiseClick"><Bot :size="11" />{{ groupCruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
         <!-- Free-mode concurrency switch. Host mode has no owner for it (the
              host routes; the user never @-names speakers), so the chip is
              hidden there — same gate as the group settings sheet's row, which
@@ -488,7 +488,7 @@ import { scrollElementIntoView } from '@/composables/useListNav'
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Brain, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Bot, ShieldAlert, Brain, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
