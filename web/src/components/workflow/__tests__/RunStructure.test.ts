@@ -263,7 +263,7 @@ describe('RunStructure lists every execution in time order', () => {
     expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '甲', execId: 'e3' }]])
   })
 
-  it('keeps a pending row for a node that has not run yet', () => {
+  it('does not list a node that has not run yet', () => {
     const run = loopRun()
     run.graph = {
       version: 1,
@@ -278,8 +278,7 @@ describe('RunStructure lists every execution in time order', () => {
       global: { stubs: { RunGraph: true } },
     })
     const rows = wrapper.findAll('.wf-structure-row')
-    expect(rows.length).toBe(4)
-    expect(rows[3].attributes('data-node-id')).toBe('z')
-    expect(rows[3].attributes('data-status')).toBe('pending')
+    expect(rows.length).toBe(3)
+    expect(rows.map((r) => r.attributes('data-node-id'))).toEqual(['a', 'b', 'a'])
   })
 })

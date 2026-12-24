@@ -179,7 +179,8 @@ const runsPerNode = computed(() => {
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
  * 排好序，这里不重排、不按节点分组）。还没开始过的节点（图里有、一条记录都
- * 没有）补一行 pending，摆在该节点**第一次**执行的位置——没有就排在末尾。
+ * 没有）不在这里列——没跑到的节点只有上面的全景图里有，详情列表只列实际
+ * 发生过的执行。
  */
 const rows = computed<Row[]>(() => {
   const nodes = props.run.nodes ?? []
@@ -187,7 +188,7 @@ const rows = computed<Row[]>(() => {
   const graphName = new Map(graphNodes.map((gn) => [gn.id, gn.name || gn.id]))
   const graphAgent = new Map(graphNodes.map((gn) => [gn.id, gn.agentId || '']))
 
-  const out: Row[] = nodes.map((n) => ({
+  return nodes.map((n) => ({
     key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
     nodeId: n.nodeId,
     execId: n.id || '',
@@ -202,28 +203,6 @@ const rows = computed<Row[]>(() => {
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
   }))
-
-  // 还没跑到的节点补一行（含被跳过的：跳过也没有执行记录）。
-  for (const gn of graphNodes) {
-    if (runsPerNode.value.has(gn.id)) continue
-    const status = (props.run.nodeStatuses?.[gn.id] ?? 'pending') as NodeStatus
-    out.push({
-      key: `pending-${gn.id}`,
-      nodeId: gn.id,
-      execId: '',
-      name: gn.name || gn.id,
-      agentId: gn.agentId || '',
-      status,
-      iteration: 0,
-      attempt: 0,
-      durationMs: 0,
-      output: '',
-      error: '',
-      sessionId: '',
-      showRound: false,
-    })
-  }
-  return out
 })
 
 /** 全景图用：每个节点一行（取最近一次执行的状态），图里的所有节点都在。 */
