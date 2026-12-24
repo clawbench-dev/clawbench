@@ -2691,6 +2691,15 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   background: var(--terminal-bg, #1e1e2e);
 }
 
+/* xterm sizes itself from JS (rows × cell height) and can briefly be taller
+   than the container when a refit lags behind a layout change (window
+   maximize/restore, font swap, UI scale). Without a cap the extra rows draw
+   past the container and read as "the bottom toolbar covers the terminal".
+   Cap the host element so the overflow is clipped at the container edge. */
+.terminal-container :deep(> .xterm) {
+  max-height: 100%;
+}
+
 /* xterm paints its own bar inside the terminal (it is not a native scrollbar),
    so the app-wide `::-webkit-scrollbar` rules in css/scrollbar.css never reach
    it and the two width tiers have to be restated here. They must stay EQUAL to
