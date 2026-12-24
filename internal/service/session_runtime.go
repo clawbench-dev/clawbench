@@ -750,7 +750,6 @@ func announceSessionRun(sessionID string) {
 
 	// Emit event so frontends know the session started running
 	EmitSessionEvent(sessionID, "running", false)
-
 }
 
 // RegisterSessionCancel makes a caller-owned execution cancellable by recording

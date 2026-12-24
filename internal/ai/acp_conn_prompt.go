@@ -39,6 +39,8 @@ type configOptionSpec struct {
 }
 
 // Prompt sends a prompt on the ACP session and forwards events to streamCh.
+//
+//nolint:gocognit,gocyclo // 会话内 prompt 的整条状态机（重放等待、后台轮、看门狗、取消），顺序分支多，拆分反而打散 defer 与超时约束
 func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamCh chan<- StreamEvent, req ChatRequest) error {
 	promptTotalStart := time.Now()
 	defer func() {

@@ -466,6 +466,8 @@ func touchConnActivity(conn *ACPConn, u acp.SessionUpdate, reachesStream bool) {
 // It routes the update to the correct StreamEvent channel based on the
 // ACP session ID. If no route is registered (session unregistered or
 // cancelled), the update is silently dropped.
+//
+//nolint:gocyclo // 按 sessionUpdate 类型分发（文本 / 工具 / 计划 / 后台任务 / 生命周期），线性 switch 多分支
 func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
 	if c.handleBackgroundLifecycle(n) {
 		return nil

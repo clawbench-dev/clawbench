@@ -112,6 +112,7 @@ func newPromptBackgroundWork() *promptBackgroundWork {
 	return &promptBackgroundWork{active: make(map[string]string), spawnedAt: make(map[string]int), changed: make(chan struct{}, 1)}
 }
 
+//nolint:unparam // conn 与 observeTo 成对保留，测试直接调 observe 时传 nil（不碰连接）
 func (w *promptBackgroundWork) observe(id, kind, state, description, summary string, ch chan<- StreamEvent, conn *ACPConn) {
 	w.observeTo(id, kind, state, description, summary, 0, func(ev StreamEvent) {
 		emitStreamEvent(ch, acpNotificationSource, ev)
@@ -396,6 +397,7 @@ func (w *promptBackgroundWork) waitFor(ctx context.Context, disconnected <-chan 
 	}
 }
 
+//nolint:gocyclo // 事件帧逐个字段解析并分发，顺序分支多、线性，拆分只会多传中间值
 func (c *ClawBenchACPClient) onBackgroundEvent(sid string, value any) {
 	e, _ := value.(map[string]any)
 	id, _ := e["id"].(string)

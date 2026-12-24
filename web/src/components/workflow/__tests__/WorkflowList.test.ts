@@ -175,7 +175,8 @@ describe('WorkflowList', () => {
     const wrapper = mountList()
     await flushPromises()
     expect(wrapper.find('.workflow-cards').exists()).toBe(false)
-    expect(wrapper.find('.workflow-new-btn').exists()).toBe(true)
+    // 新建按钮在共享 ActionBar 里（fceae11b6 之后 class 从 workflow-new-btn 改成 header-btn）。
+    expect(wrapper.find('[data-action="workflow-new"]').exists()).toBe(true)
   })
 
   it('duplicates and deletes from the card context menu', async () => {

@@ -398,6 +398,8 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 
 // claimHistorySync waits for persisted completion before acquiring the same
 // session claim as chat. The request lifetime bounds both the wait and replay.
+//
+//nolint:gocognit // 等落盘、等后台工作、再认领会话，三步状态机嵌套，拆开要传 6 个值
 func claimHistorySync(ctx context.Context, sid, connectionSID string) (context.Context, func(), error) {
 	backgroundBusy := func() bool {
 		conn := ai.GetACPConnManager().GetConn(connectionSID)
