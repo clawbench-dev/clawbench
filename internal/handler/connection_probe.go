@@ -59,7 +59,9 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		return
 	}
 
-	if mapping.IsBridge() {
+	if mapping.IsBridge() && mapping.IsReverse() {
+		// Reverse bridge mapping: the target lives on the BRIDGE's side, so the
+		// probe has to run on that device.
 		// A serial target has no TCP endpoint to probe.
 		if mapping.Protocol == model.ProtoSerial || mapping.Port <= 0 {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")

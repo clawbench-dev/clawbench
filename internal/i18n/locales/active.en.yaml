@@ -573,6 +573,7 @@ CapabilityTcpProbe: Port probe
 CapabilityLanScan: LAN scan
 CapabilityPortScan: Scan own ports
 CapabilityTcpStream: Port forward
+CapabilityTcpListen: Open a listening port
 CapabilitySerial: Serial
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.

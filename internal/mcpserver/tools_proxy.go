@@ -500,16 +500,14 @@ func normalizeDirectionArg(direction string) (string, error) {
 }
 
 // normalizeTargetKindArg 校验 target_kind 并守住两条硬规则：缺省是 local；
-// bridge 必须配 device_id，且只能出现在 reverse 上（forward 的对端永远是本机
-// 客户端，服务端自己去拨目标）。
+// bridge 必须配 device_id。方向不限：reverse 时由桥接器去拨目标，forward 时
+// 由服务端去拨目标（桥接器在自己那侧开监听端口）。
 func normalizeTargetKindArg(targetKind, direction, deviceID string) (string, error) {
+	_ = direction
 	switch strings.ToLower(strings.TrimSpace(targetKind)) {
 	case "", model.TargetKindLocal:
 		return model.TargetKindLocal, nil
 	case model.TargetKindBridge:
-		if direction != model.DirectionReverse {
-			return "", fmt.Errorf("target_kind=bridge 只能用在 reverse 映射上（forward 的对端永远是本机客户端）")
-		}
 		if strings.TrimSpace(deviceID) == "" {
 			return "", fmt.Errorf("target_kind=bridge 必须同时给 device_id（从 list_devices 取）")
 		}

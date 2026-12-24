@@ -26,8 +26,8 @@ import { fingerprintMatches } from './httpGet'
 
 const TAG = 'DeviceChannel'
 
-/** Capabilities this desktop actually implements (probe, LAN scan, TCP stream, own listening ports; no serial). */
-export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan'
+/** Capabilities this desktop actually implements (probe, LAN scan, TCP stream, own listening ports, local listeners for forward bridge mappings; no serial). */
+export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan,tcp_listen'
 
 /** Platform label reported to the server (same shape the old pairing request sent). */
 export function devicePlatform(): string {
@@ -44,7 +44,7 @@ export function deviceName(): string {
 }
 
 type Command = {
-  type: 'probe' | 'scan' | 'list_interfaces' | 'listen_ports'
+  type: 'probe' | 'scan' | 'list_interfaces' | 'listen_ports' | 'listen' | 'unlisten'
   id: string
   service_id?: string
   host?: string
@@ -305,7 +305,83 @@ async function handle(cmd: Command): Promise<Reply> {
       return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
     }
   }
+  if (cmd.type === 'listen') {
+    // A forward bridge mapping: the server asks this desktop to open a local
+    // TCP listener. Every accepted connection is announced back as a
+    // stream_open; the server dials the mapping's target and pumps bytes.
+    if (!cmd.port || cmd.port <= 0 || cmd.port > 65535) {
+      return { id: cmd.id, ok: false, error: 'invalid port' }
+    }
+    try {
+      await startListener(cmd.port)
+      return { id: cmd.id, ok: true }
+    } catch (e) {
+      return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  if (cmd.type === 'unlisten') {
+    stopListener(cmd.port || 0)
+    return { id: cmd.id, ok: true }
+  }
   return { id: cmd.id, ok: false, error: 'unsupported command' }
+}
+
+// ── inbound listeners (forward bridge mappings) ────────────────────────────
+//
+// The server sends `listen {port}`; this desktop binds 127.0.0.1:<port>. Each
+// accepted connection is announced with stream_open {stream_id, port} and waits
+// for the server's stream_ready before pumping. The desktop never picks the
+// target — the server dials it from the stored mapping.
+
+const listeners = new Map<number, net.Server>()
+/** Inbound streams waiting for the server's stream_ready. */
+const pendingReady = new Map<string, (ok: boolean) => void>()
+
+async function startListener(port: number): Promise<void> {
+  if (listeners.has(port)) return
+  await new Promise<void>((resolve, reject) => {
+    const srv = net.createServer((sock) => {
+      const id = randomUUID()
+      const slot: StreamSlot = { sock, credit: STREAM_CREDIT_INITIAL, closed: false }
+      streams.set(id, slot)
+      sendStreamFrame({ type: 'stream_open', stream_id: id, port })
+      const onReady = (ok: boolean): void => {
+        pendingReady.delete(id)
+        if (!ok) {
+          closeStream(id)
+          return
+        }
+        wireSocket(id, slot)
+      }
+      pendingReady.set(id, onReady)
+      // A wait timeout must not leave the connection hanging forever.
+      setTimeout(() => {
+        const still = pendingReady.get(id)
+        if (still) {
+          pendingReady.delete(id)
+          closeStream(id)
+        }
+      }, 15000)
+    })
+    srv.once('error', reject)
+    srv.listen(port, '127.0.0.1', () => {
+      listeners.set(port, srv)
+      resolve()
+    })
+  })
+}
+
+function stopListener(port: number): void {
+  const srv = listeners.get(port)
+  if (!srv) return
+  listeners.delete(port)
+  try { srv.close() } catch { /* already closed */ }
+}
+
+function stopAllListeners(): void {
+  for (const port of [...listeners.keys()]) stopListener(port)
+  for (const [, resolve] of pendingReady) resolve(false)
+  pendingReady.clear()
 }
 
 // ── stream data plane (tcp_stream) ────────────────────────────────────────
@@ -342,6 +418,13 @@ function handleStreamFrame(f: StreamFrame): void {
     case 'stream_open':
       openStream(id, f)
       return
+    case 'stream_ready': {
+      // The server's answer to an inbound stream_open we sent (a connection we
+      // accepted on a listener): pump only when the server dialed the target.
+      const resolve = pendingReady.get(id)
+      if (resolve) resolve(f.ok !== false)
+      return
+    }
     case 'stream_data':
       writeStreamData(id, f)
       return
@@ -379,6 +462,16 @@ function openStream(id: string, f: StreamFrame): void {
     streamReady(id, false, err.message || 'dial failed')
     closeStream(id)
   })
+  wireSocket(id, slot)
+}
+
+/**
+ * Wires the byte pump of a socket that is already connected (a dialed target or
+ * a connection accepted on an inbound listener): socket reads become stream_data
+ * under the credit gate, and socket close tells the server.
+ */
+function wireSocket(id: string, slot: StreamSlot): void {
+  const sock = slot.sock
   sock.on('close', () => {
     if (streams.get(id) === slot) {
       sendStreamFrame({ type: 'stream_close', stream_id: id })
@@ -494,6 +587,7 @@ async function start(): Promise<void> {
   })
   ws.addEventListener('close', () => {
     closeAllStreams()
+    stopAllListeners()
     if (socket === ws) {
       socket = null
       activeSocket = null

@@ -50,12 +50,15 @@ const maxLocalIDLen = 128
 // bytes); serial is the device's own UART (a serial line plugged into it);
 // tcp_probe and lan_scan back the probe and LAN-scan commands; port_scan backs
 // listen_ports (enumerating the device's own listening TCP ports — only a
-// device that can read its OS's socket table declares it).
+// device that can read its OS's socket table declares it); tcp_listen backs the
+// listen / unlisten commands (the device opens a local TCP listener and hands
+// every accepted connection to the server, which dials the mapping's target).
 var validCapabilities = map[string]bool{
 	"tcp_probe":  true,
 	"lan_scan":   true,
 	"port_scan":  true,
 	"tcp_stream": true,
+	"tcp_listen": true,
 	"serial":     true,
 }
 

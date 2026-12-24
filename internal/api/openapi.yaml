@@ -15355,8 +15355,8 @@ paths:
         - 原生客户端（桌面 / 安卓 / 鸿蒙）：登录会话 Cookie + 查询参数 `local_id`
           （客户端自带的稳定本机 ID）；服务端据此自动登记/更新 `kind=native` 桥接器，无需配对码，
           `name` / `platform` / `capabilities`（逗号分隔，闭合集合 `tcp_probe` / `lan_scan` /
-          `port_scan` / `tcp_stream` / `serial`）同样经查询参数上报。
-        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / listen_ports / stream_*），重连会取代旧连接；
+          `port_scan` / `tcp_stream` / `tcp_listen` / `serial`）同样经查询参数上报。
+        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / listen_ports / listen / unlisten / stream_*），重连会取代旧连接；
         撤销独立桥接器后通道立即断开。
       security:
         - DeviceBearer: []
@@ -15565,7 +15565,7 @@ paths:
                 name: { type: string }
                 platform: { type: string }
                 kind: { type: string, enum: [connector, native], description: 客户端类型；缺省为 connector }
-                capabilities: { type: array, items: { type: string }, description: "可选能力位（只接受 serial / tcp_stream，仅 kind=native 时生效）" }
+                capabilities: { type: array, items: { type: string }, description: "可选能力位（只接受 serial / tcp_stream / port_scan / tcp_listen，仅 kind=native 时生效）" }
       responses:
         "201": { description: "`{device, credential}`" }
         "400": { description: 参数无效 }

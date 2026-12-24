@@ -16,6 +16,8 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/deviceaccess"
+
 	"clawbench/internal/localports"
 	"clawbench/internal/model"
 	"clawbench/internal/proxy"
@@ -123,6 +125,10 @@ func NewProxyRegistry(selfPort int) *Registry {
 	// Restore persisted ports from database
 	r.loadPortsFromDB()
 
+	// A forward bridge mapping is served by the DEVICE's listener: re-issue the
+	// listen command whenever that device connects (server restart, reconnect).
+	deviceaccess.AddAttachHook(r.handleDeviceAttach)
+
 	slog.Info(
 		"proxy service initialized",
 		slog.String("allowed_ports", r.allowedPorts),
@@ -225,6 +231,11 @@ type MappingInput struct {
 	LocalPort int
 }
 
+// entryBridge reports whether a mapping input targets a registered bridge device.
+func entryBridge(in MappingInput) bool {
+	return in.TargetKind == model.TargetKindBridge && in.DeviceID != ""
+}
+
 // normalizeMappingInput applies defaults, canonicalises enum spellings and
 // enforces the mapping rules. It returns a copy the registry can store: the
 // serial spec is cloned so later mutations by the caller cannot reach it.
@@ -241,11 +252,9 @@ func normalizeMappingInput(in MappingInput) (MappingInput, error) {
 		// A local target has no bridge device.
 		in.DeviceID = ""
 	} else {
-		// A bridge mapping is always reverse: the server binds the local port
-		// and pushes the stream to the bridge device.
-		if in.Direction != model.DirectionReverse {
-			return in, fmt.Errorf("bridge mapping must be reverse, got direction %q", in.Direction)
-		}
+		// A bridge mapping works in either direction:
+		//   reverse → the SERVER listens and the device dials its target;
+		//   forward → the DEVICE listens and the server dials its target.
 		if in.DeviceID == "" {
 			return in, errors.New("bridge mapping requires a device id")
 		}
@@ -408,16 +417,17 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 		// A reverse mapping is only live once its server-side port is bound
 		// (by the client's SSH session, or by the server for a bridge target),
 		// so it starts inactive and is driven by SetReverseBound. Forward
-		// mappings are probed from the server.
-		Active:  in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		// mappings are probed from the server; a forward BRIDGE mapping is live
+		// once the device confirms it is listening (startBridgeForwardLocked).
+		Active:  in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
 		Enabled: true,
 	}
 	r.ports[listenPort] = entry
 
-	// A bridge mapping (target = a registered bridge device) is served by the
-	// server itself: bind its loopback port now and push each connection to the
-	// device over its command channel.
+	// A bridge mapping whose far end is a device: the server listens (reverse)
+	// or asks the device to listen (forward).
 	r.startBridgeLocked(listenPort, entry)
+	r.startBridgeForwardLocked(listenPort, entry)
 
 	// For non-localhost forward targets, start an HTTP reverse proxy to rewrite
 	// the Host header. SSH tunnels are TCP-level and cannot modify HTTP
@@ -510,6 +520,7 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 	// down (device/protocol/serial spec may have changed) and let the new entry
 	// bind again below.
 	r.stopBridgeLocked(localPort)
+	r.stopBridgeForwardLocked(localPort, existing)
 
 	// If localPort changed, move the entry in the map
 	if newLocalPort != localPort {
@@ -527,13 +538,14 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 		TargetKind: in.TargetKind,
 		DeviceID:   in.DeviceID,
 		Serial:     in.Serial,
-		Active:     in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		Active:     in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
 		Enabled:    true,
 	}
 	r.ports[newLocalPort] = updated
 
 	// Restart the bridge listener against the updated target.
 	r.startBridgeLocked(newLocalPort, updated)
+	r.startBridgeForwardLocked(newLocalPort, updated)
 
 	if needProxyRestart && newProxy {
 		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host, in.Protocol)
@@ -725,7 +737,7 @@ func (r *Registry) UnregisterPort(localPort int) error {
 	if _, exists := r.ports[localPort]; !exists {
 		return fmt.Errorf("local port %d is not registered", localPort)
 	}
-
+	p := r.ports[localPort]
 	delete(r.ports, localPort)
 
 	// Stop any reverse proxy running for this port
@@ -733,6 +745,7 @@ func (r *Registry) UnregisterPort(localPort int) error {
 
 	// A bridge mapping's loopback listener is the registry's own: close it.
 	r.stopBridgeLocked(localPort)
+	r.stopBridgeForwardLocked(localPort, p)
 
 	// Remove from database
 	r.deletePortFromDB(localPort)
@@ -761,8 +774,9 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 	if enabled {
 		// A bridge mapping is served by the registry's own loopback listener.
 		r.startBridgeLocked(localPort, p)
+		r.startBridgeForwardLocked(localPort, p)
 		// Restore reverse proxy for non-localhost targets (forward mappings only)
-		if !p.IsReverse() && IsNonLocalhostTarget(p.Host) {
+		if !p.IsReverse() && !p.IsBridge() && IsNonLocalhostTarget(p.Host) {
 			if err := r.startReverseProxy(localPort, p.Port, p.Host, p.Protocol); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy after enabling port",
@@ -779,6 +793,7 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 		// listener is ours, so it is closed here (serial holds included).
 		r.stopReverseProxy(localPort)
 		r.stopBridgeLocked(localPort)
+		r.stopBridgeForwardLocked(localPort, p)
 		p.Active = false
 	}
 
@@ -887,6 +902,7 @@ func (r *Registry) checkAllPorts() {
 		host      string
 		enabled   bool
 		reverse   bool
+		skipProbe bool
 	}, 0, len(r.ports))
 	for lp, p := range r.ports {
 		portList = append(portList, struct {
@@ -895,7 +911,8 @@ func (r *Registry) checkAllPorts() {
 			host      string
 			enabled   bool
 			reverse   bool
-		}{localPort: lp, port: p.Port, host: p.Host, enabled: p.Enabled, reverse: p.IsReverse()})
+			skipProbe bool
+		}{localPort: lp, port: p.Port, host: p.Host, enabled: p.Enabled, reverse: p.IsReverse(), skipProbe: isBridgeForward(p)})
 	}
 	r.mu.RUnlock()
 
@@ -909,6 +926,11 @@ func (r *Registry) checkAllPorts() {
 		// here would just connect to our own listener and always succeed. Their
 		// Active flag is driven by SetReverseBound instead.
 		if entry.reverse {
+			continue
+		}
+		// A forward BRIDGE mapping is not dial-probed either: the listener is on
+		// the device, so Active means "the device confirmed it is listening".
+		if entry.skipProbe {
 			continue
 		}
 		active := checkPortActive(entry.port, entry.host)

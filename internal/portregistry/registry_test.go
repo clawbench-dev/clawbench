@@ -1714,17 +1714,8 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 
 	port := getFreePort(t)
 
-	// A bridge target is always reverse.
+	// A bridge mapping needs a device id, in either direction.
 	_, err := r.RegisterMapping(MappingInput{
-		Port: port, Host: "192.168.1.20", Name: "bridge-forward",
-		Protocol: "http", Direction: model.DirectionForward,
-		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
-	})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "reverse")
-
-	// ...and needs a device id.
-	_, err = r.RegisterMapping(MappingInput{
 		Port: port, Host: "192.168.1.20", Name: "bridge-nodevice",
 		Protocol: "http", Direction: model.DirectionReverse,
 		TargetKind: model.TargetKindBridge,
@@ -1747,6 +1738,34 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 	assert.True(t, p.IsBridge())
 	assert.True(t, p.IsReverse())
 	assert.True(t, p.Active, "a bridge mapping is live as soon as the registry binds its loopback port")
+	assert.False(t, r.HasReverseProxy(localPort), "a bridge mapping must not start a reverse proxy")
+}
+
+// A forward bridge mapping is the mirror image: the DEVICE listens and the
+// server dials the target. It registers in the forward direction too, starts no
+// server-side listener and starts inactive until the device confirms.
+func TestProxyRegistry_RegisterMapping_BridgeForwardAllowed(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+	restore := SetPortDialForTest(func(string, time.Duration) bool { return true })
+	defer restore()
+
+	port := getFreePort(t)
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.20", Name: "bridge-fwd",
+		Protocol: "http", Direction: model.DirectionForward,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.NoError(t, err)
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, model.TargetKindBridge, p.TargetKind)
+	assert.Equal(t, "dev-1", p.DeviceID)
+	assert.Equal(t, model.DirectionForward, p.Direction)
+	assert.False(t, p.IsReverse())
+	assert.False(t, p.Active, "inactive until the device confirms it is listening")
+	assert.Nil(t, r.bridgeListenerForTest(localPort), "the server must not listen for a forward bridge mapping")
 	assert.False(t, r.HasReverseProxy(localPort), "a bridge mapping must not start a reverse proxy")
 }
 

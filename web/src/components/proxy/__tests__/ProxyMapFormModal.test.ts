@@ -16,7 +16,13 @@ vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: '<span />' })
   return {
     AlertTriangle: stub('AlertTriangle'),
+    Bot: stub('Bot'),
+    Cpu: stub('Cpu'),
+    HardDrive: stub('HardDrive'),
     Info: stub('Info'),
+    Lightbulb: stub('Lightbulb'),
+    MonitorSmartphone: stub('MonitorSmartphone'),
+    Router: stub('Router'),
     Server: stub('Server'),
   }
 })
@@ -24,7 +30,8 @@ vi.mock('lucide-vue-next', () => {
 vi.mock('@/components/common/ModalDialog.vue', () => ({
   default: {
     name: 'ModalDialog',
-    template: '<div><slot /><slot name="footer" /></div>',
+    props: ['open'],
+    template: '<div v-if="open"><slot name="header" /><slot /><slot name="footer" /></div>',
   },
 }))
 
@@ -36,10 +43,10 @@ function mountForm() {
 }
 
 describe('ProxyMapFormModal direction / peer copy', () => {
-  it('labels the direction options with arrows only — no jargon in the option text', () => {
+  it('names the two directions by what they do, without jargon', () => {
     const w = mountForm()
     const opts = w.findAll('#map-direction option').map(o => o.text())
-    expect(opts).toEqual(['服务端 → 客户端', '客户端 → 服务端'])
+    expect(opts).toEqual(['让外部网络访问服务端', '让服务端访问外部网络'])
     for (const o of opts) {
       expect(o).not.toContain('ssh')
       expect(o).not.toContain('反向')
@@ -51,21 +58,45 @@ describe('ProxyMapFormModal direction / peer copy', () => {
     const w = mountForm()
     const banner = w.find('[data-role="direction-banner"]')
     expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('服务端那台机器上的服务')
+    expect(banner.text()).toContain('ClawBench 客户端与服务端之间建好隧道')
 
     await w.find('#map-direction').setValue('reverse')
     const after = w.find('[data-role="direction-banner"]').text()
-    expect(after).toContain('反过来')
+    expect(after).toContain('在外部网络里放一台桥接器')
     expect(after).not.toContain('ssh')
   })
 
-  it('puts the peer explanation in a banner too, without ssh jargon', async () => {
+  it('keeps the peer picker available in both directions — a bridge works either way round', async () => {
     const w = mountForm()
+    expect(w.find('#map-peer').exists()).toBe(true)
+    expect(w.findAll('#map-peer option').map(o => o.text())).toEqual(['本机（这台设备）', '一台桥接器'])
+
     await w.find('#map-direction').setValue('reverse')
+    expect(w.find('#map-peer').exists()).toBe(true)
+  })
+
+  it('explains what the peer picker means, without ssh jargon', () => {
+    const w = mountForm()
     const peerBanner = w.find('[data-role="peer-banner"]')
     expect(peerBanner.exists()).toBe(true)
-    expect(peerBanner.text()).toContain('由谁去访问目标')
+    expect(peerBanner.text()).toContain('这条映射的另一端是谁')
     expect(peerBanner.text()).not.toContain('ssh')
+  })
+
+  it('opens the two direction examples from the button beside the direction select', async () => {
+    const w = mountForm()
+    expect(w.text()).not.toContain('两个方向是什么样')
+
+    await w.find('[data-action="proxy-direction-examples"]').trigger('click')
+    const body = w.text()
+    expect(body).toContain('两个方向是什么样')
+    expect(body).toContain('让外部网络访问服务端')
+    expect(body).toContain('让服务端访问外部网络')
+    expect(body).toContain('路由器后台')
+    expect(body).toContain('机房里的设备')
+
+    await w.find('[data-action="proxy-examples-close"]').trigger('click')
+    expect(w.text()).not.toContain('两个方向是什么样')
   })
 
   it('keeps jargon out of the other direction hints', () => {

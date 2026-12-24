@@ -1044,7 +1044,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(w.find('[data-action="scan-segment-server"]').exists()).toBe(false)
     expect(w.find('[data-action="scan-segment-lan"]').exists()).toBe(false)
-    expect(w.find('[data-role="scan-hint"]').text()).toContain('扫服务器本机')
+    expect(w.find('[data-role="scan-hint"]').text()).toContain('扫服务端本机')
   })
 
   it('marks already-mapped scan chips disabled and groups by device', async () => {

@@ -557,6 +557,7 @@ CapabilityTcpProbe: 端口探测
 CapabilityLanScan: 局域网扫描
 CapabilityPortScan: 扫描本机端口
 CapabilityTcpStream: 端口转发
+CapabilityTcpListen: 开放监听端口
 CapabilitySerial: 串口
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。

@@ -9,7 +9,7 @@
 | `direction` | `forward`（`ssh -L`） | 客户端本地监听；服务端按客户端请求去拨目标（h2 `/api/tunnel/stream?host=&port=` 或 SSH `direct-tcpip`） |
 | | `reverse`（`ssh -R`） | **服务端在 `127.0.0.1:{localPort}` 监听**；连进来后交给对端去拨其本机目标 |
 | `targetKind` | `local`（默认） | 反向的对端是本机客户端：客户端经隧道自行申请绑定（SSH `tcpip-forward` / h2 控制流 `bind` + 客户端认领），服务端只负责配对转发 |
-| | `bridge` | 反向的对端是某台已登记桥接器（`deviceId`）：**服务端自己绑端口**，接受连接后经设备命令通道直推 `stream_open`，字节双向搬运 |
+| | `bridge` | 反向的对端是某台已登记桥接器（`deviceId`）：**服务端自己绑端口**，接受连接后经设备命令通道直推 `stream_open`，字节双向搬运；正向时反过来——**桥接器自己绑端口**（服务端发 `listen` 命令），每收到一条连接就经设备通道回一条 `stream_open`，服务端去拨映射的目标 |
 
 `protocol` 为 `http` / `https` / `ssh` / `serial`（未知值归 `http`）。`port` / `localPort` / `host` 的含义随方向翻转（见 [SSH 隧道](ssh-tunnel.md) 的方向语义表）；`serial` 目标没有 TCP host/port（`port` 固定 0）。映射作用域固定全局（无 `project_id`）。
 
@@ -17,12 +17,12 @@
 
 - **创建**：全部由用户手动创建（没有自动补建；`browser_navigate`、地址栏、聊天 localhost 链接的自动建映射早已移除），常驻直到手动删除。
 - **校验**（`MappingInput` → `normalizeMappingInput`）：
-  - `targetKind=bridge` 必须 `direction=reverse` 且 `deviceId` 非空；`targetKind=local` 忽略 `deviceId`。
+  - `targetKind=bridge` 需要 `deviceId` 非空（两个方向都行）；`targetKind=local` 忽略 `deviceId`。
   - `protocol=serial` 必须是 `direction=reverse` + `targetKind=bridge`，且带合法串口规格（`port` 路径或安卓 `usb{vid,pid,serial}`，波特率 50–4000000、数据位 5–8、校验 none/even/odd、停止位 1/2、流控 none/rtscts/xonxoff）；缺省值 115200 8N1 none、保持 60 秒。带 `serial` 但协议不是 serial 直接拒绝。
   - 去重身份：`(direction, targetKind, deviceId, port, host)`，serial 再拼串口目标 `Key()`（不同桥接器上的同一 `host:port` 是两条不同目标）。重复提交返回已分配的 `localPort`（不改名称与协议）。
 - **监听端口分配**：正向偏用目标端口；反向由 `allocateServerPort` bind-then-close 探测 OS，跳过保留端口（服务端主 HTTP 端口与 SSH 端口），并必须落在 `allowed_ports` 内，否则拒绝创建。正向映射改目标端口时可能改分配 `localPort`；反向 `localPort` 固定不动。客户端本地端口被占时经 `POST /api/proxy/ports/rebind` 回写新端口。新增时请求体可用 `localPort` 指定监听端口（0=自动）：已注册、越出 `allowed_ports`（仅反向）、命中保留端口或无法绑定时直接报错，不会自动改分配。
 - **`allowed_ports` 只管服务端自己监听的端口**：反向映射的 `localPort`（本机反向、桥接器反向、串口映射一致）。正向目标端口与桥接器目标端口只是被拨号，不受白名单限制。`SetAllowedPorts` 会把越界的反向映射直接移除；隧道侧 `tunnel.PortGuard.ReverseBindDenied` 与 SSH `reverseBindAllowed` 在绑定前再做一次白名单 + 保留端口检查。
-- **`active`**：正向 = 服务端探测目标可连；本机反向 = 服务端监听端口是否已被隧道客户端绑定（`SetReverseBound`）；桥接器映射 = 服务端自己的 loopback 监听器是否在跑（`startBridgeLocked` / `stopBridgeLocked`）。
+- **`active`**：正向 = 服务端探测目标可连；正向+桥接器 = 设备确认自己已在监听（`startBridgeForwardLocked`）；本机反向 = 服务端监听端口是否已被隧道客户端绑定（`SetReverseBound`）；反向+桥接器 = 服务端自己的 loopback 监听器是否在跑（`startBridgeLocked` / `stopBridgeLocked`）。
 - **`enabled`**：用户启停；停用即停转发（条目保留）。
 
 ## 转发实现
@@ -37,6 +37,15 @@
 
 - 服务端 `net.Listen("127.0.0.1", localPort)`（只绑回环，不暴露到局域网），监听器起来后 `active=true`。
 - 每 accept 一条 TCP 连接：经 `deviceaccess.Broker.OpenStream` 向 `deviceId` 发 `stream_open`（目标 `host`/`port` 或串口参数来自映射本身），桥接器拨号回 `stream_ready` 后双向搬运字节；流受设备通道额度背压。设备流并发上限每设备 64、全局 512。
+
+### 正向 + 桥接器（桥接器自己绑，`tcp_listen` 设备命令）
+
+`direction=forward` + `targetKind=bridge` 是上面那种的镜像：**端口开在桥接器那侧，目标是服务端所在网络里的地址**。
+
+- 服务端给该设备发 `listen {port}`（设备命令，需要能力位 `tcp_listen`：独立桥接器与桌面端声明，安卓/鸿蒙不声明），设备 `net.Listen("127.0.0.1", port)`，回 `ok`。
+- 设备每 accept 一条连接就发 `stream_open {stream_id, port}`（**设备 → 服务端**；服务端从不接受设备指定的目标地址），服务端按 `(device, 监听端口)` 找映射、用 `broker.OpenInboundStream` 回 `stream_ready {ok}`，然后自己拨映射的 `host:port` 并双向搬运（`InboundBridgeStream.Run`）。
+- 设备重新连上（服务端重启、断线重连）时 `deviceaccess.AddAttachHook` 触发 `handleDeviceAttach`，对所有 `forward+bridge` 映射重发一次 `listen`；设备断开时这些映射的 `active` 清成 `false`。删除/停用/改映射会发 `unlisten`。
+- 服务端**不监听**这类映射的端口，所以健康检查不对它拨号；`allowed_ports` 也不管它（白名单只约束服务端自己监听的端口）。
 - 端口不可用时不静默断：接受连接后写**一行固定格式的错误行**再立刻关闭：
 
   ```text
@@ -55,7 +64,7 @@
 
 ## 健康检查与端口探测
 
-- **健康检查**：注册表启动 5 秒循环检查转发端口；正向探测目标可用性，本机反向跳过拨号（由 `SetReverseBound` 驱动），桥接器映射由自身监听器驱动。
+- **健康检查**：注册表启动 5 秒循环检查转发端口；正向探测目标可用性，本机反向跳过拨号（由 `SetReverseBound` 驱动），桥接器映射由自身监听器驱动，正向+桥接器跳过拨号（`Active` 由设备的 `listen` 回执驱动）。
 - **端口自动检测**：`GET /api/proxy/detect` 并行探测常用端口（有界并发 + 收紧超时，单请求内并行 + 信号量封顶全局并发），返回监听端口及协议/进程信息，供 UI 扫描抽屉展示；探测失败必须展示错误而非静默空结果。
 - **本机监听端口**：服务端自己这台机器走 `GET /api/proxy/detect`；桥接器（独立桥接器或桌面客户端）自己这台机器走 `POST /api/connections/devices/listen-ports`（设备通道 `listen_ports`，需能力位 `port_scan`）。两边的检测与端口分类共用 `internal/localports`（服务端与桥接器同一份 Go 代码；桌面端在 `desktop/src/main/localPorts.ts` 有一份等价的 Node 实现）。安卓与鸿蒙客户端受系统限制读不到本机套接字表，不声明 `port_scan`。**局域网扫描**见下。
 
@@ -108,7 +117,7 @@
 - **客户端 Tab**：只列原生客户端（`kind != connector`，且过滤掉 `revoked`；自动登记、无撤销；无页脚动作；空状态一句话）；**桥接器 Tab**：只列独立桥接器（`kind = connector`，可撤销；底部动作 桥接器下载页 `/bridge/` + 添加桥接器生成配对码）。两张卡片的共同内容：卡头最左的类型图标——桌面客户端 `Monitor`、移动客户端 `Smartphone`（按 `platform` 判断：`android*` / `harmonyos*` / `ios*` 算移动端）、独立桥接器 `Router`；在线时图标着色、离线时变灰。**卡片默认展开**（本来就短，少一次点击），点头部可收起并记住折叠的那几台（存的是「已折叠」名单，新出现的桥接器也是展开的）：能力位（中文显示，原始标识在 `title` 里）、扫描区并排两个按钮——扫描本机端口（离线/无 `port_scan` 时禁用；无 `port_scan` 时在按钮下方写明原因：这台设备不支持读取本机监听端口，安卓与鸿蒙客户端受系统限制做不到）与扫描局域网（离线/无 `lan_scan` 时提示并禁用）、两种扫描各一份结果摘要 + 「查看结果」抽屉（本机端口进 `bridgePorts` 模式：单个分组 = 桥接器名，每行端口 + 进程名）、已有映射（最多列 3 条 + 「等 N 条」；**没有映射时整行隐藏**）、重连（`POST /api/connections/devices/reconnect`，断开当前通道令客户端重拨；**仅在线时显示**，离线时设备会自己重拨）/ 撤销（仅独立桥接器）。没有已撤销/不可撤销那句冗长提示。
 - **映射 Tab**：添加映射、清空全部（扫描入口已收进服务端卡片与桥接器卡片）；映射卡片上下四段：头部图标 + 状态圆点 + 名字 + 启停开关（顺序与服务端 / 桥接器卡片一致，状态只画圆点、文字放 `title`）；核心区左右两块「从哪里访问 → 连到哪里」（正向：这台设备的 `127.0.0.1:{localPort}` → Clawbench 服务端上的 `{host}:{port}`；反向：Clawbench 服务端的 `127.0.0.1:{localPort}` → 这台设备或某台桥接器上的目标，桥接器就写在目标那台设备的名字里并带在/离线状态点，离线时该行标红），中间箭头表示数据流向（反向用紫色），协议标签（TCP / HTTP / HTTPS / SSH / 串口）就挂在箭头下面；串口规格 + 「独占 1 条 · 保持 Ns」小标签另排一行（仅串口映射）；底部操作 打开（仅正向；串口是开终端）/ 复制服务器侧地址（反向）/ 重连 / 编辑 / 测试（仅正向与桥接 TCP）/ 删除。作用域不展示。
 - **扫描结果抽屉**：顶部搜索（IP/端口，服务器本机还搜进程名）+「只看未映射」；按设备分组默认折叠；端口是 chip 网格，已映射置灰；每设备默认 24 个 chip、默认 12 台设备，超出给「显示全部 / 其余」；计数行常驻；结果 `truncated` 显示提示。
-- **添加映射表单顺序**：方向 →（反向）对端 本机/某台桥接器 → 选桥接器时选目标 → 协议 http/https/ssh/serial →（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 反向映射时的服务端监听端口（可选，留空自动分配；填了被占用/越界/保留端口报错）→ 名字；编辑时方向与本地端口锁定。
+- **添加映射表单顺序**：方向（选项文案「让外部网络访问服务端」/「让服务端访问外部网络」，旁边有「看例子」按钮打开两个方向的示意图弹窗 `ProxyDirectionExamplesModal`） → 对端 本机/某台桥接器（两个方向都显示） → 选桥接器时选目标 → 协议 http/https/ssh/serial →（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 监听端口（反向是服务端监听；正向+桥接器是桥接器监听；可选，留空自动分配）→ 名字；编辑时方向与本地端口锁定。
 
 ## 其它
 

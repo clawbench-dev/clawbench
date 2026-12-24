@@ -13,7 +13,7 @@
 | `id` | 稳定设备 id（服务端随机生成，**不是** WS `client_id`） |
 | `name` / `platform` | 显示名 / 平台标识 |
 | `kind` | `native`（服务器本机 + 原生客户端，随登录会话自动登记，**不可撤销**）/ `connector`（独立桥接器，配对码登记，可撤销） |
-| `capabilities` | 能力位闭合集合：`tcp_probe`（端口探测）/ `lan_scan`（局域网扫描）/ `port_scan`（扫描本机端口）/ `tcp_stream`（端口转发）/ `serial`（串口）；界面与报错里显示中文名。`port_scan` 只有能读本机套接字表的设备才声明：独立桥接器（配对时默认授予）与桌面客户端（自报）；安卓/鸿蒙客户端与 `kind=native` 不声明它的配对一律拿不到（系统限制） |
+| `capabilities` | 能力位闭合集合：`tcp_probe`（端口探测）/ `lan_scan`（局域网扫描）/ `port_scan`（扫描本机端口）/ `tcp_stream`（端口转发）/ `tcp_listen`（开放监听端口）/ `serial`（串口）；界面与报错里显示中文名。`port_scan` 只有能读本机套接字表的设备才声明：独立桥接器（配对时默认授予）与桌面客户端（自报）；安卓/鸿蒙客户端与 `kind=native` 不声明它的配对一律拿不到（系统限制）。`tcp_listen` 表示设备能按服务端命令在本机开监听（正向+桥接器映射）：独立桥接器与桌面端声明，安卓/鸿蒙不声明 |
 | `credential_hash` | 独立桥接器一次性凭据的 SHA-256（明文只在颁发时返回一次；native 行为空串） |
 | `local_id` | 原生客户端自带的稳定本机 ID（唯一部分索引 `WHERE local_id != ''`；独立桥接器为空串） |
 | `generation` / `revoked` | 撤销时 generation 加一并立即失效；native 不可撤销 |

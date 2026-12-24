@@ -10,7 +10,15 @@
 
       <!-- 1. Direction -->
       <div class="map-field">
-        <label class="map-label" for="map-direction">{{ t('proxy.formDirection') }}</label>
+        <div class="map-label-row">
+          <label class="map-label" for="map-direction">{{ t('proxy.formDirection') }}</label>
+          <button
+            type="button"
+            class="map-examples-link"
+            data-action="proxy-direction-examples"
+            @click="examplesOpen = true"
+          >{{ t('proxy.formDirectionExamples') }}</button>
+        </div>
         <select id="map-direction" v-model="form.direction" class="map-select" data-role="direction" :disabled="isEdit">
           <option value="forward">{{ t('proxy.formDirectionForward') }}</option>
           <option value="reverse">{{ t('proxy.formDirectionReverse') }}</option>
@@ -21,8 +29,8 @@
         </div>
       </div>
 
-      <!-- 2. Peer (reverse only) -->
-      <div v-if="form.direction === 'reverse'" class="map-field">
+      <!-- 2. Peer (both directions: the far end can be this device or a bridge) -->
+      <div class="map-field">
         <label class="map-label" for="map-peer">{{ t('proxy.formPeer') }}</label>
         <select id="map-peer" v-model="form.peer" class="map-select" data-role="peer">
           <option value="local">{{ t('proxy.formPeerLocal') }}</option>
@@ -148,8 +156,8 @@
         </div>
       </div>
 
-      <!-- 6. Server listening port (reverse only: the server binds it) -->
-      <div v-if="form.direction === 'reverse'" class="map-field">
+      <!-- 6. Listening port: the server binds it for reverse, the bridge binds it for forward+bridge -->
+      <div v-if="form.direction === 'reverse' || form.peer === 'bridge'" class="map-field">
         <label class="map-label" for="map-local-port">{{ t('proxy.formLocalPort') }}</label>
         <input
           id="map-local-port"
@@ -191,12 +199,15 @@
       >{{ saving ? '…' : t('common.confirm') }}</button>
     </template>
   </ModalDialog>
+
+  <ProxyDirectionExamplesModal :open="examplesOpen" @close="examplesOpen = false" />
 </template>
 
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import ProxyDirectionExamplesModal from './ProxyDirectionExamplesModal.vue'
 import { AlertTriangle, Info, Server } from 'lucide-vue-next'
 
 const { t } = useI18n()
@@ -241,7 +252,8 @@ const form = reactive({
 
 const isEdit = computed(() => !!props.editing)
 const localPort = computed(() => props.editing?.localPort ?? null)
-const useBridge = computed(() => form.direction === 'reverse' && form.peer === 'bridge')
+const examplesOpen = ref(false)
+const useBridge = computed(() => form.peer === 'bridge')
 const isSerial = computed(() => form.protocol === 'serial')
 /** Serial mappings are reverse + a bridge (contract §7.4). */
 const serialAllowed = computed(() => form.direction === 'reverse' && form.peer === 'bridge')
@@ -321,7 +333,7 @@ function resetFrom(source) {
   const targetKind = m.targetKind === 'bridge' ? 'bridge' : 'local'
   Object.assign(form, {
     direction: isReverse ? 'reverse' : 'forward',
-    peer: isReverse && targetKind === 'bridge' ? 'bridge' : 'local',
+    peer: targetKind === 'bridge' ? 'bridge' : 'local',
     deviceId: m.deviceId || '',
     targetPick: '__manual',
     protocol: m.protocol || 'http',
@@ -460,6 +472,29 @@ function handleClose() {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
   color: var(--text-secondary, #666);
+}
+
+/* 「方向」标签与「看例子」入口同一行 */
+.map-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.map-examples-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--font-size-xs);
+  color: var(--accent-color);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.map-examples-link:hover {
+  opacity: 0.8;
 }
 
 .map-input,

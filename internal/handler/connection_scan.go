@@ -257,6 +257,8 @@ func capabilityLabel(r *http.Request, capability string) string {
 		return T(r, "CapabilityPortScan")
 	case "tcp_stream":
 		return T(r, "CapabilityTcpStream")
+	case "tcp_listen":
+		return T(r, "CapabilityTcpListen")
 	case "serial":
 		return T(r, "CapabilitySerial")
 	}
@@ -368,20 +370,22 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	if kind == "connector" {
 		// A standalone bridge is the clawbench-bridge binary on a machine whose
 		// OS socket table it can read, so it can also enumerate its own
-		// listening ports (listen_ports).
-		caps = append(caps, "tcp_stream", "serial", "port_scan")
+		// listening ports (listen_ports) and open a local listener when the
+		// server asks for a forward mapping (tcp_listen).
+		caps = append(caps, "tcp_stream", "serial", "port_scan", "tcp_listen")
 	}
 	// A native client may declare the capabilities it really implements:
 	// `serial` (Android's USB-serial reader), `tcp_stream` (the desktop
-	// device channel, which now carries stream frames) and `port_scan` (the
+	// device channel, which now carries stream frames), `port_scan` (the
 	// desktop shell reads this machine's socket table; Android / HarmonyOS
-	// cannot and never declare it). Only these three are grantable this way — a
-	// capability the device cannot serve would turn every request into a
-	// timeout.
+	// cannot and never declare it) and `tcp_listen` (the desktop opens a local
+	// listener for a forward bridge mapping). Only these are grantable this
+	// way — a capability the device cannot serve would turn every request into
+	// a timeout.
 	if kind == "native" {
 		for _, c := range req.Capabilities {
 			switch c {
-			case "serial", "tcp_stream", "port_scan":
+			case "serial", "tcp_stream", "port_scan", "tcp_listen":
 				caps = append(caps, c)
 			}
 		}

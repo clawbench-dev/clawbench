@@ -95,7 +95,7 @@ describe('desktop device channel auto registration', () => {
     expect(h.sockets).toHaveLength(1)
     const url = new URL(h.sockets[0].url)
     expect(url.searchParams.get('local_id')).toBe(mod.readLocalId())
-    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream,port_scan')
+    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream,port_scan,tcp_listen')
     expect(h.sockets[0].opts.headers).toEqual({ Cookie: 'clawbench_session=sess' })
     const status = mod.deviceStatus()
     expect(status?.deviceId).toBe(mod.readLocalId())

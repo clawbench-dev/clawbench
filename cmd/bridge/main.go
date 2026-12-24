@@ -265,7 +265,13 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	conn.SetReadLimit(2 << 20)
 	var writeMu sync.Mutex
 	st := newStreams(conn, &writeMu)
-	defer st.closeAll()
+	lm := newListenManager(st)
+	setActiveListenManager(lm)
+	defer func() {
+		st.closeAll()
+		lm.stopAll()
+		setActiveListenManager(nil)
+	}()
 	fmt.Printf("已连接到 %s（设备 %s）\n", cfg.Server, cfg.DeviceID)
 	for {
 		typ, data, rErr := conn.Read(ctx)
@@ -309,6 +315,10 @@ func handleCommand(ctx context.Context, cmd wsCommand) wsReply {
 		return listOwnInterfaces(cmd)
 	case "listen_ports":
 		return listOwnListeningPorts(cmd)
+	case "listen":
+		return cmdListen(ctx, activeListener(), cmd)
+	case "unlisten":
+		return cmdUnlisten(activeListener(), cmd)
 	default:
 		return wsReply{ID: cmd.ID, OK: false, Error: "unsupported command"}
 	}
