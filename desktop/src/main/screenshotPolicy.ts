@@ -300,13 +300,6 @@ export interface ProbedWindow {
   rect: ScreenRect
 }
 
-/** One control found inside a probed window. */
-export interface ProbedElement {
-  name: string
-  role: string
-  rect: ScreenRect
-}
-
 /** A rectangle in the picker page's CSS pixels. */
 export interface PageRect {
   x: number
@@ -353,26 +346,6 @@ export function parseProbedWindow(result: unknown): ProbedWindow | null {
     pid: finiteNumber(win.pid) ?? 0,
     rect,
   }
-}
-
-/** Decode the `result.elements` of a probe-elements reply (bad entries dropped). */
-export function parseProbedElements(result: unknown): ProbedElement[] {
-  if (!result || typeof result !== 'object') return []
-  const raw = (result as Record<string, unknown>).elements
-  if (!Array.isArray(raw)) return []
-  const out: ProbedElement[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
-    const el = item as Record<string, unknown>
-    const rect = parseScreenRect(el.rect)
-    if (!rect) continue
-    out.push({
-      name: typeof el.name === 'string' ? el.name : '',
-      role: typeof el.role === 'string' ? el.role : '',
-      rect,
-    })
-  }
-  return out
 }
 
 /**
@@ -439,28 +412,6 @@ export function pagePointToScreen(
   const px = display.left + (Math.min(pageWidth, Math.max(0, x)) * display.width) / pageWidth
   const py = display.top + (Math.min(pageHeight, Math.max(0, y)) * display.height) / pageHeight
   return { x: Math.round(px), y: Math.round(py) }
-}
-
-/**
- * The smallest element under the pointer, or null.
- *
- * "Smallest" because controls nest (a row contains a button contains a
- * text run): the innermost one under the cursor is the one the user is
- * pointing at. Ties on size break by list order, which is the tree order.
- */
-export function smallestElementAt(elements: ProbedElement[], x: number, y: number): number {
-  let best = -1
-  let bestArea = Infinity
-  for (let i = 0; i < elements.length; i += 1) {
-    const r = elements[i].rect
-    if (x < r.left || y < r.top || x >= r.left + r.width || y >= r.top + r.height) continue
-    const area = r.width * r.height
-    if (area < bestArea) {
-      bestArea = area
-      best = i
-    }
-  }
-  return best
 }
 
 /**

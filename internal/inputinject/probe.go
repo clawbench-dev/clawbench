@@ -5,9 +5,9 @@ package inputinject
 // The picker overlay covers the whole display, so it cannot tell what window
 // sits under the pointer: the OS is the only source. This file holds the
 // request/reply shape and every PURE decision (validating a request, picking
-// the eligible window in z-order, normalising the element list), so the logic
-// is unit-tested on every platform; the Win32/UIAutomation calls live in
-// probe_windows.go and are stubbed in probe_other.go.
+// the eligible window in z-order), so the logic is unit-tested on every
+// platform; the Win32 calls live in probe_windows.go and are stubbed in
+// probe_other.go.
 //
 // Coordinates on the wire are PHYSICAL screen pixels (what the OS reports and
 // what the frozen screenshot is made of). The overlay converts its CSS pixels
@@ -56,8 +56,7 @@ func (r ProbeRect) Intersect(o ProbeRect) ProbeRect {
 
 // WindowInfo describes the window found under a screen point.
 type WindowInfo struct {
-	// Handle is the OS window handle (an HWND on Windows); the control probe
-	// takes it back to ask for that window's elements.
+	// Handle is the OS window handle (an HWND on Windows).
 	Handle uint64    `json:"handle"`
 	Title  string    `json:"title"`
 	Class  string    `json:"class"`
@@ -65,17 +64,9 @@ type WindowInfo struct {
 	Rect   ProbeRect `json:"rect"`
 }
 
-// ElementInfo describes one control inside a window.
-type ElementInfo struct {
-	Name string    `json:"name"`
-	Role string    `json:"role"`
-	Rect ProbeRect `json:"rect"`
-}
-
 // ProbeResult is the `result` payload of a probe reply.
 type ProbeResult struct {
-	Window   *WindowInfo   `json:"window,omitempty"`
-	Elements []ElementInfo `json:"elements,omitempty"`
+	Window *WindowInfo `json:"window,omitempty"`
 }
 
 // Reply is one line the helper writes to stdout.
@@ -87,21 +78,7 @@ type Reply struct {
 
 // Probe request kinds on the line protocol.
 const (
-	KindProbeWindow   = "probe-window"
-	KindProbeElements = "probe-elements"
-)
-
-// Limits that keep one probe bounded: a huge window (a browser page, an IDE)
-// can expose thousands of controls and each property read is a cross-process
-// call.
-const (
-	// MaxProbedElements caps how many controls one reply carries.
-	MaxProbedElements = 250
-	// minElementSide is the narrowest box (in pixels) still offered as a
-	// control: anything thinner is a hairline the user cannot aim at.
-	minElementSide = 3
-	// maxProbedNameRunes caps a control name so the reply stays small.
-	maxProbedNameRunes = 120
+	KindProbeWindow = "probe-window"
 )
 
 type probeWindowRequest struct {
@@ -113,11 +90,6 @@ type probeWindowRequest struct {
 	// window like any other, and skipping it made the window behind it get
 	// picked while the user was pointing at the app itself.
 	ExcludeHWND uint64 `json:"exclude_hwnd"`
-}
-
-type probeElementsRequest struct {
-	Kind   string `json:"kind"`
-	Handle uint64 `json:"hwnd"`
 }
 
 // windowCandidate is one top-level window as the platform enumeration reported
@@ -169,92 +141,6 @@ func PickWindowUnderPoint(candidates []windowCandidate, x, y int32, excludeHWND 
 	return nil
 }
 
-// NormalizeElements clips every element to the window's rectangle, drops the
-// ones with no visible area and caps the list.
-//
-// Clipping matters: providers report controls scrolled out of view (and
-// sometimes whole off-screen subtrees), and a box drawn outside the window
-// would let the user select a region of a different application.
-func NormalizeElements(raw []ElementInfo, window ProbeRect, limit int) []ElementInfo {
-	if limit <= 0 || window.Empty() {
-		return nil
-	}
-	out := make([]ElementInfo, 0, minInt(len(raw), limit))
-	for _, el := range raw {
-		if len(out) >= limit {
-			break
-		}
-		rect := el.Rect
-		if !window.Empty() {
-			// An element that straddles the window edge is clipped to it; the
-			// window itself (same rect) is not an element of its own list.
-			rect = rect.Intersect(window)
-		}
-		// Both sides need a few pixels: a hairline separator has area but is
-		// too thin to aim at.
-		if rect.Width < minElementSide || rect.Height < minElementSide {
-			continue
-		}
-		el.Rect = rect
-		el.Name = truncateRunes(strings.TrimSpace(el.Name), maxProbedNameRunes)
-		el.Role = strings.TrimSpace(el.Role)
-		out = append(out, el)
-	}
-	return out
-}
-
-// controlTypeNames maps the UIAutomation control-type ids to English names,
-// used when the OS leaves the localized control type empty.
-var controlTypeNames = map[int32]string{
-	50000: "button",
-	50001: "calendar",
-	50002: "checkbox",
-	50003: "combobox",
-	50004: "edit",
-	50005: "hyperlink",
-	50006: "image",
-	50007: "listitem",
-	50008: "list",
-	50009: "menu",
-	50010: "menubar",
-	50011: "menuitem",
-	50012: "progressbar",
-	50013: "radiobutton",
-	50014: "scrollbar",
-	50015: "slider",
-	50016: "spinner",
-	50017: "statusbar",
-	50018: "tab",
-	50019: "tabitem",
-	50020: "text",
-	50021: "toolbar",
-	50022: "tooltip",
-	50023: "tree",
-	50024: "treeitem",
-	50025: "custom",
-	50026: "group",
-	50027: "thumb",
-	50028: "datagrid",
-	50029: "dataitem",
-	50030: "document",
-	50031: "splitbutton",
-	50032: "window",
-	50033: "pane",
-	50034: "header",
-	50035: "headeritem",
-	50036: "table",
-	50037: "titlebar",
-	50038: "separator",
-}
-
-// controlTypeName returns the English name for a UIA control-type id.
-func controlTypeName(id int32) string {
-	if name, ok := controlTypeNames[id]; ok {
-		return name
-	}
-	return "control"
-}
-
 // peekKind extracts only the `kind` field so Dispatch can route a line before
 // decoding it with the strict parser. A line that is not JSON at all returns
 // "" and is handed to ParseLine, which produces the event parser's error text.
@@ -271,7 +157,7 @@ func peekKind(line string) string {
 
 // isProbeKind reports whether the kind is one of the desktop probe commands.
 func isProbeKind(kind string) bool {
-	return kind == KindProbeWindow || kind == KindProbeElements
+	return kind == KindProbeWindow
 }
 
 // Run handles one request line of the helper protocol: an input event
@@ -308,19 +194,6 @@ func runProbe(line string) (*ProbeResult, error) {
 			return nil, err
 		}
 		return &ProbeResult{Window: info}, nil
-	case KindProbeElements:
-		var req probeElementsRequest
-		if err := decodeStrict(line, &req); err != nil {
-			return nil, err
-		}
-		if req.Handle == 0 {
-			return nil, errors.New("probe-elements needs a window handle")
-		}
-		elements, err := probeElements(req.Handle)
-		if err != nil {
-			return nil, err
-		}
-		return &ProbeResult{Elements: elements}, nil
 	}
 	return nil, fmt.Errorf("unknown probe kind %q", kind)
 }
@@ -332,16 +205,6 @@ func decodeStrict(line string, dst any) error {
 		return fmt.Errorf("invalid probe request: %w", err)
 	}
 	return nil
-}
-
-func truncateRunes(s string, limit int) string {
-	if limit <= 0 {
-		return s
-	}
-	if runes := []rune(s); len(runes) > limit {
-		return string(runes[:limit])
-	}
-	return s
 }
 
 func min32(a, b int32) int32 {
@@ -358,20 +221,10 @@ func max32(a, b int32) int32 {
 	return b
 }
 
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // Platform seams: the real implementations live in probe_windows.go (probe_other.go
 // stubs them elsewhere). Variables so the dispatch logic above is testable on
 // every platform.
-var (
-	probeWindow   = probeWindowAt
-	probeElements = probeWindowElements
-)
+var probeWindow = probeWindowAt
 
 // errProbeUnsupported means this platform has no window probe compiled in.
 var errProbeUnsupported = errors.New("window probing is not supported on this platform")

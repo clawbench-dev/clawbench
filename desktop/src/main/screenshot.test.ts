@@ -80,9 +80,7 @@ const state = vi.hoisted(() => ({
     showSaveDialog: async (): Promise<{ canceled: boolean; filePath: string }> => state.saveDialog,
   },
   probeWindowReply: { ok: true, result: undefined as unknown },
-  probeElementsReply: { ok: true, result: undefined as unknown },
   probeWindowCalls: [] as Array<{ x: number; y: number; excludeHwnd: number }>,
-  probeElementCalls: [] as number[],
   helperSupported: false,
 }))
 
@@ -251,10 +249,6 @@ vi.mock('./remoteControl', () => ({
     state.probeWindowCalls.push({ x, y, excludeHwnd })
     return state.probeWindowReply
   },
-  probeWindowElements: async (handle: number) => {
-    state.probeElementCalls.push(handle)
-    return state.probeElementsReply
-  },
 }))
 
 vi.mock('./store', () => ({
@@ -382,9 +376,7 @@ beforeEach(() => {
   state.dialog.showSaveDialog = async () => state.saveDialog
   state.mainWindow = { webContents: state.mainWebContents, on: vi.fn() } as unknown as FakeWin
   state.probeWindowReply = { ok: true, result: undefined }
-  state.probeElementsReply = { ok: true, result: undefined }
   state.probeWindowCalls = []
-  state.probeElementCalls = []
   state.helperSupported = false
 })
 
@@ -1044,47 +1036,6 @@ describe('window and control probing', () => {
     await expect(
       state.handlers['screenshot:probe-window']!(mainSender(), { x: 10, y: 10 }),
     ).resolves.toEqual({ ok: false })
-    await expect(
-      state.handlers['screenshot:probe-elements']!(mainSender(), 77),
-    ).resolves.toEqual({ ok: false, elements: [] })
     expect(state.probeWindowCalls).toEqual([])
-    expect(state.probeElementCalls).toEqual([])
-  })
-
-  it('returns the controls of a window the overlay asks for', async () => {
-    const api = await load()
-    api.registerScreenshot()
-    const win = await take(api)
-    state.probeElementsReply = {
-      ok: true,
-      result: { elements: [{ name: 'OK', role: 'button', rect: { left: 110, top: 120, width: 80, height: 30 } }] },
-    }
-
-    const res = await state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 77)
-    expect(res).toEqual({
-      ok: true,
-      elements: [{ name: 'OK', role: 'button', rect: { left: 110, top: 120, width: 80, height: 30 } }],
-    })
-    expect(state.probeElementCalls).toEqual([77])
-  })
-
-  it('answers an empty list for a junk window handle or an inaccessible window', async () => {
-    const api = await load()
-    api.registerScreenshot()
-    const win = await take(api)
-
-    await expect(
-      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 0),
-    ).resolves.toEqual({ ok: false, elements: [] })
-    await expect(
-      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 'nope'),
-    ).resolves.toEqual({ ok: false, elements: [] })
-    expect(state.probeElementCalls).toEqual([])
-
-    // A window with no accessible controls (elevated, canvas, game): ok, empty.
-    state.probeElementsReply = { ok: true, result: {} }
-    await expect(
-      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 77),
-    ).resolves.toEqual({ ok: true, elements: [] })
   })
 })

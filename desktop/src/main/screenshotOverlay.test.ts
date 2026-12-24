@@ -134,6 +134,16 @@ describe('screenshot picker document', () => {
     expect(html).not.toContain('function drawMosaic(')
   })
 
+  it('paints the mosaic under every annotation, never over them', () => {
+    // The mosaic pixelates the frozen picture only. It is drawn first in
+    // drawInk so a mosaic stroke added later never covers annotations that
+    // were already placed on top of it.
+    const fn = /function drawInk\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing drawInk').toBeTruthy()
+    expect(fn![0]).toContain("a.type === 'mosaic' ? below : above")
+    expect(fn![0]).toMatch(/for \(const a of below\) drawAnnotation\(ctx, a\)\n\s*for \(const a of above\) drawAnnotation\(ctx, a\)/)
+  })
+
   it('grows the text box with its content and sizes the font from the brush width', () => {
     // A contenteditable div grows with its text and wraps at the max width;
     // an <input> would need manual sizing and cannot wrap.
@@ -549,48 +559,44 @@ describe('screenshot picker document', () => {
     expect(html).toContain('class="checker"')
   })
 
-  it('offers window and control picking', () => {
+  it('offers window picking (no control level)', () => {
     // The overlay covers the whole display, so the target can only come from
     // the OS through the preload bridge; every step of that chain is pinned:
-    // host call -> hover outline -> label -> toolbar button.
+    // host call -> hover outline -> label.
     expect(html).toContain('host.probeWindow(')
-    expect(html).toContain('host.probeElements(')
     expect(html).toContain('id="pickBox"')
     expect(html).toContain('id="pickLabel"')
-    expect(html).toContain('data-action="pick"')
     expect(html).toContain('function screenRectToPage(')
     expect(html).toContain('function pagePointToScreen(')
     expect(html).toContain('function probeWindowAtPoint(')
-    expect(html).toContain('function loadHoverElements(')
-    expect(html).toContain('function elementAtPoint(')
     expect(html).toContain('function commitHoverClick(')
     // Hover outlines at once (Snipaste), and a plain click selects — there is
     // no "arm the picker" step left.
     expect(html).toContain('function updateHoverAt(')
     expect(html).not.toContain('pickMode')
     expect(html).not.toContain('startPicking(')
+    // Control-level picking was removed: no button, no Tab switch, no probe.
+    expect(html).not.toContain('data-action="pick"')
+    expect(html).not.toContain('probeElements')
+    expect(html).not.toContain('setPickLevel')
+    expect(html).not.toContain("e.key === 'Tab'")
     // The probe is gated on the machine having the helper; without it the
     // picker is the original drag-a-region tool.
     expect(html).toContain('canPick = data.pick === true')
     expect(html).toContain('if (canPick)')
     // A late probe reply must not overwrite a newer hover.
     expect(html).toContain('hoverWindowSeq')
-    expect(html).toContain('hoverElementSeq')
     // One probe in flight at a time: a fast move would queue dozens.
     expect(html).toContain('hoverProbing')
     expect(html).toContain('hoverPendingPoint')
-    // Tab flips window <-> control; Esc still cancels the screenshot.
-    expect(html).toContain("e.key === 'Tab' && canPick")
-    expect(html).toContain('setPickLevel(')
-    // A click with no drag commits the hovered candidate; a real drag stays
-    // the manual region selection.
+    // A click with no drag commits the hovered window; a real drag stays the
+    // manual region selection.
     expect(html).toContain('void commitHoverClick(p).then(')
-    // A committed region is final: hover stops (both levels), a press outside
-    // the region does not start a new selection, and only right-click clearing
-    // the region brings the hover picker back.
+    // A committed region is final: hover stops, a press outside the region
+    // does not start a new selection, and only right-click clearing the region
+    // brings the hover picker back.
     expect(html).toContain('if (sel || (drag && mode === \'selecting\')) {')
     expect(html).toMatch(/function updateHoverAt\(p\) \{[^}]*if \(sel\) return/)
-    expect(html).toContain("if (!sel && pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element')")
     expect(html).toMatch(/if \(sel\) \{\n\s*if \(!inside\(p\)\) \{/)
     expect(html).toContain('if (canPick && lastPointer) updateHoverAt(lastPointer)')
     // Hover highlight is a lit hole in the dim mask, not an outline: the

@@ -9,7 +9,3 @@ package inputinject
 func probeWindowAt(int32, int32, uint64) (*WindowInfo, error) {
 	return nil, errProbeUnsupported
 }
-
-func probeWindowElements(uint64) ([]ElementInfo, error) {
-	return nil, errProbeUnsupported
-}

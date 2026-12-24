@@ -278,11 +278,6 @@ export async function probeWindowAt(
   )
 }
 
-/** Ask the helper for the controls inside a window (UI Automation). */
-export async function probeWindowElements(handle: number): Promise<HelperReply> {
-  return sendHelperRequest({ kind: 'probe-elements', hwnd: handle }, PROBE_TIMEOUT_MS)
-}
-
 /**
  * Whether an IPC came from the app's own window.
  *

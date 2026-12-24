@@ -43,7 +43,6 @@ import {
   DEFAULT_SCREENSHOT_HOTKEY,
   capturedDisplayPhysicalRect,
   decodePngDataUrl,
-  parseProbedElements,
   parseProbedWindow,
   pickScreenSource,
   pinBoundsForSelection,
@@ -52,7 +51,7 @@ import {
   zoomedPinSize,
   type ScreenRect,
 } from './screenshotPolicy'
-import { probeWindowAt, probeWindowElements, remoteControlSupported } from './remoteControl'
+import { probeWindowAt, remoteControlSupported } from './remoteControl'
 
 const TAG = 'Screenshot'
 
@@ -941,17 +940,6 @@ function registerScreenshotIpc(): void {
     const y = typeof p.y === 'number' && Number.isFinite(p.y) ? p.y : 0
     const reply = await probeWindowAt(x, y, overlayWindowHandle(overlay.win))
     return { ok: reply.ok, window: parseProbedWindow(reply.result) }
-  })
-
-  // The controls inside a window (UI Automation). A window with no accessible
-  // controls answers ok with an empty list — the overlay then just keeps the
-  // whole window selected.
-  ipcMain.handle('screenshot:probe-elements', async (e, handle: unknown) => {
-    if (!isOverlaySender(e.sender) || !overlay) return { ok: false, elements: [] }
-    const h = typeof handle === 'number' && Number.isFinite(handle) ? handle : 0
-    if (h <= 0) return { ok: false, elements: [] }
-    const reply = await probeWindowElements(h)
-    return { ok: reply.ok, elements: parseProbedElements(reply.result) }
   })
 
   // The eyedropper's colour value. Unlike the picture copy this must NOT close

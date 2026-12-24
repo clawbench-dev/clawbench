@@ -71,7 +71,7 @@ vi.mock('./clientLog', () => ({
   },
 }))
 
-import { applyRemoteControlEvent, probeWindowAt, probeWindowElements, stopRemoteControlHelper } from './remoteControl'
+import { applyRemoteControlEvent, probeWindowAt, stopRemoteControlHelper } from './remoteControl'
 
 /** Deliver one reply line from the helper, as its stdout would. */
 function reply(payload: string): void {
@@ -169,14 +169,14 @@ describe('desktop probes', () => {
     // Positional correlation is what makes one reply belong to one waiter:
     // mixing a probe in must not shift the event replies.
     const move = applyRemoteControlEvent({ kind: 'move', x: 0.1, y: 0.1 })
-    const probe = probeWindowElements(123)
+    const probe = probeWindowAt(1, 2, 3)
     reply('{"ok":true}\n')
-    reply('{"ok":true,"result":{"elements":[{"name":"OK","role":"button","rect":{"left":0,"top":0,"width":10,"height":10}}]}}\n')
+    reply('{"ok":true,"result":{"window":{"handle":7,"title":"Notepad"}}}\n')
 
     await expect(move).resolves.toBe(true)
     await expect(probe).resolves.toEqual({
       ok: true,
-      result: { elements: [{ name: 'OK', role: 'button', rect: { left: 0, top: 0, width: 10, height: 10 } }] },
+      result: { window: { handle: 7, title: 'Notepad' } },
     })
   })
 
@@ -187,10 +187,10 @@ describe('desktop probes', () => {
   })
 
   it('gives a probe its own longer deadline than a pointer event', async () => {
-    // Walking a window's control tree is one cross-process call per property
-    // and can legitimately take longer than moving the pointer.
+    // A probe is a cross-process round trip and can legitimately take longer
+    // than moving the pointer.
     vi.useFakeTimers()
-    const done = probeWindowElements(55)
+    const done = probeWindowAt(1, 2, 3)
     await vi.advanceTimersByTimeAsync(2500)
     // Still waiting past the 2s pointer deadline: the helper was not killed.
     expect(state.killed).toBe(0)

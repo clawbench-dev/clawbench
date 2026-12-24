@@ -5,13 +5,11 @@ import {
   decodePngDataUrl,
   labelPosition,
   pagePointToScreen,
-  parseProbedElements,
   parseProbedWindow,
   pickScreenSource,
   pinBoundsForSelection,
   screenRectToPage,
   screenshotFileName,
-  smallestElementAt,
   toAccelerator,
   zoomedPinSize,
 } from './screenshotPolicy'
@@ -276,32 +274,6 @@ describe('parseProbedWindow', () => {
   })
 })
 
-describe('parseProbedElements', () => {
-  it('reads controls and drops malformed entries', () => {
-    const got = parseProbedElements({
-      elements: [
-        { name: 'OK', role: 'button', rect: { left: 10, top: 20, width: 60, height: 24 } },
-        { name: 'Broken', rect: { left: 0, top: 0, width: 0, height: 0 } },
-        'nonsense',
-        { role: 'edit', rect: { left: 10, top: 50, width: 120, height: 22 } },
-      ],
-    })
-    expect(got).toHaveLength(2)
-    expect(got[0]).toEqual({
-      name: 'OK',
-      role: 'button',
-      rect: { left: 10, top: 20, width: 60, height: 24 },
-    })
-    expect(got[1]).toMatchObject({ name: '', role: 'edit' })
-  })
-
-  it('returns an empty list when there are no elements', () => {
-    expect(parseProbedElements({})).toEqual([])
-    expect(parseProbedElements({ elements: 'nope' })).toEqual([])
-    expect(parseProbedElements(null)).toEqual([])
-  })
-})
-
 describe('capturedDisplayPhysicalRect', () => {
   it('scales DIP bounds to physical pixels', () => {
     expect(capturedDisplayPhysicalRect({ x: 0, y: 0, width: 1920, height: 1080 }, 1.5)).toEqual({
@@ -377,30 +349,6 @@ describe('pagePointToScreen', () => {
 
   it('clamps points outside the page to the display edge', () => {
     expect(pagePointToScreen(-50, 9999, display, 1280, 720)).toEqual({ x: 3840, y: 1440 })
-  })
-})
-
-describe('smallestElementAt', () => {
-  const elements = [
-    { name: 'row', role: 'listitem', rect: { left: 0, top: 0, width: 400, height: 40 } },
-    { name: 'button', role: 'button', rect: { left: 10, top: 5, width: 80, height: 30 } },
-    { name: 'label', role: 'text', rect: { left: 100, top: 10, width: 60, height: 20 } },
-  ]
-
-  it('picks the innermost control under the pointer', () => {
-    expect(smallestElementAt(elements, 50, 20)).toBe(1)
-    expect(smallestElementAt(elements, 120, 20)).toBe(2)
-    expect(smallestElementAt(elements, 350, 20)).toBe(0)
-  })
-
-  it('returns -1 when nothing is under the pointer', () => {
-    expect(smallestElementAt(elements, 500, 20)).toBe(-1)
-    expect(smallestElementAt([], 10, 10)).toBe(-1)
-  })
-
-  it('treats the right and bottom edges as outside', () => {
-    // The button ends at x=90; x=90 belongs to the row behind it.
-    expect(smallestElementAt(elements, 90, 20)).toBe(0)
   })
 })
 

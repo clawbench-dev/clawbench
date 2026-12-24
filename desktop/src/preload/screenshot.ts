@@ -54,14 +54,4 @@ contextBridge.exposeInMainWorld('ScreenshotHost', {
         rect: { left: number; top: number; width: number; height: number }
       } | null
     }>,
-  /** The controls inside a window (UI Automation). */
-  probeElements: (handle: number) =>
-    ipcRenderer.invoke('screenshot:probe-elements', handle) as Promise<{
-      ok: boolean
-      elements?: Array<{
-        name: string
-        role: string
-        rect: { left: number; top: number; width: number; height: number }
-      }>
-    }>,
 })

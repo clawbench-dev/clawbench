@@ -541,11 +541,6 @@
         <svg viewBox="0 0 24 24" class="checker"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z" fill="currentColor" stroke="none"/></svg>
       </button>
       <span class="sep"></span>
-      <!-- Starts/returns to control picking inside the picked window. -->
-      <button data-action="pick" title="选控件">
-        <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2"/></svg>
-      </button>
-      <span class="sep"></span>
       <button class="swatch on" data-color="#ff3b30" style="background:#ff3b30"></button>
       <button class="swatch" data-color="#ffd60a" style="background:#ffd60a"></button>
       <button class="swatch" data-color="#34c759" style="background:#34c759"></button>
@@ -667,23 +662,16 @@
         let display = null
         /** Whether the OS window probe exists on this machine (Windows only). */
         let canPick = false
-        /** What hovering outlines: the window itself, or a control inside it. */
-        let pickLevel = 'window'
         /** Candidate currently outlined: { kind, rect, label } or null. */
         let hoverTarget = null
         /** The window under the pointer, with its page + screen rectangles. */
         let hoverWindow = null
-        /** Controls of hoverWindow (element level), in page CSS pixels. */
-        let hoverElements = []
-        /** Window whose controls were last fetched. */
-        let hoverElementsHandle = 0
         /** Probe sequences: a late reply must not overwrite a newer hover. */
         let hoverWindowSeq = 0
-        let hoverElementSeq = 0
         /** Throttle: one window probe in flight; the newest point waits. */
         let hoverProbing = false
         let hoverPendingPoint = null
-        /** Last pointer position in page CSS pixels (for level switches). */
+        /** Last pointer position in page CSS pixels (for re-probing after a clear). */
         let lastPointer = null
 
         /** A small scratch canvas used by the mosaic brush for each stamp. */
@@ -730,14 +718,13 @@
         function applyLabels() {
           const text = (key, fallback) => labels[key] || fallback
           hint.textContent = canPick
-            ? text('pickWindowHint', '移到窗口上单击选中 · Tab 选控件')
+            ? text('pickWindowHint', '移到窗口上单击选中')
             : text('hint', '拖动选择区域 · Enter 复制 · Esc 取消')
           for (const btn of bar.querySelectorAll('[data-tool]')) {
             btn.title = text(btn.dataset.tool, btn.dataset.tool)
           }
           const actions = {
             undo: text('undo', '撤销'),
-            pick: text('pickElement', '选控件'),
             copy: text('copy', '复制'),
             save: text('save', '保存'),
             pin: text('pin', '贴图'),
@@ -1105,8 +1092,15 @@
           ctx.beginPath()
           ctx.rect(sel.x, sel.y, sel.w, sel.h)
           ctx.clip()
-          for (const a of annotations) drawAnnotation(ctx, a)
-          if (current) drawAnnotation(ctx, current)
+          // The mosaic / blur only covers the frozen picture: it is painted
+          // FIRST so every annotation drawn on top of it stays readable, no
+          // matter when the mosaic stroke was added.
+          const below = []
+          const above = []
+          for (const a of annotations) (a.type === 'mosaic' ? below : above).push(a)
+          if (current) (current.type === 'mosaic' ? below : above).push(current)
+          for (const a of below) drawAnnotation(ctx, a)
+          for (const a of above) drawAnnotation(ctx, a)
           ctx.restore()
         }
         // ── geometry ─────────────────────────────────────────────────────────
@@ -1207,8 +1201,6 @@
         function resetHoverProbe() {
           hoverTarget = null
           hoverWindow = null
-          hoverElements = []
-          hoverElementsHandle = 0
           hoverPendingPoint = null
           renderPick()
         }
@@ -1245,60 +1237,19 @@
           return hoverWindow
         }
 
-        /** Fetch the controls of a window (once per window). */
-        async function loadHoverElements(handle) {
-          if (!host || !host.probeElements || !handle) return
-          if (hoverElementsHandle === handle && hoverElements.length > 0) return
-          const seq = ++hoverElementSeq
-          let res = null
-          try {
-            res = await host.probeElements(handle)
-          } catch {
-            return
-          }
-          if (seq !== hoverElementSeq) return
-          const list = []
-          if (res && res.ok && Array.isArray(res.elements)) {
-            for (const el of res.elements) {
-              const rect = screenRectToPage(el.rect)
-              if (!rect) continue
-              list.push({ rect, name: el.name || '', role: el.role || '' })
-            }
-          }
-          hoverElements = list
-          hoverElementsHandle = handle
-        }
-
-        /** Index of the smallest control containing a page point, or -1. */
-        function elementAtPoint(p) {
-          let best = -1
-          let bestArea = Infinity
-          for (let i = 0; i < hoverElements.length; i += 1) {
-            const r = hoverElements[i].rect
-            if (p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h) continue
-            const area = r.w * r.h
-            if (area < bestArea) {
-              bestArea = area
-              best = i
-            }
-          }
-          return best
-        }
-
         /**
          * Recompute the hover candidate for a page point.
          *
          * Called on every pointer move while the pointer is not over the
-         * current selection (or while picking controls, which works everywhere
-         * including inside the selection). The window probe is a round trip to
-         * another process, so it is throttled: one request in flight, and the
-         * newest point is asked for when the reply arrives.
+         * current selection. The window probe is a round trip to another
+         * process, so it is throttled: one request in flight, and the newest
+         * point is asked for when the reply arrives.
          */
         function updateHoverAt(p) {
           if (!canPick) return
           // A committed region is final: hovering no longer previews another
-          // window / control, so the lit hole stays on what the user picked.
-          // Right-click clears the region and brings the hover back.
+          // window, so the lit hole stays on what the user picked. Right-click
+          // clears the region and brings the hover back.
           if (sel) return
           if (hoverProbing) {
             hoverPendingPoint = p
@@ -1309,8 +1260,8 @@
             try {
               const before = hoverWindowSeq
               const win = await probeWindowAtPoint(p)
-              // A newer probe took over while this one was in flight (a click
-              // or a level switch): let that one draw, do not clobber it.
+              // A newer probe took over while this one was in flight: let that
+              // one draw, do not clobber it.
               if (hoverWindowSeq !== before + 1) return
               // A region was committed while the probe was in flight.
               if (sel) return
@@ -1319,17 +1270,10 @@
                 // is the target, so a click selects fullscreen — there is no
                 // "nothing to pick" state any more.
                 hoverTarget = screenTarget()
-                renderPick()
-                return
-              }
-              if (pickLevel === 'window') {
+              } else {
                 hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
-                renderPick()
-                return
               }
-              await loadHoverElements(win.handle)
-              if (hoverWindowSeq !== before + 1) return
-              applyElementHover(p, win)
+              renderPick()
             } finally {
               hoverProbing = false
               const next = hoverPendingPoint
@@ -1337,25 +1281,6 @@
               if (next) updateHoverAt(next)
             }
           })()
-        }
-
-        /** Element-level hover: smallest control under `p`, else the window. */
-        function applyElementHover(p, win) {
-          if (sel) return
-          const idx = elementAtPoint(p)
-          if (idx >= 0) {
-            const el = hoverElements[idx]
-            hoverTarget = {
-              kind: 'element',
-              rect: el.rect,
-              label: el.role && el.name ? `${el.role} · ${el.name}` : el.role || el.name || '',
-            }
-          } else {
-            // No control under the pointer (padding, a canvas, a game): the
-            // whole window stays the target so the hover never goes blank.
-            hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
-          }
-          renderPick()
         }
 
         /** The whole captured display as a hover candidate (nothing to pick). */
@@ -1379,15 +1304,8 @@
             // The pointer may have gone straight from press to release with no
             // move in between: resolve once, then commit.
             const win = await probeWindowAtPoint(p)
-            if (!win) {
-              // Nothing under the pointer: the whole screen is the selection.
-              hoverTarget = screenTarget()
-            } else if (pickLevel === 'element') {
-              await loadHoverElements(win.handle)
-              applyElementHover(p, win)
-            } else {
-              hoverTarget = { kind: 'window', rect: win.rect, label: win.title }
-            }
+            // Nothing under the pointer: the whole screen is the selection.
+            hoverTarget = win ? { kind: 'window', rect: win.rect, label: win.title } : screenTarget()
           }
           const target = hoverTarget
           if (!target) return false
@@ -1399,26 +1317,10 @@
           drawDim()
           drawInk()
           showBar()
-          // The region is committed now, so the hover preview is over at both
-          // levels: the next pick starts from clearing the region (right click).
+          // The region is committed now, so the hover preview is over: the next
+          // pick starts from clearing the region (right click).
           clearHover()
           return true
-        }
-
-        /** Leave control level; window hover resumes. */
-        function setPickLevel(level) {
-          if (pickLevel === level) return
-          pickLevel = level === 'element' ? 'element' : 'window'
-          hoverTarget = null
-          renderPick()
-          const pickBtn = bar.querySelector('[data-action="pick"]')
-          if (pickBtn) pickBtn.classList.toggle('on', pickLevel === 'element')
-          if (!sel) {
-            hint.textContent =
-              pickLevel === 'element'
-                ? labels.pickElementHint || '移到控件上单击选中 · Tab 换窗口'
-                : labels.pickWindowHint || '移到窗口上单击选中 · Tab 选控件'
-          }
         }
 
         function rectBetween(a, b) {
@@ -2334,13 +2236,7 @@
           e.preventDefault()
           if (document.activeElement === textInput) commitText()
           const p = point(e)
-          // Control level: a click picks the outlined control. Only before a
-          // region is committed — once one exists, hover is off and the region
-          // is final until right-click clears it.
-          if (!sel && pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element') {
-            void commitHoverClick(p)
-            return
-          }
+          // A press only draws / moves inside a committed region.
           if (sel) {
             if (!inside(p)) {
               // The region is committed: a press outside it no longer starts
@@ -2684,17 +2580,6 @@
 
         bar.querySelector('[data-action="undo"]').addEventListener('click', undo)
 
-        // 「选控件」toggles control level: hovering then outlines the control
-        // under the pointer (inside a window) instead of the whole window.
-        bar.querySelector('[data-action="pick"]').addEventListener('click', () => {
-          if (!canPick) return
-          setPickLevel(pickLevel === 'element' ? 'window' : 'element')
-          if (lastPointer && !(sel && inside(lastPointer) && pickLevel !== 'element')) {
-            clearHover()
-            updateHoverAt(lastPointer)
-          }
-        })
-
         // ── export and host actions ──────────────────────────────────────────
 
         function exportDataUrl() {
@@ -2817,17 +2702,6 @@
             void copyPickedColor()
             return
           }
-          if (e.key === 'Tab' && canPick) {
-            // Tab flips between the whole window and the controls inside it —
-            // the two levels the OS can name.
-            e.preventDefault()
-            setPickLevel(pickLevel === 'element' ? 'window' : 'element')
-            if (lastPointer) {
-              clearHover()
-              updateHoverAt(lastPointer)
-            }
-            return
-          }
           if (e.key === 'Escape') {
             e.preventDefault()
             host && host.cancel()
@@ -2886,13 +2760,10 @@
           resizeCanvases()
           sizePickCanvas()
           // Boxes were converted against the old page size: re-project the
-          // window and drop the control list rather than draw either at the
-          // wrong place.
+          // window rather than draw it at the wrong place.
           if (hoverWindow && hoverWindow.screenRect) {
             hoverWindow.rect = screenRectToPage(hoverWindow.screenRect) || hoverWindow.rect
           }
-          hoverElements = []
-          hoverElementsHandle = 0
           hoverTarget = null
           renderPick()
           drawDim()
@@ -2926,7 +2797,7 @@
             // window outlines it at once and a click selects it. Without it
             // the picker keeps its original drag-a-region behaviour.
             if (canPick) {
-              hint.textContent = labels.pickWindowHint || '移到窗口上单击选中 · Tab 选控件'
+              hint.textContent = labels.pickWindowHint || '移到窗口上单击选中'
             }
             host.shown()
           })
