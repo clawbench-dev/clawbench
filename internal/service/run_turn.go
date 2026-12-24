@@ -125,8 +125,8 @@ type TurnResult struct {
 	CancelReason string
 	// StopReason is what the agent itself reported ("" when it reports none).
 	StopReason string
-	Err          string
-	Empty        bool
+	Err        string
+	Empty      bool
 	// Asked is true when the turn emitted a question card and is therefore
 	// waiting for the user's answer. The workflow engine maps it to
 	// waiting_input; a normal completion leaves it false.

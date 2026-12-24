@@ -71,7 +71,6 @@ internal/service/scheduled_message.go
 internal/service/selfimprove_learner.go
 internal/service/session_auto_title.go
 internal/service/session_cleanup.go
-internal/service/session_move.go
 internal/service/session_share_payload.go
 internal/service/session_tag.go
 internal/service/setproc_unix.go

@@ -1395,7 +1395,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			return finished
 		},
 		PersistThinking: service.PersistThinkingEffortPick,
-		SessionCount:    service.GetSessionCount,
 		Run: func(ctx context.Context, sid, project, backend, agent, modelID, effort, mode, prompt string) delegate.TurnResult {
 			fileDir := service.ResolveFileDir(project)
 			req := service.BuildChatRequest(prompt, sid, project, backend, agent, modelID, effort, mode, fileDir, false)

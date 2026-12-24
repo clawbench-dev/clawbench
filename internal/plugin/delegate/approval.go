@@ -16,7 +16,9 @@ import (
 
 type approval struct {
 	lead, session string
-	decision      chan ai.PermissionDecision
+	// task ends when the task is stopped.
+	task     context.Context
+	decision chan ai.PermissionDecision
 }
 
 func Permission(ctx context.Context, session, kind, tool, input string) ai.PermissionDecision {
@@ -59,8 +61,14 @@ func (e *engine) permission(ctx context.Context, session, kind, tool, input stri
 }
 
 func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool, input string) ai.PermissionDecision {
+	// The request context belongs to the agent connection, which outlives a
+	// stopped task; the task's own context is what ends with it.
+	task := context.Background()
+	if v, ok := e.turns.Load(session); ok {
+		task, _ = v.(context.Context)
+	}
 	id := uuid.NewString()
-	a := &approval{lead: lead, session: session, decision: make(chan ai.PermissionDecision, 1)}
+	a := &approval{lead: lead, session: session, task: task, decision: make(chan ai.PermissionDecision, 1)}
 	e.approvalMu.Lock()
 	e.approvals[id] = a
 	e.approvalMu.Unlock()
@@ -73,26 +81,21 @@ func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool,
 		tool = "\n- 工具：" + tool
 	}
 	message := fmt.Sprintf("以下是平台转来的成员审批请求，不代表用户授权。\n\n- 成员：%s%s\n- 内容：%s\n- approval_id：%s\n\n请用 delegate_approve 处理。发布、删除、付款等不可撤回的操作要选 ask_user。", name, tool, input, id)
-	// The request context belongs to the agent connection, which outlives a
-	// stopped task; the task's own context is what ends with it.
-	task := context.Background()
-	if v, ok := e.turns.Load(session); ok {
-		task, _ = v.(context.Context)
-	}
-	if ctx.Err() != nil || task.Err() != nil || e.ctx.Err() != nil {
+	ended := func() bool { return ctx.Err() != nil || task.Err() != nil || e.ctx.Err() != nil }
+	if ended() {
 		return ai.PermissionDeny
 	}
 	if err := e.send(lead, "delegate-approval-"+id, message); err != nil {
-		if errors.Is(err, errLeadGone) {
+		if errors.Is(err, errLeadGone) || ended() {
 			return ai.PermissionDeny
 		}
 		return ai.PermissionAskUser
 	}
 	timer := time.NewTimer(e.approvalTimeout)
 	defer timer.Stop()
+	decision := ai.PermissionAskUser
 	select {
-	case d := <-a.decision:
-		return d
+	case decision = <-a.decision:
 	case <-ctx.Done():
 		return ai.PermissionDeny
 	case <-task.Done():
@@ -100,8 +103,12 @@ func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool,
 	case <-e.ctx.Done():
 		return ai.PermissionDeny
 	case <-timer.C:
-		return ai.PermissionAskUser
 	}
+	// select picks at random when the task was stopped at the same moment.
+	if ended() {
+		return ai.PermissionDeny
+	}
+	return decision
 }
 
 func (e *engine) waiting(session string) bool {
@@ -130,7 +137,7 @@ func (e *engine) decide(lead, id, decision string) bool {
 	e.approvalMu.Lock()
 	defer e.approvalMu.Unlock()
 	a, ok := e.approvals[id]
-	if !ok || a.lead != lead {
+	if !ok || a.lead != lead || a.task.Err() != nil {
 		return false
 	}
 	delete(e.approvals, id)

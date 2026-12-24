@@ -3,6 +3,7 @@ package delegate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -42,7 +43,6 @@ func setup(t *testing.T) (string, int64, group) {
 	Wire(Runtime{
 		Claim: service.TryClaimSessionRun, Finish: service.FinishClaimedSessionRun, Cancel: service.CancelSession,
 		ShuttingDown: func() bool { return false }, PersistThinking: service.PersistThinkingEffortPick,
-		SessionCount: service.GetSessionCount,
 		Enqueue: func(lead, project, backend, agent, qid, text string) error {
 			_, err := service.AddQueuedMessage(project, backend, lead, text, nil, qid, "", "delegate")
 			return err
@@ -95,7 +95,7 @@ func TestGroupValidationAndSnapshot(t *testing.T) {
 func TestTaskValidationAtomicAndMCPIdentity(t *testing.T) {
 	project, pid, g := setup(t)
 	sid := lead(t, pid, g)
-	memberID, err := memberSession(sid, project, g.Members[0])
+	memberID, err := memberSession(sid, project, g.Members[0].ID)
 	require.NoError(t, err)
 	for _, in := range []taskInput{{Member: "unknown", Kind: "execute", Task: "x"}, {Member: "Reviewer", Kind: "execute", Task: "x"}, {Member: "Writer", Kind: "review", Task: "x"}, {Member: "Reviewer", Kind: "discuss", Task: "x"}} {
 		_, _, err := submit(sid, []taskInput{{Member: "Writer", Kind: "execute", Task: "valid"}, in})
@@ -250,9 +250,9 @@ func TestApprovalsAndReadonlyDenial(t *testing.T) {
 	project, pid, g := setup(t)
 	g.LeadApproves = true
 	sid := lead(t, pid, g)
-	writer, err := memberSession(sid, project, g.Members[0])
+	writer, err := memberSession(sid, project, g.Members[0].ID)
 	require.NoError(t, err)
-	reader, err := memberSession(sid, project, g.Members[1])
+	reader, err := memberSession(sid, project, g.Members[1].ID)
 	require.NoError(t, err)
 	e := newEngine()
 	defer e.cancel()
@@ -297,7 +297,7 @@ func TestApprovalsAndReadonlyDenial(t *testing.T) {
 func TestReadonlyRetryAfterDeniedEdit(t *testing.T) {
 	project, pid, g := setup(t)
 	sid := lead(t, pid, g)
-	memberSessionID, err := memberSession(sid, project, g.Members[1])
+	memberSessionID, err := memberSession(sid, project, g.Members[1].ID)
 	require.NoError(t, err)
 	_, tasks, err := submit(sid, []taskInput{{Member: "Reviewer", Kind: "review", Task: "check"}})
 	require.NoError(t, err)
@@ -327,7 +327,7 @@ func TestReadonlyRetryAfterDeniedEdit(t *testing.T) {
 func TestPermanentDeleteMemberHistory(t *testing.T) {
 	project, pid, g := setup(t)
 	sid := lead(t, pid, g)
-	memberID, err := memberSession(sid, project, g.Members[0])
+	memberID, err := memberSession(sid, project, g.Members[0].ID)
 	require.NoError(t, err)
 	_, err = service.AddChatMessage(project, "custom-acp", memberID, "user", "private", nil, false, "")
 	require.NoError(t, err)
@@ -362,7 +362,7 @@ func TestSessionStateJSON(t *testing.T) {
 func TestMemberCancelIsNotNotified(t *testing.T) {
 	project, pid, g := setup(t)
 	sid := lead(t, pid, g)
-	memberID, err := memberSession(sid, project, g.Members[0])
+	memberID, err := memberSession(sid, project, g.Members[0].ID)
 	require.NoError(t, err)
 	for _, id := range []string{memberID, sid} {
 		_, created := service.TryClaimSessionRun(id)
@@ -520,4 +520,88 @@ func TestStateKeepsEveryActiveTask(t *testing.T) {
 	state, err = readState(sid, g)
 	require.NoError(t, err)
 	require.Len(t, state.Tasks, 50)
+}
+
+// A decision that arrives together with the stop must not let the tool run.
+func TestStoppedTaskIgnoresApproval(t *testing.T) {
+	project, pid, g := setup(t)
+	g.LeadApproves = true
+	sid := lead(t, pid, g)
+	writer, err := memberSession(sid, project, g.Members[0].ID)
+	require.NoError(t, err)
+	e := newEngine()
+	defer e.cancel()
+	for range 50 {
+		task, stop := context.WithCancel(context.Background())
+		e.turns.Store(writer, task)
+		// Both are ready before the request starts to wait.
+		e.enqueue = func(_, _, _, _, qid, _ string) error {
+			require.True(t, e.decide(sid, strings.TrimPrefix(qid, "delegate-approval-"), "approve"))
+			stop()
+			return nil
+		}
+		require.Equal(t, ai.PermissionDeny, e.permission(context.Background(), writer, "execute", "tool", "input"))
+	}
+
+	task, stop := context.WithCancel(context.Background())
+	e.turns.Store(writer, task)
+	e.enqueue = func(_, _, _, _, qid, _ string) error {
+		stop()
+		require.False(t, e.decide(sid, strings.TrimPrefix(qid, "delegate-approval-"), "approve"))
+		return errors.New("queue is gone")
+	}
+	require.Equal(t, ai.PermissionDeny, e.permission(context.Background(), writer, "execute", "tool", "input"))
+}
+
+// Deleting an agent rewrites the members that used it. A task claimed after that
+// must run with the replacement, also when its session exists already.
+func TestStartUsesTheMemberAsConfiguredNow(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	_, tasks, err := submit(sid, []taskInput{{Member: "Writer", Kind: "execute", Task: "x"}})
+	require.NoError(t, err)
+	tasks[0].LeadID = sid
+	_, err = memberSession(sid, project, g.Members[0].ID)
+	require.NoError(t, err)
+
+	e := newEngine()
+	defer e.cancel()
+	agents := make(chan string, 1)
+	e.runTurn = func(_ context.Context, _, _, _, agent, _, _, _, _ string) TurnResult {
+		agents <- agent
+		return TurnResult{Err: "stop here"}
+	}
+	replacement := &model.Agent{ID: "replacement", Name: "Replacement", Backend: "custom-acp"}
+	model.ReplaceAgents(map[string]*model.Agent{replacement.ID: replacement}, []*model.Agent{replacement})
+	claim := runtime.Claim
+	runtime.Claim = func(id string) (context.Context, bool) {
+		_, err := store.WriteExec("UPDATE delegate_sessions SET snapshot_json=replace(snapshot_json,'test-delegate','replacement') WHERE session_id=?", sid)
+		require.NoError(t, err)
+		return claim(id)
+	}
+	require.NoError(t, e.start(tasks[0]))
+	require.Equal(t, "replacement", await(t, agents))
+	require.Equal(t, tasks[0].ID, await(t, e.completed))
+	e.workers.Wait()
+}
+
+func TestSessionLimitHoldsForConcurrentRequests(t *testing.T) {
+	project, _, g := setup(t)
+	old := model.SessionMaxCount
+	t.Cleanup(func() { model.SessionMaxCount = old })
+	n, err := service.GetSessionCount(project)
+	require.NoError(t, err)
+	model.SessionMaxCount = n + 1
+	codes := make(chan int, 8)
+	for range cap(codes) {
+		go func() {
+			r := handlertest.NewRequest(t, "POST", prefix+"sessions", map[string]any{"groupId": g.ID})
+			codes <- handlertest.Call(sessionsRoute, handlertest.WithProjectCookie(r, project)).Code
+		}()
+	}
+	count := map[int]int{}
+	for range cap(codes) {
+		count[await(t, codes)]++
+	}
+	require.Equal(t, map[int]int{200: 1, 409: cap(codes) - 1}, count)
 }

@@ -45,6 +45,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, v.key, v.data)
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "DelegateNotFound")
+	case errors.Is(err, errSessionLimit):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SessionLimitReached", map[string]any{"MaxCount": model.SessionMaxCount})
 	default:
 		slog.Error("delegate: request failed", "err", err)
 		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -203,12 +205,6 @@ func createSessionRoute(w http.ResponseWriter, r *http.Request) {
 	if issues := groupIssues(r, g, pid); len(issues) != 0 {
 		httpx.WriteLocalizedErrorf(w, r, 400, "DelegateGroupUnavailable", map[string]any{"Issues": strings.Join(issues, " / ")})
 		return
-	}
-	if limit := model.SessionMaxCount; limit > 0 {
-		if n, countErr := runtime.SessionCount(middleware.GetProjectFromCookie(r)); countErr == nil && n >= limit {
-			httpx.WriteLocalizedErrorf(w, r, 409, "SessionLimitReached", map[string]any{"MaxCount": limit})
-			return
-		}
 	}
 	out, err := createLead(pid, g)
 	if err != nil {

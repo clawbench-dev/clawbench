@@ -191,6 +191,10 @@ const creatingWorkflow = ref(false)
 const startingWorkflow = ref(false)
 const creatingDelegate = ref(false)
 const startingDelegate = ref(false)
+// Counts every entry to and exit from delegate mode, so a slow answer can tell
+// that the user left in between, even when they came back.
+let delegateVisit = 0
+watch(creatingDelegate, () => { delegateVisit++ }, { flush: 'sync' })
 
 const pickerTitle = computed(() => {
   if (creatingDelegate.value) return t('delegate.title')
@@ -211,11 +215,12 @@ function handleSwitchMode(mode) {
 async function handleDelegatePicked(groupId) {
   if (startingDelegate.value) return
   startingDelegate.value = true
+  const visit = delegateVisit
   try {
     const created = await createDelegateSession(groupId)
     // Closed or switched while waiting: the user moved on, so list the new
     // session without pulling them into it.
-    if (!creatingDelegate.value) {
+    if (visit !== delegateVisit) {
       listRef.value?.loadSessions()
       return
     }

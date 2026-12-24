@@ -709,6 +709,20 @@ func TestMoveSessionToProject_RefusesUnstartedScopedMemberAndQueuedTask(t *testi
 	assert.Equal(t, srcID, chatProjectID(t, "lead"))
 
 	exec("UPDATE delegate_tasks SET status = 'done'")
+	exec("UPDATE delegate_batches SET state = 'delivering'")
+	_, err = MoveSessionToProject("lead", dstPath, dstID)
+	require.ErrorIs(t, err, ErrMoveDelegateBusy)
+
+	// Delivered: now the lead runs with the project it had.
+	exec("UPDATE delegate_batches SET state = 'delivered'")
+	exec("INSERT INTO chat_sessions (id, project_id, title, agent_id, session_type, group_id) VALUES ('dm', ?, 'dm', 'global', 'delegate_member', 'lead')", srcID)
+	owner, claimed := TryClaimSessionRun("lead")
+	require.True(t, claimed)
+	_, err = MoveSessionToProject("lead", dstPath, dstID)
+	require.ErrorIs(t, err, ErrMoveDelegateBusy)
+	FinishClaimedSessionRun(owner, "lead")
+	assert.Equal(t, srcID, chatProjectID(t, "lead"))
+
 	moved, err := MoveSessionToProject("lead", dstPath, dstID)
 	require.NoError(t, err)
 	assert.True(t, moved)

@@ -175,8 +175,8 @@ func (b *Broker) Request(ctx context.Context, sessionID, name, description, reas
 			"description": description,
 			"reason":      reason,
 		},
-		Channel:        cardkit.ChannelWaiter,
-		ExpiresAt:      time.Now().Add(Timeout),
+		Channel:   cardkit.ChannelWaiter,
+		ExpiresAt: time.Now().Add(Timeout),
 	})
 	if err != nil {
 		// 登记不上（登记表正在关闭，或同 id 已在等）就没有卡片可弹，也不干等。

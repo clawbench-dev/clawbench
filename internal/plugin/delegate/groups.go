@@ -225,10 +225,16 @@ func saveGroup(g *group, projectID int64) error {
 	return tx.Commit()
 }
 
-func snapshot(sessionID string) (group, error) {
+type rowQueryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func snapshot(sessionID string) (group, error) { return snapshotFrom(store.ReadDB(), sessionID) }
+
+func snapshotFrom(q rowQueryer, sessionID string) (group, error) {
 	var g group
 	var raw string
-	err := store.ReadDB().QueryRow("SELECT group_id,group_name,snapshot_json FROM delegate_sessions WHERE session_id=?", sessionID).Scan(&g.ID, &g.Name, &raw)
+	err := q.QueryRowContext(context.Background(), "SELECT group_id,group_name,snapshot_json FROM delegate_sessions WHERE session_id=?", sessionID).Scan(&g.ID, &g.Name, &raw)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &g.groupConfig)
 	}
@@ -317,6 +323,9 @@ func createLead(projectID int64, g group) (map[string]string, error) {
 	return map[string]string{"sessionId": id, "agentId": g.Lead.AgentID, "backend": backend, "title": g.Name, "model": modelID}, nil
 }
 
+// errSessionLimit reports a project that already has the most sessions allowed.
+var errSessionLimit = errors.New("session limit reached")
+
 func insertLead(projectID int64, g group, snapshotJSON []byte) (id, backend, modelID string, err error) {
 	tx, err := store.WriteBegin()
 	if err != nil {
@@ -324,6 +333,18 @@ func insertLead(projectID int64, g group, snapshotJSON []byte) (id, backend, mod
 	}
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
+	// Counted under the write lock, so concurrent requests cannot both take the
+	// last place.
+	if limit := model.SessionMaxCount; limit > 0 {
+		var n int
+		err = tx.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM chat_sessions WHERE project_id=? AND archived=0 AND session_type IN ("+store.VisibleSessionTypeInClause+")", projectID).Scan(&n)
+		if err != nil {
+			return "", "", "", fmt.Errorf("count sessions: %w", err)
+		}
+		if n >= limit {
+			return "", "", "", errSessionLimit
+		}
+	}
 	id, backend, modelID, err = insertSession(tx, projectID, g.Lead, g.Name, store.SessionTypeChat, "", "")
 	if err == nil {
 		_, err = tx.ExecContext(context.Background(), "INSERT INTO delegate_sessions(session_id,group_id,group_name,snapshot_json) VALUES(?,?,?,?)", id, g.ID, g.Name, snapshotJSON)

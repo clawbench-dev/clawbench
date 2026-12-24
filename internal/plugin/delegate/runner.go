@@ -117,16 +117,7 @@ func (e *engine) start(t taskState) error {
 	if !e.canStart(t, project) {
 		return nil
 	}
-	g, err := snapshot(t.LeadID)
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(g.Members, func(m member) bool { return m.ID == t.MemberID })
-	if i < 0 {
-		return errors.New("成员不存在")
-	}
-	m := g.Members[i]
-	sid, err := memberSession(t.LeadID, project, m)
+	sid, err := memberSession(t.LeadID, project, t.MemberID)
 	if err != nil {
 		return err
 	}
@@ -134,7 +125,8 @@ func (e *engine) start(t taskState) error {
 	if !created {
 		return nil
 	}
-	if _, err := store.WriteExec("UPDATE delegate_tasks SET status='running',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", t.ID); err != nil {
+	m, err := claimTask(t)
+	if err != nil {
 		runtime.Finish(owner, sid)
 		slog.Error("delegate: claim task", "err", err)
 		return nil
@@ -173,7 +165,40 @@ func (e *engine) markOverlap(r *runningTask) {
 	}
 }
 
-func memberSession(leadID, project string, m member) (string, error) {
+func memberOf(q rowQueryer, leadID, memberID string) (member, error) {
+	g, err := snapshotFrom(q, leadID)
+	if err != nil {
+		return member{}, err
+	}
+	i := slices.IndexFunc(g.Members, func(m member) bool { return m.ID == memberID })
+	if i < 0 {
+		return member{}, errors.New("成员不存在")
+	}
+	return g.Members[i], nil
+}
+
+// claimTask marks a task as running and returns its member as configured now.
+// The caller holds the member session's run. Replacing a deleted agent looks for
+// runs under the same write lock, so it either finished before this read or
+// sees the run and refuses.
+func claimTask(t taskState) (member, error) {
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return member{}, err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	m, err := memberOf(tx, t.LeadID, t.MemberID)
+	if err != nil {
+		return member{}, err
+	}
+	if _, err := tx.ExecContext(context.Background(), "UPDATE delegate_tasks SET status='running',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='queued'", t.ID); err != nil {
+		return member{}, err
+	}
+	return m, tx.Commit()
+}
+
+func memberSession(leadID, project, memberID string) (string, error) {
 	pid, err := store.ProjectIDForPath(project)
 	if err != nil {
 		return "", err
@@ -185,11 +210,15 @@ func memberSession(leadID, project string, m member) (string, error) {
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 	var id string
-	err = tx.QueryRowContext(context.Background(), "SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", leadID, m.ID).Scan(&id)
+	err = tx.QueryRowContext(context.Background(), "SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", leadID, memberID).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	m, err := memberOf(tx, leadID, memberID)
+	if err != nil {
 		return "", err
 	}
 	id, _, _, err = insertSession(tx, pid, m.agentConfig, m.Name, store.SessionTypeDelegateMember, leadID, m.Name)

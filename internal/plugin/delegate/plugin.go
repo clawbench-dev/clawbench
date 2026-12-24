@@ -28,7 +28,6 @@ type Runtime struct {
 	Cancel          func(string) bool
 	ShuttingDown    func() bool
 	PersistThinking func(string, string, string)
-	SessionCount    func(project string) (int, error)
 	Run             func(context.Context, string, string, string, string, string, string, string, string) TurnResult
 	Enqueue         func(lead, project, backend, agent, queueID, message string) error
 }
