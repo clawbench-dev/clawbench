@@ -162,15 +162,21 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	useWorkflowRunDB(t)
 	_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s1', 1, 'workflow', 't')`)
 	require.NoError(t, err)
+	// 一次执行一条会话：节点那条用户消息落在**节点会话**自己身上，运行会话里
+	// 只有系统行、普通用户行与卡片。
+	_, err = writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES ('ns1', 1, 'workflow', 't', 'workflow_node')`)
+	require.NoError(t, err)
 	project := newProjectDir(t)
 	defaultSystemMessage(project, "s1", "系统消息")
 	defaultUserMessage(project, "s1", "用户消息")
-	defaultNodeUserMessage(project, "s1", "speaker", "节点消息")
+	defaultNodeUserMessage(project, "s1", "ns1", "节点消息")
 	_, err = defaultCardMessage(project, "s1", model.ContentBlock{Type: "tool_use", Name: confirmToolName, ID: "c1"})
 	require.NoError(t, err)
 	var n int
 	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 's1'`).Scan(&n))
-	require.GreaterOrEqual(t, n, 4)
+	require.GreaterOrEqual(t, n, 3)
+	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 'ns1'`).Scan(&n))
+	require.Equal(t, 1, n, "节点追问的消息落在节点会话里")
 
 	// 空文本不写。
 	emitUser(project, "s1", "")
@@ -181,7 +187,7 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	project2 := newProjectDir(t)
 	defaultSystemMessage(project2, "s2", "x")
 	defaultUserMessage(project2, "s2", "x")
-	defaultNodeUserMessage(project2, "s2", "sp", "x")
+	defaultNodeUserMessage(project2, "s2", "nsp", "x")
 	_, err = defaultCardMessage(project2, "s2", model.ContentBlock{Type: "tool_use"})
 	require.Error(t, err)
 }

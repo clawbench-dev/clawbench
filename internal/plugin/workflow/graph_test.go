@@ -280,7 +280,7 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 }
 
 func TestParseGraph_AppliesDefaults(t *testing.T) {
-	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x","confirm":{}}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
+	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
 	require.NoError(t, err)
 	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
 	assert.Equal(t, DefaultRetryDelaySec, g.Nodes[0].RetryDelaySec)

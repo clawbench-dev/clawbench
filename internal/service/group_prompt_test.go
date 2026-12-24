@@ -383,7 +383,7 @@ func TestSelfIdentityLine_EmptyIsOmitted(t *testing.T) {
 // discussion directly, and that goal-satisfied is the real end signal.
 func TestBuildCruiseHostAddendum(t *testing.T) {
 	p := BuildCruiseHostAddendum()
-	if !strings.Contains(p, "自动巡航") {
+	if !strings.Contains(p, "无人值守") {
 		t.Fatalf("addendum must name the cruise mode: %q", p)
 	}
 	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
@@ -500,7 +500,7 @@ func TestBuildCruiseConfirmPrompt(t *testing.T) {
 // no-asking rule, and that an unsolicited tag does not count.
 func TestBuildCruiseSingleAddendum(t *testing.T) {
 	p := BuildCruiseSingleAddendum()
-	if !strings.Contains(p, "自动巡航") {
+	if !strings.Contains(p, "无人值守") {
 		t.Fatalf("addendum must name the cruise mode: %q", p)
 	}
 	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
@@ -520,7 +520,7 @@ func TestBuildCruiseSingleAddendum(t *testing.T) {
 // the SHARED confirmation marker so the e2e mock keys off it unchanged.
 func TestBuildCruiseSingleConfirmPrompt(t *testing.T) {
 	p := BuildCruiseSingleConfirmPrompt()
-	if !strings.Contains(p, "[自动巡航·完成确认]") {
+	if !strings.Contains(p, "[无人值守·完成确认]") {
 		t.Fatalf("confirm prompt must carry the shared marker (e2e mock keys off it): %q", p)
 	}
 	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {

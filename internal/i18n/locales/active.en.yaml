@@ -444,14 +444,14 @@ ACPAuthRequired: 'The agent is not signed in. Run `{{.Command}}` in a terminal o
 ACPAuthRequiredGeneric: 'The agent is not signed in; sign in with its CLI in a terminal once, then retry.'
 GroupYourTurn: "It's your turn to speak"
 GroupDiscussionLimitReached: "The agents reached the discussion limit"
-GroupCruiseConfirming: "Auto-cruise: checking with the members whether the task is complete"
-GroupCruiseSatisfied: "Auto-cruise: task confirmed complete after {{.Rounds}} member speeches"
-# Single-chat auto-cruise system rows (written in the active locale, persisted).
-CruiseConfirming: "Auto-cruise: checking whether the task is complete"
-CruiseSatisfied: "Auto-cruise: task confirmed complete after {{.Rounds}} rounds"
-CruiseMaxRounds: "Auto-cruise: reached the confirmation-round limit"
+GroupCruiseConfirming: "Unattended: checking with the members whether the task is complete"
+GroupCruiseSatisfied: "Unattended: task confirmed complete after {{.Rounds}} member speeches"
+# Single-chat unattended (formerly "auto-cruise") system rows (written in the active locale, persisted).
+CruiseConfirming: "Unattended: checking whether the task is complete"
+CruiseSatisfied: "Unattended: task confirmed complete after {{.Rounds}} rounds"
+CruiseMaxRounds: "Unattended: reached the confirmation-round limit"
 # Built-in agent system row when one turn uses up its step budget. Written in
-# the active locale and persisted, same class as the cruise rows above.
+# the active locale and persisted, same class as the unattended rows above.
 BuiltinMaxRoundsNotice: "This turn reached its limit of {{.Rounds}} model rounds, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinMaxToolCallsNotice: "This turn reached its limit of {{.ToolCalls}} tool calls, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinTruncatedNotice: "This reply hit the model's output limit, so it may be incomplete. Reply \"continue\" to have it carry on."

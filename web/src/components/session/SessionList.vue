@@ -129,11 +129,8 @@
                     <span v-if="workflowRows[row.session.id]" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
                       <span class="session-wf-dot"></span>
                       {{ workflowStatusLabel(row.session.id) }}
-                      <template v-if="workflowRows[row.session.id].totalNodes">
-                        · {{ t('workflow.run.steps', { done: workflowRows[row.session.id].doneNodes, total: workflowRows[row.session.id].totalNodes }) }}
-                      </template>
                       <template v-if="workflowRows[row.session.id].round > 0">
-                        · {{ t('workflow.run.round', { n: workflowRows[row.session.id].round }) }}
+                        · {{ t('workflow.run.round', { n: workflowRows[row.session.id].round + 1 }) }}
                       </template>
                     </span>
                     <span v-if="row.session.sessionType === 'group'" class="session-item-group">

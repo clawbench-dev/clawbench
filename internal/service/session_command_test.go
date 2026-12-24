@@ -193,11 +193,11 @@ func TestBuildChatRequest_CruiseAddendumInjected(t *testing.T) {
 
 	// Off by default: no addendum.
 	req := BuildChatRequest("hello", "sess-cruise", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.NotContains(t, req.Prompt, "[自动巡航模式]", "cruise off must not inject the addendum")
+	assert.NotContains(t, req.Prompt, "[无人值守模式]", "cruise off must not inject the addendum")
 
 	require.NoError(t, SetSessionCruise("sess-cruise", true))
 	req = BuildChatRequest("hello", "sess-cruise", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.Contains(t, req.Prompt, "[自动巡航模式]", "cruise on must inject the addendum")
+	assert.Contains(t, req.Prompt, "[无人值守模式]", "cruise on must inject the addendum")
 	assert.Contains(t, req.Prompt, "hello", "the user's message must survive the addendum")
 }
 
@@ -216,7 +216,7 @@ func TestBuildChatRequest_CruiseAddendumSkipsSlashCommand(t *testing.T) {
 	require.NoError(t, SetSessionCruise("sess-cruise-slash", true))
 
 	req := BuildChatRequest("/compact", "sess-cruise-slash", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.False(t, strings.HasPrefix(req.Prompt, "\n\n[自动巡航模式]"),
+	assert.False(t, strings.HasPrefix(req.Prompt, "\n\n[无人值守模式]"),
 		"a slash command must keep its leading '/' (no addendum prefix): %q", req.Prompt)
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(req.Prompt), "/compact"),
 		"the slash command must be the prompt's first token: %q", req.Prompt)

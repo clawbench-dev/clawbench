@@ -23,7 +23,7 @@ func (e *engine) enterConfirm(run *Run, state *runState, n Node, row *RunNode, o
 	enterWait(state, clockNow())
 	run.Status = RunWaitingApproval
 	e.persistProgress(run, state)
-	e.writeConfirmCard(run, n, out.Output)
+	e.writeConfirmCard(run, n, row.ID, out.Output)
 	if err := writeExec1(
 		`UPDATE workflow_run_nodes SET status = 'waiting_approval' WHERE id = ? AND exec_seq = ?`,
 		row.ID, row.ExecSeq,
@@ -56,11 +56,12 @@ func (e *engine) enterAskCard(run *Run, state *runState, n Node, row *RunNode, o
 //
 // 卡片上「打回」是当场选目标的：RejectTargets 列出这个节点的全部上游专家
 // 步骤（id + 名字），用户点打回时从里面挑一个。图里不再有打回目标配置项。
-func (e *engine) writeConfirmCard(run *Run, n Node, output string) {
+func (e *engine) writeConfirmCard(run *Run, n Node, execID, output string) {
 	title := fmt.Sprintf("「%s」完成，等你确认", n.Name)
 	input := confirmCardInput{
 		RunID:         run.ID,
 		NodeID:        n.ID,
+		ExecID:        execID,
 		Title:         title,
 		Preview:       clipText(output, cardPreviewChars),
 		RejectTargets: upstreamAgents(run.Snapshot, n.ID),

@@ -44,6 +44,14 @@ type Run struct {
 	Input        string
 	Status       RunStatus
 	WaitReason   string
+	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、节点提问跳过、
+	// 流转不确认，AI 自主决定下一步）。定时触发的运行建出来就是 true；手动运行
+	// 默认 false（交互式：每次流转前弹确认框等用户处理），执行中可以临时打开，
+	// 只管这一次运行，下一次运行重新按默认。
+	//
+	// 它不是流程配置：画布上的「自动同意审批」是另一回事（见 Graph.AutoApprove），
+	// 两者是「或」的关系——谁开都算开。
+	Unattended bool
 	Trigger      string
 	TriggerRef   string
 	SessionID    string
@@ -59,9 +67,6 @@ type Run struct {
 
 	// ProjectPath 是运行所属项目的路径（内存字段，不落库——由 project_id 反查）。
 	ProjectPath string
-	// Manual 是待拼进下一轮提示词的人工补充（打回意见 / 回答），不落库；P3
-	// 接持久化时挪进 state_json。
-	Manual map[string]string
 }
 
 // RunNode 是 workflow_run_nodes 的一行。
@@ -112,6 +117,15 @@ type RunState struct {
 	// AskCounts 是每个节点已经问过几次（规格 9.5：一个节点最多问一次，
 	// 回答后必须完成，不允许连续追问）。
 	AskCounts map[string]int `json:"askCounts,omitempty"`
+	// Manual 是待拼进下一轮提示词的人工补充（打回意见 / 回答），按节点 id 存。
+	// 从 Run 的内存字段挪进来：不落库的话服务一重启就丢。
+	Manual map[string]string `json:"manual,omitempty"`
+	// Resume 标记某个节点的下一次启动是「接着原会话说」（短提示词），值是原因：
+	//   "answer"  —— 用户回答了提问
+	//   "restart" —— 服务重启后点「继续」
+	//   "retry"   —— 手动「重跑这一步」
+	// 启动时消费掉（delete），之后照常走完整任务书。
+	Resume map[string]string `json:"resume,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -132,6 +146,12 @@ func (s *RunState) ensure() {
 	}
 	if s.AskCounts == nil {
 		s.AskCounts = map[string]int{}
+	}
+	if s.Manual == nil {
+		s.Manual = map[string]string{}
+	}
+	if s.Resume == nil {
+		s.Resume = map[string]string{}
 	}
 }
 
@@ -241,7 +261,7 @@ func scanWorkflow(s sqlScanner) (*Workflow, error) {
 // ---------------------------------------------------------------------------
 
 const runCols = `id, workflow_id, workflow_name, project_id, snapshot_json, state_json, input, status,
-	wait_reason, trigger, trigger_ref, session_id, total_nodes, done_nodes, skipped_nodes,
+	wait_reason, unattended, trigger, trigger_ref, session_id, total_nodes, done_nodes, skipped_nodes,
 	current_node, round, error, started_at, finished_at, updated_at`
 
 // insertRun 写一行运行。
@@ -260,9 +280,9 @@ func insertRun(r *Run) error {
 	}
 	r.UpdatedAt = ts
 	_, err = writeExec(
-		`INSERT INTO workflow_runs (`+runCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO workflow_runs (`+runCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.WorkflowID, r.WorkflowName, r.ProjectID, sj, stmt, r.Input, string(r.Status),
-		r.WaitReason, r.Trigger, r.TriggerRef, r.SessionID, r.TotalNodes, r.DoneNodes, r.SkippedNodes,
+		r.WaitReason, r.Unattended, r.Trigger, r.TriggerRef, r.SessionID, r.TotalNodes, r.DoneNodes, r.SkippedNodes,
 		r.CurrentNode, r.Round, r.Error, r.StartedAt, r.FinishedAt, r.UpdatedAt,
 	)
 	return err
@@ -375,6 +395,7 @@ type runUpdate struct {
 	DoneNodes    *int
 	SkippedNodes *int
 	State        *RunState
+	Unattended   *bool
 }
 
 // updateRun 按 runUpdate 更新一行；只有状态允许的调用方才会走到这里。
@@ -428,6 +449,10 @@ func updateRun(id string, u runUpdate) error {
 		}
 		sets = append(sets, "state_json = ?")
 		args = append(args, sj)
+	}
+	if u.Unattended != nil {
+		sets = append(sets, "unattended = ?")
+		args = append(args, *u.Unattended)
 	}
 	args = append(args, id)
 	_, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
@@ -522,7 +547,7 @@ func scanRun(s sqlScanner) (*Run, error) {
 	var r Run
 	var snap, stmt string
 	err := s.Scan(&r.ID, &r.WorkflowID, &r.WorkflowName, &r.ProjectID, &snap, &stmt, &r.Input, &r.Status,
-		&r.WaitReason, &r.Trigger, &r.TriggerRef, &r.SessionID, &r.TotalNodes, &r.DoneNodes, &r.SkippedNodes,
+		&r.WaitReason, &r.Unattended, &r.Trigger, &r.TriggerRef, &r.SessionID, &r.TotalNodes, &r.DoneNodes, &r.SkippedNodes,
 		&r.CurrentNode, &r.Round, &r.Error, &r.StartedAt, &r.FinishedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -589,9 +614,14 @@ func latestNodeOutput(runID, nodeID string) (string, bool) {
 }
 
 // listRunNodes 列某次运行的全部节点记录（详情页/结构视图）。
+//
+// **按实际发生的先后排序**：`started_at` 升序，同一秒内按插入顺序（`rowid`）。
+// 不用 `iteration` 打头——循环里同一节点第 2 轮可能早于别的节点第 1 轮跑完，
+// 按轮次分组列出就不是「当时的先后」了。`iteration` / `exec_seq` 只做最后兜底。
 func listRunNodes(runID string) ([]*RunNode, error) {
 	rows, err := readDB().Query(
-		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? ORDER BY iteration, started_at, exec_seq, node_id`,
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ?
+		  ORDER BY started_at ASC, rowid ASC, iteration ASC, exec_seq ASC, node_id ASC`,
 		runID,
 	)
 	if err != nil {
@@ -676,6 +706,20 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 	return err
 }
 
+// latestNodeRow 取某节点在本运行里的最新一条执行记录（拿它的会话 id）。
+//
+// 一条记录就是一次执行。回答提问续跑、重启后继续都落在同一条记录上（见
+// docs/plans/2026-12-24-workflow-node-session-and-unattended-design.md 第 5 节）。
+func latestNodeRow(runID, nodeID string) (*RunNode, error) {
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ?
+		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
+		runID, nodeID,
+	)
+	return scanRunNode(row)
+}
+
 // latestNodeWithSession 取某节点最新一条带会话 id 的记录（追问/继续对话用）。
 func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
 	row := readDB().QueryRow(
@@ -685,28 +729,6 @@ func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
 		runID, nodeID,
 	)
 	return scanRunNode(row)
-}
-
-// nodeSessionForRun 取某节点在本运行里可复用的节点会话（2026-12-23 方案）。
-//
-// 一个节点在一次运行里只建一条节点会话：循环多轮、回答提问续跑、手动重跑
-// 都复用它。自动失败重试（attempt > 0）的执行不算——它要新开一条，见
-// docs/plans/2026-12-23-workflow-node-single-session-design.md。
-func nodeSessionForRun(runID, nodeID string) (string, error) {
-	var sid string
-	err := readDB().QueryRow(
-		`SELECT session_id FROM workflow_run_nodes
-		  WHERE run_id = ? AND node_id = ? AND attempt = 0 AND session_id != ''
-		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
-		runID, nodeID,
-	).Scan(&sid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return sid, nil
 }
 
 // allNodeSessions 返回某次运行用过的全部节点会话（去重；暂停/取消时全部尝试取消）。

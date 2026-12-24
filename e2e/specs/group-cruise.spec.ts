@@ -8,7 +8,7 @@ import { test, expect } from '../fixtures'
  * / @User / question). Instead it runs a confirmation round and only ends when
  * the goal is declared satisfied. The mock (cmd/acp-mock) declares
  * a goal-satisfied cb-schedule block whenever a prompt carries the confirmation marker
- * "[自动巡航·完成确认]", so a cruising turn terminates deterministically.
+ * "[无人值守·完成确认]", so a cruising turn terminates deterministically.
  *
  * The fixtures authenticate the page and set the project cookie, so fetch()
  * from page.evaluate runs as a logged-in client on the active project.

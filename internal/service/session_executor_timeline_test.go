@@ -111,3 +111,44 @@ func TestExecutorTimelineRedirectsPersistence(t *testing.T) {
 	).Scan(&onMember))
 	assert.Equal(t, 0, onMember, "member timeline must have no chat_history rows")
 }
+
+// 工作流节点轮把「落库会话」和「广播会话」拆开了：一次节点执行 = 一条普通会话，
+// 消息写在节点会话自己身上，事件仍广播在运行会话上（总览屏订阅的是它）。
+// 两者一致的老行为由上面的群聊用例覆盖。
+func TestExecutorPersistSessionSplit(t *testing.T) {
+	setupExecutorDB(t)
+
+	runSID, err := CreateSession("/test", "test", "run", "agent-1", "", "default", "workflow")
+	require.NoError(t, err)
+	nodeSID, err := CreateSession("/test", "test", "node", "agent-1", "", "default", "workflow_node")
+	require.NoError(t, err)
+
+	msgID, err := AddChatMessageWithAgent("/test", "test", nodeSID, "assistant", `{"blocks":[]}`, nil, true, "", nodeSID)
+	require.NoError(t, err)
+
+	cfg := RunConfig{
+		Mode:               ModeInteractive,
+		ProjectPath:        "/test",
+		BackendName:        "test",
+		SessionID:          nodeSID,
+		TimelineSessionID:  runSID,
+		PersistSessionID:   nodeSID,
+		SpeakerID:          nodeSID,
+		AgentID:            "agent-1",
+		StreamingMessageID: msgID,
+	}
+	executor := NewSessionExecutor(context.Background(), cfg)
+	defer executor.unregisterActiveStream()
+
+	// 广播仍走运行会话（总览屏订阅的就是它），落库走节点会话。
+	assert.Equal(t, runSID, executor.timelineSID())
+	assert.Equal(t, nodeSID, executor.persistSID())
+
+	// 没设 PersistSessionID 时两者相同（老行为不变）。
+	plain := NewSessionExecutor(context.Background(), RunConfig{
+		Mode: ModeInteractive, ProjectPath: "/test", BackendName: "test",
+		SessionID: nodeSID, TimelineSessionID: runSID,
+	})
+	defer plain.unregisterActiveStream()
+	assert.Equal(t, runSID, plain.persistSID(), "没拆开时落库跟着广播走")
+}

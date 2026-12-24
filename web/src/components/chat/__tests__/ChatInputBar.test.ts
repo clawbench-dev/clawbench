@@ -3589,7 +3589,7 @@ describe('ChatInputBar', () => {
     })
   })
 
-  // 思考强度的小标签：放在模式后面、自动巡航前面，点它开抽屉的「思考」页签。
+  // 思考强度的小标签：放在模式后面、无人值守前面，点它开抽屉的「思考」页签。
   describe('thinking effort chip', () => {
     afterEach(() => {
       mockCurrentThinkingEffort.value = ''
@@ -4714,7 +4714,7 @@ describe('ChatInputBar', () => {
   })
 
   // System timeline rows are not turns. Single-chat auto-cruise appends
-  // "自动巡航：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
+  // "无人值守：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
   // chats append "轮到用户发言" after the host's reply. Treating the raw last
   // element as "who spoke last" made those sessions hide a recommendation that
   // had been generated for the reply right above the line.
@@ -4724,7 +4724,7 @@ describe('ChatInputBar', () => {
       messages: [
         { role: 'user', id: 1000, content: 'do it' },
         { role: 'assistant', id: 1001, content: 'done' },
-        { role: 'system', id: 1002, content: '自动巡航：任务已确认完成，共 1 轮' },
+        { role: 'system', id: 1002, content: '无人值守：任务已确认完成，共 1 轮' },
       ],
     })
     await wrapper.vm.$nextTick()

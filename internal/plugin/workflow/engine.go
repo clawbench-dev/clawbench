@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -234,7 +235,11 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		return
 	}
 
-	prompt, perr := e.buildNodePrompt(run, n, state)
+	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
+	// 提问 / 重启后继续 = 同一次；循环回边、手动重跑、自动重试 = 新的一次）。
+	d := e.decideLaunch(state, nodeID)
+
+	prompt, perr := e.nodePromptFor(run, n, state, d)
 	if perr != nil {
 		// 变量引用不存在：直接失败，不静默替换。
 		go func() {
@@ -245,6 +250,9 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		}()
 		return
 	}
+	// 人工补充是「喂给这一次启动」的一次性输入：拼进提示词后就没有了，下一次
+	// 执行（循环下一轮、重跑）不该再读到它。
+	delete(run.State.Manual, n.ID)
 	if err := updateRunNodePrompt(row.ID, row.ExecSeq, prompt); err != nil {
 		slog.Warn("workflow: write node prompt failed", "node_row", row.ID, "err", err)
 	}
@@ -260,9 +268,11 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		WorkflowName: run.WorkflowName,
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
-		// 旧入口澄清节点在定时触发时仍然不进入交互等待（没人回答）。
-		Interactive: n.AllowQuestion && (!n.Clarify || run.Trigger != TriggerCron),
-		AutoApprove: run.Snapshot.AutoApprove,
+		// 这次执行要接着用的节点会话（空 = 新开一条）。
+		NodeSessionID: d.sessionID,
+		// 允许提问的节点在交互模式下才会停下来等人；无人值守时一律不问。
+		Interactive: n.AllowQuestion && !run.Unattended,
+		AutoApprove: run.Snapshot.AutoApprove || run.Unattended,
 	}
 	e.running[nodeID] = row
 	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
@@ -369,21 +379,22 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 		return true, e.enterAskCard(run, state, n, row, out), false
 	}
 
-	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
-	// 定时触发的运行不计确认点：无人值守没人能回答，停下来只会卡到等待超时。
-	if out.Status == NodeSucceeded && needsConfirm(n, run) {
-		return true, e.enterConfirm(run, state, n, row, out), false
-	}
-
 	switch out.Status {
 	case NodeSucceeded, NodeFailed:
 		e.countNode(state, n.ID)
 	}
 
-	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论。
+	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论，也不用问
+	// 「要不要往下走」。
 	if !hasOutbound(e.idx, n.ID) {
 		e.persistProgress(run, state)
 		return false, runResult{}, false
+	}
+
+	// 流转确认（交互模式）：这一步成功产出之后、判定出边之前，停下来让用户
+	// 同意 / 打回某一步 / 终止。无人值守时不问，AI 直接往下走。
+	if out.Status == NodeSucceeded && needsFlowConfirm(run) {
+		return true, e.enterConfirm(run, state, n, row, out), false
 	}
 
 	// 成功或失败：判定出边。
@@ -770,7 +781,7 @@ func (e *engine) buildPrompt(run *Run, n Node, state *runState) (string, error) 
 		input:       run.Input,
 		outputs:     outputs,
 		incoming:    incoming,
-		manual:      run.Manual[n.ID],
+		manual:      run.State.Manual[n.ID],
 		round:       state.Rounds[n.ID] + 1,
 		trigger:     run.Trigger,
 		projectPath: e.projectPath,
@@ -789,6 +800,74 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 	}
 	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
 	return prompt, nil
+}
+
+// resumeOpening 是短提示词的开头一句（按续跑原因取）。
+//
+// 只有「同一次执行的延续」这两种：用户回答了提问、服务重启后点了继续。
+// 任务书已经在模型那边的上下文里，所以只给一句开头。
+func resumeOpening(reason string) string {
+	if reason == "answer" {
+		return "继续这一步。用户已回答你的提问，回答如下："
+	}
+	return "请从刚才中断的位置继续执行。"
+}
+
+// buildResumePrompt 是「接回同一次执行」时发的短提示词。
+//
+// 模型的后端会话（external_session_id）还在，任务书已经在它的上下文里，
+// 这里只发：一句开头 + 人工补充 + 路由块说明。路由说明必须照旧追加——
+// 不追加的话模型下一轮不再输出标签，分支就废了（与 LoopForge 同一口径）。
+func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
+	prompt := resumeOpening(reason)
+	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
+		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
+	}
+	return injectRouteLabels(prompt, e.routeLabels(n.ID))
+}
+
+// launchDecision 描述这次启动的「会话归属」：接回哪条节点会话、发哪种提示词。
+//
+// 一次节点执行 = 一条普通会话。只有两种情况是「同一次执行的延续」：用户回答
+// 了提问、服务重启后点了继续 —— 它们沿用那条记录上的会话，发的也是短提示
+// 词（任务书已经在模型上下文里）。其余（首次、循环回边、手动重跑、自动失败
+// 重试）都是全新的一次执行、全新的一条会话，必须重拼完整任务书。
+type launchDecision struct {
+	// sessionID 这次要接回的节点会话（空 = 新开一条）。
+	sessionID string
+	// resumeReason 空 = 发完整任务书；"answer" / "restart" = 发短提示词。
+	resumeReason string
+}
+
+// decideLaunch 判定这次启动是「接回同一次执行」还是「新的一次执行」。
+//
+// 标记会被消费掉（delete），下一次启动就回到完整任务书。复用不了原会话
+// （会话被清理、或它的后端会话 id 已经没了 → 续不上）时退回完整任务书。
+func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
+	reason := state.Resume[nodeID]
+	delete(state.Resume, nodeID)
+	if reason == "" || reason == "retry" {
+		// 没有标记，或手动重跑：重跑是「新的一次执行」，不复用上下文。
+		return launchDecision{}
+	}
+	row, err := latestNodeWithSession(e.runID, nodeID)
+	if err != nil || row == nil || row.SessionID == "" || !nodeSessionAlive(row.SessionID) {
+		return launchDecision{}
+	}
+	if store.GetExternalSessionID(row.SessionID) == "" {
+		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
+		return launchDecision{}
+	}
+	return launchDecision{sessionID: row.SessionID, resumeReason: reason}
+}
+
+// nodePromptFor 决定这次节点启动发什么提示词：接回同一次执行时发短提示词，
+// 其余（新的一次执行）重拼完整任务书。
+func (e *engine) nodePromptFor(run *Run, n Node, state *runState, d launchDecision) (string, error) {
+	if d.resumeReason != "" {
+		return e.buildResumePrompt(run, n, d.resumeReason), nil
+	}
+	return e.buildNodePrompt(run, n, state)
 }
 
 // startNodeRow 为一次节点执行分配 exec_seq 并插入记录。
@@ -935,26 +1014,19 @@ func startRunClock(state *runState) {
 	}
 }
 
-// needsConfirm 报告这个节点这一轮要不要停进确认点。
+// needsFlowConfirm 报告这次运行要不要在流转前停下来问用户。
 //
-// 定时触发的运行一律不停：无人值守没人能点「通过 / 打回」，停下来只会卡到
-// 等待超时把整次运行判失败。定时跑时确认点当作通过，直接往下走——与
-// 「允许提问」同一口径（engine.launch 里的 Interactive）。
-func needsConfirm(n Node, run *Run) bool {
-	if !n.Confirm.Enabled {
-		return false
-	}
-	return run == nil || run.Trigger != TriggerCron
+// 交互模式（Unattended=false）每个节点成功产出后都停一次；无人值守不问，
+// AI 自己决定走向。这是唯一的口径——不再有节点级的「跑完要确认」开关。
+func needsFlowConfirm(run *Run) bool {
+	return run != nil && !run.Unattended
 }
 
 // nodeAsked 报告这一轮是否停在提问上。
 //
-// allowQuestion 的节点一直算；入口澄清只在手动运行时算——定时跑没人回答，
-// 提问会被忽略（规格 9.5.1）。
-func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
-	if n.Clarify && run != nil && run.Trigger == TriggerCron {
-		return false
-	}
+// 模型真的提了问（交互模式下才会被识别成 ask 卡）才停。无人值守时
+// Interactive=false，ask 卡根本不被识别成等待，所以这里不必再看触发来源。
+func nodeAsked(n Node, _ *Run, out nodeOutcome) bool {
 	if out.Status == NodeWaitingInput {
 		return true
 	}

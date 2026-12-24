@@ -222,11 +222,28 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 
 		totalCount := 0
-		messages, totalCount, err := service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		// 工作流运行会话是**跨会话聚合**的：一次节点执行 = 一条普通会话，它的
+		// 消息写在节点会话自己身上，运行会话只放跨节点的东西（系统行、确认卡、
+		// 运行级提问）。总览屏要看的是这一整轮发生过什么，所以这里合并读运行
+		// 会话 + 该运行下所有节点会话（排序仍按 id，见 workflow_run_history.go）。
+		var messages []model.ChatMessage
+		var err error
+		if service.IsWorkflowRunSessionWithHistory(sessionID) {
+			messages, totalCount, err = service.GetWorkflowRunHistoryPaged(projectPath, sessionID, limit, beforeID)
+		} else {
+			messages, totalCount, err = service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		}
 		if err == nil {
 			// Answerable card blocks carry no state in storage; the settlement
 			// table is the authority. Fill it into the response.
-			messages = cardsettle.AnnotateCardStates(sessionID, messages)
+			// 聚合视图里每条消息来自不同会话，结算状态要按它自己那条会话查。
+			if service.IsWorkflowRunSessionWithHistory(sessionID) {
+				for _, sid := range service.WorkflowRunAggregateSessionIDs(sessionID) {
+					messages = cardsettle.AnnotateCardStates(sid, messages)
+				}
+			} else {
+				messages = cardsettle.AnnotateCardStates(sessionID, messages)
+			}
 		}
 		// Use cached session info from earlier lookup, or fetch if not yet available
 		// (e.g. when session was found via GetLatestSessionID or newly created).

@@ -99,7 +99,7 @@ func TestCruiseHost_EndTagTriggersConfirmationAndHostConfirms(t *testing.T) {
 		t.Fatalf("confirmation line count=%d want 1 (order=%v)", n, *order)
 	}
 	// The cruise-complete line must be written (completion confirmed).
-	if n := countSystemLine(t, groupID, "自动巡航"); n < 1 {
+	if n := countSystemLine(t, groupID, "无人值守"); n < 1 {
 		t.Fatalf("expected a cruise system line, order=%v", *order)
 	}
 	// "Your turn" must NOT be written in cruise mode.
@@ -154,7 +154,7 @@ func TestCruiseHost_UserMentionDoesNotSpin(t *testing.T) {
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupCruiseConfirming")); n != 1 {
 		t.Fatalf("confirmation line count=%d want 1 (order=%v)", n, *order)
 	}
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 1 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 1 {
 		t.Fatalf("expected a confirmed completion, count=%d order=%v", n, *order)
 	}
 	// The turn must be BOUNDED (no spin). Expected host turns: route, the @User
@@ -208,7 +208,7 @@ func TestCruiseHost_UnsolicitedGoalSatisfiedTriggersConfirmation(t *testing.T) {
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupCruiseConfirming")); n != 1 {
 		t.Fatalf("an unsolicited goal-satisfied must still confirm, count=%d order=%v", n, *order)
 	}
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 1 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 1 {
 		t.Fatalf("expected a confirmed completion, count=%d order=%v", n, *order)
 	}
 	// A spoke exactly once (round 1's route). The unsolicited declaration must NOT
@@ -350,7 +350,7 @@ func TestCruiseHost_UntaggedClosingProseTriggersConfirmation(t *testing.T) {
 	}
 	// And it must have been confirmed (the host answered goal-satisfied), which
 	// is what writes the cruise-complete line.
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 1 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 1 {
 		t.Fatalf("expected a confirmed completion, count=%d order=%v", n, *order)
 	}
 	// Cruise never announces the user's turn.
@@ -790,7 +790,7 @@ func TestCruiseFree_ConfirmationReachesHalf(t *testing.T) {
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")); n != 0 {
 		t.Fatalf("cruise must not announce the user's turn, count=%d", n)
 	}
-	if n := countSystemLine(t, groupID, "自动巡航"); n < 1 {
+	if n := countSystemLine(t, groupID, "无人值守"); n < 1 {
 		t.Fatalf("expected cruise complete line, order=%v", *order)
 	}
 }
@@ -822,7 +822,7 @@ func TestCruiseFree_NoVotesBoundedByCap(t *testing.T) {
 		t.Fatalf("limit line count=%d want 1 (order=%v)", n, *order)
 	}
 	// The cruise-complete line must NOT appear (never confirmed).
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 0 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 0 {
 		t.Fatalf("no completion line expected, count=%d", n)
 	}
 	if len(*order) > 30 {
@@ -870,7 +870,7 @@ func TestCruiseFree_EarlierVoteDoesNotCount(t *testing.T) {
 
 	// A's stale seed vote must NOT confirm the turn (its confirmation turn
 	// failed, so it cast no vote this round).
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 0 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 0 {
 		t.Fatalf("an earlier-round vote must not confirm, count=%d order=%v", n, *order)
 	}
 	// The turn must still stop (the cap bounds it).
@@ -897,7 +897,7 @@ func TestCruiseFree_ThreeMembersTwoVotesConfirms(t *testing.T) {
 	o.runTurn = runner
 	_ = runGroupTurnForTest(t, o, project, "大家聊聊", nil)
 
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 1 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 1 {
 		t.Fatalf("2/3 votes must confirm, count=%d order=%v", n, *order)
 	}
 }
@@ -992,7 +992,7 @@ func TestCruiseFree_UserMentionDoesNotHandBack(t *testing.T) {
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupCruiseConfirming")); n != 1 {
 		t.Fatalf("confirmation line count=%d want 1 (order=%v)", n, *order)
 	}
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 1 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 1 {
 		t.Fatalf("expected a confirmed completion, count=%d order=%v", n, *order)
 	}
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")); n != 0 {
@@ -1150,7 +1150,7 @@ func TestCruiseFree_SwitchToggledOffMidTurnStops(t *testing.T) {
 		t.Fatalf("switch-off must hand the floor back to the user (count=%d want 1, order=%v)", n, *order)
 	}
 	// And it is NOT a confirmed completion.
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 0 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 0 {
 		t.Fatalf("switch-off must not be reported as a confirmed goal (count=%d)", n)
 	}
 }
@@ -1252,7 +1252,7 @@ func TestCruiseHost_PermanentConfirmFailureStops(t *testing.T) {
 	if n := countSystemLine(t, groupID, i18n.T(i18n.LocalizerForLocale(model.Language), "GroupDiscussionLimitReached")); n != 0 {
 		t.Fatalf("the turn must stop on the failure, not on the cap (order=%v)", *order)
 	}
-	if n := countSystemLine(t, groupID, "自动巡航：任务已确认完成"); n != 0 {
+	if n := countSystemLine(t, groupID, "无人值守：任务已确认完成"); n != 0 {
 		t.Fatalf("a failed confirmation must not write the cruise-complete line, count=%d", n)
 	}
 }

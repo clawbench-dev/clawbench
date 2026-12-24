@@ -496,6 +496,9 @@ func streamStartPayload(event ai.StreamEvent) any {
 	if event.StreamStart.SpeakerID != "" {
 		payload["agent_id"] = event.StreamStart.SpeakerID
 	}
+	if event.StreamStart.SessionID != "" {
+		payload[payloadKeySessionID] = event.StreamStart.SessionID
+	}
 	return payload
 }
 
@@ -663,6 +666,9 @@ func userMessagePayload(event ai.StreamEvent) any {
 	// away and back (the DB path), never while the reply was still streaming.
 	if event.UserMessage.Injected {
 		payload["injected"] = true
+	}
+	if event.UserMessage.SessionID != "" {
+		payload[payloadKeySessionID] = event.UserMessage.SessionID
 	}
 	return payload
 }

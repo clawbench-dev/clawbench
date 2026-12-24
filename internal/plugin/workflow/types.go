@@ -75,9 +75,6 @@ type Node struct {
 	ModeID         string `json:"modeId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	AllowQuestion  bool   `json:"allowQuestion,omitempty"`
-	// Clarify 让入口节点在运行开始时先跟用户聊清楚（规格 9.5.1）：
-	// 可以连续追问，聊够了输出结束标记才往下走；定时触发时自动失效。
-	Clarify bool `json:"clarify,omitempty"`
 
 	// script 节点。
 	ScriptLanguage string `json:"scriptLanguage,omitempty"`
@@ -87,18 +84,11 @@ type Node struct {
 	MaxRetries    int `json:"maxRetries,omitempty"`
 	RetryDelaySec int `json:"retryDelaySec,omitempty"`
 	TimeoutSec    int `json:"timeoutSec,omitempty"`
-
-	Confirm ConfirmConfig `json:"confirm"`
 }
 
-// ConfirmConfig 是节点上的确认点开关。
-//
-// 从前还有「打回目标」和「最多返工次数」两个配置项：打回哪个步骤、能回退
-// 几次都在图里定死。现在这两个决定都由用户在确认卡片上当场做（打回时选
-// 目标、点几次都行），图里只留「要不要停」这一个开关。
-type ConfirmConfig struct {
-	Enabled bool `json:"enabled"`
-}
+// 确认点不是逐节点配置，而是**交互模式下的固定行为**——每个节点成功产出后、
+// 走边之前都停一次，由用户在流转确认卡片上选同意 / 打回某一步 / 终止。
+// 无人值守时不问。
 
 // Edge 是从 From 到 To 的连线。
 type Edge struct {
@@ -141,11 +131,6 @@ const (
 
 // normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
 func (n Node) normalize() Node {
-	// 旧的「先聊清楚再开工」开关已并入「允许提问」：兼容老图，统一按允许提问
-	// 处理；保留 Clarify 标记只为让定时触发仍按旧行为跳过等待（见 engine.launch）。
-	if n.Clarify {
-		n.AllowQuestion = true
-	}
 	if n.MaxRetries < 0 {
 		n.MaxRetries = DefaultMaxRetries
 	}
@@ -219,16 +204,11 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
-	"allowQuestion", "clarify", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
-	"timeoutSec", "confirm",
+	"allowQuestion", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
+	"timeoutSec",
 }
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
-
-// confirmKeys 放行 confirm 里的键。rejectTo / maxReworks 是 retired 字段：
-// 配置里已经没有了（打回哪个步骤、能不能打回由用户在确认卡片上当场决定），
-// 但旧流程的 graph_json 里还存着，解码时忽略它们，不要因为多一个键就打不开。
-var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
 
 var conditionKeys = []string{"type", "prompt"}
 
@@ -248,11 +228,6 @@ func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, de
 		}
 		if err := rejectUnknownKeys(obj, kind, keys...); err != nil {
 			return err
-		}
-		if kind == "node" {
-			if err := rejectNested(obj["confirm"], "confirm", confirmKeys); err != nil {
-				return err
-			}
 		}
 		if kind == "edge" {
 			if err := rejectNested(obj["condition"], "condition", conditionKeys); err != nil {

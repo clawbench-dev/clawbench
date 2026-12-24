@@ -43,10 +43,10 @@ import type { NodeStatus, WorkflowRun } from './api'
 
 const props = defineProps<{
   run: WorkflowRun
-  rows: Array<{ nodeId: string; name: string; status: NodeStatus; error?: string; sessionId?: string }>
+  rows: Array<{ nodeId: string; name: string; status: NodeStatus; error?: string; sessionId?: string; execId?: string }>
 }>()
 
-const emit = defineEmits<{ 'open-node': [payload: { nodeId: string; name: string }] }>()
+const emit = defineEmits<{ 'open-node': [payload: { nodeId: string; name: string; execId?: string }] }>()
 
 const { t } = useI18n()
 const nodeTypes = { workflowNode: markRaw(WorkflowNodeView) } as unknown as Record<string, Component>
@@ -145,7 +145,7 @@ watch(viewport, () => {
 function onNodeClick(payload: { node: Node }) {
   const row = rowMap.value.get(payload.node.id)
   if (!row?.sessionId) return
-  emit('open-node', { nodeId: row.nodeId, name: row.name })
+  emit('open-node', { nodeId: row.nodeId, name: row.name, execId: row.execId || '' })
 }
 </script>
 

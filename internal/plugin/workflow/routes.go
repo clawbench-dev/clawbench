@@ -138,6 +138,9 @@ type runSummary struct {
 	Error        string `json:"error"`
 	StartedAt    string `json:"startedAt"`
 	FinishedAt   string `json:"finishedAt"`
+	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、提问跳过、
+	// 流转不确认），false = 交互式（每次流转前弹确认框）。定时触发默认 true。
+	Unattended bool `json:"unattended"`
 }
 
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
@@ -533,6 +536,17 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 			writeWorkflowError(w, r, err)
 			return
 		}
+	case "unattended":
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if err := SetRunUnattended(run.ID, in.Enabled); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
 	case "answer":
 		var in struct {
 			NodeID string `json:"nodeId"`
@@ -645,6 +659,7 @@ func toRunSummary(run *Run) runSummary {
 		TotalNodes: run.TotalNodes, DoneNodes: run.DoneNodes, SkippedNodes: run.SkippedNodes,
 		CurrentNode: run.CurrentNode, Round: run.Round, Error: run.Error,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+		Unattended: run.Unattended,
 	}
 }
 

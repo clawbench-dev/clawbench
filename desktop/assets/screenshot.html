@@ -1296,6 +1296,10 @@
          */
         function updateHoverAt(p) {
           if (!canPick) return
+          // A committed region is final: hovering no longer previews another
+          // window / control, so the lit hole stays on what the user picked.
+          // Right-click clears the region and brings the hover back.
+          if (sel) return
           if (hoverProbing) {
             hoverPendingPoint = p
             return
@@ -1308,6 +1312,8 @@
               // A newer probe took over while this one was in flight (a click
               // or a level switch): let that one draw, do not clobber it.
               if (hoverWindowSeq !== before + 1) return
+              // A region was committed while the probe was in flight.
+              if (sel) return
               if (!win) {
                 // No window under the pointer (empty desktop): the whole screen
                 // is the target, so a click selects fullscreen — there is no
@@ -1335,6 +1341,7 @@
 
         /** Element-level hover: smallest control under `p`, else the window. */
         function applyElementHover(p, win) {
+          if (sel) return
           const idx = elementAtPoint(p)
           if (idx >= 0) {
             const el = hoverElements[idx]
@@ -1392,10 +1399,9 @@
           drawDim()
           drawInk()
           showBar()
-          // Window level: the pointer is now inside the selection, so the
-          // hover outline has done its job. Control level keeps hovering so
-          // the next control can be picked straight away.
-          if (pickLevel !== 'element') clearHover()
+          // The region is committed now, so the hover preview is over at both
+          // levels: the next pick starts from clearing the region (right click).
+          clearHover()
           return true
         }
 
@@ -2328,13 +2334,19 @@
           e.preventDefault()
           if (document.activeElement === textInput) commitText()
           const p = point(e)
-          // Control level: a click picks the outlined control, even inside the
-          // current region — that is what the level exists for.
-          if (pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element') {
+          // Control level: a click picks the outlined control. Only before a
+          // region is committed — once one exists, hover is off and the region
+          // is final until right-click clears it.
+          if (!sel && pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element') {
             void commitHoverClick(p)
             return
           }
-          if (sel && inside(p)) {
+          if (sel) {
+            if (!inside(p)) {
+              // The region is committed: a press outside it no longer starts
+              // a new selection (right-click clears the region first).
+              return
+            }
             // Pressing an element that is already placed picks it and drags
             // it, whatever tool is active; pressing anywhere else draws, or
             // moves the region with the pointer tool.
@@ -2358,8 +2370,8 @@
             stage.setPointerCapture(e.pointerId)
             return
           }
-          // A press outside the selection starts a new one; the previous
-          // annotations belong to the previous region.
+          // No region yet: a press starts one; the previous annotations belong
+          // to the previous region.
           clearAnnotations()
           hidePicker()
           sel = { x: p.x, y: p.y, w: 0, h: 0 }
@@ -2376,13 +2388,12 @@
           const overBar = !!(e.target.closest && e.target.closest('#bar'))
           lastPointer = p
           // Hover outline (Snipaste): whatever window / control the pointer is
-          // over is outlined at once. Suppressed over the toolbar, while a
-          // region drag is in flight, and inside the current region at window
-          // level (there the region's own handles take over).
+          // over is outlined at once, but only until a region is committed.
+          // Once `sel` exists the region is final — hovering no longer lights
+          // another candidate, and the pointer's next pick needs a right-click
+          // to clear the region first. Suppressed over the toolbar too.
           if (!overBar) {
-            if (drag && mode === 'selecting') {
-              clearHover()
-            } else if (sel && inside(p) && pickLevel !== 'element') {
+            if (sel || (drag && mode === 'selecting')) {
               clearHover()
             } else {
               updateHoverAt(p)
@@ -2570,6 +2581,9 @@
             drawDim()
             hideBar()
             hint.hidden = false
+            // Clearing the region brings the hover picker back: from here the
+            // user can again point at a window / drag a new region.
+            if (canPick && lastPointer) updateHoverAt(lastPointer)
           } else {
             host && host.cancel()
           }
@@ -2849,6 +2863,7 @@
             sel = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }
             mode = 'idle'
             drag = null
+            clearHover()
             updateSelDom()
             drawDim()
             drawInk()

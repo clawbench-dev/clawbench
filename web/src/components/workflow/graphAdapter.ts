@@ -57,7 +57,6 @@ export function createNode(type: NodeType, index = 1): FlowNodeData {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false },
   }
   if (type === 'agent') {
     base.agentId = defaultAgentIdForNewNode()
@@ -159,7 +158,10 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
 
 /**
  * 补齐服务端可能省略的字段。后端用 `omitempty`，读回来的节点可能没有
- * `confirm` / `maxRetries` 等键；data 里必须有完整形状，配置面板才不用到处判空。
+ * `maxRetries` / `allowQuestion` 等键；data 里必须有完整形状，配置面板才不用到处判空。
+ *
+ * `confirm`（旧的「跑完要确认」）不再参与：确认点是交互模式下的固定行为。
+ * 老图的这个键读进来照旧忽略、保存时也不写（后端解码同样忽略它）。
  */
 export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; type: NodeType; name: string }): FlowNodeData {
   return {
@@ -177,7 +179,6 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     maxRetries: data.maxRetries ?? 0,
     retryDelaySec: data.retryDelaySec ?? 2,
     timeoutSec: data.timeoutSec ?? (data.type === 'script' ? 900 : 1800),
-    confirm: { enabled: data.confirm?.enabled ?? false },
   }
 }
 

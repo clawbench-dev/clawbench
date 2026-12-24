@@ -26,6 +26,7 @@ function runWith(nodeStatus: string) {
     },
     nodes: [
       {
+        id: 'exec-1',
         nodeId: 'a',
         nodeName: '执行',
         agentId: 'ag',
@@ -203,7 +204,7 @@ describe('RunStructure output rendering', () => {
     expect(wrapper.emitted('open-node')).toBeUndefined()
 
     await wrapper.find('[data-action="workflow-open-node"]').trigger('click')
-    expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '执行' }]])
+    expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '执行', execId: 'exec-1' }]])
   })
 
   // 折叠态用行尾省略号（line-clamp），不再铺渐变色遮罩。
@@ -221,5 +222,64 @@ describe('RunStructure output rendering', () => {
     expect(sfc).toMatch(/\.wf-output-box\.is-collapsed \.wf-output-md \{[\s\S]*?-webkit-line-clamp: 4[\s\S]*?\}/)
     expect(sfc).toContain('max-height: none')
     expect(sfc).not.toMatch(/\.wf-output-box\.is-collapsed \{/)
+  })
+})
+
+describe('RunStructure lists every execution in time order', () => {
+  // 环路里同一个节点跑几遍就列几行，顺序就是当时发生的顺序（服务端已按
+  // started_at 排好序，前端不重排、不按节点合并）。
+  function loopRun() {
+    const run = runWith('succeeded')
+    run.nodes = [
+      { id: 'e1', nodeId: 'a', nodeName: '甲', agentId: 'ag', status: 'succeeded', iteration: 0, attempt: 0, execSeq: 0, output: 'a 第一次', error: '', sessionId: 's-a1', startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:00:01Z' },
+      { id: 'e2', nodeId: 'b', nodeName: '乙', agentId: 'ag', status: 'succeeded', iteration: 0, attempt: 0, execSeq: 0, output: 'b 第一次', error: '', sessionId: 's-b1', startedAt: '2026-01-01T00:00:02Z', finishedAt: '2026-01-01T00:00:03Z' },
+      { id: 'e3', nodeId: 'a', nodeName: '甲', agentId: 'ag', status: 'succeeded', iteration: 1, attempt: 0, execSeq: 0, output: 'a 第二次', error: '', sessionId: 's-a2', startedAt: '2026-01-01T00:00:04Z', finishedAt: '2026-01-01T00:00:05Z' },
+    ] as unknown as typeof run.nodes
+    return run
+  }
+
+  it('renders one row per execution instead of one row per node', () => {
+    const wrapper = mount(RunStructure, {
+      props: { run: loopRun() },
+      global: { stubs: { RunGraph: true } },
+    })
+    const rows = wrapper.findAll('.wf-structure-row')
+    expect(rows.length).toBe(3)
+    expect(rows.map((r) => r.attributes('data-node-id'))).toEqual(['a', 'b', 'a'])
+    expect(rows.map((r) => r.attributes('data-exec-id'))).toEqual(['e1', 'e2', 'e3'])
+    expect(rows[0].text()).toContain('a 第一次')
+    expect(rows[2].text()).toContain('a 第二次')
+    // 跑过不止一次的节点，行上带轮次，看得清是第几次。
+    expect(rows[2].find('.wf-structure-round').exists()).toBe(true)
+    expect(rows[1].find('.wf-structure-round').exists()).toBe(false)
+  })
+
+  it('passes the execution id when entering that execution’s session', async () => {
+    const wrapper = mount(RunStructure, {
+      props: { run: loopRun() },
+      global: { stubs: { RunGraph: true } },
+    })
+    await wrapper.findAll('[data-action="workflow-open-node"]')[2].trigger('click')
+    expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '甲', execId: 'e3' }]])
+  })
+
+  it('keeps a pending row for a node that has not run yet', () => {
+    const run = loopRun()
+    run.graph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '甲', agentId: 'ag', prompt: 'x' },
+        { id: 'z', type: 'agent', name: '丙', agentId: 'ag', prompt: 'x' },
+      ],
+      edges: [],
+    } as unknown as typeof run.graph
+    const wrapper = mount(RunStructure, {
+      props: { run },
+      global: { stubs: { RunGraph: true } },
+    })
+    const rows = wrapper.findAll('.wf-structure-row')
+    expect(rows.length).toBe(4)
+    expect(rows[3].attributes('data-node-id')).toBe('z')
+    expect(rows[3].attributes('data-status')).toBe('pending')
   })
 })

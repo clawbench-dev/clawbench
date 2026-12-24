@@ -85,7 +85,7 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 		"description": "先问再做再评",
 		"graph": map[string]any{
 			"nodes": []map[string]any{
-				{"id": "n1", "type": "agent", "name": "澄清", "agentId": "a1", "prompt": "问清楚", "clarify": true},
+				{"id": "n1", "type": "agent", "name": "澄清", "agentId": "a1", "prompt": "问清楚", "allowQuestion": true},
 				{"id": "n2", "type": "agent", "name": "执行", "agentId": "a1", "prompt": "做"},
 				{"id": "n3", "type": "agent", "name": "评审", "agentId": "a2", "prompt": "评"},
 			},
@@ -118,9 +118,11 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 	// 显式字段原样带过去。
 	first := nodes[0].(map[string]any)
 	require.Equal(t, "a1", first["agentId"])
-	require.Equal(t, true, first["clarify"])
+	require.Equal(t, true, first["allowQuestion"])
 	// 未填的可选字段不进 JSON（后端拒绝未知键，也不该塞零值）。
 	require.NotContains(t, first, "model")
+	// 已删除的节点级「跑完要确认」不再出现在 schema 里（确认点是交互模式的
+	// 固定行为，不是逐节点配置）。
 	require.NotContains(t, first, "confirm")
 }
 
@@ -276,7 +278,7 @@ func TestWorkflowToolsExposeSchema(t *testing.T) {
 		require.NoError(t, err)
 		schema := string(raw)
 		// 模型靠 schema 知道图长什么样：节点字段和连线字段都要出现。
-		for _, key := range []string{"agentId", "prompt", "clarify", "from", "to", "condition"} {
+		for _, key := range []string{"agentId", "prompt", "allowQuestion", "from", "to", "condition"} {
 			require.Contains(t, schema, `"`+key+`"`, "schema 缺少字段 %s", key)
 		}
 		return

@@ -262,6 +262,9 @@ func newSleepRun(t *testing.T, id string) (*Run, *sleepExec) {
 // shell；这里整体换掉 execute）。
 func spawnFake(t *testing.T, run *Run, fn func(context.Context, nodeStart) nodeOutcome, concurrency int) *engine {
 	t.Helper()
+	// 并发 / 调度用例看的是「怎么调度」，不是「什么时候停下来等人」；交互模式
+	// 会停在每个节点的流转确认点（由 newInteractiveEngine 的用例专门验证）。
+	run.Unattended = true
 	e := newEngine(run, "/tmp/proj", "sess-run")
 	e.execute = fn
 	e.concurrency = concurrency

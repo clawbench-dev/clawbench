@@ -50,13 +50,16 @@ func emitUser(projectPath, runSessionID, text string) {
 	streamHooks.user(projectPath, runSessionID, text)
 }
 
-// emitNodeUser 写一条归属于某个节点的用户消息（节点追问 / 回答），让节点
-// 会话视图能按 speaker 过滤出完整对话。
-func emitNodeUser(projectPath, runSessionID, speakerID, text string) {
+// emitNodeUser 写一条节点会话里的用户消息（追问 / 回答）。
+//
+// **落库在节点会话自己身上**（第三个参数就是那条节点会话），事件仍广播在运行
+// 会话上：运行总览屏订阅的是运行会话，用户发出去的那句话要立刻出现在他眼前。
+// 一次执行一条会话之后，节点会话才是这条对话的主人。
+func emitNodeUser(projectPath, runSessionID, nodeSessionID, text string) {
 	if text == "" {
 		return
 	}
-	streamHooks.nodeUser(projectPath, runSessionID, speakerID, text)
+	streamHooks.nodeUser(projectPath, runSessionID, nodeSessionID, text)
 }
 
 func defaultSystemMessage(projectPath, runSessionID, text string) {
@@ -83,15 +86,15 @@ func defaultUserMessage(projectPath, runSessionID, text string) {
 	})
 }
 
-func defaultNodeUserMessage(projectPath, runSessionID, speakerID, text string) {
-	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", runSessionID, "user", text, nil, false, "", speakerID)
+func defaultNodeUserMessage(projectPath, runSessionID, nodeSessionID, text string) {
+	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", nodeSessionID, "user", text, nil, false, "", nodeSessionID)
 	if err != nil {
-		slog.Warn("workflow: write node user message failed", "session", runSessionID, "err", err)
+		slog.Warn("workflow: write node user message failed", "session", nodeSessionID, "err", err)
 		return
 	}
 	ws.EmitToSession(runSessionID, ai.StreamEvent{
 		Type:        "user_message",
-		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, SpeakerID: speakerID},
+		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, SpeakerID: nodeSessionID, SessionID: nodeSessionID},
 	})
 }
 
@@ -172,8 +175,12 @@ const (
 
 // confirmCardInput 是 WorkflowConfirm 块的 input（前端契约）。
 type confirmCardInput struct {
-	RunID   string `json:"runId"`
-	NodeID  string `json:"nodeId"`
+	RunID  string `json:"runId"`
+	NodeID string `json:"nodeId"`
+	// ExecID 是这次执行那行 workflow_run_nodes 的 id。一次执行一条会话之后，
+	// 同一节点可能有多张确认卡；节点视图靠它认出「这张卡属于我正在看的那次
+	// 执行」，不会把别的轮次的卡一起摆出来。
+	ExecID  string `json:"execId,omitempty"`
 	Title   string `json:"title"`
 	Preview string `json:"preview"`
 	// RejectTargets 是打回可选的步骤（这个节点的上游专家节点）。打回目标不再
@@ -195,9 +202,8 @@ func writeCardMessage(projectPath, runSessionID string, block model.ContentBlock
 }
 
 func defaultCardMessage(projectPath, sessionID string, block model.ContentBlock) (int64, error) {
-	// 落库用对象信封（{"blocks":[…]}）：裸数组是早期形状，前端把整段 JSON 当
-	// 正文渲染，卡片在刷新后会消失。信封里没有 metadata——卡片消息不是模型
-	// 回复，没有生成信息可带。
+	// 落库用对象信封（{"blocks":[…]}）。信封里没有 metadata——卡片消息不是
+	// 模型回复，没有生成信息可带。
 	content, err := marshalBlocks([]model.ContentBlock{block}, `{"blocks":[]}`)
 	if err != nil {
 		return 0, err

@@ -3505,9 +3505,12 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 		// user_message (the hub drops it with reason=no_subscribers), so this
 		// payload is what builds the bubble. Without the attachments a queued
 		// image message rendered as text only.
+		// 问题也在同一个会话集合里找：工作流节点轮的提问落在节点会话里。
+		qArgs := append(liveStreamSessionArgs(sessionID), states[i].MessageID)
 		if qErr := store.ReadDB().QueryRow(
-			"SELECT id, content, files FROM chat_history WHERE session_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
-			sessionID, states[i].MessageID,
+			"SELECT id, content, files FROM chat_history WHERE session_id IN ("+liveStreamSessionInClause(sessionID)+
+				") AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
+			qArgs...,
 		).Scan(&qID, &qContent, &qFilesJSON); qErr == nil {
 			states[i].QuestionID = qID
 			states[i].QuestionContent = qContent
@@ -3523,9 +3526,14 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 // first) and closes its cursor before returning, so the caller may issue further
 // queries without holding a read-pool connection.
 func queryLiveStreamRows(sessionID string) []ws.LiveStreamState {
+	// 工作流运行会话的流式行落在**节点会话**里（一次执行一条会话），所以它的
+	// 订阅补发要跨会话查：只查运行会话自己的 chat_history 永远查不到，运行中
+	// 切过来或者重连回来就看不到那个正在生成的气泡。
 	rows, err := store.ReadDB().Query(
-		"SELECT id, COALESCE(agent_id, '') FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 1 ORDER BY id DESC",
-		sessionID,
+		`SELECT id, COALESCE(agent_id, '') FROM chat_history
+		  WHERE session_id IN (`+liveStreamSessionInClause(sessionID)+`)
+		    AND role = 'assistant' AND streaming = 1 ORDER BY id DESC`,
+		liveStreamSessionArgs(sessionID)...,
 	)
 	if err != nil {
 		return nil

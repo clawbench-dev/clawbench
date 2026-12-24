@@ -922,6 +922,9 @@ type StreamEvent struct {
 // anchored to the authoritative DB row id.
 type StreamStartData struct {
 	MessageID int64 `json:"message_id"`
+	// SessionID is the session the streaming row was written to (see
+	// UserMessageData.SessionID for why the envelope's id can differ).
+	SessionID string `json:"session_id,omitempty"`
 	// SpeakerID is the group-member session row id that produced this stream
 	// (empty for ordinary single-agent turns). It is NOT a real agent id: it
 	// identifies the speaker for attribution/rendering in a group chat.
@@ -1069,6 +1072,12 @@ type UserMessageData struct {
 	// SpeakerID attributes a user message to a workflow node session (node chat
 	// / answer cards), so live node views can filter it without a reload.
 	SpeakerID string `json:"speakerId,omitempty"`
+	// SessionID is the session the row was WRITTEN TO. A workflow node turn
+	// persists to its own node session while broadcasting on the run session
+	// (see TurnSpec.PersistSessionID), so the envelope's session_id is not where
+	// the message lives. Carrying it lets a live view filter exactly like it
+	// does after a reload, where the aggregate query stamps the same field.
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // QueueReorderedData announces the new manual order of a session's queue.

@@ -436,14 +436,14 @@ ACPAuthRequired: '专家尚未登录。请在终端执行一次 `{{.Command}}`�
 ACPAuthRequiredGeneric: '专家尚未登录：请先在终端用它的 CLI 登录一次，然后重试。'
 GroupYourTurn: 轮到用户发言
 GroupDiscussionLimitReached: 成员间讨论次数达到上限
-GroupCruiseConfirming: '自动巡航：系统正在向成员确认任务完成情况'
-GroupCruiseSatisfied: '自动巡航：任务已确认完成，共 {{.Rounds}} 次发言'
-# 单聊自动巡航的系统行（写入时按当前语言本地化并持久化）。
-CruiseConfirming: '自动巡航：正在确认任务完成情况'
-CruiseSatisfied: '自动巡航：任务已确认完成，共 {{.Rounds}} 轮'
-CruiseMaxRounds: '自动巡航：已达确认轮数上限'
+GroupCruiseConfirming: '无人值守：系统正在向成员确认任务完成情况'
+GroupCruiseSatisfied: '无人值守：任务已确认完成，共 {{.Rounds}} 次发言'
+# 单聊无人值守（原「自动巡航」）的系统行（写入时按当前语言本地化并持久化）。
+CruiseConfirming: '无人值守：正在确认任务完成情况'
+CruiseSatisfied: '无人值守：任务已确认完成，共 {{.Rounds}} 轮'
+CruiseMaxRounds: '无人值守：已达确认轮数上限'
 # 内置专家一轮用完步数预算时的系统行。写入时按当前语言本地化并持久化，
-# 与巡航的系统行同一类。
+# 与无人值守的系统行同一类。
 BuiltinMaxRoundsNotice: '本轮已达到 {{.Rounds}} 轮模型往返上限，专家已提前收尾。回复「继续」可接着做。'
 BuiltinMaxToolCallsNotice: '本轮已达到 {{.ToolCalls}} 次工具调用上限，专家已提前收尾。回复「继续」可接着做。'
 BuiltinTruncatedNotice: '这条回复达到模型单次输出上限，内容可能不完整。回复「继续」可以让它接着写。'

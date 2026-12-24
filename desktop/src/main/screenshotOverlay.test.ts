@@ -585,9 +585,14 @@ describe('screenshot picker document', () => {
     // A click with no drag commits the hovered candidate; a real drag stays
     // the manual region selection.
     expect(html).toContain('void commitHoverClick(p).then(')
-    // At window level hover is suppressed inside the current region (its
-    // handles take over); at control level it keeps working there.
-    expect(html).toContain("else if (sel && inside(p) && pickLevel !== 'element')")
+    // A committed region is final: hover stops (both levels), a press outside
+    // the region does not start a new selection, and only right-click clearing
+    // the region brings the hover picker back.
+    expect(html).toContain('if (sel || (drag && mode === \'selecting\')) {')
+    expect(html).toMatch(/function updateHoverAt\(p\) \{[^}]*if \(sel\) return/)
+    expect(html).toContain("if (!sel && pickLevel === 'element' && hoverTarget && hoverTarget.kind === 'element')")
+    expect(html).toMatch(/if \(sel\) \{\n\s*if \(!inside\(p\)\) \{/)
+    expect(html).toContain('if (canPick && lastPointer) updateHoverAt(lastPointer)')
     // Hover highlight is a lit hole in the dim mask, not an outline: the
     // pickBox carries no border, and the dim mask reads the hover target as
     // its hole when nothing is selected yet (Snipaste-style).

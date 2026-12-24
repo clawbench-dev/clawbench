@@ -148,7 +148,7 @@ func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
 		RunTurn: func(prompt string) DrainResult {
 			calls++
 			// The confirmation prompt must carry the shared marker.
-			assert.Contains(t, prompt, "[自动巡航·完成确认]")
+			assert.Contains(t, prompt, "[无人值守·完成确认]")
 			return DrainResult{MsgID: 6}
 		},
 	})

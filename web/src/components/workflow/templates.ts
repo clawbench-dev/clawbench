@@ -69,7 +69,6 @@ function agentNode(id: string, name: string, x: number, y: number, prompt: strin
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false },
   }
 }
 

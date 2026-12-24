@@ -795,6 +795,10 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     input         TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL,
     wait_reason   TEXT NOT NULL DEFAULT '',
+    -- unattended=1 表示这次运行是无人值守：审批自动通过、节点提问跳过、
+    -- 流转不确认（修改意见由 AI 自己决定什么时候往下走）。定时触发的运行
+    -- 建出来就是 1；手动运行默认 0，执行中可以临时打开，只管这一次运行。
+    unattended    INTEGER NOT NULL DEFAULT 0,
     trigger       TEXT NOT NULL DEFAULT 'manual',
     trigger_ref   TEXT NOT NULL DEFAULT '',
     session_id    TEXT NOT NULL DEFAULT '',

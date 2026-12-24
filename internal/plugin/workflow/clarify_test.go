@@ -28,7 +28,7 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", Clarify: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
@@ -40,7 +40,7 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	exec := &fakeExec{seq: map[string][]nodeOutcome{
 		"c": {
 			{Status: NodeWaitingInput, Asked: true},
-			{Status: NodeSucceeded, Output: "目标已确认。\n<clawbench-clarify-done/>"},
+			{Status: NodeSucceeded, Output: "目标已确认。\n" + clarifyDoneBlock()},
 		},
 	}}
 	e := newFakeEngine(t, run, exec)
@@ -71,7 +71,7 @@ func TestEngine_AllowQuestionHasNoRoundCap(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", Clarify: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
@@ -82,7 +82,7 @@ func TestEngine_AllowQuestionHasNoRoundCap(t *testing.T) {
 	run.State.ensure()
 	// 已经问过很多轮：旧实现会在第 5 轮强制收尾，新实现仍继续等用户回答。
 	run.State.AskCounts["c"] = 20
-	run.Manual = map[string]string{"c": "做一个登录页"}
+	run.State.Manual = map[string]string{"c": "做一个登录页"}
 	require.NoError(t, updateRun(run.ID, runUpdate{State: &run.State}))
 
 	exec := &fakeExec{seq: map[string][]nodeOutcome{
@@ -101,7 +101,7 @@ func TestEngine_ClarifySkippedForScheduledRun(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "c", Type: NodeTypeAgent, Name: "澄清", Clarify: true},
+		{ID: "c", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: true},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
 	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}

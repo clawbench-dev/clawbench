@@ -34,23 +34,19 @@ func recordCards(t *testing.T) *cardRecorder {
 	return rec
 }
 
-// confirmGraph：s → a → b（a 开确认；打回目标由用户在卡片上当场选，图里没有）。
+// confirmGraph：s → a → b。交互模式下每个节点成功产出后都会停在流转确认点
+// （确认不再是节点级配置）。
 func confirmGraph() Graph {
 	g := lineGraph("s", "a", "b")
-	g = g.normalized()
-	for i := range g.Nodes {
-		if g.Nodes[i].ID == "a" {
-			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true}
-		}
-	}
-	return g
+	return g.normalized()
 }
 
+// runAndWaitApproval 用交互模式跑一遍：每个节点成功产出后停在流转确认点。
 func runAndWaitApproval(t *testing.T, run *Run, exec *fakeExec) *cardRecorder {
 	t.Helper()
-	quietStreams(t)
+	// quietStreams 在 newInteractiveEngine 里跑，所以卡片的接缝要在它之后装。
+	e := newInteractiveEngine(t, run, exec)
 	rec := recordCards(t)
-	e := newFakeEngine(t, run, exec)
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunWaitingApproval, res.status, "确认点应停在 waiting_approval")
 	return rec
@@ -76,47 +72,72 @@ func TestConfirm_EntersWaitingAndWritesCard(t *testing.T) {
 	exec := &fakeExec{results: map[string]nodeOutcome{}}
 	rec := runAndWaitApproval(t, run, exec)
 
-	// 停在确认点：节点 waiting_approval，运行 waiting_approval，且没走 a 的出边。
-	require.Equal(t, NodeWaitingApproval, run.State.NodeStatuses["a"])
-	require.False(t, run.State.Verdicts["ea"], "确认前不应判定出边")
-	require.Equal(t, []string{"s", "a"}, exec.calls, "下游 b 不能先跑")
+	// 交互模式下每个节点跑完都停：第一个节点 s 之前没有上游可以打回，所以
+	// 卡片的打回候选是空的（界面据此不显示打回按钮）。
+	require.Equal(t, NodeWaitingApproval, run.State.NodeStatuses["s"])
+	require.False(t, run.State.Verdicts["es"], "确认前不应判定出边")
+	require.Equal(t, []string{"s"}, exec.calls, "后面的节点不能先跑")
 
 	require.Len(t, rec.blocks, 1)
 	in := decodeCard(t, rec.blocks[0])
 	require.Equal(t, run.ID, in.RunID)
-	require.Equal(t, "a", in.NodeID)
-	require.Contains(t, in.Title, "a")
-	// 打回候选是上游专家步骤（这里是 s），用户点打回时从里面选。
-	require.Len(t, in.RejectTargets, 1)
-	require.Equal(t, "s", in.RejectTargets[0].ID)
-	require.Equal(t, "s", in.RejectTargets[0].Name)
+	require.Equal(t, "s", in.NodeID)
+	require.Contains(t, in.Title, "s")
+	require.Empty(t, in.RejectTargets, "第一个节点没有上游专家组可打回")
 
 	// 记录状态也是 waiting_approval。
-	row, err := latestRunNode(run.ID, "a", 0)
+	row, err := latestRunNode(run.ID, "s", 0)
 	require.NoError(t, err)
 	require.Equal(t, NodeWaitingApproval, row.Status)
 }
 
-// 定时触发（无人值守）不计确认点：没人能点通过，停下来只会卡到等待超时。
+// 第二个节点停下来时：打回候选是它上游的专家步骤。
+func TestConfirm_SecondNodeListsUpstreamTargets(t *testing.T) {
+	useFixtureDB(t)
+	g := confirmGraph()
+	run := &Run{ID: "r2", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newInteractiveEngine(t, run, exec)
+	e.drive(context.Background(), run)
+	// 放行 s，a 跑完后停在它的确认点。
+	resumeAfterApproval(run, "s")
+
+	rec := recordCards(t)
+	run.Status = RunRunning
+	e2 := newInteractiveEngine(t, run, exec)
+	rec = recordCards(t)
+	res := e2.drive(context.Background(), run)
+	require.Equal(t, RunWaitingApproval, res.status, "a 跑完要停在确认点")
+
+	require.Len(t, rec.blocks, 1)
+	in := decodeCard(t, rec.blocks[0])
+	require.Equal(t, "a", in.NodeID)
+	require.Len(t, in.RejectTargets, 1, "只有上游专家 s 能当打回目标")
+	require.Equal(t, "s", in.RejectTargets[0].ID)
+}
+
+// 无人值守不计流转确认点：没人能点「同意 / 打回 / 终止」，停下来只会卡到
+// 等待超时。定时触发的运行建出来就是无人值守，一路跑完。
 func TestConfirm_SkippedForScheduledRun(t *testing.T) {
 	useFixtureDB(t)
 	g := confirmGraph()
-	require.False(t, needsConfirm(*nodeByID(g, "a"), &Run{Trigger: TriggerCron}), "定时跑不该停确认点")
-	require.True(t, needsConfirm(*nodeByID(g, "a"), &Run{Trigger: TriggerManual}), "手动跑照常停")
-	require.False(t, needsConfirm(*nodeByID(g, "b"), &Run{Trigger: TriggerManual}), "没开确认的节点不停")
+	require.False(t, needsFlowConfirm(&Run{Unattended: true}), "无人值守不停确认点")
+	require.True(t, needsFlowConfirm(&Run{}), "交互式每个节点成功后都停")
 
 	quietStreams(t)
 	rec := recordCards(t)
 	run := &Run{
 		ID: "rc", WorkflowID: "wf", WorkflowName: "定时确认", Snapshot: g, Status: RunRunning,
-		Trigger: TriggerCron, TriggerRef: "7", TotalNodes: len(g.Nodes),
+		Trigger: TriggerCron, TriggerRef: "7", TotalNodes: len(g.Nodes), Unattended: true,
 	}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{}}
 	e := newFakeEngine(t, run, exec)
 	res := e.drive(context.Background(), run)
 
-	require.NotEqual(t, RunWaitingApproval, res.status, "定时跑不该停在待确认")
+	require.NotEqual(t, RunWaitingApproval, res.status, "无人值守不该停在待确认")
 	require.Empty(t, rec.blocks, "不该写确认卡")
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"], "确认点自动当作通过")
 	require.Equal(t, []string{"s", "a", "b"}, exec.calls, "应一路跑完")
@@ -165,7 +186,7 @@ func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
 	// 上游 s 的出边也要清（它要重跑）。
 	require.False(t, run.State.Verdicts["es"])
 	// 人工意见带给目标节点。
-	require.Equal(t, "再检查一遍", run.Manual["s"])
+	require.Equal(t, "再检查一遍", run.State.Manual["s"])
 	require.Equal(t, RunRunning, run.Status)
 }
 
@@ -190,8 +211,8 @@ func TestConfirm_RejectHasNoReworkCap(t *testing.T) {
 		require.Equal(t, RunRunning, run.Status)
 	}
 	// 每轮的意见都累加进目标节点的补充（下一轮提示词能看到前面说过什么）。
-	require.Contains(t, run.Manual["s"], "第 1 次意见")
-	require.Contains(t, run.Manual["s"], "第 5 次意见")
+	require.Contains(t, run.State.Manual["s"], "第 1 次意见")
+	require.Contains(t, run.State.Manual["s"], "第 5 次意见")
 }
 
 // 打回目标由用户当场选：必须给目标、目标必须存在、必须是本节点的上游专家节点。
@@ -246,7 +267,7 @@ func TestConfirm_CardInputRoundTripsThroughContent(t *testing.T) {
 		},
 		Done: false,
 	}
-	// 生产写卡片走 defaultCardMessage：对象信封（{"blocks":[…]}）。裸数组会让
+	// 生产写卡片走 defaultCardMessage：对象信封（{"blocks":[…]}）。
 	// 前端把整段 JSON 当正文渲染，刷新后卡片消失——这里按同一形状断言。
 	content, err := marshalBlocks([]model.ContentBlock{block}, `{"blocks":[]}`)
 	require.NoError(t, err)
@@ -408,7 +429,6 @@ func insertWorkflowChatTables(t *testing.T) {
 // 脚本节点不在候选里。
 func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
 	useFixtureDB(t)
-	rec := recordCards(t)
 	// s(脚本) → m(专家) → a(确认) → b
 	g := Graph{
 		Version: 1,
@@ -416,11 +436,12 @@ func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
 		Edges:   []Edge{edge("e1", "s", "m"), edge("e2", "m", "a"), edge("e3", "a", "b")},
 	}
 	g = g.normalized()
-	g.Nodes[2].Confirm = ConfirmConfig{Enabled: true}
 	run := &Run{ID: "r1", SessionID: "s", Snapshot: g}
 	e := newFakeEngine(t, run, &fakeExec{})
+	// 卡片接缝要在引擎构造（它会调 quietStreams 抹掉接缝）之后装上。
+	rec := recordCards(t)
 	e.projectPath = "/tmp/p"
-	e.writeConfirmCard(run, *nodeByID(g, "a"), "很长的产出")
+	e.writeConfirmCard(run, *nodeByID(g, "a"), "", "很长的产出")
 
 	require.Len(t, rec.blocks, 1)
 	in := decodeCard(t, rec.blocks[0])

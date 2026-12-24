@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
+
+	"clawbench/internal/model"
 )
 
 // store_test.go 用内存 SQLite 建三张表，验证读写与条件写回。
@@ -32,6 +34,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 	id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_name TEXT NOT NULL DEFAULT '',
 	project_id INTEGER NOT NULL DEFAULT 0, snapshot_json TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}',
 	input TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, wait_reason TEXT NOT NULL DEFAULT '',
+	unattended INTEGER NOT NULL DEFAULT 0,
 	trigger TEXT NOT NULL DEFAULT 'manual', trigger_ref TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
 	total_nodes INTEGER NOT NULL DEFAULT 0, done_nodes INTEGER NOT NULL DEFAULT 0, skipped_nodes INTEGER NOT NULL DEFAULT 0,
 	current_node TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
@@ -240,6 +243,7 @@ func quietStreams(t *testing.T) {
 	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
+	streamHooks.card = func(_, _ string, _ model.ContentBlock) (int64, error) { return 0, nil }
 	t.Cleanup(func() { streamHooks = old })
 }
 
@@ -255,6 +259,10 @@ func newFakeEngine(t *testing.T, run *Run, exec *fakeExec) *engine {
 func newFakeEngineAt(t *testing.T, run *Run, exec *fakeExec, concurrency int) *engine {
 	t.Helper()
 	quietStreams(t)
+	// 绝大多数引擎用例验证的是「怎么调度」，不是「什么时候停下来等人」。
+	// 交互模式会停在每个节点的流转确认点（那由 newInteractiveEngine 的用例
+	// 专门验证），这里默认按无人值守跑。
+	run.Unattended = true
 	e := newEngine(run, "/tmp/proj", "sess-run")
 	e.execute = exec.run
 	e.concurrency = concurrency
@@ -262,6 +270,14 @@ func newFakeEngineAt(t *testing.T, run *Run, exec *fakeExec, concurrency int) *e
 	e.state = &run.State
 	e.mu.Unlock()
 	run.State.ensure()
+	return e
+}
+
+// newInteractiveEngine 是交互模式的引擎（每次流转前停在确认点）。
+func newInteractiveEngine(t *testing.T, run *Run, exec *fakeExec) *engine {
+	t.Helper()
+	e := newFakeEngineAt(t, run, exec, 1)
+	run.Unattended = false
 	return e
 }
 
@@ -587,7 +603,7 @@ func TestBuildPrompt_IncludesManual(t *testing.T) {
 	useFixtureDB(t)
 	g := lineGraph("a").normalized()
 	run := &Run{ID: "rm", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
-	run.Manual = map[string]string{"a": "按 A 方案做"}
+	run.State.Manual = map[string]string{"a": "按 A 方案做"}
 	e := newEngine(run, "/tmp/proj", "sess")
 	run.State.ensure()
 

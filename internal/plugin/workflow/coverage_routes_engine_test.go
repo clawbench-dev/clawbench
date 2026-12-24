@@ -127,7 +127,16 @@ func TestRoutes_RunActions(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
 	require.NotEmpty(t, started.RunID)
+	// 手动运行默认交互式：第一个脚本节点跑完就停在流转确认点。
 	done := waitRunSettled(t, started.RunID)
+	require.Equal(t, RunWaitingApproval, done.Status, "error=%s", done.Error)
+
+	// 把它切成无人值守 → 继续跑完。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/unattended", project, map[string]any{"enabled": true}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "approve"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, started.RunID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
 	// 列表过滤与错误方法。
@@ -175,7 +184,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	// 暂停 → 继续。
 	pausedRun := &Run{
 		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
-		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1,
+		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1, Unattended: true,
 	}
 	require.NoError(t, insertRun(pausedRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+pausedRun.ID+"/pause", project, nil))
@@ -201,7 +210,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	// 回答问题 → 继续跑完。
 	answerRun := &Run{
 		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunWaitingInput,
-		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1,
+		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1, Unattended: true,
 	}
 	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
 	require.NoError(t, insertRun(answerRun))
@@ -512,13 +521,13 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Contains(t, res.errMsg, "没有可走的失败分支")
 	require.Equal(t, "", e2.nodeFailureDetail(s2, "a"))
 
-	// nodeAsked 的各种组合。
+	// nodeAsked 的判定只看节点开关与执行结局（模式决定的是 Interactive）。
 	n := Node{ID: "a", AllowQuestion: true}
-	require.False(t, nodeAsked(Node{ID: "a", Clarify: true}, &Run{Trigger: TriggerCron}, nodeOutcome{Status: NodeWaitingInput}))
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeWaitingInput}))
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(Node{ID: "a"}, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded}))
+	require.True(t, nodeAsked(Node{ID: "a", AllowQuestion: true}, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	require.False(t, nodeAsked(Node{ID: "a"}, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 
 	// finishEngineRun 终态写 finished_at；非终态不写。
 	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}

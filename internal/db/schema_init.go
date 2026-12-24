@@ -1531,6 +1531,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
 		return fmt.Errorf("failed to create workflows source index: %w", err)
 	}
+	// workflow_runs.unattended：运行级「无人值守」开关。老库没有这一列；老运行
+	// 一律按 0（交互式）处理，定时触发的那些在首次读取时按 trigger 兜底（见
+	// Run.Unattended 的注释）。
+	{
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='unattended'").Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflow_runs ADD COLUMN unattended INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return fmt.Errorf("failed to add workflow_runs.unattended column: %w", err)
+			}
+		}
+	}
 	// forge_sync_state split the single `watermark` column into one cursor per
 	// item type. The split is what stops the PR half of a sync (which cannot be
 	// time-filtered on GitHub and therefore walks the whole history every pass)

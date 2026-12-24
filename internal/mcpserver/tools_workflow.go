@@ -24,14 +24,6 @@ func init() {
 
 // ---------- 图输入（给模型的 schema）----------
 
-// workflowConfirmInput 对应 Node.confirm。
-//
-// 只有「要不要停」这一个开关：打回哪个步骤、能不能打回，都由用户在确认
-// 卡片上当场决定，不写进图里。定时触发的运行会自动跳过确认点。
-type workflowConfirmInput struct {
-	Enabled bool `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点停下等用户确认（通过/打回/终止）；定时任务里自动失效"`
-}
-
 // workflowConditionInput 对应 Edge.condition。
 type workflowConditionInput struct {
 	Type   string `json:"type" jsonschema:"条件类型：none（默认，无条件）或 prompt（按上一步输出是否符合提示词条件）"`
@@ -40,22 +32,24 @@ type workflowConditionInput struct {
 
 // workflowNodeInput 对应 types.Node。
 type workflowNodeInput struct {
-	ID             string                `json:"id" jsonschema:"节点 id，图内唯一（如 n1、clarify）"`
-	Type           string                `json:"type" jsonschema:"节点类型：agent（专家执行）或 script（跑脚本）"`
-	Name           string                `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
-	X              float64               `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
-	Y              float64               `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
-	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
-	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
-	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
-	AllowQuestion  bool                  `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务里会自动失效）"`
-	Clarify        bool                  `json:"clarify,omitempty" jsonschema:"入口节点专用：开跑先跟用户多轮聊清楚再往下走（一般只开在第一步）"`
-	ScriptLanguage string                `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
-	Script         string                `json:"script,omitempty" jsonschema:"script 节点必填：脚本内容"`
-	MaxRetries     int                   `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
-	RetryDelaySec  int                   `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
-	TimeoutSec     int                   `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
-	Confirm        *workflowConfirmInput `json:"confirm,omitempty" jsonschema:"可选：跑完后等用户确认（通过/打回/终止）再继续"`
+	ID             string  `json:"id" jsonschema:"节点 id，图内唯一（如 n1、step1）"`
+	Type           string  `json:"type" jsonschema:"节点类型：agent（专家执行）或 script（跑脚本）"`
+	Name           string  `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
+	X              float64 `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
+	Y              float64 `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
+	AgentID        string  `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
+	Model          string  `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
+	Prompt         string  `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
+	ThinkingEffort string  `json:"thinkingEffort,omitempty" jsonschema:"agent 节点可选：思考深度（不填用该专家默认）"`
+	ModeID         string  `json:"modeId,omitempty" jsonschema:"agent 节点可选：模式 id（不填用该专家默认）"`
+	AllowQuestion  bool    `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务与无人值守里自动失效）"`
+	ScriptLanguage string  `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
+	Script         string  `json:"script,omitempty" jsonschema:"script 节点必填：脚本内容"`
+	MaxRetries     int     `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
+	RetryDelaySec  int     `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
+	TimeoutSec     int     `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
+	// 没有 confirm：流转确认是交互模式的固定行为（每个节点跑完都停），
+	// 不是逐节点配置；定时触发（无人值守）时自动不问。
 }
 
 // workflowEdgeInput 对应 types.Edge。

@@ -833,7 +833,7 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		response = strings.Repeat("The quick brown fox jumps over the lazy dog. ", 80)
 	}
 	// Auto-cruise confirmation round: the prompt carries the confirmation
-	// marker ("[自动巡航·完成确认]"). The mock always confirms so a cruising
+	// marker ("[无人值守·完成确认]"). The mock always confirms so a cruising
 	// turn terminates deterministically in the E2E. Checked FIRST because the
 	// host confirmation prompt also contains the host routing instruction
 	// ("可选的成员名："), which groupRoutingReply would otherwise match.
@@ -1023,7 +1023,7 @@ func extractUserText(blocks []acp.ContentBlock) string {
 // instruction) are themselves ordinary turns and get the default reply, so this
 // only fires for the host. The end signal is emitted when no member remains.
 //
-// AUTO-CRUISE: the host prompt also carries the cruise addendum ("[自动巡航模式]"),
+// AUTO-CRUISE: the host prompt also carries the cruise addendum ("[无人值守模式]"),
 // where the end tag triggers a confirmation round rather than ending the turn.
 // To make the cruise E2E exercise that path deterministically, the mock host
 // emits the end tag on its SECOND turn (after routing once), instead of routing
@@ -1054,7 +1054,7 @@ func routingBudgetExceeded(sid, prompt string) bool {
 			limit = n
 		}
 	}
-	if strings.Contains(prompt, "[自动巡航模式]") {
+	if strings.Contains(prompt, "[无人值守模式]") {
 		limit = 1
 	}
 	relayTurnsMu.Lock()
@@ -1116,12 +1116,12 @@ func groupRoutingReply(sid, prompt string) string {
 }
 
 // cruiseConfirmReply returns the auto-cruise confirmation reply when the prompt
-// carries the confirmation marker ("[自动巡航·完成确认]"), else "". The mock
+// carries the confirmation marker ("[无人值守·完成确认]"), else "". The mock
 // always declares the goal satisfied, so a cruising turn terminates
 // deterministically in the E2E. ACP_MOCK_NO_CRUISE_CONFIRM=1 suppresses it (to
 // exercise the non-confirming path).
 func cruiseConfirmReply(prompt string) string {
-	if !strings.Contains(prompt, "[自动巡航·完成确认]") {
+	if !strings.Contains(prompt, "[无人值守·完成确认]") {
 		return ""
 	}
 	if os.Getenv("ACP_MOCK_NO_CRUISE_CONFIRM") == "1" {

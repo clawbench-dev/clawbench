@@ -74,12 +74,61 @@ describe('WorkflowRunPanel', () => {
   it('renders the chat slot once a node is selected', () => {
     const wrapper = mountPanel({
       enabled: true,
-      nodeChat: { nodeId: 'n1', name: '步骤一', sessionIds: ['ns1'] },
+      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1' },
     })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(true)
     // 节点视图没有轮次下拉：一个节点就一条对话。
     expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
+  })
+
+  it('lists each execution prompt of the node, with an empty row when there is none', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'succeeded',
+      totalNodes: 1,
+      doneNodes: 1,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [
+        { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
+        { id: 'n2', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 1, status: 'succeeded', sessionId: 'ns1', inputPrompt: '' },
+      ],
+      counts: { succeeded: 1, skipped: 0, failed: 0, pending: 0 },
+    })
+    const wrapper = mountPanel({
+      enabled: true,
+      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1' },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    // 折叠态：一块面板都没有。
+    expect(wrapper.find('[data-role="workflow-node-prompts"]').exists()).toBe(false)
+
+    await wrapper.find('[data-action="workflow-node-prompt"]').trigger('click')
+    const panels = wrapper.find('[data-role="workflow-node-prompts"]')
+    expect(panels.exists()).toBe(true)
+    expect(panels.findAll('.wf-run-prompt').length).toBe(2)
+    expect(panels.text()).toContain('做一件事')
+    expect(panels.find('.wf-run-prompt-empty').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not offer the prompt toggle outside a node chat', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'succeeded', totalNodes: 1, doneNodes: 1, skippedNodes: 0, round: 0,
+      nodes: [{ id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', inputPrompt: 'x' }],
+      counts: {},
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('[data-action="workflow-node-prompt"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次（底部操作栏在
@@ -103,6 +152,9 @@ describe('WorkflowRunPanel', () => {
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
     expect(wrapper.findAll('.wf-run-breakdown').length).toBe(1)
+    // 有环路的图里「n/m 步」的分母（固定节点数）会和实际执行步数对不上，
+    // 所以状态条不再显示这个计数，只看按节点分类的明细。
+    expect(bar.text()).not.toContain('workflow.run.steps')
     wrapper.unmount()
   })
 })

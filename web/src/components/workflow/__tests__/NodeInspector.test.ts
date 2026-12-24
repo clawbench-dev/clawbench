@@ -109,12 +109,13 @@ describe('NodeInspector', () => {
     const wrapper = mountInspector()
     const tabs = wrapper.findAll('.segmented-tab')
     expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
-    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问 / 跑完要确认
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问。
+    // 「跑完要确认」开关已删除（确认点是交互模式下的固定行为）。
     const basic = wrapper.html()
     expect(basic).toContain('workflow.node.thinkingEffort')
     expect(basic).toContain('workflow.node.mode')
     expect(basic).toContain('workflow.node.allowQuestion')
-    expect(basic).toContain('workflow.node.confirm')
+    expect(basic).not.toContain('workflow.node.confirm')
     // 能力与执行设置不在基础页
     expect(basic).not.toContain('workflow.node.capabilities')
     expect(basic).not.toContain('workflow.node.execSection')
@@ -124,7 +125,6 @@ describe('NodeInspector', () => {
     expect(advanced).toContain('workflow.node.capabilities')
     expect(advanced).toContain('workflow.node.execSection')
     expect(advanced).not.toContain('workflow.node.allowQuestion')
-    expect(advanced).not.toContain('workflow.node.confirm')
   })
 
   // 两个开关的说明不再是展开的小字，而是开关文字后面的问号（悬停出气泡）。
@@ -133,7 +133,7 @@ describe('NodeInspector', () => {
     // 旧的展开式提示行已经删掉
     expect(wrapper.find('p.wf-hint').exists()).toBe(false)
     const helps = wrapper.findAll('.field-help')
-    expect(helps.length).toBe(2)
+    expect(helps.length).toBe(1)
     expect(helps[0].attributes('data-tip') ?? helps[0].attributes('title')).toBeTruthy()
     // 开关行里依次是：开关 / 文字 / 问号
     for (const row of wrapper.findAll('.wf-switch-row')) {

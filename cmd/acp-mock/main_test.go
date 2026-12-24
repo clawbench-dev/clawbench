@@ -135,7 +135,7 @@ func TestCruiseConfirmReply(t *testing.T) {
 	})
 
 	t.Run("confirm_prompt_declares_satisfied", func(t *testing.T) {
-		got := cruiseConfirmReply("上下文\n[自动巡航·完成确认] 请评估……\n")
+		got := cruiseConfirmReply("上下文\n[无人值守·完成确认] 请评估……\n")
 		if !strings.Contains(got, `"schedule":"goal-satisfied"`) {
 			t.Fatalf("confirmation must declare satisfied, got %q", got)
 		}
@@ -143,7 +143,7 @@ func TestCruiseConfirmReply(t *testing.T) {
 
 	t.Run("suppressed_when_env_set", func(t *testing.T) {
 		t.Setenv("ACP_MOCK_NO_CRUISE_CONFIRM", "1")
-		got := cruiseConfirmReply("[自动巡航·完成确认] 请评估……\n")
+		got := cruiseConfirmReply("[无人值守·完成确认] 请评估……\n")
 		if strings.Contains(got, `"schedule":"goal-satisfied"`) {
 			t.Fatalf("suppressed confirmation must not declare satisfied, got %q", got)
 		}
@@ -158,7 +158,7 @@ func TestGroupRoutingReply_Cruise(t *testing.T) {
 	relayTurns = map[string]int{}
 	relayTurnsMu.Unlock()
 
-	prompt := "[自动巡航模式] ...\n可选的成员名：Alice、Bob。\n"
+	prompt := "[无人值守模式] ...\n可选的成员名：Alice、Bob。\n"
 	first := groupRoutingReply("cs", prompt)
 	if !strings.Contains(first, `"targets":["Alice"]`) {
 		t.Fatalf("first cruise host turn must route, got %q", first)

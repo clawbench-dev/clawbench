@@ -38,7 +38,6 @@
         <CircleMinus v-else-if="status === 'skipped'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
         {{ t(`workflow.status.${runStatusKey(status)}`) }}
       </span>
-      <Lock v-if="data.confirm?.enabled" class="wf-node-badge" :size="11" :title="t('workflow.node.confirmEnabled')" />
       <MessageCircleQuestion v-if="data.allowQuestion" class="wf-node-badge" :size="11" :title="t('workflow.node.allowQuestion')" />
     </div>
     </template>
@@ -66,7 +65,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { Bot, CheckCircle2, CircleMinus, Lock, MessageCircleQuestion, TerminalSquare, XCircle } from 'lucide-vue-next'
+import { Bot, CheckCircle2, CircleMinus, MessageCircleQuestion, TerminalSquare, XCircle } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'

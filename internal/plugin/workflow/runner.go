@@ -42,6 +42,12 @@ type nodeStart struct {
 	// ProjectPath 是项目目录（脚本的工作目录、智能体的工作目录）。
 	ProjectPath string
 
+	// NodeSessionID 是这次执行要接回的节点会话（空 = 新开一条）。
+	//
+	// 由 engine.decideLaunch 决定：只有「回答提问后续跑」「服务重启后继续」
+	// 这两种同一次执行的延续才带上；其余都是全新的一次执行。
+	NodeSessionID string
+
 	// Prompt 是替换变量后的提示词。
 	Prompt string
 	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片）。
@@ -121,10 +127,11 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		return nodeOutcome{Status: NodeFailed, Error: "专家不存在：" + agentID}
 	}
 
-	// 一个节点在一次运行里只建一条节点会话（2026-12-23 方案）：循环多轮、
-	// 回答提问续跑、手动重跑都复用；只有自动失败重试（attempt > 0）新开。
-	// 会话被清理掉了（查不到）也新开，不能让节点跑不起来。
-	nodeSess := reusableNodeSession(st.RunID, st.Node.ID, st.Attempt)
+	// 一次执行 = 一条节点会话：只有「回答提问后续跑」「服务重启后继续」这两种
+	// 同一次执行的延续才沿用上一条（st.NodeSessionID 由 decideLaunch 给出）；
+	// 首次、循环回边、手动重跑、自动失败重试都是全新的一次执行，新开一条会话、
+	// 重新喂完整任务书。所以每轮循环的上下文互不相干。
+	nodeSess := st.NodeSessionID
 	created := false
 	if nodeSess == "" {
 		var err error
@@ -173,12 +180,20 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	}
 
 	fileDir := service.ResolveFileDir(st.ProjectPath)
+	// 模型 / 思考深度 / 模式：**用户在这条节点会话里改过就优先**（会话 pick），
+	// 没改过才用画布上该节点的配置。这样在节点里换模型只影响这条会话，
+	// 不改工作流本身（下一次运行仍按画布配置）。
+	model, effort, modeID := nodeTurnConfig(nodeSess, st.Node)
 	req := service.BuildChatRequest(st.Prompt, nodeSess, st.ProjectPath, backend, agentID,
-		st.Node.Model, st.Node.ThinkingEffort, st.Node.ModeID, fileDir, false)
-	// 节点会话没有 chat_history，BuildChatRequest 会判 SessionHasMissing → 不 resume，
-	// 第二轮（回答提问 / 重试）就会开新会话、丢上下文。按 external_session_id 修正。
+		model, effort, modeID, fileDir, false)
+	// 同一次执行被接着跑（回答提问 / 服务重启后继续）时必须 resume 上一条后端会话，
+	// 否则模型丢了它刚问过的问题。节点会话现在自己存消息，但它的「有没有历史」
+	// 仍然以 external_session_id 为准（连接语义），所以这条修正照旧要做。
 	service.ApplyNodeResumeOverrides(&req, nodeSess, agentID)
 
+	// **消息落在节点会话自己身上**（PersistSessionID = nodeSess），事件仍广播在
+	// 运行会话上（TimelineSessionID）：运行总览屏订阅的是运行会话，一边看一边
+	// 就能收到流；而刷新之后，消息是从节点会话里读出来的（总览做跨会话聚合）。
 	res := service.RunTurn(service.TurnSpec{
 		Ctx:                    turnCtx,
 		Mode:                   mode,
@@ -187,6 +202,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		SessionID:              nodeSess,
 		AgentID:                agentID,
 		TimelineSessionID:      st.RunSessionID,
+		PersistSessionID:       nodeSess,
 		SpeakerID:              nodeSess,
 		SuppressRecommendation: true,
 		DrainOnFinalize:        true,
@@ -214,30 +230,10 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	if res.AbnormalReason != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}
 	}
-	// 产出取这条消息在运行会话里的正文。
-	out := assistantOutput(st.RunSessionID, res.MsgID)
-	// 路由标签从正文里解析并删掉（气泡里不该出现引擎标记）。
+	// 产出取这条消息在节点会话里的正文。
+	out := assistantOutput(nodeSess, res.MsgID)
+	// 路由块从正文里解析并删掉（气泡里不该出现引擎标记）。
 	return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: res.MsgID})
-}
-
-// reusableNodeSession 决定这次执行复用哪条节点会话（空 = 新建）。
-//
-// 复用条件：自动失败重试（attempt > 0）不复用（不复用半截上下文）；库里
-// 已经记过该节点的会话、且会话行还在（隐藏会话不会被人从列表删掉，但历史
-// 清理可能删了它）。
-func reusableNodeSession(runID, nodeID string, attempt int) string {
-	if attempt > 0 {
-		return ""
-	}
-	sid, err := nodeSessionForRun(runID, nodeID)
-	if err != nil {
-		slog.Warn("workflow: find reusable node session failed", "run", runID, "node", nodeID, "err", err)
-		return ""
-	}
-	if sid == "" || !nodeSessionAlive(sid) {
-		return ""
-	}
-	return sid
 }
 
 // nodeSessionAlive 报告节点会话行是否还在（测试替换这一层）。
@@ -252,7 +248,7 @@ func backendForAgent(agentID string) string {
 	return a.Backend
 }
 
-// assistantOutput 读运行会话里一条助手消息的正文。
+// assistantOutput 读一条助手消息的正文（节点会话里那条）。
 func assistantOutput(sessionID string, msgID int64) string {
 	if msgID <= 0 {
 		return ""
@@ -294,4 +290,23 @@ func (e *engine) recordNodeMessage(nodeRowID string, execSeq int, msgID int64) {
 	); err != nil {
 		slog.Warn("workflow: record node message failed", "node_row", nodeRowID, "err", err)
 	}
+}
+
+// nodeTurnConfig 解析这一轮节点会话实际要用的模型 / 思考深度 / 模式。
+//
+// 顺序：**会话里用户改过的值**（chat_sessions.model 与 context_state 的
+// thinkingEffort / mode）优先，空则回落到画布上该节点的配置。用户改的是
+// 「这条会话」不是「这个节点」——不动工作流本身，下一次运行照旧读画布。
+func nodeTurnConfig(nodeSess string, n Node) (model, effort, modeID string) {
+	model, effort, modeID = n.Model, n.ThinkingEffort, n.ModeID
+	if v := service.GetSessionModel(nodeSess); v != "" {
+		model = v
+	}
+	if v, _, ok := service.UserThinkingEffortPick(nodeSess); ok && v != "" {
+		effort = v
+	}
+	if v := service.GetSessionModeID(nodeSess); v != "" {
+		modeID = v
+	}
+	return model, effort, modeID
 }

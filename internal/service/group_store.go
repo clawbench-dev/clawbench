@@ -1856,13 +1856,13 @@ func ResolveGroupTimelineID(sessionID string) string {
 // member, or a workflow NODE row) to the timeline the user is actually looking
 // at; anything else comes back unchanged.
 //
-// A workflow node row is the same shape as a group member row: a hidden
-// chat_sessions row with no messages of its own, its timeline being the run
-// session (workflow_runs.session_id). ACP permission / elicitation cards resolve
-// their session through this (ai.SetTimelineSessionResolver), so without the
-// mapping the confirm card landed on the hidden node row and was invisible in
-// the run conversation — and unanswerable, since the dialog only pops in the
-// session that opened it.
+// A workflow node row is a hidden chat_sessions row holding ONE node execution's
+// conversation; the run session (workflow_runs.session_id) is what the user is
+// actually looking at. ACP permission / elicitation cards resolve their session
+// through this (ai.SetTimelineSessionResolver), so without the mapping the
+// confirm card landed on the hidden node row and was invisible in the run
+// conversation — and unanswerable, since the dialog only pops in the session
+// that opened it.
 //
 // Deliberately NOT folded into ResolveGroupTimelineID: the group resolver is
 // also used by background-turn routing and history sync, which must keep their

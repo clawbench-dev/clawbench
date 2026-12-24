@@ -1,53 +1,69 @@
 import { describe, expect, it } from 'vitest'
-import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, nodeExecutions } from '@/components/workflow/nodeChat'
 import type { WorkflowRun } from '@/components/workflow/api'
 
-describe('workflow node chat helpers', () => {
-  it('lists the node\'s sessions in execution order, deduplicated', () => {
-    // 一个节点在一次运行里只有一条节点会话：循环第 1 / 2 轮写的是同一个 id。
+describe('workflow node executions', () => {
+  // 一次执行一条节点会话：同一节点跑两遍是两条记录、两条会话，按实际发生的先后列出。
+  it("lists a node's executions in the order they happened", () => {
     const run = {
       nodes: [
-        { nodeId: 'a', iteration: 1, execSeq: 0, sessionId: 's1', status: 'succeeded' },
-        { nodeId: 'a', iteration: 0, execSeq: 0, sessionId: 's1', status: 'succeeded' },
-        { nodeId: 'b', iteration: 0, execSeq: 0, sessionId: 'other', status: 'succeeded' },
+        { id: 'e1', nodeId: 'a', iteration: 0, execSeq: 0, attempt: 0, sessionId: 's-a1', status: 'succeeded' },
+        { id: 'e2', nodeId: 'a', iteration: 1, execSeq: 0, attempt: 0, sessionId: 's-a2', status: 'succeeded' },
+        { id: 'e3', nodeId: 'b', iteration: 0, execSeq: 0, attempt: 0, sessionId: 's-b1', status: 'succeeded' },
       ],
     } as unknown as WorkflowRun
-    expect(nodeSessions(run, 'a')).toEqual(['s1'])
-    expect(nodeSessions(run, 'missing')).toEqual([])
-    expect(nodeSessions(null, 'a')).toEqual([])
+    expect(nodeExecutions(run, 'a').map((e) => e.execId)).toEqual(['e1', 'e2'])
+    expect(nodeExecutions(run, 'a').map((e) => e.sessionId)).toEqual(['s-a1', 's-a2'])
+    expect(nodeExecutions(run, 'missing')).toEqual([])
+    expect(nodeExecutions(null, 'a')).toEqual([])
   })
+})
 
-  it('keeps a second session created by an automatic retry', () => {
-    const run = {
-      nodes: [
-        { nodeId: 'a', iteration: 0, attempt: 0, execSeq: 0, sessionId: 's-main' },
-        { nodeId: 'a', iteration: 0, attempt: 1, execSeq: 1, sessionId: 's-retry' },
-        { nodeId: 'a', iteration: 1, attempt: 0, execSeq: 2, sessionId: 's-main' },
-      ],
-    } as unknown as WorkflowRun
-    expect(nodeSessions(run, 'a')).toEqual(['s-main', 's-retry'])
-  })
-
-  it('filters messages to the selected node sessions', () => {
+describe('workflow node chat message filter', () => {
+  it('shows only that execution’s own conversation', () => {
     const messages = [
-      { id: 1, agentId: 'node-a' },
-      { id: 2, agentId: 'node-b' },
-      { id: 3, agentId: 'node-a' },
+      { id: 1, agentId: 's-a1' },
+      { id: 2, agentId: 's-a2' },
+      { id: 3, agentId: 's-b1' },
     ]
-    expect(filterMessagesForNode(messages, ['node-a']).map((m) => m.id)).toEqual([1, 3])
-    expect(filterMessagesForNode(messages, []).map((m) => m.id)).toEqual([])
+    expect(filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id)).toEqual([1])
+    expect(filterMessagesForNode(messages, { sessionId: '', nodeId: 'a' }).map((m) => m.id)).toEqual([])
   })
 
-  it('keeps the run\'s confirm-card message in the node view', () => {
-    // 确认卡是引擎写在运行会话里的一条无 speaker 的 assistant 消息；只按
-    // speaker 过滤会把它滤掉，而总览是节点图全景（不渲染消息列表）——这张卡
-    // 就哪儿都看不到，流程卡在「等你确认」。
+
+  it('filters by the session the row was written to (aggregate query)', () => {
+    // 一次执行一条会话之后，聚合接口给每条消息盖上了它自己那条会话的 id。
     const messages = [
-      { id: 1, agentId: 'node-a' },
-      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm' }] },
-      { id: 3, agentId: 'node-b' },
+      { id: 1, sessionId: 's-a1' },
+      { id: 2, sessionId: 's-a2' },
+      { id: 3, sessionId: 'run-session' },
+    ]
+    expect(filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id))
+      .toEqual([1])
+  })
+
+  it("keeps this execution's confirm card in the node view", () => {
+    // 确认卡是引擎写在运行会话里的一条无 speaker 的 assistant 消息；只按 speaker
+    // 过滤会把它滤掉，而总览是节点图全景（不渲染消息列表）——这张卡就哪儿都看不到。
+    const messages = [
+      { id: 1, agentId: 's-a1' },
+      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a', execId: 'e1' } }] },
+      { id: 3, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a', execId: 'e2' } }] },
       { id: 4, agentId: '', blocks: [{ name: 'AskUserQuestion' }] },
     ]
-    expect(filterMessagesForNode(messages, ['node-a']).map((m) => m.id)).toEqual([1, 2])
+    // 只看这次执行自己的卡（e1），别的轮次的卡（e2）不跟着出现。
+    expect(
+      filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id),
+    ).toEqual([1, 2])
+  })
+
+  it('falls back to node id for an old card without execId', () => {
+    const messages = [
+      { id: 1, agentId: 's-a1' },
+      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a' } }] },
+    ]
+    expect(
+      filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id),
+    ).toEqual([1, 2])
   })
 })

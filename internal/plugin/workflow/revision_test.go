@@ -51,17 +51,18 @@ func TestValidateEdge_PromptConditionRequiresText(t *testing.T) {
 	require.Contains(t, issues[0].Message, "条件提示词不能为空")
 }
 
-// 旧图里的 clarify 开关在解析/归一化时并入 allowQuestion，不再有独立协议。
-func TestGraphNormalize_LegacyClarifyBecomesAllowQuestion(t *testing.T) {
-	raw := []byte(`{"version":1,"autoApprove":true,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"confirm":{"enabled":false}}],"edges":[]}`)
-	g, err := parseGraph(raw)
-	require.NoError(t, err)
-	require.True(t, g.AutoApprove)
-	require.True(t, g.Nodes[0].AllowQuestion)
-	require.True(t, g.Nodes[0].Clarify, "保留旧标记供定时触发跳过等待")
+// 旧的 clarify 字段已从 schema 里删除：带它的老图解析时按未知键拒绝
+// （项目未发布，老图由用户重画/清掉），不再有兼容分支。
+func TestGraphParse_ClarifyFieldRejected(t *testing.T) {
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true}],"edges":[]}`)
+	_, err := parseGraph(raw)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "clarify")
+}
 
+func TestGraphParse_PromptConditionAndNodeOptions(t *testing.T) {
 	// 条件提示词字段与思考深度/模式字段能被严格解析。
-	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan","confirm":{"enabled":false}}],"edges":[{"id":"e1","from":"a","to":"a","when":"success","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
+	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan"}],"edges":[{"id":"e1","from":"a","to":"a","when":"success","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
 	g2, err := parseGraph(raw2)
 	require.NoError(t, err)
 	require.Equal(t, "high", g2.Nodes[0].ThinkingEffort)
@@ -123,54 +124,31 @@ func TestGraphJSON_RoundTripAutoApprove(t *testing.T) {
 	require.True(t, got.AutoApprove)
 }
 
-// 一个节点在一次运行里只建一条节点会话（2026-12-23 方案）：循环多轮、
-// 回答提问续跑、手动重跑都复用同一条；只有自动失败重试（attempt > 0）新开。
-func TestNodeSessionForRun_ReusesOneSessionPerNode(t *testing.T) {
+// 一次执行 = 一条节点会话（docs/plans/2026-12-24-workflow-node-session-and-unattended-design.md）：
+// 同一次执行的延续（回答提问、重启后继续）在同一条记录上，所以 latestNodeWithSession
+// 拿到的就是它的会话；新的一次执行（循环下一轮、重跑）另起一条记录。
+func TestNodeSession_OnePerExecution(t *testing.T) {
 	useFixtureDB(t)
-	g := lineGraph("a").normalized()
-	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: g, Status: RunSucceeded, TotalNodes: 1}
+	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
 
-	// 还没跑过：没有可复用的会话。
-	sid, err := nodeSessionForRun(run.ID, "a")
+	// 还没跑过：没有会话。
+	row, err := latestNodeWithSession(run.ID, "a")
 	require.NoError(t, err)
-	require.Empty(t, sid)
+	require.Nil(t, row)
 
-	// 第 1 轮与第 2 轮写的是同一条会话（引擎复用），取到它。
+	// 第 1 轮与第 2 轮各一条记录、各一条会话。
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 0, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r1"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r1"}))
-	sid, err = nodeSessionForRun(run.ID, "a")
-	require.NoError(t, err)
-	require.Equal(t, "sess-r1", sid)
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r2"}))
 
-	// 自动失败重试（attempt>0）的行不参与复用：即使它更新，也仍取 attempt=0 那条。
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 2, Attempt: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-retry"}))
-	sid, err = nodeSessionForRun(run.ID, "a")
+	row, err = latestNodeWithSession(run.ID, "a")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r1", sid)
+	require.Equal(t, "sess-r2", row.SessionID, "最新一次执行自己的会话")
 
 	// 别的节点互不影响。
-	sid, err = nodeSessionForRun(run.ID, "missing")
+	row, err = latestNodeWithSession(run.ID, "missing")
 	require.NoError(t, err)
-	require.Empty(t, sid)
-}
-
-// reusableNodeSession：自动失败重试不复用；会话行被清掉也不复用。
-func TestReusableNodeSession_AttemptAndMissingSession(t *testing.T) {
-	useFixtureDB(t)
-	run := &Run{ID: "r_reuse", WorkflowID: "wf", WorkflowName: "复用", Snapshot: lineGraph("a").normalized(), Status: RunRunning, TotalNodes: 1}
-	require.NoError(t, insertRun(run))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 0, ExecSeq: 0, Status: NodeFailed, SessionID: "sess-1"}))
-
-	old := nodeSessionAlive
-	nodeSessionAlive = func(sid string) bool { return sid == "sess-1" }
-	t.Cleanup(func() { nodeSessionAlive = old })
-
-	require.Equal(t, "sess-1", reusableNodeSession(run.ID, "a", 0), "正常轮次复用同一条会话")
-	require.Empty(t, reusableNodeSession(run.ID, "a", 1), "自动失败重试必须新开")
-
-	nodeSessionAlive = func(string) bool { return false }
-	require.Empty(t, reusableNodeSession(run.ID, "a", 0), "会话行没了就重建")
+	require.Nil(t, row)
 }
 
 // 从等待态暂停后继续：应回到原来的等待态，不能把等待节点当跳过。
@@ -195,11 +173,15 @@ func TestPauseResume_WaitingStaysWaiting(t *testing.T) {
 	require.Equal(t, NodeWaitingInput, got.State.NodeStatuses["a"])
 }
 
-func TestNodeAsked_LegacyClarifySkipsCron(t *testing.T) {
-	n := Node{ID: "c", Clarify: true, AllowQuestion: true}
+// 「无人值守时提问自动跳过」不再在判定这一层做：模式决定的是 Interactive
+// （是否把 ask 卡识别成等待），识别不到就不存在「停不停」的问题。这里钉住
+// 判定本身只看节点开关与执行结局。
+func TestNodeAsked_ReadsNodeSwitchAndOutcome(t *testing.T) {
+	n := Node{ID: "c", AllowQuestion: true}
 	out := nodeOutcome{Status: NodeSucceeded, Asked: true}
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, out))
-	require.False(t, nodeAsked(n, &Run{Trigger: TriggerCron}, out))
+	require.True(t, nodeAsked(n, &Run{}, out))
+	require.False(t, nodeAsked(Node{ID: "c"}, &Run{}, out), "没开允许提问的节点不算提问")
+	require.True(t, nodeAsked(Node{ID: "c"}, &Run{}, nodeOutcome{Status: NodeWaitingInput}), "已经停在等回答")
 }
 
 // 流程级「自动同意审批」随快照传给每个节点的执行入口。

@@ -146,21 +146,35 @@ func TestService_CreateRunAndExecuteScriptWorkflow(t *testing.T) {
 	require.Equal(t, "脚本流 · 第 1 次", titleForSession(t, run.SessionID))
 
 	StartRun(run)
+	// 手动运行默认交互式：第一个节点跑完就停在流转确认点，等用户处理。
 	got := waitRunSettled(t, run.ID)
-	require.Equal(t, RunSucceeded, got.Status, "error=%s", got.Error)
-	require.Equal(t, 2, got.DoneNodes)
+	require.Equal(t, RunWaitingApproval, got.Status, "交互模式每个节点成功产出后都停")
+	require.Equal(t, "待你确认", got.WaitReason)
+	require.Equal(t, "a", got.CurrentNode)
 
-	nodes, err := listRunNodes(run.ID)
+	// 同一流程改成无人值守跑一次：不确认，一路跑完两个节点。
+	un, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_script", Input: "无人值守"})
+	require.NoError(t, err)
+	require.NoError(t, SetRunUnattended(un.ID, true))
+	un, err = getRun(un.ID)
+	require.NoError(t, err)
+	require.True(t, un.Unattended)
+	StartRun(un)
+	done := waitRunSettled(t, un.ID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Equal(t, 2, done.DoneNodes)
+
+	nodes, err := listRunNodes(un.ID)
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
 	for _, n := range nodes {
 		require.Equal(t, NodeSucceeded, n.Status)
 	}
 
-	// 第二次运行标题序号递增（countRuns 走 COUNT(*)）。
+	// 标题序号递增（countRuns 走 COUNT(*)）：上面已经建了三条运行。
 	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_script"})
 	require.NoError(t, err)
-	require.Equal(t, "脚本流 · 第 2 次", titleForSession(t, run2.SessionID))
+	require.Equal(t, "脚本流 · 第 3 次", titleForSession(t, run2.SessionID))
 }
 
 func titleForSession(t *testing.T, sessionID string) string {
@@ -447,7 +461,8 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "专家不存在")
 
-	// 正在跑的运行：先暂停再检查节点（这里节点不存在）。
+	// 正在跑的运行里追问不存在的节点：只报节点没有会话，**不动整条运行**
+	// （追问只进它自己那条节点会话，不暂停整条运行）。
 	running := &Run{
 		ID: "r_running", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning,
 		ProjectID: projectID, SessionID: "sess_running",
@@ -456,7 +471,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 	err = ChatWithNode(running.ID, "ghost", "hi")
 	require.Error(t, err)
 	got, _ := getRun(running.ID)
-	require.Equal(t, RunPaused, got.Status)
+	require.Equal(t, RunRunning, got.Status, "追问不该暂停整条运行")
 }
 
 func TestService_ResumeRun_Paths(t *testing.T) {
@@ -502,7 +517,7 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	// 普通暂停：未完成节点回 pending 后重新调度，脚本节点直接跑完。
 	normal := &Run{
 		ID: "r_resume", WorkflowID: "wf", Snapshot: scriptGraph("a", "b"), Status: RunPaused,
-		ProjectID: projectID, SessionID: "sess_resume", TotalNodes: 2,
+		ProjectID: projectID, SessionID: "sess_resume", TotalNodes: 2, Unattended: true,
 	}
 	normal.State.NodeStatuses = map[string]NodeStatus{"a": NodeInterrupted, "b": NodeStale}
 	normal.State.Rounds = map[string]int{"a": 1}
@@ -515,7 +530,7 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	// 状态为空串的节点也会被重置（并触发 maxIteration 有轮次的路径）。
 	empty := &Run{
 		ID: "r_empty", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunPaused,
-		ProjectID: projectID, SessionID: "sess_empty", TotalNodes: 1,
+		ProjectID: projectID, SessionID: "sess_empty", TotalNodes: 1, Unattended: true,
 	}
 	empty.State.NodeStatuses = map[string]NodeStatus{"a": ""}
 	empty.State.Rounds = map[string]int{"a": 2}
@@ -545,7 +560,7 @@ func TestService_RetryNode_Paths(t *testing.T) {
 
 	run := &Run{
 		ID: "r_retry", WorkflowID: "wf", Snapshot: scriptGraph("a", "b"), Status: RunSucceeded,
-		ProjectID: projectID, SessionID: "sess_retry", TotalNodes: 2, DoneNodes: 2,
+		ProjectID: projectID, SessionID: "sess_retry", TotalNodes: 2, DoneNodes: 2, Unattended: true,
 	}
 	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
 	run.State.Verdicts = map[string]bool{"ea": true}
@@ -603,7 +618,7 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	}))
 	got, err := AnswerQuestion(run.ID, "a", "按方案一")
 	require.NoError(t, err)
-	require.Equal(t, "按方案一", got.Manual["a"])
+	require.Equal(t, "按方案一", got.State.Manual["a"])
 	done := waitRunSettled(t, run.ID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
@@ -623,20 +638,15 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	m := &Run{}
 	appendManual(m, "a", "继续")
 	appendManual(m, "a", "第二条")
-	require.Equal(t, "继续\n\n第二条", m.Manual["a"])
+	require.Equal(t, "继续\n\n第二条", m.State.Manual["a"])
 }
 
 // confirmScriptGraph: s(agent) → a(script, 确认点) → b(script)。
 // 打回目标必须选上游的专家节点，所以 s 是 agent 节点（测试里不真的跑它）。
-// confirmAllScriptGraph: 全是脚本节点（真实可跑）的确认图，s → a(确认) → b。
+// confirmAllScriptGraph: 全是脚本节点（真实可跑）的确认图，s → a → b。
+// 交互模式下每个节点成功产出后都会停在流转确认点，不需要节点级开关。
 func confirmAllScriptGraph() Graph {
-	g := scriptGraph("s", "a", "b")
-	for i := range g.Nodes {
-		if g.Nodes[i].ID == "a" {
-			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true}
-		}
-	}
-	return g
+	return scriptGraph("s", "a", "b")
 }
 
 func confirmScriptGraph() Graph {
@@ -645,9 +655,6 @@ func confirmScriptGraph() Graph {
 		n := node(id, NodeTypeScript)
 		if id == "s" {
 			n = node(id, NodeTypeAgent)
-		}
-		if id == "a" {
-			n.Confirm = ConfirmConfig{Enabled: true}
 		}
 		g.Nodes = append(g.Nodes, n)
 	}
@@ -722,7 +729,7 @@ func TestService_ConfirmNode_Paths(t *testing.T) {
 	require.NoError(t, insertRun(reject))
 	got, err = ConfirmNode(reject.ID, "a", "reject", "改一下", "s", nil)
 	require.NoError(t, err)
-	require.Equal(t, "改一下", got.Manual["s"])
+	require.Equal(t, "改一下", got.State.Manual["s"])
 	require.Equal(t, NodePending, got.State.NodeStatuses["s"])
 	require.Equal(t, NodePending, got.State.NodeStatuses["a"])
 	// 打回不带目标 / 目标不是上游时被拒绝。
@@ -918,7 +925,7 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeFailed, row.Status)
 
-	// 等待态：脚本节点确认点 → executeRun 落 waiting_approval 并写结束说明。
+	// 等待态：脚本节点也会在流转前停下（交互模式每次流转都确认）→ waiting_approval。
 	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "确认流", Graph: confirmAllScriptGraph()}
 	require.NoError(t, insertWorkflow(wf))
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: wf.ID})
@@ -927,5 +934,5 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	done := waitRunSettled(t, run.ID)
 	require.Equal(t, RunWaitingApproval, done.Status)
 	require.Equal(t, "待你确认", done.WaitReason)
-	require.Equal(t, "a", done.CurrentNode)
+	require.Equal(t, "s", done.CurrentNode, "停在第一个节点上（confirmAllScriptGraph 是 s→a→b）")
 }

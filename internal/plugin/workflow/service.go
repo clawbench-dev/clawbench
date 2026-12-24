@@ -105,6 +105,9 @@ func CreateRun(p StartParams) (*Run, error) {
 		Trigger:      p.Trigger,
 		TriggerRef:   p.TriggerRef,
 		TotalNodes:   len(wf.Graph.Nodes),
+		// 定时触发的运行默认就是无人值守：没人旁边盯着，审批/提问/流转确认
+		// 都不该停下来等。手动运行默认交互式，执行中可以临时打开。
+		Unattended: p.Trigger == TriggerCron,
 	}
 	run.State.ensure()
 	startRunClock(&run.State)
@@ -380,6 +383,41 @@ func mustAllNodeSessions(runID string) []string {
 	return sids
 }
 
+// SetRunUnattended 打开 / 关闭某次运行的「无人值守」模式。
+//
+// 这是运行级的开关，**只管这一次运行**：不写回流程配置，也不改运行级以外
+// 的任何东西（画布上的「自动同意审批」是另一回事，两者是「或」的关系）。
+// 运行中可以随时切换，立即生效：
+//   - 打开 → 审批自动通过、节点提问跳过、流转不确认；
+//   - 关闭 → 回到交互式，下一次流转前会停下来问（已经停着的确认卡不变）。
+//
+// 定时触发的运行建出来就是无人值守；手动运行默认交互式。
+func SetRunUnattended(runID string, on bool) error {
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return &GraphError{Status: 409, Msg: "run already finished"}
+	}
+	if run.Unattended == on {
+		return nil
+	}
+	if err := updateRun(runID, runUpdate{Unattended: &on}); err != nil {
+		return err
+	}
+	run.Unattended = on
+	if on {
+		emitSystem(runProjectPath(run), run.SessionID, "已切到无人值守：审批自动通过、不再提问、流转不确认")
+	} else {
+		emitSystem(runProjectPath(run), run.SessionID, "已切回交互式：每次流转前会停下来等你确认")
+	}
+	return nil
+}
+
 // PauseRun 暂停一次运行：停调度、取消在跑节点会话，节点回 pending，可再继续。
 func PauseRun(runID string) error {
 	run, err := getRun(runID)
@@ -476,10 +514,12 @@ func cancelRunsForSession(sessionID string) {
 
 // ChatWithNode 在节点自己的会话里发一条消息（像单聊一样追问该步骤的智能体）。
 //
-// 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
-// 都落在运行会话里，并带该节点的 speaker 归属，节点视图据此过滤。
-// 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），直接取最新一条
-// 带会话的记录。
+// **不暂停整条运行**：追问只在它自己那条节点会话里跑，跟别的节点互不干扰；
+// 要停整条运行由状态条上的「暂停」负责（docs/plans/
+// 2026-12-24-workflow-node-session-and-unattended-design.md 第 5.3 节）。
+// 消息与回复落在运行会话里、带该节点的 speaker 归属（节点视图按它过滤——
+// 节点消息改存节点会话是下一步，见该文档第 4.2 节）。
+// 取该节点最新一次执行的会话。
 func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
 	if message == "" {
@@ -491,17 +531,6 @@ func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // man
 	}
 	if run == nil {
 		return errNotFound
-	}
-	if run.Status == RunRunning {
-		if pauseErr := PauseRun(run.ID); pauseErr != nil {
-			return pauseErr
-		}
-		if run, err = getRun(runID); err != nil {
-			return err
-		}
-		if run == nil {
-			return errNotFound
-		}
 	}
 	row, err := latestNodeWithSession(runID, nodeID)
 	if err != nil {
@@ -533,7 +562,14 @@ func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // man
 	if n := nodeByID(run.Snapshot, nodeID); n != nil {
 		effort, modeID = n.ThinkingEffort, n.ModeID
 	}
-	req := service.BuildChatRequest(message, nodeSess, runProjectPath(run), backend, row.AgentID, row.Model, effort, modeID, fileDir, false)
+	// 模型 / 思考深度 / 模式与节点轮同一条规则：会话里用户改过就优先。
+	model, effort, modeID := row.Model, effort, modeID
+	if n := nodeByID(run.Snapshot, nodeID); n != nil {
+		model, effort, modeID = nodeTurnConfig(nodeSess, *n)
+	} else if v := service.GetSessionModel(nodeSess); v != "" {
+		model = v
+	}
+	req := service.BuildChatRequest(message, nodeSess, runProjectPath(run), backend, row.AgentID, model, effort, modeID, fileDir, false)
 	service.ApplyNodeResumeOverrides(&req, nodeSess, row.AgentID)
 	res := service.RunTurn(service.TurnSpec{
 		Ctx:                    ctx,
@@ -543,6 +579,7 @@ func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // man
 		SessionID:              nodeSess,
 		AgentID:                row.AgentID,
 		TimelineSessionID:      run.SessionID,
+		PersistSessionID:       nodeSess,
 		SpeakerID:              nodeSess,
 		SuppressRecommendation: true,
 		DrainOnFinalize:        true,
@@ -596,13 +633,14 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 			return run, nil
 		}
 	}
-	// 把没跑完的节点回 pending（成功/跳过的保留）。
+	// 把没跑完的节点回 pending（成功/跳过的保留）。这些节点续原会话，走短提示词。
 	var reset []string
 	for _, id := range newNodeIndex(run.Snapshot).nodeID {
 		switch run.State.NodeStatuses[id] {
 		case NodePending, NodeInterrupted, NodeStale, "":
 			reset = append(reset, id)
 			run.State.NodeStatuses[id] = NodePending
+			markResume(run, id, "restart")
 		}
 	}
 	if len(reset) > 0 {
@@ -660,6 +698,8 @@ func RetryNode(runID, nodeID string) (*Run, error) {
 	desc = append(desc, nodeID)
 	for _, id := range desc {
 		run.State.NodeStatuses[id] = NodePending
+		// 手动重跑是**新的一次执行**：新开一条节点会话 + 完整任务书（带着上一个
+		// 节点的产出与本次输入重新开始）。不置续跑标记，decideLaunch 自然不复用。
 		// 下游的入边判定要清掉，否则旧判定会让下游立刻「就绪」。
 		for _, edge := range idx.in[id] {
 			delete(run.State.Verdicts, edge.ID)
@@ -723,8 +763,9 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	} else {
 		emitUser(runProjectPath(run), run.SessionID, answer)
 	}
-	// 把节点当前轮标记回 pending，人工补充进下一轮提示词。
+	// 把节点当前轮标记回 pending，人工补充进下一轮提示词；下一轮用短提示词续原会话。
 	appendManual(run, nodeID, answer)
+	markResume(run, nodeID, "answer")
 	run.State.NodeStatuses[nodeID] = NodePending
 	run.State.ensure()
 	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
@@ -939,17 +980,22 @@ func strPtr(s string) *string { return &s }
 
 // appendManual 记录人工补充（拼进下一轮提示词）。
 //
-// 入口澄清会来回好几轮，所以这里是累加而不是覆盖：每一轮的补充都留着，
-// 下一轮的提示词里能看到前面说过什么。
+// 落库：写的是 run.State.Manual（state_json），不再是 Run 的内存字段——
+// 不落库的话服务一重启就丢，续跑时提示词里就没有了。
 func appendManual(run *Run, nodeID, text string) {
-	if run.Manual == nil {
-		run.Manual = map[string]string{}
-	}
-	if prev := run.Manual[nodeID]; prev != "" {
-		run.Manual[nodeID] = prev + "\n\n" + text
+	run.State.ensure()
+	if prev := run.State.Manual[nodeID]; prev != "" {
+		run.State.Manual[nodeID] = prev + "\n\n" + text
 		return
 	}
-	run.Manual[nodeID] = text
+	run.State.Manual[nodeID] = text
+}
+
+// markResume 标记某节点的下一次启动是「接着说」（短提示词）。
+// reason 见 RunState.Resume 的注释。
+func markResume(run *Run, nodeID, reason string) {
+	run.State.ensure()
+	run.State.Resume[nodeID] = reason
 }
 
 // nodeByID 从快照找节点。

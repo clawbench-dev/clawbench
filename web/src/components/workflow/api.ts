@@ -15,16 +15,6 @@ export type EdgeWhen = 'success' | 'failure' | 'always'
 export type ConditionType = 'none' | 'prompt'
 export type ScriptLanguage = 'shell' | 'python'
 
-/**
- * 节点的「跑完要确认」开关。
- *
- * 打回哪个步骤、能打回几次都由用户在确认卡片上当场决定（卡片 input 带
- * 上游专家候选），配置里不再有「打回目标」「最多返工次数」。
- */
-export interface ConfirmConfig {
-  enabled: boolean
-}
-
 export interface WorkflowNode {
   id: string
   type: NodeType
@@ -48,7 +38,8 @@ export interface WorkflowNode {
   maxRetries?: number
   retryDelaySec?: number
   timeoutSec?: number
-  confirm: ConfirmConfig
+  // 旧的 `confirm`（节点级「跑完要确认」）已删除：确认点是交互模式的固定行为。
+  // 老图里多出来的这个键读进来忽略、保存时不再写；后端解码同样忽略它。
 }
 
 export interface WorkflowCondition {
@@ -147,6 +138,8 @@ export interface WorkflowRun {
   status: RunStatus
   waitReason: string
   trigger: string
+  /** 这次运行是无人值守（审批自动通过、提问跳过、流转不确认）。定时触发默认 true。 */
+  unattended?: boolean
   sessionId: string
   totalNodes: number
   doneNodes: number
@@ -393,6 +386,11 @@ export async function chatWithNode(runId: string, nodeId: string, message: strin
 
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
+}
+
+/** 切换本次运行的无人值守模式（只管这一次运行，不写回流程配置）。 */
+export async function setRunUnattended(runId: string, enabled: boolean): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/unattended`, { enabled })
 }
 
 export async function retryNode(runId: string, nodeId: string): Promise<void> {

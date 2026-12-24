@@ -350,13 +350,13 @@ func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) stri
 // has already moved past.
 func BuildCruiseHostAddendum() string {
 	var b strings.Builder
-	b.WriteString("\n\n[自动巡航模式] 本群已开启自动巡航：讨论将持续进行，直到你（主持人）确认任务已完成。\n")
-	b.WriteString("注意：自动巡航模式下结束块（\n" + promptGroupEndExample + "\n）**不再直接结束讨论**——它会让系统向你发起一次「完成确认」，由你判断是否真正完成。\n")
+	b.WriteString("\n\n[无人值守模式] 本群已开启无人值守：讨论将持续进行，直到你（主持人）确认任务已完成。\n")
+	b.WriteString("注意：无人值守模式下结束块（\n" + promptGroupEndExample + "\n）**不再直接结束讨论**——它会让系统向你发起一次「完成确认」，由你判断是否真正完成。\n")
 	b.WriteString("当系统向你确认时：\n")
 	b.WriteString("  - 若你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n**并在同一条回复里写出最终结论**（供用户阅读，不要再点名）。\n")
 	b.WriteString("  - 若尚未完成，就照常点名（输出路由块）继续推进，不要输出 goal-satisfied 块。\n")
 	b.WriteString("不要主动输出完成块——只有系统向你确认时才判断；提前输出不会结束讨论，只会再触发一次确认。\n")
-	b.WriteString("巡航期间**不要向用户提问**——不要写 ask 卡片块（{\"card\":\"ask\",…}），也不要用大白话问「要不要继续」「先做哪个」之类的选择；用户不会立即回复，所有不明确之处请自己按最合理的方案定下来并在结论里说明你选了什么、为什么。\n")
+	b.WriteString("无人值守期间**不要向用户提问**——不要写 ask 卡片块（{\"card\":\"ask\",…}），也不要用大白话问「要不要继续」「先做哪个」之类的选择；用户不会立即回复，所有不明确之处请自己按最合理的方案定下来并在结论里说明你选了什么、为什么。\n")
 	b.WriteString("点名成员和写结论是你的本职：能派活就先派活，派完在正文里说明你替用户做了什么决定即可。\n")
 	b.WriteString("请持续组织成员推进工作，直到确实完成，不要为了收工而过早确认。\n")
 	return b.String()
@@ -369,10 +369,10 @@ func BuildCruiseHostAddendum() string {
 // never returns to the human while cruising.
 func BuildCruiseFreeMemberAddendum() string {
 	var b strings.Builder
-	b.WriteString("\n\n[自动巡航模式] 本群已开启自动巡航：讨论将持续进行，直到至少半数成员确认任务已完成。\n")
+	b.WriteString("\n\n[无人值守模式] 本群已开启无人值守：讨论将持续进行，直到至少半数成员确认任务已完成。\n")
 	b.WriteString("如果你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n（可与你的发言并存）。\n")
 	b.WriteString("如果尚未完成，继续正常讨论与 @ 接力，不要输出 goal-satisfied 块。\n")
-	b.WriteString("巡航期间**不要向用户提问**——用户不会立即回复，所有不明确之处请通过探索、实验、思考与讨论自行决定。\n")
+	b.WriteString("无人值守期间**不要向用户提问**——用户不会立即回复，所有不明确之处请通过探索、实验、思考与讨论自行决定。\n")
 	return b.String()
 }
 
@@ -396,7 +396,7 @@ func BuildCruiseFreeMemberAddendum() string {
 // the confirm round only has to emit the tag plus a one-line acknowledgement.
 func BuildCruiseConfirmPrompt(freeMode bool) string {
 	var b strings.Builder
-	b.WriteString("\n\n[自动巡航·完成确认] 当前没有新的用户消息，请不要向用户提问，也不要等待用户确认。\n")
+	b.WriteString("\n\n[无人值守·完成确认] 当前没有新的用户消息，请不要向用户提问，也不要等待用户确认。\n")
 	b.WriteString("所有不明确之处，请通过自主探索、实验、思考与讨论自行决定。\n")
 	b.WriteString("请评估：当前任务是否已经满足了用户最初的要求？\n")
 	if freeMode {
@@ -434,9 +434,9 @@ func BuildCruiseConfirmPrompt(freeMode bool) string {
 // persisted user row is req.Message — so this never leaks into the bubble.
 func BuildCruiseSingleAddendum() string {
 	var b strings.Builder
-	b.WriteString("\n\n[自动巡航模式] 本会话已开启自动巡航：在你（AI）确认任务已完成之前，对话不会交回用户。\n")
+	b.WriteString("\n\n[无人值守模式] 本会话已开启无人值守：在你（AI）确认任务已完成之前，对话不会交回用户。\n")
 	b.WriteString("请持续自主推进用户的要求，直到确实完成，不要为了收工而过早收尾。\n")
-	b.WriteString("巡航期间不要向用户提问，也不要等待用户确认——所有不明确之处，请通过自主探索、实验与思考自行决定。\n")
+	b.WriteString("无人值守期间不要向用户提问，也不要等待用户确认——所有不明确之处，请通过自主探索、实验与思考自行决定。\n")
 	b.WriteString("当系统向你发起「完成确认」时，若你认为已经满足用户的要求，输出完成块：\n" + promptGoalDoneExample + "\n并在同一条回复里写出最终结论；若尚未完成，就继续推进尚未完成的部分，不要输出该块。\n")
 	b.WriteString("不要主动输出完成块——只有系统向你确认时才判断（提前输出不算数）。\n")
 	return b.String()
@@ -447,7 +447,7 @@ func BuildCruiseSingleAddendum() string {
 // prepended to that round's prompt.
 //
 // It carries the SAME marker as the group confirmation prompt
-// ("[自动巡航·完成确认]") on purpose: the e2e mock (cmd/acp-mock's
+// ("[无人值守·完成确认]") on purpose: the e2e mock (cmd/acp-mock's
 // cruiseConfirmReply) keys off that marker, so single-chat cruise reuses the
 // mock's deterministic confirmation with no mock change.
 //
@@ -456,7 +456,7 @@ func BuildCruiseSingleAddendum() string {
 // what triggers the confirmation), so restating it would duplicate the block.
 func BuildCruiseSingleConfirmPrompt() string {
 	var b strings.Builder
-	b.WriteString("\n\n[自动巡航·完成确认] 当前没有新的用户消息，请不要向用户提问，也不要等待用户确认。\n")
+	b.WriteString("\n\n[无人值守·完成确认] 当前没有新的用户消息，请不要向用户提问，也不要等待用户确认。\n")
 	b.WriteString("所有不明确之处，请通过自主探索、实验、思考自行决定。\n")
 	b.WriteString("请评估：当前任务是否已经满足了用户最初的要求？\n")
 	b.WriteString("若仍存在遗留工作没有完成（未改完的代码、未跑通的验证、未处理的报错、未回答的问题等），请先继续完成它们，不要输出完成块。\n")

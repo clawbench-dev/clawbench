@@ -1720,7 +1720,8 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "device id")
 
-	// Valid bridge mapping: reverse + device id.
+	// Valid bridge mapping: reverse + device id (the server listens, the device
+	// dials the target).
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: port, Host: "192.168.1.20", Name: "bridge-ok",
 		Protocol: "http", Direction: model.DirectionReverse,

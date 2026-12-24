@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
@@ -91,37 +93,20 @@ describe('chat title bar session-sidebar re-open button', () => {
   })
 })
 
-describe('workflow run footer carries the session-list pill', () => {
-  // 工作流运行会话把输入栏整块藏掉（会话列表的那个胶囊按钮跟着没了），
-  // 所以底部操作栏自己给一个同功能的入口：打开会话抽屉。之前它在标题栏
-  // 右边，现在照定时任务详情页的底部操作栏来，用共享的 .fbtn 胶囊。
-  it('renders the session-list pill in the run footer', () => {
-    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    const start = src.indexOf('data-action="open-session-list"')
-    expect(start).toBeGreaterThan(-1)
-    const btnStart = src.lastIndexOf('<button', start)
-    const btnEnd = src.indexOf('</button>', start)
-    const block = src.slice(btnStart, btnEnd)
+/** 文件在 web/ 下是否还在（cwd 可能是仓库根或 web/，两种都试）。 */
+function componentExists(relPath: string): boolean {
+  return [process.cwd(), resolve(process.cwd(), 'web'), resolve(process.cwd(), '../web')]
+    .some((base) => existsSync(resolve(base, relPath)))
+}
 
-    // 按钮在底部操作栏里（不是状态条），且是共享胶囊而不是自造的一套。
-    const footerStart = src.indexOf('class="wf-run-footer"')
-    expect(footerStart).toBeGreaterThan(-1)
-    expect(start).toBeGreaterThan(footerStart)
-    expect(block).toContain('class="fbtn')
-    expect(block).toContain(`@click="$emit('open-session-list')"`)
-    expect(block).toContain(`:title="t('chat.actions.actionSession')"`)
-    expect(block).toContain(`:aria-label="t('chat.actions.actionSession')"`)
-    expect(block).toContain('<List')
-  })
-
-  it('wires the pill to the shared session drawer, and keeps pause/resume on the shared pills', () => {
+describe('workflow run controls live on the status bar, not a bottom footer', () => {
+  // 运行会话把输入栏整块藏掉之后，会话列表入口在 ActionBar 上（那个胶囊按钮）。
+  // 原来另外挂在底部的 WorkflowRunFooter 已整条删除：暂停 / 继续 / 取消与无人值守
+  // 开关都搬到顶部吸顶状态条（WorkflowRunPanel）。
+  it('opens the session drawer from the shared ActionBar entry', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
-    expect(panel).toContain(`@open-session-list="identity.openSessionTab()"`)
-
-    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    expect(src).toContain('import \'@/assets/modal-footer-btn.css\'')
-    expect(src).toMatch(/class="fbtn fbtn-primary"\s+data-action="workflow-run-resume"/)
-    expect(src).toMatch(/class="fbtn fbtn-danger"\s+data-action="workflow-run-pause"/)
+    expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
+    expect(panel).not.toContain('<WorkflowRunFooter')
 
     // 标题栏右边那个临时入口已经删掉，也不再引入只为它用的图标。
     const app = readWebFile('src/App.vue')
@@ -129,18 +114,18 @@ describe('workflow run footer carries the session-list pill', () => {
     expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('sits BELOW the composer: the footer renders after ChatInputBar', () => {
-    // 用户明确说过：「输入框应该在那个 Footer 的上面」——运行会话也是
-    // 「上面是对话，下面是输入框，最下面是操作栏」。底栏从 WorkflowRunPanel 里
-    // 拆出来之后，必须挂在 ChatPanelContent 的 ChatInputBar 之后、聊天消息区
-    // 的最后，不能塞回面板里（面板是输入框上面的东西）。
-    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
-    const inputEnd = panel.indexOf('/>', panel.indexOf('<ChatInputBar'))
-    expect(inputEnd, 'ChatInputBar must exist').toBeGreaterThan(-1)
-    const footerStart = panel.indexOf('<WorkflowRunFooter')
-    expect(footerStart, 'WorkflowRunFooter must exist in the panel').toBeGreaterThan(inputEnd)
+  it('puts the pause / resume / cancel buttons on the run status bar', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(src).toContain('data-action="workflow-run-resume"')
+    expect(src).toContain('data-action="workflow-run-pause"')
+    expect(src).toContain('data-action="workflow-run-cancel"')
+    // 状态条上还带无人值守开关。
+    expect(src).toContain('data-action="workflow-unattended"')
+  })
 
-    // 底栏不再长在运行面板里（那会让它跑到输入框上面）。
+  it('has no bottom operation bar left', () => {
+    // 底栏组件已删除，也不再从面板里挂载它。
+    expect(componentExists('src/components/workflow/WorkflowRunFooter.vue')).toBe(false)
     const runPanel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
     expect(runPanel).not.toContain('data-role="workflow-run-footer"')
     expect(runPanel).not.toContain('wf-run-footer')

@@ -23,7 +23,7 @@ RAG：同一数据库文件，独立连接池
 | agent_source | TEXT | | `'default'` | Agent 来源 |
 | model | TEXT | | `''` | LLM 模型 |
 | external_session_id | TEXT | | `''` | 外部 CLI 会话 ID |
-| session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见） |
+| session_type | TEXT | NOT NULL | `'chat'` | chat / task / scheduled / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见）/ **workflow**（工作流运行会话，可见）/ **workflow_node**（节点会话，隐藏、只承载连接状态）。可见会话的白名单是 `store.VisibleSessionTypeInClause`（chat / group / workflow） |
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
 | archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
 | deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
@@ -264,10 +264,11 @@ UNIQUE：`(message_id)`
 | workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
 | project_id | INTEGER | NOT NULL | `0` | 所属项目 |
 | snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
-| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、返工计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数 |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）与 `resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer` / `restart`） |
 | input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
 | status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
 | wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
+| unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（每个节点成功产出后停在流转确认点等用户处理）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
 | trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
 | session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
@@ -300,7 +301,7 @@ UNIQUE：`(message_id)`
 | attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
 | exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
 | status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
-| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息）；同一节点在同一运行里复用同一条，只有自动失败重试才新开 |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「服务重启后继续」这两种同一次执行的延续沿用上一条，首次、循环回边、手动重跑、自动失败重试都新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、流转确认卡、运行级提问），总览读的是跨会话聚合 |
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
 | output | TEXT | NOT NULL | `''` | 节点产出（正文） |

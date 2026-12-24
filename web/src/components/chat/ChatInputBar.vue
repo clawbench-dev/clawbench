@@ -1083,7 +1083,7 @@ const lastAssistantMessageId = () => {
 // Role of the last message that actually took a turn (user or assistant).
 //
 // System timeline rows are NOT turns: single-chat auto-cruise appends
-// "自动巡航：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
+// "无人值守：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
 // chats append "轮到用户发言" after the host's reply. Reading the raw last
 // element therefore made a session that ended with a cruise/membership line
 // look like "the user spoke last", hiding a recommendation that had been

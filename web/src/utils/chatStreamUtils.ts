@@ -709,12 +709,12 @@ export type ChatMessageAction =
   | { type: 'clear' }
   | { type: 'prepend_older'; olderMsgs: ChatMessage[] }
   // ── WS structural events ──
-  | { type: 'ws_stream_start'; messageId: number; speakerId?: string }
+  | { type: 'ws_stream_start'; messageId: number; speakerId?: string; sessionId?: string }
   | { type: 'ws_stream_split'; messageId: number }
   // A queued message started its own turn: the reply that was streaming is now
   // complete (the backend only emits `done` when the whole drain loop exits).
   | { type: 'ws_queue_drain' }
-  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean; source?: string; speakerId?: string } }
+  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean; source?: string; speakerId?: string; sessionId?: string } }
   // A role='system' timeline row (group membership change) written by the
   // backend. Deduped by DB id so a duplicate delivery renders once.
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
@@ -1954,6 +1954,11 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         if (action.speakerId && !sm.agentId) {
           sm.agentId = action.speakerId
         }
+        // 这条行写在哪条会话里（工作流节点轮的流式行落在节点会话）。只在缺的
+        // 时候盖：一个 split 出来的气泡要保住自己那条。
+        if (action.sessionId && !sm.sessionId) {
+          sm.sessionId = action.sessionId
+        }
       }
       return state
     }
@@ -2046,6 +2051,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         ...(data.injected ? { injected: true } : {}),
         ...(data.source ? { source: data.source } : {}),
         ...(data.speakerId ? { agentId: data.speakerId } : {}),
+        ...(data.sessionId ? { sessionId: data.sessionId } : {}),
         seq: nextClientSeq(),
       } as ChatMessage)
       sortMessages(state)

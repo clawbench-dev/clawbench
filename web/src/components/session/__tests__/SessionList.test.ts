@@ -33,6 +33,9 @@ vi.mock('@/composables/useSettingsConfig', async (importOriginal) => {
 // dispatcher the session picker uses. Mocked so the test can assert the target
 // session id without a network round trip.
 const delivery = vi.hoisted(() => ({ dispatchToTarget: vi.fn(async () => true), requestTarget: vi.fn() }))
+// t() 调用的 key 与参数：本文件的 i18n mock 返回原始 key，轮次这类
+// 「0-based 加不加 1」的口径只能靠参数来断言。
+const i18nCalls = vi.hoisted(() => ({ list: [] as Array<{ key: string; params?: Record<string, unknown> }> }))
 vi.mock('@/composables/useConversationTarget', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useConversationTarget')>()
   return { ...actual, dispatchToTarget: delivery.dispatchToTarget, requestTarget: delivery.requestTarget }
@@ -91,7 +94,13 @@ vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }),
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) => {
+        i18nCalls.list.push({ key, params })
+        return key
+      },
+      locale: { value: 'en' },
+    }),
   }
 })
 vi.mock('@/composables/useLocale', () => ({
@@ -771,6 +780,33 @@ describe('SessionList', () => {
       expect(wrapper.find('[data-session-id="w1"] .session-more-btn').exists()).toBe(false)
       // Plain row keeps it.
       expect(wrapper.find('[data-session-id="s1"] .session-more-btn').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('shows the run round 1-based, matching the status bar and structure view', async () => {
+      // 服务端 round 是 0-based（0 = 第一遍）；列表、状态条、结构视图都按
+      // 「第 N 轮」显示，必须同一口径，否则同一次运行两处差 1。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      i18nCalls.list.length = 0
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const roundCall = i18nCalls.list.find((c) => c.key === 'workflow.run.round')
+      expect(roundCall?.params).toEqual({ n: 2 })
       wrapper.unmount()
     })
   })

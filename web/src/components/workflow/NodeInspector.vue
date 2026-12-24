@@ -130,14 +130,8 @@
           <FieldHelp :text="t('workflow.node.allowQuestionHint')" />
         </label>
 
-        <label class="wf-switch-row">
-          <span class="wf-switch">
-            <input v-model="node.confirm.enabled" type="checkbox" :disabled="readonly" />
-            <span class="wf-switch-track"></span>
-          </span>
-          <span class="wf-switch-label">{{ t('workflow.node.confirm') }}</span>
-          <FieldHelp :text="t('workflow.node.confirmHint')" />
-        </label>
+        <!-- 原来的「跑完要确认」开关已删除：确认点是交互模式下的固定行为，
+             不是逐节点配置（无人值守时不问，交互模式每个节点跑完都问）。 -->
       </template>
 
       <template v-else>

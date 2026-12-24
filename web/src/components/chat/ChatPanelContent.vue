@@ -21,6 +21,7 @@
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
       @open-session-list="identity.openSessionTab()"
+      @pick-execution="pickWorkflowExecution"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
     >
@@ -315,16 +316,8 @@
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
     />
 
-    <!-- 工作流运行会话的底部操作栏：必须在输入框的下面（不是上面）。会话列表
-         胶囊 + 状态提示 + 暂停 / 继续 / 取消；运行详情由 WorkflowRunPanel
-         轮询后经 run-change 交过来。 -->
-    <WorkflowRunFooter
-      v-if="isWorkflowSession"
-      :run="workflowRun"
-      :node-chat="workflowNode"
-      @open-session-list="identity.openSessionTab()"
-      @refresh="onWorkflowFooterRefresh"
-    />
+    <!-- 运行会话没有底部操作栏了：会话列表入口在 ActionBar，暂停 / 继续 / 取消
+         与无人值守开关都在顶部吸顶状态条（WorkflowRunPanel）。 -->
 
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
@@ -515,16 +508,12 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, nodeExecutions } from '@/components/workflow/nodeChat'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
-)
-// 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
-const WorkflowRunFooter = defineAsyncComponent(
-  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -850,15 +839,10 @@ const workflowWaiting = ref(false)
 const workflowRun = ref(null)
 const workflowNode = ref(null)
 
-/** 该节点在本运行里用过的全部节点会话 id（正常只有一条，自动失败重试才多一条）。 */
-function workflowNodeSessions(nodeId) {
-  return nodeSessions(workflowRun.value, nodeId)
-}
-
-/** 节点会话视图只显示这个节点的对话；整条运行视图显示全部消息。 */
+/** 节点视图只显示**那一次执行**的对话；整条运行视图显示全部消息。 */
 const visibleMessages = computed(() => {
   if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
-  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionIds)
+  return filterMessagesForNode(renderedMessages.value, workflowNode.value)
 })
 
 const workflowInputPlaceholder = computed(() => {
@@ -866,14 +850,30 @@ const workflowInputPlaceholder = computed(() => {
   return t('workflow.run.chatPlaceholder')
 })
 
-function openWorkflowNode(payload) {
-  const sessionIds = workflowNodeSessions(payload.nodeId)
-  if (!sessionIds.length) return
+/** 把某节点的一次执行变成节点视图的目标（execId 空 = 取它最近一次执行）。 */
+function selectWorkflowExecution(nodeId, name, execId) {
+  const execs = nodeExecutions(workflowRun.value, nodeId)
+  const pick = execId ? execs.find((e) => e.execId === execId) : execs[execs.length - 1]
+  if (!pick || !pick.sessionId) return false
   workflowNode.value = {
-    nodeId: payload.nodeId,
-    name: payload.name,
-    sessionIds,
+    nodeId,
+    name: name || nodeId,
+    execId: pick.execId,
+    sessionId: pick.sessionId,
   }
+  return true
+}
+
+function openWorkflowNode(payload) {
+  if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return
+  void nextTick(() => scrollBottom(true))
+}
+
+/** 在节点视图顶部切到该节点的另一次执行（一次执行一条会话）。 */
+function pickWorkflowExecution(execId) {
+  const cur = workflowNode.value
+  if (!cur) return
+  if (!selectWorkflowExecution(cur.nodeId, cur.name, execId)) return
   void nextTick(() => scrollBottom(true))
 }
 
@@ -1624,7 +1624,7 @@ function resolveSpeakerName(id) {
 }
 
 /**
- * 段落出队前的最后一道清理：群聊的协议标签 / 自动巡航结束标记。
+ * 段落出队前的最后一道清理：群聊的协议标签 / 无人值守结束标记。
  *
  * 与整篇朗读同一口径（见 ChatMessageItem 的 speakableText）：群聊里私聊标签
  * 绝不能念出来，单聊只剥掉那个无正文的结束标记。代码块、表格、公式在分段器里
@@ -3060,8 +3060,11 @@ async function sendWorkflowAnswer(text) {
         .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
         .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
     : null
-  // 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），追问直接发给它。
-  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.nodeId === waitingRow.nodeId)
+  // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
+  // answer。看的是这个节点的另一次执行时不抢：那次追问走节点会话自己的 chat。
+  const viewingWaitingNode = !workflowNode.value
+    || (waitingRow && workflowNode.value.nodeId === waitingRow.nodeId
+        && (!workflowNode.value.execId || workflowNode.value.execId === waitingRow.id))
   if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
@@ -3074,7 +3077,8 @@ async function sendWorkflowAnswer(text) {
     return
   }
   if (!run) return
-  // 节点会话视图：像单聊一样追问该步骤的智能体；未选节点时默认找当前在跑/最近有会话的节点。
+  // 节点视图：像单聊一样追问该步骤的智能体（发给它最近一次执行的那个会话）；
+  // 未选节点时默认找当前在跑 / 最近有会话的节点。
   let targetNode = workflowNode.value
   if (!targetNode) {
     const latest = new Map()
@@ -3400,15 +3404,6 @@ function onWorkflowConfirmSubmitted() {
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
-}
-
-/**
- * 底部操作栏的暂停 / 继续 / 取消成功之后：让面板立刻重拉一次运行详情
- * （不等下一次轮询），并顺带重放历史。
- */
-function onWorkflowFooterRefresh() {
-    void runPanelRef.value?.reload?.(true)
-    onWorkflowRunStatusChanged()
 }
 
 const runPanelRef = ref(null)
