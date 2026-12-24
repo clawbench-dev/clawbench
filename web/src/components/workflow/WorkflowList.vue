@@ -8,16 +8,18 @@
         <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
-      <span class="wf-list-spacer" />
-      <button
-        class="workflow-new-btn"
-        data-action="workflow-new"
-        :disabled="creating"
-        @click="openTemplatePicker"
-      >
-        <Plus :size="14" />
-        <span>{{ t('workflow.list.new') }}</span>
-      </button>
+      <ActionBar class="wf-list-actions" mode="menu" align="end" size="header" v-tip>
+        <button
+          class="header-btn is-primary"
+          type="button"
+          data-action="workflow-new"
+          :disabled="creating"
+          :title="t('workflow.list.new')"
+          @click="openTemplatePicker"
+        >
+          <Plus :size="15" />
+        </button>
+      </ActionBar>
     </div>
 
     <!-- 搜索框固定在这条横条下面，不跟着卡片滚：卡片区滚动时还能改关键词。 -->
@@ -41,7 +43,7 @@
         :desc="t('workflow.list.emptyDesc')"
       >
         <template #action>
-          <button class="workflow-new-btn" @click="openTemplatePicker">
+          <button class="fbtn fbtn-primary" type="button" @click="openTemplatePicker">
             <Plus :size="14" />
             <span>{{ t('workflow.list.new') }}</span>
           </button>
@@ -174,6 +176,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -435,29 +438,11 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
-.workflow-new-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border-radius: var(--radius-sm);
-  padding: calc(4 * var(--dp)) var(--space-3);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.workflow-new-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.workflow-list-skeleton {
-  flex: 1;
-}
-
-.wf-list-spacer {
-  flex: 1;
+/* Right-aligned header icon row: takes the leftover width beside the title,
+   same as the task / forge / mail headers (ActionBar's button size, colour,
+   hover and press come from the shared row rules). */
+.wf-list-actions {
+  flex: 1 1 auto;
 }
 
 /* 搜索行固定不滚，左右内缩和卡片区对齐（见 .workflow-list-body padding）。 */
@@ -468,6 +453,20 @@ defineExpose({ reload: load })
 
 .wf-search-row :deep(.search-pill input) {
   font-size: var(--font-size-sm);
+}
+
+/* Only what the shared ActionBar row rules do NOT set (same as the other
+   panels' `.header-btn`). */
+.header-btn {
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workflow-list-skeleton {
+  flex: 1;
 }
 
 .wf-list-count {
