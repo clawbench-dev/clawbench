@@ -523,13 +523,9 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A workflow run session is owned by its run: archiving it ends the run
-	// behind the canvas's back (the WorkflowRunCancelHook) and leaves the flow
-	// locked to "unfinished run, read-only". Refused — the UI hides the archive
-	// entry on run rows too.
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
-		return
-	}
+	// A workflow run session can be archived like any other conversation: the
+	// WorkflowRunCancelHook inside service.ArchiveSession ends its run, so the
+	// run never stays in a non-terminal state with no visible session.
 
 	backend := r.URL.Query().Get("backend")
 	if backend == "" {
@@ -670,13 +666,9 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A workflow run session cannot be destroyed: it IS the run's visible
-	// timeline, and deleting it cancels the run and orphans the records that
-	// point at this session id. Refused — the UI hides the trash button on run
-	// sessions too.
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
-		return
-	}
+	// A workflow run session can be deleted like any other conversation: the
+	// WorkflowRunCancelHook inside service.DeleteSession ends its run, and the
+	// run records keep their own copy of the session id (no orphan rows).
 
 	// A conversation can be the execution target of scheduled tasks ("in-chat"
 	// mode). Deleting it is still allowed — the alternative is making the user
@@ -932,12 +924,14 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// A workflow run session is owned by its run: model / mode / effort /
-	// auto-approve / cruise / title / pinned / tags are the run's, not the
-	// user's, and writing them would only make the session disagree with the
-	// nodes that actually execute. Refused outright (the UI hides these
-	// controls too — this is the server-side half).
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunSessionReadOnly") {
+	// A workflow run session is a normal session row the user can rename, pin,
+	// tag, move, archive and delete like any other row. The run's own settings
+	// (model / mode / effort / auto-approve / cruise / extra options) are still
+	// refused: they belong to the run, not to the user.
+	if service.IsWorkflowRunSession(sessionID) &&
+		(req.ModeID != "" || req.ThinkingEffort != "" || req.ModelID != "" ||
+			len(req.ConfigOptions) > 0 || req.AutoApprove != nil || req.Cruise != nil) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunSessionReadOnly")
 		return
 	}
 	// Re-bind first (issue #685). The remaining fields below resolve the

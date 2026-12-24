@@ -222,10 +222,9 @@
                   <ShieldAlert v-if="row.status === 'pending'" :size="14" />
                 </span>
               </div>
-              <!-- 工作流运行会话行不给 ⋮ 菜单：里面的置顶 / 重命名 / 标签 / 分享 /
-                   归档 / 删除对一条运行会话都没有意义（后端也会拒绝），
-                   整行由运行本身管理。 -->
-              <button v-if="row.session.sessionType !== 'workflow'" class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
+              <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
+                   移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
+              <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
                 <MoreVertical :size="15" />
               </button>
             </div>
@@ -298,7 +297,7 @@
              revokes every conversation link server-side, so the entry could
              only open a dialog that cannot publish. -->
         <div
-          v-if="shareAllowed"
+          v-if="shareAllowed && canShareFromMenu"
           class="context-menu-item"
           :class="{ active: isSessionShared(contextMenu.sessionId) }"
           @click.stop="openShareDialogFromMenu(contextMenu.sessionId)"
@@ -1206,7 +1205,15 @@ const moveDialog = reactive({ open: false, sessionId: '', currentPath: '' })
 const canMoveFromMenu = computed(() => {
   const s = findSession(contextMenu.sessionId)
   const type = s?.sessionType || 'chat'
-  return type === 'chat' || type === 'group'
+  return type === 'chat' || type === 'group' || type === 'workflow'
+})
+
+// 工作流运行会话不支持分享：它的时间线是跨会话聚合出来的，分享快照只读一条
+// 会话的消息，导出的内容会缺节点产出。其余菜单项（置顶 / 重命名 / 标签 /
+// 移动项目 / 归档 / 删除）对运行会话都成立，跟普通会话一样给。
+const canShareFromMenu = computed(() => {
+  const s = findSession(contextMenu.sessionId)
+  return (s?.sessionType || 'chat') !== 'workflow'
 })
 
 function openMoveDialogFromMenu(sessionId) {

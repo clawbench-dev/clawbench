@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A workflow RUN session (`session_type = workflow`) is a projection of its
-// run: these endpoints must refuse it, otherwise an old client or a hand-written
-// request ends the run behind the canvas's back or corrupts the node records.
-// The UI hides the same controls (ChatInputBar / ChatMessageItem / SessionList),
-// so this pins the server-side half.
+// A workflow RUN session (`session_type = workflow`) is a normal session row:
+// rename / pin / tags / move / archive / delete all work like any other
+// conversation (the run is cancelled by the WorkflowRunCancelHook). The run's
+// OWN settings (model / mode / effort / auto-approve / cruise) and the
+// structural actions (fork / rewind / reset / scheduled / btw / chat) are still
+// refused, because they would corrupt the node records or fight the engine.
 func createWorkflowRunSession(t *testing.T, projectDir string) string {
 	t.Helper()
 	sid, err := service.CreateSessionWithLockedTitle(
@@ -24,7 +25,7 @@ func createWorkflowRunSession(t *testing.T, projectDir string) string {
 	return sid
 }
 
-func TestWorkflowRunSessionGuard_ArchiveRefused(t *testing.T) {
+func TestWorkflowRunSession_ArchiveAllowed(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -33,11 +34,10 @@ func TestWorkflowRunSessionGuard_ArchiveRefused(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ArchiveSession, req)
 
-	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-	assert.Equal(t, "workflow", service.GetSessionType(sid), "run session must still exist")
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
-func TestWorkflowRunSessionGuard_DestroyRefused(t *testing.T) {
+func TestWorkflowRunSession_DestroyAllowed(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -46,7 +46,24 @@ func TestWorkflowRunSessionGuard_DestroyRefused(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(DestroySession, req)
 
-	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+func TestWorkflowRunSessionGuard_SessionUpdateAllowsUserFields(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid := createWorkflowRunSession(t, env.ProjectDir)
+	for _, body := range []map[string]any{
+		{"sessionId": sid, "title": "Renamed"},
+		{"sessionId": sid, "pinned": true},
+		{"sessionId": sid, "tags": []map[string]any{{"name": "wf"}}},
+	} {
+		req := newRequest(t, http.MethodPatch, "/api/ai/session/update", body)
+		req = withProjectCookie(req, env.ProjectDir)
+		w := callHandler(ServeAISessionUpdate, req)
+		assert.Equal(t, http.StatusOK, w.Code, "body %v: %s", body, w.Body.String())
+	}
 }
 
 func TestWorkflowRunSessionGuard_SessionUpdateRefused(t *testing.T) {
@@ -57,9 +74,8 @@ func TestWorkflowRunSessionGuard_SessionUpdateRefused(t *testing.T) {
 	for _, body := range []map[string]any{
 		{"sessionId": sid, "modelId": "test-model"},
 		{"sessionId": sid, "modeId": "plan"},
-		{"sessionId": sid, "title": "Renamed"},
 		{"sessionId": sid, "cruise": true},
-		{"sessionId": sid, "pinned": true},
+		{"sessionId": sid, "autoApprove": true},
 	} {
 		req := newRequest(t, http.MethodPatch, "/api/ai/session/update", body)
 		req = withProjectCookie(req, env.ProjectDir)

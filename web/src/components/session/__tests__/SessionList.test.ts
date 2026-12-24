@@ -766,7 +766,7 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
 
-    it('has no row menu on a workflow run row — its actions are the run\'s, not the user\'s', async () => {
+    it('gives a workflow run row the row menu, minus 分享 — it is a normal conversation row', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
         json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
@@ -775,9 +775,22 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      // 运行会话行没有 ⋮ 菜单：置顶/重命名/标签/分享/归档/删除对一条运行会话
-      // 都没有意义（服务端也会拒绝），整行由运行本身管理。
-      expect(wrapper.find('[data-session-id="w1"] .session-more-btn').exists()).toBe(false)
+      // 运行会话行跟普通会话一样有 ⋮ 菜单（置顶 / 重命名 / 标签 / 移动项目 /
+      // 归档 / 删除），只有「分享」对它不给。
+      const wfBtn = wrapper.find('[data-session-id="w1"] .session-more-btn')
+      expect(wfBtn.exists()).toBe(true)
+      await wfBtn.trigger('click')
+      await nextTick()
+      const menu = document.body.querySelector('.context-menu.visible')
+      expect(menu).toBeTruthy()
+      const labels = Array.from(menu!.querySelectorAll('.context-menu-item')).map((el) => (el.textContent || '').trim())
+      expect(labels).toContain('common.pin')
+      expect(labels).toContain('common.rename')
+      expect(labels).toContain('common.setTags')
+      expect(labels).toContain('sessionMove.title')
+      expect(labels).toContain('common.archive')
+      expect(labels).toContain('chat.actions.destroySession')
+      expect(labels).not.toContain('sessionShare.button')
       // Plain row keeps it.
       expect(wrapper.find('[data-session-id="s1"] .session-more-btn').exists()).toBe(true)
       wrapper.unmount()

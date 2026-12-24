@@ -103,6 +103,16 @@ func setupMoveTest(t *testing.T) (srcPath, dstPath string, srcID, dstID int64) {
 			session_id TEXT NOT NULL,
 			tag_id INTEGER NOT NULL,
 			PRIMARY KEY (session_id, tag_id)
+		);
+		CREATE TABLE IF NOT EXISTS workflow_runs (
+			id TEXT PRIMARY KEY,
+			project_id INTEGER NOT NULL DEFAULT 0,
+			session_id TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+			id TEXT PRIMARY KEY,
+			run_id TEXT NOT NULL,
+			session_id TEXT NOT NULL DEFAULT ''
 		)`)
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
@@ -407,8 +417,7 @@ func TestMoveSessionToProject_RemovedMemberDoesNotBlockMove(t *testing.T) {
 // A conversation with no messages has nothing to hand over as fork context, so
 // the move takes the plain update path — and must still clear the native
 // session id, which points at the old directory.
-func TestMoveSessionToProject_EmptyConversationTakesPlainPath(t *testing.T) {
-	_, dstPath, srcID, dstID := setupMoveTest(t)
+func TestMoveSessionToProject_EmptyConversationTakesPlainPath(t *testing.T) {	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, sort_order, external_session_id)
@@ -628,4 +637,53 @@ func TestMoveSessionToProject_DeletedChatAgentDoesNotBlockMove(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, moved)
 	assert.Equal(t, dstID, chatProjectID(t, "s1"))
+}
+
+// A workflow run session moves together with its run row and its node
+// sessions: the run list filters by project_id, the history aggregate reads
+// the node sessions, and each node session owns its own chat_history rows.
+func TestMoveSessionToProject_MovesWorkflowRun(t *testing.T) {
+	_, dstPath, srcID, dstID := setupMoveTest(t)
+	_, err := store.WriteExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, external_session_id)
+		 VALUES ('run1', ?, 'workflow', '流程 · 第 1 次', 'workflow', 'native-run'),
+		        ('node1', ?, 'workflow', '流程 · 步骤 · 第 1 轮', 'workflow_node', 'native-node')`,
+		srcID, srcID,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO chat_history (project_id, role, content, session_id, backend)
+		 VALUES (?, 'user', 'hi', 'run1', 'workflow'),
+		        (?, 'assistant', 'done', 'node1', 'workflow')`,
+		srcID, srcID,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, project_id, session_id) VALUES ('r1', ?, 'run1')`, srcID,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, session_id) VALUES ('n1', 'r1', 'node1')`,
+	)
+	require.NoError(t, err)
+
+	moved, err := MoveSessionToProject("run1", dstPath, dstID)
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, dstID, chatProjectID(t, "run1"), "run timeline moved")
+	assert.Equal(t, dstID, chatProjectID(t, "node1"), "node session moved")
+
+	var runProject int64
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT project_id FROM workflow_runs WHERE id = 'r1'",
+	).Scan(&runProject))
+	assert.Equal(t, dstID, runProject, "run row moved")
+
+	for _, sid := range []string{"run1", "node1"} {
+		var historyProject int64
+		require.NoError(t, store.ReadDB().QueryRow(
+			"SELECT project_id FROM chat_history WHERE session_id = ?", sid,
+		).Scan(&historyProject))
+		assert.Equal(t, dstID, historyProject, "history of %s moved", sid)
+	}
 }
