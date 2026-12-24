@@ -51,9 +51,14 @@ export interface TaskState {
 }
 
 export interface MemberState extends Member {
+  title?: string
+  dynamic?: boolean
+  archived?: boolean
+  workspacePath?: string
+  roleName?: string
   direct?: boolean
   sessionId: string
-  status: 'idle' | 'queued' | 'running' | 'waiting_approval' | 'waiting_user' | 'paused'
+  status: 'idle' | 'queued' | 'running' | 'waiting_approval' | 'waiting_user' | 'paused' | 'archived'
 }
 
 export interface SessionState {
@@ -77,8 +82,47 @@ export interface CreatedSession {
 const base = '/api/delegate'
 const groupUrl = (id: string) => `${base}/groups/${encodeURIComponent(id)}`
 
-export async function listGroups() {
-  return (await apiGet<{ groups: Group[] }>(`${base}/groups`)).groups
+export interface ImportableGroup {
+  projectId: number
+  projectPath: string
+  id: string
+  name: string
+  count: number
+  issues: string[]
+}
+
+export interface CopyTarget {
+  id: number
+  path: string
+  exists: boolean
+}
+
+export async function listGroups(onProject?: (id: number) => void) {
+  const data = await apiGet<{ groups: Group[]; projectId: number }>(`${base}/groups`)
+  onProject?.(data.projectId)
+  return data.groups
+}
+
+export async function listCopyTargets(current: number) {
+  const data = await apiGet<{ projects: CopyTarget[] }>('/api/projects/list')
+  return data.projects.filter(project => project.exists && project.id !== current)
+}
+
+export async function listImportableGroups() {
+  return (await apiGet<{ groups: ImportableGroup[] }>(`${base}/groups/importable`)).groups
+}
+
+export function copyGroup(id: string, projectId: number) {
+  return apiPost<Group>(`${groupUrl(id)}/copy`, { projectId })
+}
+
+export function importGroup({ id, projectId }: ImportableGroup) {
+  return apiPost<Group>(`${base}/groups/import`, { groupId: id, projectId })
+}
+
+export function manageWorker(lead: string, action: 'create' | 'archive' | 'restore' | 'delete', member: MemberState) {
+  return apiPost<MemberState>(`${base}/sessions/${encodeURIComponent(lead)}/workers`,
+    action === 'create' ? { action, role: member.name } : { action, sessionId: member.sessionId })
 }
 
 export function saveGroup(id: string, input: GroupInput) {

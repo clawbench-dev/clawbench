@@ -48,7 +48,7 @@ func runEngine(t *testing.T, turn func(context.Context, string) TurnResult) *eng
 	e := newEngine()
 	start := make(chan struct{})
 	if turn != nil {
-		e.runTurn = func(ctx context.Context, session, _, _, _, _, _, _, _ string) TurnResult { return turn(ctx, session) }
+		e.runTurn = func(ctx context.Context, in Turn) TurnResult { return turn(ctx, in.Session) }
 		close(start)
 	}
 	require.True(t, current.CompareAndSwap(nil, e))

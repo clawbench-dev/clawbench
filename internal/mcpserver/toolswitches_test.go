@@ -125,7 +125,7 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got ToolsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, 89, got.TotalCount) // 41 原有 + 20 browser_* + 2 记忆 + 5 知识库写 + 7 端口映射 + 3 桥接器/映射探测 + 1 skill_write + 6 工作流 + 4 委派
+	require.Equal(t, 90, got.TotalCount) // 41 原有 + 20 browser_* + 2 记忆 + 5 知识库写 + 7 端口映射 + 3 桥接器/映射探测 + 1 skill_write + 6 工作流 + 5 委派
 	require.Greater(t, got.EnabledCount, 0)
 
 	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。

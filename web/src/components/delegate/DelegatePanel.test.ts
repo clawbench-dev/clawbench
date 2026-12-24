@@ -5,7 +5,7 @@ import { RunningSweepDirective } from '@/directives/runningSweep'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import DelegateLight from './DelegateLight.vue'
 import DelegatePanel from './DelegatePanel.vue'
-import { controlGroup, openMemberSession, stopTask, type MemberState, type SessionState, type TaskState } from './api'
+import { controlGroup, manageWorker, openMemberSession, stopTask, type MemberState, type SessionState, type TaskState } from './api'
 
 vi.mock('vue-i18n', async original => ({
   ...await original<typeof import('vue-i18n')>(),
@@ -18,10 +18,13 @@ vi.mock('@/composables/useAgents', () => ({
 }))
 const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: showToast }) }))
+const confirm = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm }) }))
 vi.mock('./api', async original => ({
   ...await original<typeof import('./api')>(),
   controlGroup: vi.fn((_id: string, pause: boolean) => Promise.resolve({ paused: pause })),
   stopTask: vi.fn().mockResolvedValue({ ok: true }),
+  manageWorker: vi.fn().mockResolvedValue({}),
   openMemberSession: vi.fn().mockResolvedValue({ sessionId: 'session-b' }),
 }))
 
@@ -62,6 +65,25 @@ afterEach(() => {
 })
 
 describe('DelegatePanel', () => {
+  it('counts only active sessions and requires explicit confirmation to purge an archive', async () => {
+    const old = member('old', 'archived', { archived: true, dynamic: true, title: 'Old task' })
+    const current = member('new', 'idle', { title: 'Index orders' })
+    const wrapper = mountPanel(snapshot({ members: [old, current], tasks: [] }))
+    await wrapper.get('.delegate-header').trigger('click')
+    expect(wrapper.get('.delegate-count').text()).toBe('0/1')
+    expect(wrapper.get('.delegate-summary').text()).toBe('Index orders')
+    expect(wrapper.text()).not.toContain('Old task')
+    await wrapper.get('.archive-toggle').trigger('click')
+    expect(wrapper.text()).toContain('Old task')
+    const remove = wrapper.get('[title="delegate.deleteSession"]')
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await remove.trigger('click')
+    expect(manageWorker).not.toHaveBeenCalled()
+    await remove.trigger('click')
+    await flushPromises()
+    expect(manageWorker).toHaveBeenCalledWith('lead/1', 'delete', old)
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+  })
   it('pins only running members, keeping group order within both sets and restoring it on pause or completion', async () => {
     const members = [
       member('a', 'queued'), member('b', 'running'), member('c', 'waiting_user'),

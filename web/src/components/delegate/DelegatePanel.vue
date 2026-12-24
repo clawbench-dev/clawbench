@@ -13,7 +13,7 @@
             :title="label" :aria-label="`${label} ${count}`" role="img">
             <component :is="statusIcons[status]" :size="14" aria-hidden="true" />{{ count }}
           </span>
-          <span class="delegate-count">{{ runningCount }}/{{ state.members.length }}</span>
+          <span class="delegate-count">{{ runningCount }}/{{ active.length }}</span>
         </span>
         <ChevronDown v-if="collapsed" :size="12" aria-hidden="true" />
         <ChevronUp v-else :size="12" aria-hidden="true" />
@@ -29,42 +29,68 @@
       </span>
     </div>
     <div v-if="!collapsed" class="delegate-roster">
-      <div v-for="{ member, agent, task, status, label, summary } in rows" :key="member.id"
-        class="delegate-row" :class="{ 'is-waiting': isWaiting(status) }" :data-status="status">
-        <button type="button" class="delegate-member" :disabled="opening" :data-tip="label" @click="openMember(member)">
-          <AgentIcon :backend="agent?.backend || member.agentId" :name="agent?.name || member.agentId"
-            :avatar="agent?.avatar" :title="agent?.name || member.agentId" size="lg" aria-hidden="true" />
-          <span class="delegate-details">
-            <span class="delegate-identity">
-              <strong :title="member.name">{{ member.name }}</strong>
-              <span v-if="agent?.name && agent.name !== member.name" class="delegate-agent" :title="agent.name">
-                {{ agent.name }}
-              </span>
-              <span v-if="task?.warning" role="img" class="delegate-warning" :title="task.warning" :aria-label="task.warning">
-                <AlertTriangle :size="14" aria-hidden="true" /><span>{{ task.warning }}</span>
-              </span>
-            </span>
-            <span class="delegate-summary" :title="summary">{{ summary }}</span>
-          </span>
-          <span class="delegate-status" role="img" :title="label" :aria-label="label">
-            <component :is="statusIcons[status] ?? CircleDashed" :size="16" aria-hidden="true" />
-          </span>
+      <template v-for="(section, index) in [active, archived]" :key="index">
+        <button v-if="index && section.length" type="button" class="delegate-header archive-toggle"
+          :aria-expanded="showArchived" @click="showArchived = !showArchived">
+          <Archive :size="14" />{{ t('delegate.archivedCount', { count: archived.length }) }}
+          <ChevronUp v-if="showArchived" :size="14" /><ChevronDown v-else :size="14" />
         </button>
-        <div class="delegate-actions">
-          <a v-if="task?.report" class="icon-btn" :href="reportUrl(leadId, task.id)" download
-            :title="t('delegate.download')" :aria-label="t('delegate.download')">
-            <Download :size="14" aria-hidden="true" />
-          </a>
-          <button v-if="task && canStop(task)" type="button" class="icon-btn icon-btn--danger"
-            :title="t('delegate.stopTask')" :aria-label="t('delegate.stopTask')"
-            :disabled="stopping.includes(task.id)" @click="stop(task.id)">
-            <Square :size="14" aria-hidden="true" />
+        <div v-for="{ member, agent, task, status, label, summary } in index && !showArchived ? [] : section" :key="member.id"
+          class="delegate-row" :class="{ 'is-waiting': isWaiting(status) }" :data-status="status">
+          <button type="button" class="delegate-member" :disabled="opening || member.archived" :data-tip="label" @click="openMember(member)">
+            <AgentIcon :backend="agent?.backend || member.agentId" :name="agent?.name || member.agentId"
+              :avatar="agent?.avatar" :title="agent?.name || member.agentId" size="lg" aria-hidden="true" />
+            <span class="delegate-details">
+              <span class="delegate-identity">
+                <strong :title="member.name">{{ member.name }}</strong>
+                <span v-if="agent?.name && agent.name !== member.name" class="delegate-agent" :title="agent.name">
+                  {{ agent.name }}
+                </span>
+                <span v-if="task?.warning" role="img" class="delegate-warning" :title="task.warning" :aria-label="task.warning">
+                  <AlertTriangle :size="14" aria-hidden="true" /><span>{{ task.warning }}</span>
+                </span>
+              </span>
+              <span class="delegate-summary" :title="summary">{{ summary }}</span>
+            </span>
+            <span class="delegate-status" role="img" :title="label" :aria-label="label">
+              <component :is="statusIcons[status] ?? CircleDashed" :size="16" aria-hidden="true" />
+            </span>
           </button>
+          <div class="delegate-actions">
+            <a v-if="task?.report" class="icon-btn" :href="reportUrl(leadId, task.id)" download
+              :title="t('delegate.download')" :aria-label="t('delegate.download')">
+              <Download :size="14" aria-hidden="true" />
+            </a>
+            <button v-if="task && canStop(task)" type="button" class="icon-btn icon-btn--danger"
+              :title="t('delegate.stopTask')" :aria-label="t('delegate.stopTask')"
+              :disabled="stopping.includes(task.id)" @click="stop(task.id)">
+              <Square :size="14" aria-hidden="true" />
+            </button>
+            <button v-if="!member.dynamic" type="button" class="icon-btn" :disabled="changing || state.paused"
+              :title="t('delegate.newSession')" :aria-label="t('delegate.newSession')" @click="change('create', member)">
+              <MessageSquarePlus :size="15" />
+            </button>
+            <template v-if="member.archived">
+              <button type="button" class="icon-btn" :disabled="changing || state.paused"
+                :title="t('delegate.restoreSession')" :aria-label="t('delegate.restoreSession')" @click="change('restore', member)">
+                <ArchiveRestore :size="15" />
+              </button>
+              <button type="button" class="icon-btn icon-btn--danger" :disabled="changing || state.paused"
+                :title="t('delegate.deleteSession')" :aria-label="t('delegate.deleteSession')" @click="change('delete', member)">
+                <Trash2 :size="15" />
+              </button>
+            </template>
+            <button v-else-if="member.sessionId && !member.direct && !(task && canStop(task)) && status !== 'running' && !isWaiting(status)"
+              type="button" class="icon-btn" :disabled="changing || state.paused"
+              :title="t('delegate.archiveSession')" :aria-label="t('delegate.archiveSession')" @click="change('archive', member)">
+              <Archive :size="15" />
+            </button>
+          </div>
+          <span v-if="status === 'running'" class="delegate-track" aria-hidden="true">
+            <i v-if="!reducedMotion" v-running-sweep />
+          </span>
         </div>
-        <span v-if="status === 'running'" class="delegate-track" aria-hidden="true">
-          <i v-if="!reducedMotion" v-running-sweep />
-        </span>
-      </div>
+      </template>
     </div>
   </div>
 </template>
@@ -75,19 +101,23 @@ import { useI18n } from 'vue-i18n'
 import {
   Activity, AlertTriangle, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CirclePause,
   CircleSlash, CircleX, Clock, Download, MessageCircleQuestion, Network, Pause, Play, ShieldAlert,
-  Square, UserRoundCheck,
+  Archive, ArchiveRestore, MessageSquarePlus, Square, Trash2, UserRoundCheck,
 } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
+import { useDialog } from '@/composables/useDialog'
 import DelegateLight from './DelegateLight.vue'
-import { controlGroup, isActiveTask, openMemberSession, reportUrl, stopTask, type MemberState, type SessionState, type TaskState } from './api'
+import { controlGroup, isActiveTask, manageWorker, openMemberSession, reportUrl, stopTask, type MemberState, type SessionState, type TaskState } from './api'
 
 const props = defineProps<{ state: SessionState; leadId: string; leadRunning: boolean }>()
 const emit = defineEmits<{ open: [sessionId: string]; refresh: [] }>()
 const { t } = useI18n()
 const { getAgent } = useAgents()
 const toast = useToast()
+const dialog = useDialog()
+const changing = ref(false)
+const showArchived = ref(false)
 const collapsed = ref(true)
 const controlling = ref(false)
 const opening = ref(false)
@@ -107,6 +137,7 @@ onBeforeUnmount(() => motionQuery?.removeEventListener?.('change', syncMotion))
 
 const statusIcons: Record<string, typeof CircleCheck> = {
   idle: CircleDashed,
+  archived: Archive,
   queued: Clock,
   running: Activity,
   waiting_approval: ShieldAlert,
@@ -135,15 +166,34 @@ const rows = computed(() => props.state.members.map(member => {
   return {
     member, task, status, agent: getAgent(member.agentId),
     label: t(`delegate.status.${status}`),
-    summary: member.direct ? t('delegate.directChat') : task?.task || member.brief || t('delegate.noTaskYet'),
+    summary: member.direct ? t('delegate.directChat') : (member.title !== member.name && member.title) || task?.task || member.brief || t('delegate.noTaskYet'),
   }
 }).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running')))
-const runningCount = computed(() => rows.value.filter(row => row.status === 'running' || isWaiting(row.status)).length)
+const active = computed(() => rows.value.filter(row => !row.member.archived))
+const archived = computed(() => rows.value.filter(row => row.member.archived))
+const runningCount = computed(() => active.value.filter(row => row.status === 'running' || isWaiting(row.status)).length)
 const waiting = computed(() => ['waiting_user', 'waiting_approval'].map(status => ({
   status, count: rows.value.filter(row => row.status === status).length, label: t(`delegate.status.${status}`),
 })).filter(item => item.count))
 const standby = computed(() => !props.leadRunning && !props.state.paused && !waiting.value.length &&
   rows.value.some(row => !row.member.direct && (row.status === 'running' || row.status === 'queued')))
+
+async function change(action: Parameters<typeof manageWorker>[1], member: MemberState) {
+  const lead = props.leadId
+  if (!lead || changing.value) return
+  changing.value = true
+  try {
+    if (action === 'delete' && !await dialog.confirm(t('delegate.deleteSessionConfirm', { name: member.title || member.name }),
+      { title: t('delegate.deleteSession') })) return
+    if (disposed || lead !== props.leadId) return
+    await manageWorker(lead, action, member)
+    if (!disposed && lead === props.leadId) emit('refresh')
+  } catch (err) {
+    if (!disposed) toast.show(err instanceof Error ? err.message : String(err), { type: 'error' })
+  } finally {
+    changing.value = false
+  }
+}
 
 async function openMember(member: MemberState) {
   const lead = props.leadId
@@ -259,6 +309,10 @@ async function stop(id: string) {
 .delegate-row {
   border-top: 1px solid var(--border-color);
 }
+.archive-toggle {
+  width: 100%;
+  border-top: 1px solid var(--border-color);
+}
 .delegate-member {
   gap: var(--space-4);
 }
@@ -305,6 +359,16 @@ async function stop(id: string) {
   flex: none;
 }
 @container (max-width: 20rem) {
+  .delegate-row {
+    flex-wrap: wrap;
+  }
+  .delegate-member {
+    flex-basis: 100%;
+  }
+  .delegate-actions:not(:empty) {
+    margin-left: auto;
+    padding-bottom: var(--space-1);
+  }
   .delegate-agent {
     display: none;
   }

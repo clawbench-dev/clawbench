@@ -194,13 +194,13 @@ func TestDelegateTitleAndApprovalBetweenTurns(t *testing.T) {
 		require.NoError(t, err)
 		claimed, err := claimTask(tasks[0])
 		require.NoError(t, err)
-		e.runTurn = func(ctx context.Context, session, _, _, _, _, _, _, _ string) TurnResult {
+		e.runTurn = func(ctx context.Context, turn Turn) TurnResult {
 			if i == 0 {
 				auto := true
 				m.AutoApprove = &auto
 				require.NoError(t, editMember(sid, pid, m))
 			}
-			require.Equal(t, want, e.permission(ctx, session, "execute", "check", "input"))
+			require.Equal(t, want, e.permission(ctx, turn.Session, "execute", "check", "input"))
 			return TurnResult{CancelReason: "user"}
 		}
 		e.run(context.Background(), &runningTask{taskState: tasks[0], project: project, session: memberID}, claimed)

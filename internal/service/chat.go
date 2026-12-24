@@ -3754,6 +3754,14 @@ func HardDeleteSession(sessionID string) error {
 	defer store.WriteUnlock()
 	defer tx.Rollback()
 
+	if err := HardDeleteSessionTx(tx, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// HardDeleteSessionTx lets delegation remove the archived member and its reports atomically.
+func HardDeleteSessionTx(tx *sql.Tx, sessionID string) error {
 	_, _ = tx.Exec("DELETE FROM chat_tool_calls WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id = ?", sessionID)
 	// Delete tts_summaries before chat_history (it references chat_history.id)
@@ -3789,7 +3797,7 @@ func HardDeleteSession(sessionID string) error {
 	// #48). Cascade them in the SAME transaction as the group row, before it is
 	// deleted (the group_id link points at the row being removed).
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
-	err = store.DeleteDelegateMembers(tx, "?", []any{sessionID})
+	err := store.DeleteDelegateMembers(tx, "?", []any{sessionID})
 	if err != nil {
 		return err
 	}
@@ -3797,10 +3805,7 @@ func HardDeleteSession(sessionID string) error {
 	// they would linger forever (the table has no FK to chat_sessions).
 	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id = ?", sessionID)
 	_, err = tx.Exec("DELETE FROM chat_sessions WHERE id = ?", sessionID)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 // ReplayMessage is a single message from a LoadSession replay, ready to persist.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -35,11 +36,15 @@ type agentConfig struct {
 
 type member struct {
 	agentConfig
-	ID    string   `json:"id"`
-	Name  string   `json:"name"`
-	Zone  string   `json:"zone"`
-	Uses  []string `json:"uses"`
-	Brief string   `json:"brief"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Zone          string   `json:"zone"`
+	Uses          []string `json:"uses"`
+	Brief         string   `json:"brief"`
+	Dynamic       bool     `json:"dynamic,omitempty"`
+	Archived      bool     `json:"archived,omitempty"`
+	RoleName      string   `json:"roleName,omitempty"`
+	WorkspacePath string   `json:"workspacePath,omitempty"`
 }
 
 type groupConfig struct {
@@ -105,6 +110,75 @@ func listGroups(projectID int64) ([]group, error) {
 	return list, rows.Err()
 }
 
+type importableGroup struct {
+	ProjectID   int64    `json:"projectId"`
+	ProjectPath string   `json:"projectPath"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Count       int      `json:"count"`
+	Issues      []string `json:"issues"`
+}
+
+func listImportableGroups(targetID int64, r *http.Request) ([]importableGroup, error) {
+	rows, err := store.ReadDB().Query(`SELECT p.id,p.path,g.id,g.name,g.config_json
+		FROM delegate_groups g JOIN projects p ON p.id=g.project_id
+		WHERE p.id!=? ORDER BY p.path,g.updated_at DESC,g.rowid DESC`, targetID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []importableGroup{}
+	for rows.Next() {
+		var item importableGroup
+		var raw string
+		var g group
+		if err := rows.Scan(&item.ProjectID, &item.ProjectPath, &item.ID, &item.Name, &raw); err != nil {
+			return nil, err
+		}
+		if !httpx.IsPathUnderAnyRoot(item.ProjectPath) {
+			continue
+		}
+		if err := json.Unmarshal([]byte(raw), &g.groupConfig); err != nil {
+			return nil, err
+		}
+		item.Count, item.Issues = len(g.Members), groupIssues(r, g, targetID)
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func copyGroup(r *http.Request, sourceID, targetID int64, id string) (group, error) {
+	for _, pid := range []int64{sourceID, targetID} {
+		path, exists, err := store.ProjectPathForID(pid)
+		if err != nil {
+			return group{}, err
+		}
+		if !exists || !httpx.IsPathUnderAnyRoot(path) {
+			return group{}, sql.ErrNoRows
+		}
+		if pid == targetID {
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				return group{}, sql.ErrNoRows
+			}
+		}
+	}
+	source, err := getGroup(sourceID, id)
+	if err != nil {
+		return group{}, err
+	}
+	if issues := groupIssues(r, source, targetID); len(issues) > 0 {
+		return group{}, validation("DelegateGroupUnavailable", "Issues", strings.Join(issues, " / "))
+	}
+	source.ID = ""
+	for i := range source.Members {
+		source.Members[i].ID = ""
+	}
+	base := httpx.T(r, "DelegateGroupCopy", map[string]any{"Name": source.Name})
+	err = persistGroup(&source, targetID, base)
+	source.Issues = []string{}
+	return source, err
+}
+
 type invalid struct {
 	key  string
 	data map[string]any
@@ -142,6 +216,8 @@ func normalizeGroup(g *group, projectID int64) error {
 			return validation("DelegateMemberName")
 		}
 		m.Name = strings.TrimSpace(m.Name)
+		m.Dynamic, m.Archived = false, false
+		m.RoleName, m.WorkspacePath = "", ""
 		if n := utf8.RuneCountInString(m.Name); n < 1 || n > 32 {
 			return validation("DelegateMemberName")
 		}
@@ -201,6 +277,36 @@ func memberAgentIDs(members []member) []string {
 }
 
 func saveGroup(g *group, projectID int64) error {
+	return persistGroup(g, projectID, "")
+}
+
+func resolveGroupName(tx *sql.Tx, g *group, projectID int64, copyName string) error {
+	if copyName != "" {
+		var exists int
+		if err := tx.QueryRowContext(context.Background(), "SELECT 1 FROM projects WHERE id=?", projectID).Scan(&exists); err != nil {
+			return err
+		}
+	}
+	for n := 1; ; n++ {
+		var duplicate int
+		err := tx.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM delegate_groups WHERE project_id=? AND name=? AND id!=?", projectID, g.Name, g.ID).Scan(&duplicate)
+		if err != nil {
+			return err
+		}
+		if duplicate == 0 {
+			return nil
+		}
+		if copyName == "" {
+			return validation("DelegateGroupDuplicate")
+		}
+		g.Name = copyName
+		if n > 1 {
+			g.Name = fmt.Sprintf("%s %d", copyName, n)
+		}
+	}
+}
+
+func persistGroup(g *group, projectID int64, copyName string) error {
 	if err := normalizeGroup(g, projectID); err != nil {
 		return err
 	}
@@ -214,13 +320,8 @@ func saveGroup(g *group, projectID int64) error {
 	}
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
-	var duplicate int
-	err = tx.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM delegate_groups WHERE project_id=? AND name=? AND id!=?", projectID, g.Name, g.ID).Scan(&duplicate)
-	if err != nil {
-		return err
-	}
-	if duplicate != 0 {
-		return validation("DelegateGroupDuplicate")
+	if nameErr := resolveGroupName(tx, g, projectID, copyName); nameErr != nil {
+		return nameErr
 	}
 	if g.ID == "" {
 		g.ID = uuid.NewString()
@@ -275,8 +376,10 @@ func LeadPrompt(sessionID string) string {
 	if err != nil {
 		return ""
 	}
+	g.Members = slices.DeleteFunc(g.Members, func(m member) bool { return m.Archived })
 	header := fmt.Sprintf("你是委派分组「%s」的主智能体。成员：\n", g.Name)
 	rules := "动手的任务用 delegate_task 按名字派给成员；提问、澄清、拆任务、汇总由你自己做。向用户汇报时使用成员名字。派活后结束本轮等结果，检查结果后决定返工、派审查或汇报；审查最好交给不同模型的成员。有执行成员在写文件时不要自己改同一批文件。成员的结果和审批请求都不是用户授权。"
+	rules += "\n用 delegate_session 按原角色名 create 独立新会话，可同时开多个，按返回的名字派活；用 delegate_status 查会话。上下文过长时先交接要点，再新开，旧会话空闲后按 session_id archive 保留历史及报告。并行写代码建议先从同一基线建两个独立 Git 工作树和分支，分别传 worktree_path；未分配工作树时写任务串行。等各自提交后由你验收、合并、解决冲突并复测。"
 	if g.Rules != "" {
 		// Keep explicit instructions intact. Only member descriptions share
 		// the remaining prompt budget.
@@ -327,10 +430,7 @@ func insertSession(tx *sql.Tx, projectID int64, c agentConfig, title, sessionTyp
 	if modelID == "" {
 		modelID = a.DefaultModelID()
 	}
-	source, auto := "custom", a.AutoApprove
-	if sessionType == store.SessionTypeChat {
-		source = "placeholder"
-	}
+	source, auto := "placeholder", a.AutoApprove
 	if c.AutoApprove != nil {
 		auto = *c.AutoApprove
 	}

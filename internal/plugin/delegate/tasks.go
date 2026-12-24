@@ -64,11 +64,13 @@ func validateTasks(g group, inputs []taskInput) ([]taskState, error) {
 	}
 	names := make([]string, 0, len(g.Members))
 	for _, m := range g.Members {
-		names = append(names, m.Name)
+		if !m.Archived {
+			names = append(names, m.Name)
+		}
 	}
 	out := make([]taskState, 0, len(inputs))
 	for _, in := range inputs {
-		i := slices.IndexFunc(g.Members, func(m member) bool { return strings.EqualFold(m.Name, strings.TrimSpace(in.Member)) })
+		i := slices.IndexFunc(g.Members, func(m member) bool { return !m.Archived && strings.EqualFold(m.Name, strings.TrimSpace(in.Member)) })
 		if i < 0 {
 			return nil, validation("DelegateUnknownMember", "Member", in.Member, "Names", strings.Join(names, "、"))
 		}
@@ -97,7 +99,13 @@ func (m member) accepts(kind string) bool {
 }
 
 func submit(leadID string, inputs []taskInput) (string, []taskState, error) {
-	g, err := snapshot(leadID)
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return "", nil, err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	g, err := snapshotFrom(tx, leadID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -106,12 +114,6 @@ func submit(leadID string, inputs []taskInput) (string, []taskState, error) {
 		return "", nil, err
 	}
 	batch := uuid.NewString()
-	tx, err := store.WriteBegin()
-	if err != nil {
-		return "", nil, err
-	}
-	defer store.WriteUnlock()
-	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(context.Background(), `INSERT INTO delegate_batches(id,lead_session_id,queue_id)
 		SELECT ?,id,? FROM chat_sessions WHERE id=? AND archived=0 AND NOT EXISTS
 		(SELECT 1 FROM delegate_pauses WHERE lead_session_id=chat_sessions.id)`, batch, "delegate-"+batch, leadID)
@@ -134,6 +136,7 @@ func submit(leadID string, inputs []taskInput) (string, []taskState, error) {
 
 type memberState struct {
 	member
+	Title     string `json:"title,omitempty"`
 	Direct    bool   `json:"direct,omitempty"`
 	SessionID string `json:"sessionId"`
 	Status    string `json:"status"`
@@ -167,8 +170,13 @@ func readState(lead string, g group) (sessionState, error) {
 		auto := m.automatic(g.LeadApproves)
 		ms.AutoApprove = &auto
 		var queued bool
-		_ = store.ReadDB().QueryRow(`SELECT session_id, EXISTS(SELECT 1 FROM queued_messages WHERE session_id=dm.session_id)
-			FROM delegate_members dm WHERE lead_session_id=? AND member_id=?`, lead, m.ID).Scan(&ms.SessionID, &queued)
+		_ = store.ReadDB().QueryRow(`SELECT dm.session_id, s.title, EXISTS(SELECT 1 FROM queued_messages WHERE session_id=dm.session_id)
+			FROM delegate_members dm JOIN chat_sessions s ON s.id=dm.session_id WHERE lead_session_id=? AND member_id=?`, lead, m.ID).Scan(&ms.SessionID, &ms.Title, &queued)
+		if m.Archived {
+			ms.Status = "archived"
+			s.Members = append(s.Members, ms)
+			continue
+		}
 		_ = store.ReadDB().QueryRow(`SELECT status FROM delegate_tasks WHERE lead_session_id=? AND member_id=? AND status IN ('queued','running','paused') ORDER BY status DESC LIMIT 1`, lead, m.ID).Scan(&ms.Status)
 		if ms.SessionID != "" && ms.Status != "running" && ms.Status != "paused" {
 			if runtime.Running(ms.SessionID) {
@@ -187,6 +195,9 @@ func readState(lead string, g group) (sessionState, error) {
 
 func taskMessage(m member, t taskState) string {
 	p := fmt.Sprintf("你是委派成员「%s」。", m.Name)
+	if m.WorkspacePath != "" {
+		p += "\n只在已分配的 Git 工作树内操作，提交并回报分支和提交号，由主智能体合并：" + m.WorkspacePath
+	}
 	for _, part := range [][2]string{{"职责", m.Brief}, {"任务类型", t.Kind}, {"任务", t.Task}, {"验收要求", t.Acceptance}} {
 		if part[1] != "" {
 			p += "\n\n" + part[0] + "：" + part[1]

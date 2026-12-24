@@ -103,7 +103,7 @@ func memberChatEngine(t *testing.T, leadID string) (*engine, <-chan memberChatCa
 		return false
 	}
 	calls := make(chan memberChatCall)
-	runtime.Chat = func(owner context.Context, session, project string, prepare func() (string, string, string, string, error)) {
+	runtime.Chat = func(owner context.Context, session, project, _ string, prepare func() (string, string, string, string, error)) {
 		defer runtime.Finish(owner, session)
 		call := memberChatCall{session: session, project: project, release: make(chan struct{})}
 		var ok bool

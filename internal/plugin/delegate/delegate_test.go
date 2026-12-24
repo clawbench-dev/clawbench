@@ -41,7 +41,8 @@ func setup(t *testing.T) (string, int64, group) {
 	previous := runtime
 	t.Cleanup(func() { Wire(previous) })
 	Wire(Runtime{
-		Claim: service.TryClaimSessionRun, Finish: service.FinishClaimedSessionRun, Cancel: service.CancelSession,
+		HardDelete: service.HardDeleteSessionTx,
+		Claim:      service.TryClaimSessionRun, Finish: service.FinishClaimedSessionRun, Cancel: service.CancelSession,
 		ShuttingDown: func() bool { return false }, InitialState: service.InitialSessionSettings,
 		Running: service.IsSessionRunning, NextNumber: service.NextSessionNumber,
 		Pause: service.PauseSession, ResumeQueue: func(string) bool { return false }, Changed: func(string) {},
@@ -195,9 +196,10 @@ func TestSchedulerSerialResumeAndStop(t *testing.T) {
 	}
 	started := make(chan run, 4)
 	e := newEngine()
-	e.runTurn = func(ctx context.Context, sid, project, backend, agent, mid, effort, mode, prompt string) TurnResult {
-		req := service.BuildChatRequest(prompt, sid, project, backend, agent, mid, effort, mode, project, false)
-		if _, err := service.AddChatMessage(project, backend, sid, "user", prompt, nil, false, ""); err != nil {
+	e.runTurn = func(ctx context.Context, turn Turn) TurnResult {
+		sid, backend := turn.Session, turn.Backend
+		req := service.BuildChatRequest(turn.Prompt, sid, project, backend, turn.Agent, turn.Model, turn.Effort, turn.Mode, project, false)
+		if _, err := service.AddChatMessage(project, backend, sid, "user", turn.Message, nil, false, ""); err != nil {
 			return TurnResult{Err: err.Error()}
 		}
 		r := run{sid, req.Resume, make(chan struct{})}
@@ -307,8 +309,9 @@ func TestReadonlyRetryAfterDeniedEdit(t *testing.T) {
 	e := newEngine()
 	defer e.cancel()
 	var prompts []string
-	e.runTurn = func(ctx context.Context, session, project, backend, agent, mid, effort, mode, prompt string) TurnResult {
-		prompts = append(prompts, prompt)
+	e.runTurn = func(ctx context.Context, turn Turn) TurnResult {
+		session, backend := turn.Session, turn.Backend
+		prompts = append(prompts, turn.Prompt)
 		if len(prompts) == 1 {
 			require.Equal(t, ai.PermissionDeny, e.permission(ctx, session, "edit", "tool", "input"))
 			return TurnResult{StopReason: "cancelled", ReceivedTerminal: true}
@@ -438,8 +441,8 @@ func TestStopEndsPendingApproval(t *testing.T) {
 		return nil
 	}
 	decided := make(chan ai.PermissionDecision, 1)
-	e.runTurn = func(_ context.Context, session, _, _, _, _, _, _, _ string) TurnResult {
-		decided <- e.permission(context.Background(), session, "execute", "tool", "input")
+	e.runTurn = func(_ context.Context, turn Turn) TurnResult {
+		decided <- e.permission(context.Background(), turn.Session, "execute", "tool", "input")
 		return TurnResult{CancelReason: "user"}
 	}
 	ready := make(chan struct{})
@@ -571,8 +574,8 @@ func TestStartUsesTheMemberAsConfiguredNow(t *testing.T) {
 	e := newEngine()
 	defer e.cancel()
 	agents := make(chan string, 1)
-	e.runTurn = func(_ context.Context, _, _, _, agent, _, _, _, _ string) TurnResult {
-		agents <- agent
+	e.runTurn = func(_ context.Context, turn Turn) TurnResult {
+		agents <- turn.Agent
 		return TurnResult{Err: "stop here"}
 	}
 	replacement := &model.Agent{ID: "replacement", Name: "Replacement", Backend: "custom-acp"}

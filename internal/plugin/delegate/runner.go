@@ -26,6 +26,7 @@ var errMemberMissing = errors.New("成员不存在")
 type runningTask struct {
 	taskState
 	project, session string
+	workspace        string
 	stopped          atomic.Bool
 	executeOverlap   atomic.Bool
 }
@@ -71,12 +72,24 @@ func (e *engine) stopTask(id string) error {
 }
 
 func (e *engine) canStart(t taskState, project string) bool {
+	return e.canStartAt(t, project, "")
+}
+
+func (r *runningTask) conflictsWith(project, workspace string) bool {
+	if strings.EqualFold(r.project, project) && (workspace == "" || r.workspace == "") {
+		return true
+	}
+	return (workspace != "" && (strings.EqualFold(workspace, r.workspace) || strings.EqualFold(workspace, r.project))) ||
+		(r.workspace != "" && strings.EqualFold(r.workspace, project))
+}
+
+func (e *engine) canStartAt(t taskState, project, workspace string) bool {
 	readers := 0
 	for _, r := range e.active {
 		if r.LeadID == t.LeadID && r.MemberID == t.MemberID {
 			return false
 		}
-		if t.Kind == kindExecute && r.Kind == kindExecute && r.project == project {
+		if t.Kind == kindExecute && r.Kind == kindExecute && r.conflictsWith(project, workspace) {
 			return false
 		}
 		if r.LeadID == t.LeadID && r.Kind != kindExecute {
@@ -116,8 +129,16 @@ func (e *engine) schedule() {
 // An error means the task can never run.
 func (e *engine) start(t taskState) error {
 	project := store.GetSessionProjectPath(t.LeadID)
-	if !e.canStart(t, project) {
+	role, err := memberOf(store.ReadDB(), t.LeadID, t.MemberID)
+	if err != nil {
+		return err
+	}
+	workspace := role.WorkspacePath
+	if !e.canStartAt(t, project, workspace) {
 		return nil
+	}
+	if pathErr := recheckWorktree(project, workspace); pathErr != nil {
+		return pathErr
 	}
 	sid, err := memberSession(t.LeadID, project, t.MemberID)
 	if err != nil {
@@ -133,7 +154,7 @@ func (e *engine) start(t taskState) error {
 		slog.Error("delegate: claim task", "err", err)
 		return nil
 	}
-	r := &runningTask{taskState: t, project: project, session: sid}
+	r := &runningTask{taskState: t, project: project, session: sid, workspace: workspace}
 	if g, err := snapshot(t.LeadID); err == nil {
 		r.SummaryLimit = g.SummaryLimit
 	}
@@ -180,7 +201,7 @@ func memberOf(q rowQueryer, leadID, memberID string) (member, error) {
 
 func (g group) memberByID(memberID string) (member, error) {
 	i := slices.IndexFunc(g.Members, func(m member) bool { return m.ID == memberID })
-	if i < 0 {
+	if i < 0 || g.Members[i].Archived {
 		return member{}, errMemberMissing
 	}
 	return g.Members[i], nil
@@ -235,15 +256,15 @@ func openMemberSession(leadID string, pid int64, memberID string) (string, error
 		return "", lookupErr
 	}
 	var id string
+	m, err := memberOf(tx, leadID, memberID)
+	if err != nil {
+		return "", err
+	}
 	err = tx.QueryRowContext(context.Background(), "SELECT session_id FROM delegate_members WHERE lead_session_id=? AND member_id=?", leadID, memberID).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	m, err := memberOf(tx, leadID, memberID)
-	if err != nil {
 		return "", err
 	}
 	if !agentAvailable(m.AgentID, pid) {
@@ -318,7 +339,7 @@ func (e *engine) work(ctx context.Context, r *runningTask, m member) (status, re
 	if ctx.Err() != nil || store.GetSessionFullInfo(r.LeadID) == nil {
 		return statusCancelled, "", ""
 	}
-	res, denied := e.turn(ctx, r, m, a.Backend, taskMessage(m, r.taskState))
+	res, denied := e.turn(ctx, r, m, a.Backend, "")
 	if denied && (res.CancelReason != "" || res.StopReason == stopReasonCancelled) && ctx.Err() == nil && !runtime.ShuttingDown() {
 		res, _ = e.turn(ctx, r, m, a.Backend, "你是只读成员，编辑已被拒绝；请不要改文件，直接给出文字结论")
 	}
@@ -326,9 +347,20 @@ func (e *engine) work(ctx context.Context, r *runningTask, m member) (status, re
 }
 
 // turn runs one turn of the member and reports whether an edit was refused.
-func (e *engine) turn(ctx context.Context, r *runningTask, m member, backend, prompt string) (TurnResult, bool) {
+func (e *engine) turn(ctx context.Context, r *runningTask, m member, backend, retry string) (TurnResult, bool) {
 	e.denied.Delete(r.session)
-	res := e.runTurn(ctx, r.session, r.project, backend, m.AgentID, m.Model, m.ThinkingEffort, readonlyMode(m), prompt)
+	prompt, message := retry, retry
+	if retry == "" {
+		prompt, message = taskMessage(m, r.taskState), r.Task
+		if r.Acceptance != "" {
+			message += "\n\n验收要求：" + r.Acceptance
+		}
+	}
+	res := e.runTurn(ctx, Turn{
+		Session: r.session, Project: r.project, Workspace: r.workspace,
+		Backend: backend, Agent: m.AgentID, Model: m.Model, Effort: m.ThinkingEffort, Mode: readonlyMode(m),
+		Prompt: prompt, Message: message,
+	})
 	_, denied := e.denied.LoadAndDelete(r.session)
 	return res, denied
 }

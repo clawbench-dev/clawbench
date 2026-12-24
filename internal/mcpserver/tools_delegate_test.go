@@ -24,9 +24,9 @@ func TestDelegateToolFilter(t *testing.T) {
 			}}
 			gw, _ := newTestGateway(t, main.handler())
 			gw.sessionID = tc.session
-			enabled := map[string]bool{"delegate_task": true, "delegate_status": true, "delegate_stop": true, "delegate_approve": true, "list_agents": true}
+			enabled := map[string]bool{"delegate_task": true, "delegate_status": true, "delegate_stop": true, "delegate_approve": true, "delegate_session": true, "list_agents": true}
 			filterDelegateTools(context.Background(), gw, enabled)
-			for _, name := range []string{"delegate_task", "delegate_status", "delegate_stop", "delegate_approve"} {
+			for _, name := range []string{"delegate_task", "delegate_status", "delegate_stop", "delegate_approve", "delegate_session"} {
 				require.Equal(t, tc.want, enabled[name])
 			}
 			require.True(t, enabled["list_agents"])
@@ -65,6 +65,7 @@ func TestDelegateToolErrors(t *testing.T) {
 	cs := newTaskToolClient(t, main)
 	id := "16cbe320-8e70-4abc-8c5a-cc5d7f426abc"
 	for name, args := range map[string]map[string]any{
+		"delegate_session": {"action": "create", "role": "Writer"},
 		"delegate_task":    {"tasks": []map[string]any{{"member": "worker", "kind": "execute", "task": "work"}}},
 		"delegate_status":  {},
 		"delegate_stop":    {"task_id": id},
@@ -76,6 +77,7 @@ func TestDelegateToolErrors(t *testing.T) {
 	}
 	// An id that is not one must not become part of a request path.
 	for name, args := range map[string]map[string]any{
+		"delegate_session": {"action": "delete", "session_id": id},
 		"delegate_stop":    {"task_id": "../groups"},
 		"delegate_approve": {"approval_id": "../groups", "decision": "approve"},
 	} {

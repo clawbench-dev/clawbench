@@ -276,6 +276,7 @@ var pushQueueSeq atomic.Int64
 // LaunchConfig configures a session execution launched from non-HTTP contexts.
 type LaunchConfig struct {
 	memberMode, memberInstructions string
+	memberWorkspace                string
 	SessionID                      string
 	ProjectPath                    string
 	BackendName                    string
@@ -932,6 +933,9 @@ func drainResultOf(r streamRunResultShared) DrainResult {
 // Uses the correct SessionExecutor API: NewSessionExecutor(ctx, RunConfig) -> RunWithChannel(eventCh) -> Finalize(result, eventCh)
 func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResultShared {
 	fileDir := resolveFileDir(cfg.ProjectPath)
+	if cfg.memberWorkspace != "" {
+		fileDir = cfg.memberWorkspace
+	}
 
 	// Prefix the attachments onto the prompt. runTurn is the single turn
 	// implementation, but the prompt itself is built here, so the attachment

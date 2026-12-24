@@ -37,6 +37,14 @@ type delegateTaskArgs struct {
 	Tasks []delegateTaskInput `json:"tasks" jsonschema:"同一批次的任务"`
 }
 
+type delegateSessionArgs struct {
+	Action    string `json:"action" jsonschema:"create 创建独立会话，archive 归档，restore 恢复"`
+	Role      string `json:"role,omitempty" jsonschema:"创建时填写原始成员名字，同一角色可多开"`
+	Name      string `json:"name,omitempty" jsonschema:"可选的唯一派活名，省略则自动编号"`
+	Worktree  string `json:"worktree_path,omitempty" jsonschema:"执行角色可选：已建好的独立 Git 工作树绝对路径，并行写代码时请分别指定不同工作树，最后由你验收合并"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"归档或恢复时填 delegate_status 返回的成员 sessionId"`
+}
+
 type delegateStatusArgs struct {
 	TaskID string `json:"task_id,omitempty" jsonschema:"任务编号；不填则列出成员与最近任务"`
 	Page   int    `json:"page,omitempty" jsonschema:"需要查证详情时指定 Markdown 报告页码，从 1 开始。不填只读摘要。"`
@@ -52,6 +60,18 @@ type delegateApproveArgs struct {
 }
 
 func toolsDelegate(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{Name: "delegate_session", Description: "按原角色新开独立会话，按返回的 name 派活。用 archive 归档空闲旧会话并保留历史和报告；restore 恢复。操作只影响当前委派组，永久删除由用户单独确认。"}, func(ctx context.Context, _ *mcp.CallToolRequest, args delegateSessionArgs) (*mcp.CallToolResult, any, error) {
+		if args.Action != "create" && args.Action != "archive" && args.Action != "restore" {
+			return nil, nil, fmt.Errorf("无效会话操作")
+		}
+		body := map[string]string{"action": args.Action, "role": args.Role, keyName: args.Name, "worktreePath": args.Worktree, "sessionId": args.SessionID}
+		var out json.RawMessage
+		if err := gw.Post(ctx, "/api/delegate/sessions/"+url.PathEscape(gw.sessionID)+"/workers", body, &out); err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(out)
+		return res, nil, err
+	})
 	addTool(srv, &mcp.Tool{Name: "delegate_task", Description: "按名字向成员异步委派任务，立即返回批次和任务编号。需要一起等结果的任务放在同一次调用里；调用后可以直接结束本轮，结果会自动送回，不要轮询。对同一成员再次派活会接着它原来的会话。"}, func(ctx context.Context, _ *mcp.CallToolRequest, args delegateTaskArgs) (*mcp.CallToolResult, any, error) {
 		var out json.RawMessage
 		if err := gw.Post(ctx, "/api/delegate/tasks", args, &out); err != nil {

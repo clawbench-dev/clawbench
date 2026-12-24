@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -43,9 +44,15 @@ type Runtime struct {
 	Pause        func(string) bool
 	ResumeQueue  func(string) bool
 	Changed      func(string)
-	Chat         func(context.Context, string, string, func() (string, string, string, string, error))
-	Run          func(context.Context, string, string, string, string, string, string, string, string) TurnResult
+	Chat         func(context.Context, string, string, string, func() (string, string, string, string, error))
+	Run          func(context.Context, Turn) TurnResult
+	HardDelete   func(*sql.Tx, string) error
+	CloseMember  func(string)
 	Enqueue      func(lead, project, backend, agent, queueID, message string) error
+}
+
+type Turn struct {
+	Session, Project, Workspace, Backend, Agent, Model, Effort, Mode, Prompt, Message string
 }
 
 type TurnResult struct {
@@ -100,7 +107,7 @@ type engine struct {
 	denied          sync.Map
 	turns           sync.Map          // member session -> context of its running task
 	undelivered     map[string]string // batch -> last delivery error; scheduler goroutine only
-	runTurn         func(context.Context, string, string, string, string, string, string, string, string) TurnResult
+	runTurn         func(context.Context, Turn) TurnResult
 	enqueue         func(lead, project, backend, agent, queueID, message string) error
 	approvalTimeout time.Duration
 }

@@ -42,7 +42,7 @@ func enqueueMemberChat(cfg EnqueueStartConfig) error {
 		files = string(data)
 	}
 	// A project move, pause or deletion must not slip between validation and
-	// insertion. Unlike a regular chat, the member keeps its assigned title.
+	// insertion. The first materialized message can replace a placeholder.
 	res, err := store.WriteExec(`INSERT INTO queued_messages
 		(session_id, project_id, backend, queue_id, content, files, source, execution_id, sort_order)
 		SELECT s.id, s.project_id, s.backend, ?, ?, ?, ?, ?,
@@ -68,9 +68,9 @@ func enqueueMemberChat(cfg EnqueueStartConfig) error {
 // RunMemberChat owns a previously claimed member session. Every message goes
 // through the ordinary queue, including the first, so mid-turn injection and
 // the member scheduler can never both consume the same row.
-func RunMemberChat(owner context.Context, sid, project string, prepare func() (agent, backend, mode, instructions string, err error)) {
+func RunMemberChat(owner context.Context, sid, project, workspace string, prepare func() (agent, backend, mode, instructions string, err error)) {
 	defer FinishClaimedSessionRun(owner, sid)
-	cfg := LaunchConfig{SessionID: sid, ProjectPath: project, RunCtx: owner}
+	cfg := LaunchConfig{SessionID: sid, ProjectPath: project, RunCtx: owner, memberWorkspace: workspace}
 	defer handleSessionPanic(cfg, sid)
 	defer func() { handleACPCleanup(sid, cfg.AgentID) }()
 	RunDrainLoop(DrainConfig{

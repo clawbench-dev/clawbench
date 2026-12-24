@@ -136,7 +136,7 @@ func TestMemberChatPreparationFailureReleasesClaim(t *testing.T) {
 	owner, ok := TryClaimSessionRun(cfg.SessionID)
 	require.True(t, ok)
 	calls := 0
-	RunMemberChat(owner, cfg.SessionID, cfg.ProjectPath, func() (string, string, string, string, error) {
+	RunMemberChat(owner, cfg.SessionID, cfg.ProjectPath, "", func() (string, string, string, string, error) {
 		calls++
 		return "", "", "", "", errors.New("member unavailable")
 	})

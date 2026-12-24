@@ -86,6 +86,48 @@ func groupsRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, prefix+"groups")
 	id = strings.TrimPrefix(id, "/")
+	if id == "importable" {
+		if !httpx.RequireMethod(w, r, http.MethodGet) {
+			return
+		}
+		list, err := listImportableGroups(pid, r)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"groups": list})
+		return
+	}
+	sourceID, action, found := strings.Cut(id, "/")
+	if id == "import" || (found && action == "copy") {
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		var in struct {
+			ProjectID int64  `json:"projectId"`
+			GroupID   string `json:"groupId"`
+		}
+		if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		from, to := pid, pid
+		if id == "import" {
+			if in.ProjectID == pid {
+				httpx.WriteLocalizedErrorf(w, r, 400, "DelegateImportOtherProject")
+				return
+			}
+			from, sourceID = in.ProjectID, in.GroupID
+		} else if in.ProjectID != 0 {
+			to = in.ProjectID
+		}
+		created, err := copyGroup(r, from, to, sourceID)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, created)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		if id == "" {
@@ -97,7 +139,7 @@ func groupsRoute(w http.ResponseWriter, r *http.Request) {
 			for i := range list {
 				list[i].Issues = groupIssues(r, list[i], pid)
 			}
-			httpx.WriteJSON(w, 200, map[string]any{"groups": list})
+			httpx.WriteJSON(w, 200, map[string]any{"groups": list, "projectId": pid})
 			return
 		}
 		g, err := getGroup(pid, id)
@@ -223,6 +265,10 @@ func createSessionRoute(w http.ResponseWriter, r *http.Request) {
 func sessionsRoute(w http.ResponseWriter, r *http.Request) {
 	sid := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix+"sessions"), "/")
 	if lead, action, found := strings.Cut(sid, "/"); found {
+		if action == "workers" {
+			workersRoute(w, r, lead)
+			return
+		}
 		if action == "member" {
 			memberRoute(w, r, lead)
 			return

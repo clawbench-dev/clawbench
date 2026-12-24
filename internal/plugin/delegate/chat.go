@@ -56,7 +56,8 @@ func (e *engine) scheduleMemberChats() {
 			continue
 		}
 		r.ID, r.Kind = "chat:"+r.session, m.Zone
-		if !e.canStart(r.taskState, r.project) {
+		r.workspace = m.WorkspacePath
+		if !e.canStartAt(r.taskState, r.project, r.workspace) {
 			continue
 		}
 		owner, created := runtime.Claim(r.session)
@@ -90,7 +91,10 @@ func (e *engine) runMemberChat(owner context.Context, r *runningTask) {
 		}
 	}()
 	runtime.Changed(r.LeadID)
-	runtime.Chat(owner, r.session, r.project, func() (string, string, string, string, error) {
+	runtime.Chat(owner, r.session, r.project, r.workspace, func() (string, string, string, string, error) {
+		if err := recheckWorktree(r.project, r.workspace); err != nil {
+			return "", "", "", "", err
+		}
 		m, err := prepareChat(owner, r)
 		if err != nil {
 			return "", "", "", "", err
@@ -103,6 +107,9 @@ func (e *engine) runMemberChat(owner context.Context, r *runningTask) {
 		instructions := fmt.Sprintf("你是委派成员「%s」。这是用户与你的直接对话。请直接回答用户，不得再次派活。", m.Name)
 		if m.Brief != "" {
 			instructions += "\n职责：" + m.Brief
+		}
+		if r.workspace != "" {
+			instructions += "\n只在已分配的 Git 工作树内操作：" + r.workspace
 		}
 		if m.Zone == zoneReadonly {
 			instructions += "\n你是只读成员，不得修改项目文件。"

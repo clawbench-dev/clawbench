@@ -168,7 +168,8 @@ func TestReadonlyMemberThatChangesFilesIsReported(t *testing.T) {
 		_, tasks, err := submit(sid, []taskInput{{Member: "Reviewer", Kind: "review", Task: "check", Acceptance: "short"}})
 		require.NoError(t, err)
 		e := newEngine()
-		e.runTurn = func(_ context.Context, session, project, backend, _, _, _, _, prompt string) TurnResult {
+		e.runTurn = func(_ context.Context, turn Turn) TurnResult {
+			session, project, backend, prompt := turn.Session, turn.Project, turn.Backend, turn.Prompt
 			require.Contains(t, prompt, "验收要求：short")
 			require.Contains(t, prompt, "只读成员")
 			if writes {

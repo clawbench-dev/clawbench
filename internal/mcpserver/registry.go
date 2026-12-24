@@ -264,6 +264,7 @@ var toolMetas = map[string]toolMeta{
 	"update_workflow":      {Label: "修改工作流", Group: GroupWorkflow},
 	"delete_workflow":      {Label: "删除工作流", Group: GroupWorkflow, NeedsConfirm: true},
 	"delegate_task":        {Label: "委派任务", Group: GroupDelegate},
+	"delegate_session":     {Label: "编排成员会话", Group: GroupDelegate},
 	"delegate_status":      {Label: "查询委派状态", Group: GroupDelegate, ReadOnly: true},
 	"delegate_stop":        {Label: "停止委派任务", Group: GroupDelegate},
 	"delegate_approve":     {Label: "处理委派审批", Group: GroupDelegate},

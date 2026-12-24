@@ -87,7 +87,7 @@ func editMember(lead string, pid int64, edit member) error {
 	}
 	for i := range g.Members {
 		m := &g.Members[i]
-		if m.ID != edit.ID {
+		if m.ID != edit.ID || m.Archived {
 			continue
 		}
 		// Changing provider requires a new native session. Keep this endpoint

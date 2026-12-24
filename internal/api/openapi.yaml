@@ -15572,7 +15572,7 @@ paths:
       summary: 委派分组列表
       operationId: delegateGroupsList
       responses:
-        "200": { description: "groups: Group[]" }
+        "200": { description: "projectId, groups: Group[]" }
         "403": { description: MCP 调用不可管理分组 }
     post:
       tags: [Delegate]
@@ -15604,6 +15604,32 @@ paths:
       responses:
         "200": { description: "ok: true" }
         "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/{id}/copy:
+    post:
+      tags: [Delegate]
+      summary: 复制委派分组配置到当前或指定项目
+      operationId: delegateGroupCopy
+      description: "请求 projectId 为目标项目，省略或为 0 时在本项目创建副本。"
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/importable:
+    get:
+      tags: [Delegate]
+      summary: 列出其他项目的委派分组
+      operationId: delegateGroupSources
+      responses:
+        "200": { description: "groups 列表，每项含 projectId, projectPath, id, name, count, issues" }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/import:
+    post:
+      tags: [Delegate]
+      summary: 从其他项目导入委派分组
+      operationId: delegateGroupImport
+      description: "请求 projectId 和 groupId 指定源项目与分组，仅复制配置。"
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
   /api/delegate/sessions:
     post:
       tags: [Delegate]
@@ -15630,6 +15656,17 @@ paths:
           description: 主会话 MCP 分页读取报告，每页最多 1500 字
       responses:
         "200": { description: "delegate, groupName, leadApproves, members, tasks, paused, summaryLimit。普通会话 delegate=false，成员另含 parentId。带 taskId 时返回任务摘要、分页内容或 text/markdown 附件。" }
+  /api/delegate/sessions/{sessionId}/workers:
+    post:
+      tags: [Delegate]
+      summary: 按角色创建、归档、恢复或永久删除独立成员会话
+      operationId: delegateManageWorker
+      description: "当前用户或所属主会话调用。action=create 时传 role，可传 name、worktreePath。archive、restore、delete 传成员 sessionId；只有用户能永久删除已归档成员。"
+      responses:
+        "200": { description: "MemberState，含 id、name、sessionId 与 status" }
+        "400": { description: 动作不合法、成员忙碌或工作树不可用 }
+        "403": { description: 非所属主会话或请求越权 }
+        "404": { description: 会话不存在或已暂停 }
   /api/delegate/sessions/{sessionId}/member:
     post:
       tags: [Delegate]

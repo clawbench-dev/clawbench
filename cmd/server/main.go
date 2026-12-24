@@ -1400,11 +1400,17 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		InitialState: service.InitialSessionSettings, NextNumber: service.NextSessionNumber,
 		Running: service.IsSessionRunning,
 		Pause:   service.PauseSession, ResumeQueue: service.EnsureConsumer,
-		Changed: func(sid string) { service.EmitSessionEventWSOnly(sid, "delegate_changed", false) },
-		Run: func(ctx context.Context, sid, project, backend, agent, modelID, effort, mode, prompt string) delegate.TurnResult {
-			fileDir := service.ResolveFileDir(project)
-			req := service.BuildChatRequest(prompt, sid, project, backend, agent, modelID, effort, mode, fileDir, false)
-			if _, err := service.AddChatMessage(project, backend, sid, "user", prompt, nil, false, ""); err != nil {
+		Changed:     func(sid string) { service.EmitSessionEventWSOnly(sid, "delegate_changed", false) },
+		HardDelete:  service.HardDeleteSessionTx,
+		CloseMember: func(sid string) { go ai.GetACPConnManager().CloseConn(sid) },
+		Run: func(ctx context.Context, turn delegate.Turn) delegate.TurnResult {
+			sid, project, backend, agent := turn.Session, turn.Project, turn.Backend, turn.Agent
+			fileDir := turn.Workspace
+			if fileDir == "" {
+				fileDir = service.ResolveFileDir(project)
+			}
+			req := service.BuildChatRequest(turn.Prompt, sid, project, backend, agent, turn.Model, turn.Effort, turn.Mode, fileDir, false)
+			if _, err := service.AddChatMessage(project, backend, sid, "user", turn.Message, nil, false, ""); err != nil {
 				return delegate.TurnResult{Err: err.Error()}
 			}
 			res := service.RunTurn(service.TurnSpec{
