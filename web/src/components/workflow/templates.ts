@@ -50,7 +50,7 @@ function nid(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${seq}`
 }
 
-/** 入口节点的开场提示词：先问清楚，再给结论（靠「允许提问」连续追问，没有轮数上限）。 */
+/** 入口节点的开场提示词：先问清楚，再给结论（交互模式下提问会停下来等你回答，没有轮数上限）。 */
 const CLARIFY_PROMPT = `先别动手，把这次要做的事问清楚再开工。
 一次只问最关键的 2-3 个问题：目标、范围、验收标准、明确不做什么。
 信息够了（或对方说可以开始了）就停止提问，给出结论（目标、范围、约束、不做什么），交给后面的步骤。`
@@ -65,7 +65,6 @@ function agentNode(id: string, name: string, x: number, y: number, prompt: strin
     agentId: defaultAgentIdForNewNode(),
     model: '',
     prompt,
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
@@ -91,7 +90,6 @@ export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
       const a = nid('n')
       const b = nid('n')
       const clarify = agentNode(c, '澄清', 40, 60, CLARIFY_PROMPT)
-      clarify.allowQuestion = true
       return {
         version: 1,
         nodes: [
@@ -110,7 +108,6 @@ export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
       const r3 = nid('n')
       const sum = nid('n')
       const clarify = agentNode(c, '澄清', 40, 160, CLARIFY_PROMPT)
-      clarify.allowQuestion = true
       return {
         version: 1,
         nodes: [
@@ -132,7 +129,6 @@ export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
     default: {
       const a = nid('n')
       const clarify = agentNode(a, '澄清', 40, 60, CLARIFY_PROMPT)
-      clarify.allowQuestion = true
       return {
         version: 1,
         nodes: [clarify],

@@ -48,7 +48,6 @@ const baseData = {
   thinkingEffort: '',
   modeId: '',
   prompt: 'x',
-  allowQuestion: true,
   scriptLanguage: 'shell' as const,
   script: '',
   maxRetries: 0,

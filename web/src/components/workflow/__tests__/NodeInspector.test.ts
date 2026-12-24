@@ -65,7 +65,6 @@ function mountInspector() {
     agentId: 'a1',
     model: 'mock-pro',
     prompt: '执行 {{input}}，参考 {{prev}} 和 {{step:n0}}',
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
@@ -109,12 +108,12 @@ describe('NodeInspector', () => {
     const wrapper = mountInspector()
     const tabs = wrapper.findAll('.segmented-tab')
     expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
-    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问。
-    // 「跑完要确认」开关已删除（确认点是交互模式下的固定行为）。
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词。
+    // 「允许提问」「跑完要确认」两个开关都已删除（交互模式固定行为，不是逐节点配置）。
     const basic = wrapper.html()
     expect(basic).toContain('workflow.node.thinkingEffort')
     expect(basic).toContain('workflow.node.mode')
-    expect(basic).toContain('workflow.node.allowQuestion')
+    expect(basic).not.toContain('workflow.node.allowQuestion')
     expect(basic).not.toContain('workflow.node.confirm')
     // 能力与执行设置不在基础页
     expect(basic).not.toContain('workflow.node.capabilities')
@@ -127,22 +126,13 @@ describe('NodeInspector', () => {
     expect(advanced).not.toContain('workflow.node.allowQuestion')
   })
 
-  // 两个开关的说明不再是展开的小字，而是开关文字后面的问号（悬停出气泡）。
-  it('hides the switch explanations behind question marks', () => {
+  // 「允许提问」「跑完要确认」两个节点级开关都已删除（交互模式固定行为），
+  // 基础页不再有开关行与问号说明。
+  it('has no per-node question / confirm switches left', () => {
     const wrapper = mountInspector()
-    // 旧的展开式提示行已经删掉
     expect(wrapper.find('p.wf-hint').exists()).toBe(false)
-    const helps = wrapper.findAll('.field-help')
-    expect(helps.length).toBe(1)
-    expect(helps[0].attributes('data-tip') ?? helps[0].attributes('title')).toBeTruthy()
-    // 开关行里依次是：开关 / 文字 / 问号
-    for (const row of wrapper.findAll('.wf-switch-row')) {
-      const label = row.find('.wf-switch-label')
-      const help = row.find('.field-help')
-      expect(label.exists()).toBe(true)
-      expect(help.exists()).toBe(true)
-      expect(row.text()).toContain(label.text())
-    }
+    expect(wrapper.findAll('.wf-switch-row').length).toBe(0)
+    expect(wrapper.find('.field-help').exists()).toBe(false)
   })
 
   it('shows the knowledge-base capability row next to MCP and skills', async () => {

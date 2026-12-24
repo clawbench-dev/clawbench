@@ -75,7 +75,6 @@ function mountPromptInspector(prompt = '# 标题\n\n正文 **粗体**', readonly
     agentId: 'a1',
     model: '',
     prompt,
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,

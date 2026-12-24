@@ -29,8 +29,8 @@ export interface WorkflowNode {
   /** 本步骤的模式覆盖（空 = 跟智能体默认）。 */
   modeId?: string
   prompt?: string
-  allowQuestion?: boolean
-  /** 旧版入口澄清开关：仅为兼容老数据保留，新界面改用 allowQuestion + 提示词。 */
+  // 旧的 allowQuestion / clarify / confirm 已删除：交互模式下节点提问就停下来等，
+  // 无人值守时不问。老图里多出来的这些键读进来忽略、保存时不再写。
   // ── script ──
   scriptLanguage?: ScriptLanguage
   script?: string

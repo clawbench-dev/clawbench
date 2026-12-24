@@ -63,7 +63,6 @@ function makeScriptNode(extra: Record<string, unknown> = {}) {
     y: 0,
     scriptLanguage: 'shell',
     script: 'echo hi',
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 900,

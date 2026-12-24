@@ -121,17 +121,9 @@
           </div>
         </div>
 
-        <label class="wf-switch-row">
-          <span class="wf-switch">
-            <input v-model="node.allowQuestion" type="checkbox" :disabled="readonly" />
-            <span class="wf-switch-track"></span>
-          </span>
-          <span class="wf-switch-label">{{ t('workflow.node.allowQuestion') }}</span>
-          <FieldHelp :text="t('workflow.node.allowQuestionHint')" />
-        </label>
-
-        <!-- 原来的「跑完要确认」开关已删除：确认点是交互模式下的固定行为，
-             不是逐节点配置（无人值守时不问，交互模式每个节点跑完都问）。 -->
+        <!-- 「允许提问」开关已删除：交互模式下节点提问就停下来等你回答，
+             无人值守时不问——不是逐节点配置。
+             原来的「跑完要确认」开关也删了：确认点是交互模式的固定行为。 -->
       </template>
 
       <template v-else>
@@ -305,7 +297,6 @@ import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
 import PromptVarList, { type PromptVarRow } from './PromptVarList.vue'
 import PromptVarHelpDialog from './PromptVarHelpDialog.vue'
-import FieldHelp from './FieldHelp.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import '@/assets/modal-footer-btn.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'

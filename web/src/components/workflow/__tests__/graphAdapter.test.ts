@@ -80,11 +80,11 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
     expect(node.modeId).toBe('plan')
   })
 
-  it('entry templates use allowQuestion instead of the removed clarify switch', () => {
+  it('templates carry no per-node question switch (asking is an interactive-mode behaviour)', () => {
     for (const id of ['makerReviewer', 'parallelReview', 'blank'] as const) {
       const first = buildTemplateGraph(id).nodes[0]
-      expect(first.allowQuestion).toBe(true)
-      expect(first.clarify).toBeUndefined()
+      expect((first as Record<string, unknown>).allowQuestion).toBeUndefined()
+      expect((first as Record<string, unknown>).clarify).toBeUndefined()
     }
   })
 })
