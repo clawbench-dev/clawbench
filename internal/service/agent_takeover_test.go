@@ -966,3 +966,30 @@ func TestDeleteAgentWithTakeover_DelegateMember(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT snapshot_json FROM delegate_sessions").Scan(&snapshot))
 	assert.JSONEq(t, `{"leadApproves":true,"members":[{"name":"Writer","agentId":"codebuddy","model":"","thinkingEffort":""},{"name":"Reviewer","agentId":"codebuddy","model":"","thinkingEffort":""},{"name":"Other","agentId":"codex","model":"keep","thinkingEffort":"low"}]}`, snapshot)
 }
+
+// Deleting the agent while a delegation still names it would leave members that
+// can never run, so an unreadable snapshot refuses the whole deletion.
+func TestDeleteAgentWithTakeover_BrokenDelegation(t *testing.T) {
+	db := setupTakeoverDB(t)
+	_, err := db.Exec(`
+		INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type)
+		VALUES ('s1', 1, 'claude', 'chat', 'claude', 'chat')`)
+	require.NoError(t, err)
+	check := func(want string) {
+		t.Helper()
+		_, err := service.DeleteAgentWithTakeover(takeoverSource(), takeoverReplacement())
+		require.ErrorContains(t, err, want)
+		var agentID string
+		require.NoError(t, db.QueryRow("SELECT agent_id FROM chat_sessions WHERE id = 's1'").Scan(&agentID))
+		assert.Equal(t, "claude", agentID)
+		var agents int
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = 'claude'").Scan(&agents))
+		assert.Equal(t, 1, agents)
+	}
+	_, err = db.Exec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json) VALUES ('s1', 'g', 'G', 'not json')`)
+	require.NoError(t, err)
+	check("delegation")
+	_, err = db.Exec("DROP TABLE delegate_sessions")
+	require.NoError(t, err)
+	check("delegations of agent claude")
+}

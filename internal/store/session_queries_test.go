@@ -910,3 +910,80 @@ func TestUnindexedSkipsDelegateMembers(t *testing.T) {
 		assert.Equal(t, 1, n)
 	}
 }
+
+// A delegation member owns its private timeline, so removing the lead has to
+// take the member's messages with it and leave every other conversation alone.
+func TestDeleteDelegateMembers(t *testing.T) {
+	setupStoreTestDB(t)
+	db := UnsafeDBForTest()
+	for _, id := range []string{"lead", "member", "other"} {
+		insertSession(t, "/p", id, id, SessionTypeChat, "2026-01-01 00:00:00", false)
+	}
+	_, err := db.Exec("UPDATE chat_sessions SET session_type = ?, group_id = 'lead' WHERE id = 'member'", SessionTypeDelegateMember)
+	require.NoError(t, err)
+	fill := func(session string) {
+		id := insertHistory(t, session, "text", false, false)
+		for _, q := range []string{
+			"INSERT INTO chat_tool_calls (message_id, session_id, tool_id, name) VALUES (?, ?, 't', 'tool')",
+			"INSERT INTO chat_thinking (message_id, session_id, think_id) VALUES (?, ?, 'k')",
+			"INSERT INTO tts_summaries (message_id, summary) VALUES (?, ?)",
+		} {
+			_, err := db.Exec(q, id, session)
+			require.NoError(t, err)
+		}
+	}
+	rows := func(session string) (n int) {
+		require.NoError(t, db.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM chat_sessions WHERE id = ?1) + (SELECT COUNT(*) FROM chat_history WHERE session_id = ?1) +
+			(SELECT COUNT(*) FROM chat_tool_calls WHERE session_id = ?1) + (SELECT COUNT(*) FROM chat_thinking WHERE session_id = ?1) +
+			(SELECT COUNT(*) FROM tts_summaries WHERE summary = ?1)`, session).Scan(&n))
+		return n
+	}
+	remove := func(lead string) {
+		tx, err := WriteBegin()
+		require.NoError(t, err)
+		defer WriteUnlock()
+		require.NoError(t, DeleteDelegateMembers(tx, "?", []any{lead}))
+		require.NoError(t, tx.Commit())
+	}
+	fill("member")
+	fill("other")
+
+	remove("other") // has no members
+	require.Equal(t, 5, rows("member"))
+	require.NoError(t, CleanDeletedDelegateMember("member"))
+	require.Equal(t, 5, rows("member"), "an existing member keeps its history")
+
+	remove("lead")
+	require.Zero(t, rows("member"))
+	fill("member") // a turn that was still finishing
+	require.NoError(t, CleanDeletedDelegateMember("member"))
+	require.Zero(t, rows("member"))
+	require.Equal(t, 5, rows("other"))
+}
+
+// A failure half way must reach the caller, which then rolls everything back:
+// otherwise the session rows would go and leave messages nobody can find.
+func TestDeleteDelegateMembers_ReportsFailure(t *testing.T) {
+	setupStoreTestDB(t)
+	db := UnsafeDBForTest()
+	for _, id := range []string{"lead", "member"} {
+		insertSession(t, "/p", id, id, SessionTypeChat, "2026-01-01 00:00:00", false)
+	}
+	_, err := db.Exec("UPDATE chat_sessions SET session_type = ?, group_id = 'lead' WHERE id = 'member'", SessionTypeDelegateMember)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO chat_tool_calls (message_id, session_id, tool_id, name) VALUES (1, 'member', 't', 'tool'), (2, 'gone', 't', 'tool')")
+	require.NoError(t, err)
+	_, err = db.Exec("ALTER TABLE chat_thinking RENAME TO hidden_thinking")
+	require.NoError(t, err)
+
+	tx, err := WriteBegin()
+	require.NoError(t, err)
+	require.Error(t, DeleteDelegateMembers(tx, "?", []any{"lead"}))
+	require.NoError(t, tx.Rollback())
+	WriteUnlock()
+	require.Error(t, CleanDeletedDelegateMember("gone"))
+	var calls int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&calls))
+	require.Equal(t, 2, calls)
+}

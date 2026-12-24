@@ -567,3 +567,33 @@ func TestResolveTimelineSessionID_MapsWorkflowNodeToRun(t *testing.T) {
 	// routing and history sync depend on it not following workflow rows).
 	assert.Equal(t, "node-1", ResolveGroupTimelineID("node-1"))
 }
+
+// The user follows a delegation through its lead: when a member's turn ends
+// nothing may be logged or pushed, while its cards belong to the lead.
+func TestRecordSessionNotification_DelegateMember(t *testing.T) {
+	cleanup := notificationWriteTestDB(t)
+	defer cleanup()
+	pid := store.ProjectIDForTest(t, "/proj")
+	_, err := store.WriteExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id) VALUES
+		('lead', ?1, 'claude', 'Lead', 'chat', ''), ('dm', ?1, 'claude', 'Writer', 'delegate_member', 'lead'), ('orphan', ?1, 'claude', 'Old', 'delegate_member', '')`, pid)
+	require.NoError(t, err)
+	ws.SetManagerForTest(nil)
+
+	EmitSessionEvent("dm", "completed", true)
+	EmitTurnAnsweredNotification("dm")
+	assert.Empty(t, storedNotifications(t))
+	EmitTurnAnsweredNotification("lead")
+	rows := storedNotifications(t)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "lead", rows[0].SubjectID)
+
+	assert.Equal(t, "lead", ResolveTimelineSessionID("dm"))
+	assert.Equal(t, "orphan", ResolveTimelineSessionID("orphan"))
+	ids, err := ListDelegateMemberIDs("lead")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dm"}, ids)
+	_, err = store.WriteExec("ALTER TABLE chat_sessions RENAME TO hidden_sessions")
+	require.NoError(t, err)
+	_, err = ListDelegateMemberIDs("lead")
+	require.Error(t, err, "an unreadable table must not look like a session without members")
+}

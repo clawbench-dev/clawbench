@@ -57,3 +57,30 @@ func TestDelegateToolCalls(t *testing.T) {
 		require.Equal(t, tc.path, main.last(t).Path)
 	}
 }
+
+func TestDelegateToolErrors(t *testing.T) {
+	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
+		return 400, `{"error":"refused by the platform"}`
+	}}
+	cs := newTaskToolClient(t, main)
+	id := "16cbe320-8e70-4abc-8c5a-cc5d7f426abc"
+	for name, args := range map[string]map[string]any{
+		"delegate_task":    {"tasks": []map[string]any{{"member": "worker", "kind": "execute", "task": "work"}}},
+		"delegate_status":  {},
+		"delegate_stop":    {"task_id": id},
+		"delegate_approve": {"approval_id": id, "decision": "approve"},
+	} {
+		text, isErr := callTaskTool(t, cs, name, args)
+		require.True(t, isErr, name)
+		require.Contains(t, text, "refused by the platform", name)
+	}
+	// An id that is not one must not become part of a request path.
+	for name, args := range map[string]map[string]any{
+		"delegate_stop":    {"task_id": "../groups"},
+		"delegate_approve": {"approval_id": "../groups", "decision": "approve"},
+	} {
+		text, isErr := callTaskTool(t, cs, name, args)
+		require.True(t, isErr, name)
+		require.Contains(t, text, "无效", name)
+	}
+}

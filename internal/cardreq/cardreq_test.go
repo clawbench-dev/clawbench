@@ -498,3 +498,16 @@ func TestOpenOwnerSessionOverridesSessionForOwnerLookup(t *testing.T) {
 		t.Fatalf("card should be closed, got %+v", got)
 	}
 }
+
+func TestTimelineSession(t *testing.T) {
+	previous := timelineResolver.Load()
+	t.Cleanup(func() { timelineResolver.Store(previous) })
+	timelineResolver.Store(nil)
+	if got := TimelineSession("member"); got != "member" {
+		t.Fatalf("without a resolver a session is its own timeline, got %q", got)
+	}
+	SetTimelineResolver(func(id string) string { return "lead-of-" + id })
+	if got := TimelineSession("member"); got != "lead-of-member" {
+		t.Fatalf("resolver ignored, got %q", got)
+	}
+}
