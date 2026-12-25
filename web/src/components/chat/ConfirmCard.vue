@@ -14,18 +14,22 @@
       </span>
       <span class="confirm-card__warn">{{ t('cardConfirm.irreversible') }}</span>
     </div>
-    <div class="confirm-card__actions">
-      <button
-        v-for="opt in options"
-        :key="opt.id"
-        type="button"
-        class="fbtn confirm-card__option"
-        :class="optionClass(opt)"
-        :disabled="busy || expired"
-        @click="choose(opt.id)"
-      >{{ opt.label }}</button>
-    </div>
-    <div v-if="error" class="confirm-card__error">{{ error }}</div>
+    <!-- 选项按钮与报错文案落在弹窗底部的 footer 里（由 CardDialogOverlay 传进来
+         的 footerEl 承接）；没有 footerEl（单独挂载卡片）时就地渲染。 -->
+    <Teleport v-if="options.length" :to="footerEl || 'body'" :disabled="!footerEl">
+      <div class="confirm-card__actions">
+        <button
+          v-for="opt in options"
+          :key="opt.id"
+          type="button"
+          class="fbtn confirm-card__option"
+          :class="optionClass(opt)"
+          :disabled="busy || expired"
+          @click="choose(opt.id)"
+        >{{ opt.label }}</button>
+      </div>
+      <div v-if="error" class="confirm-card__error">{{ error }}</div>
+    </Teleport>
   </div>
 </template>
 
@@ -48,6 +52,8 @@ const props = defineProps<{
   card: PendingCard
   /** 提交答案；抛出带 status 的错误表示失败（409 = 已被别人答了 / 已过期）。 */
   onAnswer?: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
+  /** 弹窗底部栏的挂载点；不传（单独用卡片）时按钮留在卡片里。 */
+  footerEl?: HTMLElement | null
 }>()
 
 const { t } = useI18n()
