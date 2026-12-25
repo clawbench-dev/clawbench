@@ -394,41 +394,39 @@
       @back="handleFileDiffsBack"
     />
 
-    <!-- 提示词详情：正文走和气泡同一套 ContentBlocks 渲染（Markdown / 代码块 /
-         表格与聊天里逐像素一致），只是放进模态框里看全文。 -->
+    <!-- 提示词详情：正文直接平铺渲染后的 Markdown（不套气泡壳），和气泡里
+         同一套 ContentBlocks 管线；外层 .markdown-body 复用全局排版。 -->
     <PromptDetailModal
       v-if="isWorkflowPrompt"
       :open="promptDetailOpen"
       :text="promptDetailText"
       @close="promptDetailOpen = false"
     >
-      <div class="chat-message user prompt-detail-bubble">
-        <div class="msg-card">
-          <ContentBlocks
-            v-if="msg.blocks"
-            :blocks="msg.blocks"
-            :msgId="msg.id"
-            :msgIndex="0"
-            :sessionId="sessionId"
-            :expandedTools="expandedTools"
-            :blockTasks="blockTasks"
-            :streaming="false"
-            :startedAt="msg.createdAt"
-            :renderTextBlock="renderTextBlock"
-            :formatToolInput="formatToolInput"
-            :toolCallSummary="toolCallSummary"
-            :truncate="truncate"
-            :getAgentBackend="getAgentBackend"
-            :getAgentName="getAgentName"
-            :getAgentAvatar="getAgentAvatar"
-            :staticBlockCache="staticBlockCache"
-            :active="true"
-            :readOnly="true"
-            :isGroupSession="isGroupSession"
-            :hideSessionActions="true"
-            @render-flush="$emit('render-flush')"
-          />
-        </div>
+      <div class="prompt-detail-md markdown-body">
+        <ContentBlocks
+          v-if="msg.blocks"
+          :blocks="msg.blocks"
+          :msgId="msg.id"
+          :msgIndex="0"
+          :sessionId="sessionId"
+          :expandedTools="expandedTools"
+          :blockTasks="blockTasks"
+          :streaming="false"
+          :startedAt="msg.createdAt"
+          :renderTextBlock="renderTextBlock"
+          :formatToolInput="formatToolInput"
+          :toolCallSummary="toolCallSummary"
+          :truncate="truncate"
+          :getAgentBackend="getAgentBackend"
+          :getAgentName="getAgentName"
+          :getAgentAvatar="getAgentAvatar"
+          :staticBlockCache="staticBlockCache"
+          :active="true"
+          :readOnly="true"
+          :isGroupSession="isGroupSession"
+          :hideSessionActions="true"
+          @render-flush="$emit('render-flush')"
+        />
       </div>
     </PromptDetailModal>
   </div>
@@ -2079,15 +2077,25 @@ onBeforeUnmount(() => {
   opacity: var(--opacity-hover, 0.7);
 }
 
-/* 模态框里的提示词气泡：和聊天里同一个 .chat-message.user / .msg-card 渲染，
-   只是不再靠右缩进——框里只有它一条，撑满可读宽度。 */
-.prompt-detail-bubble.chat-message.user {
-  align-items: stretch;
+/* 模态框里的提示词正文：平铺渲染后的 Markdown，不套气泡壳（没有底色、没有
+   气泡圆角、也没有用户气泡那套白字）。复用全局 .markdown-body 的排版，只去掉
+   它作为页面根节点的那套几何（max-width / 居中 / 内边距 / 自己的滚动）。 */
+.prompt-detail-md {
+  max-width: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  flex: none;
+  min-height: 0;
+  color: var(--text-primary);
 }
 
-.prompt-detail-bubble .msg-card {
-  margin-right: 0;
-  max-width: 100%;
-  border-radius: var(--radius-lg);
+.prompt-detail-md > :first-child {
+  margin-top: 0;
+}
+
+.prompt-detail-md > :last-child {
+  margin-bottom: 0;
 }
 </style>

@@ -1,8 +1,8 @@
 <template>
-  <!-- 提示词详情：点「这一步的提示词」那一行后弹出，正文用和聊天气泡完全相同的
-       渲染（ContentBlocks + .msg-card 样式）展开，不是另写一份纯文本预览。
-       正文通过默认插槽由 ChatMessageItem 传入，这样它注入的 chatRender 渲染
-       函数与气泡同源。 -->
+  <!-- 提示词详情：点「这一步的提示词」那一行后弹出，正文直接平铺渲染后的
+       Markdown（ContentBlocks + .markdown-body 排版，不套气泡壳），不是另写
+       一份纯文本预览。正文通过默认插槽由 ChatMessageItem 传入，这样它注入的
+       chatRender 渲染函数与气泡同源。 -->
   <ModalDialog :open="open" size="wide" :z-index="2500" @close="$emit('close')">
     <template #header>
       <span class="modal-header-icon"><Megaphone :size="16" aria-hidden="true" /></span>

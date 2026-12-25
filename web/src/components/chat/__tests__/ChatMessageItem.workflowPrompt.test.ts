@@ -125,7 +125,7 @@ describe('ChatMessageItem workflow prompt row', () => {
     expect(w.find('.cb-stub').exists()).toBe(false)
   })
 
-  it('opens the full prompt in a modal rendered through the same bubble pipeline', async () => {
+  it('opens the full prompt in a modal rendered as flat markdown (no bubble shell)', async () => {
     const w = mountItem(promptMsg)
     expect(w.find('.modal-dialog').exists()).toBe(false)
     await w.find('[data-action="workflow-prompt-open"]').trigger('click')
@@ -135,8 +135,10 @@ describe('ChatMessageItem workflow prompt row', () => {
     const cb = modal.find('.cb-stub')
     expect(cb.exists()).toBe(true)
     expect(cb.attributes('data-read-only')).toBe('true')
-    // 用气泡的容器与气泡壳，样式与聊天里一致。
-    expect(modal.find('.chat-message.user .msg-card').exists()).toBe(true)
+    // 平铺渲染：没有气泡壳（.msg-card / .chat-message.user），直接 .markdown-body 排版。
+    expect(modal.find('.msg-card').exists()).toBe(false)
+    expect(modal.find('.chat-message').exists()).toBe(false)
+    expect(modal.find('.markdown-body .cb-stub').exists()).toBe(true)
     // 页脚复制拿到的是完整原文。
     expect(modal.find('.copy-stub').attributes('data-text')).toBe('## 任务\n\n请把这份周报写完。')
   })
