@@ -353,8 +353,12 @@ func TestPermanentDeleteMemberHistory(t *testing.T) {
 }
 
 func TestSessionStateJSON(t *testing.T) {
-	_, pid, g := setup(t)
+	project, pid, g := setup(t)
 	sid := lead(t, pid, g)
+	memberID, err := memberSession(sid, project, g.Members[0].ID)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET model=? WHERE id=?", "actual-child-model", memberID)
+	require.NoError(t, err)
 	state, err := readState(sid, g)
 	require.NoError(t, err)
 	raw, err := json.Marshal(state)
@@ -362,6 +366,7 @@ func TestSessionStateJSON(t *testing.T) {
 	require.Contains(t, string(raw), `"delegate":true`)
 	require.Contains(t, string(raw), `"tasks":[]`)
 	require.Contains(t, string(raw), `"status":"idle"`)
+	require.Equal(t, "actual-child-model", state.Members[0].Model)
 }
 
 // Stopping a member must not notify the user as if one of their own

@@ -13,7 +13,12 @@ vi.mock('vue-i18n', async original => ({
 }))
 vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({
-    getAgent: (id: string) => id === 'reviewer' ? { name: 'Claude', backend: 'claude', avatar: '<svg/>' } : undefined,
+    getAgent: (id: string) => id === 'reviewer'
+      ? {
+          name: 'Claude', backend: 'claude', avatar: '<svg/>', preferredModel: 'claude-sonnet',
+          models: [{ id: 'claude-sonnet', name: 'Sonnet', default: true }],
+        }
+      : undefined,
   }),
 }))
 const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }))
@@ -50,9 +55,9 @@ function snapshot(overrides: Partial<SessionState> = {}): SessionState {
   }
 }
 
-function mountPanel(state = snapshot(), leadRunning = false) {
+function mountPanel(state = snapshot()) {
   return mount(DelegatePanel, {
-    props: { state, leadId: 'lead/1', leadRunning },
+    props: { state, leadId: 'lead/1' },
     global: { directives: { 'running-sweep': RunningSweepDirective } },
   })
 }
@@ -122,6 +127,7 @@ describe('DelegatePanel', () => {
     expect(rows[0].getComponent(AgentIcon).props()).toMatchObject({ name: 'Claude', backend: 'claude', avatar: '<svg/>' })
     expect(rows[0].get('.delegate-identity strong').text()).toBe('Sol')
     expect(rows[0].get('.delegate-agent').text()).toBe('Claude')
+    expect(rows[0].get('.delegate-model-tag').text()).toBe('Sonnet')
     expect(rows[0].get('.delegate-warning').text()).toBe('Read-only mode')
     expect(rows[0].get('.delegate-summary').text()).toBe('Review a')
     expect(rows[1].get('.delegate-summary').text()).toBe('Discuss')
@@ -183,7 +189,7 @@ describe('DelegatePanel', () => {
     })
     expect(wrapper.findComponent(DelegateLight).exists()).toBe(false)
     expect(wrapper.find('.delegate-track').exists()).toBe(false)
-    expect(wrapper.find('.delegate-header [aria-label="delegate.status.paused"]').exists()).toBe(true)
+    expect(wrapper.find('.delegate-header [aria-label="delegate.status.paused"]').exists()).toBe(false)
     if (expanded) expect(wrapper.get('.delegate-status').attributes('title')).toBe('delegate.status.paused')
     await wrapper.get('button[title="delegate.resumeGroup"]').trigger('click')
     await flushPromises()
@@ -238,7 +244,7 @@ describe('DelegatePanel', () => {
       members: states.map(id => member(id, 'idle')),
       tasks: states.map(status => task(status, status, { id: `id&${status}`, report: status === 'done' })),
     }))
-    expect(wrapper.findComponent(DelegateLight).exists()).toBe(false)
+    expect(wrapper.findComponent(DelegateLight).exists()).toBe(true)
     await wrapper.get('.delegate-header').trigger('click')
     expect(wrapper.findAll('.delegate-status').map(el => el.attributes('title')))
       .toEqual(states.map(status => `delegate.status.${status}`))
@@ -250,21 +256,21 @@ describe('DelegatePanel', () => {
     expect(wrapper.find('[title="delegate.stopTask"]').exists()).toBe(false)
   })
 
-  it('lights standby only while the lead is idle with work outstanding, including queued tasks', async () => {
-    const wrapper = mountPanel(snapshot(), true)
-    expect(wrapper.findComponent(DelegateLight).exists()).toBe(false)
-    await wrapper.setProps({ leadRunning: false })
-    expect(wrapper.find('.delegate-light').exists()).toBe(true)
-    expect(wrapper.find('.delegate-track').exists()).toBe(false)
+  it('uses child-agent activity for the header and ignores the lead running state', async () => {
+    const wrapper = mountPanel(snapshot())
+    expect(wrapper.find('.delegate-track').exists()).toBe(true)
+    expect(wrapper.find('.delegate-light').exists()).toBe(false)
     await wrapper.get('.delegate-header').trigger('click')
     expect(wrapper.find('.delegate-light').exists()).toBe(false)
-    expect(wrapper.get('.delegate-bar > .delegate-standby-frame').attributes('aria-label')).toBe('delegate.standby')
     expect(wrapper.find('.delegate-row .delegate-track').exists()).toBe(true)
     await wrapper.setProps({ state: snapshot({ members: [member('a', 'queued')], tasks: [task('a', 'queued')] }) })
     expect(wrapper.findComponent(DelegateLight).exists()).toBe(true)
-    expect(wrapper.find('.delegate-track').exists()).toBe(false)
+    expect(wrapper.get('.delegate-bar > .delegate-standby-frame').attributes('aria-label')).toBe('delegate.standby')
+    expect(wrapper.find('.delegate-row .delegate-track').exists()).toBe(false)
     await wrapper.setProps({ state: snapshot({ paused: true }) })
     expect(wrapper.findComponent(DelegateLight).exists()).toBe(false)
+    expect(wrapper.find('.delegate-track').exists()).toBe(false)
+    expect(wrapper.find('.delegate-header [aria-label="delegate.status.paused"]').exists()).toBe(false)
   })
 
   it('mounts the shared sweep only for progress and follows live reduced-motion changes', async () => {
@@ -272,7 +278,7 @@ describe('DelegatePanel', () => {
     vi.stubGlobal('matchMedia', () => motion)
     const mounted = vi.spyOn(RunningSweepDirective, 'mounted')
     const unmounted = vi.spyOn(RunningSweepDirective, 'unmounted')
-    const wrapper = mountPanel(snapshot(), true)
+    const wrapper = mountPanel(snapshot())
     expect(wrapper.find('.delegate-bar .delegate-track').exists()).toBe(true)
     expect(mounted).not.toHaveBeenCalled()
     motion.matches = false

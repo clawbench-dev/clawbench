@@ -14,7 +14,6 @@
       :key="identity.currentSessionId.value"
       :state="delegateSession.state.value"
       :lead-id="identity.currentSessionId.value"
-      :lead-running="loading"
       @open="openDelegateMember"
       @refresh="delegateSession.refresh"
     />

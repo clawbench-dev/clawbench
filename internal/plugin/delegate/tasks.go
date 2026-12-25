@@ -170,8 +170,9 @@ func readState(lead string, g group) (sessionState, error) {
 		auto := m.automatic(g.LeadApproves)
 		ms.AutoApprove = &auto
 		var queued bool
-		_ = store.ReadDB().QueryRow(`SELECT dm.session_id, s.title, EXISTS(SELECT 1 FROM queued_messages WHERE session_id=dm.session_id)
-			FROM delegate_members dm JOIN chat_sessions s ON s.id=dm.session_id WHERE lead_session_id=? AND member_id=?`, lead, m.ID).Scan(&ms.SessionID, &ms.Title, &queued)
+		_ = store.ReadDB().QueryRow(`SELECT dm.session_id, s.title, s.model, EXISTS(SELECT 1 FROM queued_messages WHERE session_id=dm.session_id)
+			FROM delegate_members dm JOIN chat_sessions s ON s.id=dm.session_id WHERE lead_session_id=? AND member_id=?`,
+			lead, m.ID).Scan(&ms.SessionID, &ms.Title, &ms.Model, &queued)
 		if m.Archived {
 			ms.Status = "archived"
 			s.Members = append(s.Members, ms)

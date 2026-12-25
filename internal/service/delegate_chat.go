@@ -15,6 +15,34 @@ const delegateMessageSource = "delegate"
 // limits for a private reply as for a task started by the lead.
 var WakeDelegateQueue func()
 
+// hasActiveDelegateWork reports whether a delegate lead still has work owned by
+// its child sessions or a batch that has not reached the lead queue yet.
+//
+// Auto-cruise must wait for this work. The lead can finish its own turn while a
+// child is still running, and starting a confirmation round at that boundary
+// would wake the lead ahead of the delegation result.
+func hasActiveDelegateWork(sessionID string) bool {
+	if sessionID == "" || !store.ReadDBReady() {
+		return false
+	}
+	var active bool
+	err := store.ReadDB().QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM delegate_tasks
+		WHERE lead_session_id=? AND status IN ('queued','running','paused')
+	) OR EXISTS(
+		SELECT 1 FROM delegate_batches
+		WHERE lead_session_id=? AND state IN ('open','delivering')
+	) OR EXISTS(
+		SELECT 1 FROM delegate_pauses
+		WHERE lead_session_id=?
+	) OR EXISTS(
+		SELECT 1 FROM queued_messages q
+		JOIN delegate_members m ON m.session_id=q.session_id
+		WHERE m.lead_session_id=?
+	)`, sessionID, sessionID, sessionID, sessionID).Scan(&active)
+	return err == nil && active
+}
+
 // EnqueueDelegateMessage leaves selection to the ordinary queue consumer.
 // Claiming this row by ID could jump ahead of user input on an idle lead.
 // A busy lead finishes its turn without a queue_added event or an injection.

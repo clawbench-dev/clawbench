@@ -1093,7 +1093,7 @@ func TestServeLiveShareNotesMinutes_WritesThreeArtifactsAndSummarisesTheProofrea
 
 	require.Eventually(t, func() bool {
 		note, ok, err := livenotes.GetLiveNote(room.Token())
-		return err == nil && ok && note.Revised != ""
+		return err == nil && ok && note.Revised != "" && note.Minutes != ""
 	}, 10*time.Second, 20*time.Millisecond, "background job must finish")
 
 	note, _, err := livenotes.GetLiveNote(room.Token())

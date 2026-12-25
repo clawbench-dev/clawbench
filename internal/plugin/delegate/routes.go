@@ -76,6 +76,102 @@ func requireUser(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+func importableGroupsRoute(w http.ResponseWriter, r *http.Request, pid int64) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	list, err := listImportableGroups(pid, r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"groups": list})
+}
+
+func copyGroupsRoute(w http.ResponseWriter, r *http.Request, pid int64, id string) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var in struct {
+		ProjectID int64  `json:"projectId"`
+		GroupID   string `json:"groupId"`
+	}
+	if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	from, to, sourceID := pid, pid, id
+	if id == "import" {
+		if in.ProjectID == pid {
+			httpx.WriteLocalizedErrorf(w, r, 400, "DelegateImportOtherProject")
+			return
+		}
+		from, sourceID = in.ProjectID, in.GroupID
+	} else if in.ProjectID != 0 {
+		to = in.ProjectID
+	}
+	if id != "import" {
+		sourceID, _, _ = strings.Cut(id, "/")
+	}
+	created, err := copyGroup(r, from, to, sourceID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, created)
+}
+
+func groupReadRoute(w http.ResponseWriter, r *http.Request, pid int64, id string) {
+	if id == "" {
+		list, err := listGroups(pid)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		for i := range list {
+			list[i].Issues = groupIssues(r, list[i], pid)
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"groups": list, "projectId": pid})
+		return
+	}
+	g, err := getGroup(pid, id)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	g.Issues = groupIssues(r, g, pid)
+	httpx.WriteJSON(w, 200, g)
+}
+
+func groupWriteRoute(w http.ResponseWriter, r *http.Request, pid int64, id string) {
+	if (r.Method == http.MethodPost) != (id == "") {
+		httpx.WriteLocalizedErrorf(w, r, 405, "MethodNotAllowed")
+		return
+	}
+	var g group
+	if !httpx.DecodeJSON(w, r, &g) {
+		return
+	}
+	g.ID = id
+	if err := saveGroup(&g, pid); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	g.Issues = groupIssues(r, g, pid)
+	httpx.WriteJSON(w, 200, g)
+}
+
+func groupDeleteRoute(w http.ResponseWriter, r *http.Request, pid int64, id string) {
+	if _, err := getGroup(pid, id); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if _, err := store.WriteExec("DELETE FROM delegate_groups WHERE id=? AND project_id=?", id, pid); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
+}
+
 func groupsRoute(w http.ResponseWriter, r *http.Request) {
 	if !requireUser(w, r) {
 		return
@@ -84,97 +180,22 @@ func groupsRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, prefix+"groups")
-	id = strings.TrimPrefix(id, "/")
+	id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, prefix+"groups"), "/")
 	if id == "importable" {
-		if !httpx.RequireMethod(w, r, http.MethodGet) {
-			return
-		}
-		list, err := listImportableGroups(pid, r)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, 200, map[string]any{"groups": list})
+		importableGroupsRoute(w, r, pid)
 		return
 	}
-	sourceID, action, found := strings.Cut(id, "/")
-	if id == "import" || (found && action == "copy") {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		var in struct {
-			ProjectID int64  `json:"projectId"`
-			GroupID   string `json:"groupId"`
-		}
-		if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
-			return
-		}
-		from, to := pid, pid
-		if id == "import" {
-			if in.ProjectID == pid {
-				httpx.WriteLocalizedErrorf(w, r, 400, "DelegateImportOtherProject")
-				return
-			}
-			from, sourceID = in.ProjectID, in.GroupID
-		} else if in.ProjectID != 0 {
-			to = in.ProjectID
-		}
-		created, err := copyGroup(r, from, to, sourceID)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, 200, created)
+	if id == "import" || strings.HasSuffix(id, "/copy") {
+		copyGroupsRoute(w, r, pid, id)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet:
-		if id == "" {
-			list, err := listGroups(pid)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
-			for i := range list {
-				list[i].Issues = groupIssues(r, list[i], pid)
-			}
-			httpx.WriteJSON(w, 200, map[string]any{"groups": list, "projectId": pid})
-			return
-		}
-		g, err := getGroup(pid, id)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		g.Issues = groupIssues(r, g, pid)
-		httpx.WriteJSON(w, 200, g)
+		groupReadRoute(w, r, pid, id)
 	case http.MethodPost, http.MethodPut:
-		if (r.Method == http.MethodPost) != (id == "") {
-			httpx.WriteLocalizedErrorf(w, r, 405, "MethodNotAllowed")
-			return
-		}
-		var g group
-		if !httpx.DecodeJSON(w, r, &g) {
-			return
-		}
-		g.ID = id
-		if err := saveGroup(&g, pid); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		g.Issues = groupIssues(r, g, pid)
-		httpx.WriteJSON(w, 200, g)
+		groupWriteRoute(w, r, pid, id)
 	case http.MethodDelete:
-		if _, err := getGroup(pid, id); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if _, err := store.WriteExec("DELETE FROM delegate_groups WHERE id=? AND project_id=?", id, pid); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
+		groupDeleteRoute(w, r, pid, id)
 	default:
 		httpx.WriteLocalizedErrorf(w, r, 405, "MethodNotAllowed")
 	}

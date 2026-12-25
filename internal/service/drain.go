@@ -174,8 +174,10 @@ func abortDrain(cfg DrainConfig, cause error) {
 	})
 }
 
-// finishDrainRun ends the run: it turns auto-cruise back OFF (one-shot switch —
-// see DisarmCruiseOnRunEnd) and only then sends the terminal event.
+// finishDrainRun ends the run and turns auto-cruise back OFF once the whole
+// delegation group is idle. A lead may finish its own turn while a child is
+// still working, so the switch must stay armed for the lead run that consumes
+// the eventual delegated report.
 //
 // The order is load-bearing. Clients treat the terminal event as "the run is
 // over" and immediately re-read the session (GET /api/ai/chat for a chat, the
@@ -190,7 +192,12 @@ func finishDrainRun(cfg DrainConfig, event ai.StreamEvent) {
 	if staleRun(cfg.Owner, cfg.SessionID) || queuePaused(cfg.SessionID) {
 		return
 	}
-	DisarmCruiseOnRunEnd(cfg.SessionID)
+	if hasActiveDelegateWork(cfg.SessionID) {
+		slog.Info("cruise: kept armed, delegated work is still active",
+			slog.String("session", cfg.SessionID))
+	} else {
+		DisarmCruiseOnRunEnd(cfg.SessionID)
+	}
 	// Retire before the terminal WS event so a client reloading history
 	// sees idle. Never remove a replacement by session ID.
 	if cfg.Owner != nil {
@@ -339,6 +346,11 @@ func shouldCruiseContinue(cfg DrainConfig, result DrainResult) bool {
 	}
 	if GetQueuedCount(cfg.SessionID) > 0 {
 		slog.Info("cruise: skipped, user has queued messages",
+			slog.String("session", cfg.SessionID))
+		return false
+	}
+	if hasActiveDelegateWork(cfg.SessionID) {
+		slog.Info("cruise: skipped, delegated work is still active",
 			slog.String("session", cfg.SessionID))
 		return false
 	}

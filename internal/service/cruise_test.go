@@ -275,6 +275,69 @@ func TestShouldCruiseContinue_Gates(t *testing.T) {
 	assert.False(t, shouldCruiseContinue(cfg, DrainResult{}), "a stopped session must not cruise")
 }
 
+func TestShouldCruiseContinue_WaitsForDelegateGroupWork(t *testing.T) {
+	testfixtures.GroupDB(t)
+	sid := cruiseTestSession(t, "/tmp/cruise-delegate-wait")
+	require.NoError(t, SetSessionCruise(sid, true))
+	SubmitRunForTest(t, sid)
+
+	_, err := store.WriteExec(`INSERT INTO delegate_sessions(session_id,group_id,group_name,snapshot_json)
+		VALUES(?,?,?,?)`, sid, "group", "Group", "{}")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO delegate_batches(id,lead_session_id,queue_id)
+		VALUES(?,?,?)`, "batch", sid, "delegate-batch")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO delegate_tasks(id,batch_id,lead_session_id,member_id,member_name,kind,task,status)
+		VALUES(?,?,?,?,?,?,?,?)`, "task", "batch", sid, "member", "Member", "execute", "work", "running")
+	require.NoError(t, err)
+
+	cfg := DrainConfig{
+		SessionID: sid,
+		CruiseContinue: func(int, DrainResult) (DrainResult, bool) {
+			return DrainResult{}, true
+		},
+	}
+	assert.False(t, shouldCruiseContinue(cfg, DrainResult{}),
+		"the lead must not start confirmation while a child task is running")
+
+	_, err = store.WriteExec(`UPDATE delegate_tasks SET status='done' WHERE id=?`, "task")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`UPDATE delegate_batches SET state='delivered' WHERE id=?`, "batch")
+	require.NoError(t, err)
+	assert.True(t, shouldCruiseContinue(cfg, DrainResult{}),
+		"cruise may resume once the delegation batch is complete")
+}
+
+func TestFinishDrainRun_KeepsCruiseArmedForActiveDelegateWork(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-delegate-finish"
+	sid := cruiseTestSession(t, project)
+	require.NoError(t, SetSessionCruise(sid, true))
+	require.NoError(t, UpdateSessionAutoApprove(sid, true))
+
+	_, err := store.WriteExec(`INSERT INTO delegate_sessions(session_id,group_id,group_name,snapshot_json)
+		VALUES(?,?,?,?)`, sid, "group", "Group", "{}")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO delegate_batches(id,lead_session_id,queue_id)
+		VALUES(?,?,?)`, "batch", sid, "delegate-batch")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO delegate_tasks(id,batch_id,lead_session_id,member_id,member_name,kind,task,status)
+		VALUES(?,?,?,?,?,?,?,?)`, "task", "batch", sid, "member", "Member", "execute", "work", "running")
+	require.NoError(t, err)
+
+	finished := false
+	finishDrainRun(DrainConfig{
+		SessionID:            sid,
+		MarkDoneAndSendFinal: func(ai.StreamEvent) { finished = true },
+	}, ai.StreamEvent{Type: eventTypeDone})
+
+	assert.True(t, finished)
+	assert.True(t, GetSessionCruise(sid),
+		"the lead's cruise switch must survive until delegated work is delivered")
+	assert.True(t, GetSessionAutoApprove(sid),
+		"auto-approve must remain enabled while delegated work is active")
+}
+
 // TestCruiseLoop_RunsConfirmationRoundsUntilSatisfied verifies the drain loop
 // integration: a clean first turn triggers confirmation rounds until one of
 // them declares the goal met, then the loop terminates.

@@ -6,9 +6,7 @@
         <Network :size="14" aria-hidden="true" />
         <span class="delegate-title" :title="state.groupName">{{ state.groupName }}</span>
         <span class="delegate-metrics">
-          <CirclePause v-if="state.paused" :size="14" role="img"
-            :aria-label="t('delegate.status.paused')" :title="t('delegate.status.paused')" />
-          <DelegateLight v-else-if="standby && collapsed" />
+          <DelegateLight v-if="!state.paused && standby && collapsed" />
           <span v-for="{ status, count, label } in waiting" :key="status" class="delegate-waiting"
             :title="label" :aria-label="`${label} ${count}`" role="img">
             <component :is="statusIcons[status]" :size="14" aria-hidden="true" />{{ count }}
@@ -23,7 +21,7 @@
         <Play v-if="state.paused" :size="14" aria-hidden="true" />
         <Pause v-else :size="14" aria-hidden="true" />
       </button>
-      <span v-if="collapsed && !standby && !state.paused && !waiting.length && (leadRunning || runningCount)"
+      <span v-if="collapsed && !standby && !state.paused && !waiting.length && runningCount"
         class="delegate-track" aria-hidden="true">
         <i v-if="!reducedMotion" v-running-sweep />
       </span>
@@ -35,7 +33,7 @@
           <Archive :size="14" />{{ t('delegate.archivedCount', { count: archived.length }) }}
           <ChevronUp v-if="showArchived" :size="14" /><ChevronDown v-else :size="14" />
         </button>
-        <div v-for="{ member, agent, task, status, label, summary } in index && !showArchived ? [] : section" :key="member.id"
+        <div v-for="{ member, agent, task, status, label, model, summary } in index && !showArchived ? [] : section" :key="member.id"
           class="delegate-row" :class="{ 'is-waiting': isWaiting(status) }" :data-status="status">
           <button type="button" class="delegate-member" :disabled="opening || member.archived" :data-tip="label" @click="openMember(member)">
             <AgentIcon :backend="agent?.backend || member.agentId" :name="agent?.name || member.agentId"
@@ -50,6 +48,7 @@
                   <AlertTriangle :size="14" aria-hidden="true" /><span>{{ task.warning }}</span>
                 </span>
               </span>
+              <span v-if="model" class="delegate-model-tag" :title="model">{{ model }}</span>
               <span class="delegate-summary" :title="summary">{{ summary }}</span>
             </span>
             <span class="delegate-status" role="img" :title="label" :aria-label="label">
@@ -110,7 +109,7 @@ import { useDialog } from '@/composables/useDialog'
 import DelegateLight from './DelegateLight.vue'
 import { controlGroup, isActiveTask, manageWorker, openMemberSession, reportUrl, stopTask, type MemberState, type SessionState, type TaskState } from './api'
 
-const props = defineProps<{ state: SessionState; leadId: string; leadRunning: boolean }>()
+const props = defineProps<{ state: SessionState; leadId: string }>()
 const emit = defineEmits<{ open: [sessionId: string]; refresh: [] }>()
 const { t } = useI18n()
 const { getAgent } = useAgents()
@@ -157,26 +156,38 @@ function canStop(task: TaskState) {
   return isActiveTask(task) || task.status === 'paused'
 }
 
+function displayModel(member: MemberState, agent: ReturnType<typeof getAgent>) {
+  const modelID = member.model
+    || agent?.preferredModel
+    || agent?.models?.find(model => model.default)?.id
+    || agent?.models?.[0]?.id
+    || ''
+  return agent?.models?.find(model => model.id === modelID)?.name || modelID
+}
+
 const rows = computed(() => props.state.members.map(member => {
   const tasks = props.state.tasks.filter(task => task.memberId === member.id)
   const task = member.direct ? undefined : tasks.find(task => task.status === 'running') || tasks.find(canStop) || tasks[0]
   const current = member.status === 'idle' && task ? task.status : member.status
   const status = props.state.paused && (current === 'running' || current === 'queued' || isWaiting(current))
     ? 'paused' : current
+  const agent = getAgent(member.agentId)
   return {
-    member, task, status, agent: getAgent(member.agentId),
+    member, task, status, agent,
+    model: displayModel(member, agent),
     label: t(`delegate.status.${status}`),
     summary: member.direct ? t('delegate.directChat') : (member.title !== member.name && member.title) || task?.task || member.brief || t('delegate.noTaskYet'),
   }
 }).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running')))
 const active = computed(() => rows.value.filter(row => !row.member.archived))
 const archived = computed(() => rows.value.filter(row => row.member.archived))
-const runningCount = computed(() => active.value.filter(row => row.status === 'running' || isWaiting(row.status)).length)
+const childRows = computed(() => active.value.filter(row => !row.member.direct))
+const childRunningCount = computed(() => childRows.value.filter(row => row.status === 'running').length)
 const waiting = computed(() => ['waiting_user', 'waiting_approval'].map(status => ({
-  status, count: rows.value.filter(row => row.status === status).length, label: t(`delegate.status.${status}`),
+  status, count: childRows.value.filter(row => row.status === status).length, label: t(`delegate.status.${status}`),
 })).filter(item => item.count))
-const standby = computed(() => !props.leadRunning && !props.state.paused && !waiting.value.length &&
-  rows.value.some(row => !row.member.direct && (row.status === 'running' || row.status === 'queued')))
+const runningCount = computed(() => childRows.value.filter(row => row.status === 'running' || isWaiting(row.status)).length)
+const standby = computed(() => !props.state.paused && !childRunningCount.value && !waiting.value.length && childRows.value.length > 0)
 
 async function change(action: Parameters<typeof manageWorker>[1], member: MemberState) {
   const lead = props.leadId
@@ -240,17 +251,20 @@ async function stop(id: string) {
 <style scoped>
 .delegate-panel {
   container-type: inline-size;
-  flex-shrink: 0;
+  position: absolute;
+  top: var(--space-3);
+  left: var(--chat-content-card-gutter);
+  right: var(--chat-content-card-gutter);
   min-width: 0;
-  overflow: hidden;
-  margin: var(--space-3) var(--chat-content-card-gutter);
+  z-index: 20;
+  overflow: visible;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
 }
 .delegate-panel.expanded {
   background: var(--bg-secondary);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .delegate-bar, .delegate-row {
   position: relative;
@@ -302,9 +316,18 @@ async function stop(id: string) {
   font-variant-numeric: tabular-nums;
 }
 .delegate-roster {
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  right: -1px;
   max-height: min(calc(240 * var(--dp)), 35vh);
   overflow-y: auto;
   overscroll-behavior: contain;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  box-shadow: var(--shadow-md);
 }
 .delegate-row {
   border-top: 1px solid var(--border-color);
@@ -335,6 +358,19 @@ async function stop(id: string) {
 }
 .delegate-agent, .delegate-summary, .delegate-warning {
   font-size: var(--font-size-xs);
+}
+.delegate-model-tag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: min(100%, calc(120 * var(--dp)));
+  padding: 1px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 20%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
 }
 .delegate-title, .delegate-identity strong, .delegate-agent, .delegate-summary, .delegate-warning span {
   overflow: hidden;
