@@ -808,7 +808,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('[data-role="port"]').element.value).toBe('5173')
   })
 
-  it('lets standalone bridges be revoked after confirmation, and never native ones', async () => {
+  it('lets every card be deleted after confirmation, native clients included', async () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
@@ -818,11 +818,60 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=br-conn')
 
-    // Native client (clients tab): no revoke button, and the old sentence is gone.
+    // Native client (clients tab): the same delete button is there.
     await openClientsTab(w)
     const nativeBody = w.find('.bridge-body')
-    expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
+    expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(true)
     expect(nativeBody.text()).not.toContain('不可撤销')
+  })
+
+  it('warns that deleting a device also deletes its mappings, and lists them', async () => {
+    state.ports.value = [bridgeMapping, serialMapping, forwardMapping]
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    await w.find('[data-action="bridge-revoke"]').trigger('click')
+    await flushPromises()
+    expect(mockConfirm).toHaveBeenCalled()
+    const message = mockConfirm.mock.calls[0][0] as string
+    expect(message).toContain('2 条映射')
+    expect(message).toContain('8080')
+    expect(message).toContain('办公室 SSH')
+    expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=br-conn')
+    // The success toast reports how many mappings went with it.
+    const toastText = mockToastShow.mock.calls.map(c => String(c[0])).join('\n')
+    expect(toastText).toContain('2 条映射')
+  })
+
+  it('deletes a native client the same way: lists its mappings, then removes both', async () => {
+    state.ports.value = [
+      { ...bridgeMapping, deviceId: 'dev-native', localPort: 8091, name: '手机串流' },
+      bridgeMapping,
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await openClientsTab(w)
+    await w.find('[data-action="bridge-revoke"]').trigger('click')
+    await flushPromises()
+    const message = mockConfirm.mock.calls[0][0] as string
+    expect(message).toContain('客户端「我的手机」')
+    expect(message).toContain('1 条映射')
+    expect(message).toContain('手机串流')
+    expect(message).not.toContain('8080')
+    expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=dev-native')
+    const toastText = mockToastShow.mock.calls.map(c => String(c[0])).join('\n')
+    expect(toastText).toContain('1 条映射')
+  })
+
+  it('shows a mapping whose device is gone as offline, not green', async () => {
+    // The device list loaded fine and no longer contains the mapping's device.
+    state.ports.value = [{ ...bridgeMapping, deviceId: 'br-deleted', localPort: 8090 }]
+    const w = mountPanel()
+    await flushPromises()
+    const row = w.find('.proxy-port-item')
+    expect(row.exists()).toBe(true)
+    expect(row.classes()).toContain('offline')
+    expect(row.find('.port-status').classes()).toContain('offline')
   })
 
   it('reconnects a bridge through POST /api/connections/devices/reconnect', async () => {
@@ -840,11 +889,10 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(apiPost).toHaveBeenCalledWith('/api/connections/devices/reconnect', { device_id: 'br-conn' })
 
     // Offline native entry (clients tab): the reconnect button is hidden
-    // (nothing to drop — it dials back by itself when it comes online) and no Revoke.
+    // (nothing to drop — it dials back by itself when it comes online).
     await openClientsTab(w)
     const nativeBody = w.find('.bridge-body')
     expect(nativeBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
-    expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
   })
 
   it('sends an explicit server listening port for a reverse mapping when filled', async () => {

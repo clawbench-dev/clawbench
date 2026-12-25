@@ -19,13 +19,6 @@ import (
 var (
 	ErrNotFound = errors.New("device access resource not found")
 	ErrInvalid  = errors.New("invalid device access resource")
-	// ErrNativeNotRevocable means RevokeDevice was called for a kind=native
-	// device. A native device (the server's own host and every connected
-	// client) is registered automatically from the login session plus the
-	// client's stable local id and has no revoke path: only a separately
-	// deployed connector, which pairs with a code and holds a bearer
-	// credential, can be revoked.
-	ErrNativeNotRevocable = errors.New("native devices cannot be revoked")
 )
 
 // Stream protocols a device carries. The set is closed: a stream target is
@@ -279,7 +272,8 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 		return Device{}, fmt.Errorf("ensure native device: look up: %w", err)
 	default:
 		// A user-chosen name wins over whatever the client reports on every
-		// reconnect; the reported name only fills in the default.
+		// reconnect; the reported name only fills in the default. A device the
+		// user deleted (revoked = 1) comes back when it reconnects.
 		if name != "" && curCustomized == 0 {
 			curName = name
 		}
@@ -290,7 +284,7 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 			curCaps = capsJSON
 		}
 		if _, err = tx.ExecContext(context.Background(), `UPDATE connection_devices
-			SET name = ?, platform = ?, capabilities = ?, updated_at = CURRENT_TIMESTAMP
+			SET name = ?, platform = ?, capabilities = ?, revoked = 0, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`, curName, curPlatform, curCaps, id); err != nil {
 			return Device{}, fmt.Errorf("ensure native device: update: %w", err)
 		}
@@ -420,26 +414,16 @@ func AuthenticateDevice(credential string) (Device, error) {
 	return d, nil
 }
 
-// RevokeDevice revokes a paired connector: revoked = 1 and generation + 1, so a
-// command channel bound to the old generation is refused from then on.
+// RevokeDevice removes a device from the list: revoked = 1 and generation + 1,
+// so a command channel bound to the old generation is refused from then on.
 //
-// A kind=native device is refused with ErrNativeNotRevocable: it is registered
-// automatically from the login session and stops being a bridge when the
-// client logs out or disconnects; there is no revoke path for it.
+// Both kinds can be deleted. A kind=native device (a client registered from
+// its login session) reappears automatically the next time it connects, since
+// EnsureNativeDevice clears the revoked flag on reconnect; a kind=connector
+// bridge has to pair again with a new code.
 func RevokeDevice(deviceID string) error {
 	if deviceID == "" {
 		return ErrNotFound
-	}
-	var kind string
-	err := store.ReadDB().QueryRow(`SELECT kind FROM connection_devices WHERE id = ?`, deviceID).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("look up device kind: %w", err)
-	}
-	if kind == kindNative {
-		return ErrNativeNotRevocable
 	}
 	res, err := store.WriteExec(`UPDATE connection_devices SET revoked = 1, generation = generation + 1,
 		updated_at = CURRENT_TIMESTAMP WHERE id = ?`, deviceID)

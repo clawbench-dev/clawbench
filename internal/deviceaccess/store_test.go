@@ -267,16 +267,24 @@ func TestEnsureNativeDeviceConcurrentCallIsSerialized(t *testing.T) {
 	assert.Equal(t, 1, countDevices(t))
 }
 
-func TestRevokeDeviceRefusesNative(t *testing.T) {
+// TestRevokeDeviceRemovesNativeAndReconnectRestores: a native client can be
+// deleted like any device; the next time it connects EnsureNativeDevice clears
+// the flag and the same row (same id) comes back.
+func TestRevokeDeviceRemovesNativeAndReconnectRestores(t *testing.T) {
 	setupDeviceDB(t)
 
 	native, err := EnsureNativeDevice("install-abc", "本机", "linux", []string{"tcp_stream"})
 	require.NoError(t, err)
-	assert.ErrorIs(t, RevokeDevice(native.ID), ErrNativeNotRevocable)
+	assert.NoError(t, RevokeDevice(native.ID))
 	after, err := GetDevice(native.ID)
 	require.NoError(t, err)
-	assert.False(t, after.Revoked)
-	assert.Equal(t, native.Generation, after.Generation, "a refused revoke must not advance the generation")
+	assert.True(t, after.Revoked)
+	assert.Equal(t, native.Generation+1, after.Generation, "a delete advances the generation")
+
+	again, err := EnsureNativeDevice("install-abc", "本机", "linux", []string{"tcp_stream"})
+	require.NoError(t, err)
+	assert.Equal(t, native.ID, again.ID)
+	assert.False(t, again.Revoked, "reconnecting brings a deleted client back")
 
 	assert.ErrorIs(t, RevokeDevice("no-such-device"), ErrNotFound)
 	assert.ErrorIs(t, RevokeDevice(""), ErrNotFound)

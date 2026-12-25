@@ -15455,19 +15455,22 @@ paths:
           description: 桥接器不存在
     delete:
       tags: [Connections]
-      summary: 撤销独立桥接器
+      summary: 删除设备
       description: |
-        查询参数 `device_id`。只允许撤销独立桥接器（kind=connector）：撤销把 `revoked` 置 1、
-        `generation` 加一并立刻断开其活动命令通道。`kind=native` 的自动登记条目拒绝撤销
-        （400），由登录会话/断线自然决定在线状态。MCP 调用需要用户确认。
+        查询参数 `device_id`。把 `revoked` 置 1、`generation` 加一并立刻断开其活动命令通道，
+        设备随即从列表消失。指向它的端口映射一并注销（`removed_mappings` 返回被删掉的监听端口），
+        否则那条映射后面再没有设备、反向桥接映射的服务端监听还会一直报「可用」。
+        独立桥接器（kind=connector）的凭据随之作废，需要重新配对；
+        原生客户端（kind=native）下次连上来时自动重新登记并重新出现（被删的映射不会回来）。
+        MCP 调用需要用户确认。
       parameters:
         - name: device_id
           in: query
           required: true
           schema: { type: string }
       responses:
-        "200": { description: 已撤销 }
-        "400": { description: 原生客户端自动登记的桥接器不可撤销 }
+        "200":
+          description: 已删除，返回 `{status, removed_mappings}`（被一并删除的映射的监听端口列表）
         "404": { description: 桥接器不存在 }
 
   /api/connections/devices/reconnect:

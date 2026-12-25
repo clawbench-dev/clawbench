@@ -455,6 +455,8 @@ const tabItems = computed(() => [
 // ── Bridges (GET /api/connections/devices) ────────────────────────────────
 const bridges = ref([])
 const bridgesLoading = ref(false)
+/** True once GET /api/connections/devices succeeded (drives the unknown-device verdict). */
+const bridgesLoaded = ref(false)
 
 // Native clients register themselves from their login session; standalone
 // bridges are paired with a one-time code. Same wire shape, two tabs: split on
@@ -494,10 +496,15 @@ function bridgeOf(id) {
 function bridgeName(id) {
   return bridgeOf(id)?.name || ''
 }
-/** Unknown (device list not loaded / failed) reads as online so status falls back to the mapping's own flag. */
+/**
+ * A device that is not in the list is offline: a deleted device is filtered out
+ * of the list while its (stale) mappings may still be on screen. Only while the
+ * list has not loaded successfully do we fall back to the mapping's own flag.
+ */
 function bridgeOnline(id) {
+  if (!bridgesLoaded.value) return true
   const b = bridgeOf(id)
-  return b ? !!b.online : true
+  return b ? !!b.online : false
 }
 
 async function loadBridges() {
@@ -506,6 +513,7 @@ async function loadBridges() {
     const res = await apiGet('/api/connections/devices')
     const list = Array.isArray(res?.devices) ? res.devices : []
     bridges.value = list.filter(d => !d.revoked)
+    bridgesLoaded.value = true
   } catch (e) {
     appLog.w(TAG, 'loading bridges failed', e)
   } finally {
@@ -558,18 +566,47 @@ async function scanBridge(id, cidr) {
   }
 }
 
+/** Mappings whose far end is this device (both directions, TCP and serial). */
+function mappingsOfDevice(id) {
+  return ports.value.filter(p => p.targetKind === 'bridge' && p.deviceId === id)
+}
+
 async function handleRevokeBridge(bridge) {
-  const ok = await dialog.confirm(t('proxy.bridgeRevokeConfirm', { name: bridge.name || bridge.id }), {
-    title: t('proxy.bridgeRevokeTitle'),
-    confirmText: t('proxy.bridgeRevoke'),
-    cancelText: t('common.cancel'),
-    dangerous: true,
-  })
+  const related = mappingsOfDevice(bridge.id)
+  const names = related
+    .map(p => `${p.localPort}${p.name ? `（${p.name}）` : ''}`)
+    .slice(0, 5)
+    .join('、')
+  // Native clients and standalone bridges share this path (both tabs emit
+  // `revoke` here); only the wording differs — a client comes back on its own,
+  // a bridge has to pair again.
+  const isClient = bridge.kind !== 'connector'
+  const confirmKey = related.length > 0
+    ? (isClient ? 'proxy.bridgeRevokeConfirmClientWithMappings' : 'proxy.bridgeRevokeConfirmWithMappings')
+    : (isClient ? 'proxy.bridgeRevokeConfirmClient' : 'proxy.bridgeRevokeConfirm')
+  const ok = await dialog.confirm(
+    t(confirmKey, {
+      name: bridge.name || bridge.id,
+      count: related.length,
+      mappings: names + (related.length > 5 ? ' …' : ''),
+    }),
+    {
+      title: t('proxy.bridgeRevokeTitle'),
+      confirmText: t('proxy.bridgeRevoke'),
+      cancelText: t('common.cancel'),
+      dangerous: true,
+    },
+  )
   if (!ok) return
   try {
     await apiDelete(`/api/connections/devices?device_id=${encodeURIComponent(bridge.id)}`)
     delete bridgeScans[bridge.id]
-    toast.show(t('proxy.bridgeRevoked', { name: bridge.name || bridge.id }), { icon: 'success', type: 'success' })
+    toast.show(
+      related.length > 0
+        ? t('proxy.bridgeRevokedWithMappings', { name: bridge.name || bridge.id, count: related.length })
+        : t('proxy.bridgeRevoked', { name: bridge.name || bridge.id }),
+      { icon: 'success', type: 'success' },
+    )
     await loadBridges()
     await loadPortsSafe()
   } catch (e) {

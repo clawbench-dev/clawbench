@@ -1279,14 +1279,14 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 稳定设备 id |
 | name | TEXT | NOT NULL | — | 显示名 |
-| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记、不可撤销；`connector` 独立桥接器、可撤销 |
+| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记，删掉后重连自动回来；`connector` 独立桥接器，删掉即撤销凭据 |
 | platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
 | capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`） |
 | credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志；native 行为空串） |
 | local_id | TEXT | NOT NULL | `''` | 原生客户端稳定本机 ID（唯一部分索引忽略空串） |
 | name_customized | INTEGER | NOT NULL | `0` | 1 = 用户在界面上改过名字；重连上报的名字不再覆盖 |
-| generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
-| revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
+| generation | INTEGER | NOT NULL | `1` | 删除时加一，旧代次立即失效 |
+| revoked | INTEGER | NOT NULL | `0` | 1 = 已删除（`native` 重连时清回 0） |
 | last_seen_at | DATETIME | | NULL | 最近联系时间 |
 | created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |

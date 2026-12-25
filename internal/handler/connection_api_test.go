@@ -11,6 +11,8 @@ import (
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/model"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -99,9 +101,9 @@ func TestConnectionDevicesRename(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, boom.Code, boom.Body.String())
 }
 
-// TestConnectionDevicesRejectsRevokingNativeDevice: native devices are
-// registered automatically from the login session and have no revoke path.
-func TestConnectionDevicesRejectsRevokingNativeDevice(t *testing.T) {
+// TestConnectionDevicesDeletesNativeDevice: a native device can be deleted
+// through the API like any other device (it comes back on its next reconnect).
+func TestConnectionDevicesDeletesNativeDevice(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
@@ -112,11 +114,76 @@ func TestConnectionDevicesRejectsRevokingNativeDevice(t *testing.T) {
 	assert.Equal(t, "native", device.Kind)
 
 	del := callHandler(ServeConnectionDevices, newRequest(t, http.MethodDelete, "/api/connections/devices?device_id="+device.ID, nil))
-	assert.Equal(t, http.StatusBadRequest, del.Code, del.Body.String())
+	assert.Equal(t, http.StatusOK, del.Code, del.Body.String())
 
 	after, err := deviceaccess.GetDevice(device.ID)
 	require.NoError(t, err)
-	assert.False(t, after.Revoked, "a native device must not be revoked")
+	assert.True(t, after.Revoked, "the deleted device is filtered out of the list")
+}
+
+// TestConnectionDevicesDeleteRemovesItsMappings: deleting a device also drops
+// every mapping that pointed at it, so no listener (and no "active" green dot)
+// is left behind for a device that no longer exists. Native clients and
+// standalone bridges take the same path.
+func TestConnectionDevicesDeleteRemovesItsMappings(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	teardown := setupProxyTest(t)
+	defer teardown()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	other, _, err := deviceaccess.RegisterDeviceCredential("", "Other", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	client, err := deviceaccess.EnsureNativeDevice("local-laptop-9", "Laptop", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	gone, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "192.168.1.50", Name: "ssh", Protocol: "tcp",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: device.ID,
+	})
+	require.NoError(t, err)
+	kept, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "192.168.1.51", Name: "ssh-other", Protocol: "tcp",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: other.ID,
+	})
+	require.NoError(t, err)
+	clientMapping, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 5900, Host: "192.168.1.52", Name: "vnc", Protocol: "tcp",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: client.ID,
+	})
+	require.NoError(t, err)
+
+	del := callHandler(ServeConnectionDevices, newRequest(t, http.MethodDelete, "/api/connections/devices?device_id="+device.ID, nil))
+	require.Equal(t, http.StatusOK, del.Code, del.Body.String())
+	var out struct {
+		Status          string `json:"status"`
+		RemovedMappings []int  `json:"removed_mappings"`
+	}
+	require.NoError(t, json.Unmarshal(del.Body.Bytes(), &out))
+	assert.Equal(t, "ok", out.Status)
+	assert.Equal(t, []int{gone}, out.RemovedMappings)
+
+	// Same behaviour for a native client (the Clients tab uses this endpoint).
+	delClient := callHandler(ServeConnectionDevices, newRequest(t, http.MethodDelete, "/api/connections/devices?device_id="+client.ID, nil))
+	require.Equal(t, http.StatusOK, delClient.Code, delClient.Body.String())
+	out.RemovedMappings = nil
+	require.NoError(t, json.Unmarshal(delClient.Body.Bytes(), &out))
+	assert.Equal(t, []int{clientMapping}, out.RemovedMappings)
+
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		assert.NotEqual(t, gone, p.LocalPort, "the deleted device's mapping must be gone")
+		assert.NotEqual(t, clientMapping, p.LocalPort, "the deleted client's mapping must be gone")
+	}
+	found := false
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		if p.LocalPort == kept {
+			found = true
+		}
+	}
+	assert.True(t, found, "another device's mapping must stay")
 }
 
 func TestConnectionHeartbeatUsesCredentialAndMarksOnline(t *testing.T) {

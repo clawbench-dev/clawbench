@@ -12,8 +12,8 @@ func init() { register(toolsConnections) }
 
 // connectionDevice is one bridge device as GET /api/connections/devices returns
 // it. Native entries (this machine + every connected client) are registered by
-// the server automatically and cannot be revoked; standalone bridges are paired
-// with a one-time code.
+// the server automatically and reappear after being deleted once they
+// reconnect; standalone bridges are paired with a one-time code.
 type connectionDevice struct {
 	ID           string   `json:"id"`
 	LocalID      string   `json:"local_id"`
@@ -36,7 +36,7 @@ type testMappingArgs struct {
 func toolsConnections(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name:        "list_devices",
-		Description: "List the bridges (native clients auto-registered by the server, plus standalone bridges paired by code) with stable device IDs, online state and capabilities. Native entries cannot be revoked; only standalone bridges can. A listed device is not automatically authorized for an operation; specify its exact ID and let the server check access.",
+		Description: "List the bridges (native clients auto-registered by the server, plus standalone bridges paired by code) with stable device IDs, online state and capabilities. A device deleted by the user disappears from this list; a native client reappears once it reconnects. A listed device is not automatically authorized for an operation; specify its exact ID and let the server check access.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		var out struct {
 			Devices []connectionDevice `json:"devices"`

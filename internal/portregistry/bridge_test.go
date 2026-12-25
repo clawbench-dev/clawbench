@@ -769,3 +769,26 @@ func TestByteRing_OversizedChunkKeepsTail(t *testing.T) {
 	r.push([]byte("0123456789"))
 	assert.Equal(t, "6789", string(r.drain()))
 }
+
+// TestBridgeMapping_UnregisterPortsForDevice: deleting a device removes every
+// mapping that pointed at it (and only those), closing the loopback listeners
+// so a mapping with no device behind it cannot stay "active" forever.
+func TestBridgeMapping_UnregisterPortsForDevice(t *testing.T) {
+	r, _ := newBridgeTestRegistry(t)
+	gone := registerTCPBridge(t, r, "dev-gone", 8080)
+	goneSerial := registerSerialBridge(t, r, "dev-gone", 30)
+	kept := registerTCPBridge(t, r, "dev-kept", 9090)
+	local, err := r.RegisterMapping(MappingInput{Port: 3000, Host: "127.0.0.1", Direction: model.DirectionForward})
+	require.NoError(t, err)
+
+	removed := r.UnregisterPortsForDevice("dev-gone")
+	assert.ElementsMatch(t, []int{gone, goneSerial}, removed)
+
+	for _, lp := range []int{gone, goneSerial} {
+		assert.Nil(t, findPort(r, lp), "mapping of the deleted device must be gone")
+		assert.Nil(t, r.bridgeListenerForTest(lp), "its loopback listener must be closed")
+	}
+	assert.NotNil(t, findPort(r, kept), "another device's mapping stays")
+	assert.NotNil(t, findPort(r, local), "a local mapping stays")
+	assert.Empty(t, r.UnregisterPortsForDevice("no-such-device"))
+}

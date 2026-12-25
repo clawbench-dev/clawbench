@@ -900,6 +900,37 @@ func (r *Registry) UnregisterPort(localPort int) error {
 	return nil
 }
 
+// UnregisterPortsForDevice removes every mapping whose far end is deviceID
+// (both directions, TCP and serial) and returns the local ports it removed.
+//
+// Called when the device itself is deleted: a mapping with no device behind it
+// has nothing to serve, and a reverse bridge mapping's loopback listener would
+// otherwise stay bound — reporting the mapping active — forever.
+func (r *Registry) UnregisterPortsForDevice(deviceID string) []int {
+	removed := make([]int, 0)
+	if deviceID == "" {
+		return removed
+	}
+	r.mu.RLock()
+	targets := make([]int, 0)
+	for lp, p := range r.ports {
+		if p.IsBridge() && p.DeviceID == deviceID {
+			targets = append(targets, lp)
+		}
+	}
+	r.mu.RUnlock()
+	sort.Ints(targets)
+	for _, lp := range targets {
+		if err := r.UnregisterPort(lp); err != nil {
+			slog.Warn("failed to unregister mapping of deleted device",
+				slog.Int("local_port", lp), slog.String("device_id", deviceID), slog.String("err", err.Error()))
+			continue
+		}
+		removed = append(removed, lp)
+	}
+	return removed
+}
+
 // SetPortEnabled enables or disables an existing forwarded port.
 // Disabling stops forwarding: it halts any active reverse proxy (non-localhost
 // targets) and marks the port inactive. Enabling restores forwarding. The

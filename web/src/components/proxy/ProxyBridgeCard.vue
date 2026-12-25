@@ -107,9 +107,9 @@
       </div>
 
       <!-- 5. Actions: reconnect only for an online bridge (an offline one has no
-           channel to drop — it dials back on its own); only standalone bridges
-           can be revoked (native entries re-register from their login session). -->
-      <div v-if="bridge.online || bridge.kind === 'connector'" class="bridge-actions">
+           channel to drop — it dials back on its own); every device can be
+           deleted (a native client reappears on its next reconnect). -->
+      <div class="bridge-actions">
         <button
           v-if="bridge.online"
           type="button"
@@ -119,7 +119,6 @@
           @click="$emit('reconnect', bridge)"
         >{{ t('proxy.bridgeReconnect') }}</button>
         <button
-          v-if="bridge.kind === 'connector'"
           type="button"
           class="fbtn fbtn-danger"
           data-action="bridge-revoke"
