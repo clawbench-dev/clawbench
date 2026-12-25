@@ -166,8 +166,8 @@ func upsertAppWorkflow(id, appID, key, name, description string, g Graph) error 
 	if existing == nil {
 		ts := now()
 		_, err = writeExec(
-			`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, 0, name, description, gj, appID, key, ts, ts,
+			`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, 0, name, description, gj, WorkflowNameSourceCustom, appID, key, ts, ts,
 		)
 		return err
 	}
@@ -179,8 +179,8 @@ func upsertAppWorkflow(id, appID, key, name, description string, g Graph) error 
 		return nil
 	}
 	_, err = writeExec(
-		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, source_key = ?, updated_at = ? WHERE id = ?`,
-		name, description, gj, key, now(), id,
+		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, source_key = ?, name_source = ?, updated_at = ? WHERE id = ?`,
+		name, description, gj, key, WorkflowNameSourceCustom, now(), id,
 	)
 	return err
 }

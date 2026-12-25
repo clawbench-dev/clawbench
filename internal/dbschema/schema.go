@@ -773,6 +773,9 @@ CREATE TABLE IF NOT EXISTS workflows (
     name        TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     graph_json  TEXT NOT NULL,
+    -- name_source 是流程名的来源等级：placeholder（模板新建的默认名，第一次带输入的运行
+    -- 会自动改名）< auto（AI 自动命名）< custom（用户手动改名、AI/MCP 带名创建、应用自带）。
+    name_source TEXT NOT NULL DEFAULT '',
     source_app  TEXT NOT NULL DEFAULT '',
     source_key  TEXT NOT NULL DEFAULT '',
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

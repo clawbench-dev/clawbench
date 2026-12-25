@@ -39,6 +39,7 @@ import { formatRelativeTime } from '@/utils/format'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
+import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
@@ -384,6 +385,17 @@ let fitTimer = 0
 let ro: ResizeObserver | null = null
 onMounted(() => {
   void load()
+  // 第一次带输入的运行会按输入自动给流程改名（后端广播 workflow_title_update）：
+  // 画布开着这条流程时标题也直接跟上（有未保存修改时只改标题，不把「未保存」
+  // 状态算到用户头上）。
+  removeTitleEventHandler = useGlobalEvents().onEvent((event, data) => {
+    if (event !== 'workflow_title_update' || snapshotMode.value) return
+    const d = (data || {}) as { workflow_id?: string; name?: string }
+    if (!d.workflow_id || !d.name || d.workflow_id !== props.workflowId) return
+    const wasDirty = dirty.value
+    name.value = d.name
+    if (!wasDirty) savedGraphSnapshot = saveableSnapshot()
+  })
   if (hostEl.value) {
     ro = new ResizeObserver(() => {
       if (!pendingFit) return
@@ -393,6 +405,7 @@ onMounted(() => {
     ro.observe(hostEl.value)
   }
 })
+let removeTitleEventHandler: (() => void) | null = null
 
 // ── Dirty tracking ──
 //
@@ -656,6 +669,8 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  removeTitleEventHandler?.()
+  removeTitleEventHandler = null
   stopSnapshotPoll()
   clearTimeout(fitTimer)
   clearTimeout(historyTimer)

@@ -25,6 +25,7 @@ const {
   mockPrompt,
   mockConfirm,
   mockToastShow,
+  mockEventHolder,
 } = vi.hoisted(() => ({
   mockListWorkflows: vi.fn(),
   mockCreateWorkflow: vi.fn(),
@@ -36,6 +37,16 @@ const {
   mockPrompt: vi.fn(),
   mockConfirm: vi.fn(),
   mockToastShow: vi.fn(),
+  mockEventHolder: { handler: null as ((event: string, data?: unknown) => void) | null },
+}))
+
+vi.mock('@/composables/useGlobalEvents', () => ({
+  useGlobalEvents: () => ({
+    onEvent: (handler: (event: string, data?: unknown) => void) => {
+      mockEventHolder.handler = handler
+      return () => {}
+    },
+  }),
 }))
 
 vi.mock('@/components/workflow/api', async (importOriginal) => {
@@ -260,5 +271,37 @@ describe('WorkflowList', () => {
     await flushPromises()
     expect(wrapper.find('.wf-app-badge').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-scope-toggle"]').exists()).toBe(false)
+  })
+
+  it('adopts the new name on a workflow_title_update event', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-1', name: '流程 1' })])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.find('.workflow-card-name').text()).toBe('流程 1')
+
+    mockEventHolder.handler?.('workflow_title_update', { workflow_id: 'wf-1', name: '周报整理' })
+    await nextTick()
+    expect(wrapper.find('.workflow-card-name').text()).toBe('周报整理')
+
+    // 别的流程的改名事件不动这一行。
+    mockEventHolder.handler?.('workflow_title_update', { workflow_id: 'wf-other', name: '无关' })
+    await nextTick()
+    expect(wrapper.find('.workflow-card-name').text()).toBe('周报整理')
+  })
+
+  it('creates a template workflow with nameSource=placeholder so the first run may rename it', async () => {
+    mockListWorkflows.mockResolvedValue([])
+    mockCreateWorkflow.mockResolvedValue(summary({ id: 'wf-new', name: 'New flow' }))
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    await wrapper.find('[data-action="workflow-new"]').trigger('click')
+    await nextTick()
+    const templateBtn = document.body.querySelector('[data-template="blank"]') as HTMLElement
+    templateBtn.click()
+    await flushPromises()
+    expect(mockCreateWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ nameSource: 'placeholder' }),
+    )
   })
 })

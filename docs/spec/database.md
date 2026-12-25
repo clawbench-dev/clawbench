@@ -248,6 +248,7 @@ UNIQUE：`(message_id)`
 | name | TEXT | NOT NULL | — | 流程名 |
 | description | TEXT | NOT NULL | `''` | 描述 |
 | graph_json | TEXT | NOT NULL | — | `{version, nodes, edges}`；节点/边字段见 `internal/plugin/workflow/types.go` |
+| name_source | TEXT | NOT NULL | `''` | 流程名来源等级：`placeholder`（模板默认名，第一次带输入的运行自动改名）< `auto`（AI 自动命名）< `custom`（用户改名、带名创建、应用自带）；空值按 placeholder |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
 

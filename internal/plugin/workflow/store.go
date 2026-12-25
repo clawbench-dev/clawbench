@@ -56,8 +56,31 @@ type Workflow struct {
 	// 工作流 id）。应用自带的流程是全局的（project_id=0）、只读，卸载时收回。
 	SourceApp string
 	SourceKey string
-	CreatedAt string
-	UpdatedAt string
+	// NameSource 是流程名的来源等级：placeholder（模板新建的默认名，第一次带输入的
+	// 运行会自动改名）< auto（AI 自动命名）< custom（用户手动改名、AI/MCP 带名
+	// 创建、应用自带）。空值按 placeholder 处理（与 title_source 同一口径）。
+	NameSource string
+	CreatedAt  string
+	UpdatedAt  string
+}
+
+// 流程名来源等级（workflows.name_source），与会话标题的 title_source 同一套
+// placeholder < auto < custom，自动改名只在严格更低等级时覆盖。
+const (
+	WorkflowNameSourcePlaceholder = "placeholder"
+	WorkflowNameSourceAuto        = "auto"
+	WorkflowNameSourceCustom      = "custom"
+)
+
+func workflowNameSourceRank(source string) int {
+	switch source {
+	case WorkflowNameSourceAuto:
+		return 1
+	case WorkflowNameSourceCustom:
+		return 2
+	default: // "" or placeholder
+		return 0
+	}
 }
 
 // Run 是 workflow_runs 的一行。
@@ -193,33 +216,37 @@ func newID(prefix string) string {
 // workflows
 // ---------------------------------------------------------------------------
 
-const workflowCols = `id, project_id, name, description, graph_json, source_app, source_key, created_at, updated_at`
+const workflowCols = `id, project_id, name, description, graph_json, name_source, source_app, source_key, created_at, updated_at`
 
 // insertWorkflow 新建一行流程。
 func insertWorkflow(w *Workflow) error {
 	ts := now()
 	w.CreatedAt, w.UpdatedAt = ts, ts
+	if w.NameSource == "" {
+		// 没说明来源的名字一律当作有意选定的（用户 / AI 给的），不让自动改名覆盖。
+		w.NameSource = WorkflowNameSourceCustom
+	}
 	gj, err := marshalGraph(w.Graph)
 	if err != nil {
 		return err
 	}
 	_, err = writeExec(
-		`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.ProjectID, w.Name, w.Description, gj, w.SourceApp, w.SourceKey, ts, ts,
+		`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.ProjectID, w.Name, w.Description, gj, w.NameSource, w.SourceApp, w.SourceKey, ts, ts,
 	)
 	return err
 }
 
 // updateWorkflow 整体保存一张图（单行更新）。projectID 是落库的作用域归属
-// （0 = 全局，否则是项目 id）。
-func updateWorkflow(id, name, description string, g Graph, projectID int64) error {
+// （0 = 全局，否则是项目 id）。nameSource 只在调用方真的改了名字时传 custom。
+func updateWorkflow(id, name, description string, g Graph, projectID int64, nameSource string) error {
 	gj, err := marshalGraph(g)
 	if err != nil {
 		return err
 	}
 	res, err := writeExec(
-		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, project_id = ?, updated_at = ? WHERE id = ?`,
-		name, description, gj, projectID, now(), id,
+		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, project_id = ?, name_source = ?, updated_at = ? WHERE id = ?`,
+		name, description, gj, projectID, nameSource, now(), id,
 	)
 	if err != nil {
 		return err
@@ -268,7 +295,7 @@ func deleteWorkflow(id string) error {
 func scanWorkflow(s sqlScanner) (*Workflow, error) {
 	var w Workflow
 	var gj string
-	err := s.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &gj, &w.SourceApp, &w.SourceKey, &w.CreatedAt, &w.UpdatedAt)
+	err := s.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &gj, &w.NameSource, &w.SourceApp, &w.SourceKey, &w.CreatedAt, &w.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

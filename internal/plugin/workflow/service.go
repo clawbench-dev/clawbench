@@ -124,7 +124,22 @@ func CreateRun(p StartParams) (*Run, error) {
 	if err := insertRun(run); err != nil {
 		return nil, err
 	}
+	// 第一次带输入的运行：按用户这段输入自动给流程起名（模板占位名才改，
+	// 已改过名 / 带名创建 / 应用自带的流程跳过；模型没配或失败保持原名）。
+	if strings.TrimSpace(p.Input) != "" && !hasInputRun(wf.ID, run.ID) {
+		ScheduleAutoRenameAfterFirstRun(wf, p.Input)
+	}
 	return run, nil
+}
+
+// hasInputRun 报告这条流程除 excludeRunID 之外是否还有过带输入的运行。
+func hasInputRun(workflowID, excludeRunID string) bool {
+	var n int
+	err := readDB().QueryRow(
+		`SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ? AND id != ? AND TRIM(input) != ''`,
+		workflowID, excludeRunID,
+	).Scan(&n)
+	return err == nil && n > 0
 }
 
 // countRuns 返回某流程已有的运行次数（标题「第 N 次」用）。

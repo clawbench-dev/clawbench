@@ -234,6 +234,9 @@ type workflowInput struct {
 	Graph       *Graph  `json:"graph"`
 	// Scope 缺省（或空）时：新建 = project（项目），更新 = 保持原作用域。
 	Scope *string `json:"scope"`
+	// NameSource 只在新建时有效：传 placeholder 表示这个名字是模板给的占位名，
+	// 第一次带输入的运行会自动改名；不传 = custom（有意选定的名字）。
+	NameSource *string `json:"nameSource"`
 }
 
 func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string) {
@@ -272,6 +275,12 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 		}
 	}
 	wf := &Workflow{ID: newID("wf"), ProjectID: scopeProjectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
+	// 名字来源：模板新建的占位名会随前端传 nameSource=placeholder；其余
+	// （AI / MCP 建流程时给的、用户自己填的）都算有意选定的，不让自动改名覆盖。
+	wf.NameSource = WorkflowNameSourceCustom
+	if in.NameSource != nil && *in.NameSource == WorkflowNameSourcePlaceholder {
+		wf.NameSource = WorkflowNameSourcePlaceholder
+	}
 	if err := insertWorkflow(wf); err != nil {
 		writeWorkflowError(w, r, err)
 		return
@@ -376,12 +385,17 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 		return
 	}
 	name, desc, g := wf.Name, wf.Description, wf.Graph
+	nameSource := wf.NameSource
 	if in.Name != nil {
 		if strings.TrimSpace(*in.Name) == "" {
 			writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "流程名不能为空"}))
 			return
 		}
-		name = strings.TrimSpace(*in.Name)
+		if n := strings.TrimSpace(*in.Name); n != wf.Name {
+			name = n
+			// 用户（或 AI 通过 update_workflow）主动改了名字：有意选定，自动改名不再覆盖。
+			nameSource = WorkflowNameSourceCustom
+		}
 	}
 	if in.Description != nil {
 		desc = *in.Description
@@ -409,7 +423,7 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
 		g = wf.Graph
 	}
-	if err := updateWorkflow(wf.ID, name, desc, g, scopeProjectID); err != nil {
+	if err := updateWorkflow(wf.ID, name, desc, g, scopeProjectID, nameSource); err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}

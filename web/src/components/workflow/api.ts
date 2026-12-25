@@ -301,6 +301,11 @@ export interface CreateWorkflowInput {
   description?: string
   graph: WorkflowGraph
   scope?: WorkflowScope
+  /**
+   * 名字来源：'placeholder' = 模板给的默认占位名，第一次带输入的运行会自动改名；
+   * 不传 = 有意选定的名字（用户自己填的、AI / MCP 带名创建的），自动改名不碰。
+   */
+  nameSource?: 'placeholder'
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<WorkflowDetail> {
