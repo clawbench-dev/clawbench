@@ -147,6 +147,14 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 | 能力限制 | 内核，请求构造时 | **硬约束**：不允许的工具不注册，模型看不见 |
 | 逐次审批 | 前端（本期未做） | 软约束，不是安全边界 |
 
+### 参数校验（2026-12-25）
+
+模型写错的参数在执行前被拒，依据就是发给它的那份 `Spec().Parameters`（`tools.ValidateArgs`）：必填缺失、类型不符、数组元素类型不对、enum 不在集合内、**声明了 properties 却出现了未声明的键**，都作为工具错误结果回给模型让它改。
+
+为什么必须有：`json.Unmarshal` 会静默忽略不认识的键。`write` 收到 `{"path":"a.txt","fileContent":"..."}` 时 `Content` 是空串，工具照样把文件覆盖成 0 字节还回一句成功——同类问题在 read/edit/bash 里表现为莫名其妙的空参数报错。
+
+只校验 schema 里真写了的那些关键字；`mcp__` 前缀的外部工具跳过（schema 归外部服务器，由它自己校验），凭据工具的 HTTP 入口同样走这一层。
+
 ## 多模态
 
 外部后端全部走「给路径，agent 自己 Read」——`buildPromptBlocks` 只发 text block，`ChatRequest` 里连图片字段都没有。

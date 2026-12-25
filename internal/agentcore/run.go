@@ -2346,6 +2346,18 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 			Text:    fmt.Sprintf("There is no tool named %q. Available tools: %s.", c.Name, r.availableToolNames()),
 			IsError: true,
 		}
+	} else if violations := argViolations(tool, c); len(violations) > 0 {
+		// The arguments do not match the declaration the model was shown.
+		// Running anyway would decode a misspelled key as the zero value and
+		// let the tool act on half an instruction (a write with content ""
+		// overwrote a file with zero bytes and reported success). Refuse with
+		// the violations so the model can correct itself.
+		res = tools.Result{
+			Text: "invalid arguments for " + c.Name + ": " + strings.Join(violations, "; ") +
+				". Re-issue the call with arguments that match the tool's declared parameters.",
+			IsError: true,
+		}
+		res.Text = r.redactText(res.Text)
 	} else {
 		// A tool that spawns sub-work needs to know which call it is running
 		// under, so the sub-work's events can be attributed to this card.
@@ -2390,6 +2402,16 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
 	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
+}
+
+// argViolations checks one call's arguments against the tool's declared
+// parameter schema. MCP tools are skipped: their schema belongs to an external
+// server, which validates it itself, and its vocabulary is not ours.
+func argViolations(tool tools.Tool, c llm.ToolCall) []string {
+	if strings.HasPrefix(c.Name, tools.MCPNamePrefix) {
+		return nil
+	}
+	return tools.ValidateArgs(tool.Spec(), []byte(c.Arguments))
 }
 
 // redactText applies the turn's credential scrubber to tool output. A nil

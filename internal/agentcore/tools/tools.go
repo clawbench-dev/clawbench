@@ -26,11 +26,16 @@ const (
 	schemaProperties  = "properties"
 	schemaDescription = "description"
 	schemaRequired    = "required"
+	schemaItems       = "items"
+	schemaEnum        = "enum"
+	schemaAdditional  = "additionalProperties"
 
 	schemaObject  = "object"
 	schemaString  = "string"
 	schemaInteger = "integer"
+	schemaNumber  = "number"
 	schemaBoolean = "boolean"
+	schemaArray   = "array"
 )
 
 // Tool names, and the argument names that recur across specs. A name is the
