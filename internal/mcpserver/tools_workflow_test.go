@@ -120,9 +120,9 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 	require.Equal(t, "a1", first["agentId"])
 	// 未填的可选字段不进 JSON（后端拒绝未知键，也不该塞零值）。
 	require.NotContains(t, first, "model")
-	// 已删除的节点级「跑完要确认」不再出现在 schema 里（确认点是交互模式的
-	// 固定行为，不是逐节点配置）。
+	// 节点级「交接前问我」叫 confirmBeforeHandoff（缺省关），旧的 confirm / confirmBeforeNext 键不再出现。
 	require.NotContains(t, first, "confirm")
+	require.NotContains(t, first, "confirmBeforeHandoff", "没填的可选字段不进 JSON")
 }
 
 func TestCreateWorkflowKeepsGivenCoordinates(t *testing.T) {

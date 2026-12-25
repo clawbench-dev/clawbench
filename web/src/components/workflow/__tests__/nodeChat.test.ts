@@ -42,29 +42,17 @@ describe('workflow node chat message filter', () => {
       .toEqual([1])
   })
 
-  it("keeps this execution's confirm card in the node view", () => {
-    // 确认卡是引擎写在运行会话里的一条无 speaker 的 assistant 消息；只按 speaker
-    // 过滤会把它滤掉，而总览是节点图全景（不渲染消息列表）——这张卡就哪儿都看不到。
+  it('keeps only messages of this execution session (no confirm-card fallback any more)', () => {
+    // 交接卡是 AI 写在它那条回复里的 card 块，随消息属于这次执行；旧的
+    // WorkflowConfirm 确认卡已删除，不再有跨会话的卡片过滤。
     const messages = [
       { id: 1, agentId: 's-a1' },
-      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a', execId: 'e1' } }] },
-      { id: 3, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a', execId: 'e2' } }] },
-      { id: 4, agentId: '', blocks: [{ name: 'AskUserQuestion' }] },
-    ]
-    // 只看这次执行自己的卡（e1），别的轮次的卡（e2）不跟着出现。
-    expect(
-      filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id),
-    ).toEqual([1, 2])
-  })
-
-  it('falls back to node id for an old card without execId', () => {
-    const messages = [
-      { id: 1, agentId: 's-a1' },
-      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm', input: { runId: 'r1', nodeId: 'a' } }] },
+      { id: 2, agentId: '', sessionId: 's-other' },
+      { id: 3, agentId: 's-a1' },
     ]
     expect(
       filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id),
-    ).toEqual([1, 2])
+    ).toEqual([1, 3])
   })
 })
 

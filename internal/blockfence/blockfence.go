@@ -47,10 +47,6 @@ const (
 	SchedGroupEnd = "group-end"
 	// SchedGoalSatisfied is the auto-cruise completion declaration.
 	SchedGoalSatisfied = "goal-satisfied"
-	// SchedWorkflowRoute routes a workflow node's outgoing edges.
-	SchedWorkflowRoute = "workflow-route"
-	// SchedClarifyDone ends the entry clarification step.
-	SchedClarifyDone = "clarify-done"
 )
 
 // titleKey maps a fence language to the JSON key carrying its name.

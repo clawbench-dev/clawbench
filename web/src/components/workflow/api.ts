@@ -30,15 +30,16 @@ export interface WorkflowNode {
   prompt?: string
   /** 节点级「允许提问」开关（缺省 = 开）。只在交互式运行下生效；无人值守一律不许提问。 */
   allowQuestion?: boolean
-  // 旧的 clarify / confirm 已删除：流转确认是交互模式的固定行为，无人值守时不问。
+  /** 节点级「交接前问我」开关（缺省 = 关）。开着：交互式下 AI 写出交接卡后停下来等你点「提交到下一步」；无人值守不问。 */
+  confirmBeforeHandoff?: boolean
+  // 旧的 clarify / confirm / confirmBeforeNext 已删除（现在叫 confirmBeforeHandoff）：老图里多出来的
+  // 键读进来忽略、保存时不再写，后端解码同样忽略它们。
   // 脚本节点也整个删了（节点只有专家一种）：老图里的 scriptLanguage / script
-  // 读进来忽略、保存时不再写，后端解码同样忽略它们。
+  // 读进来忽略、保存时不再写。
   // ── 通用 ──
   maxRetries?: number
   retryDelaySec?: number
   timeoutSec?: number
-  // 旧的 `confirm`（节点级「跑完要确认」）已删除：确认点是交互模式的固定行为。
-  // 老图里多出来的这个键读进来忽略、保存时不再写；后端解码同样忽略它。
 }
 
 export interface WorkflowCondition {
@@ -72,7 +73,6 @@ export type RunStatus =
   | 'pending'
   | 'running'
   | 'waiting_input'
-  | 'waiting_approval'
   | 'succeeded'
   | 'failed'
   | 'cancelled'
@@ -83,7 +83,6 @@ export type NodeStatus =
   | 'pending'
   | 'running'
   | 'waiting_input'
-  | 'waiting_approval'
   | 'succeeded'
   | 'failed'
   | 'skipped'
@@ -436,25 +435,6 @@ export async function answerQuestion(runId: string, nodeId: string, answer: stri
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
 }
 
-export type ConfirmAction = 'approve' | 'reject' | 'abort'
-
-export async function confirmNode(
-  runId: string,
-  nodeId: string,
-  action: ConfirmAction,
-  comment = '',
-  rejectTo = '',
-  attachments: string[] = [],
-): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/confirm`, {
-    nodeId,
-    action,
-    comment,
-    rejectTo,
-    attachments,
-  })
-}
-
 // ───────────────────────────── 运行状态展示 ─────────────────────────────
 
 /** 状态 → i18n key（`workflow.status.<key>`）。列表行与状态条共用。 */
@@ -466,8 +446,6 @@ export function runStatusKey(status: RunStatus | NodeStatus | string): string {
       return 'running'
     case 'waiting_input':
       return 'waitingInput'
-    case 'waiting_approval':
-      return 'waitingApproval'
     case 'succeeded':
       return 'succeeded'
     case 'failed':
@@ -493,7 +471,6 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
     case 'running':
       return 'running'
     case 'waiting_input':
-    case 'waiting_approval':
       return 'waiting'
     case 'succeeded':
       return 'ok'
@@ -508,7 +485,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'waiting_approval' || status === 'paused'
+  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'paused'
 }
 
 

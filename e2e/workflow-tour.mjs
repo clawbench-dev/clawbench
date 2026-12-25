@@ -55,7 +55,7 @@ const PARALLEL = { version: 1, nodes: [
 ] }
 
 const CONFIRM = { version: 1, nodes: [
-  agent('c0','起草',40,160,'起草发布说明。\n\n{{input}}'),
+  agent('c0','起草',40,160,'起草发布说明。\n\n{{input}}', { confirmBeforeHandoff: true }),
   agent('c1','发布',320,160,'按发布说明执行发布。\n\n{{prev}}', {}),
   agent('c2','收尾',600,160,'记录发布结果。\n\n{{prev}}'),
 ], edges: [edge('e0','c0','c1'),edge('e1','c1','c2')] }
@@ -211,39 +211,36 @@ try {
   await page.waitForTimeout(800)
   await shot('12-session-list')
 
-  step('13-16 confirm')
+  step('13-16 handoff')
   await openTab()
   await openFlow('发布确认')
   await startRun()
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for approval|待你确认/ }).waitFor({ timeout: 60000 })
-  const card1 = page.locator('[data-role="workflow-confirm-card"]').first()
+  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  const card1 = page.locator('[data-role="workflow-handoff-card"]').first()
   await card1.waitFor({ state: 'visible', timeout: 15000 })
-  await shot('13-confirm-pending')
-  await card1.locator('[data-action="workflow-confirm-reject"]').click()
-  await card1.locator('[data-role="workflow-confirm-comment"]').waitFor({ state: 'visible' })
-  await card1.locator('[data-role="workflow-confirm-comment"]').fill('发布说明里缺少回滚步骤，请补上。')
-  await shot('14-confirm-reject-form')
-  await card1.locator('[data-action="workflow-confirm-reject-submit"]').click()
+  await shot('13-handoff-pending')
+  // 不同意就不点它：在会话里接着说，AI 改完再出一张新交接卡。
+  await page.locator('.chat-textarea').fill('发布说明里缺少回滚步骤，请补上。')
+  await page.locator('.chat-textarea').press('Enter')
   await page.waitForTimeout(1500)
-  const titles = await page.locator('[data-role="workflow-confirm-card"] .wf-confirm-title').allTextContents()
-  console.log('CARDS AFTER REJECT', titles)
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for approval|待你确认/ }).waitFor({ timeout: 60000 })
-  await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-confirm-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
-  await shot('15-confirm-round2')
-  const card2 = page.locator('[data-role="workflow-confirm-card"]').last()
-  const card2Title = await card2.locator('.wf-confirm-title').textContent().catch(()=>null)
-  console.log('CARD2 TITLE', card2Title)
+  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-handoff-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
+  await shot('14-handoff-round2')
+  const card2 = page.locator('[data-role="workflow-handoff-card"]').last()
+  await card2.locator('[data-action="workflow-handoff-submit"]').click()
+  await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
+  await shot('15-handoff-submitted')
 
   step('17-18 ask')
   await openTab()
   await openFlow('需求澄清')
   await startRun()
   await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
-  const ask = page.locator('.ask-question-view').first()
+  const ask = page.locator('.ask-card').first()
   await ask.waitFor({ state: 'visible', timeout: 15000 })
-  await ask.locator('.ask-question-option').first().click()
+  await ask.locator('.ask-option').first().click()
   await shot('17-ask-card')
-  await ask.locator('.ask-question-submit').click()
+  await ask.locator('.ask-submit').click()
   await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
   await shot('18-ask-answered')
 

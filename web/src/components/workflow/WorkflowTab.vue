@@ -106,7 +106,7 @@ function onCreated(id: string) {
  * 立刻看到它跑起来，而不是还停在画布上。
  *
  * 走会话本身的正式入口 `switchSession`（换身份 + 拉历史 + 订阅流），再把
- * 聊天面板激活。**不要打开会话抽屉**：抽屉会盖住运行会话本身，等待确认 /
+ * 聊天面板激活。**不要打开会话抽屉**：抽屉会盖住运行会话本身，等你回答 /
  * 回答时用户点不到卡片。
  */
 async function onRunStarted(sessionId: string) {

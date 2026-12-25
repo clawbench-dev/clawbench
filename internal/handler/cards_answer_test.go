@@ -3,6 +3,7 @@ package handler
 import (
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -541,4 +542,69 @@ func TestServeCardAnswerAlreadySettledAskCardIsConflictBeforeValidation(t *testi
 	queued, err := service.GetQueuedMessages(sessionID)
 	require.NoError(t, err)
 	assert.Len(t, queued, 1, "the refused submit must not send another user message")
+}
+
+const handoffCardContent = `{"blocks":[{"type":"card","id":"card-handoff-1","name":"handoff","input":{"handoff":"给下一步的交接内容","routes":["e1"]},"channel":"handoff","text":"已交接给下一步"}]}`
+
+// A handoff card's answer goes to the workflow engine (the handoff hook), not to
+// the model as a user message. The hook's verdict decides the response: accepted
+// → 200 and the engine records the settlement itself; refused → 409 and no
+// settlement row (so the card can still be submitted after the run is resumed).
+func TestServeCardAnswerHandoffGoesToWorkflowHook(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	seedCardMessageWith(t, env.ProjectDir, sessionID, handoffCardContent)
+
+	oldHook := service.WorkflowHandoffHook
+	t.Cleanup(func() { service.WorkflowHandoffHook = oldHook })
+
+	var gotSession, gotCard string
+	service.WorkflowHandoffHook = func(s, c string) bool {
+		gotSession, gotCard = s, c
+		return false // 运行不在等交接：拒绝
+	}
+	body := map[string]any{
+		"sessionId": sessionID,
+		"cardId":    "card-handoff-1",
+		"answers":   []map[string]any{{"id": "submit", "selected": []string{"submit"}}},
+	}
+	refused := postCardAnswer(t, env.ProjectDir, body)
+	require.Equal(t, http.StatusConflict, refused.StatusCode)
+	assert.Equal(t, sessionID, gotSession)
+	assert.Equal(t, "card-handoff-1", gotCard)
+	_, hasSettlement := cardsettle.GetCardSettlement(sessionID, "card-handoff-1")
+	assert.False(t, hasSettlement, "被拒绝的提交不能落结算行（否则这张卡永久报废）")
+
+	// 引擎接受：200，且结算由引擎写（这里用假 hook 模拟它写）。
+	service.WorkflowHandoffHook = func(s, c string) bool {
+		_, err := cardsettle.SettleCardAnswer(s, c, "handoff", "交接", []model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}, "settled")
+		require.NoError(t, err)
+		return true
+	}
+	ok := postCardAnswer(t, env.ProjectDir, body)
+	require.Equal(t, http.StatusOK, ok.StatusCode)
+	s, hasSettlement := cardsettle.GetCardSettlement(sessionID, "card-handoff-1")
+	require.True(t, hasSettlement)
+	assert.Equal(t, "settled", s.State)
+	assert.Equal(t, "handoff", s.Tag)
+
+	// 第二次提交：已结算 → 409。
+	again := postCardAnswer(t, env.ProjectDir, body)
+	assert.Equal(t, http.StatusConflict, again.StatusCode)
+
+	// 批次不对（不是 submit）→ 400，且不调 hook。用一张未结算的新卡来验，
+	// 已结算的卡会在校验批次之前就报 409。
+	seedCardMessageWith(t, env.ProjectDir, sessionID, strings.Replace(handoffCardContent, "card-handoff-1", "card-handoff-2", 1))
+	service.WorkflowHandoffHook = func(string, string) bool {
+		t.Fatal("hook must not be called for an invalid batch")
+		return false
+	}
+	bad := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    "card-handoff-2",
+		"answers":   []map[string]any{{"id": "submit", "selected": []string{"yes"}}},
+	})
+	assert.Equal(t, http.StatusBadRequest, bad.StatusCode)
 }

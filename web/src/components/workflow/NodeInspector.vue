@@ -140,8 +140,25 @@
         </div>
       </div>
 
-      <!-- 原来的「跑完要确认」开关已删除：确认点是交互模式的固定行为，
-           不是逐节点配置（无人值守时不问，交互模式每个节点跑完都问）。 -->
+      <div class="wf-field">
+        <label class="wf-switch-row">
+          <span class="wf-switch">
+            <input
+              :checked="node.confirmBeforeHandoff === true"
+              type="checkbox"
+              :disabled="readonly"
+              data-role="workflow-confirm-before-handoff"
+              @change="(e: Event) => (node.confirmBeforeHandoff = (e.target as HTMLInputElement).checked)"
+            />
+            <span class="wf-switch-track"></span>
+          </span>
+          <span class="wf-switch-label">{{ t('workflow.node.confirmBeforeHandoff') }}</span>
+        </label>
+        <div class="wf-info-banner" role="note">
+          <Info :size="14" class="wf-info-banner-icon" aria-hidden="true" />
+          <span>{{ t('workflow.node.confirmBeforeHandoffHint') }}</span>
+        </div>
+      </div>
     </template>
 
     <template v-else>

@@ -27,6 +27,8 @@ func registerSchedulerHook() {
 	service.SetWorkflowRunCancelHook(cancelRunsForSession)
 	// 提问卡片的答案喂回正在等回答的节点执行。
 	service.SetWorkflowCardAnswerHook(deliverCardAnswerToNode)
+	// 交接卡上的「提交到下一步」交给引擎：那一步的产出 = 卡里的交接内容。
+	service.SetWorkflowHandoffHook(SubmitHandoff)
 	// 定时投给某条节点会话的消息：到点那次执行还在就送进去，否则取消。
 	service.SetWorkflowNodeSessionChatHook(deliverScheduledToNodeSession)
 }

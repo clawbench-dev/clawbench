@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"clawbench/internal/ai"
@@ -54,6 +55,8 @@ type nodeStart struct {
 	// AskAllowed 表示这个节点这一轮「允许提问」（交互式运行 AND 节点开关打开）。
 	// 与 Interactive 分开：Interactive 决定执行模式，节点开关只决定提问算不算等待。
 	AskAllowed bool
+	// Unattended 表示这次运行是无人值守：模型没写交接卡时引擎会自动催它写。
+	Unattended bool
 	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
 	AutoApprove bool
 }
@@ -67,9 +70,8 @@ type nodeOutcome struct {
 	Routes []string
 	// Asked 表示这一轮里模型提了问（提问卡片），仅 nodeOutcome 内部使用。
 	Asked bool
-	// ClarifyDone 表示入口澄清节点这一轮给了结束标记（规格 9.5.1）。
-	// 标记已经从正文里删掉，这里只留信号给引擎判定「可以往下走了」。
-	ClarifyDone bool
+	// Handoff 是这一轮 AI 交出的交接卡（nil = 没写交接卡）。
+	Handoff *handoffInfo
 }
 
 // runAgentNode 执行智能体节点。
@@ -188,7 +190,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	// ask 卡片，不把这一轮当成功。用一句「别问了，按最合理假设继续」敦促它
 	// 重跑，直到它不再提问。
 	if res.MsgID > 0 && messageHasAskCard(nodeSess, res.MsgID) {
-		return e.retryAfterAskDisallowed(ctx, st, nodeSess, res.MsgID)
+		return e.retryAfterAskDisallowed(turnCtx, st, nodeSess, res.MsgID)
 	}
 	if res.Err != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
@@ -202,10 +204,83 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	if res.AbnormalReason != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}
 	}
-	// 产出取这条消息在节点会话里的正文。
-	out := assistantOutput(nodeSess, res.MsgID)
-	// 路由块从正文里解析并删掉（气泡里不该出现引擎标记）。
-	return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: res.MsgID})
+	// 这一轮交出的交接卡（AI 写在回复里的 handoff 卡片块）。
+	h := handoffFromMessage(nodeSess, res.MsgID)
+	if h == nil && st.Unattended {
+		// 无人值守：没写交接卡就自动催它写，直到写出来（上限 maxHandoffNudges），
+		// 到顶仍没有就判这一步失败。催卡轮次受节点超时约束（turnCtx）。
+		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID)
+	}
+	// 产出：有交接卡就是卡里的交接内容；交互式下没写交接卡时正文只作兜底
+	//（节点会停在「等你回答」等用户继续说，见 finishNode）。
+	out := ""
+	if h != nil {
+		out = h.Content
+	} else {
+		out = clipText(assistantOutput(nodeSess, res.MsgID), maxStepChars*2)
+	}
+	return nodeOutcome{Status: NodeSucceeded, Output: out, MsgID: res.MsgID, Handoff: h}
+}
+
+// maxHandoffNudges 是无人值守下催模型写交接卡的次数上限（高上限：直到它写出来；
+// 到顶仍没有就判这一步失败，不卡死也不无限烧 token）。
+const maxHandoffNudges = 10
+
+// nudgeHandoff 在无人值守下模型没写交接卡时，同一节点会话里发一条系统消息告诉它
+// 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就判失败。
+func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
+	fileDir := service.ResolveFileDir(st.ProjectPath)
+	for i := 0; i < maxHandoffNudges; i++ {
+		nudge := handoffNudgeText()
+		promptMsgID := emitNodeUser(st.ProjectPath, st.RunSessionID, nodeSess, nudge)
+		// 与节点轮同一条规则：用户在节点会话里改过的模型 / 思考深度 / 模式优先。
+		modelID, effort, modeID := nodeTurnConfig(nodeSess, st.Node)
+		var reqOpts []service.ChatRequestOption
+		if promptMsgID > 0 {
+			reqOpts = append(reqOpts, service.WithCurrentMessageID(promptMsgID))
+		}
+		req := service.BuildChatRequest(nudge, nodeSess, st.ProjectPath, backendForAgent(st.Node.AgentID),
+			st.Node.AgentID, modelID, effort, modeID, fileDir, false, reqOpts...)
+		service.ApplyNodeResumeOverrides(&req, nodeSess, st.Node.AgentID)
+		res := service.RunTurn(service.TurnSpec{
+			Ctx:                    ctx,
+			Mode:                   service.ModeScheduled,
+			ProjectPath:            st.ProjectPath,
+			BackendName:            backendForAgent(st.Node.AgentID),
+			SessionID:              nodeSess,
+			AgentID:                st.Node.AgentID,
+			TimelineSessionID:      st.RunSessionID,
+			PersistSessionID:       nodeSess,
+			SpeakerID:              nodeSess,
+			SuppressRecommendation: true,
+			DrainOnFinalize:        true,
+			ChatReq:                req,
+			FileDir:                fileDir,
+		})
+		emitNodeFinalize(st.RunSessionID, res.MsgID)
+		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
+		if res.Err != "" {
+			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
+		}
+		if res.CancelReason != "" {
+			return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
+		}
+		if !res.ReceivedTerminal {
+			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
+		}
+		if res.AbnormalReason != "" {
+			return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}
+		}
+		if h := handoffFromMessage(nodeSess, res.MsgID); h != nil {
+			return nodeOutcome{Status: NodeSucceeded, Output: h.Content, MsgID: res.MsgID, Handoff: h}
+		}
+		lastMsgID = res.MsgID
+	}
+	// 催到上限仍不写交接卡：判这一步失败（用户口径：判这一步失败），并在会话里
+	// 留一条系统说明。
+	msg := "模型没有写出交接卡（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
+	emitSystem(st.ProjectPath, st.RunSessionID, msg)
+	return nodeOutcome{Status: NodeFailed, Error: msg, MsgID: lastMsgID}
 }
 
 // nodeSessionAlive 报告节点会话行是否还在（测试替换这一层）。
@@ -289,14 +364,27 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 			return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}
 		}
 		if res.MsgID > 0 && !messageHasAskCard(nodeSess, res.MsgID) {
-			out := assistantOutput(nodeSess, res.MsgID)
-			return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: res.MsgID})
+			return e.outcomeFromMessage(ctx, st, nodeSess, res.MsgID)
 		}
 		lastMsgID = res.MsgID
 	}
-	// 敦促到顶还在问：按最后一条正文当产出，不把节点卡死。
-	out := assistantOutput(nodeSess, lastMsgID)
-	return e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: clipText(out, maxStepChars*2), MsgID: lastMsgID})
+	// 敦促到顶还在问：按最后一条正文当产出，不把节点卡死（无人值守仍要交接卡）。
+	return e.outcomeFromMessage(ctx, st, nodeSess, lastMsgID)
+}
+
+// outcomeFromMessage 从一条已落库的助手消息收出节点结局：有交接卡就用卡里的
+// 交接内容与 routes；没有就是整段正文。无人值守下没交接卡照样要催（与正常
+// 路径同一口径：催到上限判失败），不能因为「先被敦促过别提问」就绕过去。
+func (e *engine) outcomeFromMessage(ctx context.Context, st nodeStart, nodeSess string, msgID int64) nodeOutcome {
+	h := handoffFromMessage(nodeSess, msgID)
+	if h != nil {
+		return nodeOutcome{Status: NodeSucceeded, Output: h.Content, MsgID: msgID, Handoff: h}
+	}
+	if st.Unattended {
+		return e.nudgeHandoff(ctx, st, nodeSess, msgID)
+	}
+	out := clipText(assistantOutput(nodeSess, msgID), maxStepChars*2)
+	return nodeOutcome{Status: NodeSucceeded, Output: out, MsgID: msgID}
 }
 
 // assistantOutput 读一条助手消息的正文（节点会话里那条）。

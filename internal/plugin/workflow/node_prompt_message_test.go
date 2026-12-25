@@ -29,7 +29,6 @@ func TestRunner_AgentNodeWritesPromptAsNodeUserMessage(t *testing.T) {
 	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
-	streamHooks.card = func(_, _ string, _ model.ContentBlock) (int64, error) { return 1, nil }
 	streamHooks.nodePrompt = func(_, runSession, nodeSess, text string) int64 {
 		got = append(got, call{runSession: runSession, nodeSess: nodeSess, text: text})
 		return 42

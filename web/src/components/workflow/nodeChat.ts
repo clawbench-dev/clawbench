@@ -51,55 +51,24 @@ export interface NodeViewTarget {
 }
 
 /**
- * 节点会话视图显示什么：**只显示这一次执行自己的对话**，外加属于这一次执行的
- * 确认卡。
+ * 节点会话视图显示什么：**只显示这一次执行自己的对话**。
  *
  * 一次执行一条会话之后，节点轮的每条消息都落在节点会话自己身上，聚合接口给每
  * 条消息盖上了它自己的 `sessionId`——所以「是不是这次执行的」直接看它。
- *
- * 确认卡（WorkflowConfirm）是另一回事：它由引擎写在**运行会话**里（跨节点的东
- * 西都放那边），没有 speaker，属于「这一步等你确认」而不属于某个节点会话。只按
- * 会话过滤会把它滤掉，节点视图里就再也点不了「通过 / 打回 / 终止」，流程卡死在
- * 等待态。卡上带着 `execId`（老卡没有），有就只认这一次执行的卡；没有就退回按
- * 节点 id 认——同一节点多次执行时，别的轮次的卡不该一起出现在这里。
+ * 交接卡（handoff）是 AI 写在它那条回复里的 `card` 块，随消息一起属于这次执行，
+ * 不再需要单独过滤；旧的 WorkflowConfirm 确认卡已经删除。
  */
 export function filterMessagesForNode<
-  T extends { agentId?: string; sessionId?: string; blocks?: Array<{ name?: string; input?: unknown }>; content?: string },
+  T extends { agentId?: string; sessionId?: string },
 >(messages: T[], target: { sessionId?: string; nodeId?: string; execId?: string }): T[] {
-  const { sessionId, nodeId, execId } = target
+  const { sessionId } = target
+  if (!sessionId) return []
   return messages.filter((m) => {
-    if (sessionId) {
-      // 聚合接口盖在消息上的归属（一次执行一条会话）。
-      if (m.sessionId) {
-        if (m.sessionId === sessionId) return true
-      } else if (m.agentId === sessionId) {
-        // 老数据 / 单会话路径：消息写在运行会话里，靠 speaker 标出属于哪个节点。
-        return true
-      }
-    }
-    return isThisExecutionsConfirmCard(m, nodeId, execId)
+    // 聚合接口盖在消息上的归属（一次执行一条会话）。
+    if (m.sessionId) return m.sessionId === sessionId
+    // 老数据 / 单会话路径：消息写在运行会话里，靠 speaker 标出属于哪个节点。
+    return m.agentId === sessionId
   })
-}
-
-/** 这条消息是不是「这一步、这次执行」的确认卡。 */
-function isThisExecutionsConfirmCard(
-  m: { blocks?: Array<{ name?: string; input?: unknown }>; content?: string },
-  nodeId: string | undefined,
-  execId: string | undefined,
-): boolean {
-  if (!nodeId) return false
-  const blocks = Array.isArray(m.blocks) ? m.blocks : parseBlocks(m.content)
-  if (!blocks) return false
-  for (const b of blocks) {
-    if (!b || b.name !== 'WorkflowConfirm') continue
-    const input = blockInput(b, m.content)
-    if (!input) continue
-    if (String(input.nodeId ?? '') !== nodeId) continue
-    const cardExec = String(input.execId ?? '')
-    if (cardExec && execId) return cardExec === execId
-    return true
-  }
-  return false
 }
 
 /**
@@ -107,7 +76,7 @@ function isThisExecutionsConfirmCard(
  *
  * 节点视图的分页（总数 / 还有多少条更早消息 / 加载更多）用的是**这条节点会话
  * 自己的**历史，不再借整条运行聚合的 total——那样会把别的节点的消息也算进来。
- * 但实时流（以及写在运行会话里的确认卡）只在运行聚合里，所以两份按 id 合并：
+ * 但实时流只在运行聚合里，所以两份按 id 合并：
  * 同 id 以聚合里那份为准（流式内容更新），按 chat_history.id 排序。
  */
 export function mergeNodeMessages(history: ChatMessage[], live: ChatMessage[]): ChatMessage[] {
@@ -129,25 +98,4 @@ export function oldestDbMessageId(msgs: Array<{ id?: unknown }>): number | null 
   return oldest
 }
 
-/** 页面上的消息带已解析的 blocks；兜底再试一次 content 里的 JSON 信封。 */
-function parseBlocks(content: string | undefined): Array<{ name?: string; input?: unknown }> | null {
-  if (!content || typeof content !== 'string') return null
-  try {
-    const parsed = JSON.parse(content) as { blocks?: Array<{ name?: string; input?: unknown }> }
-    return Array.isArray(parsed.blocks) ? parsed.blocks : null
-  } catch {
-    return null
-  }
-}
 
-/** 取块的 input（有的块直接把 input 挂在块上，有的只在 content 信封里）。 */
-function blockInput(b: { name?: string; input?: unknown }, content: string | undefined): Record<string, unknown> | null {
-  const raw = b.input ?? undefined
-  if (raw && typeof raw === 'object') return raw as Record<string, unknown>
-  for (const cand of parseBlocks(content) ?? []) {
-    if (cand.name === b.name && cand.input && typeof cand.input === 'object') {
-      return cand.input as Record<string, unknown>
-    }
-  }
-  return null
-}

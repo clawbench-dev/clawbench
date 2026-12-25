@@ -130,9 +130,10 @@ type Spec struct {
 	// such case — see TagSecret.
 	Answerable bool `json:"answerable,omitempty"`
 	// Channel is where an answer to the card goes: record (write the
-	// settlement only), message (turn the answer into a user message) or
-	// waiter (wake the pending request that is blocked on it). Required when
-	// Answerable is true.
+	// settlement only), message (turn the answer into a user message),
+	// waiter (wake the pending request that is blocked on it) or handoff
+	// (tell the workflow engine this step is handed over to the next one).
+	// Required when Answerable is true.
 	Channel string `json:"channel,omitempty"`
 
 	// Prompt is the instruction fragment injected into the agent prompt.
@@ -170,6 +171,10 @@ const (
 	ChannelMessage = "message"
 	// ChannelWaiter wakes the pending request that is blocked on the answer.
 	ChannelWaiter = "waiter"
+	// ChannelHandoff tells the workflow engine that this step is handed over to
+	// the next one: the answer does not become a user message and wakes no
+	// waiter — it settles the node and lets the engine follow the card's routes.
+	ChannelHandoff = "handoff"
 )
 
 // TagSecret is the tag of the credential-request card: the platform plants it
@@ -178,6 +183,12 @@ const (
 // No other road may settle it, which is why the swap from "is the card
 // answerable" to "may this endpoint settle it" is spelled out here once.
 const TagSecret = "secret"
+
+// TagHandoff is the tag of the handoff card: the model writes it at the end of
+// a workflow node's reply to hand the step over to the next one. Its payload
+// carries the handoff content (what the next step receives) and the conditional
+// edges this step matched (routes, may be several).
+const TagHandoff = "handoff"
 
 var (
 	mu    sync.RWMutex
@@ -263,6 +274,26 @@ func buildBuiltinSpecs() map[string]Spec {
 	confirmCard.payloadValidate = validateConfirmPayload
 	confirmCard.payloadExample = `{"card":"confirm","data":{"title":"删除任务","detail":"任务「每日备份」每天 18:00","options":[{"id":"allow","label":"允许","kind":"allow_once"},{"id":"deny","label":"拒绝","kind":"reject_once"}]}}`
 
+	// The workflow handoff card: the model writes it at the end of a step's
+	// reply. It is both a visible inline card (handoff content + the routes it
+	// matched) and the engine signal that this step is done: its answer goes to
+	// the workflow engine (ChannelHandoff), never to the model as a user message.
+	handoffCard := Spec{
+		Tag:          TagHandoff,
+		App:          BuiltinApp,
+		Title:        "交接",
+		Fallback:     "已交接给下一步",
+		Icon:         "handoff",
+		Presentation: "inline",
+		Authored:     AuthoredModel,
+		Answerable:   true,
+		Channel:      ChannelHandoff,
+		PromptScope:  "command:workflow-handoff",
+	}
+	handoffCard.payloadValidate = validateHandoffPayload
+	handoffCard.payloadExample = `{"card":"handoff","data":{"handoff":"给下一步的交接内容（Markdown）","routes":["e1"]}}`
+	handoffCard.Prompt = "完成这一步后，在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）：\n" + FormatExample(handoffCard)
+
 	// The credential card: secretrequest plants it (dialog, as a masked input)
 	// when the model asks for a key nobody has saved yet. Platform-only for the
 	// same reason as the confirm card — a model must not be able to fake "the
@@ -294,6 +325,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		scheduledTask.Tag: scheduledTask,
 		askCard.Tag:       askCard,
 		confirmCard.Tag:   confirmCard,
+		handoffCard.Tag:   handoffCard,
 		secretCard.Tag:    secretCard,
 	}
 }
@@ -451,9 +483,9 @@ func (s Spec) validate() error { //nolint:gocyclo // many independent branches; 
 		return fmt.Errorf("card %q: authored %q is invalid (use \"model\" or \"platform\")", s.Tag, s.Authored)
 	}
 	switch s.Channel {
-	case "", ChannelRecord, ChannelMessage, ChannelWaiter:
+	case "", ChannelRecord, ChannelMessage, ChannelWaiter, ChannelHandoff:
 	default:
-		return fmt.Errorf("card %q: channel %q is invalid (use \"record\", \"message\" or \"waiter\")", s.Tag, s.Channel)
+		return fmt.Errorf("card %q: channel %q is invalid (use \"record\", \"message\", \"waiter\" or \"handoff\")", s.Tag, s.Channel)
 	}
 	if s.Answerable && s.Channel == "" {
 		return fmt.Errorf("card %q: an answerable card must declare a channel", s.Tag)

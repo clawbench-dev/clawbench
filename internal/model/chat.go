@@ -416,7 +416,7 @@ type ContentBlock struct {
 	// applicable), "open", "settled", "expired" or "cancelled".
 	CardState string `json:"state,omitempty"`
 	// CardChannel says where an answer to the card goes: record | message |
-	// waiter. Only set on answerable card blocks.
+	// waiter | handoff. Only set on answerable card blocks.
 	CardChannel string `json:"channel,omitempty"`
 	// CardExpiresAt is an optional epoch-millisecond deadline for an open card.
 	CardExpiresAt int64 `json:"expires_at,omitempty"`

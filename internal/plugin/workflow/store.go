@@ -72,9 +72,9 @@ type Run struct {
 	Status       RunStatus
 	WaitReason   string
 	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、节点提问跳过、
-	// 流转不确认，AI 自主决定下一步）。定时触发的运行建出来就是 true；手动运行
-	// 默认 false（交互式：每个节点流转前弹确认框等用户处理），执行中可以临时打开，
-	// 只管这一次运行，下一次运行重新按默认。
+	// 交接卡自动提交，AI 自主决定下一步）。定时触发的运行建出来就是 true；手动
+	// 运行默认 false（交互式：节点开了「交接前问我」时写出交接卡会停下来等用户点
+	// 「提交到下一步」），执行中可以临时打开，只管这一次运行，下一次运行重新按默认。
 	//
 	// 它不是流程配置：画布上的「自动同意审批」是另一回事（见 Graph.AutoApprove），
 	// 两者是「或」的关系——谁开都算开。
@@ -144,18 +144,14 @@ type RunState struct {
 	// AskCounts 是每个节点已经问过几次（规格 9.5：一个节点最多问一次，
 	// 回答后必须完成，不允许连续追问）。
 	AskCounts map[string]int `json:"askCounts,omitempty"`
-	// Manual 是待拼进下一轮提示词的人工补充（打回意见 / 回答），按节点 id 存。
+	// Manual 是待拼进下一轮提示词的人工补充（用户的回答 / 接着聊的内容），按节点 id 存。
 	// 从 Run 的内存字段挪进来：不落库的话服务一重启就丢。
 	Manual map[string]string `json:"manual,omitempty"`
 	// Resume 标记某个节点的下一次启动是「接着原会话说」（短提示词），值是原因：
-	//   "answer"  —— 用户回答了提问
+	//   "answer"  —— 用户回答了提问 / 接着聊
 	//   "restart" —— 服务重启后点「继续」
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
-	// Routes 是停在流转确认点时该节点本轮提交的路由值（workflow-route 块）。
-	// 确认通过后判定出边要用它——产出的正文里路由块已经删掉，不落账本的话
-	// 条件边会在人工放行后全丢，误走默认边（或直接报没有命中出边）。
-	Routes map[string][]string `json:"routes,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -182,9 +178,6 @@ func (s *RunState) ensure() {
 	}
 	if s.Resume == nil {
 		s.Resume = map[string]string{}
-	}
-	if s.Routes == nil {
-		s.Routes = map[string][]string{}
 	}
 }
 
@@ -546,7 +539,7 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 func activeRunsForTask(triggerRef string) (int, error) {
 	var n int
 	err := readDB().QueryRow(
-		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','interrupted','paused')`,
 		triggerRef,
 	).Scan(&n)
 	return n, err
@@ -568,7 +561,7 @@ func markRunningRunsInterrupted() (int64, error) {
 	if n > 0 {
 		// 正在跑的节点记录也标 interrupted。
 		if _, err := writeExec(
-			`UPDATE workflow_run_nodes SET status = 'interrupted', finished_at = ? WHERE status IN ('running','waiting_input','waiting_approval')`,
+			`UPDATE workflow_run_nodes SET status = 'interrupted', finished_at = ? WHERE status IN ('running','waiting_input')`,
 			now(),
 		); err != nil {
 			return n, err
@@ -682,7 +675,7 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes
 		    SET status = ?, output = ?, error = ?, message_id = ?, finished_at = ?
-		  WHERE id = ? AND exec_seq = ? AND status IN ('running','waiting_input','waiting_approval')`,
+		  WHERE id = ? AND exec_seq = ? AND status IN ('running','waiting_input')`,
 		string(status), output, errMsg, messageID, now(), nodeRowID, execSeq,
 	)
 	if err != nil {
@@ -698,7 +691,7 @@ func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes
 		    SET status = 'running', error = '', finished_at = ''
-		  WHERE id = ? AND exec_seq = ? AND status IN ('running','pending','waiting_input','waiting_approval','interrupted')`,
+		  WHERE id = ? AND exec_seq = ? AND status IN ('running','pending','waiting_input','interrupted')`,
 		nodeRowID, execSeq,
 	)
 	if err != nil {
@@ -804,11 +797,11 @@ func allNodeSessions(runID string) ([]string, error) {
 
 // markRunningNodesFailed 把还没结束的节点记录标失败（取消收尾用）。
 //
-// 等待态（waiting_input / waiting_approval）也要一起收掉：运行已经取消了，
+// 等待态（waiting_input）也要一起收掉：运行已经取消了，
 // 那条记录不可能再有人点确认，留着它结构视图里就挂一条永远点不完的「待你确认」。
 func markRunningNodesFailed(runID string) {
 	if _, err := writeExec(
-		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input','waiting_approval')`,
+		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
 		now(), runID,
 	); err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
@@ -828,7 +821,7 @@ func resetRunningNodesPending(runID string) {
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
 func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','waiting_input','interrupted','paused')`,
 		workflowID,
 	)
 	if err != nil {
@@ -849,7 +842,7 @@ func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 // activeRunIDsForSession 返回某条运行会话对应的未结束运行 id（会话归档/删除时取消）。
 func activeRunIDsForSession(sessionID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','waiting_input','interrupted','paused')`,
 		sessionID,
 	)
 	if err != nil {
@@ -870,7 +863,7 @@ func activeRunIDsForSession(sessionID string) ([]string, error) {
 // nodesWithSession 返回某次运行里所有用过的节点会话（取消用，规格 9.6）。
 func nodesWithSession(runID string) ([]*RunNode, error) {
 	rows, err := readDB().Query(
-		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? AND session_id != '' AND status IN ('running','waiting_input','waiting_approval')`,
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? AND session_id != '' AND status IN ('running','waiting_input')`,
 		runID,
 	)
 	if err != nil {

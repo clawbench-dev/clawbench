@@ -17,9 +17,13 @@ type fakeAIBackend struct{}
 
 func (b *fakeAIBackend) Name() string { return fakeAIBackendName }
 
+// fakeAIReply 是假后端的固定回复：正文 + 一张 handoff 交接卡（新引擎要求每个
+// 节点交出交接卡才算做完这一步）。
+const fakeAIReply = "ok\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"ok\"}}\n```"
+
 func (b *fakeAIBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
 	ch := make(chan ai.StreamEvent, 2)
-	ch <- ai.StreamEvent{Type: "content", Content: "ok"}
+	ch <- ai.StreamEvent{Type: "content", Content: fakeAIReply}
 	ch <- ai.StreamEvent{Type: "done"}
 	close(ch)
 	return ch, nil
@@ -41,3 +45,22 @@ func useFakeAgents(t *testing.T) {
 		&model.Agent{ID: "ag-auto", Name: "自动审批", Backend: fakeAIBackendName, AutoApprove: true},
 	)
 }
+
+// noHandoffBackend 是「永远不写交接卡」的假后端：用来验证无人值守下的催卡循环。
+type noHandoffBackend struct{}
+
+func (b *noHandoffBackend) Name() string { return noHandoffBackendName }
+
+func (b *noHandoffBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: "我还没聊完，先不给交接卡。"}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+const noHandoffBackendName = "wf-no-handoff-backend"
+
+var registerNoHandoffBackend = sync.OnceFunc(func() {
+	ai.RegisterBackend(noHandoffBackendName, func() ai.AIBackend { return &noHandoffBackend{} })
+})

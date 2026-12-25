@@ -92,6 +92,12 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
     }
   })
 
+  it('defaults confirmBeforeHandoff to false when the server omits it', () => {
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).confirmBeforeHandoff).toBe(false)
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', confirmBeforeHandoff: true }).confirmBeforeHandoff).toBe(true)
+    expect(createNode().confirmBeforeHandoff).toBe(false)
+  })
+
   it('defaults allowQuestion to true when the server omits it', () => {
     expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).allowQuestion).toBe(true)
     expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', allowQuestion: false }).allowQuestion).toBe(false)

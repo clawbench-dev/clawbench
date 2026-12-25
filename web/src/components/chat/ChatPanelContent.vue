@@ -65,7 +65,6 @@
       @render-flush="handleRenderFlush"
       @resume-session="handleResumeSession"
       @reset-session="handleResetSession"
-      @workflow-confirm-submitted="onWorkflowConfirmSubmitted"
       @fork-from-message="handleForkFromMessage"
       @rewind-from-message="handleRewindFromMessage"
       @open-agent-config="(agentId) => $emit('open-agent-config', agentId)"
@@ -858,7 +857,7 @@ const workflowNode = ref(null)
 //
 // 以前节点视图是把运行聚合出来的消息过滤一遍，可顶部「还有 N 条更早消息」
 // 用的仍是整条运行的 total——数字把别的节点也算进去了。现在节点视图按
-// 当前那次执行的节点会话单独拉历史与分页，实时消息与确认卡仍来自运行聚合。
+// 当前那次执行的节点会话单独拉历史与分页，实时消息仍来自运行聚合。
 const nodeHistory = ref([])
 const nodeHistoryTotal = ref(0)
 const nodeHistoryLoadingMore = ref(false)
@@ -1046,7 +1045,7 @@ const visibleMessages = computed(() => {
 
 /**
  * 节点视图的「总数」：这条节点会话自己的历史总数，加上只在运行聚合里出现、
- * 不在节点历史里的那几条（确认卡 / 实时气泡）——这样「还有 N 条更早消息」
+ * 不在节点历史里的那几条（实时气泡）——这样「还有 N 条更早消息」
  * 只数这条节点会话，不会把整条运行的消息都算进来。
  */
 const nodeViewTotalMessages = computed(() => {
@@ -2533,6 +2532,17 @@ provide('chatRender', {
   hasImagesInContent: render.hasImagesInContent,
 })
 provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => composerSessionId.value })
+// 交接卡里的「走这几条线」：边 id → 边上的显示名（label，没有就用 id）。按当前
+// 运行快照现算，取不到就是空表（卡片退回显示边 id）。
+const workflowEdgeLabels = computed(() => {
+  const out = {}
+  const edges = workflowRun.value?.graph?.edges ?? []
+  for (const e of edges) {
+    if (e?.id && e.label) out[e.id] = e.label
+  }
+  return out
+})
+provide('workflowEdgeLabels', workflowEdgeLabels)
 // openFilePath (via open-file-overlay / open-file-manager events) already routes to
 // the correct tab (file → view, dir → browse), so this is a no-op to avoid overriding.
 provide('chatUI', { navigateToFileViewer: () => {} })
@@ -3450,7 +3460,7 @@ async function sendWorkflowAnswer(text) {
         latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration })
       }
     }
-    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input', 'waiting_approval'].includes(n.status))
+    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input'].includes(n.status))
       ?? [...latest.values()][0]
       ?? null
   }
@@ -3727,26 +3737,6 @@ async function sendMessageNow(text, filePaths, files) {
     return true
 }
 
-/** Handle a tool-triggered message send (a tool renderer's action emits one).
- *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
-/**
- * 工作流确认卡片处理完后刷新运行态。卡片自己已经打了接口，这里只负责让
- * 「列表行进度 / 状态条」跟着变——运行状态不是 WS 推送的，必须重拉一次。
- *
- * 同时重拉一次消息：卡片是否已处理以落库的 output 为准（confirmCard.ts），
- * 不重拉的话卡片会一直停在「等你确认」，直到切走再切回。
- */
-function onWorkflowConfirmSubmitted(action) {
-    // 确认点的决定结束了这一步的交互：同意后运行会走到下一步、打回会重做上游
-    // 那一步（新执行新会话）、终止会结束运行。留在旧执行的节点视图里看不到这些
-    // 变化（节点视图状态条不显示运行态），退回全景让用户看到结果。
-    void action
-    if (workflowNode.value) closeWorkflowNode()
-    if (!runPanelRef.value) return
-    void runPanelRef.value.reload(true)
-    void session.loadHistory(false, false, true)
-}
-
 /**
  * 运行状态变化时重放一次消息：刚切到运行会话时订阅可能还没建好，卡片/节点
  * 气泡的 WS 事件会被丢掉。状态轮询是可靠信号，用它兜底（见 WorkflowRunPanel）。
@@ -3763,6 +3753,8 @@ function currentWorkflowAnswerTarget() {
     return runPanelRef.value?.waitingAnswerTarget() ?? null
 }
 
+/** Handle a tool-triggered message send (a tool renderer's action emits one).
+ *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
 async function handleToolSendMessage(text) {
     if (!text) return
     // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。

@@ -40,7 +40,6 @@ import (
 //	POST   /api/workflow-runs/{id}/cancel
 //	POST   /api/workflow-runs/{id}/resume
 //	POST   /api/workflow-runs/{id}/answer
-//	POST   /api/workflow-runs/{id}/confirm
 //
 // 所有接口都按 cookie 里的项目归属隔离：读别的项目的流程 403，运行同理。
 // 错误体统一 {error, code, details:[{nodeId, edgeId, message}]}。
@@ -693,21 +692,6 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 		if _, err := AnswerQuestion(run.ID, in.NodeID, in.Answer); err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-	case "confirm":
-		var in struct {
-			NodeID      string            `json:"nodeId"`
-			Action      string            `json:"action"`
-			Comment     string            `json:"comment"`
-			RejectTo    string            `json:"rejectTo"`
-			Attachments []model.FileEntry `json:"attachments"`
-		}
-		if !httpx.DecodeJSON(w, r, &in) {
-			return
-		}
-		if _, err := ConfirmNode(run.ID, in.NodeID, in.Action, in.Comment, in.RejectTo, in.Attachments); err != nil {
 			writeWorkflowError(w, r, err)
 			return
 		}

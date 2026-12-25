@@ -78,6 +78,11 @@ type Node struct {
 	// 只在交互式运行下生效；无人值守是最高约束，一律不许提问。
 	AllowQuestion *bool `json:"allowQuestion,omitempty"`
 
+	// ConfirmBeforeHandoff 是节点级「交接前问我」开关（缺省 = 关，见
+	// nodeConfirmsHandoff）。开着：交互式运行下 AI 写出交接卡后停下来，等用户点
+	// 「提交到下一步」；关着：卡片自动算已提交、直接往下走。无人值守时不问（最高约束）。
+	ConfirmBeforeHandoff *bool `json:"confirmBeforeHandoff,omitempty"`
+
 	// 通用执行参数。0 表示「用默认值」，见 normalize。
 	MaxRetries    int `json:"maxRetries,omitempty"`
 	RetryDelaySec int `json:"retryDelaySec,omitempty"`
@@ -89,9 +94,10 @@ func nodeAllowsQuestion(n Node) bool {
 	return n.AllowQuestion == nil || *n.AllowQuestion
 }
 
-// 确认点不是逐节点配置，而是**交互模式下的固定行为**——每个节点成功产出后、
-// 走边之前都停一次，由用户在流转确认卡片上选同意 / 打回某一步 / 终止。
-// 无人值守时不问。
+// nodeConfirmsHandoff 报告节点级「交接前问我」是否打开（缺省 = 关）。
+func nodeConfirmsHandoff(n Node) bool {
+	return n.ConfirmBeforeHandoff != nil && *n.ConfirmBeforeHandoff
+}
 
 // Edge 是从 From 到 To 的连线。
 type Edge struct {
@@ -207,7 +213,7 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
-	"allowQuestion",
+	"allowQuestion", "confirmBeforeHandoff",
 	"maxRetries", "retryDelaySec", "timeoutSec",
 }
 
@@ -215,7 +221,8 @@ var nodeKeys = []string{
 // 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
 //   - scriptLanguage / script：脚本节点整个删掉了（节点只有专家一种）
 //   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
-var retiredNodeKeys = []string{"scriptLanguage", "script", "clarify", "confirm"}
+//   - confirmBeforeNext：上一版的名字，现在是 confirmBeforeHandoff
+var retiredNodeKeys = []string{"scriptLanguage", "script", "clarify", "confirm", "confirmBeforeNext"}
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 
@@ -303,15 +310,14 @@ func (g Graph) normalized() Graph {
 type RunStatus string
 
 const (
-	RunPending         RunStatus = "pending"
-	RunRunning         RunStatus = "running"
-	RunWaitingInput    RunStatus = "waiting_input"
-	RunWaitingApproval RunStatus = "waiting_approval"
-	RunSucceeded       RunStatus = "succeeded"
-	RunFailed          RunStatus = "failed"
-	RunCancelled       RunStatus = "cancelled"
-	RunInterrupted     RunStatus = "interrupted"
-	RunPaused          RunStatus = "paused"
+	RunPending      RunStatus = "pending"
+	RunRunning      RunStatus = "running"
+	RunWaitingInput RunStatus = "waiting_input"
+	RunSucceeded    RunStatus = "succeeded"
+	RunFailed       RunStatus = "failed"
+	RunCancelled    RunStatus = "cancelled"
+	RunInterrupted  RunStatus = "interrupted"
+	RunPaused       RunStatus = "paused"
 )
 
 // IsTerminal 报告运行是否已结束。
@@ -325,7 +331,7 @@ func (s RunStatus) IsTerminal() bool {
 
 // IsWaiting 报告运行是否在等人。
 func (s RunStatus) IsWaiting() bool {
-	return s == RunWaitingInput || s == RunWaitingApproval
+	return s == RunWaitingInput
 }
 
 // IsPaused 报告运行是否被用户暂停（可继续）。
@@ -335,15 +341,14 @@ func (s RunStatus) IsPaused() bool { return s == RunPaused }
 type NodeStatus string
 
 const (
-	NodePending         NodeStatus = "pending"
-	NodeRunning         NodeStatus = "running"
-	NodeWaitingInput    NodeStatus = "waiting_input"
-	NodeWaitingApproval NodeStatus = "waiting_approval"
-	NodeSucceeded       NodeStatus = "succeeded"
-	NodeFailed          NodeStatus = "failed"
-	NodeSkipped         NodeStatus = "skipped"
-	NodeStale           NodeStatus = "stale"
-	NodeInterrupted     NodeStatus = "interrupted"
+	NodePending      NodeStatus = "pending"
+	NodeRunning      NodeStatus = "running"
+	NodeWaitingInput NodeStatus = "waiting_input"
+	NodeSucceeded    NodeStatus = "succeeded"
+	NodeFailed       NodeStatus = "failed"
+	NodeSkipped      NodeStatus = "skipped"
+	NodeStale        NodeStatus = "stale"
+	NodeInterrupted  NodeStatus = "interrupted"
 )
 
 // IsFinished 报告节点是否算「已结束」（进度分子只数这三种，规格 10.1）。
@@ -362,7 +367,7 @@ func (s NodeStatus) Exists() bool { return s != "" }
 
 // CanWriteBack 报告该状态是否允许被一次执行写回（规格 9.3 的条件 UPDATE）。
 func (s NodeStatus) CanWriteBack() bool {
-	return s == NodeRunning || s == NodeWaitingInput || s == NodeWaitingApproval
+	return s == NodeRunning || s == NodeWaitingInput
 }
 
 // TriggerKind 是工作流的创建来源。

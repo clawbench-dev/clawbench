@@ -7,23 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clarify_test.go 钉住旧版入口澄清标记的兼容剥离，以及允许提问的节点
-// 的多轮提问行为（没有轮次上限；定时运行不进入等待）。
+// clarify_test.go 钉住允许提问的节点的多轮提问行为（没有轮次上限；定时运行
+// 不进入等待）。入口澄清的结束标记（旧 clarify-done 调度块）已删除——澄清
+// 节点聊清楚了就交出一张 handoff 交接卡，走同一条路。
 
-func TestClarifyTags(t *testing.T) {
-	require.True(t, hasClarifyDone("好的。\n"+clarifyDoneBlock()))
-	require.True(t, hasClarifyDone("```cb-schedule\n{\"schedule\":\"clarify-done\"\n```"), "JSON 不合格也认（fail-closed）")
-	require.False(t, hasClarifyDone("没有标记"))
-	require.False(t, hasClarifyDone("好的。<clawbench-clarify-done/>"), "旧 XML 标签不再识别")
-
-	require.Equal(t, "好的。", stripClarifyDone("好的。\n\n"+clarifyDoneBlock()))
-	require.Equal(t, "好的。", stripClarifyDone("好的。\n```cb-schedule\n{\"schedule\":\"clarify-done\"\n```"))
-	require.Equal(t, "原文", stripClarifyDone("原文"))
-	require.Equal(t, "原文 <clawbench-clarify-done/>", stripClarifyDone("原文 <clawbench-clarify-done/>"), "旧 XML 标签原样保留")
-}
-
-// 入口澄清的完整来回：第一轮停在提问 → 用户回答 → 第二轮给出结论和结束标记
-// → 节点成功、下游开跑，且结论成了运行输入。
+// 入口澄清的完整来回：第一轮停在提问 → 用户回答 → 第二轮交出交接卡
+// → 节点成功、下游开跑。
 func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	useFixtureDB(t)
 
@@ -40,7 +29,7 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	exec := &fakeExec{seq: map[string][]nodeOutcome{
 		"c": {
 			{Status: NodeWaitingInput, Asked: true},
-			{Status: NodeSucceeded, Output: "目标已确认。\n" + clarifyDoneBlock()},
+			handoffOutcome("目标已确认：做一个登录页。"),
 		},
 	}}
 	e := newFakeEngine(t, run, exec)
@@ -60,7 +49,6 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 	require.Equal(t, RunSucceeded, res.status)
 	require.Equal(t, []string{"c", "c", "w"}, exec.called())
 
-	// 不再有独立的「澄清材料写进 run.Input」协议：结论作为节点产出经 {{prev}} 传给下游。
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["c"])
@@ -96,7 +84,7 @@ func TestEngine_AllowQuestionHasNoRoundCap(t *testing.T) {
 	require.NotContains(t, exec.called(), "w")
 }
 
-// 定时运行没人回答：澄清开关自动失效，跑一轮就结束，不进入等待。
+// 定时运行没人回答：无人值守下不进入等待，交出交接卡就跑一轮结束。
 func TestEngine_ClarifySkippedForScheduledRun(t *testing.T) {
 	useFixtureDB(t)
 
@@ -111,7 +99,8 @@ func TestEngine_ClarifySkippedForScheduledRun(t *testing.T) {
 	require.NoError(t, insertRun(run))
 
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"c": {Status: NodeSucceeded, Output: "按任务输入直接给结论"},
+		"c": handoffOutcome("按任务输入直接给结论"),
+		"w": handoffOutcome("执行完成"),
 	}}
 	e := newFakeEngine(t, run, exec)
 

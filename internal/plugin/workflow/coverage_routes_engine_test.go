@@ -111,7 +111,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: agentGraph("a", "b")}))
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: withHandoffConfirm(agentGraph("a", "b"), "a")}))
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
@@ -119,7 +119,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	w := r.serve(t, rawReq(t, "/api/workflows/wf_run/run", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 
-	// 正常运行：手动运行默认交互式，第一个节点跑完停在流转确认点。
+	// 正常运行：手动运行默认交互式，开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_run/run", project, map[string]any{"input": "开始"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var started struct {
@@ -128,31 +128,31 @@ func TestRoutes_RunActions(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
 	require.NotEmpty(t, started.RunID)
-	// 手动运行默认交互式：第一个节点跑完停在流转确认点。
+	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	done := waitRunSettled(t, started.RunID)
-	require.Equal(t, RunWaitingApproval, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
 
-	// 切成无人值守 → 放行后跑完。
+	// 切成无人值守 → 接着把这一步提交出去就跑完了。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/unattended", project, map[string]any{"enabled": true}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "approve"}))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done = waitRunSettled(t, started.RunID)
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunCancelled, done.Status, "error=%s", done.Error)
 
-	// 停在确认点的运行切无人值守 → 放行后跑完。
+	// 停在等待态的运行切无人值守：状态仍是等待（切模式不改已在等的这一步）。
 	waitRun := &Run{
-		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunWaitingApproval,
+		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunWaitingInput,
 		ProjectID: projectID, SessionID: "s_route_unattended", TotalNodes: 2,
 	}
-	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
+	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(waitRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/unattended", project, map[string]any{"enabled": true}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "approve"}))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/cancel", project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done = waitRunSettled(t, waitRun.ID)
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunCancelled, done.Status, "error=%s", done.Error)
 
 	// 列表过滤与错误方法。
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs?workflowId=wf_run&sessionId="+started.SessionID+"&status=succeeded,failed", project, nil))
@@ -181,10 +181,6 @@ func TestRoutes_RunActions(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/answer", project, map[string]any{"nodeId": "a", "answer": "x"}))
 	require.Equal(t, http.StatusConflict, w.Code)
-	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/confirm", project))
-	require.Equal(t, http.StatusBadRequest, w.Code)
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
-	require.Equal(t, http.StatusConflict, w.Code, "非等待确认态先报状态冲突")
 	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project, map[string]any{"message": ""}))
@@ -232,23 +228,14 @@ func TestRoutes_RunActions(t *testing.T) {
 	done = waitRunSettled(t, answerRun.ID)
 	require.Equal(t, RunSucceeded, done.Status)
 
-	// 确认中止。
+	// 取消运行（终态不能再取消，前面已断言）。
 	abortRun := &Run{
-		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmGraph(), Status: RunWaitingApproval,
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: handoffGraph(), Status: RunWaitingInput,
 		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
 	}
-	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
+	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(abortRun))
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 0, 0, "", false }
-	cardHooks.updateMessageContent = func(int, string) error { return nil }
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
-	require.Equal(t, http.StatusBadRequest, w.Code, "未知动作")
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "abort"}))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/cancel", project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	got, _ = getRun(abortRun.ID)
 	require.Equal(t, RunCancelled, got.Status)
@@ -467,8 +454,6 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 
 	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
 	require.Equal(t, RunWaitingInput, e.stopResult(state).status)
-	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
-	require.Equal(t, RunWaitingApproval, e.stopResult(state).status)
 	e.terminal = &runResult{status: RunSucceeded}
 	state.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
 	require.Equal(t, RunSucceeded, e.stopResult(state).status)

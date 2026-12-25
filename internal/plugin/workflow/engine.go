@@ -180,11 +180,8 @@ func (e *engine) stepIdle(ctx context.Context, run *Run, state *runState) (runRe
 // 停在等待上的节点（已经 drain 完在跑的）。
 func (e *engine) stopResult(state *runState) runResult {
 	for _, id := range e.idx.nodeID {
-		switch state.NodeStatuses[id] {
-		case NodeWaitingInput:
+		if state.NodeStatuses[id] == NodeWaitingInput {
 			return runResult{status: RunWaitingInput}
-		case NodeWaitingApproval:
-			return runResult{status: RunWaitingApproval}
 		}
 	}
 	if e.terminal != nil {
@@ -295,6 +292,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		// 与 Interactive 分开：Interactive 决定执行模式（取消原因、错误本地化等），
 		// 节点开关只决定提问算不算等待。
 		AskAllowed:  !run.Unattended && nodeAllowsQuestion(n),
+		Unattended:  run.Unattended,
 		AutoApprove: run.Snapshot.AutoApprove || run.Unattended,
 	}
 	e.running[nodeID] = row
@@ -390,11 +388,6 @@ func (e *engine) limit() int {
 
 // finishNode 在写回成功后更新账本、判定出边。
 func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *RunNode, out nodeOutcome) (bool, runResult, bool) {
-	// 路由块在写回之后统一解析：执行器不一定替我们做（测试的假执行器就不做），
-	// 真实执行器的产出里标签也还在（cleanNodeOutput 只删正文、不改 Output）。
-	if len(out.Routes) == 0 && out.Output != "" {
-		out.Routes = parseRoutes(out.Output)
-	}
 	state.NodeStatuses[n.ID] = out.Status
 	state.Rounds[n.ID] = iter
 	// 提问卡片：模型提问时节点停在这里，等人回答（规格 9.5）。
@@ -407,17 +400,41 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 		e.countNode(state, n.ID)
 	}
 
-	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论，也不用问
-	// 「要不要往下走」。
-	if !hasOutbound(e.idx, n.ID) {
-		e.persistProgress(run, state)
-		return false, runResult{}, false
+	// 交接卡（handoff）：这一步的产出就是卡里的交接内容，走向就是卡里的 routes
+	// （一个数组，可一次命中多条线）。节点开着「交接前问我」且是交互式时，停在
+	// 「等你回答」等用户点「提交到下一步」；否则自动算已提交、直接往下走。
+	//
+	// 终点节点（没有出边）没有「下一步」可交接：它照样被要求写交接卡（产出用
+	// 卡里的内容），但不等用户点——开关只管「要往下一步走」的节点。
+	hasNext := hasOutbound(e.idx, n.ID)
+	if out.Status == NodeSucceeded {
+		if out.Handoff != nil {
+			out.Output = out.Handoff.Content
+			out.Routes = filterHandoffRoutes(e.routeLabels(n.ID), out.Handoff.Routes)
+			if row != nil {
+				if _, err := writeExec(
+					`UPDATE workflow_run_nodes SET output = ? WHERE id = ? AND exec_seq = ?`,
+					out.Output, row.ID, row.ExecSeq,
+				); err != nil {
+					slog.Warn("workflow: write handoff output failed", "node_row", row.ID, "err", err)
+				}
+			}
+			if hasNext && needsHandoffConfirm(run, n) {
+				return true, e.enterHandoffWait(run, state, n, row, out), false
+			}
+			// 自动提交：卡片标成已提交，直接往下走。
+			settleHandoffCard(out.Handoff)
+		} else if !run.Unattended && hasNext {
+			// 交互式下模型没写交接卡：说明还没聊完，节点停在「等你回答」等用户继续说
+			// （不催、不判失败）。
+			return true, e.enterHandoffWait(run, state, n, row, out), false
+		}
 	}
 
-	// 流转确认（交互模式）：这一步成功产出之后、判定出边之前，停下来让用户
-	// 同意 / 打回某一步 / 终止。无人值守时不问，AI 直接往下走。
-	if out.Status == NodeSucceeded && needsFlowConfirm(run) {
-		return true, e.enterConfirm(run, state, n, row, out), false
+	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论。
+	if !hasNext {
+		e.persistProgress(run, state)
+		return false, runResult{}, false
 	}
 
 	// 成功或失败：判定出边。
@@ -462,8 +479,12 @@ func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, 
 		update = `UPDATE workflow_run_nodes SET status = 'failed', error = ? WHERE id = ? AND exec_seq = ?`
 		errMsg = gerr.Msg
 	}
-	if _, err := writeExec(update, errMsg, row.ID, row.ExecSeq); err != nil {
-		slog.Warn("workflow: annotate node error failed", "err", err)
+	// row 为 nil 时（SubmitHandoff 从等待态直接判边）没有可改写的记录行：
+	// 交给调用方按 node 最新一条记录处理，这里不碰库。
+	if row != nil {
+		if _, err := writeExec(update, errMsg, row.ID, row.ExecSeq); err != nil {
+			slog.Warn("workflow: annotate node error failed", "err", err)
+		}
 	}
 	e.countNode(state, n.ID)
 	e.sys(run, gerr.Msg)
@@ -832,7 +853,7 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 	if err != nil {
 		return "", err
 	}
-	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
+	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
 	return appendNoAskNote(prompt, run, n), nil
 }
 
@@ -873,26 +894,31 @@ func appendNoAskNote(prompt string, run *Run, n Node) string {
 
 // resumeOpening 是短提示词的开头一句（按续跑原因取）。
 //
-// 只有「同一次执行的延续」这两种：用户回答了提问、服务重启后点了继续。
-// 任务书已经在模型那边的上下文里，所以只给一句开头。
+// 三种都是「同一次执行的延续」：用户回答了提问、用户看了交接内容后接着聊
+// （不点交接卡）、服务重启后点了继续。任务书已经在模型那边的上下文里，
+// 所以只给一句开头。
 func resumeOpening(reason string) string {
-	if reason == "answer" {
+	switch reason {
+	case "answer":
 		return "继续这一步。用户已回答你的提问，回答如下："
+	case "chat":
+		return "继续这一步。用户看了你的产出后接着说（按它改，改完再交出一张交接卡）："
+	default:
+		return "请从刚才中断的位置继续执行。"
 	}
-	return "请从刚才中断的位置继续执行。"
 }
 
 // buildResumePrompt 是「接回同一次执行」时发的短提示词。
 //
 // 模型的后端会话（external_session_id）还在，任务书已经在它的上下文里，
-// 这里只发：一句开头 + 人工补充 + 路由块说明。路由说明必须照旧追加——
-// 不追加的话模型下一轮不再输出标签，分支就废了（与 LoopForge 同一口径）。
+// 这里只发：一句开头 + 人工补充 + 交接卡说明。交接卡说明必须照旧追加——
+// 不追加的话模型下一轮不再写交接卡，这一步就交不出去。
 func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 	prompt := resumeOpening(reason)
 	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
 		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
 	}
-	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
+	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
 	return appendNoAskNote(prompt, run, n)
 }
 
@@ -1050,8 +1076,7 @@ func (e *engine) currentNodeName(state *runState) string {
 		}
 	}
 	for _, id := range e.idx.nodeID {
-		s := state.NodeStatuses[id]
-		if s == NodeWaitingInput || s == NodeWaitingApproval {
+		if state.NodeStatuses[id] == NodeWaitingInput {
 			return e.nodeByID[id].Name
 		}
 	}
@@ -1094,12 +1119,13 @@ func startRunClock(state *runState) {
 	}
 }
 
-// needsFlowConfirm 报告这次运行要不要在流转前停下来问用户。
+// needsHandoffConfirm 报告这一步写出交接卡后要不要停下来等用户点「提交到下一步」。
 //
-// 交互模式（Unattended=false）下每个节点成功产出后停一次；无人值守不问，
-// AI 自己决定走向。这是唯一的口径——不再有节点级的「跑完要确认」开关。
-func needsFlowConfirm(run *Run) bool {
-	return run != nil && !run.Unattended
+// 两个条件都满足才停：这次运行是交互式（Unattended=false），且这个节点
+// 开着「交接前问我」（节点级开关，缺省关）。无人值守是最高约束，一开就
+// 压过节点开关，交接卡自动提交。
+func needsHandoffConfirm(run *Run, n Node) bool {
+	return run != nil && !run.Unattended && nodeConfirmsHandoff(n)
 }
 
 // nodeAsked 报告这一轮是否停在提问上。

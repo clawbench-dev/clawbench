@@ -264,11 +264,11 @@ UNIQUE：`(message_id)`
 | workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
 | project_id | INTEGER | NOT NULL | `0` | 所属项目 |
 | snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
-| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer` / `restart`）与 `routes`（停在流转确认点时该节点本轮提交的路由值，放行后判定条件出边用，用完即清） |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer`（回答了提问）/ `chat`（对交接内容接着聊）/ `restart`（服务重启后继续）） |
 | input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
-| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / succeeded / failed / cancelled / interrupted |
 | wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
-| unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（每个节点成功产出后停在流转确认点等用户处理）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
+| unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（开着「交接前问我」的节点写出交接卡后停在「等你回答」，等用户点「提交到下一步」；没开则自动提交）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
 | trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
 | session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
@@ -286,25 +286,25 @@ UNIQUE：`(message_id)`
 
 ### workflow_run_nodes（节点执行记录）
 
-一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。打回时旧记录标 `stale` 而不是删除。
+一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | `wfn_` 前缀 |
 | run_id | TEXT | NOT NULL | — | 所属运行（逻辑关联 `workflow_runs.id`） |
 | node_id | TEXT | NOT NULL | — | 图里的节点 id |
-| node_name | TEXT | NOT NULL | `''` | 节点名快照（打回后改名也能对上） |
+| node_name | TEXT | NOT NULL | `''` | 节点名快照（改名后也能对上） |
 | node_type | TEXT | NOT NULL | `'agent'` | 节点类型，现在只有 agent（脚本节点已删） |
 | agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
 | model | TEXT | NOT NULL | `''` | 模型覆盖 |
 | iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |
 | attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
 | exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
-| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
-| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「服务重启后继续」这两种同一次执行的延续沿用上一条，首次、循环回边、手动重跑、自动失败重试都新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、流转确认卡、运行级提问），总览读的是跨会话聚合 |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / succeeded / failed / skipped / stale / interrupted |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「不点交接卡、在会话里接着聊」「服务重启后继续」这三种同一次执行的延续沿用上一条，首次、循环回边、手动重跑、自动失败重试都新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、运行级提问），总览读的是跨会话聚合；交接卡与提问卡是模型写在回复里的 `card` 块，随这条节点会话的消息落库 |
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
-| output | TEXT | NOT NULL | `''` | 节点产出（正文） |
+| output | TEXT | NOT NULL | `''` | 节点产出 = **交接卡里的交接内容**（下游 `{{prev}}` / `{{step:id}}` 取它） |
 | error | TEXT | NOT NULL | `''` | 失败原因 |
 | started_at | DATETIME | NOT NULL | `''` | |
 | finished_at | DATETIME | NOT NULL | `''` | |
@@ -896,7 +896,7 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 用户对一张卡片的交互结果，两类共表（按 `kind` 区分）：
 
-- `kind='answer'`：可作答卡片（提问 `ask` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
+- `kind='answer'`：可作答卡片（提问 `ask` / 交接 `handoff` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
 - `kind='action'`：内容卡片的动作（`verb` = `dismiss` / `complete` / `reopen`），同一张卡只保留最新一条；`data` 是动作附加数据。
 
 `notified_at` 为空表示还没随下一轮请求告诉模型。
@@ -906,7 +906,7 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
 | session_id | TEXT | NOT NULL | — | 所属会话 |
 | card_id | TEXT | NOT NULL | — | 卡片块 id |
-| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`confirm`、`scheduled-task`） |
+| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`handoff`、`confirm`、`scheduled-task`） |
 | kind | TEXT | NOT NULL | — | `answer` / `action` |
 | state | TEXT | NOT NULL | `'settled'` | `settled` / `expired` / `cancelled` |
 | verb | TEXT | NOT NULL | `''` | action 行动词（`dismiss` / `complete` / `reopen`）；answer 行为 `answer` |

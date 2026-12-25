@@ -140,7 +140,7 @@ const props = defineProps<{
   nodeChat?: {
     nodeId: string
     name: string
-    /** 那次执行那行 workflow_run_nodes 的 id（定位会话与确认卡）。 */
+    /** 那次执行那行 workflow_run_nodes 的 id（定位会话）。 */
     execId?: string
     /** 那次执行的节点会话 id（消息的 speaker）。 */
     sessionId?: string
@@ -150,7 +150,7 @@ const props = defineProps<{
 /**
  * 状态变了让宿主重拉一次消息。
  *
- * 工作流的时间线消息（节点气泡、确认卡、系统行）由后端写库 + WS 广播；刚
+ * 工作流的时间线消息（节点气泡、系统行）由后端写库 + WS 广播；刚
  * `switchSession` 过来的那一小段订阅还没建好，事件会被 hub 以 no_subscribers
  * 丢掉。只靠 WS 的话卡片会「有时出现、有时要切走再切回」；状态变化是一次
  * 可靠的轮询结果，用它兜底重放历史。
@@ -215,7 +215,7 @@ const ctlBusy = ref(false)
 const showPause = computed(() => {
   const s = run.value?.status
   // 暂停态下「暂停」是打断节点追问，那归节点视图自己的停止按钮；这里只负责整条运行。
-  return s === 'pending' || s === 'running' || s === 'waiting_input' || s === 'waiting_approval' || s === 'interrupted'
+  return s === 'pending' || s === 'running' || s === 'waiting_input' || s === 'interrupted'
 })
 const showResume = computed(() => {
   const s = run.value?.status
@@ -233,14 +233,6 @@ const waitingHint = computed(() => {
     return r.currentNode
       ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
       : t('workflow.run.waitingInputOverviewNoNode')
-  }
-  if (r.status === 'waiting_approval') {
-    if (props.nodeChat) {
-      return r.currentNode ? t('workflow.run.waitingApprovalAt', { node: r.currentNode }) : t('workflow.run.waitingApproval')
-    }
-    return r.currentNode
-      ? t('workflow.run.waitingApprovalOverview', { node: r.currentNode })
-      : t('workflow.run.waitingApprovalOverviewNoNode')
   }
   if (r.status === 'paused') return t('workflow.run.pausedHint')
   if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
@@ -336,7 +328,7 @@ watch(
 
 const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
-const isWaiting = computed(() => run.value?.status === 'waiting_input' || run.value?.status === 'waiting_approval')
+const isWaiting = computed(() => run.value?.status === 'waiting_input')
 
 /** 状态栏里的进度明细：成功/跳过/失败/待执行，只在这一处显示。 */
 const breakdownText = computed(() =>

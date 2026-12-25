@@ -57,13 +57,13 @@ func onWaitTimeout(runID string) {
 	if err != nil || run == nil {
 		return
 	}
-	if run.Status != RunWaitingInput && run.Status != RunWaitingApproval {
+	if run.Status != RunWaitingInput {
 		return
 	}
 	msg := "定时运行等待超时（无人应答），已停止"
 	status := RunFailed
 	fin := now()
-	if _, err := setRunStatusIf(runID, []RunStatus{RunWaitingInput, RunWaitingApproval}, status, runUpdate{Error: &msg, FinishedAt: &fin}); err != nil {
+	if _, err := setRunStatusIf(runID, []RunStatus{RunWaitingInput}, status, runUpdate{Error: &msg, FinishedAt: &fin}); err != nil {
 		slog.Warn("workflow: wait timeout settle failed", "run", runID, "err", err)
 		return
 	}

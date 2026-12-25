@@ -148,7 +148,6 @@
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
-        @workflow-confirm-submitted="$emit('workflow-confirm-submitted', $event)"
         @render-flush="emit('render-flush')"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
@@ -356,7 +355,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'file-open', 'load-more', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config', 'workflow-confirm-submitted'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'file-open', 'load-more', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config'])
 
 const messagesRef = ref(null)
 

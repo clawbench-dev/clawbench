@@ -320,6 +320,8 @@ func ValidateAnswers(spec Spec, data map[string]any, answers []Answer) ([]Answer
 		return validateAskAnswers(data, answers)
 	case "confirm":
 		return validateConfirmAnswers(data, answers)
+	case TagHandoff:
+		return validateHandoffAnswers(data, answers)
 	}
 	return nil, fmt.Errorf("card %q is not answerable", spec.Tag)
 }
@@ -433,4 +435,72 @@ func answerMapSlice(v any) []map[string]any {
 		return out
 	}
 	return nil
+}
+
+// validateHandoffPayload is the handoff card's strict payload checker.
+//
+// Shape: {"handoff": "<markdown>", "routes"?: ["edge-id", ...]}
+//
+// handoff is required (what the next step receives); routes is optional and may
+// list several conditional edge ids (a step can match more than one branch).
+// Unknown keys are refused, like every other payload.
+func validateHandoffPayload(data map[string]json.RawMessage) (map[string]any, string) {
+	for k := range data {
+		if k != "handoff" && k != "routes" {
+			return nil, ReasonBadAttribute
+		}
+	}
+	rawHandoff, ok := data["handoff"]
+	if !ok || isBlank(rawHandoff) {
+		return nil, ReasonMissingAttr
+	}
+	var handoff string
+	if err := json.Unmarshal(rawHandoff, &handoff); err != nil {
+		return nil, ReasonBadAttribute
+	}
+	handoff = strings.TrimSpace(handoff)
+	if handoff == "" {
+		return nil, ReasonMissingAttr
+	}
+	out := map[string]any{"handoff": handoff}
+	if rawRoutes, hasRoutes := data["routes"]; hasRoutes && !isBlank(rawRoutes) {
+		var list []json.RawMessage
+		if err := json.Unmarshal(rawRoutes, &list); err != nil {
+			return nil, ReasonBadAttribute
+		}
+		routes := make([]any, 0, len(list))
+		seen := make(map[string]bool, len(list))
+		for _, rawRoute := range list {
+			var r string
+			if err := json.Unmarshal(rawRoute, &r); err != nil {
+				return nil, ReasonBadAttribute
+			}
+			r = strings.TrimSpace(r)
+			if r == "" || seen[r] {
+				continue
+			}
+			seen[r] = true
+			routes = append(routes, r)
+		}
+		if len(routes) > 0 {
+			out["routes"] = routes
+		}
+	}
+	return out, ""
+}
+
+// validateHandoffAnswers checks a handoff card's answer: it has exactly one
+// question id "submit" and the only accepted choice is "submit" (the single
+// 「提交到下一步」 button). No free text is taken.
+func validateHandoffAnswers(_ map[string]any, answers []Answer) ([]Answer, error) {
+	if len(answers) != 1 || answers[0].ID != "submit" {
+		return nil, fmt.Errorf("a handoff card takes exactly one answer with id \"submit\"")
+	}
+	if strings.TrimSpace(answers[0].Custom) != "" {
+		return nil, fmt.Errorf("a handoff card does not take free text")
+	}
+	if len(answers[0].Selected) != 1 || answers[0].Selected[0] != "submit" {
+		return nil, fmt.Errorf("a handoff card's answer must be [\"submit\"]")
+	}
+	return []Answer{{ID: "submit", Selected: []string{"submit"}}}, nil
 }

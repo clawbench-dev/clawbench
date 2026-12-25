@@ -22,22 +22,15 @@ type graphIndex struct {
 	out    map[string][]*Edge
 	in     map[string][]*Edge
 	nodeID []string
-
-	// ancestors 记录「节点 → 能走回它的节点集合」。ancestors[n] 里的 m 表示
-	// 从 n 出发能沿有向边走到 m。判断一条边 from→to 是不是回边：
-	//   to 能否走回 from，即 ancestors[from] 里有 to。
-	// （规格 8.3 第 2 条：只按「源是不是目标的子孙」判断会把环里两条边都算回边。）
-	ancestors map[string]map[string]bool
 }
 
 // newNodeIndex 为一张已经通过 runValidate 的图建索引。
 func newNodeIndex(g Graph) *graphIndex {
 	idx := &graphIndex{
-		graph:     g,
-		byID:      make(map[string]*Node, len(g.Nodes)),
-		out:       make(map[string][]*Edge, len(g.Nodes)),
-		in:        make(map[string][]*Edge, len(g.Nodes)),
-		ancestors: make(map[string]map[string]bool, len(g.Nodes)),
+		graph: g,
+		byID:  make(map[string]*Node, len(g.Nodes)),
+		out:   make(map[string][]*Edge, len(g.Nodes)),
+		in:    make(map[string][]*Edge, len(g.Nodes)),
 	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
@@ -48,30 +41,6 @@ func newNodeIndex(g Graph) *graphIndex {
 		e := &g.Edges[i]
 		idx.out[e.From] = append(idx.out[e.From], e)
 		idx.in[e.To] = append(idx.in[e.To], e)
-	}
-	// ancestors[x] = 能沿有向边走到 x 的节点（含自己），沿反向边 BFS。
-	//
-	// 注意：rev 的条目用 append 写入切片，值拷贝，不取 &e，所以不会出现
-	// 「所有条目都指向同一个循环变量」的问题（那个问题会让每张图都变成
-	// 全连通，前行边被误判成回边）。
-	rev := make(map[string][]string, len(g.Nodes))
-	for i := range g.Edges {
-		rev[g.Edges[i].To] = append(rev[g.Edges[i].To], g.Edges[i].From)
-	}
-	for _, id := range idx.nodeID {
-		seen := map[string]bool{id: true}
-		queue := []string{id}
-		for len(queue) > 0 {
-			cur := queue[0]
-			queue = queue[1:]
-			for _, prev := range rev[cur] {
-				if !seen[prev] {
-					seen[prev] = true
-					queue = append(queue, prev)
-				}
-			}
-		}
-		idx.ancestors[id] = seen
 	}
 	return idx
 }
@@ -118,14 +87,6 @@ func (idx *graphIndex) reachableFrom(start string) map[string]bool {
 		}
 	}
 	return seen
-}
-
-// isAncestor 报告 a 是否是 b 的祖先（a 能沿有向边走到 b，且 a ≠ b）。
-func (idx *graphIndex) isAncestor(a, b string) bool {
-	if a == b {
-		return false
-	}
-	return idx.canReach(a, b)
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +180,7 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 	}
 }
 
-// validateGraphStructure 校验入口、可达、边条件、确认点打回目标与回边区间。
+// validateGraphStructure 校验入口、可达、边条件与回边区间。
 func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	issues := make([]Issue, 0, 2)
 	idx := newNodeIndex(g)

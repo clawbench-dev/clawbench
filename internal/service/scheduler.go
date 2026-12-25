@@ -2873,6 +2873,16 @@ func SetWorkflowCardAnswerHook(fn func(sessionID, content string) bool) {
 	WorkflowCardAnswerHook = fn
 }
 
+// WorkflowHandoffHook 把节点会话里交接卡（handoff）的「提交到下一步」交给
+// 工作流引擎：那一步的产出就是卡里的交接内容、走向就是卡里的 routes，节点
+// 随之收尾并判定出边。返回 true 表示已由工作流引擎接管。
+var WorkflowHandoffHook func(sessionID, cardID string) bool
+
+// SetWorkflowHandoffHook installs the hook from the workflow plugin's init().
+func SetWorkflowHandoffHook(fn func(sessionID, cardID string) bool) {
+	WorkflowHandoffHook = fn
+}
+
 // WorkflowNodeSessionChatHook 把一条「定时投给节点会话」的消息送进那次节点
 // 执行（插件侧才知道该执行还在不在）。返回非空 reason 表示这次投递被取消，
 // 调用方把它记到定时消息上（如到点时那次执行已经结束）。
@@ -2894,7 +2904,7 @@ func HasActiveWorkflowRun(taskID int64) bool {
 	var n int
 	err := store.ReadDB().QueryRow(
 		`SELECT COUNT(*) FROM workflow_runs
-		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval')`,
+		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input')`,
 		fmt.Sprintf("%d", taskID),
 	).Scan(&n)
 	if err != nil {

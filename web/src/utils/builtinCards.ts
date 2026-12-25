@@ -15,6 +15,7 @@
 import { h, render as renderVNode, type AppContext } from 'vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import AskCard from '@/components/chat/AskCard.vue'
+import HandoffCard from '@/components/chat/HandoffCard.vue'
 import type { CardSpec } from '@/utils/renderers'
 
 /** The tag of the scheduled-task card, bound as `card:scheduled-task`. */
@@ -25,6 +26,9 @@ export const ASK_TAG = 'ask'
 
 /** The tag of the confirm card (a tool call / permission request awaiting a yes). */
 export const CONFIRM_TAG = 'confirm'
+
+/** The tag of the workflow handoff card (a step handing over to the next one). */
+export const HANDOFF_TAG = 'handoff'
 
 /** The tag of the secret card (the model asking the user for a credential). */
 export const SECRET_TAG = 'secret'
@@ -169,6 +173,36 @@ const BUILTIN_CARDS = new Map<string, BuiltinCardSpec>([
           questions,
           state: ctx.state || '',
           answers: ctx.answers || [],
+          readOnly: !!ctx.readOnly,
+          onAnswer: (answers: Array<{ id: string; selected: string[]; custom?: string }>) =>
+            ctx.answer ? ctx.answer(answers) : Promise.reject(new Error('answer not available')),
+        })
+        if (ctx.appContext) vnode.appContext = ctx.appContext
+        renderVNode(vnode, el)
+        return () => renderVNode(null, el)
+      },
+    },
+  ],
+  [
+    HANDOFF_TAG,
+    {
+      tag: HANDOFF_TAG,
+      app: 'builtin',
+      title: '交接',
+      fallback: '已交接给下一步',
+      icon: 'handoff',
+      attributes: [],
+      presentation: 'inline',
+      // `HandoffCard.vue` draws the whole card; this is only the component →
+      // mount adapter (same shape the ask card uses).
+      mount(el, ctx) {
+        const routes = Array.isArray(ctx.data.routes)
+          ? (ctx.data.routes as unknown[]).map((r) => String(r || '')).filter((r) => r !== '')
+          : []
+        const vnode = h(HandoffCard, {
+          handoff: String(ctx.data.handoff || ''),
+          routes,
+          state: ctx.state || '',
           readOnly: !!ctx.readOnly,
           onAnswer: (answers: Array<{ id: string; selected: string[]; custom?: string }>) =>
             ctx.answer ? ctx.answer(answers) : Promise.reject(new Error('answer not available')),

@@ -25,7 +25,6 @@ var streamHooks = struct {
 	nodePrompt    func(projectPath, sessionID, speakerID, text string) int64
 	done          func(sessionID string)
 	finup         func(sessionID string, msgID int64)
-	card          func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
 }{
 	system:        defaultSystemMessage,
 	user:          defaultUserMessage,
@@ -38,7 +37,6 @@ var streamHooks = struct {
 		}
 	},
 	finup: defaultNodeFinalize,
-	card:  defaultCardMessage,
 }
 
 // emitSystem 写一条 system 消息并实时广播到运行会话。
@@ -46,7 +44,7 @@ func emitSystem(projectPath, runSessionID, text string) {
 	streamHooks.system(projectPath, runSessionID, text)
 }
 
-// emitUser 写一条用户消息（运行输入 / 回答 / 打回意见）并广播。
+// emitUser 写一条用户消息（运行输入 / 回答）并广播。
 func emitUser(projectPath, runSessionID, text string) {
 	if text == "" {
 		return
@@ -221,63 +219,4 @@ func agentDisplay(agentID string) string {
 		return a.Name
 	}
 	return agentID
-}
-
-// ---- 确认卡片 / 提问卡片 ----
-
-// CardKind 是卡片工具的块名。前端按这个 name 渲染确认卡。
-const (
-	confirmToolName = "WorkflowConfirm"
-	askToolName     = "AskUserQuestion"
-)
-
-// confirmCardInput 是 WorkflowConfirm 块的 input（前端契约）。
-type confirmCardInput struct {
-	RunID  string `json:"runId"`
-	NodeID string `json:"nodeId"`
-	// ExecID 是这次执行那行 workflow_run_nodes 的 id。一次执行一条会话之后，
-	// 同一节点可能有多张确认卡；节点视图靠它认出「这张卡属于我正在看的那次
-	// 执行」，不会把别的轮次的卡一起摆出来。
-	ExecID  string `json:"execId,omitempty"`
-	Title   string `json:"title"`
-	Preview string `json:"preview"`
-	// RejectTargets 是打回可选的步骤（这个节点的上游专家节点）。打回目标不再
-	// 在流程配置里定死，而是用户在卡片上当场选。
-	RejectTargets []confirmTarget `json:"rejectTargets,omitempty"`
-}
-
-// confirmTarget 是一个打回候选：节点 id + 显示名。
-type confirmTarget struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// writeCardMessage 往运行会话写一条只含一张卡片的 assistant 消息，并实时广播
-// 成一个新气泡（stream_start → final_blocks → stream_finalize），与群聊成员
-// 开新气泡的链路一致。
-func writeCardMessage(projectPath, runSessionID string, block model.ContentBlock) (int64, error) {
-	return streamHooks.card(projectPath, runSessionID, block)
-}
-
-func defaultCardMessage(projectPath, sessionID string, block model.ContentBlock) (int64, error) {
-	// 落库用对象信封（{"blocks":[…]}）。信封里没有 metadata——卡片消息不是
-	// 模型回复，没有生成信息可带。
-	content, err := marshalBlocks([]model.ContentBlock{block}, `{"blocks":[]}`)
-	if err != nil {
-		return 0, err
-	}
-	id, err := service.AddChatMessage(projectPath, "workflow", sessionID, "assistant", content, nil, false, "")
-	if err != nil {
-		return 0, err
-	}
-	ws.EmitToSession(sessionID, ai.StreamEvent{
-		Type:        "stream_start",
-		StreamStart: &ai.StreamStartData{MessageID: id},
-	})
-	ws.EmitToSession(sessionID, ai.StreamEvent{Type: "final_blocks", Blocks: []model.ContentBlock{block}})
-	ws.EmitToSession(sessionID, ai.StreamEvent{
-		Type:         "stream_finalize",
-		StreamFinish: &ai.StreamFinishData{MessageID: id},
-	})
-	return id, nil
 }

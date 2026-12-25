@@ -107,11 +107,9 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	defaultSystemMessage(project, "s1", "系统消息")
 	defaultUserMessage(project, "s1", "用户消息")
 	defaultNodeUserMessage(project, "s1", "ns1", "节点消息")
-	_, err = defaultCardMessage(project, "s1", model.ContentBlock{Type: "tool_use", Name: confirmToolName, ID: "c1"})
-	require.NoError(t, err)
 	var n int
 	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 's1'`).Scan(&n))
-	require.GreaterOrEqual(t, n, 3)
+	require.GreaterOrEqual(t, n, 2)
 	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 'ns1'`).Scan(&n))
 	require.Equal(t, 1, n, "节点追问的消息落在节点会话里")
 
@@ -125,8 +123,6 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	defaultSystemMessage(project2, "s2", "x")
 	defaultUserMessage(project2, "s2", "x")
 	defaultNodeUserMessage(project2, "s2", "nsp", "x")
-	_, err = defaultCardMessage(project2, "s2", model.ContentBlock{Type: "tool_use"})
-	require.Error(t, err)
 }
 
 func TestStream_TextHelpers(t *testing.T) {
@@ -163,72 +159,34 @@ func TestStream_TextHelpers(t *testing.T) {
 	require.Contains(t, text, "结束")
 }
 
-func TestCards_DefaultFindUpdateAndResultBranches(t *testing.T) {
+func TestCards_HandoffFromMessageBranches(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 
-	block := model.ContentBlock{
-		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_a",
-		Input: map[string]any{"runId": "r1", "nodeId": "a", "title": "t", "preview": "p", "rejectTo": "s"},
-	}
-	content, err := marshalBlocks([]model.ContentBlock{{Type: "text", Text: "前言"}, block}, "")
-	require.NoError(t, err)
-	_, err = writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'user', 'workflow', '用户消息', 0)`)
+	// 正常：消息里有一张 handoff 卡，handoffFromMessage 能取到它。
+	content, err := marshalBlocks([]model.ContentBlock{
+		{Type: "text", Text: "前言"},
+		handoffBlock("card-9", "交接内容", "e1"),
+	}, "")
 	require.NoError(t, err)
 	res, err := writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'assistant', 'workflow', ?, 0)`, content)
 	require.NoError(t, err)
 	msgID64, _ := res.LastInsertId()
+
+	h := handoffFromMessage("sess_card", msgID64)
+	require.NotNil(t, h)
+	require.Equal(t, "card-9", h.CardID)
+	require.Equal(t, "交接内容", h.Content)
+	require.Equal(t, []string{"e1"}, h.Routes)
+	require.Equal(t, "sess_card", h.SessionID)
+
+	// 坏内容 / 没卡 / 别的会话 / 空 id：取不到（不 panic）。
 	_, err = writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'assistant', 'workflow', 'not json', 0)`)
 	require.NoError(t, err)
-
-	// 跳过 user 行、跳过坏内容，找到卡片块下标 1。
-	gotID, idx, gotContent, ok := defaultFindCardMessage("sess_card", "a")
-	require.True(t, ok)
-	require.Equal(t, msgID64, gotID)
-	require.Equal(t, 1, idx)
-	require.Contains(t, gotContent, "nodeId")
-	_, _, _, ok = defaultFindCardMessage("sess_card", "other")
-	require.False(t, ok)
-
-	// findCardInContent 的各分支。
-	_, ok = findCardInContent("not json", "a")
-	require.False(t, ok)
-	noName, _ := marshalBlocks([]model.ContentBlock{{Type: "text", Text: "x"}, {Type: "tool_use", Name: confirmToolName}}, "")
-	_, ok = findCardInContent(noName, "a")
-	require.False(t, ok)
-	_, ok = findCardInContent(content, "other")
-	require.False(t, ok)
-
-	// writeConfirmResult 走默认接缝：定位卡片并写回结果。
-	run := &Run{ID: "r1", SessionID: "sess_card"}
-	writeConfirmResult(run, "a", "approve", "ok", "")
-	var after string
-	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID64).Scan(&after))
-	blocks, ok := parseContentBlocks(after)
-	require.True(t, ok)
-	require.True(t, blocks[1].Done)
-	require.Contains(t, blocks[1].Output, `"action":"approve"`)
-
-	// defaultUpdateMessageContent 写回。
-	require.NoError(t, defaultUpdateMessageContent(int(msgID64), "新内容"))
-	var stored string
-	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID64).Scan(&stored))
-	require.Equal(t, "新内容", stored)
-
-	// 找不到卡片 / 内容坏 / 下标越界 / 更新失败：只告警或直接返回。
-	writeConfirmResult(run, "ghost", "approve", "", "")
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 0, "not json", true }
-	writeConfirmResult(run, "a", "approve", "", "")
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 5, content, true }
-	writeConfirmResult(run, "a", "approve", "", "")
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 1, content, true }
-	cardHooks.updateMessageContent = func(int, string) error { return errNotFound }
-	writeConfirmResult(run, "a", "approve", "", "")
+	require.Nil(t, handoffFromMessage("sess_card", msgID64+1))
+	require.Nil(t, handoffFromMessage("sess_card", 0))
+	require.Nil(t, handoffFromMessage("sess_card", 999999))
+	require.Nil(t, handoffFromMessage("other_sess", msgID64))
 }
 
 func TestNaming_DefinitionTextAndRoute(t *testing.T) {
@@ -282,7 +240,6 @@ func TestTypesAndDBIO(t *testing.T) {
 	require.True(t, RunCancelled.IsTerminal())
 	require.False(t, RunRunning.IsTerminal())
 	require.True(t, RunWaitingInput.IsWaiting())
-	require.True(t, RunWaitingApproval.IsWaiting())
 	require.False(t, RunRunning.IsWaiting())
 	require.True(t, RunPaused.IsPaused())
 	require.False(t, RunRunning.IsPaused())
@@ -296,7 +253,6 @@ func TestTypesAndDBIO(t *testing.T) {
 	require.False(t, NodeStatus("").Exists())
 	require.True(t, NodeRunning.CanWriteBack())
 	require.True(t, NodeWaitingInput.CanWriteBack())
-	require.True(t, NodeWaitingApproval.CanWriteBack())
 	require.False(t, NodeSucceeded.CanWriteBack())
 
 	ge := &GraphError{Msg: "msg"}
@@ -498,7 +454,7 @@ func (staleNoRowsResult) RowsAffected() (int64, error) { return 0, nil }
 func TestStore_MarkRunningRunsInterrupted(t *testing.T) {
 	useFixtureDB(t)
 	require.NoError(t, insertRun(&Run{ID: "r_int", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingApproval}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput}))
 	n, err := markRunningRunsInterrupted()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)

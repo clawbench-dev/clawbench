@@ -80,6 +80,17 @@ async function createFlow(name: string, graph: Graph = LINEAR_GRAPH): Promise<{ 
   return { id: detail.id, name: detail.name }
 }
 
+/**
+ * 打开一个流程并点「运行」（点开画布 → 点运行 → 确认运行输入弹窗）。
+ */
+async function startFlow(page, name: string) {
+  await page.goto('/')
+  await page.locator('[data-tab="workflow"]').click()
+  await page.locator('.workflow-card').filter({ hasText: name }).first().click()
+  await clickRun(page)
+  await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
+}
+
 test.describe('Workflow P1 — linear run', () => {
   test('runs a three-node flow to completion and renders node speakers', async ({ page }) => {
     const name = `E2E 直线 ${Date.now()}`
@@ -265,13 +276,13 @@ test.describe('Workflow P5 — mid-run question', () => {
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     // Parked on the question: status text flips to waiting, card is on screen.
     await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting/i, { timeout: 40000 })
-    const card = page.locator('.ask-question-view')
+    const card = page.locator('.ask-card')
     await expect(card.first()).toBeVisible({ timeout: 15000 })
     await expect(page.getByText('What should I do with this?').first()).toBeVisible()
 
     // Answer through the card UI: pick an option and submit.
-    await card.first().locator('.ask-question-option').first().click()
-    await card.first().locator('.ask-question-submit').click()
+    await card.first().locator('.ask-option').first().click()
+    await card.first().locator('.ask-submit').click()
 
     // The node reruns with the answer and the run completes.
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
@@ -280,83 +291,47 @@ test.describe('Workflow P5 — mid-run question', () => {
 })
 
 /**
- * Workflow P3 — confirmation point.
+ * Workflow P3 — handoff card.
  *
- * A node with `confirm.enabled` parks the run in waiting_approval and writes a
- * WorkflowConfirm card. Approving records the decision on the card and lets the
- * run continue; rejecting picks an upstream step right on the card and sends the
- * flow back to it, which reruns and asks for confirmation again.
+ * Every node hands over to the next with a handoff card (cb-card, tag
+ * "handoff") the mock writes at the end of its reply. A node with
+ * `confirmBeforeHandoff: true` (node-level switch, off by default) parks the run
+ * in waiting_input until the user clicks 「提交到下一步」 on that card. Not
+ * clicking it and continuing the chat makes the step write a new card.
  */
-const CONFIRM_GRAPH: Graph = {
+const HANDOFF_GRAPH: Graph = {
   version: 1,
   nodes: [
-    agentNode('c1', '执行', 80, '做一步。\n\n{{input}}'),
+    { ...agentNode('c1', '执行', 80, '做一步。\n\n{{input}}'), confirmBeforeHandoff: true },
     agentNode('c2', '收尾', 360, '收尾。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'c1', 'c2')],
 }
-CONFIRM_GRAPH.nodes[0].confirm = { enabled: true }
 
-const REWORK_GRAPH: Graph = {
-  version: 1,
-  nodes: [
-    agentNode('r0', '准备', 80, '准备材料。\n\n{{input}}'),
-    agentNode('r1', '评审', 360, '评审材料。\n\n{{prev}}'),
-    agentNode('r2', '收尾', 640, '收尾。\n\n{{prev}}'),
-  ],
-  edges: [edge('e1', 'r0', 'r1'), edge('e2', 'r1', 'r2')],
-}
-
-async function startFlow(page, name: string) {
-  await page.goto('/')
-  await page.locator('[data-tab="workflow"]').click()
-  await page.locator('.workflow-card').filter({ hasText: name }).first().click()
-  await clickRun(page)
-  await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
-}
-
-test.describe('Workflow P3 — confirm point', () => {
-  test('approving continues the run and the card shows the decision', async ({ page }) => {
-    const name = `E2E 确认 ${Date.now()}`
-    await createFlow(name, CONFIRM_GRAPH)
+test.describe('Workflow P3 — handoff card', () => {
+  test('submitting the handoff card continues the run', async ({ page }) => {
+    const name = `E2E 交接 ${Date.now()}`
+    await createFlow(name, HANDOFF_GRAPH)
     await startFlow(page, name)
 
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/待你确认|Waiting for approval/i, { timeout: 40000 })
-    const card = page.locator('[data-role="workflow-confirm-card"]').first()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting for your answer/i, { timeout: 40000 })
+    const card = page.locator('[data-role="workflow-handoff-card"]').first()
     await expect(card).toBeVisible({ timeout: 15000 })
-    await expect(card.getByText('「执行」完成，等你确认').first()).toBeVisible()
 
-    await card.locator('[data-action="workflow-confirm-approve"]').click()
-    // The card must flip to the handled state without a reload (the panel
-    // reloads history after a confirm submit).
-    await expect(card.locator('[data-action="approve"]')).toBeVisible({ timeout: 15000 })
+    await card.locator('[data-action="workflow-handoff-submit"]').click()
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
     await expect(page.getByText('收尾', { exact: true }).first()).toBeVisible({ timeout: 10000 })
   })
 
-  test('rejecting with a comment sends the flow back and asks again', async ({ page }) => {
-    const name = `E2E 打回 ${Date.now()}`
-    await createFlow(name, REWORK_GRAPH)
+  test('a node without the switch submits its handoff card automatically', async ({ page }) => {
+    const name = `E2E 自动交接 ${Date.now()}`
+    const g: Graph = {
+      version: 1,
+      nodes: [agentNode('a1', '执行', 80, '做一步。\n\n{{input}}'), agentNode('a2', '收尾', 360, '收尾。\n\n{{prev}}')],
+      edges: [edge('e1', 'a1', 'a2')],
+    }
+    await createFlow(name, g)
     await startFlow(page, name)
-
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/待你确认|Waiting for approval/i, { timeout: 40000 })
-    const card = page.locator('[data-role="workflow-confirm-card"]').first()
-    await expect(card).toBeVisible({ timeout: 15000 })
-
-    await card.locator('[data-action="workflow-confirm-reject"]').click()
-    // 打回目标由用户当场选：候选是上游专家步骤，默认选中第一个（这里只有「准备」）。
-    await expect(card.locator('.menu-select')).toContainText('准备')
-    await card.locator('[data-role="workflow-confirm-comment"]').fill('请补充测试')
-    await card.locator('[data-action="workflow-confirm-reject-submit"]').click()
-
-    // The comment lands as a user message, the upstream node reruns and the
-    // confirm point parks the run again.
-    await expect(page.getByText('请补充测试').first()).toBeVisible({ timeout: 20000 })
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/待你确认|Waiting for approval/i, { timeout: 60000 })
-    await expect(page.locator('[data-role="workflow-confirm-card"]')).toHaveCount(2, { timeout: 20000 })
-
-    // Approve the second round and finish.
-    await page.locator('[data-role="workflow-confirm-card"]').last().locator('[data-action="workflow-confirm-approve"]').click()
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
   })
 })
@@ -431,5 +406,6 @@ test.describe('Workflow P6 — entry clarification', () => {
     await expect(page.getByText('执行', { exact: true }).first()).toBeVisible({ timeout: 10000 })
     // 结束标记是引擎标记，不能漏进气泡。
     await expect(page.locator('.chat-message.assistant').last()).not.toContainText('clarify-done')
+    await expect(page.locator('.chat-message.assistant').last()).not.toContainText('"card":"handoff"')
   })
 })

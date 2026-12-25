@@ -3,16 +3,7 @@ import { stripEngineTags } from '@/utils/engineTags'
 import { blk, gm } from '@/utils/__tests__/testSignalBlocks'
 
 describe('stripEngineTags', () => {
-  const clarify = blk({ schedule: 'clarify-done' })
-  const route = blk({ schedule: 'workflow-route', data: { route: 'pass' } })
-
-  it('removes the clarify-done block', () => {
-    expect(stripEngineTags('好的。\n' + clarify)).toBe('好的。')
-    expect(stripEngineTags(clarify + '结论')).toBe('结论')
-  })
-
-  it('removes route / goal / group-end blocks', () => {
-    expect(stripEngineTags('完成\n' + route)).toBe('完成')
+  it('removes goal / group-end blocks', () => {
     expect(stripEngineTags('结束\n' + blk({ schedule: 'goal-satisfied' }))).toBe('结束')
     expect(stripEngineTags('收尾\n' + blk({ schedule: 'group-end' }))).toBe('收尾')
   })
@@ -24,11 +15,15 @@ describe('stripEngineTags', () => {
   })
 
   it('strips status blocks behind an uppercase fence too', () => {
-    expect(stripEngineTags('好的。\n```CB-SCHEDULE\n{"schedule":"clarify-done"}\n```')).toBe('好的。')
+    expect(stripEngineTags('好的。\n```CB-SCHEDULE\n{"schedule":"goal-satisfied"}\n```')).toBe('好的。')
   })
 
-  it('ignores legacy XML tags (no longer recognised)', () => {
-    const legacy = '好的。\n<clawbench-clarify-done/>'
-    expect(stripEngineTags(legacy)).toBe(legacy)
+  it('no longer treats the retired workflow signals as engine tags', () => {
+    // 工作流的路由与入口澄清都改成了 handoff 卡片块（cb-card），旧 cb-schedule
+    // 信号不再是引擎状态块。
+    const legacyRoute = blk({ schedule: 'workflow-route', data: { route: 'pass' } })
+    const legacyClarify = blk({ schedule: 'clarify-done' })
+    expect(stripEngineTags('好的。\n' + legacyRoute)).toContain('workflow-route')
+    expect(stripEngineTags('好的。\n' + legacyClarify)).toContain('clarify-done')
   })
 })

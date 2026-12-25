@@ -155,14 +155,38 @@ const acpMockBlankThinkingMarker = "[mock:blank-thinking]"
 const acpMockAskMarker = "[mock:ask]"
 
 // acpMockClarifyMarker 模拟入口澄清：第一轮像 [mock:ask] 一样提问（不带结果），
-// 第二轮（提示词里已经带「人工补充：」）给出结论和结束标记，让工作流往下走。
+// 第二轮（提示词里已经带「人工补充：」）给出结论和一张 handoff 交接卡，让工作流往下走。
 const acpMockClarifyMarker = "[mock:clarify]"
 
-// acpMockRoutePrefix makes that turn end with a workflow route tag, e.g.
-// "[mock:route:pass]" replies a workflow-route cb-schedule block. The workflow
-// engine reads the tag to pick a branch; without it the mock's fixed greeting
-// carries no tag and every route edge is a miss.
+// acpMockRoutePrefix makes that turn end with a handoff card naming one or more
+// conditional edge ids, e.g. "[mock:route:e1]" or "[mock:route:e1,e2]" replies
+// a handoff card whose routes are [e1, e2]. The workflow engine reads the card
+// to pick the branches and takes its handoff text as the step's output; without
+// it the mock's fixed greeting carries no card and every route edge is a miss.
 const acpMockRoutePrefix = "[mock:route:"
+
+// acpMockHandoffNoteSentinel 是引擎追加的交接卡说明的开头（见
+// internal/plugin/workflow/handoff.go 的 handoffNoteSentinel）：提示词里有它
+// 就回一张默认交接卡，让这一步交得出去。
+const acpMockHandoffNoteSentinel = "完成这一步后，在回复末尾写一张 handoff 交接卡"
+
+// mockHandoff renders a workflow handoff card (cb-card, tag "handoff") carrying
+// the given handoff text and route edge ids.
+func mockHandoff(content string, routes []string) string {
+	data := `"handoff":` + mockJSON(content)
+	if len(routes) > 0 {
+		parts := make([]string, 0, len(routes))
+		for _, r := range routes {
+			parts = append(parts, mockJSON(r))
+		}
+		data += `,"routes":[` + strings.Join(parts, ",") + `]`
+	}
+	return "\n```cb-card\n{\"card\":\"handoff\",\"data\":{" + data + `}}` + "\n```\n"
+}
+
+// mockHandoffDefault is the handoff card a node writes when its prompt asks
+// for none explicitly (the mock replies a plain "Done." plus this card).
+func mockHandoffDefault() string { return mockHandoff("Done.", nil) }
 
 // mockSchedule wraps one engine-signal JSON object in a cb-schedule fence (the
 // shape internal/blockfence reads), surrounded by newlines so the block stands
@@ -177,18 +201,25 @@ func mockJSON(s string) string {
 	return string(raw)
 }
 
-// routeTagValue returns the workflow route label requested by the prompt.
-func routeTagValue(prompt string) string {
+// routeTagValues returns the workflow route edge ids requested by the prompt
+// ("[mock:route:e1,e2]" → [e1 e2]; empty when the marker is absent).
+func routeTagValues(prompt string) []string {
 	i := strings.Index(prompt, acpMockRoutePrefix)
 	if i < 0 {
-		return ""
+		return nil
 	}
 	rest := prompt[i+len(acpMockRoutePrefix):]
 	end := strings.IndexByte(rest, ']')
 	if end <= 0 {
-		return ""
+		return nil
 	}
-	return rest[:end]
+	var out []string
+	for _, part := range strings.Split(rest[:end], ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // slowReplyDelayMs reports the per-turn reply delay requested by the prompt.
@@ -756,17 +787,6 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	// Workflow answers are replayed as a fresh prompt carrying the user's text
 	// under 「人工补充：」. Asking again on that turn would park the node in a
 	// loop forever, so the marker only asks while that section is absent.
-	// 入口澄清第二轮：已经有用户回答，给结论 + 结束标记。
-	if strings.Contains(userText, acpMockClarifyMarker) && strings.Contains(userText, "人工补充：") {
-		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
-			SessionId: acp.SessionId(sid),
-			Update:    acp.UpdateAgentMessageText("好的，目标已确认：写一份报告。\n" + mockSchedule(`{"schedule":"clarify-done"}`)),
-		}); err != nil {
-			return err
-		}
-		return nil
-	}
-
 	if (strings.Contains(userText, acpMockAskMarker) || strings.Contains(userText, acpMockClarifyMarker)) && !strings.Contains(userText, "人工补充：") {
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
@@ -826,8 +846,15 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		}
 	}
 	response := "Hello! I am a mock ACP agent for E2E testing. I received your message and processed it successfully."
-	if v := routeTagValue(userText); v != "" {
-		response = "Done.\n\n" + mockSchedule(`{"schedule":"workflow-route","data":{"route":`+mockJSON(v)+`}}`)
+	if routes := routeTagValues(userText); len(routes) > 0 {
+		response = "Done.\n\n" + mockHandoff("Done.", routes)
+	} else if strings.Contains(userText, acpMockHandoffNoteSentinel) {
+		// A workflow node prompt teaches the handoff card (the engine appends its
+		// note, which starts with this sentence): reply with one so the step can
+		// hand over to the next. Matched by the note's wording rather than a bare
+		// "handoff" so an ordinary chat message that happens to mention the word
+		// does not get a card.
+		response = "Done.\n\n" + mockHandoffDefault()
 	}
 	if strings.Contains(userText, acpMockLongReplyMarker) {
 		response = strings.Repeat("The quick brown fox jumps over the lazy dog. ", 80)

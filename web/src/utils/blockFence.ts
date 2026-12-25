@@ -30,8 +30,6 @@ export const SCHEDULE_LANGUAGE = 'cb-schedule'
 export const SCHED_GROUP_MENTION = 'group-mention'
 export const SCHED_GROUP_END = 'group-end'
 export const SCHED_GOAL_SATISFIED = 'goal-satisfied'
-export const SCHED_WORKFLOW_ROUTE = 'workflow-route'
-export const SCHED_CLARIFY_DONE = 'clarify-done'
 
 export interface Block {
   /** Offsets of the whole fence in the source text. */

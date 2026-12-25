@@ -160,7 +160,7 @@ func TestResumePrompt_FallsBackWhenSessionGone(t *testing.T) {
 	require.Contains(t, prompt, "做一件事")
 }
 
-// 续跑时路由标签说明必须照旧追加，否则模型下一轮不再输出标签。
+// 续跑时交接卡说明必须照旧追加，否则模型下一轮不再写交接卡。
 func TestResumePrompt_KeepsRouteLabels(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
@@ -181,7 +181,7 @@ func TestResumePrompt_KeepsRouteLabels(t *testing.T) {
 
 	run.State.ensure()
 	prompt := e.buildResumePrompt(run, e.nodeByID["a"], "answer")
-	require.Contains(t, prompt, `"schedule":"workflow-route"`, "续跑也要给路由说明")
+	require.Contains(t, prompt, `"card":"handoff"`, "续跑也要给交接卡说明")
 	require.Contains(t, prompt, "通过时")
 }
 

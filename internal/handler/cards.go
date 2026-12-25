@@ -241,6 +241,19 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		channel = spec.Channel
 	}
 
+	// 交接卡（handoff 通道）：答案不落结算行，而是交给工作流引擎——它才知道这一步
+	// 是否还在等交接（运行没在等、节点已不在等待态、或别人先提交了）。引擎拒绝时
+	// 必须回 409 且不写 card_settlements，否则这张卡会永久停在「已提交」而流程没动。
+	// 引擎接受后由它自己结算卡片（settleHandoffCard 写同一张结算行并广播）。
+	if channel == cardkit.ChannelHandoff {
+		if service.WorkflowHandoffHook == nil || !service.WorkflowHandoffHook(body.SessionID, body.CardID) {
+			writeJSON(w, http.StatusConflict, map[string]string{strReqError: "the run is no longer waiting for this handoff"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
+		return
+	}
+
 	if pending {
 		if err = cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
 			// The registry removed it: someone answered first, it expired, or

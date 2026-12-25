@@ -108,14 +108,15 @@ describe('NodeInspector', () => {
     const wrapper = mountInspector()
     const tabs = wrapper.findAll('.segmented-tab')
     expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
-    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问。
-    // 「允许提问」开关是节点级配置（缺省开）；「跑完要确认」已删除（交互模式固定行为）。
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问 / 交接前问我。
+    // 两个开关都是节点级配置（「允许提问」缺省开、「交接前问我」缺省关）。
     const basic = wrapper.html()
     expect(basic).toContain('workflow.node.thinkingEffort')
     expect(basic).toContain('workflow.node.mode')
     expect(basic).toContain('workflow.node.allowQuestion')
     expect(basic).toContain('workflow.node.allowQuestionHint')
-    expect(basic).not.toContain('workflow.node.confirm')
+    expect(basic).toContain('workflow.node.confirmBeforeHandoff')
+    expect(basic).toContain('workflow.node.confirmBeforeHandoffHint')
     // 能力与执行设置不在基础页
     expect(basic).not.toContain('workflow.node.capabilities')
     expect(basic).not.toContain('workflow.node.execSection')
@@ -125,13 +126,14 @@ describe('NodeInspector', () => {
     expect(advanced).toContain('workflow.node.capabilities')
     expect(advanced).toContain('workflow.node.execSection')
     expect(advanced).not.toContain('workflow.node.allowQuestion')
+    expect(advanced).not.toContain('workflow.node.confirmBeforeHandoff')
   })
 
   // 「允许提问」开关：缺省是开（node.allowQuestion 没写时勾选），能关掉。
   it('renders the allow-question switch on by default and can be turned off', async () => {
     const wrapper = mountInspector()
     const rows = wrapper.findAll('.wf-switch-row')
-    expect(rows.length).toBe(1)
+    expect(rows.length).toBe(2)
     const input = wrapper.find('[data-role="workflow-allow-question"]')
     expect((input.element as HTMLInputElement).checked).toBe(true)
     await input.setValue(false)
@@ -139,8 +141,21 @@ describe('NodeInspector', () => {
     await input.setValue(true)
     expect(wrapper.props('node').allowQuestion).toBe(true)
     // 说明文字在开关下方的提示块里，不塞进 label。
-    expect(wrapper.find('.wf-info-banner').text()).toContain('workflow.node.allowQuestionHint')
-    expect(wrapper.find('.wf-switch-label').text()).toBe('workflow.node.allowQuestion')
+    expect(wrapper.findAll('.wf-info-banner')[0].text()).toContain('workflow.node.allowQuestionHint')
+    expect(wrapper.findAll('.wf-switch-label')[0].text()).toBe('workflow.node.allowQuestion')
+  })
+
+  // 「交接前问我」是节点级开关，缺省关（node.confirmBeforeHandoff 没写时不勾）。
+  it('renders the confirm-before-handoff switch off by default and can be turned on', async () => {
+    const wrapper = mountInspector()
+    const input = wrapper.find('[data-role="workflow-confirm-before-handoff"]')
+    expect((input.element as HTMLInputElement).checked).toBe(false)
+    await input.setValue(true)
+    expect(wrapper.props('node').confirmBeforeHandoff).toBe(true)
+    await input.setValue(false)
+    expect(wrapper.props('node').confirmBeforeHandoff).toBe(false)
+    expect(wrapper.findAll('.wf-info-banner')[1].text()).toContain('workflow.node.confirmBeforeHandoffHint')
+    expect(wrapper.findAll('.wf-switch-label')[1].text()).toBe('workflow.node.confirmBeforeHandoff')
   })
 
   it('shows the knowledge-base capability row next to MCP and skills', async () => {

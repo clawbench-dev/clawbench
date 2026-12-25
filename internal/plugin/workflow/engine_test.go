@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
-
-	"clawbench/internal/model"
 )
 
 // store_test.go 用内存 SQLite 建三张表，验证读写与条件写回。
@@ -243,7 +241,6 @@ func quietStreams(t *testing.T) {
 	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
-	streamHooks.card = func(_, _ string, _ model.ContentBlock) (int64, error) { return 0, nil }
 	t.Cleanup(func() { streamHooks = old })
 }
 

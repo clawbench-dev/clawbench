@@ -81,7 +81,6 @@ func quietStreamsAll(t *testing.T) {
 	streamHooks.nodePrompt = func(_, _, _, _ string) int64 { return 0 }
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
-	streamHooks.card = func(_, _ string, _ model.ContentBlock) (int64, error) { return 1, nil }
 	t.Cleanup(func() { streamHooks = old })
 }
 
@@ -137,7 +136,7 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	require.NoError(t, insertWorkflow(&Workflow{
-		ID: "wf_flow", ProjectID: projectID, Name: "专家流", Graph: agentGraph("a", "b"),
+		ID: "wf_flow", ProjectID: projectID, Name: "专家流", Graph: withHandoffConfirm(agentGraph("a", "b"), "a"),
 	}))
 
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow", Input: "跑一下"})
@@ -149,10 +148,10 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	require.Equal(t, "专家流 · 第 1 次", titleForSession(t, run.SessionID))
 
 	StartRun(run)
-	// 手动运行默认交互式：第一个节点跑完停在流转确认点。
+	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	got := waitRunSettled(t, run.ID)
-	require.Equal(t, RunWaitingApproval, got.Status, "error=%s", got.Error)
-	require.Equal(t, "待你确认", got.WaitReason)
+	require.Equal(t, RunWaitingInput, got.Status, "error=%s", got.Error)
+	require.Equal(t, "等你回答", got.WaitReason)
 	require.Equal(t, "a", got.CurrentNode)
 
 	// 同一流程改成无人值守再跑一次：不确认，一路跑完两个节点。
@@ -322,7 +321,7 @@ func TestService_CancelRun_Paths(t *testing.T) {
 	require.Equal(t, http.StatusConflict, ge.Status)
 
 	// 等待 / 暂停态直接落 cancelled（含节点会话取消）。
-	for i, st := range []RunStatus{RunWaitingInput, RunWaitingApproval, RunPaused} {
+	for i, st := range []RunStatus{RunWaitingInput, RunPaused} {
 		id := "r_wait_" + string(st)
 		run := &Run{
 			ID: id, WorkflowID: "wf", Snapshot: agentGraph("a"), Status: st,
@@ -511,17 +510,6 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	require.Equal(t, RunWaitingInput, got.Status)
 	require.Equal(t, "等你回答", got.WaitReason)
 
-	approval := &Run{
-		ID: "r_appr", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunPaused,
-		ProjectID: projectID, SessionID: "sess_appr",
-	}
-	approval.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
-	require.NoError(t, insertRun(approval))
-	got, err = ResumeRun(approval.ID)
-	require.NoError(t, err)
-	require.Equal(t, RunWaitingApproval, got.Status)
-	require.Equal(t, "待你确认", got.WaitReason)
-
 	// 普通暂停：未完成节点回 pending 后重新调度，节点跑完。
 	normal := &Run{
 		ID: "r_resume", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunPaused,
@@ -611,7 +599,9 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	require.Equal(t, "继续\n\n第二条", m.State.Manual["a"])
 }
 
-func TestService_ConfirmNode_Paths(t *testing.T) {
+// 用户对交接内容接着聊（不点交接卡）：节点这一轮的最后一条消息带着交接卡，
+// 所以续跑原因记成 "chat"（短提示词开头不同）；只是回答提问则记 "answer"。
+func TestService_AnswerQuestion_ReasonFollowsHandoff(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 	useFakeAgents(t)
@@ -619,90 +609,80 @@ func TestService_ConfirmNode_Paths(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 0, 0, "", false }
-	cardHooks.updateMessageContent = func(int, string) error { return nil }
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
+	// 带着交接卡的那条助手消息。
+	insertNodeMessage(t, "node_chat", handoffBlock("card-c1", "交接内容"))
+	var handoffMsgID int64
+	require.NoError(t, readDB().QueryRow(
+		`SELECT MAX(id) FROM chat_history WHERE session_id = 'node_chat' AND role = 'assistant'`,
+	).Scan(&handoffMsgID))
 
-	_, err = ConfirmNode("missing", "a", "approve", "", "", nil)
-	require.ErrorIs(t, err, errNotFound)
+	withCard := &Run{
+		ID: "r_chat", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ProjectID: projectID, SessionID: "sess_chat", TotalNodes: 1,
+	}
+	withCard.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	require.NoError(t, insertRun(withCard))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: withCard.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		SessionID: "node_chat", MessageID: handoffMsgID,
+	}))
+	got, err := AnswerQuestion(withCard.ID, "a", "再补一段")
+	require.NoError(t, err)
+	require.Equal(t, "chat", got.State.Resume["a"], "对交接内容接着聊 → chat")
+	waitRunSettled(t, withCard.ID)
 
-	notWaiting := &Run{ID: "r_nw", WorkflowID: "wf", Snapshot: confirmGraph(), Status: RunRunning, ProjectID: projectID}
-	require.NoError(t, insertRun(notWaiting))
-	_, err = ConfirmNode(notWaiting.ID, "a", "approve", "", "", nil)
-	require.Error(t, err)
-	var ge *GraphError
-	require.ErrorAs(t, err, &ge)
-	require.Equal(t, http.StatusConflict, ge.Status)
+	// 没有交接卡（只是回答提问）：reason = answer。
+	plain := &Run{
+		ID: "r_plain", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ProjectID: projectID, SessionID: "sess_plain", TotalNodes: 1,
+	}
+	plain.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	require.NoError(t, insertRun(plain))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: plain.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_plain",
+	}))
+	got, err = AnswerQuestion(plain.ID, "a", "选 A")
+	require.NoError(t, err)
+	require.Equal(t, "answer", got.State.Resume["a"])
+	waitRunSettled(t, plain.ID)
+}
 
+func TestService_SubmitHandoff_Paths(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	// SubmitHandoff：没有对应的等待执行 → 拒绝。
+	require.False(t, SubmitHandoff("ghost_session", "card-x"))
+	require.False(t, SubmitHandoff("", ""))
+
+	// 等待态下提交一张不是交接卡的卡 → 拒绝。
 	run := &Run{
-		ID: "r_conf", WorkflowID: "wf", Snapshot: confirmGraph(), Status: RunWaitingApproval,
+		ID: "r_conf", WorkflowID: "wf", Snapshot: handoffGraph(), Status: RunWaitingInput,
 		ProjectID: projectID, SessionID: "sess_conf", TotalNodes: 3,
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	run.State.Verdicts = map[string]bool{"es": true}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingApproval, SessionID: "node_a",
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a",
 	}))
+	require.False(t, SubmitHandoff("node_a", "no-such-card"))
 
-	_, err = ConfirmNode(run.ID, "b", "approve", "", "", nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "node is not waiting for approval")
-
-	_, err = ConfirmNode(run.ID, "a", "explode", "", "", nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unknown action")
-
-	_, err = ConfirmNode(run.ID, "a", "reject", "", "", nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "reject requires a comment")
-
-	// 正常放行：节点成功、出边走通、下游跑完。
-	got, err := ConfirmNode(run.ID, "a", "approve", "", "", nil)
+	// 正常提交：节点成功、出边走通、下游跑完。
+	insertNodeMessage(t, "node_a", handoffBlock("card-a", "a 的交接", "ea"))
+	require.True(t, SubmitHandoff("node_a", "card-a"))
+	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
 	done := waitRunSettled(t, run.ID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
-	// 打回：人工意见进提示词、目标与确认节点一起回到 pending。打回不再有返工
-	// 次数上限（以前有 maxReworks，用完后整条运行直接失败）。
-	reject := &Run{
-		ID: "r_rej", WorkflowID: "wf", Snapshot: confirmGraph(), Status: RunWaitingApproval,
-		ProjectID: projectID, SessionID: "sess_rej", TotalNodes: 3,
-	}
-	reject.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	reject.State.Verdicts = map[string]bool{"es": true}
-	require.NoError(t, insertRun(reject))
-	got, err = ConfirmNode(reject.ID, "a", "reject", "改一下", "s", nil)
-	require.NoError(t, err)
-	require.Equal(t, "改一下", got.State.Manual["s"])
-	require.Equal(t, NodePending, got.State.NodeStatuses["s"])
-	require.Equal(t, NodePending, got.State.NodeStatuses["a"])
-	// 打回不带目标 / 目标不是上游时被拒绝。
-	require.Error(t, func() error {
-		_, e := ConfirmNode(reject.ID, "a", "reject", "改一下", "", nil)
-		return e
-	}())
-	// 打回后 ConfirmNode 会起调度：等它收尾再结束用例，否则下一个用例重置全局库时
-	// 还有调度协程在写（-race 下报 DATA RACE）。
-	waitRunSettled(t, reject.ID)
-
-	// 中止：直接取消。
-	abort := &Run{
-		ID: "r_abort", WorkflowID: "wf", Snapshot: confirmGraph(), Status: RunWaitingApproval,
-		ProjectID: projectID, SessionID: "sess_abort", TotalNodes: 3,
-	}
-	abort.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	require.NoError(t, insertRun(abort))
-	_, err = ConfirmNode(abort.ID, "a", "abort", "", "", nil)
-	require.NoError(t, err)
-	got, _ = getRun(abort.ID)
-	require.Equal(t, RunCancelled, got.Status)
-	waitRunSettled(t, abort.ID)
+	// 同一张卡再提交一次：节点已不在等待态 → 拒绝。
+	require.False(t, SubmitHandoff("node_a", "card-a"))
 }
 
 func TestService_HelperFunctions(t *testing.T) {
@@ -710,19 +690,19 @@ func TestService_HelperFunctions(t *testing.T) {
 	quietStreamsAll(t)
 	useFakeAgents(t)
 
-	g := confirmGraph()
-	require.NoError(t, validateRejectTarget(g, "a", "s"))
-	require.Error(t, validateRejectTarget(g, "a", "ghost"))
+	g := handoffGraph()
 	require.Equal(t, "a", nodeByName(g, "a"))
 	// 没名字的节点回退到 id。
 	noName := Graph{Version: 1, Nodes: []Node{{ID: "x", Type: NodeTypeAgent}}}
 	require.Equal(t, "x", nodeByName(noName, "x"))
 	require.Nil(t, nodeByID(noName, "missing"))
 
-	// 打回一个不存在的目标：只动账本（不 panic），状态里没有目标节点。
+	// appendManual / markResume 只动账本（不 panic）。
 	badRun := &Run{Snapshot: noName, SessionID: "s"}
-	applyReject(badRun, "x", "x", "理由")
-	require.Equal(t, NodePending, badRun.State.NodeStatuses["x"])
+	appendManual(badRun, "x", "理由")
+	markResume(badRun, "x", "chat")
+	require.Equal(t, "理由", badRun.State.Manual["x"])
+	require.Equal(t, "chat", badRun.State.Resume["x"])
 
 	// modelAvailableForAgent：模型列表命中 / 未命中。
 	agent := &model.Agent{ID: "ag", Backend: "claude", Models: []model.AgentModel{{ID: "m1"}}}
@@ -756,11 +736,11 @@ func TestService_HelperFunctions(t *testing.T) {
 	require.NoError(t, err)
 	run := &Run{ID: "r_finish", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, ProjectID: projectID, SessionID: "sess_fin"}
 	require.NoError(t, insertRun(run))
-	finishWaitingRun(run, RunWaitingApproval, "待你确认")
+	finishWaitingRun(run, RunWaitingInput, "等你回答")
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingApproval, got.Status)
-	require.Equal(t, "待你确认", got.WaitReason)
+	require.Equal(t, RunWaitingInput, got.Status)
+	require.Equal(t, "等你回答", got.WaitReason)
 
 	// runProjectPath：有路径用路径，空路径按 project_id 反查。
 	require.Equal(t, "/x", runProjectPath(&Run{ProjectPath: "/x"}))
@@ -879,15 +859,15 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeFailed, row.Status)
 
-	// 等待态：交互模式每个节点成功产出后停在流转确认点 → waiting_approval。
-	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "确认流", Graph: confirmGraph()}
+	// 等待态：交互模式下开着「交接前问我」的节点（a）交出交接卡后停在等待态 → waiting_input。
+	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "交接流", Graph: handoffGraph()}
 	require.NoError(t, insertWorkflow(wf))
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: wf.ID})
 	require.NoError(t, err)
 	require.False(t, run.Unattended, "手动运行默认交互式")
 	StartRun(run)
 	done := waitRunSettled(t, run.ID)
-	require.Equal(t, RunWaitingApproval, done.Status, "error=%s", done.Error)
-	require.Equal(t, "待你确认", done.WaitReason)
-	require.Equal(t, "s", done.CurrentNode)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, "等你回答", done.WaitReason)
+	require.Equal(t, "a", done.CurrentNode)
 }

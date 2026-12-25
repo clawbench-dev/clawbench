@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { builtinCardFor, builtinCardTags, SCHEDULED_TASK_TAG } from '@/utils/builtinCards'
+import { builtinCardFor, builtinCardTags, HANDOFF_TAG, SCHEDULED_TASK_TAG } from '@/utils/builtinCards'
 
 // The platform's own card declaration. It is the frontend half of
 // `internal/cardkit`'s builtin table builtinSpecs: `GET /api/apps/_renderers` sends
@@ -38,5 +38,22 @@ describe('builtinCards — scheduled-task 的规格', () => {
     expect(builtinCardFor('constructor')).toBeNull()
     expect(builtinCardFor('__proto__')).toBeNull()
     expect(builtinCardTags()).toContain('scheduled-task')
+  })
+})
+
+// 交接卡（handoff）：与 Go 侧 internal/cardkit 的 handoff 内置声明对齐（title /
+// fallback / icon / presentation），并自带挂载函数。
+describe('builtinCards — handoff 的规格', () => {
+  it('形状和 Go 侧内置规格一致', () => {
+    const spec = builtinCardFor(HANDOFF_TAG)
+    expect(spec).not.toBeNull()
+    expect(spec!.tag).toBe('handoff')
+    expect(spec!.app).toBe('builtin')
+    expect(spec!.title).toBe('交接')
+    expect(spec!.fallback).toBe('已交接给下一步')
+    expect(spec!.icon).toBe('handoff')
+    expect(spec!.presentation).toBe('inline')
+    expect(typeof spec!.mount).toBe('function')
+    expect(builtinCardTags()).toContain('handoff')
   })
 })

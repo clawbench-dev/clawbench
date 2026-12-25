@@ -14,7 +14,7 @@ export interface RunTrackDot {
 export const MAX_TRACK_DOTS = 8
 
 /** 还在推进、当前节点值得标出来的状态。 */
-const ACTIVE_STATUSES = new Set(['running', 'waiting_input', 'waiting_approval'])
+const ACTIVE_STATUSES = new Set(['running', 'waiting_input'])
 
 /** 停在某个节点上没走完的状态（该点标红）。 */
 const FAILED_STATUSES = new Set(['failed', 'interrupted', 'stale'])

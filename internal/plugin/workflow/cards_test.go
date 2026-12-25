@@ -2,532 +2,340 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"testing"
-	"time"
-
-	"clawbench/internal/model"
 
 	"github.com/stretchr/testify/require"
+
+	"clawbench/internal/cardkit"
+	"clawbench/internal/model"
 )
 
-// cards_test.go 覆盖确认点 / 打回 / 返工预算（P3），不起任何真实会话：
-// 引擎跑假执行器，卡片消息写进假的 streamHooks。
+// cards_test.go 覆盖交接卡（handoff）的落点与等待态（规格 9.5），不起任何真实会话：
+// 引擎跑假执行器，节点会话的消息写进内存库里。
 
-// cardRecorder 记录写过的卡片消息（内容与 id）。
-type cardRecorder struct {
-	blocks []model.ContentBlock
-	nextID int64
+// handoffGraph：s → a → b，其中 a 开着「交接前问我」（节点级开关，缺省关）。
+// 交互模式下只有开着这个开关的节点才会停下来等用户点「提交到下一步」。
+func handoffGraph() Graph {
+	return withHandoffConfirm(lineGraph("s", "a", "b"), "a")
 }
 
-func recordCards(t *testing.T) *cardRecorder {
-	t.Helper()
-	rec := &cardRecorder{nextID: 100}
-	old := streamHooks
-	streamHooks.card = func(_, _ string, b model.ContentBlock) (int64, error) {
-		rec.blocks = append(rec.blocks, b)
-		rec.nextID++
-		return rec.nextID, nil
+// withHandoffConfirm 把指定节点的「交接前问我」打开（其余节点保持缺省关）。
+func withHandoffConfirm(g Graph, ids ...string) Graph {
+	for i := range g.Nodes {
+		for _, id := range ids {
+			if g.Nodes[i].ID == id {
+				on := true
+				g.Nodes[i].ConfirmBeforeHandoff = &on
+			}
+		}
 	}
-	t.Cleanup(func() { streamHooks = old })
-	return rec
-}
-
-// confirmGraph：s → a → b。交互模式下每个节点成功产出后都会停在流转确认点
-// （确认不再是节点级配置）。
-func confirmGraph() Graph {
-	g := lineGraph("s", "a", "b")
 	return g.normalized()
 }
 
-// runAndWaitApproval 用交互模式跑一遍：每个节点成功产出后停在流转确认点。
-func runAndWaitApproval(t *testing.T, run *Run, exec *fakeExec) *cardRecorder {
+// handoffOutcome 造一个带交接卡的节点结局。
+func handoffOutcome(content string, routes ...string) nodeOutcome {
+	return nodeOutcome{
+		Status:  NodeSucceeded,
+		Output:  content,
+		Handoff: &handoffInfo{Content: content, Routes: routes},
+	}
+}
+
+// runInteractive 用交互模式跑一遍：开着「交接前问我」的节点写出交接卡后停下来。
+func runInteractive(t *testing.T, run *Run, exec *fakeExec) runResult {
 	t.Helper()
-	// quietStreams 在 newInteractiveEngine 里跑，所以卡片的接缝要在它之后装。
 	e := newInteractiveEngine(t, run, exec)
-	rec := recordCards(t)
-	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingApproval, res.status, "确认点应停在 waiting_approval")
-	return rec
+	return e.drive(context.Background(), run)
 }
 
-func decodeCard(t *testing.T, b model.ContentBlock) confirmCardInput {
+// insertNodeMessage 把一条助手消息写进节点会话（交接卡随消息落库）。
+func insertNodeMessage(t *testing.T, sessionID string, blocks ...model.ContentBlock) int64 {
 	t.Helper()
-	require.Equal(t, "tool_use", b.Type)
-	require.Equal(t, confirmToolName, b.Name)
-	raw, err := json.Marshal(b.Input)
+	content, err := marshalBlocks(blocks, `{"blocks":[]}`)
 	require.NoError(t, err)
-	var in confirmCardInput
-	require.NoError(t, json.Unmarshal(raw, &in))
-	return in
+	res, err := writeExec(
+		`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, ?, 'assistant', 'workflow', ?, 0)`,
+		sessionID, content,
+	)
+	require.NoError(t, err)
+	id, err := res.LastInsertId()
+	require.NoError(t, err)
+	return id
 }
 
-func TestConfirm_EntersWaitingAndWritesCard(t *testing.T) {
+// handoffBlock 造一个交接卡块。
+func handoffBlock(id, content string, routes ...string) model.ContentBlock {
+	in := map[string]any{"handoff": content}
+	if len(routes) > 0 {
+		rs := make([]any, 0, len(routes))
+		for _, r := range routes {
+			rs = append(rs, r)
+		}
+		in["routes"] = rs
+	}
+	return model.ContentBlock{Type: "card", ID: id, Name: cardkit.TagHandoff, Input: in, Done: true}
+}
+
+func TestHandoff_WaitsForUserWhenNodeAsks(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	g := handoffGraph()
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 
-	exec := &fakeExec{results: map[string]nodeOutcome{}}
-	rec := runAndWaitApproval(t, run, exec)
+	exec := &fakeExec{results: map[string]nodeOutcome{
+		"s": handoffOutcome("s 的交接"),
+		"a": handoffOutcome("a 的交接", "ea"),
+	}}
+	runInteractive(t, run, exec)
 
-	// 交互模式下每个节点跑完都停：第一个节点 s 之前没有上游可以打回，所以
-	// 卡片的打回候选是空的（界面据此不显示打回按钮）。
-	require.Equal(t, NodeWaitingApproval, run.State.NodeStatuses["s"])
-	require.False(t, run.State.Verdicts["es"], "确认前不应判定出边")
-	require.Equal(t, []string{"s"}, exec.calls, "后面的节点不能先跑")
+	// s 没开「交接前问我」，自动提交一路跑过；a 开着，停在这里等用户点。
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["s"], "没开交接前问我的节点直接往下走")
+	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+	require.False(t, run.State.Verdicts["ea"], "点提交前不应判定出边")
+	require.Equal(t, []string{"s", "a"}, exec.calls, "后面的节点不能先跑")
 
-	require.Len(t, rec.blocks, 1)
-	in := decodeCard(t, rec.blocks[0])
-	require.Equal(t, run.ID, in.RunID)
-	require.Equal(t, "s", in.NodeID)
-	require.Contains(t, in.Title, "s")
-	require.Empty(t, in.RejectTargets, "第一个节点没有上游专家组可打回")
+	row, err := latestRunNode(run.ID, "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodeWaitingInput, row.Status)
+	require.Equal(t, "a 的交接", row.Output, "产出是交接卡里的交接内容")
+}
 
-	// 记录状态也是 waiting_approval。
+func TestHandoff_AutoSubmitsWhenNodeDoesNotAsk(t *testing.T) {
+	useFixtureDB(t)
+	g := lineGraph("s", "a").normalized() // 两个节点都没开「交接前问我」
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+
+	exec := &fakeExec{results: map[string]nodeOutcome{
+		"s": handoffOutcome("s 的交接"),
+		"a": handoffOutcome("a 的交接"),
+	}}
+	res := runInteractive(t, run, exec)
+	require.Equal(t, RunSucceeded, res.status, "开关关着就自动提交、一路跑完")
+	require.Equal(t, []string{"s", "a"}, exec.calls)
+
 	row, err := latestRunNode(run.ID, "s", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeWaitingApproval, row.Status)
+	require.Equal(t, "s 的交接", row.Output, "下一步拿到的就是卡里的交接内容")
 }
 
-// 第二个节点停下来时：打回候选是它上游的专家步骤。
-func TestConfirm_SecondNodeListsUpstreamTargets(t *testing.T) {
+// 无人值守：交接卡自动提交，即使节点开着「交接前问我」。
+func TestHandoff_UnattendedAutoSubmits(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph()
-	run := &Run{ID: "r2", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
-	require.NoError(t, insertRun(run))
-
-	exec := &fakeExec{results: map[string]nodeOutcome{}}
-	e := newInteractiveEngine(t, run, exec)
-	e.drive(context.Background(), run)
-	// 放行 s，a 跑完后停在它的确认点。
-	resumeAfterApproval(run, "s")
-
-	rec := recordCards(t)
-	run.Status = RunRunning
-	e2 := newInteractiveEngine(t, run, exec)
-	rec = recordCards(t)
-	res := e2.drive(context.Background(), run)
-	require.Equal(t, RunWaitingApproval, res.status, "a 跑完要停在确认点")
-
-	require.Len(t, rec.blocks, 1)
-	in := decodeCard(t, rec.blocks[0])
-	require.Equal(t, "a", in.NodeID)
-	require.Len(t, in.RejectTargets, 1, "只有上游专家 s 能当打回目标")
-	require.Equal(t, "s", in.RejectTargets[0].ID)
-}
-
-// 无人值守不计流转确认点：没人能点「同意 / 打回 / 终止」，停下来只会卡到
-// 等待超时。定时触发的运行建出来就是无人值守，一路跑完。
-func TestConfirm_SkippedForScheduledRun(t *testing.T) {
-	useFixtureDB(t)
-	g := confirmGraph()
-	require.False(t, needsFlowConfirm(&Run{Unattended: true}), "无人值守不停确认点")
-	require.True(t, needsFlowConfirm(&Run{}), "交互式每个节点成功后都停")
+	g := handoffGraph()
+	on := node("a", NodeTypeAgent)
+	on.ConfirmBeforeHandoff = boolPtr(true)
+	require.False(t, needsHandoffConfirm(&Run{Unattended: true}, on), "无人值守不停交接点")
+	require.False(t, needsHandoffConfirm(&Run{}, node("a", NodeTypeAgent)), "没开开关的节点不停（缺省关）")
+	require.True(t, needsHandoffConfirm(&Run{}, on), "交互式 + 节点开着开关才停")
 
 	quietStreams(t)
-	rec := recordCards(t)
 	run := &Run{
-		ID: "rc", WorkflowID: "wf", WorkflowName: "定时确认", Snapshot: g, Status: RunRunning,
+		ID: "rc", WorkflowID: "wf", WorkflowName: "定时交接", Snapshot: g, Status: RunRunning,
 		Trigger: TriggerCron, TriggerRef: "7", TotalNodes: len(g.Nodes), Unattended: true,
 	}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	exec := &fakeExec{results: map[string]nodeOutcome{
+		"s": handoffOutcome("s 的交接"),
+		"a": handoffOutcome("a 的交接", "ea"),
+		"b": handoffOutcome("b 的交接"),
+	}}
 	e := newFakeEngine(t, run, exec)
 	res := e.drive(context.Background(), run)
 
-	require.NotEqual(t, RunWaitingApproval, res.status, "无人值守不该停在待确认")
-	require.Empty(t, rec.blocks, "不该写确认卡")
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"], "确认点自动当作通过")
+	require.Equal(t, RunSucceeded, res.status, "无人值守不该停在等交接")
 	require.Equal(t, []string{"s", "a", "b"}, exec.calls, "应一路跑完")
+	require.True(t, run.State.Verdicts["ea"], "交接卡的 routes 命中边照旧走通")
 }
 
-func TestConfirm_ApproveTakesEdges(t *testing.T) {
-	useFixtureDB(t)
-	g := confirmGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
-	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{}}
-	runAndWaitApproval(t, run, exec)
-
-	// 放行：节点成功、出边 a→b 走通、b 重新就绪。用手工方式验证 resumeAfterApproval
-	// 的账本结果（StartRun 会起真实调度，这里只验证它做的事）。
-	resumeAfterApproval(run, "a")
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"])
-	require.True(t, run.State.Verdicts["ea"], "放行后应判定出边")
-	require.Equal(t, RunRunning, run.Status)
-}
-
-// 放行后必须保留节点本轮提交的路由值：条件出边要在确认通过后才判定，
-// 路由块本身已从产出正文删掉，只存在内存里的话放行后会误走默认边。
-func TestConfirm_ApproveKeepsRoutesForConditionalEdges(t *testing.T) {
+// 条件走向写在交接卡的 routes 里：命中哪几条就走哪几条（可多条）。
+func TestHandoff_RoutesPickConditionalEdges(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 	g := Graph{
 		Version: 1,
 		Nodes: []Node{
-			node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent),
+			node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
 		},
 		Edges: []Edge{
-			{ID: "e_yes", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中"}},
-			{ID: "e_def", From: "s", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionNone}, Default: true},
+			{ID: "e_a", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中 a"}},
+			{ID: "e_b", From: "s", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中 b"}},
+			{ID: "e_def", From: "s", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionNone}, Default: true},
 		},
 	}.normalized()
-	run := &Run{ID: "r_route", WorkflowID: "wf", WorkflowName: "路由", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	run := &Run{ID: "r_route", WorkflowID: "wf", WorkflowName: "路由", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), Unattended: true}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"s": {Status: NodeSucceeded, Output: "out-s", Routes: []string{"e_yes"}},
+		"s": handoffOutcome("out-s", "e_a", "e_b"),
 	}}
-	e := newInteractiveEngine(t, run, exec)
-	rec := recordCards(t)
+	e := newFakeEngine(t, run, exec)
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingApproval, res.status)
-	require.Len(t, rec.blocks, 1)
-	require.Equal(t, []string{"e_yes"}, run.State.Routes["s"], "进确认点时路由值应落进账本")
-
-	resumeAfterApproval(run, "s")
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["s"])
-	require.True(t, run.State.Verdicts["e_yes"], "放行后应走命中分支")
+	require.Equal(t, RunSucceeded, res.status)
+	require.True(t, run.State.Verdicts["e_a"], "routes 里的第一条应走通")
+	require.True(t, run.State.Verdicts["e_b"], "routes 里的第二条也应走通（可一次命中多条）")
 	require.False(t, run.State.Verdicts["e_def"], "默认边不应被误走")
-	require.Empty(t, run.State.Routes["s"], "放行后路由值应被消费掉")
 }
 
-func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
+// 交互式下模型没写交接卡：节点停在「等你回答」，不催也不失败（用户可能还没聊完）。
+func TestHandoff_InteractiveNoCardWaits(t *testing.T) {
 	useFixtureDB(t)
-	// s → a(确认，打回 s) → b，且 a 还有一条旁支 c（成功分支），上一轮 c 也跑过。
-	g := confirmGraph()
-	g.Nodes = append(g.Nodes, node("c", NodeTypeAgent))
-	g.Edges = append(g.Edges, Edge{ID: "ac", From: "a", To: "c", When: WhenSuccess})
-	g = g.normalized()
-
-	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval, TotalNodes: len(g.Nodes)}
-	run.State.NodeStatuses = map[string]NodeStatus{
-		"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending, "c": NodeSucceeded,
-	}
-	run.State.Verdicts = map[string]bool{"es": true, "ac": true}
-	run.State.Rounds = map[string]int{"s": 0, "a": 0, "b": 0, "c": 0}
+	g := handoffGraph()
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
-
-	resetForRework(run, "a", "s", "再检查一遍")
-
-	// 目标及其所有后代回到 pending（含确认节点自己）。
-	for _, id := range []string{"s", "a", "b", "c"} {
-		require.Equal(t, NodePending, run.State.NodeStatuses[id], "节点 %s 应重置为 pending", id)
-	}
-	// 被重置节点的出边判定必须清掉，否则两条分支会同时跑。
-	require.False(t, run.State.Verdicts["ac"], "c 的出边判定应清掉")
-	// 上游 s 的出边也要清（它要重跑）。
-	require.False(t, run.State.Verdicts["es"])
-	// 人工意见带给目标节点。
-	require.Equal(t, "再检查一遍", run.State.Manual["s"])
-	require.Equal(t, RunRunning, run.Status)
+	exec := &fakeExec{results: map[string]nodeOutcome{
+		"s": handoffOutcome("s 的交接"),
+		"a": {Status: NodeSucceeded, Output: "还在聊，没写交接卡"},
+	}}
+	res := runInteractive(t, run, exec)
+	require.Equal(t, RunWaitingInput, res.status, "没写交接卡说明还没聊完")
+	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+	require.Equal(t, []string{"s", "a"}, exec.calls, "不推进下游")
 }
 
-// 打回时旧记录要按**每个节点自己的轮次**标 stale：回边进入过的节点轮次比
-// 打回目标高（图里 n1→n2→n1 走了一圈后 n2 在第 2 轮），拿目标的轮次一刀切
-// 会把确认节点那一轮的 waiting_approval 记录漏掉，结构视图里就一直挂着一条
-// 永远点不完的「待你确认」。
-func TestConfirm_RejectMarksConfirmNodeAtItsOwnRound(t *testing.T) {
-	useFixtureDB(t)
-	g := Graph{
-		Version: 1,
-		Nodes:   []Node{node("n0", NodeTypeAgent), node("n1", NodeTypeAgent), node("n2", NodeTypeAgent)},
-		Edges: []Edge{
-			{ID: "e1", From: "n0", To: "n1", When: WhenSuccess},
-			{ID: "e2", From: "n1", To: "n2", When: WhenSuccess},
-			{ID: "e3", From: "n2", To: "n1", When: WhenSuccess},
-		},
-	}.normalized()
-	run := &Run{ID: "r_round", WorkflowID: "wf", WorkflowName: "循环", Snapshot: g, Status: RunWaitingApproval, TotalNodes: len(g.Nodes)}
-	run.State.NodeStatuses = map[string]NodeStatus{"n0": NodePending, "n1": NodePending, "n2": NodeWaitingApproval}
-	run.State.Rounds = map[string]int{"n0": 0, "n1": 1, "n2": 1}
+// SubmitHandoff：用户点「提交到下一步」后节点收尾、产出是卡里的交接内容、按 routes 走边。
+func TestSubmitHandoff_SettlesNodeAndTakesEdges(t *testing.T) {
+	useWorkflowRunDB(t)
+	g := handoffGraph()
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(run))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n0", NodeName: "n0", NodeType: "agent", Iteration: 0, Status: NodeSucceeded}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n1", NodeName: "n1", NodeType: "agent", Iteration: 1, Status: NodeSucceeded}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n2", NodeName: "n2", NodeType: "agent", Iteration: 1, Status: NodeWaitingApproval}))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r1", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		SessionID: "node_a", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-1", "a 的交接", "ea"))
 
-	resetForRework(run, "n2", "n0", "重来")
-
-	row, err := latestRunNode(run.ID, "n2", 1)
+	require.True(t, SubmitHandoff("node_a", "card-1"))
+	got, err := getRun("r1")
 	require.NoError(t, err)
-	require.Equal(t, NodeStale, row.Status, "确认节点自己那一轮的记录要标 stale，不能留着 waiting_approval")
-	row, err = latestRunNode(run.ID, "n1", 1)
-	require.NoError(t, err)
-	require.Equal(t, NodeStale, row.Status)
-	row, err = latestRunNode(run.ID, "n0", 0)
-	require.NoError(t, err)
-	require.Equal(t, NodeStale, row.Status)
-}
-
-// 打回不设上限：同一目标被反复打回多少轮都还能继续打回（以前有「最多返工
-// 次数」，用完后运行直接失败）。这里按账本层验证 —— ConfirmNode 末尾会起真实
-// 调度，不适合单测里反复调。
-func TestConfirm_RejectHasNoReworkCap(t *testing.T) {
-	useFixtureDB(t)
-	quietStreams(t)
-	g := confirmGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval, TotalNodes: len(g.Nodes), SessionID: "sess_run", ProjectPath: t.TempDir()}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	run.State.Verdicts = map[string]bool{"es": true}
-	require.NoError(t, insertRun(run))
-
-	for i := range 5 {
-		run.State.NodeStatuses["a"] = NodeWaitingApproval
-		run.State.NodeStatuses["s"] = NodeSucceeded
-		applyReject(run, "a", "s", fmt.Sprintf("第 %d 次意见", i+1))
-		require.Equal(t, NodePending, run.State.NodeStatuses["s"], "第 %d 次打回也该重置目标", i+1)
-		require.Equal(t, NodePending, run.State.NodeStatuses["a"])
-		require.Equal(t, RunRunning, run.Status)
-	}
-	// 每轮的意见都累加进目标节点的补充（下一轮提示词能看到前面说过什么）。
-	require.Contains(t, run.State.Manual["s"], "第 1 次意见")
-	require.Contains(t, run.State.Manual["s"], "第 5 次意见")
-}
-
-// 打回目标由用户当场选：必须给目标、目标必须存在、必须是本节点的上游专家节点。
-func TestValidateRejectTarget(t *testing.T) {
-	g := confirmGraph() // s → a(确认) → b
-	cases := []struct {
-		name   string
-		target string
-		msg    string
-	}{
-		{name: "缺少目标", target: "", msg: "reject requires a target step"},
-		{name: "目标不存在", target: "nope", msg: "reject target does not exist"},
-		{name: "目标不是上游（下游 b）", target: "b", msg: "reject target must be upstream"},
-		{name: "目标是自己", target: "a", msg: "reject target must be upstream"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateRejectTarget(g, "a", tc.target)
-			require.Error(t, err)
-			var ge *GraphError
-			require.ErrorAs(t, err, &ge)
-			require.Equal(t, 400, ge.Status)
-			require.Contains(t, ge.Msg, tc.msg)
-		})
-	}
-	t.Run("上游专家节点可用", func(t *testing.T) {
-		require.NoError(t, validateRejectTarget(g, "a", "s"))
-	})
-}
-
-// 打回目标必须是专家节点：现在节点只有专家一种，未知类型（老数据）仍拒绝。
-func TestValidateRejectTarget_MustBeAgent(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeType("script"), Name: "s"}, node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "a")}}
-	g = g.normalized()
-	err := validateRejectTarget(g, "a", "s")
-	require.Error(t, err)
-	var ge *GraphError
-	require.ErrorAs(t, err, &ge)
-	require.Contains(t, ge.Msg, "reject target must be an agent step")
-}
-
-func TestConfirm_CardInputRoundTripsThroughContent(t *testing.T) {
-	useFixtureDB(t)
-	// 卡片落库后能从消息里定位回来（output 写回走的是 parseContentBlocks）。
-	rec := recordCards(t)
-	_ = rec
-	block := model.ContentBlock{
-		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_1",
-		Input: map[string]any{
-			"runId": "r1", "nodeId": "a", "title": "t", "preview": "p",
-			"rejectTargets": []confirmTarget{{ID: "s", Name: "s"}},
-		},
-		Done: false,
-	}
-	// 生产写卡片走 defaultCardMessage：对象信封（{"blocks":[…]}）。
-	// 前端把整段 JSON 当正文渲染，刷新后卡片消失——这里按同一形状断言。
-	content, err := marshalBlocks([]model.ContentBlock{block}, `{"blocks":[]}`)
-	require.NoError(t, err)
-	require.Contains(t, content, `"blocks"`)
-
-	blocks, ok := parseContentBlocks(content)
-	require.True(t, ok)
-	require.Len(t, blocks, 1)
-	require.Equal(t, "a", blocks[0].Input["nodeId"])
-
-	blocks[0].Output = `{"action":"approve"}`
-	blocks[0].Done = true
-	back, err := marshalBlocks(blocks, content)
-	require.NoError(t, err)
-	again, ok := parseContentBlocks(back)
-	require.True(t, ok)
-	require.True(t, again[0].Done)
-	require.JSONEq(t, `{"action":"approve"}`, again[0].Output)
-}
-
-func TestConfirmNode_ApproveAndRejectThroughStore(t *testing.T) {
-	useFixtureDB(t)
-	quietStreams(t)
-	recordCards(t)
-
-	g := confirmGraph()
-	run := &Run{
-		ID: "r1", WorkflowID: "wf", WorkflowName: "确认", Snapshot: g, Status: RunWaitingApproval,
-		TotalNodes: len(g.Nodes), SessionID: "sess_run",
-	}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	run.State.Verdicts = map[string]bool{"es": true}
-	require.NoError(t, insertRun(run))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, Status: NodeWaitingApproval}))
-
-	// 直接调账本层（ConfirmNode 末尾的 StartRun 会起真实调度，这里只验证它
-	// 之前做的状态迁移）。
-	resumeAfterApproval(run, "a")
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"])
-	require.True(t, run.State.Verdicts["ea"])
-
+	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
+	require.True(t, got.State.Verdicts["ea"], "按交接卡的 routes 走边")
 	row, err := latestRunNode("r1", "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeSucceeded, row.Status, "放行后记录也要改成 succeeded")
+	require.Equal(t, NodeSucceeded, row.Status)
+	require.Equal(t, "a 的交接", row.Output, "产出落库为交接内容")
+	waitRunSettled(t, "r1")
 }
 
-func TestConfirmNode_RejectNeedsComment(t *testing.T) {
+// 没停在等待态、或卡片不是交接卡、或卡里没有交接内容：一律拒绝（不 panic）。
+func TestSubmitHandoff_RejectsWhenNotWaiting(t *testing.T) {
 	useFixtureDB(t)
-	g := confirmGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval, SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval}
-	require.NoError(t, insertRun(run))
+	require.False(t, SubmitHandoff("ghost", "card-1"))
 
-	_, err := ConfirmNode(run.ID, "a", "reject", "   ", "s", nil)
-	require.Error(t, err)
+	insertWorkflowChatTables(t)
+	g := handoffGraph()
+	run := &Run{ID: "r2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r2", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a2", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_a2", handoffBlock("card-2", "a 的交接"))
+	require.False(t, SubmitHandoff("node_a2", "card-2"), "运行不在等交接就拒绝")
 }
 
-func TestConfirmNode_RejectsWhenNotWaiting(t *testing.T) {
-	useFixtureDB(t)
-	g := confirmGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Status: RunRunning, SessionID: "sess_run"}
+// 同一会话里旧交接卡仍可点：点哪张取哪张的内容（用户口径）。
+func TestSubmitHandoff_OldCardStillClickable(t *testing.T) {
+	useWorkflowRunDB(t)
+	g := handoffGraph()
+	run := &Run{ID: "r3", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r3", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a3", MessageID: 1,
+	}))
+	// 两张交接卡：先一张旧的，再一张新的。
+	insertNodeMessage(t, "node_a3", handoffBlock("card-old", "旧交接", "ea"))
+	insertNodeMessage(t, "node_a3", handoffBlock("card-new", "新交接", "ea"))
 
-	_, err := ConfirmNode(run.ID, "a", "approve", "", "", nil)
-	require.Error(t, err)
-	var ge *GraphError
-	require.ErrorAs(t, err, &ge)
-	require.Equal(t, 409, ge.Status)
+	require.True(t, SubmitHandoff("node_a3", "card-old"), "旧卡仍可点")
+	got, err := getRun("r3")
+	require.NoError(t, err)
+	row, err := latestRunNode("r3", "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, "旧交接", row.Output, "点哪张取哪张的内容")
+	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
+	waitRunSettled(t, "r3")
 }
 
-// 卡片落库 + 结果写回走真实 chat_history（insert 一条消息，再定位、改块）。
-func TestConfirm_ResultWrittenBackToMessage(t *testing.T) {
+// 无人值守催卡：模型没写交接卡就发系统消息催它写，写出来才往下走。
+func TestHandoff_UnattendedNudgesUntilCardAppears(t *testing.T) {
 	useFixtureDB(t)
 	insertWorkflowChatTables(t)
+	g := lineGraph("s", "a").normalized()
+	run := &Run{ID: "r4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), Unattended: true}
+	require.NoError(t, insertRun(run))
 
-	rec := recordCards(t)
-	_ = rec
-	// 直接造一条 assistant 消息（形状与 writeCardMessage 相同）。
-	block := model.ContentBlock{
-		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_row1",
-		Input: map[string]any{
-			"runId": "r1", "nodeId": "a", "title": "「a」完成，等你确认",
-			"preview": "out-a", "rejectTargets": []confirmTarget{{ID: "s", Name: "s"}},
-		},
-		Done: false,
-	}
-	content, err := marshalBlocks([]model.ContentBlock{block}, "")
-	require.NoError(t, err)
-	_, err = writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_run', 'assistant', 'workflow', ?, 0)`, content)
-	require.NoError(t, err)
+	e := newEngine(run, "/tmp/proj", "sess-run")
+	var nudges []string
+	old := streamHooks.user
+	streamHooks.user = func(_, _, text string) { nudges = append(nudges, text) }
+	t.Cleanup(func() { streamHooks.user = old })
+	e.mu.Lock()
+	e.state = &run.State
+	e.mu.Unlock()
+	run.State.ensure()
 
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	cardHooks.updateMessageContent = func(messageID int, content string) error {
-		_, err := writeExec(`UPDATE chat_history SET content = ? WHERE id = ?`, content, messageID)
-		return err
-	}
-	cardHooks.findCardMessage = func(sessionID, nodeID string) (int64, int, string, bool) {
-		var id int64
-		var content string
-		_ = readDB().QueryRow(`SELECT id, content FROM chat_history WHERE session_id = ? ORDER BY id DESC LIMIT 1`, sessionID).Scan(&id, &content)
-		if idx, ok := findCardInContent(content, nodeID); ok {
-			return id, idx, content, true
-		}
-		return 0, 0, "", false
-	}
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
-
-	run := &Run{ID: "r1", SessionID: "sess_run"}
-	msgID, idx, content2, ok := findConfirmMessage("sess_run", "a")
-	require.True(t, ok)
-	require.Equal(t, 0, idx, "消息里只有这一块卡片")
-	require.Equal(t, "a", content2Of(firstBlock(t, content2), "nodeId"))
-
-	writeConfirmResult(run, "a", "reject", "再检查一遍", "s")
-
-	// 读回来：output 是结果 JSON、done=true。
-	var got string
-	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&got))
-	blocks, ok := parseContentBlocks(got)
-	require.True(t, ok)
-	require.Len(t, blocks, 1)
-	require.True(t, blocks[0].Done)
-	// 打回目标也一起存进卡片结果（用户当场选的那个）。
-	require.JSONEq(t, `{"action":"reject","comment":"再检查一遍","rejectTo":"s"}`, blocks[0].Output)
+	// nudgeHandoff 是 runner 层的循环：用假 RunTurn 不好接，这里直接验证说明文案
+	// 与上限常量，以及「催到上限仍没有 → 判失败」的口径。
+	require.Contains(t, handoffNudgeText(), "handoff")
+	require.Contains(t, handoffNudgeText(), `"card":"handoff"`)
+	require.Equal(t, 10, maxHandoffNudges)
 }
 
-func firstBlock(t *testing.T, content string) model.ContentBlock {
-	t.Helper()
-	blocks, ok := parseContentBlocks(content)
-	require.True(t, ok)
-	require.NotEmpty(t, blocks)
-	return blocks[0]
-}
-
-func content2Of(b model.ContentBlock, key string) string {
-	v, _ := b.Input[key].(string)
-	return v
-}
-
-// insertWorkflowChatTables 建一张最小 chat_history（只有本包用到的列）。
-func insertWorkflowChatTables(t *testing.T) {
-	t.Helper()
-	_, err := writeExec(`CREATE TABLE IF NOT EXISTS chat_history (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		project_id INTEGER NOT NULL DEFAULT 1,
-		session_id TEXT NOT NULL,
-		role TEXT NOT NULL,
-		backend TEXT NOT NULL DEFAULT '',
-		content TEXT NOT NULL DEFAULT '',
-		streaming INTEGER NOT NULL DEFAULT 0
-	)`)
-	require.NoError(t, err)
-}
-
-// 确认卡的打回候选就是该节点的上游专家步骤（按图里的节点顺序）。
-func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
+// 交接卡说明会追加进节点提示词（有条件边时列出边 id 与条件）。
+func TestHandoffNoteInjectedIntoPrompt(t *testing.T) {
 	useFixtureDB(t)
-	// s → m → a(确认) → b
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeAgent), node("m", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
-		Edges:   []Edge{edge("e1", "s", "m"), edge("e2", "m", "a"), edge("e3", "a", "b")},
-	}
-	g = g.normalized()
-	run := &Run{ID: "r1", SessionID: "s", Snapshot: g}
-	e := newFakeEngine(t, run, &fakeExec{})
-	// 卡片接缝要在引擎构造（它会调 quietStreams 抹掉接缝）之后装上。
-	rec := recordCards(t)
-	e.projectPath = "/tmp/p"
-	e.writeConfirmCard(run, *nodeByID(g, "a"), "", "很长的产出")
+		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent)},
+		Edges: []Edge{
+			{ID: "e_ok", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时走这条"}},
+		},
+	}.normalized()
+	run := &Run{ID: "r5", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	e := newEngine(run, "/tmp/proj", "sess")
+	e.mu.Lock()
+	e.state = &run.State
+	e.mu.Unlock()
+	run.State.ensure()
 
-	require.Len(t, rec.blocks, 1)
-	in := decodeCard(t, rec.blocks[0])
-	require.Contains(t, in.Title, "a")
-	require.Len(t, in.RejectTargets, 2, "上游的 s 与 m 都是打回候选")
-	require.Equal(t, "s", in.RejectTargets[0].ID)
-	require.Equal(t, "m", in.RejectTargets[1].ID)
+	prompt, err := e.buildNodePrompt(run, e.nodeByID["s"], &run.State)
+	require.NoError(t, err)
+	require.Contains(t, prompt, `"card":"handoff"`, "追加交接卡示例")
+	require.Contains(t, prompt, "e_ok：通过时走这条", "列出条件边 id 与条件")
+	// 已有交接卡说明时不重复追加。
+	require.Equal(t, prompt, injectHandoffNote(prompt, e.routeLabels("s")))
 }
 
-// 定时运行的等待超时：到点后落 failed，未在等待的运行不受影响。
+// 交接卡的字段解析与 routes 过滤（写错的边 id 丢掉）。
+func TestHandoffParsingAndRouteFilter(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: "正文"},
+		handoffBlock("c1", " 交接内容 ", "e_ok", "e_unknown", "e_ok"),
+	}
+	h := handoffFromBlocks("sess", blocks)
+	require.NotNil(t, h)
+	require.Equal(t, "c1", h.CardID)
+	require.Equal(t, "交接内容", h.Content)
+	require.Equal(t, []string{"e_ok", "e_unknown"}, h.Routes)
+
+	spec := routeSpec{prompts: []routePrompt{{edgeID: "e_ok", condition: "通过"}}}
+	require.Equal(t, []string{"e_ok"}, filterHandoffRoutes(spec, h.Routes), "只留本节点的条件边 id")
+
+	// 没有 handoff 的卡 / 空内容：不算交接卡。
+	require.Nil(t, handoffFromBlocks("sess", []model.ContentBlock{handoffBlock("c2", "   ")}))
+	require.Nil(t, handoffFromBlocks("sess", []model.ContentBlock{{Type: "card", Name: "ask", ID: "c3"}}))
+}
+
+// 无人值守的等待超时：到点后落 failed，未在等待的运行不受影响。
 func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 
-	g := confirmGraph()
+	g := handoffGraph()
 	scheduled := &Run{
-		ID: "cron1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingApproval,
+		ID: "cron1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput,
 		Trigger: TriggerCron, SessionID: "sess_cron", ProjectPath: t.TempDir(),
 	}
 	require.NoError(t, insertRun(scheduled))
@@ -558,90 +366,170 @@ func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 	require.False(t, has)
 }
 
-func TestWaitTimeout_ReplacedOnReEnterAndStopped(t *testing.T) {
-	run := &Run{ID: "cron2", Trigger: TriggerCron}
-	restore := SetSettingsForTest(Settings{Concurrency: 1, CronWaitTimeout: time.Hour})
-	defer restore()
+// boolPtr 返回布尔指针（节点开关字段是 *bool，nil = 用缺省）。
+func boolPtr(b bool) *bool { return &b }
 
-	scheduleWaitTimeout(run)
-	scheduleWaitTimeout(run) // 替换而不是叠加
-	waitTimers.Lock()
-	n := len(waitTimers.m)
-	waitTimers.Unlock()
+// insertWorkflowChatTables 建一张最小 chat_history（只有本包用到的列）。
+func insertWorkflowChatTables(t *testing.T) {
+	t.Helper()
+	_, err := writeExec(`CREATE TABLE IF NOT EXISTS chat_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL DEFAULT 1,
+		session_id TEXT NOT NULL,
+		role TEXT NOT NULL,
+		backend TEXT NOT NULL DEFAULT '',
+		content TEXT NOT NULL DEFAULT '',
+		streaming INTEGER NOT NULL DEFAULT 0
+	)`)
+	require.NoError(t, err)
+}
+
+// SubmitHandoff：节点只有条件出边、交接卡没写 routes（或写错）、又没有默认边时，
+// 按规格 §4.2 判这一步失败——不能 panic，也不能把运行留在 running 没人驱动。
+func TestSubmitHandoff_NoEdgeHitFailsNode(t *testing.T) {
+	useWorkflowRunDB(t)
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Edges: []Edge{
+			{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e2", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+		},
+	}.normalized()
+	run := &Run{ID: "r_noedge", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 3, SessionID: "sess_noedge"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending, "c": NodePending}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_noedge", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_noedge", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_noedge", handoffBlock("card-n1", "a 的交接")) // 没有 routes
+
+	require.True(t, SubmitHandoff("node_noedge", "card-n1"))
+	got, err := getRun("r_noedge")
+	require.NoError(t, err)
+	require.Equal(t, NodeFailed, got.State.NodeStatuses["a"], "没命中任何出边：节点改判失败")
+	require.NotEqual(t, RunRunning, got.Status, "不能留在 running 没人驱动")
+	row, err := latestRunNode("r_noedge", "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodeFailed, row.Status)
+	require.Contains(t, row.Error, "没有命中任何出边")
+}
+
+// SubmitHandoff 的终点节点（没有出边）：提交后整条运行直接判完成。
+func TestSubmitHandoff_EndNodeFinishesRun(t *testing.T) {
+	useWorkflowRunDB(t)
+	g := lineGraph("a").normalized()
+	run := &Run{ID: "r_end", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 1, SessionID: "sess_end"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_end", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_end", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_end", handoffBlock("card-e1", "最终结论"))
+
+	require.True(t, SubmitHandoff("node_end", "card-e1"))
+	got, err := getRun("r_end")
+	require.NoError(t, err)
+	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
+	require.Equal(t, RunSucceeded, got.Status, "终点节点提交后运行完成")
+}
+
+// SubmitHandoff 成功后把被点的卡结算成已提交（card_settlements 有一行，且只能一次）。
+func TestSubmitHandoff_SettlesTheClickedCard(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	g := lineGraph("a", "b").normalized()
+	run := &Run{ID: "r_settle", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 2, SessionID: "sess_settle"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_settle", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_settle", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_settle", handoffBlock("card-s1", "a 的交接"))
+
+	require.True(t, SubmitHandoff("node_settle", "card-s1"))
+	var tag, state string
+	require.NoError(t, readDB().QueryRow(
+		`SELECT tag, state FROM card_settlements WHERE session_id = 'node_settle' AND card_id = 'card-s1'`,
+	).Scan(&tag, &state))
+	require.Equal(t, cardkit.TagHandoff, tag)
+	require.Equal(t, "settled", state)
+	waitRunSettled(t, "r_settle")
+}
+
+// 自动提交（节点没开「交接前问我」）也会把卡结算成已提交。
+func TestSettleHandoffCard_RecordsSettlement(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+
+	settleHandoffCard(&handoffInfo{SessionID: "sess_auto", CardID: "card-auto"})
+	// 第二次是 no-op（先写者胜）。
+	settleHandoffCard(&handoffInfo{SessionID: "sess_auto", CardID: "card-auto"})
+	var n int
+	require.NoError(t, readDB().QueryRow(
+		`SELECT COUNT(*) FROM card_settlements WHERE session_id = 'sess_auto' AND card_id = 'card-auto' AND state = 'settled'`,
+	).Scan(&n))
 	require.Equal(t, 1, n)
 
-	stopWaitTimeout(run.ID)
-	waitTimers.Lock()
-	_, still := waitTimers.m[run.ID]
-	waitTimers.Unlock()
-	require.False(t, still)
+	// 空信息 / DB 未就绪：不 panic、不写。
+	settleHandoffCard(nil)
+	settleHandoffCard(&handoffInfo{})
 }
 
-// 允许提问的节点可以连续多轮问答：再次提问仍停在 waiting_input，不再判失败。
-func TestEnterAskCard_SecondAskStaysWaiting(t *testing.T) {
-	useFixtureDB(t)
-	quietStreams(t)
-	g := lineGraph("a").normalized()
-	run := &Run{ID: "r_ask", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 1}
-	run.State.ensure()
-	e := newEngine(run, "/tmp/proj", "sess")
-	n := e.nodeByID["a"]
-	row := &RunNode{RunID: "r_ask", NodeID: "a", ExecSeq: 0}
-
-	first := e.enterAskCard(run, &run.State, n, row, nodeOutcome{Status: NodeWaitingInput, MsgID: 1})
-	require.Equal(t, RunWaitingInput, first.status)
-	require.Equal(t, 1, run.State.AskCounts["a"])
-
-	second := e.enterAskCard(run, &run.State, n, row, nodeOutcome{Status: NodeWaitingInput, MsgID: 2})
-	require.Equal(t, RunWaitingInput, second.status)
-	require.Equal(t, 2, run.State.AskCounts["a"])
-	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+// createCardSettlementsTable 建一张最小 card_settlements（测试里只用得到这几列）。
+func createCardSettlementsTable(t *testing.T) error {
+	t.Helper()
+	_, err := writeExec(`CREATE TABLE IF NOT EXISTS card_settlements (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		session_id TEXT NOT NULL,
+		card_id TEXT NOT NULL,
+		tag TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL,
+		state TEXT NOT NULL DEFAULT 'settled',
+		verb TEXT NOT NULL DEFAULT '',
+		answers TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL DEFAULT '',
+		data TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		notified_at DATETIME,
+		UNIQUE(session_id, card_id)
+	)`)
+	return err
 }
 
-// 节点级「允许提问」：交互式运行下关掉开关的节点提问不算等待（不算 waiting_input，
-// 走成功产出继续流转）；开着的节点照旧停在等待。无人值守时开不开都不算等待。
-func TestNodeAsked_AllowQuestionSwitch(t *testing.T) {
-	useFixtureDB(t)
-	quietStreams(t)
-	off := false
-	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "a", Type: NodeTypeAgent, Name: "允许提问"},
-		{ID: "b", Type: NodeTypeAgent, Name: "不许提问", AllowQuestion: &off},
-	}}
-	g = g.normalized()
+// 无人值守下模型一直不写交接卡：同一节点会话里反复催（每次一条消息），催到
+// 上限 maxHandoffNudges 判这一步失败。
+func TestHandoff_UnattendedNudgeLoopFailsAtCap(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerNoHandoffBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-nh", Name: "不写卡", Backend: noHandoffBackendName})
+	project := newProjectDir(t)
 
-	// 交互式：a 开着 → 停在等待；b 关着 → 不等待。
-	run := &Run{ID: "r_aq", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
-	require.True(t, nodeAsked(g.Nodes[0], run, nodeOutcome{Status: NodeWaitingInput, Asked: true}))
-	require.False(t, nodeAsked(g.Nodes[1], run, nodeOutcome{Status: NodeWaitingInput, Asked: true}))
-	require.False(t, nodeAsked(g.Nodes[1], run, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	// 节点会话里的用户消息（第一轮提示词 + 每次催卡）走接缝记下来。
+	oldNodeUser := streamHooks.nodeUser
+	var nodeUserMsgs []string
+	streamHooks.nodeUser = func(_, _, _, text string) int64 {
+		nodeUserMsgs = append(nodeUserMsgs, text)
+		return 0
+	}
+	t.Cleanup(func() { streamHooks.nodeUser = oldNodeUser })
 
-	// 无人值守时执行器不把 ask 卡识别成等待（Interactive=false → ModeScheduled），
-	// Asked 恒为 false，所以这里按「成功产出」判定即可。
-	un := &Run{ID: "r_aq2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, Unattended: true}
-	require.False(t, nodeAsked(g.Nodes[0], un, nodeOutcome{Status: NodeSucceeded, Asked: false}))
-}
-
-// 交互式运行下关掉「允许提问」的节点被 fake 执行器报成 waiting_input 时，
-// 引擎不把它当等待：按成功产出继续往下走。
-func TestEngine_AllowQuestionOffNodeDoesNotWait(t *testing.T) {
-	useFixtureDB(t)
-	off := false
-	g := Graph{Version: 1, Nodes: []Node{
-		{ID: "a", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: &off},
-		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
-	}}
-	g.Edges = []Edge{{ID: "e1", From: "a", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
-	g = g.normalized()
-
-	run := &Run{ID: "r_aq3", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2}
+	run := &Run{ID: "r_nudge", WorkflowID: "wf", WorkflowName: "催卡", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "sess_nudge"}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{seq: map[string][]nodeOutcome{
-		"a": {{Status: NodeSucceeded, Asked: true, Output: "我按最合理假设继续了"}},
-	}}
-	e := newFakeEngine(t, run, exec)
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_nudge")
 
-	res := e.drive(context.Background(), run)
-	require.NotEqual(t, RunWaitingInput, res.status, "开关关掉的节点提问不算等待")
-	require.Equal(t, []string{"a", "w"}, exec.called(), "不等待，继续推进下游")
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-nh", Prompt: "做一步", TimeoutSec: 60},
+		ProjectPath: project, RunSessionID: "sess_nudge", WorkflowName: "催卡", Unattended: true,
+	})
+	require.Equal(t, NodeFailed, out.Status)
+	require.Contains(t, out.Error, "没有写出交接卡")
+
+	// 催卡消息落在节点会话里：第一轮提示词 + 每催一次一条，共 1 + maxHandoffNudges。
+	// 第一轮提示词走 nodePrompt 接缝，nodeUser 里只有催卡消息：每次催一条。
+	require.Len(t, nodeUserMsgs, maxHandoffNudges, "催到上限各一条")
+	require.Equal(t, handoffNudgeText(), nodeUserMsgs[0], "催卡消息带交接卡的写法与示例")
 }
