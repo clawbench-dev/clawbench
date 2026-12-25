@@ -43,6 +43,14 @@
         <!-- 暂停 / 继续 / 取消：整条运行的控制。三颗都在这里，底部不再有操作栏。 -->
         <span v-if="run" class="wf-run-controls">
           <button
+            v-if="showStart"
+            type="button"
+            class="wf-run-ctl-btn is-primary"
+            data-action="workflow-run-start"
+            :disabled="ctlBusy"
+            @click="doStart"
+          >{{ t('workflow.run.startWithoutInput') }}</button>
+          <button
             v-if="showResume"
             type="button"
             class="wf-run-ctl-btn is-primary"
@@ -120,6 +128,7 @@ import {
   runStatusKey,
   runStatusTone,
   setRunUnattended,
+  startPendingRun,
   type WorkflowRun,
 } from './api'
 
@@ -211,11 +220,29 @@ const canToggleMode = computed(() => !!run.value && !isTerminalStatus(run.value.
 const modeBusy = ref(false)
 const ctlBusy = ref(false)
 
+/** 还没开始跑（等用户填初始输入）：状态条上给一个「不填，直接开始」。 */
+const showStart = computed(() => run.value?.status === 'pending')
+
+async function doStart() {
+  const r = run.value
+  if (!r || ctlBusy.value) return
+  ctlBusy.value = true
+  try {
+    await startPendingRun(r.id, '')
+    await reload(true)
+  } catch (err) {
+    appLog.w(TAG, 'start run failed', err)
+  } finally {
+    ctlBusy.value = false
+  }
+}
+
 /** 停/继/取消的可显示性：与服务端状态机一致（终态不再有动作）。 */
 const showPause = computed(() => {
   const s = run.value?.status
   // 暂停态下「暂停」是打断节点追问，那归节点视图自己的停止按钮；这里只负责整条运行。
-  return s === 'pending' || s === 'running' || s === 'waiting_input' || s === 'interrupted'
+  // 待开始（等用户填初始输入）时没有可暂停的调度：状态条上给的是「不填，直接开始」。
+  return s === 'running' || s === 'waiting_input' || s === 'interrupted'
 })
 const showResume = computed(() => {
   const s = run.value?.status
@@ -234,6 +261,7 @@ const waitingHint = computed(() => {
       ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
       : t('workflow.run.waitingInputOverviewNoNode')
   }
+  if (r.status === 'pending') return t('workflow.run.pendingHint')
   if (r.status === 'paused') return t('workflow.run.pausedHint')
   if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
   return ''

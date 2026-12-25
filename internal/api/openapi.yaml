@@ -15841,6 +15841,27 @@ paths:
           description: 已切换
         "409":
           description: 运行已结束
+  /api/workflow-runs/{id}/start:
+    post:
+      tags: [Workflows]
+      summary: 给待开始的手动运行填初始输入并开始跑
+      description: >-
+        手动创建且没带输入运行会停在 pending（初始输入改在运行会话里填）。这里传
+        input（节点里 {{input}} 的来源）并启动调度；input 为空表示「不填，直接开始」。
+      operationId: workflowRunsStart
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+                  description: 本次运行的初始输入（{{input}} 的来源），可空
+      responses:
+        "200":
+          description: 已开始
   /api/workflow-runs/{id}/answer:
     post:
       tags: [Workflows]

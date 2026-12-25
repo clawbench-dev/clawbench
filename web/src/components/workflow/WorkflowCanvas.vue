@@ -26,7 +26,6 @@ import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 import { ArrowLeft, Folder, Globe, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -805,17 +804,16 @@ async function save(): Promise<boolean> {
   }
 }
 
-const runDialogOpen = ref(false)
-const runInput = ref('')
 const starting = ref(false)
 
 /**
- * 点「运行」先问一句「这次要做什么」。
+ * 点「运行」：建一条「待开始」的运行并进入它的会话。
  *
- * 运行输入是节点里 `{{input}}` 的来源，也是入口节点能拿到最初需求的地方。
- * 输入框可以留空（不需要澄清的流程），但一定要给用户一个填的机会。
+ * 初始输入（节点里 `{{input}}` 的来源）不在画布上填——改到运行会话里填，
+ * 这样从画布点「运行」和从新建会话里选流程，落到的是同一个输入入口。
+ * 运行在用户填完（或明确点「直接开始」）之前不会开跑。
  */
-async function openRunDialog() {
+async function startRunNow() {
   if (starting.value) return
   await refreshIssues()
   if (!canRun.value) {
@@ -825,16 +823,9 @@ async function openRunDialog() {
     return
   }
   if (dirty.value && !(await save())) return
-  runInput.value = ''
-  runDialogOpen.value = true
-}
-
-async function startRunNow() {
-  if (starting.value) return
   starting.value = true
   try {
-    const { sessionId } = await startRun(props.workflowId, runInput.value)
-    runDialogOpen.value = false
+    const { sessionId } = await startRun(props.workflowId, '')
     dirty.value = false
     emit('run-started', sessionId)
   } catch (err) {
@@ -1041,7 +1032,7 @@ defineExpose({ requestBack, confirmLeave })
               :disabled="saving"
               :title="runBlockedHint || t('workflow.canvas.run')"
               :aria-label="t('workflow.canvas.run')"
-              @click="openRunDialog"
+              @click="startRunNow"
             >
               <Play :size="14" />
             </button>
@@ -1200,26 +1191,6 @@ defineExpose({ requestBack, confirmLeave })
       @close="issuesOpen = false"
       @locate="locateIssue"
     />
-
-    <!-- 运行输入：这次要做什么。节点里用 {{input}} 引用它。 -->
-    <ModalDialog :open="runDialogOpen" :title="t('workflow.canvas.run')" @close="runDialogOpen = false">
-      <div class="wf-run-dialog">
-        <label class="wf-label">{{ t('workflow.canvas.runInput') }}</label>
-        <textarea
-          v-model="runInput"
-          class="wf-textarea"
-          data-role="workflow-run-input"
-          rows="5"
-          :placeholder="t('workflow.canvas.runInputPlaceholder')"
-        ></textarea>
-      </div>
-      <template #footer>
-        <button class="fbtn" @click="runDialogOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" data-action="workflow-run-start" :disabled="starting" @click="startRunNow">
-          {{ t('workflow.canvas.startRun') }}
-        </button>
-      </template>
-    </ModalDialog>
 
   </div>
 </template>
@@ -1390,30 +1361,6 @@ defineExpose({ requestBack, confirmLeave })
   color: var(--color-warning, #e08a00);
   white-space: nowrap;
   flex: none;
-}
-
-.wf-run-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-4);
-}
-
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.wf-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  padding: var(--space-2) var(--space-3);
-  resize: vertical;
 }
 
 .wf-btn {

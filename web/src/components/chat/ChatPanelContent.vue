@@ -245,7 +245,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode || workflowAwaitingInput)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="nodeViewActive ? nodeSessionRunning : loading"
@@ -523,7 +523,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
-import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { answerQuestion, chatWithNode, startPendingRun } from '@/components/workflow/api'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
@@ -1093,7 +1093,11 @@ const viewingWorkflowWaitingNode = computed(() => {
   return !node || (node.nodeId === row.nodeId && (!node.execId || node.execId === row.id))
 })
 
+/** 运行刚建好、还没填初始输入（手动运行停在 pending）：输入框就是「这次要做什么」。 */
+const workflowAwaitingInput = computed(() => isWorkflowSession.value && !workflowNode.value && workflowRun.value?.status === 'pending')
+
 const workflowInputPlaceholder = computed(() => {
+  if (workflowAwaitingInput.value) return t('workflow.run.inputPlaceholder')
   if (viewingWorkflowWaitingNode.value) return t('workflow.run.clarifyPlaceholder')
   return t('workflow.run.chatPlaceholder')
 })
@@ -3378,10 +3382,35 @@ function restoreComposerState(rawText, captured) {
  */
 function onComposerSend(text) {
   if (isWorkflowSession.value) {
+    if (workflowAwaitingInput.value) {
+      void sendWorkflowInput(text)
+      return
+    }
     void sendWorkflowAnswer(text)
     return
   }
   void sendMessage(text)
+}
+
+/**
+ * 运行还在「待开始」：把输入框里的话当作这次运行的初始输入（节点里 {{input}}
+ * 的来源），填完就开始跑。空文本不发（想不填就用状态条上的「不填，直接开始」）。
+ */
+async function sendWorkflowInput(text) {
+  const raw = String(text ?? '').trim()
+  const run = workflowRun.value
+  if (!run || !raw) return
+  const captured = snapshotStagedCards()
+  clearComposerState()
+  try {
+    await startPendingRun(run.id, raw)
+    await runPanelRef.value?.reload(true)
+    scrollBottom(true)
+  } catch (err) {
+    appLog.w('ChatPanel', 'workflow start with input failed', err)
+    restoreComposerState(raw, captured)
+    toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+  }
 }
 
 /**

@@ -292,7 +292,7 @@ func buildBuiltinSpecs() map[string]Spec {
 	}
 	handoffCard.payloadValidate = validateHandoffPayload
 	handoffCard.payloadExample = `{"card":"handoff","data":{"handoff":"给下一步的交接内容（Markdown）","routes":["e1"]}}`
-	handoffCard.Prompt = "完成这一步后，在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）：\n" + FormatExample(handoffCard)
+	handoffCard.Prompt = "完成这一步后，在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）；下一步只能看到 handoff 里的内容、看不到你的回复正文，要交给它的东西必须完整写进 handoff，正文尽量简短：\n" + FormatExample(handoffCard)
 
 	// The credential card: secretrequest plants it (dialog, as a masked input)
 	// when the model asks for a key nobody has saved yet. Platform-only for the

@@ -150,8 +150,10 @@ const openFlow = async (name) => {
 }
 const startRun = async () => {
   await page.locator('[data-action="workflow-run"]').click()
-  await page.locator('[data-action="workflow-run-start"]').click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
+  const start = page.locator('[data-action="workflow-run-start"]')
+  await start.waitFor({ state: 'visible', timeout: 15000 })
+  await start.click()
 }
 
 try {

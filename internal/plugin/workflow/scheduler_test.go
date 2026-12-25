@@ -122,6 +122,28 @@ func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
 	require.NotContains(t, leaf, "e_pass")
 }
 
+// 交接卡说明必须把两件事说死（否则模型把成品写正文、卡里只放梗概，下一步
+// 拿到的就只有梗概）：
+//   - 下一步唯一能看到的是卡里的 handoff（看不到回复正文），要交的东西必须
+//     完整写进 handoff；
+//   - 要交接时正文尽量简短；想跟用户聊天 / 澄清时不用写交接卡，正文让用户
+//     看懂就行。
+func TestHandoffInstruction_SaysNextStepSeesOnlyTheCard(t *testing.T) {
+	note := handoffInstruction(routeSpec{})
+	require.Contains(t, note, "下一步唯一能看到的")
+	require.Contains(t, note, "看不到你的回复正文")
+	require.Contains(t, note, "必须**完整**写进 handoff")
+	require.Contains(t, note, "不要只写摘要、大纲")
+	require.Contains(t, note, "正文尽量简短")
+	require.Contains(t, note, "不用写交接卡")
+	require.Contains(t, note, `"card":"handoff"`, "示例块仍在")
+
+	// 催卡那句同样提醒「下一步只看卡」。
+	nudge := handoffNudgeText()
+	require.Contains(t, nudge, "只能看到 handoff 里的内容")
+	require.Contains(t, nudge, "完整写进 handoff")
+}
+
 // 用户提示词里只是举例提到 "card":"handoff" 不算已经教过模型：引擎的交接卡
 // 说明照常追加；但条件边对照表只追加一次。
 func TestBuildPrompt_DoesNotDoubleInject(t *testing.T) {

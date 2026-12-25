@@ -13,11 +13,12 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockGetRunBySession, mockGetRun, mockPauseRun, mockResumeRun } = vi.hoisted(() => ({
+const { mockGetRunBySession, mockGetRun, mockPauseRun, mockResumeRun, mockStartPendingRun } = vi.hoisted(() => ({
   mockGetRunBySession: vi.fn(),
   mockGetRun: vi.fn(),
   mockPauseRun: vi.fn(),
   mockResumeRun: vi.fn(),
+  mockStartPendingRun: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
@@ -27,6 +28,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     getRun: mockGetRun,
     pauseRun: mockPauseRun,
     resumeRun: mockResumeRun,
+    startPendingRun: mockStartPendingRun,
   }
 })
 
@@ -44,6 +46,7 @@ describe('WorkflowRunPanel', () => {
     mockGetRun.mockResolvedValue(null)
     mockPauseRun.mockResolvedValue(undefined)
     mockResumeRun.mockResolvedValue(undefined)
+    mockStartPendingRun.mockResolvedValue(undefined)
   })
 
   it('renders the message slot without any run chrome when disabled', () => {
@@ -135,6 +138,37 @@ describe('WorkflowRunPanel', () => {
     // 有环路的图里「n/m 步」的分母（固定节点数）会和实际执行步数对不上，
     // 所以状态条不再显示这个计数，只看按节点分类的明细。
     expect(bar.text()).not.toContain('workflow.run.steps')
+    wrapper.unmount()
+  })
+
+  // 手动运行建出来先停在「待开始」：状态条上说清在下面填「这次要做什么」，并给
+  // 一颗「不填，直接开始」；点它走 POST /api/workflow-runs/{id}/start。
+  it('offers "start without input" for a run that has not started yet', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'pending',
+      totalNodes: 2,
+      doneNodes: 0,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('[data-role="workflow-run-hint"]').text()).toBe('workflow.run.pendingHint')
+    const start = wrapper.find('[data-action="workflow-run-start"]')
+    expect(start.exists()).toBe(true)
+    expect(start.text()).toBe('workflow.run.startWithoutInput')
+    // 待开始没有可暂停的调度：不给暂停按钮。
+    expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+
+    await start.trigger('click')
+    await flushPromises()
+    expect(mockStartPendingRun).toHaveBeenCalledWith('run-1', '')
     wrapper.unmount()
   })
 })

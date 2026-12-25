@@ -217,6 +217,40 @@ func StartRun(run *Run) {
 	}()
 }
 
+// StartRunWithInput 给一条还在「待开始」的运行填上本次输入并启动调度。
+//
+// 手动运行现在建出来先停在 pending：初始输入（节点里 {{input}} 的来源）改在
+// 运行会话里填——从画布点「运行」还是从新建会话里选流程，都落到同一个输入
+// 入口。填完（或明确点「不填，直接开始」传空串）才真正开始跑。定时触发的
+// 运行不走这里（创建时就带着任务提示词直接 StartRun）。
+func StartRunWithInput(runID, input string) error {
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status != RunPending {
+		return &GraphError{Status: 409, Msg: "run already started"}
+	}
+	if strings.TrimSpace(input) != "" {
+		in := strings.TrimSpace(input)
+		if err := updateRun(run.ID, runUpdate{Input: &in}); err != nil {
+			return err
+		}
+		run.Input = in
+		// 第一次带输入的运行：按这段输入自动给流程起名（与 CreateRun 直接带输入
+		// 开始时同一口径）。手动运行现在都是先 pending、在这里才拿到输入，
+		// 所以这里是自动改名的主路径。
+		if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil && !hasInputRun(wf.ID, run.ID) {
+			ScheduleAutoRenameAfterFirstRun(wf, in)
+		}
+	}
+	StartRun(run)
+	return nil
+}
+
 // leaveWait 在运行重新进入调度前清掉等待锚点（active 计时从这一刻续上）。
 func resumeClock(run *Run) {
 	leaveWait(&run.State, clockNow())

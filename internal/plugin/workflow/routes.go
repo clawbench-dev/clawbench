@@ -448,7 +448,12 @@ func startWorkflowRun(w http.ResponseWriter, r *http.Request, project string, wf
 		writeWorkflowError(w, r, err)
 		return
 	}
-	StartRun(run)
+	// 没带输入的手动运行先停在 pending：初始输入改在运行会话里填（填完或
+	// 明确点「直接开始」才走 POST /api/workflow-runs/{id}/start）。带了输入的
+	// 调用方（脚本 / 旧客户端）照旧直接开始。
+	if strings.TrimSpace(in.Input) != "" {
+		StartRun(run)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runId": run.ID, "sessionId": run.SessionID})
 }
 
@@ -694,6 +699,18 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 		if err := SetRunUnattended(run.ID, in.Enabled); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "start":
+		var in struct {
+			Input string `json:"input"`
+		}
+		if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		if err := StartRunWithInput(run.ID, in.Input); err != nil {
 			writeWorkflowError(w, r, err)
 			return
 		}

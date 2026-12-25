@@ -427,6 +427,11 @@ export async function chatWithNode(runId: string, nodeId: string, message: strin
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message, files })
 }
 
+/** 给一条还停在「待开始」的手动运行填初始输入并开始跑（空串 = 不填，直接开始）。 */
+export async function startPendingRun(runId: string, input = ''): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/start`, { input })
+}
+
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
 }

@@ -99,9 +99,16 @@ func routeTable(spec routeSpec) string {
 }
 
 // handoffInstruction 是追加给模型的说明。
+//
+// 最要紧的一句是「下一步唯一能看到的就是这张卡里的 handoff」：模型很容易以为
+// 自己回复的正文下一步也读得到，于是把成品写在正文、卡里只放个梗概，下一步拿
+// 到的就只有梗概。要交接时正文尽量简短（只是给人看的旁白）；想跟用户聊天、
+// 澄清时不用写卡，把话写在正文里让用户看懂就行。
 func handoffInstruction(spec routeSpec) string {
 	var b strings.Builder
 	b.WriteString("完成这一步后，在回复末尾写一张 handoff 交接卡（cb-card 块）：handoff 是交给下一步的内容（Markdown），routes 是命中的出边 id（可多个；没有就省略）。")
+	b.WriteString("\n- 下一步唯一能看到的，就是这张卡里 handoff 写的内容（以及写进 routes 的走向）——它看不到你的回复正文。凡是要交给下一步的东西（成品、原文、数据、清单），必须**完整**写进 handoff，不要只写摘要、大纲或「详见上文」。")
+	b.WriteString("\n- 要交接时，正文尽量简短（正文只是给人看的旁白）；想跟用户聊天、提问或澄清时不用写交接卡，把话写在正文里让用户看懂就行，用户会直接回复你。")
 	if ex := handoffExample(); ex != "" {
 		b.WriteString("\n" + ex)
 	}
@@ -122,7 +129,8 @@ func handoffExample() string {
 
 // handoffNudgeText 是无人值守下模型没写交接卡时催它写的那句（带上形状）。
 func handoffNudgeText() string {
-	text := "你还没有交出交接卡：请在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）。"
+	text := "你还没有交出交接卡：请在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）。" +
+		"注意下一步只能看到 handoff 里的内容、看不到你的回复正文，要交给它的东西必须完整写进 handoff。"
 	if ex := handoffExample(); ex != "" {
 		text += "\n" + ex
 	}

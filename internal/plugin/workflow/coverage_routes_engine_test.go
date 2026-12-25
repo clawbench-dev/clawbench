@@ -540,3 +540,77 @@ func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 	// chat_sessions 不存在时 touchSession 只告警。
 	touchSession("missing-session")
 }
+
+// 手动运行现在建出来先停在 pending：不带输入调 /run 不会自己开跑，
+// 等 POST /api/workflow-runs/{id}/start 填上初始输入（或空串明确直接开始）。
+func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_input", ProjectID: projectID, Name: "输入", Graph: withHandoffConfirm(agentGraph("a", "b"), "a")}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 不带输入：运行停在 pending，没有任何节点开始跑。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created struct {
+		RunID     string `json:"runId"`
+		SessionID string `json:"sessionId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotEmpty(t, created.RunID)
+	run, err := getRun(created.RunID)
+	require.NoError(t, err)
+	require.Equal(t, RunPending, run.Status, "没填输入前不该开始跑")
+	require.Empty(t, run.Input)
+
+	// 填输入并开始：运行起来，输入记进 workflow_runs.input。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "写一份周报"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done := waitRunSettled(t, created.RunID)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, "写一份周报", done.Input)
+
+	// 已经开始过的运行再 start → 409。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "再来"}))
+	require.Equal(t, http.StatusConflict, w.Code)
+
+	// 明确不填直接开始：POST start 带空串也能跑。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var second struct {
+		RunID string `json:"runId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &second))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+second.RunID+"/start", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, second.RunID)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Empty(t, done.Input)
+}
+
+// 带输入调 /run 的调用方（脚本 / 旧客户端）照旧直接开始。
+func TestRoutes_RunWithInputStartsImmediately(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_direct", ProjectID: projectID, Name: "直跑", Graph: agentGraph("a")}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_direct/run", project, map[string]any{"input": "直接开始"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var started struct {
+		RunID string `json:"runId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
+	done := waitRunSettled(t, started.RunID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+}
