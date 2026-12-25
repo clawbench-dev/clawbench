@@ -1683,6 +1683,26 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
         // actually richer — and there is nothing to reconcile. Skip the text
         // comparison entirely: that comparison is what prepended a second copy
         // of the reply when the two shapes disagreed.
+      } else if (db.streaming !== true && Array.isArray(db.blocks) && db.blocks.some((b) => b.type === 'card')) {
+        // A finished row that already holds a converted `card` block, while the
+        // live bubble is still carrying the raw ```cb-card fence in its text —
+        // the shape a client is left with when the `final_blocks` handover never
+        // reached it (unsubscribed at turn end → dropped with
+        // reason=no_subscribers). Reconciling the two by text cannot match them
+        // (the DB text has the fence cut out), so the merge kept BOTH the fence
+        // text and the DB card and the question rendered as a code block until a
+        // session switch rebuilt the array from the DB.
+        //
+        // ConvertCardBlocks only runs on terminal paths, and Finalize flushes the
+        // streaming row BEFORE converting — so a row carrying a card block is
+        // finalized (a mid-turn snapshot can hold a planted dialog card, which
+        // is why the streaming flag is checked too). Adopt the DB blocks
+        // wholesale, like the `_blocksFinal` path above, keeping the
+        // client-synthesized error banners the DB row cannot carry.
+        const liveErrors = (live.blocks ?? []).filter(
+          (b) => b.type === 'error' && !db.blocks.some((nb) => nb.type === 'error' && nb.text === b.text),
+        )
+        live.blocks = [...db.blocks.map((b) => ({ ...b })), ...liveErrors]
       } else if (Array.isArray(db.blocks) && db.blocks.length > 0 && Array.isArray(live.blocks)) {
         // Live placeholder already holds streamed content, but the DB row may
         // still carry earlier flushed history the live stream lacks — e.g. the

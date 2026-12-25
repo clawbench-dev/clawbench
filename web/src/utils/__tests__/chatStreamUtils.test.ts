@@ -4195,6 +4195,43 @@ describe('rebuildFromDb: reconciles the stopped flag with the DB row', () => {
   })
 })
 
+// A finished row whose converted `card` block the client never received (the
+// `final_blocks` frame is dropped when the client is unsubscribed at turn end).
+// The live bubble still holds the raw ```cb-card fence in its text; the DB row
+// has the fence cut out and a `card` block in its place. Reconciling the two
+// shapes by text kept BOTH — the fence text and the card — so the question
+// rendered as a code block until a session switch rebuilt the array from the DB.
+describe('rebuildFromDb: a finalized DB row with a card block wins over live fence text', () => {
+  const fence = '```cb-card\n{"card":"ask","data":{"questions":[{"id":"q1","question":"继续吗？"}]}}\n```'
+  const liveRow = () => ({
+    role: 'assistant',
+    id: 64100,
+    content: '',
+    blocks: [{ type: 'text', text: '先说结论。\n' + fence + '\n后面还有正文。' }],
+    _finalizedLocally: true,
+  })
+  const dbRow = () => ({
+    role: 'assistant',
+    id: 64100,
+    content: '',
+    streaming: false,
+    blocks: [
+      { type: 'text', text: '先说结论。' },
+      { type: 'card', id: 'card-64100-1', name: 'ask', input: { questions: [{ id: 'q1', question: '继续吗？' }] }, text: '等待你的回答', done: true },
+      { type: 'text', text: '后面还有正文。' },
+    ],
+  })
+
+  it('adopts the DB blocks and drops the raw fence', () => {
+    const live = liveRow()
+    const merged = rebuildFromDb([live] as any, [dbRow()] as any, false)
+    expect(merged[0]).toBe(live)
+    const types = merged[0].blocks!.map((b) => b.type)
+    expect(types).toEqual(['text', 'card', 'text'])
+    expect(merged[0].blocks!.some((b) => (b.text || '').includes('cb-card'))).toBe(false)
+  })
+})
+
 // Group chat: each member turn is a SEPARATE assistant message. The backend
 // emits stream_start (with the member's row id) then stream_finalize at the end
 // of THAT member's turn. Regression for the reported "other agents don't stream
