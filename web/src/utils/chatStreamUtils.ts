@@ -131,16 +131,6 @@ export interface ChatMessage {
   /** Producer of a non-user-typed message: 'scheduled' for an in-chat task run
    *  posted into this conversation. Mirrors backend chat_history.source. */
   source?: string
-  /**
-   * The backend handed this bubble the turn's FINAL content (the
-   * `final_blocks` event, emitted right after Finalize). Set on the live object
-   * so the loadHistory that follows adopts identity/metadata but does NOT
-   * reconcile its blocks against the DB row by text comparison — the two are
-   * the same content by construction, and the comparison is what rendered a
-   * reply twice when their shapes differed (raw ask-question spans live vs
-   * converted blocks in the DB). Cleared by that same rebuild.
-   */
-  _blocksFinal?: boolean
   createdAt?: string
   files?: FileEntry[]
   /**
@@ -1676,33 +1666,37 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
         } else if (db.content) {
           live.content = db.content
         }
-      } else if (live._blocksFinal === true) {
-        // The backend already handed this bubble the turn's final blocks (the
-        // `final_blocks` event emitted right after Finalize). The DB row is the
-        // same content — its thinking text is slimmed, so the live copy is
-        // actually richer — and there is nothing to reconcile. Skip the text
-        // comparison entirely: that comparison is what prepended a second copy
-        // of the reply when the two shapes disagreed.
-      } else if (db.streaming !== true && Array.isArray(db.blocks) && db.blocks.some((b) => b.type === 'card')) {
-        // A finished row that already holds a converted `card` block, while the
-        // live bubble is still carrying the raw ```cb-card fence in its text —
-        // the shape a client is left with when the `final_blocks` handover never
-        // reached it (unsubscribed at turn end → dropped with
-        // reason=no_subscribers). Reconciling the two by text cannot match them
-        // (the DB text has the fence cut out), so the merge kept BOTH the fence
-        // text and the DB card and the question rendered as a code block until a
-        // session switch rebuilt the array from the DB.
+      } else if (
+        db.streaming !== true &&
+        (db as Record<string, unknown>)._dbStreaming !== true &&
+        Array.isArray(db.blocks) &&
+        db.blocks.length > 0
+      ) {
+        // The DB row is FINALIZED (streaming=0 in the DB — see parseMessages'
+        // `_dbStreaming`): the persisted row is the single source of truth for
+        // this message's blocks. Adopt it wholesale instead of reconciling the
+        // live copy against it by text.
         //
-        // ConvertCardBlocks only runs on terminal paths, and Finalize flushes the
-        // streaming row BEFORE converting — so a row carrying a card block is
-        // finalized (a mid-turn snapshot can hold a planted dialog card, which
-        // is why the streaming flag is checked too). Adopt the DB blocks
-        // wholesale, like the `_blocksFinal` path above, keeping the
-        // client-synthesized error banners the DB row cannot carry.
+        // Text reconciliation cannot be trusted for a finished turn: the live
+        // bubble holds the raw streamed shape (e.g. a ```cb-card fence still in
+        // its text), while the DB row holds the converted shape (the fence cut
+        // out, a `card` block in its place). When `final_blocks` never reached
+        // the client (it is dropped with reason=no_subscribers when the client
+        // is unsubscribed at turn end), the comparison finds no match and keeps
+        // BOTH — the fence text AND the card — so the question rendered as a
+        // code block until a session switch rebuilt the array from the DB.
+        //
+        // A row that is still streaming (`db.streaming === true`, or a
+        // mid-finalize snapshot whose raw DB flag was still 1) keeps the
+        // existing merge path below: its DB copy may lag the live tail.
+        //
+        // Client-synthesized error banners (ws_error) are not part of the
+        // server's reply — the executor never accumulated them, so the DB row
+        // cannot carry them; keep them.
         const liveErrors = (live.blocks ?? []).filter(
-          (b) => b.type === 'error' && !db.blocks.some((nb) => nb.type === 'error' && nb.text === b.text),
+          (b) => b.type === 'error' && !db.blocks!.some((nb) => nb.type === 'error' && nb.text === b.text),
         )
-        live.blocks = [...db.blocks.map((b) => ({ ...b })), ...liveErrors]
+        live.blocks = [...db.blocks!.map((b) => ({ ...b })), ...liveErrors]
       } else if (Array.isArray(db.blocks) && db.blocks.length > 0 && Array.isArray(live.blocks)) {
         // Live placeholder already holds streamed content, but the DB row may
         // still carry earlier flushed history the live stream lacks — e.g. the
@@ -1711,22 +1705,15 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
         // appended onto an EMPTY base before db_load arrived. Merge the DB
         // blocks (see mergeStreamBlocks for the containment rules).
         //
-        // Deliberately NOT special-cased on "the row is finalized": the
-        // streaming flag cannot distinguish "the turn is over" from "this
-        // snapshot was read before the turn ended". The handler reads the
-        // history rows and only afterwards samples IsSessionRunning, and
-        // parseMessages deletes `streaming` whenever that sample says the
-        // session is idle — so a snapshot taken mid-finalize arrives looking
-        // finalized while holding only the last rate-limited flush. Adopting
-        // such a snapshot wholesale would discard the newer live tail.
+        // Only reached for a row that is still streaming (or a mid-finalize
+        // snapshot): a finalized row with content was adopted above.
         // mergeStreamBlocks' containment checks are order-agnostic and handle
-        // both directions correctly without needing that flag.
+        // both directions correctly.
         live.blocks = mergeStreamBlocks(db.blocks, live.blocks)
       }
       // The flag describes ONE rebuild: the next loadHistory must judge the
       // bubble by what it holds then, not by the turn it once finished.
       delete live._finalizedLocally
-      delete live._blocksFinal
       merged.push(live)
       continue
     }
@@ -2128,7 +2115,6 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         (b) => b.type === 'error' && !action.blocks.some((nb) => nb.type === 'error' && nb.text === b.text),
       )
       target.blocks = [...action.blocks.map((b) => ({ ...b })), ...liveErrors]
-      target._blocksFinal = true
       return state
     }
     // ── Block-level: mutate the streaming message's blocks in place ──

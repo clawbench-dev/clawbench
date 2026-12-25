@@ -39,6 +39,14 @@ export function parseMessages(
       // below — and the row is historical, where a missing `done` is
       // meaningless and defaults to settled.)
       const liveStreaming = !!msg.streaming && sessionRunning !== false
+      // Remember what the DB row itself said about streaming BEFORE the stale
+      // flag is stripped below. rebuildFromDb uses this to tell a FINALIZED row
+      // (streaming=0 in the DB — the turn is over, the row is the single source
+      // of truth) from a snapshot that merely looked finalized because the
+      // session went idle while the row was still streaming=1 (mid-finalize:
+      // the row holds only the last rate-limited flush, so the live tail is
+      // still newer and must be merged, not discarded).
+      msg._dbStreaming = !!msg.streaming
       const { blocks, metadata, cancelled, stopped } = onParseAssistantContent(msg.content as string, { liveStreaming })
       msg.blocks = blocks
       if (metadata) msg.metadata = metadata

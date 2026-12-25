@@ -4326,10 +4326,9 @@ describe('final_blocks handover', () => {
       .toEqual(['先说结论。', '后面还有正文。'])
     expect(blocks.some((b) => b.type === 'tool_use' && b.name === 'AskUserQuestion')).toBe(true)
     expect(blocks[blocks.length - 1]).toMatchObject({ type: 'error', text: '连接已断开' })
-    expect(state[0]._blocksFinal).toBe(true)
   })
 
-  it('a following DB rebuild leaves the adopted blocks alone (no second copy)', () => {
+  it('a following DB rebuild adopts the finalized DB row (single source of truth)', () => {
     const live: any[] = [
       { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
       {
@@ -4342,17 +4341,20 @@ describe('final_blocks handover', () => {
     ]
     chatMessageReducer(live, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
 
-    // A stale/odd snapshot that would previously be PREPENDED (its tool block is
-    // missing from live, so mergeStreamBlocks fell through to case 2).
+    // The row is finalized (streaming=0 in the DB, recorded by parseMessages as
+    // `_dbStreaming: false`): the persisted row IS the reply, so the rebuild
+    // takes its blocks — no text reconciliation, no second copy.
     const dbMsgs: any[] = [
       { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
       {
         role: 'assistant',
         id: 42,
         content: '',
+        _dbStreaming: false,
         blocks: [
-          { type: 'text', text: '旧快照里的一段话。' },
-          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-old', input: {}, done: true },
+          { type: 'text', text: '先说结论。' },
+          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: {}, done: true },
+          { type: 'text', text: '后面还有正文。' },
         ],
       },
     ]
@@ -4364,9 +4366,93 @@ describe('final_blocks handover', () => {
       .map((b: any) => b.text)
       .join('')
     expect(text).toBe('先说结论。后面还有正文。')
-    expect(text).not.toContain('旧快照里的一段话。')
-    // The flag only describes the rebuild that consumed it.
-    expect(reply._blocksFinal).toBeUndefined()
+    expect((reply.blocks || []).filter((b: any) => b.type === 'tool_use')).toHaveLength(1)
+  })
+})
+
+// 定稿后一律以数据库为准：数据库那一行 streaming=0（已定稿）时，气泡的块
+// 整份采用数据库的；还在跑（streaming=1，或读快照时还是 1 的中途快照）才
+// 走 mergeStreamBlocks 合并。
+describe('rebuildFromDb: a finalized DB row is the single source of truth', () => {
+  const user = { role: 'user', id: 1, content: 'Q', blocks: [{ type: 'text', text: 'Q' }] }
+
+  it('adopts the finalized DB blocks wholesale and keeps client-side error banners', () => {
+    const live: any = {
+      role: 'assistant',
+      id: 50,
+      content: '',
+      streaming: true,
+      blocks: [
+        { type: 'text', text: 'partial live tail' },
+        { type: 'error', text: '连接已断开' },
+      ],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 50,
+      content: '',
+      streaming: false,
+      _dbStreaming: false,
+      blocks: [
+        { type: 'text', text: '完整正文。' },
+        { type: 'card', id: 'card-50-1', name: 'ask', input: { questions: [] }, text: '等待你的回答', done: true },
+      ],
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks.map((b: any) => b.type)).toEqual(['text', 'card', 'error'])
+    expect(reply.blocks[0].text).toBe('完整正文。')
+    expect(reply.blocks[2].text).toBe('连接已断开')
+  })
+
+  it('still merges when the snapshot was taken mid-finalize (raw DB said streaming=1)', () => {
+    // parseMessages strips `streaming` when the session is idle, so a snapshot
+    // read before the turn ended arrives looking finalized while holding only
+    // the last rate-limited flush. `_dbStreaming: true` says the ROW was still
+    // streaming when read — the live tail is newer and must win.
+    const live: any = {
+      role: 'assistant',
+      id: 51,
+      content: '',
+      streaming: true,
+      blocks: [{ type: 'text', text: 'Let me check the tail' }],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 51,
+      content: '',
+      _dbStreaming: true,
+      blocks: [{ type: 'text', text: 'Let me ch' }],
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks[0].text).toBe('Let me check the tail')
+  })
+
+  it('does not wipe the live content with an empty finalized row (summary-stripped)', () => {
+    // A summarized row carries `blocks: []`; adopting it would blank the bubble
+    // and suppress the summary path, so an empty block list falls through.
+    const live: any = {
+      role: 'assistant',
+      id: 52,
+      content: '',
+      streaming: true,
+      _finalizedLocally: true,
+      blocks: [{ type: 'text', text: 'the whole reply' }],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 52,
+      content: '',
+      streaming: false,
+      _dbStreaming: false,
+      blocks: [],
+      summary: 'x',
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks).toHaveLength(1)
+    expect(reply.blocks[0].text).toBe('the whole reply')
   })
 })
 

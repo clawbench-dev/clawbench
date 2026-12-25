@@ -164,6 +164,23 @@ describe('parseMessages', () => {
     expect(result[0].fromDB).toBeUndefined()
   })
 
+  // rebuildFromDb uses this to tell a FINALIZED row from a snapshot that merely
+  // looked finalized because the session went idle while the row was still
+  // streaming=1 — the stale `streaming` flag is stripped below, so the raw
+  // value has to be remembered first.
+  it('records the raw DB streaming flag as _dbStreaming before stripping it', () => {
+    const msgs = [
+      { role: 'assistant', content: '{}', streaming: true },
+      { role: 'assistant', content: '{}', streaming: false },
+      { role: 'assistant', content: '{}' },
+    ]
+    const result = parseMessages(msgs, mockParser, false)
+    expect(result[0]._dbStreaming).toBe(true)
+    expect(result[0].streaming).toBeUndefined()
+    expect(result[1]._dbStreaming).toBe(false)
+    expect(result[2]._dbStreaming).toBe(false)
+  })
+
   // The parser needs to know whether the row it is handed belongs to a turn
   // that is still running, because a live row's `done` flags are current facts
   // that must not be defaulted to "finished" (see chatBlocks.ts). Regression
