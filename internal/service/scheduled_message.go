@@ -43,6 +43,9 @@ const (
 	ScheduledReasonSessionDeleted  = "session_deleted"
 	ScheduledReasonExpired         = "expired"
 	ScheduledReasonDeliverFailed   = "deliver_failed"
+	// ScheduledReasonNodeExecutionEnded：定时投给某条节点会话的消息到点时，
+	// 那次节点执行早已结束（不能复活）。
+	ScheduledReasonNodeExecutionEnded = "node_execution_ended"
 )
 
 // Limits. The lead time matches the product rule ("pick a time, up to a month
@@ -449,6 +452,28 @@ func deliverScheduledMessage(row ScheduledMessageRow, now time.Time) {
 			reason = ScheduledReasonSessionArchived
 		}
 		finishScheduledMessage(row.ID, ScheduledStatusCancelled, reason)
+		return
+	}
+	// 节点会话（隐藏行）：走工作流插件，才知道那次执行还在不在——直接
+	// 投递会给它起一条脱离工作流的普通对话。
+	//
+	// 异步：插件的投递是同步跑完整轮 AI（节点超时默认 1800s），同步做会
+	// 卡死调度 worker 的 10 秒扫描，把所有其它到期定时消息一起堵住。
+	// 先记 sent（与普通路径「交给发送入口即算投递」同一语义），真正的
+	// 失败由插件记日志。
+	if GetSessionType(row.SessionID) == store.SessionTypeWorkflowNode {
+		hook := WorkflowNodeSessionChatHook
+		if hook == nil {
+			finishScheduledMessage(row.ID, ScheduledStatusCancelled, ScheduledReasonSessionMissing)
+			return
+		}
+		go func() {
+			if reason := hook(row.SessionID, row.Content, row.Files); reason != "" {
+				slog.Warn("scheduled: node session delivery cancelled",
+					slog.Int64("id", row.ID), slog.String("session", row.SessionID), slog.String("reason", reason))
+			}
+		}()
+		finishScheduledMessage(row.ID, ScheduledStatusSent, "")
 		return
 	}
 	// A group is driven by its orchestrator, not by a single host turn — the

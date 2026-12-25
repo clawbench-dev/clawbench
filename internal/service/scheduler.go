@@ -2870,6 +2870,19 @@ func SetWorkflowCardAnswerHook(fn func(sessionID, content string) bool) {
 	WorkflowCardAnswerHook = fn
 }
 
+// WorkflowNodeSessionChatHook 把一条「定时投给节点会话」的消息送进那次节点
+// 执行（插件侧才知道该执行还在不在）。返回非空 reason 表示这次投递被取消，
+// 调用方把它记到定时消息上（如到点时那次执行已经结束）。
+//
+// 普通会话的定时投递走 EnqueueAndMaybeStart；节点会话是隐藏行，直接投会给它
+// 起一条脱离工作流的普通对话，所以这里单独一条窄钩子。
+var WorkflowNodeSessionChatHook func(sessionID, content string, files []model.FileEntry) string
+
+// SetWorkflowNodeSessionChatHook installs the hook from the workflow plugin's init().
+func SetWorkflowNodeSessionChatHook(fn func(sessionID, content string, files []model.FileEntry) string) {
+	WorkflowNodeSessionChatHook = fn
+}
+
 // HasActiveWorkflowRun reports whether this task already has an unfinished
 // workflow run. taskRunning is an in-memory flag released when executeTask
 // returns, and a workflow trigger returns as soon as the run is created, so the

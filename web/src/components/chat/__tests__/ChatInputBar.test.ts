@@ -684,10 +684,9 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.chat-textarea').exists()).toBe(true)
   })
 
-  it('hides the whole composer action area on a workflow run session — input box only', () => {
-    // 工作流运行会话只保留输入框（节点追问 / 澄清回答要靠它）：上面那一整条
-    // 动作区（会话列表 / 新建胶囊 + ActionBar 的所有图标）与底部模型模式信息条
-    // 都不出现——运行本身有底部状态条和自己的会话列表胶囊。普通会话不受影响。
+  it('hides the whole composer action area on a workflow run OVERVIEW (no node view) — input box only', () => {
+    // 整条运行全景：没有可对话的会话，只保留输入框。上面那一整条动作区与底部
+    // 模型模式信息条都不出现——运行本身有顶部状态条和自己的会话列表入口。
     const run = mountBar({
       currentSessionId: 'wfr-1',
       currentAgentId: 'claude',
@@ -711,7 +710,7 @@ describe('ChatInputBar', () => {
       '.chat-attach-btn',
       '.chat-schedule-btn',
     ]) {
-      expect(run.find(sel).exists(), `${sel} must be hidden on a run session`).toBe(false)
+      expect(run.find(sel).exists(), `${sel} must be hidden on a run overview`).toBe(false)
     }
     // 输入框本身留着，发送按钮也在。
     expect(run.find('.chat-textarea').exists()).toBe(true)
@@ -724,6 +723,70 @@ describe('ChatInputBar', () => {
     expect(chat.find('.chat-action-btn-archive').exists()).toBe(true)
     expect(chat.find('.chat-action-btn.is-danger').exists()).toBe(true)
     expect(chat.find('.chat-attach-btn').exists()).toBe(true)
+  })
+
+  it('treats a workflow NODE view as an ordinary chat — chrome restored, only the destructive/cruise bits stay hidden', () => {
+    // 节点视图 = 那条节点会话（一条普通单聊）：工具栏 / 模型模式强度用量 /
+    // 附件 / 定时 / btw / 分享 / ACP 同步都回来；继续隐藏的只有归档、彻底删除
+    // （会结束运行）与巡航开关（节点轮用工作流自己的交互式/无人值守）。
+    mockSupportsACP.mockReturnValue(true)
+    let node: ReturnType<typeof mountBar>
+    try {
+      node = mountBar({
+        currentSessionId: 'wfr-1',
+        targetSessionId: 'node-sess-1',
+        targetAgentId: 'claude',
+        targetModelName: 'Claude Sonnet',
+        targetModeName: '默认',
+        isWorkflowSession: true,
+      })
+    } finally {
+      mockSupportsACP.mockReturnValue(false)
+    }
+    for (const sel of [
+      '.chat-composer-actions',
+      '[data-action="session"]',
+      '[data-action="create-session"]',
+      '[data-action="btw"]',
+      '[data-action="share-session"]',
+      '.acp-sync-btn',
+      '.chat-session-info',
+      '.chat-attach-btn',
+      '.chat-schedule-btn',
+    ]) {
+      expect(node.find(sel).exists(), `${sel} must be shown in a node view`).toBe(true)
+    }
+    for (const sel of ['.chat-action-btn-archive', '.chat-action-btn.is-danger', '.session-info-cruise']) {
+      expect(node.find(sel).exists(), `${sel} must stay hidden in a node view`).toBe(false)
+    }
+    expect(node.text()).toContain('Claude Sonnet')
+  })
+
+  it('does not fall back to the run session state in a node view (effort / usage)', () => {
+    // 节点会话没有思考强度 / 用量时，不能回落到运行会话的值。
+    const node = mountBar({
+      currentSessionId: 'wfr-1',
+      targetSessionId: 'node-sess-1',
+      targetAgentId: 'claude',
+      targetEffortId: '',
+      targetUsage: null,
+      isWorkflowSession: true,
+    })
+    expect(node.find('.session-info-effort').exists()).toBe(false)
+    expect(node.find('.session-info-usage').exists()).toBe(false)
+    node.unmount()
+  })
+
+  it('shows the stop button in a node view when the node session is running', () => {
+    const node = mountBar({
+      currentSessionId: 'wfr-1',
+      targetSessionId: 'node-sess-1',
+      targetSessionRunning: true,
+      loading: true,
+      isWorkflowSession: true,
+    })
+    expect(node.find('.chat-stop-btn').exists()).toBe(true)
+    node.unmount()
   })
 
   it('drops the share-session button when 分享 is off', () => {

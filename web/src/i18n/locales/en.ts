@@ -8424,6 +8424,7 @@ export default {
       collapseOutput: 'Collapse',
       chatPlaceholder: 'Message this step’s agent…',
       noNodeToChat: 'No node to chat with yet — run the flow once first',
+      answerNoAttachments: 'Answers cannot carry attachments — remove them and send again',
       promptRound: 'Round {round} · attempt {seq}',
       unattended: 'Unattended',
       interactive: 'Interactive',

@@ -1825,6 +1825,12 @@ func IsWorkflowRunSession(sessionID string) bool {
 	return GetSessionType(sessionID) == store.SessionTypeWorkflow
 }
 
+// IsWorkflowNodeSession reports whether sessionID is a workflow NODE session
+// (one node execution's own conversation; a hidden row).
+func IsWorkflowNodeSession(sessionID string) bool {
+	return GetSessionType(sessionID) == store.SessionTypeWorkflowNode
+}
+
 // ResolveGroupTimelineID maps a hidden member row to the group timeline it
 // belongs to, returning the input unchanged for anything that is not a member
 // row (a group timeline, an ordinary chat, or an unknown id).

@@ -245,7 +245,7 @@
              reply. Gated like the rest of the meta bar, and skipped for queued
              bubbles which have no settled content yet. -->
         <button
-          v-if="!readOnly && !msg.streaming && quotableText && !hideSessionActions"
+          v-if="!readOnly && !msg.streaming && quotableText && (!hideSessionActions || allowQuote)"
           class="chat-action-btn"
           data-action="quote-message"
           :title="t('quoteBar.quoteMessage')"
@@ -486,6 +486,9 @@ const props = defineProps({
    *  execution record does not have. The rest of the bar (summary toggle,
    *  speak, copy, details) stays useful there. */
   hideSessionActions: { type: Boolean, default: false },
+  /** 工作流节点视图：分叉/回退仍隐藏，但「引用消息」要放行（节点会话就是
+   *  一条普通单聊，引用它的消息和单聊里一样有用）。 */
+  allowQuote: { type: Boolean, default: false },
   /** Group-chat session. Fork IS offered here (the source history is injected
    *  as background instead of copied rows); rewind is not, because truncating a
    *  shared timeline would leave every member's seen_cursor pointing past
@@ -829,9 +832,10 @@ function onQuoteDragStart(e) {
     return
   }
   const id = Number(props.msg?.id)
+  // 归属跟随消息自己的会话（聚合视图里是节点会话），与点击引用同一条规则。
   const payload = buildMessageQuote(
     text,
-    { id: identity.currentSessionId.value, title: identity.currentSessionTitle.value },
+    { id: sessionId.value || identity.currentSessionId.value, title: identity.currentSessionTitle.value },
     Number.isFinite(id) && id > 0 ? id : undefined,
   )
   if (!startQuoteDrag(e, payload)) e.preventDefault()

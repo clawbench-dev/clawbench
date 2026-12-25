@@ -417,8 +417,8 @@ export async function pauseRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
 }
 
-export async function chatWithNode(runId: string, nodeId: string, message: string): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message })
+export async function chatWithNode(runId: string, nodeId: string, message: string, files: unknown[] = []): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message, files })
 }
 
 export async function resumeRun(runId: string): Promise<void> {

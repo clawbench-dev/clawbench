@@ -1,11 +1,13 @@
 <template>
   <div class="chat-input-wrapper" ref="rootRef">
-    <!-- 工作流运行会话只留输入框：上面这一整条（会话列表 / 新建两个胶囊 +
-         Action Bar 的所有图标按钮）对运行会话都没有意义——运行本身有底部
-         状态条和自己的会话列表胶囊，其余入口（归档/删除/模型模式/定时/附件/
-         总结/分享/ACP 同步/旁路提问）要么会被服务端拒绝，要么会弄坏运行。
-         整块隐藏，不再一个个按钮里写条件。 -->
-    <div v-if="!isWorkflowSession" class="chat-composer-actions">
+    <!-- 工作流运行会话：只有「点进某个节点」的节点视图才当普通单聊用——那里
+         的输入区与单聊一致（工具栏、模型/模式/思考强度/上下文用量、/ # @
+         补全、附件、定时、语音、总结、分享、ACP 同步）；仍在整条运行全景时
+         （nodeView=false）没有可对话的目标，整块动作区隐藏。
+         节点视图里继续屏蔽的只有：归档 / 彻底删除（会结束运行）、巡航开关
+         （节点轮用的是工作流自己的交互式/无人值守）、分叉/回退（消息级，见
+         hideSessionActions）。 -->
+    <div v-if="showComposerChrome" class="chat-composer-actions">
     <!-- Primary session actions: the two most-used buttons, lifted out of the
          icon row into labelled pills so they read at a glance (which one creates
          a session, which one lists them). On a coarse pointer the labels drop
@@ -63,9 +65,9 @@
            nowhere to belong (the API refuses it too). -->
       <button class="chat-action-btn btw-entry-btn"
         data-action="btw"
-        :disabled="!currentSessionId"
+        :disabled="!effectiveSessionId"
         @click="askByTheWay"
-        :title="currentSessionId ? t('chat.btw.quickEntry') : t('chat.btw.quickEntryNoSession')"
+        :title="effectiveSessionId ? t('chat.btw.quickEntry') : t('chat.btw.quickEntryNoSession')"
         :aria-label="t('chat.btw.quickEntry')">
         <MessageCircleQuestion :size="14" />
       </button>
@@ -73,9 +75,9 @@
            separated from the navigation buttons that precede it. Hidden on a
            workflow run session: archiving it ends the run behind the canvas's
            back (server refuses it too). -->
-      <button class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
+      <button v-if="showDestructiveActions" class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !effectiveSessionId }"
         @click="handleArchive"
-        :title="currentSessionId ? t('chat.actions.archiveCurrentSession') : t('chat.actions.noSessionToArchive')">
+        :title="effectiveSessionId ? t('chat.actions.archiveCurrentSession') : t('chat.actions.noSessionToArchive')">
         <Archive :size="14" />
       </button>
       <button class="chat-action-btn auto-speech-btn" :class="{ active: autoSpeechEnabled }"
@@ -94,7 +96,7 @@
            the ordinary chat path, which a run session does not take. -->
       <button class="chat-action-btn free-dialog-btn" :class="['active-flag-' + freeDialogPhase, { active: freeDialogPhase !== 'idle' }]"
         data-action="free-dialog"
-        :disabled="!currentSessionId"
+        :disabled="!effectiveSessionId"
         @click="$emit('toggle-free-dialog')"
         :title="freeDialogTitle">
         <LoadingIndicator v-if="freeDialogPhase === 'thinking'" size="sm" inline />
@@ -102,7 +104,7 @@
         <AudioLines v-else-if="freeDialogPhase === 'speaking'" :size="14" />
         <MessageCircleMore v-else :size="14" />
       </button>
-      <RefreshButton v-if="currentSessionId" data-action="refresh-session" class="chat-action-btn" :loading="refreshingSession" :title="t('chat.actions.actionRefresh')" @click="$emit('refresh-session')">
+      <RefreshButton v-if="effectiveSessionId" data-action="refresh-session" class="chat-action-btn" :loading="refreshingSession" :title="t('chat.actions.actionRefresh')" @click="$emit('refresh-session')">
       </RefreshButton>
       <!-- 总结经验 (summarize this conversation through the self-improvement
            loop). Hidden entirely when the feature is off or no model is bound:
@@ -117,10 +119,10 @@
            「现在处理一遍」 in the self-improvement panel, a different question. -->
       <button v-if="showSummarizeBtn" class="chat-action-btn summarize-btn"
         data-action="summarize-session"
-        :disabled="!currentSessionId || summarizing"
+        :disabled="!effectiveSessionId || summarizing"
         @click="summarizeCurrentSession"
-        :title="currentSessionId ? t('chat.actions.summarizeSession') : t('chat.actions.summarizeNoSession')"
-        :data-tip="currentSessionId ? t('chat.actions.summarizeSessionHint') : t('chat.actions.summarizeNoSession')"
+        :title="effectiveSessionId ? t('chat.actions.summarizeSession') : t('chat.actions.summarizeNoSession')"
+        :data-tip="effectiveSessionId ? t('chat.actions.summarizeSessionHint') : t('chat.actions.summarizeNoSession')"
         :aria-label="t('chat.actions.summarizeSession')">
         <LoadingIndicator v-if="summarizing" size="sm" inline />
         <Lightbulb v-else :size="14" />
@@ -128,9 +130,9 @@
       <!-- Share and ACP sync are the two least-used actions here, so they sit at
            the tail: in menu mode these are the first to drop into the overflow
            menu when the row runs out of width. -->
-      <button v-if="shareAllowed" data-action="share-session" class="chat-action-btn" :class="{ disabled: !currentSessionId }"
+      <button v-if="shareAllowed" data-action="share-session" class="chat-action-btn" :class="{ disabled: !effectiveSessionId }"
         @click="handleShare"
-        :title="currentSessionId ? t('chat.actions.shareSession') : t('chat.actions.noSessionToShare')">
+        :title="effectiveSessionId ? t('chat.actions.shareSession') : t('chat.actions.noSessionToShare')">
         <MessageSquareShare :size="14" />
       </button>
       <button
@@ -151,7 +153,7 @@
            is a session to remove — unlike archive, a disabled trash can has no
            meaning. `is-danger` paints it with `--color-red` from the shared
            recipe in css/components.css, so it cannot drift to another red. -->
-      <button v-if="currentSessionId" class="chat-action-btn is-danger"
+      <button v-if="showDestructiveActions && effectiveSessionId" class="chat-action-btn is-danger"
         @click="handleDestroy"
         :title="t('chat.actions.destroyCurrentSession')"
         :aria-label="t('chat.actions.destroyCurrentSession')">
@@ -188,7 +190,7 @@
          Hidden on a workflow run session: it is generated for ordinary chat replies and would fill the box
          with a suggested message that the run's answer channel has no use for. -->
     <Transition name="recommend-slide">
-      <div v-if="showRecommendationBanner && !isWorkflowSession" class="recommendation-slot">
+      <div v-if="showRecommendationBanner && showComposerChrome" class="recommendation-slot">
         <div class="recommendation-chip" :class="{ accepted: recommendationAccepting }">
           <Sparkles :size="13" :stroke-width="1.5" class="recommendation-icon" />
           <span class="recommendation-text" :class="{ expanded: recommendationExpanded }" @click="toggleRecommendationExpand" :title="recommendationExpanded ? t('tool.askUser.recommendationCollapse') : t('tool.askUser.recommendationExpand')">{{ displayedRecommendation }}</span>
@@ -246,7 +248,7 @@
                attach action vanish exactly when the user was mid-dictation.
                Hidden on a workflow run session: node chat only carries plain
                text, so an attachment would be dropped silently. -->
-          <button v-if="!isWorkflowSession" class="chat-attach-btn" @click.stop="toggleAttachMenu" :disabled="inputDisabled" :title="t('chat.actions.attachment')">
+          <button v-if="showAttachBtn" class="chat-attach-btn" @click.stop="toggleAttachMenu" :disabled="inputDisabled" :title="t('chat.actions.attachment')">
             <Paperclip :size="15" />
           </button>
         </div>
@@ -256,7 +258,7 @@
              Hidden on a workflow run session: the run row has no agent, so a
              timed message delivered later would just fail (server refuses too). -->
         <button
-          v-if="!isWorkflowSession"
+          v-if="showScheduleBtn"
           class="chat-schedule-btn"
           ref="scheduleBtnRef"
           type="button"
@@ -293,7 +295,7 @@
           <!-- Normal mode: paper plane (send) -->
           <Send v-else :size="15" />
         </button>
-        <button v-if="loading && !isWorkflowSession" ref="stopBtnRef" class="chat-stop-btn" :class="{ primed: stopPrimed, cancelling: cancelling }" @click="handleStopClick" :title="stopTitle" :disabled="cancelling">
+        <button v-if="showStopBtn" ref="stopBtnRef" class="chat-stop-btn" :class="{ primed: stopPrimed, cancelling: cancelling }" @click="handleStopClick" :title="stopTitle" :disabled="cancelling">
           <LoadingIndicator v-if="cancelling" class="stop-spinner" size="sm" inline />
           <Square v-else :size="15" fill="currentColor" />
         </button>
@@ -350,10 +352,12 @@
       <!-- Session settings drawer -->
       <SessionDrawer
         :open="settingsDrawer.effectiveOpen.value"
-        :agent-id="currentAgentId"
+        :agent-id="effectiveAgentId"
+        :target-session-id="inNodeView ? targetSessionId : ''"
         :initial-tab="settingsDrawerInitialTab"
         :token-rate="latestRate"
         @close="settingsDrawer.close()"
+        @changed="onNodeSessionChanged"
         @switch-model="handleSwitchModel"
         @switch-thinking-effort="handleSwitchThinkingEffort"
         @switch-mode="handleSwitchMode"
@@ -419,7 +423,7 @@
          settings sheet (which is unchanged); cruise and concurrency are driven
          by the group roster props, and auto-approve by the shared session
          identity (all server-authoritative). -->
-    <div v-if="!isWorkflowSession" class="chat-session-info">
+    <div v-if="showComposerChrome" class="chat-session-info">
       <template v-if="!isGroupSession">
         <!-- Empty currentModelName is a real state, not a loading gap: an ACP
              agent that has not reported its models yet has no model to name, and
@@ -427,25 +431,27 @@
              Show "Default" rather than an empty chip. -->
         <span
           class="session-info-model"
-          :class="{ 'session-info-model-unlisted': currentModelUnlisted }"
-          :title="currentModelUnlisted ? t('chat.sessionInfo.modelUnlisted') : undefined"
-          :data-model-unlisted="currentModelUnlisted ? 'true' : undefined"
+          :class="{ 'session-info-model-unlisted': effectiveModelUnlisted }"
+          :title="effectiveModelUnlisted ? t('chat.sessionInfo.modelUnlisted') : undefined"
+          :data-model-unlisted="effectiveModelUnlisted ? 'true' : undefined"
           @click.stop="openSettingsDrawer('model')"
-        ><ProviderIcon :model-name="currentModelName || ''" :size="11" /><AlertTriangle v-if="currentModelUnlisted" :size="10" class="session-info-model-warn" />{{ currentModelName || t('chat.sessionInfo.default') }}</span>
+        ><ProviderIcon :model-name="effectiveModelName || ''" :size="11" /><AlertTriangle v-if="effectiveModelUnlisted" :size="10" class="session-info-model-warn" />{{ effectiveModelName || t('chat.sessionInfo.default') }}</span>
         <template v-if="showModeInfo">
           <span class="session-info-divider"></span>
-          <span class="session-info-mode" :class="{ 'session-info-mode-auto': autoApprove }" @click.stop="onModeClick" v-long-press="onModeLongPress" @mousedown.stop="onModeMouseDown" @mouseup.stop="onModeMouseUp"><ShieldAlert :size="11" />{{ currentModeName }}</span>
+          <span class="session-info-mode" :class="{ 'session-info-mode-auto': effectiveAutoApprove }" @click.stop="onModeClick" v-long-press="onModeLongPress" @mousedown.stop="onModeMouseDown" @mouseup.stop="onModeMouseUp"><ShieldAlert :size="11" />{{ effectiveModeName }}</span>
         </template>
         <template v-if="showEffortInfo">
           <span class="session-info-divider"></span>
-          <span class="session-info-effort" @click.stop="openSettingsDrawer('thinking')"><Brain :size="11" />{{ currentEffortName }}</span>
+          <span class="session-info-effort" @click.stop="openSettingsDrawer('thinking')"><Brain :size="11" />{{ effectiveEffortName }}</span>
         </template>
         <!-- Auto-cruise chip (single chat). Click toggles the session's cruise
              switch: the turn no longer hands the floor back when the reply
              finishes — the AI keeps confirming until it declares the goal met.
              Highlighted + labelled "Cruising" while on. -->
-        <span class="session-info-divider"></span>
-        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Bot :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+        <template v-if="showCruiseChip">
+          <span class="session-info-divider"></span>
+          <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Bot :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+        </template>
         <template v-if="showUsageInfo">
           <span class="session-info-divider"></span>
           <span ref="usageElRef" class="session-info-usage" @click.stop="usageDrawer.toggle()">
@@ -471,7 +477,7 @@
           <span class="session-info-parallel" :class="{ 'session-info-parallel-on': groupParallelDefault }" :title="t('group.parallelHint')" @click.stop="onGroupParallelClick"><Zap :size="11" />{{ t('group.parallelLabel') }}</span>
         </template>
         <span class="session-info-divider"></span>
-        <span class="session-info-approve" :class="{ 'session-info-approve-on': autoApprove }" :title="t('chat.autoApprove.title')" @click.stop="doToggleAutoApprove"><ShieldAlert :size="11" />{{ t('chat.autoApprove.title') }}</span>
+        <span class="session-info-approve" :class="{ 'session-info-approve-on': effectiveAutoApprove }" :title="t('chat.autoApprove.title')" @click.stop="doToggleAutoApprove"><ShieldAlert :size="11" />{{ t('chat.autoApprove.title') }}</span>
         <!-- Group settings lives here rather than in the action bar: it is a
              group-wide setting (members + concurrency + cruise), which is what
              this bar already carries for a group. Same sheet as the header
@@ -556,6 +562,40 @@ const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruis
 const { supportsACP, hasPreferredMode, getAgentAvatar, isBuiltinAgent } = useAgents()
 const toast = useToast()
 
+// ── 工作流节点视图：把输入区当普通单聊用 ────────────────────────────────
+//
+// 节点视图里当前会话（identity 那一套）仍是运行会话，可节点会话才是要对话
+// 的那一条（它有自己的 agent / 模型 / 模式 / 思考强度 / 上下文用量 / 命令）。
+// 所以下面这些「会话级状态」在节点视图里换成 props 带进来的节点会话值，其它
+// 地方一行不改——同一个模板、同一套交互。
+const inNodeView = computed(() => !!props.targetSessionId)
+/** 节点视图下当前 agent（= 节点会话的 agent），否则用当前会话的。 */
+const effectiveAgentId = computed(() => (inNodeView.value ? props.targetAgentId : props.currentAgentId) || '')
+const effectiveModelName = computed(() => (inNodeView.value ? props.targetModelName : props.currentModelName) || '')
+const effectiveModelUnlisted = computed(() => (inNodeView.value ? props.targetModelUnlisted : !!props.currentModelUnlisted))
+/** 节点视图里自动批准也看节点会话自己的开关。 */
+const effectiveAutoApprove = computed(() => (inNodeView.value ? !!props.targetAutoApprove : autoApprove.value))
+const effectiveModeName = computed(() => (inNodeView.value ? props.targetModeName : props.currentModeName) || '')
+/** 节点视图的「正在跑」看节点会话自己（停止按钮只停这一轮节点追问）。 */
+const effectiveRunning = computed(() => (inNodeView.value ? !!props.targetSessionRunning : !!props.currentSessionRunning))
+/** 节点视图用的命令 / 模式 / 强度 / 用量（没有就退回共享 identity 的值）。 */
+const effectiveCommands = computed(() => (inNodeView.value ? (props.targetCommands ?? []) : availableCommands.value))
+const effectiveModes = computed(() => (inNodeView.value ? (props.targetModes ?? []) : availableModes.value))
+const effectiveEfforts = computed(() => (inNodeView.value ? (props.targetEfforts ?? []) : availableThinkingEfforts.value))
+const effectiveEffortId = computed(() => (inNodeView.value ? props.targetEffortId : currentThinkingEffort.value) || '')
+const effectiveUsage = computed(() => props.targetUsage ?? null)
+/** 节点视图下「当前会话」= 那条节点会话（用于禁用/空会话判断等）。 */
+const effectiveSessionId = computed(() => (inNodeView.value ? props.targetSessionId : props.currentSessionId) || '')
+/** 节点视图里巡航开关没有意义（节点轮用工作流自己的交互式/无人值守）。 */
+const showCruiseChip = computed(() => !inNodeView.value)
+/** 归档 / 彻底删除会结束运行：节点视图里继续隐藏。 */
+const showDestructiveActions = computed(() => !inNodeView.value)
+/** 输入栏上部动作区是否显示：节点视图或普通会话显示，整条运行全景不显示。 */
+const showComposerChrome = computed(() => !props.isWorkflowSession || inNodeView.value)
+const showAttachBtn = computed(() => showComposerChrome.value)
+const showScheduleBtn = computed(() => showComposerChrome.value)
+const showStopBtn = computed(() => !!props.loading && showComposerChrome.value)
+
 /** Auto read-aloud: the button only tints when on, so the click says which. */
 function toggleAutoSpeechWithToast() {
   const next = !props.autoSpeechEnabled
@@ -600,7 +640,7 @@ const summarizing = ref(false)
  * moving); reviewing stays where it always was.
  */
 async function summarizeCurrentSession() {
-  const sid = props.currentSessionId
+  const sid = effectiveSessionId.value
   if (!sid || summarizing.value) return
   summarizing.value = true
   try {
@@ -649,13 +689,13 @@ function summarizeErrorText(e) {
 // the agent's own slash commands. There is no per-session transport to consult:
 // an agent with an ACP command always runs over ACP, and the in-process agent
 // never does, so a session-level value could only ever agree or be stale.
-const isACP = computed(() => supportsACP(props.currentAgentId || ''))
+const isACP = computed(() => supportsACP(effectiveAgentId.value || ''))
 // The built-in agent defines its own modes even though it never speaks ACP, so
 // the mode chip must not be gated on ACP alone.
-const isBuiltin = computed(() => isBuiltinAgent(props.currentAgentId || ''))
+const isBuiltin = computed(() => isBuiltinAgent(effectiveAgentId.value || ''))
 
 // ACP 同步按钮的禁用状态与提示：空会话（无 ACP 会话）或当前会话运行中时不可同步。
-const currentSessionRunning = computed(() => !!props.currentSessionRunning)
+const currentSessionRunning = computed(() => effectiveRunning.value)
 const sessionEmpty = computed(() => !props.messages || props.messages.length === 0)
 // A fork in flight also blocks syncing: the busy indicator (bar + sticky toast)
 // is a singleton, so the two must not run at once. `busyKind` is 'fork' while
@@ -707,16 +747,16 @@ const freeDialogTitle = computed(() => {
   }
 })
 
-const showModeInfo = computed(() => (isACP.value || isBuiltin.value) && (availableModes.value.length > 0 || hasPreferredMode(props.currentAgentId || '')))
+const showModeInfo = computed(() => (isACP.value || isBuiltin.value) && (effectiveModes.value.length > 0 || hasPreferredMode(effectiveAgentId.value || '')))
 
 // 思考强度的小标签：有选中的强度才出现。没有强度可选的专家（例如只报模型、
 // 从不报 thought_level 的）currentThinkingEffort 恒为空，这一项就不渲染——不会
 // 出现一个空标签。名字走与抽屉同一份翻译（有档位用档位名，认不出显示原文）。
-const currentEffortName = computed(() => effortDisplayName(
-  availableThinkingEfforts.value.find(l => l.id === currentThinkingEffort.value)
-  || { id: currentThinkingEffort.value },
+const effectiveEffortName = computed(() => effortDisplayName(
+  effectiveEfforts.value.find(l => l.id === effectiveEffortId.value)
+  || { id: effectiveEffortId.value },
 ))
-const showEffortInfo = computed(() => !!currentThinkingEffort.value)
+const showEffortInfo = computed(() => !!effectiveEffortId.value)
 
 function onModeClick() {
   if (modeMouseLongFired) {
@@ -750,7 +790,16 @@ function onModeMouseUp() {
 }
 
 function doToggleAutoApprove() {
-  const next = !autoApprove.value
+  const next = !effectiveAutoApprove.value
+  if (inNodeView.value) {
+    // 节点视图：自动批准写这条节点会话（运行会话那边服务端会拒绝）。
+    emit('node-session-config', { autoApprove: next })
+    toast.show(next ? t('chat.autoApprove.enabled') : t('chat.autoApprove.disabled'), {
+      icon: next ? '✅' : '🔒',
+      type: next ? 'success' : 'info',
+    })
+    return
+  }
   toggleAutoApprove(next)
   toast.show(next ? t('chat.autoApprove.enabled') : t('chat.autoApprove.disabled'), {
     icon: next ? '✅' : '🔒',
@@ -805,12 +854,35 @@ function onGroupParallelClick() {
     type: next ? 'success' : 'info',
   })
 }
-const showUsageInfo = computed(() => isACP.value || contextSize.value > 0)
+// 节点视图用节点会话自己的用量快照（props.targetUsage，形状同 usageState）；
+// 没有就给零值，绝不回落到运行会话的用量。
+const effectiveUsageState = computed(() => {
+  if (!inNodeView.value) return null
+  const u = effectiveUsage.value || {}
+  return {
+    used: u.used ?? 0,
+    size: u.size ?? 0,
+    inputTokens: u.inputTokens ?? 0,
+    outputTokens: u.outputTokens ?? 0,
+    totalTokens: u.totalTokens ?? 0,
+    cachedReadTokens: u.cachedReadTokens ?? 0,
+    cachedWriteTokens: u.cachedWriteTokens ?? 0,
+    thoughtTokens: u.thoughtTokens ?? 0,
+    cost: u.cost ?? 0,
+    currency: u.currency ?? '',
+    cacheCreationTokens: u.cacheCreationTokens ?? 0,
+    cacheHitTokens: u.cacheHitTokens ?? 0,
+    cacheMissTokens: u.cacheMissTokens ?? 0,
+    credit: u.credit ?? 0,
+    usageByCategory: u.usageByCategory,
+  }
+})
+const showUsageInfo = computed(() => isACP.value || (inNodeView.value ? effectiveUsageState.value.size > 0 : contextSize.value > 0))
 // The panel body lives in ContextUsageDetail (shared with the group member
 // panel). This snapshot is the only place the component's individual usage refs
 // are assembled; the display rules (thresholds, cost formatting, category
 // labels) live in utils/usageDisplay.ts.
-const usageSnapshot = computed(() => ({
+const usageSnapshot = computed(() => effectiveUsageState.value ?? ({
   used: contextUsed.value,
   size: contextSize.value,
   inputTokens: contextInputTokens.value,
@@ -914,16 +986,35 @@ const props = defineProps({
   /**
    * 工作流运行会话（`session_type = workflow`）。
    *
-   * 运行会话里大多数会话级控件都没有意义，留着反而会弄坏运行：
-   *  - 归档 / 删除 / 重置会把运行结束掉（画布随即因「有未结束运行」变只读）；
-   *  - 模型 / 模式 / 思考强度 / 自动批准 / 巡航写的是运行会话这一行，节点
-   *    跑的是各自的节点会话，切了不生效；
-   *  - 定时发送、语音输入、/btw、总结经验、分享、ACP 同步都走「往运行会话
-   *    发消息 / 改运行会话历史」的路子，后端同步拒绝。
-   * 这里把这些入口整块裁掉，只留导航与阅读类动作。输入框本身要留（节点
-   * 会话里追问、澄清要靠它），但只发纯文本。
+   * 两种视图：
+   *  - 整条运行全景（`workflowNodeView=false`）：输入区只留输入框——运行
+   *    本身有顶部状态条和自己的会话列表入口，这里没有可对话的会话。
+   *  - 节点视图（`workflowNodeView=true`，`targetSessionId` 是那条节点会话）：
+   *    就是一条普通单聊——工具栏、模型/模式/思考强度/上下文用量、/ # @
+   *    补全、附件、定时、语音、总结、分享、ACP 同步全部可用，全部指向节点
+   *    会话自己。
+   * 节点视图里继续屏蔽的：归档 / 彻底删除（会结束运行）、巡航开关（节点轮
+   * 用工作流自己的交互式/无人值守）、分叉/回退（消息级 hideSessionActions）。
    */
   isWorkflowSession: { type: Boolean, default: false },
+  /** 节点视图里正在看的那条节点会话 id（空 = 不在节点视图）。 */
+  targetSessionId: { type: String, default: '' },
+  /** 节点视图下这条节点会话是否正在跑（停止按钮按它出现）。 */
+  targetSessionRunning: { type: Boolean, default: false },
+  /** 节点视图下当前显示的模型名 / 模式名 / 思考强度名（来自节点会话，不是
+   *  运行会话）。空串 = 不在节点视图，用共享 identity 的值。 */
+  targetModelName: { type: String, default: '' },
+  targetModeName: { type: String, default: '' },
+  targetModelUnlisted: { type: Boolean, default: false },
+  targetAutoApprove: { type: Boolean, default: false },
+  targetAgentId: { type: String, default: '' },
+  /** 节点视图下该节点会话自己的命令 / 模式 / 思考强度 / 用量快照（来自
+   *  GET /api/ai/session/settings?session_id=<节点会话>）。空 = 不在节点视图。 */
+  targetCommands: { type: Array, default: null },
+  targetModes: { type: Array, default: null },
+  targetEfforts: { type: Array, default: null },
+  targetEffortId: { type: String, default: '' },
+  targetUsage: { type: Object, default: null },
   loading: Boolean,
   currentFile: Object,
   currentDir: String,
@@ -1051,6 +1142,8 @@ const emit = defineEmits([
   'toggle-group-cruise',
   'toggle-group-parallel',
   'open-group-settings',
+  'node-session-changed',
+  'node-session-config',
 ])
 
 const inputText = ref('')
@@ -1098,7 +1191,7 @@ const lastSpeakerRole = () => {
 }
 
 const rec = useChatRecommendation({
-  activeSessionId: () => props.currentSessionId || undefined,
+  activeSessionId: () => effectiveSessionId.value || undefined,
   loading: () => props.loading,
   isLastMessageAssistant: () => lastSpeakerRole() === 'assistant',
   lastAssistantMessageId,
@@ -1200,7 +1293,7 @@ function acceptRecommendation() {
 // Clear any currently surfaced recommendation (chip + stored text).
 function clearRecommendation() {
   endAcceptFeedback()
-  const id = props.currentSessionId
+  const id = effectiveSessionId.value
   if (id) rec.invalidate(id)
 }
 
@@ -1217,7 +1310,7 @@ function clearRecommendation() {
 // fetch returns empty.
 const lastAssistantMsgId = computed(() => lastAssistantMessageId())
 watch(lastAssistantMsgId, (mid) => {
-  const sid = props.currentSessionId
+  const sid = effectiveSessionId.value
   if (!sid || mid === undefined) return
   void rec.ensureFetched(sid, mid)
 })
@@ -1258,8 +1351,6 @@ let voiceLongPressActive = false
 let voiceJustRecorded = false
 
 function onSendPointerDown() {
-  // 工作流运行会话不做语音长按听写（语音发送走的是普通会话通道）。
-  if (props.isWorkflowSession) return
   voicePointerDown = true
   voiceLongPressActive = false
   voiceJustRecorded = false
@@ -1397,7 +1488,7 @@ function parseBtwCommand(text) {
  * replying — a finished answer is just as likely to raise a question about it.
  */
 async function askByTheWay() {
-  if (!props.currentSessionId) return
+  if (!effectiveSessionId.value) return
   const question = await dialog.prompt(t('chat.btw.quickEntryPrompt'), {
     title: t('chat.btw.title'),
     placeholder: t('chat.btw.quickEntryPlaceholder'),
@@ -1441,7 +1532,7 @@ const slashCandidates = computed(() => {
   }
   if (isACP.value) {
     const toSlash = (name) => (name.startsWith('/') ? name : '/' + name)
-    for (const cmd of availableCommands.value) {
+    for (const cmd of effectiveCommands.value) {
       const canonical = cmd.name.startsWith('/') ? cmd.name.slice(1) : cmd.name
       if (!canonical || seen.has(canonical)) continue
       seen.add(canonical)
@@ -1474,9 +1565,6 @@ function focusTextareaAfterSelect() {
 }
 
 const commandMenuItems = computed(() => {
-  // 工作流运行会话不支持 / 命令补全：这里发出去的文字是节点追问或澄清回答，
-  // 不是给烘焙进普通会话的命令。
-  if (props.isWorkflowSession) return []
   // Establish the reactive dependency on the caret position.
   void caretVersion.value
   const trigger = parseSlashQuery(inputText.value, currentCaret())
@@ -1520,9 +1608,6 @@ const commandMenu = useCompletionMenu({
 // server-side and works for CLI backends too. It is also NOT gated on the
 // skills master switch, which only governs AUTOMATIC injection.
 const skillMenuItems = computed(() => {
-  // 工作流运行会话不补全 # 技能：发送通道只传纯文本，技能注入是在普通会话的
-  // 服务端提示词上做的。
-  if (props.isWorkflowSession) return []
   // Establish the reactive dependency on the caret position.
   void caretVersion.value
   const trigger = parseHashQuery(inputText.value, currentCaret())
@@ -1615,8 +1700,6 @@ const atQueryText = computed(() => {
 })
 
 const fileMenuItems = computed(() => {
-  // 工作流运行会话不补全 @ 文件：附件与引用都会被节点追问接口丢掉。
-  if (props.isWorkflowSession) return []
   const query = atQueryText.value
 
   // Group members come FIRST: in a group chat an @ is usually about naming a
@@ -2106,12 +2189,6 @@ function onTextareaKeydown(e) {
  * one submitted with Enter).
  */
 function dispatchSend(text) {
-  // 工作流运行会话：只发纯文本。超量转附件与 /btw 旁路提问在这里都用不了
-  // （附件不会随节点追问送出，/btw 被服务端拒绝），所以直接交给发送。
-  if (props.isWorkflowSession) {
-    emit('send', text)
-    return
-  }
   // 超量正文统一在这里拦：发送按钮、Enter、快捷菜单都汇到这一个函数，分散在
   // 各入口判断迟早会漏一条（Enter 就差点漏了）。
   // 快捷命令（/btw …）本来就走文本协议、不是消息正文，不拦。
@@ -2252,7 +2329,7 @@ const {
   },
 })
 
-watch(() => props.currentSessionId, (newId, oldId) => {
+watch(effectiveSessionId, (newId, oldId) => {
   // History navigation is per-session: a session switch must start fresh from
   // the new session's newest history entry.
   resetInputHistory()
@@ -2279,7 +2356,7 @@ watch(() => props.currentSessionId, (newId, oldId) => {
 // On session switch, restore the persisted recommendation for that session into
 // its own slot (immediate if already cached, otherwise fetched) — the displayed
 // value is derived from the active session's slot, so no cross-session leakage.
-watch(() => props.currentSessionId, () => {
+watch(effectiveSessionId, () => {
   // A new conversation starts with a collapsed banner, and never inherits the
   // previous session's accept confirmation.
   recommendationExpanded.value = false
@@ -2300,10 +2377,10 @@ const mentionItems = computed(() => props.mentions || [])
 // recommendation belongs to the last completed reply and is stale — invalidate
 // the active session's slot so the in-flight value can't be reused.
 watch(() => props.loading, (val) => {
-  if (val && props.currentSessionId) {
+  if (val && effectiveSessionId.value) {
     // A new turn supersedes both the recommendation and its accept confirmation.
     endAcceptFeedback()
-    rec.invalidate(props.currentSessionId)
+    rec.invalidate(effectiveSessionId.value)
   }
 })
 
@@ -2345,7 +2422,7 @@ function handleCreateClick() {
 }
 
 async function handleArchive() {
-  if (!props.currentSessionId) return
+  if (!effectiveSessionId.value) return
   const confirmed = await dialog.confirm(t('chat.archive.confirm'), {
     confirmText: t('chat.actions.archiveSession'),
     extraText: t('chat.archive.destroyBtn'),
@@ -2363,7 +2440,7 @@ async function handleArchive() {
  *  what the user is already reading. Only the parent owns the draft bookkeeping,
  *  so the delete itself is emitted. */
 async function handleDestroy() {
-  if (!props.currentSessionId) return
+  if (!effectiveSessionId.value) return
   const key = props.chatRunning ? 'session.confirmDestroyCurrentRunning' : 'session.confirmDestroyCurrent'
   const confirmed = await dialog.confirm(t(key), {
     confirmText: t('chat.actions.destroySession'),
@@ -2376,7 +2453,7 @@ async function handleDestroy() {
 /** Share the current conversation. The parent owns the dialog and snapshots the
  *  session id, so switching sessions while it is open cannot retarget it. */
 function handleShare() {
-  if (!props.currentSessionId) return
+  if (!effectiveSessionId.value) return
   // Keyboard shortcut / stale render can still reach this after the switch was
   // flipped in settings.
   if (!shareAllowed.value) { notifyFeatureDisabled(); return }
@@ -2449,9 +2526,6 @@ watch(pendingChatInputRef, () => {
 }, { immediate: true })
 
 function onPaste(e) {
-  // 工作流运行会话：粘贴只走浏览器原生的纯文本粘贴。附件、图片、超量正文转
-  // 附件在这条会话里都会被节点追问接口丢掉，所以整段粘贴特判直接跳过。
-  if (props.isWorkflowSession) return
   const now = Date.now()
   if (now - lastPasteTimestamp < 300) {
     if (e.cancelable) e.preventDefault()
@@ -2709,8 +2783,8 @@ function clearInput() {
   voiceInput.consumeTarget(textareaRef.value)
   inputText.value = ''
   // Also clear the draft cache for current session so it doesn't linger
-  if (props.currentSessionId) {
-    deleteChatDraft(props.currentSessionId)
+  if (effectiveSessionId.value) {
+    deleteChatDraft(effectiveSessionId.value)
   }
   // A new message starts fresh history navigation from the newest entry.
   resetInputHistory()
@@ -2723,15 +2797,15 @@ function restoreInput(text) {
   inputText.value = text ?? ''
   // Same re-anchor rule as clearInput: the dictation's next partial sees the
   // restored value and continues from the caret instead of overwriting it.
-  if (props.currentSessionId && text) {
-    setChatDraft(props.currentSessionId, text)
+  if (effectiveSessionId.value && text) {
+    setChatDraft(effectiveSessionId.value, text)
   }
 }
 
 /** Save current input text to draft cache without clearing it (called before session switch). */
 function saveDraft() {
-  if (props.currentSessionId) {
-    setChatDraft(props.currentSessionId, inputText.value)
+  if (effectiveSessionId.value) {
+    setChatDraft(effectiveSessionId.value, inputText.value)
   }
 }
 
@@ -2765,9 +2839,7 @@ function handleSendClick() {
     dispatchSend(inputText.value.trim())
   } else if (props.attachedFiles.length > 0 || quoteItems.value.length > 0) {
     emit('send', '')
-  } else if (!props.isWorkflowSession) {
-    // 工作流运行会话没有快捷指令可用（那些命令都是给普通会话的发送通道的），
-    // 空输入点发送就什么都不做，别弹一个点了没用的菜单。
+  } else {
     toggleQuickMenu()
   }
 }
@@ -2792,7 +2864,7 @@ async function confirmSendTooLarge() {
   await uploadAndAttach([pastedTextToFile(text)])
   // 附件已经挂上去了，正文必须清掉——否则用户会发出「全文 + 附件」两份。
   // 草稿同清，不然重进会话这段巨文本又回来了。
-  if (props.currentSessionId) deleteChatDraft(props.currentSessionId)
+  if (effectiveSessionId.value) deleteChatDraft(effectiveSessionId.value)
   inputText.value = ''
   emit('send', '')
 }
@@ -2840,6 +2912,11 @@ function handleSwitchConfigOption(payload) {
   emit('switch-config-option', payload)
 }
 
+/** 设置抽屉在节点视图里改完（targeted 写入）后让宿主重拉一次节点会话状态。 */
+function onNodeSessionChanged() {
+  emit('node-session-changed')
+}
+
 // Menu mutual exclusion: opening one closes the others
 watch(() => attachDrawer.isOpen.value, (v) => { if (v) { showQuickMenu.value = false; settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close() } })
 watch(showQuickMenu, (v) => { if (v) { attachDrawer.close(); settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close(); showScheduleMenu.value = false } })
@@ -2861,6 +2938,12 @@ watch(() => props.active, (active) => {
 })
 
 onMounted(() => {
+  // 节点视图里 ChatInputBar 是「点进节点」时才挂载的，挂载时 effectiveSessionId
+  // 已经是节点会话 id，watch 不会触发 → 之前存的草稿恢复不回来。这里补一次。
+  // 已有内容（比如刚被注入的文本）就不覆盖。
+  if (!inputText.value && effectiveSessionId.value) {
+    inputText.value = getChatDraft(effectiveSessionId.value)
+  }
   fetchItems()
   startPlaceholderRotation()
   window.addEventListener('paste', handleWindowPaste, true)
@@ -2879,8 +2962,8 @@ onBeforeUnmount(() => {
   // the remount and can be restored when the user switches back.
   // Only write when there is text: an empty input must not delete a draft that
   // saveDraft() already stored before clearInputPreserveDraft() hid the text.
-  if (props.currentSessionId && inputText.value) {
-    setChatDraft(props.currentSessionId, inputText.value)
+  if (effectiveSessionId.value && inputText.value) {
+    setChatDraft(effectiveSessionId.value, inputText.value)
   }
   pasteUploadGeneration++
   window.removeEventListener('paste', handleWindowPaste, true)

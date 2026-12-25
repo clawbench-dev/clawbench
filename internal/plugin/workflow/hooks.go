@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
@@ -26,6 +27,52 @@ func registerSchedulerHook() {
 	service.SetWorkflowRunCancelHook(cancelRunsForSession)
 	// 提问卡片的答案喂回正在等回答的节点执行。
 	service.SetWorkflowCardAnswerHook(deliverCardAnswerToNode)
+	// 定时投给某条节点会话的消息：到点那次执行还在就送进去，否则取消。
+	service.SetWorkflowNodeSessionChatHook(deliverScheduledToNodeSession)
+}
+
+// deliverScheduledToNodeSession 把一条定时消息送进它所属的节点会话。
+//
+// 定时消息是按会话 id 存的（节点视图里选定的就是那条节点会话），到点时那次
+// 节点执行可能早已结束（运行跑完了、被取消了、又重跑了一次）。已经结束的执行
+// 不能复活：返回非空原因，调用方把这条定时消息标成已取消并写明原因。还在
+// 等回答 / 正在跑的执行，则把消息作为一次追问送进同一条节点会话。
+func deliverScheduledToNodeSession(sessionID, content string, files []model.FileEntry) string {
+	if sessionID == "" || strings.TrimSpace(content) == "" {
+		return service.ScheduledReasonSessionMissing
+	}
+	if !dbReady() {
+		return service.ScheduledReasonSessionMissing
+	}
+	// 找这条节点会话最近一次执行。同步做完（便宜的 DB 读），因为它决定这条
+	// 定时消息是「已发送」还是「已取消 + 原因」——后者必须落库。
+	var runID, nodeID, status, runStatus string
+	err := readDB().QueryRow(
+		`SELECT n.run_id, n.node_id, n.status, r.status
+		   FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE n.session_id = ?
+		  ORDER BY n.started_at DESC, n.iteration DESC, n.exec_seq DESC, n.rowid DESC LIMIT 1`,
+		sessionID,
+	).Scan(&runID, &nodeID, &status, &runStatus)
+	if err != nil {
+		return service.ScheduledReasonSessionMissing
+	}
+	// 那次执行已经结束（成功 / 失败 / 跳过 / 中断 / 过期）就不再复活它；
+	// 整条运行已终态时同理（节点行可能残留 running）。
+	if NodeStatus(status).IsFinished() || NodeStatus(status) == NodeInterrupted || NodeStatus(status) == NodeStale ||
+		RunStatus(runStatus).IsTerminal() {
+		return service.ScheduledReasonNodeExecutionEnded
+	}
+	// 真正跑那一轮 AI 是阻塞的（节点超时默认 1800s）：异步做，别卡住调度
+	// worker 的扫描循环。投递失败只能记日志（这条消息已经标成 sent）。
+	go func() {
+		if err := ChatWithNode(runID, nodeID, content, files); err != nil {
+			slog.Warn("workflow: deliver scheduled message to node session failed",
+				"session", sessionID, "run", runID, "node", nodeID, "err", err)
+		}
+	}()
+	return ""
 }
 
 // deliverCardAnswerToNode 把节点会话里提问卡的答案送回工作流引擎。

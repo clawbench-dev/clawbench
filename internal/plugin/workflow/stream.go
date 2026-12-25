@@ -18,18 +18,20 @@ import (
 // streamHooks 是本包写运行会话的接缝。生产直接调 service；测试换成假实现，
 // 免得引擎用例依赖 chat_history / 会话表 / WS。每次都读，不缓存旧值。
 var streamHooks = struct {
-	system   func(projectPath, sessionID, text string)
-	user     func(projectPath, sessionID, text string)
-	nodeUser   func(projectPath, sessionID, speakerID, text string)
-	nodePrompt func(projectPath, sessionID, speakerID, text string) int64
-	done       func(sessionID string)
-	finup    func(sessionID string, msgID int64)
-	card     func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
+	system        func(projectPath, sessionID, text string)
+	user          func(projectPath, sessionID, text string)
+	nodeUser      func(projectPath, sessionID, speakerID, text string) int64
+	nodeUserFiles func(projectPath, sessionID, speakerID, text string, files []model.FileEntry) int64
+	nodePrompt    func(projectPath, sessionID, speakerID, text string) int64
+	done          func(sessionID string)
+	finup         func(sessionID string, msgID int64)
+	card          func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
 }{
-	system:     defaultSystemMessage,
-	user:       defaultUserMessage,
-	nodeUser:   defaultNodeUserMessage,
-	nodePrompt: defaultNodePromptMessage,
+	system:        defaultSystemMessage,
+	user:          defaultUserMessage,
+	nodeUser:      defaultNodeUserMessage,
+	nodeUserFiles: defaultNodeUserMessageWithFiles,
+	nodePrompt:    defaultNodePromptMessage,
 	done: func(sessionID string) {
 		if sessionID != "" {
 			ws.EmitToSession(sessionID, ai.StreamEvent{Type: "done"})
@@ -52,16 +54,44 @@ func emitUser(projectPath, runSessionID, text string) {
 	streamHooks.user(projectPath, runSessionID, text)
 }
 
-// emitNodeUser 写一条节点会话里的用户消息（追问 / 回答）。
+// emitNodeUser 写一条节点会话里的用户消息（追问 / 回答 / 节点这一轮的提示词）。
 //
 // **落库在节点会话自己身上**（第三个参数就是那条节点会话），事件仍广播在运行
 // 会话上：运行总览屏订阅的是运行会话，用户发出去的那句话要立刻出现在他眼前。
 // 一次执行一条会话之后，节点会话才是这条对话的主人。
-func emitNodeUser(projectPath, runSessionID, nodeSessionID, text string) {
+//
+// 返回落库的消息 id（写失败返回 0）：节点轮的提示词要靠它告诉 BuildChatRequest
+// 「本轮的用户消息已经落库了」，否则内置专家会把同一段话从历史里再放送一遍。
+func emitNodeUser(projectPath, runSessionID, nodeSessionID, text string) int64 {
 	if text == "" {
-		return
+		return 0
 	}
-	streamHooks.nodeUser(projectPath, runSessionID, nodeSessionID, text)
+	return streamHooks.nodeUser(projectPath, runSessionID, nodeSessionID, text)
+}
+
+// emitNodeUserFiles 与 emitNodeUser 相同，但把附件也一起落库（追问带附件时用）。
+// 返回落库的消息 id（失败 0）。
+func emitNodeUserFiles(projectPath, runSessionID, nodeSessionID, text string, files []model.FileEntry) int64 {
+	if len(files) == 0 {
+		return emitNodeUser(projectPath, runSessionID, nodeSessionID, text)
+	}
+	return streamHooks.nodeUserFiles(projectPath, runSessionID, nodeSessionID, text, files)
+}
+
+// nodeUserPrompt 把「用户自己说的话」组装成模型看到的提示词：附件前缀 +
+// 显式 #skill 引用。与单聊（handler 的 AIChat）同一套，别在这里另写一份。
+//
+// slash 命令（/compact 等）不拼附件前缀：ACP 智能体靠开头的 "/" 识别命令，
+// 前缀会把 "/" 顶掉、命令失效（与单聊 isSlashCmd 分支同一口径）。
+func nodeUserPrompt(text string, files []model.FileEntry, projectPath, sessionID string) string {
+	prompt := text
+	if !ai.IsACPSlashCommand(text) {
+		prompt = service.UserTextWithAttachments(text, files)
+	}
+	if injected := service.RenderUserCommandInjection(text, projectPath, sessionID); injected != "" {
+		prompt = injected + "\n\n" + prompt
+	}
+	return prompt
 }
 
 func defaultSystemMessage(projectPath, runSessionID, text string) {
@@ -88,16 +118,21 @@ func defaultUserMessage(projectPath, runSessionID, text string) {
 	})
 }
 
-func defaultNodeUserMessage(projectPath, runSessionID, nodeSessionID, text string) {
-	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", nodeSessionID, "user", text, nil, false, "", nodeSessionID)
+func defaultNodeUserMessage(projectPath, runSessionID, nodeSessionID, text string) int64 {
+	return defaultNodeUserMessageWithFiles(projectPath, runSessionID, nodeSessionID, text, nil)
+}
+
+func defaultNodeUserMessageWithFiles(projectPath, runSessionID, nodeSessionID, text string, files []model.FileEntry) int64 {
+	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", nodeSessionID, "user", text, files, false, "", nodeSessionID)
 	if err != nil {
 		slog.Warn("workflow: write node user message failed", "session", nodeSessionID, "err", err)
-		return
+		return 0
 	}
 	ws.EmitToSession(runSessionID, ai.StreamEvent{
 		Type:        "user_message",
-		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, SpeakerID: nodeSessionID, SessionID: nodeSessionID},
+		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, Files: files, SpeakerID: nodeSessionID, SessionID: nodeSessionID},
 	})
+	return id
 }
 
 // emitNodePrompt 写节点这一轮自己的提示词（不是用户打的字，是引擎拼的任务书）。

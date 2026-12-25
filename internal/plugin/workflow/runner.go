@@ -135,9 +135,8 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	// 这一轮实际发给模型的提示词，先当成一条普通用户消息写进节点会话——
 	// 节点会话就长得跟普通单聊一样：提示词（用户消息）→ 专家回复。以前它只
 	// 记在 workflow_run_nodes.input_prompt 里，靠一个「查看提示词」面板单独展示。
-	// 落库时带 source=workflow_prompt 标签，界面据此把它折成一行系统样式的
-	// 「这一步的提示词 · N 字」，点开看全文。返回的消息 id 交给 BuildChatRequest，
-	// 内置专家重放历史时就不会把这句话再发一遍给模型。
+	// 返回的消息 id 交给 BuildChatRequest，内置专家重放历史时就不会把这句话
+	// 再发一遍给模型。
 	promptMsgID := emitNodePrompt(st.ProjectPath, st.RunSessionID, nodeSess, st.Prompt)
 	// 模型 / 思考深度 / 模式：**用户在这条节点会话里改过就优先**（会话 pick），
 	// 没改过才用画布上该节点的配置。这样在节点里换模型只影响这条会话，
@@ -158,19 +157,20 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	// 运行会话上（TimelineSessionID）：运行总览屏订阅的是运行会话，一边看一边
 	// 就能收到流；而刷新之后，消息是从节点会话里读出来的（总览做跨会话聚合）。
 	res := service.RunTurn(service.TurnSpec{
-		Ctx:                    turnCtx,
-		Mode:                   mode,
-		ProjectPath:            st.ProjectPath,
-		BackendName:            backend,
-		SessionID:              nodeSess,
-		AgentID:                agentID,
-		TimelineSessionID:      st.RunSessionID,
-		PersistSessionID:       nodeSess,
-		SpeakerID:              nodeSess,
-		SuppressRecommendation: true,
-		DrainOnFinalize:        true,
-		ChatReq:                req,
-		FileDir:                fileDir,
+		Ctx:               turnCtx,
+		Mode:              mode,
+		ProjectPath:       st.ProjectPath,
+		BackendName:       backend,
+		SessionID:         nodeSess,
+		AgentID:           agentID,
+		TimelineSessionID: st.RunSessionID,
+		PersistSessionID:  nodeSess,
+		SpeakerID:         nodeSess,
+		// 推荐回复按「与单聊一致」放开：节点会话就是一条普通会话，回复之后
+		// 生成一句下一步建议（事件按节点会话 id 广播，节点视图才看得到）。
+		DrainOnFinalize: true,
+		ChatReq:         req,
+		FileDir:         fileDir,
 	})
 
 	// 这个节点的气泡到此为止：发 stream_finalize 只收这个气泡，不结束整条运行。

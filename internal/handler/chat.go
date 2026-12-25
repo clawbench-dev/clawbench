@@ -186,8 +186,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Always update cookie with current session ID
-		setSessionID(w, r, sessionID)
+		// Always update cookie with current session ID — EXCEPT for a hidden
+		// workflow node session. Node-view history is fetched with the node
+		// session's own id; writing it into the cookie would make every later
+		// request that falls back to the cookie (send, mark-read, quote note)
+		// address a hidden session instead of the run the user is viewing.
+		if !service.IsWorkflowNodeSession(sessionID) {
+			setSessionID(w, r, sessionID)
+		}
 
 		// Note: loading message history must NOT mark the session as read.
 		// Automatic reloads (WS reconnect refresh, completion-event refresh,

@@ -76,7 +76,8 @@ func quietStreamsAll(t *testing.T) {
 	old := streamHooks
 	streamHooks.system = func(_, _, _ string) {}
 	streamHooks.user = func(_, _, _ string) {}
-	streamHooks.nodeUser = func(_, _, _, _ string) {}
+	streamHooks.nodeUser = func(_, _, _, _ string) int64 { return 0 }
+	streamHooks.nodeUserFiles = func(_, _, _, _ string, _ []model.FileEntry) int64 { return 0 }
 	streamHooks.nodePrompt = func(_, _, _, _ string) int64 { return 0 }
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
@@ -441,20 +442,20 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 
-	err = ChatWithNode("r", "a", "   ")
+	err = ChatWithNode("r", "a", "   ", nil)
 	require.Error(t, err)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusBadRequest, ge.Status)
 
-	require.ErrorIs(t, ChatWithNode("missing", "a", "hi"), errNotFound)
+	require.ErrorIs(t, ChatWithNode("missing", "a", "hi", nil), errNotFound)
 
 	run := &Run{
 		ID: "r_chat", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded,
 		ProjectID: projectID, SessionID: "sess_chat",
 	}
 	require.NoError(t, insertRun(run))
-	err = ChatWithNode(run.ID, "a", "hi")
+	err = ChatWithNode(run.ID, "a", "hi", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "还没有可对话的会话")
 
@@ -463,7 +464,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeSucceeded,
 		SessionID: "node_sess", AgentID: "ghost-agent",
 	}))
-	err = ChatWithNode(run.ID, "a", "hi")
+	err = ChatWithNode(run.ID, "a", "hi", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "专家不存在")
 
@@ -474,7 +475,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 		ProjectID: projectID, SessionID: "sess_running",
 	}
 	require.NoError(t, insertRun(running))
-	err = ChatWithNode(running.ID, "ghost", "hi")
+	err = ChatWithNode(running.ID, "ghost", "hi", nil)
 	require.Error(t, err)
 	got, _ := getRun(running.ID)
 	require.Equal(t, RunRunning, got.Status, "追问不该暂停整条运行")

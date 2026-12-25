@@ -298,6 +298,21 @@ func userTextWithAttachments(text string, files []model.FileEntry) string {
 	return model.ApplyAttachmentPrefixes(text, nil, nil, parts)
 }
 
+// UserTextWithAttachments exports userTextWithAttachments for the workflow
+// plugin: a node-session follow-up is the user speaking to the step's agent,
+// so its attachments must reach the model the same way as in ordinary chat.
+func UserTextWithAttachments(text string, files []model.FileEntry) string {
+	return userTextWithAttachments(text, files)
+}
+
+// RenderUserCommandInjection expands the explicit "#skill" reference (and any
+// other wired command template) in a user message, returning the input
+// unchanged when there is nothing to inject. Exported for the workflow plugin,
+// whose node-session follow-up prompt is assembled outside internal/handler.
+func RenderUserCommandInjection(rawMsg, projectPath, sessionID string) string {
+	return renderCommandInjection(rawMsg, projectPath, sessionID)
+}
+
 // participantHeader renders the "参与者：A（描述）、B（描述）" line, or "" when
 // no participant carries a specialty (the header would carry no information).
 func participantHeader(roster []ParticipantInfo) string {

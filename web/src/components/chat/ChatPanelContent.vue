@@ -36,13 +36,14 @@
       :currentAgent="currentAgent"
       :isGroupSession="isGroupSession"
       :hideSessionActions="isWorkflowSession"
+      :allowQuote="nodeViewActive"
       :groupMembers="props.groupMembers"
       :groupMode="props.groupMode"
       :resolveSpeaker="resolveSpeakerForSession"
       :resolveSpeakerByName="resolveSpeakerByNameForSession"
       :hostMemberId="props.groupHostMemberId"
       :userNickname="userNickname"
-      :currentSessionId="identity.currentSessionId.value"
+      :currentSessionId="composerSessionId"
       :hasMore="nodeViewActive ? nodeHistoryHasMore.value : session.hasMore.value"
       :loadingMore="nodeViewActive ? nodeHistoryLoadingMore.value : session.loadingMore.value"
       :switching="session.switching.value"
@@ -249,7 +250,7 @@
       v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
-      :loading="loading"
+      :loading="nodeViewActive ? nodeSessionRunning : loading"
       :currentFile="currentFile"
       :currentDir="currentDir"
       :attachedFiles="attachedFiles"
@@ -263,6 +264,18 @@
       :freeDialogCapturedMs="freeDialog.capturedMs.value"
       :refreshingSession="refreshingSession"
       :currentSessionId="identity.currentSessionId.value"
+      :targetSessionId="nodeViewActive ? (workflowNode.sessionId || '') : ''"
+      :targetSessionRunning="nodeSessionRunning"
+      :targetModelName="nodeSessionState.modelName"
+      :targetModeName="nodeSessionState.modeName"
+      :targetModelUnlisted="nodeSessionState.modelUnlisted"
+      :targetAutoApprove="nodeSessionState.autoApprove"
+      :targetAgentId="nodeSessionState.agentId"
+      :targetCommands="nodeSessionState.commands"
+      :targetModes="nodeSessionState.modes"
+      :targetEfforts="nodeSessionState.efforts"
+      :targetEffortId="nodeSessionState.effortId"
+      :targetUsage="nodeSessionState.usage"
       :chatUnreadCount="store.state.chatUnreadCount"
       :chatRunning="identity.runningSessions.value.size > 0"
       :currentSessionRunning="identity.runningSessions.value.has(identity.currentSessionId.value)"
@@ -285,7 +298,7 @@
       @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
-      @cancel="stream.cancelStream"
+      @cancel="handleComposerCancel"
       @stop-member="handleStopMember"
       @add-attached="addAttachedFile"
       @remove-attached="removeAttachedFile"
@@ -315,6 +328,8 @@
       @open-group-settings="$emit('open-group-settings')"
       @toggle-group-cruise="$emit('toggle-group-cruise', $event)"
       @toggle-group-parallel="$emit('toggle-group-parallel', $event)"
+      @node-session-changed="reloadNodeSessionState"
+      @node-session-config="patchNodeSessionSettings"
     />
 
     <!-- 运行会话没有底部操作栏了：会话列表入口在 ActionBar，暂停 / 继续 / 取消
@@ -854,6 +869,102 @@ let nodeHistorySeq = 0
 
 const nodeViewActive = computed(() => isWorkflowSession.value && !!workflowNode.value)
 
+// ── 节点视图的会话级状态（节点会话自己的，不是运行会话的）──
+//
+// 节点视图要长得跟普通单聊一样：模型 / 模式 / 思考强度 / 上下文用量 / 命令
+// 都得来自那条节点会话。这里按节点会话 id 拉一次 settings 快照，喂给
+// ChatInputBar 的 target* props；没有快照时给空值（不回落成运行会话的）。
+const EMPTY_NODE_SESSION_STATE = {
+  agentId: '',
+  modelId: '',
+  modelName: '',
+  modelUnlisted: false,
+  autoApprove: false,
+  modeName: '',
+  modeId: '',
+  efforts: null,
+  effortId: '',
+  modes: null,
+  commands: null,
+  usage: null,
+}
+const nodeSessionState = ref({ ...EMPTY_NODE_SESSION_STATE })
+let nodeSessionSeq = 0
+
+/**
+ * 节点视图下这条节点会话是否正在跑（停止按钮按它出现）。
+ *
+ * 看的是运行详情里那次执行的状态，不是 runningSessions：节点轮不走
+ * session_update 的 completed 广播，runningSessions 里会一直留着「运行中」。
+ * 运行详情每 3 秒轮询一次，状态是准的。
+ */
+/** 节点视图里一次追问请求正在进行中（ChatWithNode 同步等回复）。 */
+const nodeChatBusy = ref(false)
+const nodeSessionRunning = computed(() => {
+  const node = workflowNode.value
+  if (!nodeViewActive.value || !node?.sessionId) return false
+  // 本地正在发追问（ChatWithNode 是同步阻塞请求，运行详情里的节点状态不会
+  // 变成 running），也要显示停止按钮。
+  if (nodeChatBusy.value) return true
+  const row = (workflowRun.value?.nodes ?? []).find((n) => n.sessionId === node.sessionId)
+  return row?.status === 'running'
+})
+
+/** 拉一次节点会话的状态快照（模型 / 模式 / 强度 / 用量 / 命令）。 */
+async function loadNodeSessionState(sessionId) {
+  if (!sessionId) {
+    nodeSessionSeq++
+    nodeSessionState.value = { ...EMPTY_NODE_SESSION_STATE }
+    return
+  }
+  const seq = ++nodeSessionSeq
+  try {
+    const data = await apiGet(`/api/ai/session/settings?session_id=${encodeURIComponent(sessionId)}`)
+    if (seq !== nodeSessionSeq) return
+    const agentId = data?.agentId || ''
+    const modelId = data?.modelId || ''
+    const agent = getAgent(agentId)
+    const modelName = agentsComposable.getAgentModel(agentId, modelId)?.name || modelId || ''
+    const modes = data?.modeState?.availableModes || []
+    const modeId = data?.modeState?.currentModeId || ''
+    const levels = data?.thinkingEffortState?.availableLevels || []
+    const effortId = data?.thinkingEffortState?.currentId || ''
+    nodeSessionState.value = {
+      agentId,
+      modelId,
+      modelName,
+      modelUnlisted: isModelUnlisted(agent?.models || [], modelId),
+      autoApprove: data?.autoApprove === true,
+      modeName: modeDisplayName(modes.find((m) => m.id === modeId) || { id: modeId }),
+      modeId,
+      efforts: levels,
+      effortId,
+      modes,
+      commands: data?.commands || [],
+      usage: data?.usageState || null,
+    }
+  } catch (err) {
+    appLog.w(TAG, 'load node session state failed', err)
+    if (seq === nodeSessionSeq) nodeSessionState.value = { ...EMPTY_NODE_SESSION_STATE }
+  }
+}
+
+// 节点视图打开 / 换执行 / 节点会话变了：重拉状态；退出节点视图清空。
+watch(
+  () => (nodeViewActive.value ? workflowNode.value?.sessionId : ''),
+  (sid) => {
+    void loadNodeSessionState(sid || '')
+  },
+  { immediate: true },
+)
+
+/** 节点会话的设置被抽屉改过：重拉一次状态快照。 */
+function reloadNodeSessionState() {
+  if (nodeViewActive.value && workflowNode.value?.sessionId) {
+    void loadNodeSessionState(workflowNode.value.sessionId)
+  }
+}
+
 const nodeHistoryHasMore = computed(() => {
   if (nodeHistoryNoMore.value) return false
   if (nodeHistoryOldestId.value === null) return false
@@ -1206,7 +1317,7 @@ function stopBusy(kind) {
 }
 
 async function handleSyncAcpSession() {
-  const sid = identity.currentSessionId.value
+  const sid = composerSessionId.value
   if (!sid) return
 
   // 同步会重写历史记录，可能与现有消息有出入，需用户确认后才执行。
@@ -1225,7 +1336,8 @@ async function handleSyncAcpSession() {
   try {
     const res = await acpSession.acpSyncSession(sid)
     if (res) {
-      await session.loadHistory(false, true, true)
+      if (nodeViewActive.value) await loadNodeHistory()
+      else await session.loadHistory(false, true, true)
       toast.show(t('chat.acpSession.synced', { count: res.added }), {
         type: res.added > 0 ? 'success' : 'info',
         icon: 'sync',
@@ -1315,7 +1427,9 @@ function handleQuoteMessage(msg, anchorEl) {
     const id = msg.id !== undefined && msg.id !== null ? Number(msg.id) : NaN
     const quote = buildMessageQuote(
         text,
-        { id: identity.currentSessionId.value, title: identity.currentSessionTitle.value },
+        // 聚合视图（工作流）里的消息自带所属会话（节点会话），引用的归属跟着
+        // 那条消息走；普通会话仍用当前会话。
+        { id: msg.sessionId || composerSessionId.value, title: identity.currentSessionTitle.value },
         // Optimistic/local messages have no DB id; the quote is still valid, it
         // just cannot be addressed later (and the drawer hides the jump action).
         Number.isFinite(id) && id > 0 ? id : undefined,
@@ -1927,14 +2041,14 @@ function toggleFreeDialog() {
   // a microphone session that POSTs on its own, so opening it here would let a
   // spoken sentence deliver a turn for an agent whose model is still unknown.
   if (effectiveInputDisabled.value) return
-  if (!identity.currentSessionId.value) return
+  if (!composerSessionId.value) return
   void freeDialog.start({
-    sessionId: identity.currentSessionId.value,
+    sessionId: composerSessionId.value,
     // A turn that is already running changes what the microphone is for: the
     // user is waiting for this answer, so speaking should cut in rather than
     // queue a second message behind it.
-    busy: loading.value,
-    onInterrupt: () => { void stream.cancelStream() },
+    busy: nodeViewActive.value ? nodeSessionRunning.value : loading.value,
+    onInterrupt: () => { handleComposerCancel() },
     onSend: (text) => {
       // A send that never reached the server leaves `loading` untouched, so the
       // watcher below would never fire and the loop would sit in 'thinking'
@@ -1952,7 +2066,7 @@ function toggleFreeDialog() {
     // true→false edge reaches the loop). Let the loop observe the state
     // instead. A live streaming bubble means the reply is still being
     // generated, so it counts as running even when `loading` is wrong.
-    isTurnRunning: () => loading.value || messages.value.some((m) => m.role === 'assistant' && m.streaming),
+    isTurnRunning: () => (nodeViewActive.value ? nodeSessionRunning.value : loading.value) || messages.value.some((m) => m.role === 'assistant' && m.streaming),
   })
 }
 
@@ -1973,6 +2087,16 @@ async function sendVoiceMessage(text) {
   // the lock has to be re-checked at the moment of sending (a dialog already
   // open when the session switched to a model-locked agent stays open).
   if (effectiveInputDisabled.value) return false
+  // 节点视图：语音说出的句子同样送进那条节点会话（走节点追问的通道）。
+  if (nodeViewActive.value) {
+    try {
+      await sendWorkflowAnswer(clean)
+      return true
+    } catch (err) {
+      appLog.w(TAG, 'voice node send failed', err)
+      return false
+    }
+  }
   if (loading.value) {
     // Session busy: queue it, same as the composer path, but leave the composer
     // alone. The queue panel is the feedback.
@@ -2172,7 +2296,8 @@ async function handleScheduledReschedule(id, sendAtISO) {
  *  entry so a session switch cannot misaddress the save. */
 function handleScheduledEdit(id) {
     if (!id || scheduledEditBusy.value) return
-    const sessionId = identity.currentSessionId.value
+    // 节点视图里定时消息属于那条节点会话（scheduledPending 也是按它刷的）。
+    const sessionId = composerSessionId.value
     const entry = scheduledPending.value.find(m => m.id === id)
     if (!entry) return
     scheduledEdit.value = { sessionId, entry }
@@ -2208,7 +2333,7 @@ async function handleScheduledEditSave({ text, files }) {
         await apiPatch(`/api/ai/scheduled?session_id=${encodeURIComponent(sessionId)}&id=${entry.id}`, body)
         scheduledEdit.value = null
         toast.show(t('chat.schedule.edited'), { type: 'info' })
-        if (sessionId === identity.currentSessionId.value) await refreshScheduled(sessionId)
+        if (sessionId === composerSessionId.value) await refreshScheduled(sessionId)
     } catch (err) {
         appLog.w(TAG, 'scheduled edit failed', err)
         toast.show(t('chat.schedule.editFailed'), { icon: 'warning', type: 'info' })
@@ -2227,8 +2352,10 @@ async function handleScheduledEditSave({ text, files }) {
 // underneath it (deep link, notification — the BottomSheet only blocks
 // pointers). Leaving it open would show session A's draft while the save is
 // addressed at B, where the queueId does not exist.
+// 节点视图里队列 / 定时消息都属于那条节点会话（不是运行会话）。
+const composerSessionId = computed(() => (nodeViewActive.value ? (workflowNode.value?.sessionId || '') : (identity.currentSessionId.value || '')))
 watch(
-  () => identity.currentSessionId.value,
+  composerSessionId,
   (sid) => {
     setActiveQueueSession(sid || '')
     void refreshScheduled(sid || '')
@@ -2414,7 +2541,7 @@ provide('chatRender', {
   truncate: render.truncate,
   hasImagesInContent: render.hasImagesInContent,
 })
-provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => identity.currentSessionId.value })
+provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => composerSessionId.value })
 // openFilePath (via open-file-overlay / open-file-manager events) already routes to
 // the correct tab (file → view, dir → browse), so this is a no-op to avoid overriding.
 provide('chatUI', { navigateToFileViewer: () => {} })
@@ -2508,6 +2635,11 @@ const MODEL_SWITCH_TIMEOUT_MS = 45_000
 
 async function handleSwitchModel(model) {
   if (!model?.id) return
+  if (nodeViewActive.value) {
+    if (model.id === nodeSessionState.value.modelId) return
+    void patchNodeSessionSettings({ modelId: model.id })
+    return
+  }
   identity.currentModelId.value = model.id
   identity.currentModelName.value = model.name
 
@@ -2683,6 +2815,10 @@ function handleSwitchConfigOption(payload) {
   const configId = payload?.configId
   const value = payload?.value
   if (!configId || !value) return
+  if (nodeViewActive.value) {
+    void patchNodeSessionSettings({ configOptions: { [configId]: value } })
+    return
+  }
   identity.setConfigOptionValue(configId, value)
   persistSessionUpdate({ configOptions: { [configId]: value } }).then((res) => {
     if (res?.saveFailed) {
@@ -2692,7 +2828,14 @@ function handleSwitchConfigOption(payload) {
 }
 
 function handleSwitchThinkingEffort(level) {
-  if (!level || level === identity.thinkingEffortState.currentId.value) return
+  if (!level) return
+  if (nodeViewActive.value) {
+    // 与当前值相同就不重复写（普通会话分支同样有这个早返回）。
+    if (level === nodeSessionState.value.effortId) return
+    void patchNodeSessionSettings({ thinkingEffort: level })
+    return
+  }
+  if (level === identity.thinkingEffortState.currentId.value) return
   const sessionId = identity.currentSessionId.value
   const modelId = identity.currentModelId.value
   const previousPick = identity.getThinkingEffortPick()
@@ -2731,7 +2874,13 @@ function handleSwitchThinkingEffort(level) {
 }
 
 function handleSwitchMode(mode) {
-  if (!mode?.id || mode.id === identity.modeState.currentId.value) return
+  if (!mode?.id) return
+  if (nodeViewActive.value) {
+    if (mode.id === nodeSessionState.value.modeId) return
+    void patchNodeSessionSettings({ modeId: mode.id })
+    return
+  }
+  if (mode.id === identity.modeState.currentId.value) return
   const previous = identity.modeState.currentId.value
   const previousName = identity.modeState.currentName.value
   identity.modeState.currentId.value = mode.id
@@ -2836,7 +2985,8 @@ const railPendingActive = computed(() =>
  */
 function handleOpenSessionShare() {
   if (!sessionShareAllowed.value) { notifyFeatureDisabled(); return }
-  const sid = identity.currentSessionId.value
+  // 节点视图里分享的是那条节点会话（它是一条普通会话）。
+  const sid = composerSessionId.value
   if (!sid) return
   sessionShareId.value = sid
   sessionShareOpen.value = true
@@ -2978,6 +3128,22 @@ async function handleRewindFromMessage(msg) {
  *
  *  The response carries the server's verdict: `thinkingEffortRejected` (the
  *  level is not offered, nothing persisted). */
+/**
+ * 节点视图里改会话设置：写到节点会话（PATCH /api/ai/session/settings），
+ * 不是运行会话。只记在这条节点会话里，下次重跑仍按画布配置。
+ */
+async function patchNodeSessionSettings(fields) {
+  const sid = workflowNode.value?.sessionId
+  if (!sid) return
+  try {
+    await apiPatch('/api/ai/session/settings', { sessionId: sid, ...fields })
+    await loadNodeSessionState(sid)
+  } catch (err) {
+    appLog.w(TAG, 'node session settings patch failed', err)
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error' })
+  }
+}
+
 function persistSessionUpdate(fields) {
   const sid = identity.currentSessionId.value
   if (!sid) return Promise.resolve(null)
@@ -3051,7 +3217,8 @@ function openBtwDrawer(anchorKey) {
 }
 
 async function handleBtw(question) {
-  const sid = identity.currentSessionId.value
+  // 节点视图里旁路提问挂在那条节点会话上（它不是运行会话，服务端会放行）。
+  const sid = composerSessionId.value
   if (!sid) {
     toast.show(t('chat.btw.failed'), { icon: 'warning', type: 'error' })
     return
@@ -3118,7 +3285,7 @@ function removePendingBtw(pendingId) {
 }
 
 // Anchors must be reloaded whenever the session changes (and on first mount).
-watch(() => identity.currentSessionId.value, (sid) => { loadBtwRecords(sid) }, { immediate: true })
+watch(composerSessionId, (sid) => { loadBtwRecords(sid) }, { immediate: true })
 
 /**
  * Schedule the composer's current content instead of sending it.
@@ -3147,7 +3314,7 @@ async function scheduleMessage(sendAtISO) {
     return false
   }
 
-  const sid = identity.currentSessionId.value
+  const sid = nodeViewActive.value ? (workflowNode.value?.sessionId || '') : identity.currentSessionId.value
   if (!sid) return false
 
   const { allFiles, filePaths } = buildSendPayload(pendingFiles.value, [...attachedFiles.value, ...quoteEntries])
@@ -3173,12 +3340,11 @@ async function scheduleMessage(sendAtISO) {
   return true
 }
 
-
 /**
  * 发送前清空输入框：正文、引用卡片、@ 卡片、待上传文件。
  *
- * 单聊、工作流、定时发送共用这一份——各写一遍的时候，工作流那次就把清空写在
- * 等回复之后，用户发的字一直挂在输入框里（单聊是先清再等）。
+ * 单聊、工作流、定时发送共用这一份——两边各写一遍的时候，工作流那次就把清空
+ * 写在等回复之后，用户发的字一直挂在输入框里（单聊是先清再等）。
  */
 function clearComposerState() {
   clearAll()
@@ -3218,6 +3384,20 @@ function onComposerSend(text) {
 }
 
 /**
+ * 输入栏的停止：节点视图里只停这一轮节点追问（节点会话自己那一轮），不影响
+ * 别的节点、也不影响整条运行；普通会话照旧取消当前会话。
+ */
+function handleComposerCancel() {
+  const nodeSid = nodeViewActive.value ? workflowNode.value?.sessionId : ''
+  if (nodeSid) {
+    void apiPost(`/api/ai/chat/cancel?session_id=${encodeURIComponent(nodeSid)}`, {})
+      .catch((err) => appLog.w(TAG, 'cancel node session failed', err))
+    return
+  }
+  stream.cancelStream()
+}
+
+/**
  * 把输入框里的回答送回引擎那一轮。
  *
  * 复用卡片答案走的同一个接口（POST /answer）：消息由服务端写进运行会话，
@@ -3225,7 +3405,18 @@ function onComposerSend(text) {
  */
 async function sendWorkflowAnswer(text) {
   const raw = String(text ?? '').trim()
-  if (!raw) return
+  // 与单聊同一套前置检查：模型初始化锁、附件还在上传时不许发（path 为空会发出
+  // 空附件）。
+  if (effectiveInputDisabled.value) return
+  if (pendingFiles.value.some(file => file.uploading)) {
+    toast.show(t('chat.attach.uploading'), { icon: 'warning', type: 'info' })
+    return
+  }
+  // 附件与引用与单聊同一套（quote 卡片 / 上传文件 / 引用消息）。
+  const quoteEntries = materializeQuotes(stagedQuotes.value)
+  const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
+  if (!raw && !hasFiles) return
+  const { allFiles } = buildSendPayload(pendingFiles.value, [...attachedFiles.value, ...quoteEntries])
   // 和单聊一样：发送前就把输入框清掉（用户立刻看到反馈），失败再原样放回去。
   // 这两条工作流接口都是同步阻塞到这一轮结束才返回的，清空放在 await 之后会让
   // 用户发的字在输入框里一直挂到回复结束。
@@ -3236,6 +3427,12 @@ async function sendWorkflowAnswer(text) {
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
   // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
   if (run?.status === 'waiting_input' && waiting && viewingWorkflowWaitingNode.value) {
+    // answer 接口只收文字：带附件时提示用户，别把附件静默丢掉。
+    if (allFiles.length > 0) {
+      toast.show(t('workflow.run.answerNoAttachments'), { icon: 'warning', type: 'info' })
+      return
+    }
+    nodeChatBusy.value = true
     clearComposerState()
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
@@ -3244,6 +3441,8 @@ async function sendWorkflowAnswer(text) {
       appLog.w('ChatPanel', 'workflow answer failed', err)
       restoreComposerState(raw, captured)
       toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+    } finally {
+      nodeChatBusy.value = false
     }
     return
   }
@@ -3268,16 +3467,20 @@ async function sendWorkflowAnswer(text) {
     toast.show(t('workflow.run.noNodeToChat'), { type: 'error', icon: 'error' })
     return
   }
+  nodeChatBusy.value = true
   clearComposerState()
   try {
-    await chatWithNode(run.id, targetNode.nodeId, raw)
+    await chatWithNode(run.id, targetNode.nodeId, raw, allFiles)
     await session.loadHistory(false, false, true)
     if (nodeViewActive.value) void loadNodeHistory()
+    if (nodeViewActive.value && targetNode.sessionId) void loadNodeSessionState(targetNode.sessionId)
     scrollBottom(true)
   } catch (err) {
     appLog.w('ChatPanel', 'workflow node chat failed', err)
     restoreComposerState(raw, captured)
     toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+  } finally {
+    nodeChatBusy.value = false
   }
 }
 
@@ -3912,6 +4115,18 @@ const removeEventHandler = onEvent((event, data) => {
 // an in-place reload merged the DB rows and kept it.
 const refreshingSession = ref(false)
 async function handleRefreshSession() {
+  // 节点视图：刷新的是这条节点会话（重拉它自己的历史与状态）。
+  if (nodeViewActive.value && workflowNode.value?.sessionId) {
+    if (refreshingSession.value) return
+    refreshingSession.value = true
+    try {
+      await loadNodeHistory()
+      await loadNodeSessionState(workflowNode.value.sessionId)
+    } finally {
+      refreshingSession.value = false
+    }
+    return
+  }
   if (refreshingSession.value || !identity.currentSessionId.value) return
   refreshingSession.value = true
   try {

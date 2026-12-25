@@ -516,12 +516,14 @@ func cancelRunsForSession(sessionID string) {
 // **不暂停整条运行**：追问只在它自己那条节点会话里跑，跟别的节点互不干扰；
 // 要停整条运行由状态条上的「暂停」负责（docs/plans/
 // 2026-12-24-workflow-node-session-and-unattended-design.md 第 5.3 节）。
-// 消息与回复落在运行会话里、带该节点的 speaker 归属（节点视图按它过滤——
-// 节点消息改存节点会话是下一步，见该文档第 4.2 节）。
 // 取该节点最新一次执行的会话。
-func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+//
+// 附件与单聊同一套：files 走模型可读的附件前缀（filePaths / 引用 / URL），
+// 与单聊一样写进用户消息并交给后端；`#skill` 引用也在这一侧展开，否则节点
+// 会话里选技能等于没选。
+func ChatWithNode(runID, nodeID, message string, files []model.FileEntry) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
-	if message == "" {
+	if message == "" && len(files) == 0 {
 		return &GraphError{Status: 400, Msg: "message is empty"}
 	}
 	run, err := getRun(runID)
@@ -547,43 +549,56 @@ func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // man
 	if n := nodeByID(run.Snapshot, nodeID); n != nil && n.TimeoutSec > 0 {
 		timeoutSec = n.TimeoutSec
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
-	defer cancel()
 	claimed, created := service.TryClaimSessionRun(nodeSess)
 	if !created {
 		return errRunError(409, "节点会话正忙，请稍后再试", nodeID)
 	}
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
+	// 超时挂在 claim 出来的 ctx 上（与 handler 的交互路径同一做法）：这样
+	// CancelSession 取消 runner ctx 时这一轮也会被中断，而不是只靠 userStop。
+	ctx, cancel := context.WithTimeout(claimed, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
 
-	emitNodeUser(runProjectPath(run), run.SessionID, nodeSess, message)
 	fileDir := service.ResolveFileDir(runProjectPath(run))
 	effort, modeID := "", ""
 	if n := nodeByID(run.Snapshot, nodeID); n != nil {
 		effort, modeID = n.ThinkingEffort, n.ModeID
 	}
 	// 模型 / 思考深度 / 模式与节点轮同一条规则：会话里用户改过就优先。
-	model, effort, modeID := row.Model, effort, modeID
+	modelID, effort, modeID := row.Model, effort, modeID
 	if n := nodeByID(run.Snapshot, nodeID); n != nil {
-		model, effort, modeID = nodeTurnConfig(nodeSess, *n)
+		modelID, effort, modeID = nodeTurnConfig(nodeSess, *n)
 	} else if v := service.GetSessionModel(nodeSess); v != "" {
-		model = v
+		modelID = v
 	}
-	req := service.BuildChatRequest(message, nodeSess, runProjectPath(run), backend, row.AgentID, model, effort, modeID, fileDir, false)
+	// 与单聊同一套组装：附件前缀 + 显式 #skill 引用。节点轮次的提示词是引擎
+	// 自己拼的，追问这条是「用户自己说话」，所以必须走和单聊一样的拼装，否则
+	// 选中的技能、附上的文件对模型等于不存在。
+	prompt := nodeUserPrompt(message, files, runProjectPath(run), nodeSess)
+	var opts []service.ChatRequestOption
+	if promptMsgID := emitNodeUserFiles(runProjectPath(run), run.SessionID, nodeSess, message, files); promptMsgID > 0 {
+		opts = append(opts, service.WithCurrentMessageID(promptMsgID))
+	}
+	if len(files) > 0 {
+		opts = append(opts, service.WithTurnFiles(files))
+	}
+	// hasAttachments 与单聊 / 队列同一口径：只有真正的文件 / 目录 / URL 算
+	// 「带附件」，quote / item 不算（后者走提示词前缀，不触发媒体规则注入）。
+	req := service.BuildChatRequest(prompt, nodeSess, runProjectPath(run), backend, row.AgentID, modelID, effort, modeID, fileDir, model.HasAttachmentEntries(files), opts...)
 	service.ApplyNodeResumeOverrides(&req, nodeSess, row.AgentID)
 	res := service.RunTurn(service.TurnSpec{
-		Ctx:                    ctx,
-		Mode:                   service.ModeInteractive,
-		ProjectPath:            runProjectPath(run),
-		BackendName:            backend,
-		SessionID:              nodeSess,
-		AgentID:                row.AgentID,
-		TimelineSessionID:      run.SessionID,
-		PersistSessionID:       nodeSess,
-		SpeakerID:              nodeSess,
-		SuppressRecommendation: true,
-		DrainOnFinalize:        true,
-		ChatReq:                req,
-		FileDir:                fileDir,
+		Ctx:               ctx,
+		Mode:              service.ModeInteractive,
+		ProjectPath:       runProjectPath(run),
+		BackendName:       backend,
+		SessionID:         nodeSess,
+		AgentID:           row.AgentID,
+		TimelineSessionID: run.SessionID,
+		PersistSessionID:  nodeSess,
+		SpeakerID:         nodeSess,
+		DrainOnFinalize:   true,
+		ChatReq:           req,
+		FileDir:           fileDir,
 	})
 	emitNodeFinalize(run.SessionID, res.MsgID)
 	return nil

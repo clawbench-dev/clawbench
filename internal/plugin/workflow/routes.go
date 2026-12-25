@@ -7,8 +7,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/httpx"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
@@ -647,10 +654,10 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	handleRunAction(w, r, run, sub)
+	handleRunAction(w, r, run, sub, project)
 }
 
-func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub string) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, projectPath string) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	switch sub {
 	case "cancel":
 		if err := CancelRun(run.ID); err != nil {
@@ -717,12 +724,17 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 		// nodes/{nodeId}/chat
 		if nodeID, ok := nodeChatID(sub); ok {
 			var in struct {
-				Message string `json:"message"`
+				Message string            `json:"message"`
+				Files   []model.FileEntry `json:"files"`
 			}
 			if !httpx.DecodeJSON(w, r, &in) {
 				return
 			}
-			if err := ChatWithNode(run.ID, nodeID, in.Message); err != nil {
+			files, ok := validateNodeChatFiles(w, r, projectPath, in.Files)
+			if !ok {
+				return
+			}
+			if err := ChatWithNode(run.ID, nodeID, in.Message, files); err != nil {
 				writeWorkflowError(w, r, err)
 				return
 			}
@@ -758,6 +770,230 @@ func retryNodeID(sub string) (string, bool) {
 		return "", false
 	}
 	return nodeID, true
+}
+
+// validateNodeChatFiles 校验节点追问带的附件，口径与单聊 / 队列一致：
+//   - 相对路径按项目目录解析，走 model.ValidatePath（两侧 EvalSymlinks，逃出
+//     项目根一律拒绝）；绝对路径只核对是否落在允许的根目录内。
+//   - URL 只收 http(s)（与单聊 isSafeExternalURL 同口径）。
+//   - 引用原样透传；条目（item）的图片只收平台自己的上传目录（与单聊一致）。
+//   - 文件 / 目录必须存在（404），否则 403。
+func validateNodeChatFiles(w http.ResponseWriter, r *http.Request, projectPath string, entries []model.FileEntry) ([]model.FileEntry, bool) {
+	if len(entries) == 0 {
+		return nil, true
+	}
+	basePath, _ := filepath.Abs(projectPath)
+	out := make([]model.FileEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.IsItem() {
+			entry, ok := validatedNodeItemEntry(w, r, basePath, e)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, entry)
+			continue
+		}
+		if e.IsQuote() {
+			out = append(out, e)
+			continue
+		}
+		if e.IsURL() {
+			entry, ok := validatedNodeURLEntry(w, r, e)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, entry)
+			continue
+		}
+		abs, ok := resolveNodeChatPath(w, r, basePath, e.Path)
+		if !ok {
+			return nil, false
+		}
+		info, err := os.Stat(abs)
+		if err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": e.Path})
+			return nil, false
+		}
+		e.Path = abs
+		e.IsDir = info.IsDir()
+		out = append(out, e)
+	}
+	return out, true
+}
+
+// resolveNodeChatPath 把一个附件路径解析成绝对路径并核对边界。
+//
+// 与单聊 resolveAttachmentPath 同一口径：相对路径走 model.ValidatePath
+// （两侧 EvalSymlinks，逃出项目根拒绝）；绝对路径（含 Windows 下的
+// 盘符风格 / 前导斜杠）只核对是否落在允许的根目录内。
+func resolveNodeChatPath(w http.ResponseWriter, r *http.Request, basePath, p string) (string, bool) {
+	if p == "" {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	if abs, ok := nodeAbsolutePath(basePath, p); ok {
+		if !httpx.IsPathUnderAnyRoot(abs) {
+			httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return "", false
+		}
+		return abs, true
+	}
+	abs, ok := model.ValidatePath(basePath, p)
+	if !ok {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	return abs, true
+}
+
+// nodeAbsolutePath 报告 path 是否表示绝对位置，并返回其绝对形式（与单聊
+// asAbsolutePath 同一口径：Windows 下前导 "/" 也算绝对，盘符取自 basePath）。
+func nodeAbsolutePath(basePath, p string) (string, bool) {
+	if filepath.IsAbs(p) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", false
+		}
+		return abs, true
+	}
+	if runtime.GOOS != "windows" || !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	volume := filepath.VolumeName(basePath)
+	if volume == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(volume + p)
+	if err != nil {
+		return "", false
+	}
+	return abs, true
+}
+
+// validatedNodeURLEntry 与单聊 validatedURLEntry 同一口径：去首尾空白、只收
+// http(s) 且带主机。
+func validatedNodeURLEntry(w http.ResponseWriter, r *http.Request, e model.FileEntry) (model.FileEntry, bool) {
+	u := strings.TrimSpace(e.URL)
+	if !isSafeNodeChatURL(u) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidURLAttachment")
+		return model.FileEntry{}, false
+	}
+	return model.FileEntry{Path: e.Path, Kind: "url", URL: u}, true
+}
+
+// validatedNodeItemEntry 与单聊 validatedItemEntry 同一口径：title/subtitle
+// 去空白、空条目拒绝、图片只收平台上传目录（数量上限 8）、AppID 规范化。
+func validatedNodeItemEntry(w http.ResponseWriter, r *http.Request, basePath string, e model.FileEntry) (model.FileEntry, bool) {
+	title := strings.TrimSpace(e.Title)
+	subtitle := strings.TrimSpace(e.Subtitle)
+	text := e.Text
+	if title == "" && strings.TrimSpace(text) == "" && len(e.Images) == 0 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "EmptyItemAttachment")
+		return model.FileEntry{}, false
+	}
+	images, ok := validatedNodeItemImages(w, r, basePath, e.Images)
+	if !ok {
+		return model.FileEntry{}, false
+	}
+	return model.FileEntry{
+		Kind:     "item",
+		Title:    title,
+		Subtitle: subtitle,
+		Text:     text,
+		Images:   images,
+		AppID:    validatedNodeItemAppID(e.AppID),
+	}, true
+}
+
+const nodeItemMaxImages = 8
+
+// nodeUploadNameRE 是平台分配的上传文件名：64 位内容哈希 + 图片扩展名
+// （与 handler 的 appUploadNameRE 同一口径）。
+var nodeUploadNameRE = regexp.MustCompile(`^[0-9a-f]{64}\.(?:png|jpg|gif|webp)$`)
+
+func validatedNodeItemImages(w http.ResponseWriter, r *http.Request, basePath string, raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > nodeItemMaxImages {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLargeOrInvalid")
+		return nil, false
+	}
+	root := filepath.Join(basePath, ".clawbench", "uploads")
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		clean, ok := validatedNodeUploadPath(w, r, root, p)
+		if !ok {
+			return nil, false
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, filepath.Join(basePath, filepath.FromSlash(clean)))
+	}
+	return out, true
+}
+
+// validatedNodeUploadPath 校验一个 item 图片路径：只收平台上传目录下的
+// 相对正斜杠路径，并解析真实路径（uploads 里可能有指向外面的链接）。
+func validatedNodeUploadPath(w http.ResponseWriter, r *http.Request, root, raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
+		return "", false
+	}
+	if strings.Contains(p, "\\") || strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	clean := path.Clean(p)
+	if clean != p || !strings.HasPrefix(clean, ".clawbench/uploads/") {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	if !nodeUploadNameRE.MatchString(path.Base(clean)) {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	abs, err := apphost.ResolveExistingPath(root, strings.TrimPrefix(clean, ".clawbench/uploads/"))
+	if err != nil {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.Mode().IsRegular() {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "NoFileProvided")
+		return "", false
+	}
+	return clean, true
+}
+
+func validatedNodeItemAppID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return id
+}
+
+// isSafeNodeChatURL 与单聊的 URL 附件同一口径：只收 http(s) 且带主机。
+func isSafeNodeChatURL(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n[]") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
 }
 
 // loadOwnedRun 读到运行并核对项目归属。

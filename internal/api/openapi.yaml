@@ -15891,11 +15891,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [message]
               properties:
                 message:
                   type: string
-                  description: 追问内容
+                  description: 追问内容（可只带附件不带文字）
+                files:
+                  type: array
+                  description: 附件（与单聊同一套：文件 / 目录 / 引用 / URL）
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
       responses:
         "200":
           description: 已发送

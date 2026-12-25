@@ -8438,6 +8438,7 @@ export default {
       collapseOutput: '收起',
       chatPlaceholder: '和这一步的专家说点什么…',
       noNodeToChat: '还没有可对话的节点，先运行一次流程',
+      answerNoAttachments: '回答提问时不支持附件，请去掉附件后再发送',
       promptRound: '第 {round} 轮 · 第 {seq} 次',
       unattended: '无人值守',
       interactive: '交互式',
