@@ -78,9 +78,9 @@ describe('workflow canvas header', () => {
     const fabAt = canvasSfc.indexOf('class="wf-add-fab"')
     expect(fabAt).toBeGreaterThan(barEnd)
     expect(canvasSfc).toMatch(/data-action="workflow-add-node"/)
-    expect(canvasSfc).toMatch(/<PopupMenu v-model:show="addMenuOpen"/)
-    expect(canvasSfc).toMatch(/data-node-type="agent"[\s\S]*?addNodeFromMenu\('agent'\)/)
-    expect(canvasSfc).toMatch(/data-node-type="script"[\s\S]*?addNodeFromMenu\('script'\)/)
+    // 节点只有专家一种：点一下直接建节点，不再弹节点类型菜单。
+    expect(canvasSfc).not.toMatch(/addMenuOpen/)
+    expect(canvasSfc).not.toMatch(/data-node-type=/)
   })
 
   it('styles the add button as a round floating button in the top-left', () => {

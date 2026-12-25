@@ -147,7 +147,7 @@ type runSummary struct {
 	StartedAt    string `json:"startedAt"`
 	FinishedAt   string `json:"finishedAt"`
 	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、提问跳过、
-	// 流转不确认），false = 交互式（每次流转前弹确认框）。定时触发默认 true。
+	// 流转不确认），false = 交互式（每个节点流转前弹确认框）。定时触发默认 true。
 	Unattended bool `json:"unattended"`
 }
 

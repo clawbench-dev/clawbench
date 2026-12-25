@@ -42,7 +42,7 @@ describe('agentsOfRunGraph', () => {
     expect(agentsOfRunGraph({
       nodes: [
         { type: 'agent', agentId: 'a1' },
-        { type: 'script' },
+        { type: 'agent' },
         { type: 'agent', agentId: 'a2' },
         { type: 'agent', agentId: 'a1' },
         { type: 'agent', agentId: '' },

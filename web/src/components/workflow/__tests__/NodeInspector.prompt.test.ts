@@ -42,14 +42,6 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
   renderMarkdownHtml: (text: string, opts?: { skipEnhancements?: boolean }) =>
     `<p class="md-out" data-skip="${String(opts?.skipEnhancements)}">${text}</p>`,
 }))
-// 预览用的编辑器（脚本那排）桩掉，只留 v-model/语言契约。
-vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
-  default: defineComponent({
-    name: 'TaskScriptEditor',
-    props: { modelValue: String, language: String, placeholder: String, disabled: Boolean },
-    template: '<div class="tse-stub">{{ modelValue }}</div>',
-  }),
-}))
 // 抽屉桩：把 toolbar / below 插槽和保存事件露出来。
 vi.mock('@/components/common/CodeEditorModal.vue', () => ({
   default: defineComponent({

@@ -37,7 +37,7 @@
       </div>
     </div>
 
-    <div v-if="conditionSupported" class="wf-field">
+    <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
@@ -83,8 +83,6 @@ const props = defineProps<{
   toName: string
   /** 目标在上游 ⇒ 回边，才显示循环上限。 */
   isBackEdge: boolean
-  /** 起点节点支持条件提示词（只有智能体节点会收到注入的说明；脚本站点不显示）。 */
-  conditionSupported: boolean
   readonly: boolean
 }>()
 

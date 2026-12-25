@@ -2,8 +2,8 @@
   <aside class="wf-inspector">
     <div class="wf-inspector-head">
       <span class="wf-inspector-title">
-        <component :is="node.type === 'script' ? TerminalSquare : Bot" :size="14" />
-        {{ node.type === 'script' ? t('workflow.node.typeScript') : t('workflow.node.typeAgent') }}
+        <Bot :size="14" />
+        {{ t('workflow.node.typeAgent') }}
       </span>
       <button class="wf-inspector-delete" :title="t('workflow.node.delete')" @click="$emit('delete')">
         <Trash2 :size="14" />
@@ -31,155 +31,103 @@
         <input v-model="node.name" class="wf-input" :disabled="readonly" :placeholder="t('workflow.node.namePlaceholder')" />
       </div>
 
-      <template v-if="node.type === 'agent'">
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.agent') }} <span class="wf-required">*</span></label>
-          <MenuSelect
-            ref="agentSelectRef"
-            :model-value="node.agentId || ''"
-            :options="agentOptions"
-            :match-trigger-width="true"
-            :disabled="readonly"
-            :placeholder="t('workflow.node.selectAgent')"
-            @update:model-value="onAgentChange"
-          >
-            <template #trigger="{ label }">
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.agent') }} <span class="wf-required">*</span></label>
+        <MenuSelect
+          ref="agentSelectRef"
+          :model-value="node.agentId || ''"
+          :options="agentOptions"
+          :match-trigger-width="true"
+          :disabled="readonly"
+          :placeholder="t('workflow.node.selectAgent')"
+          @update:model-value="onAgentChange"
+        >
+          <template #trigger="{ label }">
+            <span class="wf-agent-option">
+              <AgentIcon v-if="node.agentId" :backend="getAgentBackend(node.agentId)" :name="label" size="sm" />
+              <span class="menu-select-label">{{ label }}</span>
+            </span>
+          </template>
+          <template #options>
+            <button
+              v-for="a in agentOptions"
+              :key="a.value"
+              type="button"
+              class="menu-select-item"
+              :class="{ active: a.value === (node.agentId || '') }"
+              :title="a.label"
+              @click="onAgentPick(a.value)"
+            >
               <span class="wf-agent-option">
-                <AgentIcon v-if="node.agentId" :backend="getAgentBackend(node.agentId)" :name="label" size="sm" />
-                <span class="menu-select-label">{{ label }}</span>
+                <AgentIcon :backend="getAgentBackend(a.value)" :name="a.label" size="sm" />
+                <span class="menu-select-item-label">{{ a.label }}</span>
               </span>
-            </template>
-            <template #options>
-              <button
-                v-for="a in agentOptions"
-                :key="a.value"
-                type="button"
-                class="menu-select-item"
-                :class="{ active: a.value === (node.agentId || '') }"
-                :title="a.label"
-                @click="onAgentPick(a.value)"
-              >
-                <span class="wf-agent-option">
-                  <AgentIcon :backend="getAgentBackend(a.value)" :name="a.label" size="sm" />
-                  <span class="menu-select-item-label">{{ a.label }}</span>
-                </span>
-                <Check v-if="a.value === (node.agentId || '')" class="menu-select-item-check" :size="14" />
-              </button>
-            </template>
-          </MenuSelect>
-        </div>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.model') }}</label>
-          <DefaultableSelect
-            :model-value="node.model || ''"
-            :options="modelOptions"
-            :default-label="defaultModelLabel"
-            :disabled="readonly || !node.agentId"
-            @update:model-value="(v: string) => (node.model = v)"
-          />
-        </div>
+              <Check v-if="a.value === (node.agentId || '')" class="menu-select-item-check" :size="14" />
+            </button>
+          </template>
+        </MenuSelect>
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.model') }}</label>
+        <DefaultableSelect
+          :model-value="node.model || ''"
+          :options="modelOptions"
+          :default-label="defaultModelLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.model = v)"
+        />
+      </div>
 
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.thinkingEffort') }}</label>
-          <DefaultableSelect
-            :model-value="node.thinkingEffort || ''"
-            :options="thinkingOptions"
-            :default-label="defaultEffortLabel"
-            :disabled="readonly || !node.agentId"
-            @update:model-value="(v: string) => (node.thinkingEffort = v)"
-          />
-        </div>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.mode') }}</label>
-          <DefaultableSelect
-            :model-value="node.modeId || ''"
-            :options="modeOptions"
-            :default-label="defaultModeLabel"
-            :disabled="readonly || !node.agentId"
-            @update:model-value="(v: string) => (node.modeId = v)"
-          />
-        </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.thinkingEffort') }}</label>
+        <DefaultableSelect
+          :model-value="node.thinkingEffort || ''"
+          :options="thinkingOptions"
+          :default-label="defaultEffortLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.thinkingEffort = v)"
+        />
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.mode') }}</label>
+        <DefaultableSelect
+          :model-value="node.modeId || ''"
+          :options="modeOptions"
+          :default-label="defaultModeLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.modeId = v)"
+        />
+      </div>
 
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.prompt') }} <span class="wf-required">*</span></label>
-          <!-- 默认渲染 Markdown；点它开抽屉编辑（CodeMirror 的 Markdown 语法高亮）。 -->
-          <div
-            class="wf-code-preview wf-prompt-preview"
-            :class="{ 'is-disabled': readonly }"
-            role="button"
-            tabindex="0"
-            :title="t('workflow.node.promptEditTitle')"
-            :aria-label="t('workflow.node.promptEditTitle')"
-            data-role="workflow-prompt-preview"
-            @click="openPromptEditor"
-            @keydown.enter.prevent="openPromptEditor"
-            @keydown.space.prevent="openPromptEditor"
-          >
-            <div v-if="!node.prompt" class="wf-prompt-empty">{{ t('workflow.node.promptClickToEdit') }}</div>
-            <!-- eslint-disable-next-line vue/no-v-html -->
-            <div v-else class="markdown-body wf-prompt-md" v-html="promptHtml"></div>
-          </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.prompt') }} <span class="wf-required">*</span></label>
+        <!-- 默认渲染 Markdown；点它开抽屉编辑（CodeMirror 的 Markdown 语法高亮）。 -->
+        <div
+          class="wf-code-preview wf-prompt-preview"
+          :class="{ 'is-disabled': readonly }"
+          role="button"
+          tabindex="0"
+          :title="t('workflow.node.promptEditTitle')"
+          :aria-label="t('workflow.node.promptEditTitle')"
+          data-role="workflow-prompt-preview"
+          @click="openPromptEditor"
+          @keydown.enter.prevent="openPromptEditor"
+          @keydown.space.prevent="openPromptEditor"
+        >
+          <div v-if="!node.prompt" class="wf-prompt-empty">{{ t('workflow.node.promptClickToEdit') }}</div>
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div v-else class="markdown-body wf-prompt-md" v-html="promptHtml"></div>
         </div>
+      </div>
 
-        <!-- 「允许提问」开关已删除：交互模式下节点提问就停下来等你回答，
-             无人值守时不问——不是逐节点配置。
-             原来的「跑完要确认」开关也删了：确认点是交互模式的固定行为。 -->
-      </template>
-
-      <template v-else>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.scriptLanguage') }} <span class="wf-required">*</span></label>
-          <!-- 设置页那套分段控件：选中项实心主题色 + 白字；`align-self` 让它按文字宽收紧，
-               不要被 .wf-field 的 column 布局拉成整行（设计指南：.seg 不是页头小页签）。 -->
-          <div class="seg wf-seg">
-            <button
-              type="button"
-              class="seg-btn"
-              :class="{ active: (node.scriptLanguage || 'shell') === 'shell' }"
-              :disabled="readonly"
-              data-action="workflow-script-lang-shell"
-              @click="node.scriptLanguage = 'shell'"
-            >Shell</button>
-            <button
-              type="button"
-              class="seg-btn"
-              :class="{ active: node.scriptLanguage === 'python' }"
-              :disabled="readonly"
-              data-action="workflow-script-lang-python"
-              @click="node.scriptLanguage = 'python'"
-            >Python</button>
-          </div>
-        </div>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.script') }} <span class="wf-required">*</span></label>
-          <!-- 只读的代码预览：点它开独立弹窗编辑（复用 TaskScriptEditor / CodeEditorModal）。 -->
-          <div
-            class="wf-code-preview"
-            :class="{ 'is-disabled': readonly }"
-            role="button"
-            tabindex="0"
-            :title="t('workflow.node.scriptEditTitle')"
-            :aria-label="t('workflow.node.scriptEditTitle')"
-            data-role="workflow-script-preview"
-            @click="openScriptEditor"
-            @keydown.enter.prevent="openScriptEditor"
-            @keydown.space.prevent="openScriptEditor"
-          >
-            <TaskScriptEditor
-              :model-value="node.script || ''"
-              :language="scriptEditorLanguage"
-              :placeholder="t('workflow.node.scriptClickToEdit')"
-              disabled
-            />
-          </div>
-          <p class="wf-hint wf-hint-warn">{{ t('workflow.node.scriptWarning') }}</p>
-        </div>
-      </template>
+      <!-- 「允许提问」开关已删除：交互模式下节点提问就停下来等你回答，
+           无人值守时不问——不是逐节点配置。
+           原来的「跑完要确认」开关也删了：确认点是交互模式的固定行为。 -->
     </template>
 
     <template v-else>
       <!-- 能力：一块独立的视觉区域，而不是和别的标签平铺在一堆行里 -->
-      <section v-if="node.type === 'agent'" class="wf-cap-card">
+      <section class="wf-cap-card">
         <div class="wf-cap-card-title">{{ t('workflow.node.capabilities') }}</div>
         <div class="wf-cap-row">
           <span class="wf-cap-text">{{ t('settings.items.mcpAgentSection') }}</span>
@@ -245,14 +193,6 @@
     />
 
     <CodeEditorModal
-      :open="scriptEditorOpen"
-      :title="t('workflow.node.scriptEditTitle')"
-      :model-value="node.script || ''"
-      :language="scriptEditorLanguage"
-      @close="scriptEditorOpen = false"
-      @save="(v: string) => (node.script = v)"
-    />
-    <CodeEditorModal
       ref="promptEditorRef"
       :open="promptEditorOpen"
       :title="t('workflow.node.promptEditTitle')"
@@ -289,7 +229,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Check, TerminalSquare, Trash2 } from 'lucide-vue-next'
+import { Bot, Check, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import DefaultableSelect from './DefaultableSelect.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -297,7 +237,6 @@ import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
 import PromptVarList, { type PromptVarRow } from './PromptVarList.vue'
 import PromptVarHelpDialog from './PromptVarHelpDialog.vue'
-import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import '@/assets/modal-footer-btn.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
 import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
@@ -454,8 +393,6 @@ function openVarHelp(row: PromptVarRow) {
   varHelpOpen.value = true
 }
 
-// ── 脚本编辑（独立弹窗） ──
-const scriptEditorOpen = ref(false)
 // ── 提示词编辑（独立抽屉：Markdown 语法高亮） ──
 const promptEditorOpen = ref(false)
 const promptEditorRef = ref<{ insertText: (text: string) => void } | null>(null)
@@ -468,14 +405,6 @@ const promptHtml = computed(() =>
 function openPromptEditor() {
   if (props.readonly) return
   promptEditorOpen.value = true
-}
-
-// 预览用的语言名要和定时任务脚本编辑器同一口径（shell / python 都走 CodeMirror 扩展）。
-const scriptEditorLanguage = computed(() => (props.node.scriptLanguage === 'python' ? 'python' : 'shell'))
-
-function openScriptEditor() {
-  if (props.readonly) return
-  scriptEditorOpen.value = true
 }
 
 const agentSelectRef = ref<{ close: () => void } | null>(null)
@@ -766,15 +695,6 @@ function onAgentChange(v: unknown) {
 .wf-textarea {
   resize: vertical;
   line-height: var(--line-height-normal);
-}
-
-.wf-textarea-script {
-  font-family: var(--font-mono, monospace);
-}
-
-/* 语言分段控件：按文字宽收紧，不跟着 .wf-field 的 column 布局拉成整行。 */
-.wf-seg {
-  align-self: flex-start;
 }
 
 /* 字段里的下拉框永远是全宽，和输入框、文本域对齐成一条线（无论浮层有没有

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,67 +15,6 @@ import (
 
 // coverage_runner_store_test.go 覆盖 runner / stream / cards / naming / store /
 // dbio / types 的剩余分支。
-
-func TestRunner_ScriptNodeOutcomes(t *testing.T) {
-	useFixtureDB(t)
-	quietStreamsAll(t)
-	run := &Run{ID: "r", WorkflowID: "wf", Snapshot: scriptGraph("a"), SessionID: "sess"}
-	e := newEngine(run, t.TempDir(), "sess")
-
-	// 成功。
-	out := e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "echo hello-run", TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeSucceeded, out.Status)
-	require.Contains(t, out.Output, "hello-run")
-
-	// 失败（退出码非 0 + stderr）。Windows 下回退到 cmd.exe，语法不同。
-	failScript := "echo bad >&2; exit 3"
-	timeoutScript := "sleep 3"
-	if runtime.GOOS == "windows" {
-		failScript = "echo bad 1>&2 & exit 3"
-		timeoutScript = "ping -n 4 127.0.0.1 >nul"
-	}
-	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: failScript, TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "脚本退出码 3")
-	require.Contains(t, out.Error, "bad")
-
-	// 取消。
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	out = e.runScriptNode(ctx, nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "echo never", TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "取消")
-
-	// 超时。
-	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: timeoutScript, TimeoutSec: 1},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "脚本超时")
-
-	// python 包装（没有 python3 的环境跳过；Windows 的 cmd.exe 回退没有
-	// heredoc，python 包装只在 POSIX shell 下可用）。
-	if runtime.GOOS != "windows" {
-		if _, err := exec.LookPath("python3"); err == nil {
-			out = e.runScriptNode(context.Background(), nodeStart{
-				Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "python", Script: "print('py-ok')", TimeoutSec: 10},
-				RunSessionID: "sess", ProjectPath: t.TempDir(),
-			})
-			require.Equal(t, NodeSucceeded, out.Status, "error=%s", out.Error)
-			require.Contains(t, out.Output, "py-ok")
-		}
-	}
-}
 
 func TestRunner_AgentNode(t *testing.T) {
 	useWorkflowRunDB(t)
@@ -92,7 +29,7 @@ func TestRunner_AgentNode(t *testing.T) {
 	e := newEngine(run, project, "sess_run")
 
 	// 专家不存在。
-	out := e.executeNode(context.Background(), nodeStart{
+	out := e.runAgentNode(context.Background(), nodeStart{
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "missing", TimeoutSec: 5},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流",
 	})
@@ -100,7 +37,7 @@ func TestRunner_AgentNode(t *testing.T) {
 	require.Contains(t, out.Error, "专家不存在")
 
 	// 专家存在但后端创建失败：整条 agent 路径走通到失败结果。
-	out = e.executeNode(context.Background(), nodeStart{
+	out = e.runAgentNode(context.Background(), nodeStart{
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-auto", Prompt: "做", TimeoutSec: 10},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流", Interactive: true, AutoApprove: true,
 	})
@@ -198,7 +135,7 @@ func TestStream_TextHelpers(t *testing.T) {
 	streamHooks.system = func(_, _, text string) { mu.WriteString(text + "\n") }
 	t.Cleanup(func() { streamHooks = old })
 
-	g := scriptGraph("a", "b")
+	g := agentGraph("a", "b")
 	run := &Run{ID: "r", Snapshot: g, SessionID: "sess"}
 	e := newEngine(run, "/tmp/p", "sess")
 	require.Equal(t, 1, e.stepIndex("a"))
@@ -206,7 +143,7 @@ func TestStream_TextHelpers(t *testing.T) {
 	nilIdx := &engine{}
 	require.Equal(t, 0, nilIdx.stepIndex("a"))
 
-	require.Equal(t, "脚本", agentDisplay(""))
+	require.Equal(t, "未选专家", agentDisplay(""))
 	withTestAgents(t, &model.Agent{ID: "named", Name: "有名"})
 	require.Equal(t, "有名", agentDisplay("named"))
 	require.Equal(t, "fallback-id", agentDisplay("fallback-id"))
@@ -215,20 +152,14 @@ func TestStream_TextHelpers(t *testing.T) {
 	e.streamSkipped(run, e.nodeByID["a"])
 	e.streamEdgeTaken(run, e.nodeByID["a"], &Edge{ID: "edge1"}, e.nodeByID["b"])
 	e.streamEdgeTaken(run, e.nodeByID["a"], &Edge{ID: "edge1", Label: "标签"}, e.nodeByID["b"])
-	e.streamScriptMessage(nodeStart{Node: Node{Name: "脚本甲"}, RunSessionID: "sess"}, -1, "超时了")
-	e.streamScriptMessage(nodeStart{Node: Node{Name: "脚本甲"}, RunSessionID: "sess"}, 0, "输出摘要")
 	e.streamRunEnd(run, "结束")
 	e.streamSkippedNode("ghost")
 
 	text := mu.String()
-	require.Contains(t, text, "第 1 步 · a · 脚本")
+	require.Contains(t, text, "第 1 步 · a · claude")
 	require.Contains(t, text, "已跳过（分支未选中）")
 	require.Contains(t, text, "「a」走「edge1」→「b」")
 	require.Contains(t, text, "「a」走「标签」→「b」")
-	require.Contains(t, text, "脚本「脚本甲」未正常结束")
-	require.Contains(t, text, "超时了")
-	require.Contains(t, text, "脚本「脚本甲」退出码 0")
-	require.Contains(t, text, "输出摘要")
 	require.Contains(t, text, "结束")
 }
 
@@ -303,7 +234,7 @@ func TestCards_DefaultFindUpdateAndResultBranches(t *testing.T) {
 func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{
 		{ID: "a", Type: NodeTypeAgent, Name: "写", Prompt: "写点东西"},
-		{ID: "b", Type: NodeTypeScript, Name: "存", Script: "echo hi"},
+		{ID: "b", Type: NodeTypeAgent, Name: "存", Prompt: "存起来"},
 	}}
 	g.Edges = []Edge{
 		{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "如果成功"}, Label: "成功"},
@@ -314,7 +245,7 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	require.Contains(t, text, "名称：流")
 	require.Contains(t, text, "描述：描述")
 	require.Contains(t, text, "专家步骤")
-	require.Contains(t, text, "脚本步骤")
+	require.Contains(t, text, "存起来")
 	require.Contains(t, text, "条件：如果成功")
 
 	require.Contains(t, text, "名称：成功")
@@ -457,9 +388,9 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.Nil(t, wfMissing)
 
 	// 节点记录：各种查询/更新。
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "script", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns1"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "script", Iteration: 0, ExecSeq: 1, Status: NodeSucceeded, SessionID: "ns2", Output: "结果"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "script", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns3"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns1"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 0, ExecSeq: 1, Status: NodeSucceeded, SessionID: "ns2", Output: "结果"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns3"}))
 
 	require.NoError(t, updateRunNodePrompt("", 0, "x")) // 不命中也是 no-op
 	var firstID string
@@ -503,7 +434,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	markRunningNodesFailed("r1")
 	rowB, _ := latestRunNode("r1", "b", 0)
 	require.Equal(t, NodeFailed, rowB.Status)
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "script", Status: NodeRunning}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "agent", Status: NodeRunning}))
 	resetRunningNodesPending("r1")
 	rowC, _ := latestRunNode("r1", "c", 0)
 	require.Equal(t, NodePending, rowC.Status)
@@ -547,7 +478,7 @@ func (staleNoRowsResult) RowsAffected() (int64, error) { return 0, nil }
 func TestStore_MarkRunningRunsInterrupted(t *testing.T) {
 	useFixtureDB(t)
 	require.NoError(t, insertRun(&Run{ID: "r_int", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "script", Status: NodeWaitingApproval}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingApproval}))
 	n, err := markRunningRunsInterrupted()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)

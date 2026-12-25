@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"clawbench/internal/ai"
@@ -16,12 +15,11 @@ import (
 	"clawbench/internal/ws"
 )
 
-// runner.go 执行单个节点（规格 9.3）。两种节点：
+// runner.go 执行单个节点（规格 9.3）。节点只有专家一种：
 //
-//   - agent：建（或复用）隐藏的节点会话 → 登记运行态 → RunTurn（TimelineSessionID=运行会话）
+//   - 建（或复用）隐藏的节点会话 → 登记运行态 → RunTurn（TimelineSessionID=运行会话）
 //     → 每节点发 stream_finalize。一个节点在一次运行里只建一条节点会话
 //     （见 docs/plans/2026-12-23-workflow-node-single-session-design.md）。
-//   - script：直接 service.RunTaskScript，不建会话。
 //
 // 写回一律走 writeBackNode 的条件 UPDATE：exec_seq 或状态对不上（超时、重试、
 // 重启后继续）时丢弃结果，不写库、不广播。
@@ -39,7 +37,7 @@ type nodeStart struct {
 	RunSessionID string
 	// WorkflowName 是快照里的流程名（节点会话标题用）。
 	WorkflowName string
-	// ProjectPath 是项目目录（脚本的工作目录、智能体的工作目录）。
+	// ProjectPath 是项目目录（智能体的工作目录）。
 	ProjectPath string
 
 	// NodeSessionID 是这次执行要接回的节点会话（空 = 新开一条）。
@@ -69,52 +67,6 @@ type nodeOutcome struct {
 	// ClarifyDone 表示入口澄清节点这一轮给了结束标记（规格 9.5.1）。
 	// 标记已经从正文里删掉，这里只留信号给引擎判定「可以往下走了」。
 	ClarifyDone bool
-}
-
-// executeNode 按节点类型执行一次。
-func (e *engine) executeNode(ctx context.Context, st nodeStart) nodeOutcome {
-	switch st.Node.Type {
-	case NodeTypeScript:
-		return e.runScriptNode(ctx, st)
-	default:
-		return e.runAgentNode(ctx, st)
-	}
-}
-
-// runScriptNode 执行脚本节点。
-func (e *engine) runScriptNode(ctx context.Context, st nodeStart) nodeOutcome {
-	timeout := time.Duration(st.Node.TimeoutSec) * time.Second
-	workDir := st.ProjectPath
-	lang := st.Node.ScriptLanguage
-	script := st.Node.Script
-	if lang == "python" && !strings.HasPrefix(strings.TrimSpace(script), "#!") {
-		// python 节点用 python -c 包一层：RunTaskScript 只会交给登录 shell。
-		script = "python3 - <<'CLAWBENCH_PY'\n" + script + "\nCLAWBENCH_PY"
-	}
-
-	goRes := service.RunTaskScript(ctx, script, workDir, timeout)
-	switch goRes.Outcome {
-	case service.ScriptSucceeded:
-		out := clipText(goRes.Stdout, maxStepChars*2)
-		e.streamScriptMessage(st, 0, out)
-		return nodeOutcome{Status: NodeSucceeded, Output: out}
-	case service.ScriptCanceled:
-		return nodeOutcome{Status: NodeFailed, Error: "脚本已取消"}
-	case service.ScriptTimedOut:
-		e.streamScriptMessage(st, -1, "脚本超时")
-		return nodeOutcome{Status: NodeFailed, Error: fmt.Sprintf("脚本超时（%d 秒）", st.Node.TimeoutSec)}
-	default:
-		msg := strings.TrimSpace(goRes.Stderr)
-		if msg == "" && goRes.Err != nil {
-			msg = goRes.Err.Error()
-		}
-		e.streamScriptMessage(st, goRes.ExitCode, msg)
-		return nodeOutcome{
-			Status: NodeFailed,
-			Output: clipText(goRes.Stdout, maxStepChars*2),
-			Error:  fmt.Sprintf("脚本退出码 %d：%s", goRes.ExitCode, clipText(msg, 500)),
-		}
-	}
 }
 
 // runAgentNode 执行智能体节点。

@@ -47,27 +47,18 @@ export function defaultAgentIdForNewNode(): string {
   return usable[0]?.id ?? ''
 }
 
-export function createNode(type: NodeType, index = 1): FlowNodeData {
-  const base: FlowNodeData = {
+export function createNode(index = 1): FlowNodeData {
+  return {
     id: newNodeId(),
-    type,
-    name: type === 'agent'
-      ? i18n.global.t('workflow.node.defaultAgentName', { n: index })
-      : i18n.global.t('workflow.node.defaultScriptName', { n: index }),
+    type: 'agent',
+    name: i18n.global.t('workflow.node.defaultAgentName', { n: index }),
+    agentId: defaultAgentIdForNewNode(),
+    model: '',
+    prompt: SELF_CHECK_TEMPLATE,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
   }
-  if (type === 'agent') {
-    base.agentId = defaultAgentIdForNewNode()
-    base.model = ''
-    base.prompt = SELF_CHECK_TEMPLATE
-  } else {
-    base.scriptLanguage = 'shell'
-    base.script = ''
-    base.timeoutSec = 900
-  }
-  return base
 }
 
 export function createEdge(from: string, to: string): Omit<WorkflowEdge, 'id'> {
@@ -96,15 +87,12 @@ export function graphToFlow(graph: WorkflowGraph): { nodes: Node<FlowNodeData>[]
       data: normalizeNodeData({ id: n.id, type: n.type, name: n.name, ...data }),
     }
   })
-  const sourceType = new Map((graph.nodes ?? []).map((n) => [n.id, n.type]))
   const edges: Edge[] = (graph.edges ?? []).map((e) => ({
     id: e.id,
     source: e.from,
     target: e.to,
     type: 'workflowEdge',
-    // 只有智能体节点会收到「按条件输出标记」的注入说明；脚本为起点的连线
-    // 配了条件也不生效（也没入口可改），加载时直接归一成无条件。
-    data: normalizeEdgeData(e, sourceType.get(e.from) !== 'script'),
+    data: normalizeEdgeData(e),
   }))
   return { nodes, edges }
 }
@@ -172,19 +160,15 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     thinkingEffort: data.thinkingEffort ?? '',
     modeId: data.modeId ?? '',
     prompt: data.prompt ?? '',
-    scriptLanguage: data.scriptLanguage ?? 'shell',
-    script: data.script ?? '',
     maxRetries: data.maxRetries ?? 0,
     retryDelaySec: data.retryDelaySec ?? 2,
-    timeoutSec: data.timeoutSec ?? (data.type === 'script' ? 900 : 1800),
+    timeoutSec: data.timeoutSec ?? 1800,
   }
 }
 
-export function normalizeEdgeData(e: WorkflowEdge, conditionSupported = true): WorkflowEdge {
+export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
   let condition: WorkflowEdge['condition']
-  if (!conditionSupported) {
-    condition = { type: 'none', prompt: '' }
-  } else if (e.condition?.type === 'prompt') {
+  if (e.condition?.type === 'prompt') {
     condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }
   } else {
     condition = { type: 'none', prompt: '' }

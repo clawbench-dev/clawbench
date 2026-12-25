@@ -149,19 +149,6 @@ func (e *engine) streamEdgeTaken(run *Run, from Node, e2 *Edge, to Node) {
 	e.sys(run, fmt.Sprintf("「%s」走「%s」→「%s」", from.Name, label, to.Name))
 }
 
-// streamScriptMessage 写一条脚本节点的结果消息（命令、退出码、输出摘要）。
-func (e *engine) streamScriptMessage(st nodeStart, exitCode int, detail string) {
-	run := &Run{SessionID: st.RunSessionID}
-	head := fmt.Sprintf("脚本「%s」退出码 %d", st.Node.Name, exitCode)
-	if exitCode < 0 {
-		head = fmt.Sprintf("脚本「%s」未正常结束", st.Node.Name)
-	}
-	if detail != "" {
-		head += "\n" + clipText(detail, 1000)
-	}
-	e.sys(run, head)
-}
-
 // streamRunEnd 写运行结束的说明。
 func (e *engine) streamRunEnd(run *Run, summary string) {
 	e.sys(run, summary)
@@ -188,7 +175,7 @@ func (e *engine) stepIndex(nodeID string) int {
 // agentDisplay 返回智能体的展示名。
 func agentDisplay(agentID string) string {
 	if agentID == "" {
-		return "脚本"
+		return "未选专家"
 	}
 	if a := model.GetAgent(agentID); a != nil && a.Name != "" {
 		return a.Name

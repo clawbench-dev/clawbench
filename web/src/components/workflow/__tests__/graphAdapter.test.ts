@@ -17,27 +17,28 @@ beforeEach(() => {
 describe('new agent nodes pick the default agent', () => {
   it('uses the default agent when one is configured', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }], 'a2')
-    const node = createNode('agent')
+    const node = createNode()
     expect(node.agentId).toBe('a2')
   })
 
   it('falls back to the first usable agent when no default is set', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }])
-    expect(createNode('agent').agentId).toBe('a1')
+    expect(createNode().agentId).toBe('a1')
   })
 
   it('skips a disabled default agent instead of pinning it', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2', disabled: true }], 'a2')
-    expect(createNode('agent').agentId).toBe('a1')
+    expect(createNode().agentId).toBe('a1')
   })
 
   it('leaves the agent empty when the list has not loaded yet', () => {
-    expect(createNode('agent').agentId).toBe('')
+    expect(createNode().agentId).toBe('')
   })
 
-  it('does not touch script nodes', () => {
+  it('always creates an agent node (script nodes are gone)', () => {
     setAgents([{ id: 'a1', name: 'A1' }], 'a1')
-    expect(createNode('script').agentId).toBeUndefined()
+    expect(createNode().type).toBe('agent')
+    expect(createNode().prompt).toBeTruthy()
   })
 })
 
@@ -89,50 +90,38 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
   })
 })
 
-describe('condition prompt is only kept when the source is an agent', () => {
-  it('drops the condition prompt on edges leaving a script node', () => {
-    const edge = normalizeEdgeData({
-      id: 'e1', from: 's', to: 'a', when: 'success',
-      condition: { type: 'prompt', prompt: '写得再详细也不生效' },
-      maxLoops: 3,
-    } as never, false)
-    expect(edge.condition).toEqual({ type: 'none', prompt: '' })
-  })
-
-  it('drops a condition prompt on an edge leaving a script node', () => {
-    const edge = normalizeEdgeData({
-      id: 'e1', from: 's', to: 'a', when: 'success',
-      condition: { type: 'prompt', prompt: '需修改' },
-      maxLoops: 3,
-    }, false)
-    expect(edge.condition).toEqual({ type: 'none', prompt: '' })
-  })
-
+describe('condition prompt normalization', () => {
   it('keeps the prompt on edges leaving an agent node', () => {
     const edge = normalizeEdgeData({
       id: 'e1', from: 'a', to: 'b', when: 'success',
       condition: { type: 'prompt', prompt: '需要修改时走这条' },
       maxLoops: 3,
-    } as never, true)
+    } as never)
     expect(edge.condition).toEqual({ type: 'prompt', prompt: '需要修改时走这条' })
   })
 
-  it('graphToFlow positions by source node type', async () => {
+  it('drops a prompt when the condition type is not prompt', () => {
+    const edge = normalizeEdgeData({
+      id: 'e1', from: 'a', to: 'b', when: 'success',
+      condition: { type: 'none', prompt: '旧' },
+      maxLoops: 3,
+    } as never)
+    expect(edge.condition).toEqual({ type: 'none', prompt: '' })
+  })
+
+  it('graphToFlow keeps condition prompts on all edges', async () => {
     const { graphToFlow } = await import('../graphAdapter')
     const flow = graphToFlow({
       version: 1,
       nodes: [
-        { id: 's', type: 'script', name: '脚本', x: 0, y: 0 },
         { id: 'a', type: 'agent', name: '步骤', agentId: 'a1', prompt: 'p', x: 0, y: 100 },
         { id: 'b', type: 'agent', name: '步骤2', agentId: 'a1', prompt: 'p', x: 0, y: 200 },
       ] as never,
       edges: [
-        { id: 'e1', from: 's', to: 'a', when: 'success', condition: { type: 'prompt', prompt: '旧' }, maxLoops: 3 },
         { id: 'e2', from: 'a', to: 'b', when: 'success', condition: { type: 'prompt', prompt: '留' }, maxLoops: 3 },
       ],
     })
     const byId = new Map(flow.edges.map((e) => [e.id, e.data as { condition: { type: string; prompt: string } }]))
-    expect(byId.get('e1')!.condition).toEqual({ type: 'none', prompt: '' })
     expect(byId.get('e2')!.condition).toEqual({ type: 'prompt', prompt: '留' })
   })
 })

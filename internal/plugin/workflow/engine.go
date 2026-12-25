@@ -70,7 +70,7 @@ func newEngine(run *Run, projectPath, runSessionID string) *engine {
 	for _, n := range run.Snapshot.Nodes {
 		e.nodeByID[n.ID] = n
 	}
-	e.execute = e.executeNode
+	e.execute = e.runAgentNode
 	return e
 }
 
@@ -1065,7 +1065,7 @@ func startRunClock(state *runState) {
 
 // needsFlowConfirm 报告这次运行要不要在流转前停下来问用户。
 //
-// 交互模式（Unattended=false）每个节点成功产出后都停一次；无人值守不问，
+// 交互模式（Unattended=false）下每个节点成功产出后停一次；无人值守不问，
 // AI 自己决定走向。这是唯一的口径——不再有节点级的「跑完要确认」开关。
 func needsFlowConfirm(run *Run) bool {
 	return run != nil && !run.Unattended

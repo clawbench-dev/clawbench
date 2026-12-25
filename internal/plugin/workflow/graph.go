@@ -264,8 +264,6 @@ func validateNode(n Node) []Issue {
 	case NodeTypeAgent:
 		// 智能体/模型/提示词属于「配置缺失」，保存时允许为空（模板先建节点、
 		// 用户再逐个配），由 checkGraphConfig 在运行前拦。这里只校验类型。
-	case NodeTypeScript:
-		// 脚本语言和内容同理：保存只保证节点类型合法。
 	default:
 		add("未知的节点类型：%q", n.Type)
 	}

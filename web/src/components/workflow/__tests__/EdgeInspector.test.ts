@@ -20,15 +20,15 @@ function makeEdge() {
   }
 }
 
-function mountEdge(edge = makeEdge(), conditionSupported = true) {
+function mountEdge(edge = makeEdge()) {
   const wrapper = mount(EdgeInspector, {
-    props: { edge, fromName: 'A', toName: 'B', isBackEdge: false, conditionSupported, readonly: false },
+    props: { edge, fromName: 'A', toName: 'B', isBackEdge: false, readonly: false },
   })
   return { wrapper, edge }
 }
 
 describe('EdgeInspector', () => {
-  it('always shows the condition prompt box when the source supports it', () => {
+  it('always shows the condition prompt box', () => {
     const { wrapper } = mountEdge()
     const box = wrapper.find('textarea.wf-condition-prompt')
     expect(box.exists()).toBe(true)
@@ -56,12 +56,6 @@ describe('EdgeInspector', () => {
     expect(edge.condition.prompt).toBe('')
     await wrapper.find('textarea').setValue('   ')
     expect(edge.condition.type).toBe('none')
-  })
-
-  it('hides the condition field entirely when the source does not support it', () => {
-    const { wrapper } = mountEdge(undefined, false)
-    expect(wrapper.find('textarea.wf-condition-prompt').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('workflow.edge.condition')
   })
 
   // 「设为默认边」的说明收进问号里：开关行上只剩文字 + 问号，不再有展开的小字。

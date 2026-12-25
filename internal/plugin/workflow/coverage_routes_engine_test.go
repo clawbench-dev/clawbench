@@ -48,7 +48,7 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 
 	// 正常创建（带描述）。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
-		"name": "流", "description": "描述", "graph": scriptGraph("a"),
+		"name": "流", "description": "描述", "graph": agentGraph("a"),
 	}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var created workflowDetail
@@ -107,10 +107,11 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 func TestRoutes_RunActions(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
+	useFakeAgents(t)
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: scriptGraph("a", "b")}))
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: agentGraph("a", "b")}))
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
@@ -118,7 +119,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	w := r.serve(t, rawReq(t, "/api/workflows/wf_run/run", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 
-	// 正常运行（脚本节点）。
+	// 正常运行：手动运行默认交互式，第一个节点跑完停在流转确认点。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_run/run", project, map[string]any{"input": "开始"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var started struct {
@@ -127,16 +128,30 @@ func TestRoutes_RunActions(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
 	require.NotEmpty(t, started.RunID)
-	// 手动运行默认交互式：第一个脚本节点跑完就停在流转确认点。
+	// 手动运行默认交互式：第一个节点跑完停在流转确认点。
 	done := waitRunSettled(t, started.RunID)
 	require.Equal(t, RunWaitingApproval, done.Status, "error=%s", done.Error)
 
-	// 把它切成无人值守 → 继续跑完。
+	// 切成无人值守 → 放行后跑完。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/unattended", project, map[string]any{"enabled": true}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "approve"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done = waitRunSettled(t, started.RunID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+
+	// 停在确认点的运行切无人值守 → 放行后跑完。
+	waitRun := &Run{
+		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunWaitingApproval,
+		ProjectID: projectID, SessionID: "s_route_unattended", TotalNodes: 2,
+	}
+	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
+	require.NoError(t, insertRun(waitRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/unattended", project, map[string]any{"enabled": true}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "approve"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, waitRun.ID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
 	// 列表过滤与错误方法。
@@ -183,7 +198,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 暂停 → 继续。
 	pausedRun := &Run{
-		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
+		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
 		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1, Unattended: true,
 	}
 	require.NoError(t, insertRun(pausedRun))
@@ -198,7 +213,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 取消。
 	cancelRun := &Run{
-		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
+		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
 		ProjectID: projectID, SessionID: "s_route_cancel", TotalNodes: 1,
 	}
 	require.NoError(t, insertRun(cancelRun))
@@ -209,7 +224,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 回答问题 → 继续跑完。
 	answerRun := &Run{
-		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunWaitingInput,
+		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunWaitingInput,
 		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1, Unattended: true,
 	}
 	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
@@ -221,7 +236,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 确认中止。
 	abortRun := &Run{
-		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmScriptGraph(), Status: RunWaitingApproval,
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmGraph(), Status: RunWaitingApproval,
 		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
 	}
 	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
@@ -242,7 +257,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 单节点重试。
 	retryRun := &Run{
-		ID: "r_route_retry", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunSucceeded,
+		ID: "r_route_retry", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunSucceeded,
 		ProjectID: projectID, SessionID: "s_route_retry", TotalNodes: 1, DoneNodes: 1,
 	}
 	retryRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded}
@@ -354,7 +369,7 @@ func TestAppSync_ErrorBranches(t *testing.T) {
 
 func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	useFixtureDB(t)
-	run := &Run{ID: "r_bind", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	run := &Run{ID: "r_bind", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
 	e := newEngine(run, "/tmp", "sess")
 	other := RunState{}
@@ -366,7 +381,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"])
 
 	// 写节点记录失败（表不存在）：launch 直接产出一个失败结局的 job。
-	failRun := &Run{ID: "r_launch_fail", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	failRun := &Run{ID: "r_launch_fail", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(failRun))
 	_, err := writeExec(`DROP TABLE workflow_run_nodes`)
 	require.NoError(t, err)
@@ -382,7 +397,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	// 变量引用不存在的节点：节点直接失败。
 	useFixtureDB(t)
 	badGraph := Graph{Version: 1, Nodes: []Node{{
-		ID: "a", Type: NodeTypeScript, Name: "a", ScriptLanguage: "shell", Script: "echo a", Prompt: "{{step:ghost}}",
+		ID: "a", Type: NodeTypeAgent, Name: "a", AgentID: "claude", Prompt: "{{step:ghost}}",
 	}}}.normalized()
 	run2 := &Run{ID: "r_prompt", WorkflowID: "wf", Snapshot: badGraph, Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(run2))
@@ -528,7 +543,7 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 
 	// finishEngineRun 终态写 finished_at；非终态不写。
-	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(finRun))
 	finishEngineRun(finRun, runResult{status: RunFailed, errMsg: "失败"})
 	got, _ := getRun(finRun.ID)
@@ -536,7 +551,7 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Equal(t, "失败", got.Error)
 	require.NotEmpty(t, got.FinishedAt)
 
-	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(waitRun))
 	finishEngineRun(waitRun, runResult{status: RunWaitingInput})
 	got, _ = getRun(waitRun.ID)

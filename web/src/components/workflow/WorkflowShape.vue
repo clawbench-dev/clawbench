@@ -3,12 +3,7 @@
     <template v-for="(layer, i) in layers" :key="i">
       <span v-if="i > 0" class="wf-shape-link" />
       <span class="wf-shape-layer">
-        <span
-          v-for="(n, j) in layer.shown"
-          :key="j"
-          class="wf-shape-node"
-          :data-type="n.type"
-        />
+        <span v-for="(_, j) in layer.shown" :key="j" class="wf-shape-node" />
         <span v-if="layer.more" class="wf-shape-more">+{{ layer.more }}</span>
       </span>
     </template>
@@ -131,11 +126,6 @@ const layers = computed(() => layerize(props.nodes, props.edges))
   height: calc(var(--chip) * 0.55);
   border-radius: calc(2.5 * var(--dp));
   background: color-mix(in srgb, var(--accent-color) 55%, transparent);
-}
-
-.wf-shape-node[data-type='script'] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--text-muted) 60%, transparent);
 }
 
 /* 层与层之间的连线。换行时它留在上一行末尾，正好是「接下一层」的意思。 */

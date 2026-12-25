@@ -1,19 +1,16 @@
 <template>
   <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
-  <div class="wf-node" :class="[`wf-node--${type}`, `is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running' }]">
+  <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running' }]">
     <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
-      <component :is="type === 'script' ? TerminalSquare : Bot" class="wf-node-icon" :size="13" />
+      <Bot class="wf-node-icon" :size="13" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
       <span v-if="hasError" class="wf-node-error" :title="errorMessage">!</span>
     </div>
     <div class="wf-node-meta">
-      <span v-if="type === 'agent'" class="wf-node-agent">
+      <span class="wf-node-agent">
         <AgentIcon v-if="data.agentId" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
         <span class="wf-node-agent-name">{{ data.agentId ? agentNameOf(data.agentId) : t('workflow.node.noAgent') }}</span>
-      </span>
-      <span v-else class="wf-node-agent">
-        <span class="wf-node-agent-name">{{ data.scriptLanguage === 'python' ? 'Python' : 'Shell' }}</span>
       </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
         <CheckCircle2 v-if="status === 'succeeded'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
@@ -46,7 +43,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { Bot, CheckCircle2, CircleMinus, TerminalSquare, XCircle } from 'lucide-vue-next'
+import { Bot, CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
@@ -64,7 +61,6 @@ const props = defineProps<{
 const { t } = useI18n()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
-const type = computed(() => (props.type === 'workflowNode' ? props.data.type : props.type ?? props.data.type))
 // 状态/错误也挂在 data 上（Vue Flow 只透传 data/type/selected 等固定 props）。
 const status = computed(() => props.runStatus || ((props.data as FlowNodeData & { runStatus?: string })?.runStatus ?? ''))
 const errorMessage = computed(() => props.errorText || ((props.data as FlowNodeData & { errorText?: string })?.errorText ?? ''))
@@ -133,10 +129,6 @@ function avatarOf(id: string) {
 .wf-node-icon {
   flex: none;
   color: var(--text-muted);
-}
-
-.wf-node--script .wf-node-icon {
-  color: var(--accent-color);
 }
 
 .wf-node-name {

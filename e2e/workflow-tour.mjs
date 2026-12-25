@@ -22,10 +22,6 @@ const agent = (id, name, x, y, prompt, extra = {}) => ({
   id, type: 'agent', name, x, y, agentId: 'acp-mock', model: 'mock-pro', prompt,
   maxRetries: 0, retryDelaySec: 2, timeoutSec: 1800, ...extra,
 })
-const script = (id, name, x, y, sh) => ({
-  id, type: 'script', name, x, y, scriptLanguage: 'shell', script: sh,
-  maxRetries: 0, retryDelaySec: 2, timeoutSec: 120,
-})
 const edge = (id, from, to, extra = {}) => ({
   id, from, to, when: 'success', condition: { type: 'none' }, default: false, label: '', maxLoops: 3, ...extra,
 })
@@ -37,13 +33,13 @@ const LINEAR = { version: 1, nodes: [
 ], edges: [edge('e1','n1','n2'), edge('e2','n2','n3')] }
 
 const BRANCH = { version: 1, nodes: [
-  agent('b1', '选题', 40, 160, '判断这个选题值不值得写。\n\n[mock:route:pass]\n\n{{input}}'),
+  agent('b1', '选题', 40, 160, '判断这个选题值不值得写。\n\n[mock:route:e1]\n\n{{input}}'),
   agent('b2', '撰写', 320, 60, '按选题写一篇完整的稿子。\n\n{{prev}}'),
-  script('b3', '重试', 320, 280, 'echo retry'),
-  script('b4', '发布检查', 600, 60, 'echo publish-ok'),
+  agent('b3', '重试', 320, 280, '换一个角度重来。\n\n{{prev}}'),
+  agent('b4', '发布检查', 600, 60, '检查稿子是否可以直接发布。\n\n{{prev}}'),
 ], edges: [
-  edge('e1','b1','b2',{ condition:{type:'route',values:['pass']}, label:'值得写' }),
-  edge('e2','b1','b3',{ condition:{type:'route',values:['fail']}, label:'换选题' }),
+  edge('e1','b1','b2',{ condition:{type:'prompt',prompt:'值得写时走这条'}, label:'值得写' }),
+  edge('e2','b1','b3',{ condition:{type:'prompt',prompt:'不值得写时走这条'}, label:'换选题' }),
   edge('e3','b2','b4'),
 ] }
 
@@ -181,9 +177,9 @@ try {
   await page.locator('.wf-inspector').waitFor({ state: 'visible' })
   await shot('04-inspector-agent')
 
-  step('05 inspector script')
+  step('05 inspector other')
   await page.locator('.wf-node').filter({ hasText: '发布检查' }).first().click()
-  await shot('05-inspector-script')
+  await shot('05-inspector-other')
 
   step('06 edge')
   await page.locator('.vue-flow__edge').first().click({ force: true }).catch(e => console.log('EDGE CLICK FAIL', e.message.slice(0,80)))

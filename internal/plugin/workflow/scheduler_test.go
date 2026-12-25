@@ -235,8 +235,8 @@ func (s *sleepExec) run(ctx context.Context, st nodeStart) nodeOutcome {
 // fanGraph：入口 a → b/c/d 三条并行分支 → 汇聚 e。
 func fanGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
-		node("s", NodeTypeScript), node("b", NodeTypeScript), node("c", NodeTypeScript),
-		node("d", NodeTypeScript), node("e", NodeTypeScript),
+		node("s", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
+		node("d", NodeTypeAgent), node("e", NodeTypeAgent),
 	}}
 	// s → b、s → c、s → d，然后 b/c/d → e（三路并行后汇聚）。
 	g.Edges = []Edge{
@@ -258,8 +258,7 @@ func newSleepRun(t *testing.T, id string) (*Run, *sleepExec) {
 	return run, &sleepExec{d: 150 * time.Millisecond}
 }
 
-// spawnFake 把 sleepExec 接到引擎上（引擎按 script 节点执行，真实执行器会跑
-// shell；这里整体换掉 execute）。
+// spawnFake 把 sleepExec 接到引擎上（整体换掉 execute，不碰真实 AI 后端）。
 func spawnFake(t *testing.T, run *Run, fn func(context.Context, nodeStart) nodeOutcome, concurrency int) *engine {
 	t.Helper()
 	// 并发 / 调度用例看的是「怎么调度」，不是「什么时候停下来等人」；交互模式

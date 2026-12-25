@@ -58,6 +58,11 @@ describe('PromptVarHelpDialog', () => {
       for (const key of ['varHelpExample', 'varHelpNote', 'varHelpFoot', 'varHelpTitle', 'varHelpAria']) {
         expect(dict[key], key).toBeTruthy()
       }
+      // 脚注是给专家提示词的一句总说明；脚本节点已删，不再有「脚本里不替换」的说法。
+      const foot = dict.varHelpFoot as string
+      expect(foot).not.toContain('不做替换')
+      expect(foot).not.toContain('no substitution')
+      expect(foot).not.toContain('脚本')
     }
   })
 

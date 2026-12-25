@@ -16,10 +16,6 @@ func node(id string, typ NodeType) Node {
 		n.AgentID = "claude"
 		n.Prompt = "do " + id
 	}
-	if typ == NodeTypeScript {
-		n.ScriptLanguage = "shell"
-		n.Script = "echo " + id
-	}
 	return n
 }
 
@@ -126,14 +122,6 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			// checkGraphConfig 才报「未选智能体」（见 TestCheckGraphConfig）。
 			name: "agent 节点缺智能体（保存允许）",
 			g:    Graph{Version: 1, Nodes: []Node{{ID: "a", Type: NodeTypeAgent, Name: "a", Prompt: "x"}}},
-			check: func(t *testing.T, issues []Issue) {
-				assert.Empty(t, issues)
-			},
-		},
-		{
-			// 同上：脚本语言/内容属于运行前配置检查。
-			name: "script 节点语言非法（保存允许）",
-			g:    Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeTypeScript, ScriptLanguage: "ruby", Script: "x"}}},
 			check: func(t *testing.T, issues []Issue) {
 				assert.Empty(t, issues)
 			},
@@ -247,12 +235,16 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 func TestCheckGraphConfig(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{
 		{ID: "a", Type: NodeTypeAgent, Name: "a", Prompt: "x"},
-		{ID: "s", Type: NodeTypeScript, ScriptLanguage: "ruby", Script: "x"},
+		{ID: "b", Type: NodeTypeAgent, Name: "b", AgentID: "claude", Prompt: "  "},
 	}}
 	issues := checkGraphConfig(g.normalized())
 	// 报错要带节点名：会话选择器里起运行失败时，用户只看到这一句。
 	assert.Contains(t, msgs(issues), "节点「a」还没有选择专家")
-	assert.Contains(t, msgs(issues), "shell / python")
+	assert.Contains(t, msgs(issues), "节点「b」的提示词是空的")
+
+	// 老图里已删除的节点类型（script）：运行前就报出来，别跑到执行时才失败。
+	old := Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeType("script"), Name: "存"}}}
+	assert.Contains(t, msgs(checkGraphConfig(old.normalized())), "未知的节点类型")
 }
 
 func msgs(issues []Issue) string {

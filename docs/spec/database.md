@@ -294,7 +294,7 @@ UNIQUE：`(message_id)`
 | run_id | TEXT | NOT NULL | — | 所属运行（逻辑关联 `workflow_runs.id`） |
 | node_id | TEXT | NOT NULL | — | 图里的节点 id |
 | node_name | TEXT | NOT NULL | `''` | 节点名快照（打回后改名也能对上） |
-| node_type | TEXT | NOT NULL | `'agent'` | agent / script |
+| node_type | TEXT | NOT NULL | `'agent'` | 节点类型，现在只有 agent（脚本节点已删） |
 | agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
 | model | TEXT | NOT NULL | `''` | 模型覆盖 |
 | iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |

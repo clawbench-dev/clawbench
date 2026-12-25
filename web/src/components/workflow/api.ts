@@ -10,10 +10,9 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 
 // ───────────────────────────── 图 ─────────────────────────────
 
-export type NodeType = 'agent' | 'script'
+export type NodeType = 'agent'
 export type EdgeWhen = 'success' | 'failure' | 'always'
 export type ConditionType = 'none' | 'prompt'
-export type ScriptLanguage = 'shell' | 'python'
 
 export interface WorkflowNode {
   id: string
@@ -30,10 +29,8 @@ export interface WorkflowNode {
   modeId?: string
   prompt?: string
   // 旧的 allowQuestion / clarify / confirm 已删除：交互模式下节点提问就停下来等，
-  // 无人值守时不问。老图里多出来的这些键读进来忽略、保存时不再写。
-  // ── script ──
-  scriptLanguage?: ScriptLanguage
-  script?: string
+  // 无人值守时不问。脚本节点也整个删了（节点只有专家一种）：老图里的
+  // scriptLanguage / script 读进来忽略、保存时不再写，后端解码同样忽略它们。
   // ── 通用 ──
   maxRetries?: number
   retryDelaySec?: number

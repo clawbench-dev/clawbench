@@ -180,7 +180,7 @@ func TestUpdateWorkflowGraphReplace(t *testing.T) {
 		"id":          "wf1",
 		"description": "",
 		"graph": map[string]any{
-			"nodes": []map[string]any{{"id": "n1", "type": "script", "script": "echo hi"}},
+			"nodes": []map[string]any{{"id": "n1", "type": "agent", "agentId": "a1", "prompt": "hi"}},
 		},
 	})
 	require.False(t, isErr)
@@ -188,7 +188,7 @@ func TestUpdateWorkflowGraphReplace(t *testing.T) {
 	require.Equal(t, "", body["description"], "空串要真的传过去才能清空说明")
 	graph := body["graph"].(map[string]any)
 	nodes := graph["nodes"].([]any)
-	require.Equal(t, "echo hi", nodes[0].(map[string]any)["script"])
+	require.Equal(t, "hi", nodes[0].(map[string]any)["prompt"])
 }
 
 func TestUpdateWorkflowRequiresAField(t *testing.T) {

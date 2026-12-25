@@ -183,7 +183,7 @@ type confirmResultPayload struct {
 }
 
 // upstreamAgents 返回一个节点的全部上游专家步骤（打回可选的候选，按图里的
-// 节点顺序）。打回只能退回上游的专家节点重做——脚本站点没有需要重做的产出。
+// 节点顺序）。打回只能退回上游的节点重做。
 func upstreamAgents(g Graph, nodeID string) []confirmTarget {
 	idx := newNodeIndex(g)
 	anc := idx.ancestors[nodeID]

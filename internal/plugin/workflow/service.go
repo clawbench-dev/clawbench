@@ -1038,13 +1038,10 @@ func checkGraphConfig(g Graph) []Issue {
 			} else if agent != nil && n.Model != "" && !modelAvailableForAgent(n.AgentID, agent, n.Model) {
 				issues = append(issues, Issue{NodeID: n.ID, Message: "模型不在该专家的可用列表里：" + n.Model})
 			}
-		case NodeTypeScript:
-			if n.ScriptLanguage != "shell" && n.ScriptLanguage != "python" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "脚本语言只能是 shell / python"})
-			}
-			if strings.TrimSpace(n.Script) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "脚本为空"})
-			}
+		default:
+			// 老图里可能还留着已删除的节点类型（如 script）：运行前就拦住，
+			// 给一句可读的原因，别让它跑到执行时才报「专家不存在：」。
+			issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("未知的节点类型：%q", n.Type)})
 		}
 	}
 	return issues

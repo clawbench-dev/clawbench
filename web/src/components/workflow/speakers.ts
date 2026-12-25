@@ -99,7 +99,7 @@ export function createWorkflowSpeakerResolver(
     if (!speakerId) return null
     const entry = maps.get(runSessionId)?.get(speakerId)
     if (!entry) return null
-    // 脚本节点没有智能体：用节点名当发言人，不留空头像。
+    // 节点没有智能体（老数据 / 没配专家）：用节点名当发言人，不留空头像。
     if (!entry.agentId) {
       return { name: entry.name, backend: '', avatar: '', agentName: entry.name, agentId: '' }
     }

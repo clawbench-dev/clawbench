@@ -46,21 +46,6 @@ const LINEAR_GRAPH: Graph = {
   ],
 }
 
-function scriptNode(id: string, name: string, x: number, script: string) {
-  return {
-    id,
-    type: 'script',
-    name,
-    x,
-    y: 120,
-    scriptLanguage: 'shell',
-    script,
-    maxRetries: 0,
-    retryDelaySec: 2,
-    timeoutSec: 120,
-  }
-}
-
 function edge(id: string, from: string, to: string, extra: Record<string, unknown> = {}) {
   return {
     id,
@@ -169,29 +154,28 @@ test.describe('Workflow P1 — scheduled task', () => {  test('a workflow task s
 })
 
 /**
- * Workflow P2: a route branch plus a script node.
+ * Workflow P2: a route branch.
  *
- * n1 emits the route tag `pass`; only the `pass` edge should fire, the `fail`
- * branch (a script node) must be skipped, and the script on the winning branch
- * must actually run (its system message carries the exit code).
+ * n1 emits the route tag `pass`; only the `pass` edge should fire and the
+ * `fail` branch must be skipped.
  */
 const BRANCH_GRAPH: Graph = {
   version: 1,
   nodes: [
-    agentNode('n1', '分诊', 80, '判断走哪条路。\n\n[mock:route:pass]\n\n{{input}}'),
+    agentNode('n1', '分诊', 80, '判断走哪条路。\n\n[mock:route:e1]\n\n{{input}}'),
     agentNode('n2', '通过', 360, '继续处理。\n\n{{prev}}'),
-    scriptNode('n3', '失败分支', 360, 'echo should-not-run'),
-    scriptNode('n4', '收尾脚本', 640, 'echo e2e-script-ok'),
+    agentNode('n3', '失败分支', 360, '这一支不该跑。\n\n{{prev}}'),
+    agentNode('n4', '收尾', 640, '收尾一下。\n\n{{prev}}'),
   ],
   edges: [
-    edge('e1', 'n1', 'n2', { condition: { type: 'route', values: ['pass'] }, label: 'pass' }),
-    edge('e2', 'n1', 'n3', { condition: { type: 'route', values: ['fail'] }, label: 'fail' }),
+    edge('e1', 'n1', 'n2', { condition: { type: 'prompt', prompt: '判断为通过时走这条' }, label: 'pass' }),
+    edge('e2', 'n1', 'n3', { condition: { type: 'prompt', prompt: '判断为不通过时走这条' }, label: 'fail' }),
     edge('e3', 'n2', 'n4'),
   ],
 }
 
-test.describe('Workflow P2 — branch + script', () => {
-  test('takes the matching route, skips the other branch and runs the script', async ({ page }) => {
+test.describe('Workflow P2 — branch', () => {
+  test('takes the matching route and skips the other branch', async ({ page }) => {
     const name = `E2E 分支 ${Date.now()}`
     await createFlow(name, BRANCH_GRAPH)
 
@@ -205,8 +189,6 @@ test.describe('Workflow P2 — branch + script', () => {
 
     // The losing branch is skipped, not failed, and the skipped row names it.
     await expect(page.getByText(/第 \d+ 步 · 失败分支 已跳过/).first()).toBeVisible({ timeout: 10000 })
-    // The script on the winning branch ran (exit code 0 in its system message).
-    await expect(page.getByText(/脚本「收尾脚本」退出码 0/).first()).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -392,12 +374,12 @@ const LOOP_GRAPH: Graph = {
   nodes: [
     agentNode('l0', '准备', 80, '准备。\n\n{{input}}'),
     agentNode('l1', '执行', 360, '做一步。\n\n{{prev}}'),
-    agentNode('l2', '返工', 640, '再来一轮。\n\n[mock:route:again]\n\n{{prev}}'),
+    agentNode('l2', '返工', 640, '再来一轮。\n\n[mock:route:e2]\n\n{{prev}}'),
   ],
   edges: [
     edge('e0', 'l0', 'l1'),
     edge('e1', 'l1', 'l2'),
-    edge('e2', 'l2', 'l1', { condition: { type: 'route', values: ['again'] }, label: 'again', maxLoops: 1 }),
+    edge('e2', 'l2', 'l1', { condition: { type: 'prompt', prompt: '还需要再改一轮时走这条' }, label: 'again', maxLoops: 1 }),
   ],
 }
 

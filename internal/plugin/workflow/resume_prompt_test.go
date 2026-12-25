@@ -235,7 +235,7 @@ func TestSetRunUnattended_TogglesThisRunOnly(t *testing.T) {
 
 	require.ErrorIs(t, SetRunUnattended("missing", true), errNotFound)
 
-	run := &Run{ID: "r_mode", WorkflowID: "wf", WorkflowName: "模式", Snapshot: scriptGraph("a"),
+	run := &Run{ID: "r_mode", WorkflowID: "wf", WorkflowName: "模式", Snapshot: agentGraph("a"),
 		Status: RunRunning, SessionID: "sess_mode", ProjectID: 0, ProjectPath: project}
 	require.NoError(t, insertRun(run))
 	require.False(t, run.Unattended, "手动运行默认交互式")
@@ -252,7 +252,7 @@ func TestSetRunUnattended_TogglesThisRunOnly(t *testing.T) {
 	require.NoError(t, SetRunUnattended(run.ID, false), "同值重复设置是幂等的")
 
 	// 已结束的运行不能改模式。
-	done := &Run{ID: "r_done", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunSucceeded, SessionID: "s_done"}
+	done := &Run{ID: "r_done", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded, SessionID: "s_done"}
 	require.NoError(t, insertRun(done))
 	err = SetRunUnattended(done.ID, true)
 	var ge *GraphError
@@ -267,7 +267,7 @@ func TestCreateRun_TriggerSetsUnattended(t *testing.T) {
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_mode", ProjectID: projectID, Name: "模式流", Graph: scriptGraph("a")}))
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_mode", ProjectID: projectID, Name: "模式流", Graph: agentGraph("a")}))
 
 	manual, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_mode"})
 	require.NoError(t, err)
@@ -310,7 +310,7 @@ func TestNodeTurnConfig_SessionPickBeatsNodeConfig(t *testing.T) {
 // 运行总览的执行列表按实际发生的先后排序，不按轮次分组。
 func TestListRunNodes_OrdersByWhenItHappened(t *testing.T) {
 	useFixtureDB(t)
-	require.NoError(t, insertRun(&Run{ID: "r_order", WorkflowID: "wf", Snapshot: scriptGraph("a", "b"), Status: RunSucceeded}))
+	require.NoError(t, insertRun(&Run{ID: "r_order", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunSucceeded}))
 
 	// a 的第 1 轮、b 的第 1 轮、a 的第 2 轮（循环回来）：开始时间递增。
 	rows := []*RunNode{
@@ -334,7 +334,7 @@ func TestListRunNodes_OrdersByWhenItHappened(t *testing.T) {
 // 同一秒内先后开始的两条（时间戳秒级精度）：用插入顺序兜底。
 func TestListRunNodes_SameSecondFallsBackToInsertOrder(t *testing.T) {
 	useFixtureDB(t)
-	require.NoError(t, insertRun(&Run{ID: "r_order2", WorkflowID: "wf", Snapshot: scriptGraph("a", "b"), Status: RunSucceeded}))
+	require.NoError(t, insertRun(&Run{ID: "r_order2", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunSucceeded}))
 	same := "2026-01-01T00:00:00Z"
 	for _, id := range []string{"b", "a"} {
 		require.NoError(t, insertRunNode(&RunNode{RunID: "r_order2", NodeID: id, NodeType: "agent", Status: NodeSucceeded, StartedAt: same}))

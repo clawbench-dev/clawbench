@@ -243,9 +243,9 @@ func TestValidateRejectTarget(t *testing.T) {
 	})
 }
 
-// 目标必须是专家节点：上游的脚本站点不能被选作打回目标。
+// 打回目标必须是专家节点：现在节点只有专家一种，未知类型（老数据）仍拒绝。
 func TestValidateRejectTarget_MustBeAgent(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeScript), node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "a")}}
+	g := Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeType("script"), Name: "s"}, node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "a")}}
 	g = g.normalized()
 	err := validateRejectTarget(g, "a", "s")
 	require.Error(t, err)
@@ -425,14 +425,13 @@ func insertWorkflowChatTables(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// 确认卡的打回候选就是该节点的上游专家步骤（按图里的节点顺序）；
-// 脚本节点不在候选里。
+// 确认卡的打回候选就是该节点的上游专家步骤（按图里的节点顺序）。
 func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
 	useFixtureDB(t)
-	// s(脚本) → m(专家) → a(确认) → b
+	// s → m → a(确认) → b
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeScript), node("m", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
+		Nodes:   []Node{node("s", NodeTypeAgent), node("m", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
 		Edges:   []Edge{edge("e1", "s", "m"), edge("e2", "m", "a"), edge("e3", "a", "b")},
 	}
 	g = g.normalized()
@@ -446,9 +445,9 @@ func TestWriteConfirmCard_ListsUpstreamAgentTargets(t *testing.T) {
 	require.Len(t, rec.blocks, 1)
 	in := decodeCard(t, rec.blocks[0])
 	require.Contains(t, in.Title, "a")
-	require.Len(t, in.RejectTargets, 1, "只有上游专家 m 能当打回目标（脚本 s 不算）")
-	require.Equal(t, "m", in.RejectTargets[0].ID)
-	require.Equal(t, "m", in.RejectTargets[0].Name)
+	require.Len(t, in.RejectTargets, 2, "上游的 s 与 m 都是打回候选")
+	require.Equal(t, "s", in.RejectTargets[0].ID)
+	require.Equal(t, "m", in.RejectTargets[1].ID)
 }
 
 // 定时运行的等待超时：到点后落 failed，未在等待的运行不受影响。

@@ -25,12 +25,11 @@ import (
 // GraphVersion 是 graph_json 的版本号。目前只有 1。
 const GraphVersion = 1
 
-// NodeType 是节点类型。只有两种。
+// NodeType 是节点类型。只有一种：专家节点。
 type NodeType string
 
 const (
-	NodeTypeAgent  NodeType = "agent"
-	NodeTypeScript NodeType = "script"
+	NodeTypeAgent NodeType = "agent"
 )
 
 // EdgeWhen 是边对源节点结果的要求。
@@ -74,10 +73,6 @@ type Node struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	ModeID         string `json:"modeId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
-
-	// script 节点。
-	ScriptLanguage string `json:"scriptLanguage,omitempty"`
-	Script         string `json:"script,omitempty"`
 
 	// 通用执行参数。0 表示「用默认值」，见 normalize。
 	MaxRetries    int `json:"maxRetries,omitempty"`
@@ -203,15 +198,15 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
-	"scriptLanguage", "script", "maxRetries", "retryDelaySec",
-	"timeoutSec",
+	"maxRetries", "retryDelaySec", "timeoutSec",
 }
 
 // retiredNodeKeys 是已经从节点上删掉、但老流程的 graph_json 里还存着的键。
 // 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
+//   - scriptLanguage / script：脚本节点整个删掉了（节点只有专家一种）
 //   - allowQuestion：提问与否不再按节点开关，交互模式一律停下等回答、无人值守不问
 //   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
-var retiredNodeKeys = []string{"allowQuestion", "clarify", "confirm"}
+var retiredNodeKeys = []string{"scriptLanguage", "script", "allowQuestion", "clarify", "confirm"}
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 

@@ -24,11 +24,10 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, Bot, Folder, Globe, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
+import { ArrowLeft, Folder, Globe, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
-import PopupMenu from '@/components/common/PopupMenu.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readPanelState, writePanelState } from '@/utils/panelState'
 import { appLog } from '@/utils/appLog'
@@ -60,7 +59,6 @@ import {
   type WorkflowScope,
   type WorkflowEdge,
   type WorkflowGraph,
-  type NodeType,
 } from './api'
 import {
   createEdge,
@@ -245,14 +243,6 @@ const nodeNameById = computed(() => {
 
 const nodeName = (id: string) => nodeNameById.value.get(id) || id
 
-// 起点是不是智能体节点——只有智能体节点才会收到「按条件输出标记」的注入说明，
-// 脚本为起点的连线不显示「条件提示词」框。
-const edgeConditionSupported = computed(() => {
-  const e = selectedEdge.value
-  if (!e) return false
-  return currentGraph.value.nodes.some((n) => n.id === e.from && n.type === 'agent')
-})
-
 function isBackEdge(e: WorkflowEdge): boolean {
   const g: WorkflowGraph = currentGraph.value
   return computeIsBackEdge(g, e)
@@ -376,15 +366,6 @@ function markDirty() {
 }
 
 // ── Node / edge operations ──
-const addMenuOpen = ref(false)
-const addBtn = ref<HTMLElement | null>(null)
-
-/** ＋号里的两种节点：先选是哪一种，再落到画布中央。 */
-function addNodeFromMenu(type: NodeType) {
-  addMenuOpen.value = false
-  addNode(type)
-}
-
 function toggleScope() {
   if (locked.value) return
   scope.value = scope.value === 'global' ? 'project' : 'global'
@@ -398,12 +379,10 @@ function toggleAutoApprove() {
   toast.show(t(autoApprove.value ? 'workflow.canvas.autoApproveOn' : 'workflow.canvas.autoApproveOff'))
 }
 
-function addNode(type: NodeType) {
+function addNode() {
   if (locked.value) return
   const pos = screenToFlowCoordinate({ x: hostWidth() / 2, y: hostHeight() / 2 })
-  const agentCount = currentGraph.value.nodes.filter((n) => n.type === 'agent').length
-  const scriptCount = currentGraph.value.nodes.filter((n) => n.type === 'script').length
-  const data = createNode(type, type === 'agent' ? agentCount + 1 : scriptCount + 1)
+  const data = createNode(currentGraph.value.nodes.length + 1)
   const node: Node<FlowNodeData> = { id: data.id, type: 'workflowNode', position: { x: pos.x, y: pos.y }, data }
   addNodes([node])
   selectedNodeId.value = node.id
@@ -564,12 +543,8 @@ async function collectIssues(): Promise<CheckIssue[]> {
   // Clientside structure checks let the error badges show before saving; the
   // server re-checks and returns the authoritative list on save/check.
   for (const n of graph.nodes) {
-    if (n.type === 'agent') {
-      if (!n.agentId) out.push({ nodeId: n.id, message: t('workflow.check.missingAgent', { name: n.name }), kind: 'config' })
-      else if (!n.prompt?.trim()) out.push({ nodeId: n.id, message: t('workflow.check.missingPrompt', { name: n.name }), kind: 'config' })
-    } else if (!n.script?.trim()) {
-      out.push({ nodeId: n.id, message: t('workflow.check.missingScript', { name: n.name }), kind: 'config' })
-    }
+    if (!n.agentId) out.push({ nodeId: n.id, message: t('workflow.check.missingAgent', { name: n.name }), kind: 'config' })
+    else if (!n.prompt?.trim()) out.push({ nodeId: n.id, message: t('workflow.check.missingPrompt', { name: n.name }), kind: 'config' })
   }
   return out
 }
@@ -785,7 +760,7 @@ async function requestBack() {
 // ── Drag & drop from the palette (future-proof; the rail today is click-only) ──
 function onDrop(e: DragEvent) {
   const type = e.dataTransfer?.getData('application/workflow-node')
-  if (type === 'agent' || type === 'script') addNode(type as NodeType)
+  if (type === 'agent') addNode()
 }
 
 // 返回箭头的动作交给宿主（WorkflowTab）的返回处理复用：内滑返回和点箭头走同一套
@@ -933,9 +908,8 @@ defineExpose({ requestBack, confirmLeave })
         @close="showSnapshots = false"
         @open-snapshot="(p) => { showSnapshots = false; emit('open-snapshot', p) }"
       />
-      <!-- 创建节点：画布左上角的圆形加号悬浮按钮。两种节点，点开先选是哪一种。 -->
+      <!-- 创建节点：画布左上角的圆形加号悬浮按钮，点一下直接在画布中央加一个专家节点。 -->
       <button
-        ref="addBtn"
         type="button"
         class="wf-add-fab"
         data-action="workflow-add-node"
@@ -943,20 +917,10 @@ defineExpose({ requestBack, confirmLeave })
         :title="t('workflow.node.add')"
         :aria-label="t('workflow.node.add')"
         v-tip
-        @click.stop="addMenuOpen = !addMenuOpen"
+        @click.stop="addNode()"
       >
         <Plus :size="16" />
       </button>
-      <PopupMenu v-model:show="addMenuOpen" :target-element="addBtn" :menu-items-count="2" anchor="left">
-        <button class="ab-menu-item" type="button" data-node-type="agent" :disabled="locked" @click="addNodeFromMenu('agent')">
-          <Bot :size="14" />
-          <span>{{ t('workflow.node.typeAgent') }}</span>
-        </button>
-        <button class="ab-menu-item" type="button" data-node-type="script" :disabled="locked" @click="addNodeFromMenu('script')">
-          <TerminalSquare :size="14" />
-          <span>{{ t('workflow.node.typeScript') }}</span>
-        </button>
-      </PopupMenu>
 
       <div ref="hostEl" class="wf-vueflow-host" @drop="onDrop" @dragover.prevent>
         <VueFlow
@@ -1047,7 +1011,6 @@ defineExpose({ requestBack, confirmLeave })
           :from-name="nodeName(selectedEdge.from)"
           :to-name="nodeName(selectedEdge.to)"
           :is-back-edge="isBackEdge(selectedEdge)"
-          :condition-supported="edgeConditionSupported"
           :readonly="locked"
           @delete="deleteSelected"
           @change="onEdgeChanged"

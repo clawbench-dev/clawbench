@@ -15819,7 +15819,7 @@ paths:
       summary: 切换本次运行的无人值守模式
       description: >-
         运行级开关，只管这一次运行。开启后审批自动通过、节点提问跳过、流转不确认；
-        关闭回到交互式（每次流转前弹确认框）。定时触发的运行建出来就是无人值守。
+        关闭回到交互式（每个节点流转前弹确认框）。定时触发的运行建出来就是无人值守。
       operationId: workflowRunsUnattended
       requestBody:
         required: true

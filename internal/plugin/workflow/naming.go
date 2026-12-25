@@ -26,17 +26,10 @@ func workflowDefinitionText(wf *Workflow) string {
 	}
 	b.WriteString("\n节点：\n")
 	for _, n := range wf.Graph.Nodes {
-		kind := "专家步骤"
-		if n.Type == NodeTypeScript {
-			kind = "脚本步骤"
-		}
-		fmt.Fprintf(&b, "- [%s] %s", kind, n.Name)
-		if n.Type == NodeTypeAgent && strings.TrimSpace(n.Prompt) != "" {
+		fmt.Fprintf(&b, "- [专家步骤] %s", n.Name)
+		if strings.TrimSpace(n.Prompt) != "" {
 			b.WriteString("：")
 			b.WriteString(clipText(strings.TrimSpace(n.Prompt), 600))
-		} else if n.Type == NodeTypeScript && strings.TrimSpace(n.Script) != "" {
-			b.WriteString("：")
-			b.WriteString(clipText(strings.TrimSpace(n.Script), 400))
 		}
 		b.WriteString("\n")
 	}
