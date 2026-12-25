@@ -2,28 +2,65 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
-// Per-device preferences carried over from the previous origin.
+/** Only the app's own keys are mirrored — a guest page's keys are not ours. */
+const MIRROR_KEY_PREFIX = 'clawbench'
+
+function isMirroredKey(key: string): boolean {
+  return key.startsWith(MIRROR_KEY_PREFIX)
+}
+
+/** Send this origin's mirrored keys to the main process (best-effort). */
+function pushLocalStorageMirror(): void {
+  try {
+    const data: Record<string, string> = {}
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i)
+      if (!key || !isMirroredKey(key)) continue
+      const value = window.localStorage.getItem(key)
+      if (value !== null) data[key] = value
+    }
+    ipcRenderer.send('native:local-storage-mirror', window.location.origin, data)
+  } catch {
+    // blocked storage or an old main process — nothing to mirror
+  }
+}
+
+// Restore missing per-device preferences from the shell's mirror.
 //
-// When the shell changes the server's scheme (http → https after a certificate
-// is generated) the window moves to a new origin, and Chromium keys
-// localStorage by origin — without this the app looks like a fresh install
-// (theme, dock layout and the dismissed welcome panel all reset). The main
-// process captured the old origin's entries before navigating; this runs at
-// document start, BEFORE the page's own bootstrap scripts read anything, and
-// only fills keys that are missing on the new origin.
+// Every preference (theme, wallpaper, fonts, UI scale, dock layout) lives in
+// Chromium's localStorage, which is keyed by origin and has gone missing
+// before: a scheme change (http → https after a certificate) starts a new
+// origin empty, and a lost Chromium profile (path change, copied profile,
+// crashed leveldb) empties the whole store while the shell's own settings file
+// survives. The main process keeps a per-origin copy in `clawbench.json`; this
+// runs at document start, BEFORE the page's own bootstrap scripts read
+// anything, and only fills keys that are missing — a value the page already
+// has always wins.
 try {
   // The origin is passed explicitly: at document start the webContents URL is
   // not guaranteed to be readable from the main process yet, while
   // `location.origin` is always the address being loaded.
-  const raw = ipcRenderer.sendSync('native:take-origin-state', window.location.origin)
+  const raw = ipcRenderer.sendSync('native:take-local-storage-mirror', window.location.origin)
   const snapshot = JSON.parse(String(raw || '{}')) as Record<string, unknown>
   for (const [key, value] of Object.entries(snapshot)) {
-    if (typeof value !== 'string') continue
+    if (typeof value !== 'string' || !isMirroredKey(key)) continue
     if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, value)
   }
 } catch {
-  // No snapshot (the normal case), blocked storage or an old main process:
+  // No mirror (the normal first run), blocked storage or an old main process:
   // nothing to restore.
+}
+
+// Push the final state when the page goes away. (`localStorage` is shared
+// across the preload's isolated world and the page's world, so reading it here
+// sees the page's keys — only the Storage *prototype* is per-world, which is
+// why the live updates come from the main process's periodic snapshot instead
+// of hooking setItem here.)
+try {
+  window.addEventListener('pagehide', () => pushLocalStorageMirror())
+  window.addEventListener('beforeunload', () => pushLocalStorageMirror())
+} catch {
+  // localStorage is blocked — the app already degrades to defaults
 }
 
 // Notification clicks arrive from the main process over IPC. The renderer

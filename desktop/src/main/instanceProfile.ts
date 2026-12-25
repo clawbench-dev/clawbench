@@ -256,22 +256,31 @@ export function resolveInstanceProfile(input: InstanceInput): InstanceProfile {
 
   // A version started directly from the shared version store (instead of
   // through the install that handed off) cannot say which install it belongs
-  // to, so it stays on the default profile.
-  if (!input.rootFlag && isInsideDir(root, input.installRoot, platform)) return plain(input.defaultUserData)
+  // to. It must NOT fall back to the shared appData profile: since the portable
+  // layout that folder is the pre-migration copy and no longer the one the
+  // install writes to, so the same install would see two different data sets
+  // (localStorage on one, empty on the other) and the layout would appear to
+  // reset on every launch. Use the recorded primary install's own profile when
+  // there is one, and only fall back to appData when nothing is recorded.
+  const fromVersionStore = !input.rootFlag && isInsideDir(root, input.installRoot, platform)
+  if (fromVersionStore && !input.primaryRoot) return plain(input.defaultUserData)
+
+  const installRootDir = fromVersionStore ? normalizeRoot(input.primaryRoot, platform) : root
 
   const samePrimary =
-    !!input.primaryRoot && normalizeRoot(input.primaryRoot, platform) === normalizeRoot(root, platform)
+    !!input.primaryRoot && normalizeRoot(input.primaryRoot, platform) === installRootDir
   const claimPrimaryRoot =
-    samePrimary ? '' : input.primaryRoot === '' || !input.primaryRootExists ? root : ''
-  const displayName = apiFor(platform).basename(root).replace(/\.app$/i, '') || instanceIdFor(root, platform)
+    samePrimary || fromVersionStore ? '' : input.primaryRoot === '' || !input.primaryRootExists ? installRootDir : ''
+  const displayName =
+    apiFor(platform).basename(installRootDir).replace(/\.app$/i, '') || instanceIdFor(installRootDir, platform)
 
   return {
-    root,
-    userData: profileDirFor(root, platform),
+    root: installRootDir,
+    userData: profileDirFor(installRootDir, platform),
     portable: true,
-    label: claimPrimaryRoot || samePrimary ? '' : displayName,
+    label: claimPrimaryRoot || samePrimary || fromVersionStore ? '' : displayName,
     claimPrimaryRoot,
-    legacyUserData: legacyUserDataFor(input, root),
+    legacyUserData: legacyUserDataFor(input, installRootDir),
   }
 }
 

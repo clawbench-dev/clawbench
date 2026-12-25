@@ -90,8 +90,10 @@ sequenceDiagram
 | 命令行带 `--instance-root <目录>` | 该目录的 `profile`（自升级交接，进程跑在共享版本目录里） |
 | 命令行带旧版 `--instance <id>` | 旧规则的 appData 目录（仅兼容旧壳交接） |
 | 未打包（开发运行 `electron .`） | 共享 appData 目录，不建 `profile` |
-| 无 `--instance-root` 且可执行文件在 `~/.clawbench-desktop` 下 | 共享 appData 目录（直接启动升级后的二进制） |
+| 无 `--instance-root` 且可执行文件在 `~/.clawbench-desktop` 下 | 已记录主安装目录的 `profile`（没有记录时才用共享 appData 目录） |
 | 其余打包运行 | `<安装目录>/profile`（macOS：`<App>.profile`） |
+
+**从共享版本目录启动必须回到已记录安装目录的 `profile`**：直接运行 `~/.clawbench-desktop/app-<版本>/clawbench-desktop.exe`（没走自升级交接）时若退回共享 appData，那个目录只是便携化之前的旧副本，安装目录自己写的是 `<目录>/profile`——同一个安装会在两份数据之间来回切，localStorage 一会儿有一会儿空，表现为布局、主题每次启动都恢复默认（服务端日志里同一个 IP 出现两个交替的 `client_id`）。`primary-install.json` 记着主安装目录，就用它的 `profile`；什么都没记录才退回 appData。
 
 **为什么不再「猜主安装」**：旧实现把数据全放 `appData`，每次启动靠记录的主安装目录判断这是主安装还是副本，两个方向都会猜错——两份分别下载的安装抢同一份默认配置；记录的主目录临时不在（改名、重装到别的目录）时另一个目录被当成「移动过来的主安装」夺走默认配置，原目录随后只剩空白配置（用户的布局丢失）。数据放在安装目录里之后没有东西要猜。
 
@@ -152,7 +154,7 @@ flowchart TD
 - **版本不一致才换新，而且只换自己启动的**：接管前比较健康响应里的版本与**本包内服务端二进制的 `--version`**（按 `major.minor.patch`，忽略 `v` 前缀和 git 后缀）。不能拿 `app.getVersion()` 代替：那是壳的版本，而被接管的是端口上已有的服务端进程（可能来自另一个安装目录），按壳版本比较会在每次启动都误杀刚起来的服务端。只有 health 里 `managed=true`（桌面壳启动的）在版本不一致时才停旧起新；`managed=false` 的独立版一律接管，绝不替用户杀掉。
 - **停止是显式动作**：关闭对话框多一个「退出并停止本机服务」，托盘菜单有「停止本机服务」，登录页「本机服务」那一行也有停止按钮。普通「退出程序」只关壳，服务端继续跑。
 - **端口保留只看本机行**：`reservedPortsForEmbedded` 只保留回环地址或本机网卡地址上的已保存服务器端口，远端服务器（另一台机器的 20000）不占号。以前按端口号无条件保留，用户一保存远端服务器（ClawBench 默认端口就是 20000），内置服务端就被挤到 20001——换了 origin，主题、底座布局和「欢迎面板不再提示」全部读不到，表现为切一次服务器再切回来「恢复原装」。本地地址由 `localServer.ts` 的 `localInterfaceAddresses()` 从网卡读取后传入。
-- **http → https 换 origin 时迁移 localStorage**：生成自签证书后壳经 `native:switch-server-url` / `native:connect-to-server` 把地址从 `http://` 改成 `https://`，localStorage 按 origin 分，新地址看起来像全新安装。现在导航前把旧 origin 的全部条目快照进 store 的 `pendingOriginState`，新页面加载时 preload 在 `document start` 经 `native:take-origin-state` 同步领取并只补缺失的键（不覆盖新地址已有的选择），领取即清空。决策逻辑在纯模块 `desktop/src/main/originState.ts`。
+- **localStorage 在 `clawbench.json` 里按 origin 留镜像**：主题、壁纸、字体、界面缩放、面板布局、欢迎面板「不再提示」这些每设备偏好全在 Chromium 的 localStorage（`sessionData`），和壳的设置文件是两套存储、还按 origin 分。它丢过两次：换 scheme（生成自签证书后 `http://` → `https://`，新 origin 从空开始）和 Chromium profile 本身没了（数据目录切换、拷 profile、leveldb 损坏）——表现都是布局整包回默认，而壳设置文件完好。现在 `store.ts` 的 `localStorageMirror`（`origin -> {key: value}`，只收 `clawbench*` 键）是唯一一份备份：preload 在 `document start` 经 `native:take-local-storage-mirror` 取回并只补缺失的键（已有的值优先）；主进程每 5 秒、`before-quit` 和每次导航前用 `syncLocalStorageMirror` 把页面真实的 localStorage 快照回去（preload 在隔离世界里，钩不到页面的写入）；换 origin 时（`native:connect-to-server` / `native:switch-server-url` 导航前）`carryAcrossOrigin` 把旧 origin 的条目拷进新 origin 的槽（不覆盖新地址已有的键）。纯决策在 `desktop/src/main/localStorageMirror.ts`，接线守卫 `localStorageMirrorWiring.test.ts`。
 - **监听地址仍是 `0.0.0.0`**：局域网内其他设备仍可访问，凭据还是服务端自动生成的那串。
 
 **写盘与克隆必须关掉 Electron 的 asar 拦截**：Electron 的 fs shim 把**任何末段以 `.asar` 结尾的路径**当作归档，解析到归档内部而不是磁盘上。而安装器的整个工作就是生产与复制这个名字的文件（解压含 `resources/app.asar` 的包、再克隆整个壳），不关拦截则升级在任何平台都走不完——实测 Electron 44.4.3 下 `writeFileSync`/`openSync`/`copyFileSync` 直接抛 `Invalid package`，`existsSync` 对合法归档返回 false，`statSync` 抛错。故同步写盘与克隆都包在 `process.noAsar = true` 的临时作用域里（**结束后恢复原值**而非置 false——调用方可能本来就用 `--no-asar` 启动），且**只覆盖同步调用**：跨 `await` 持有时，运行中的应用会读不了自己的归档。目录级操作（`rmSync`/`renameSync`）不受影响，清理与最终换指针无需包。

@@ -191,13 +191,28 @@ describe('resolveInstanceProfile', () => {
     expect(p.userData).toBe(base.defaultUserData)
   })
 
-  it('leaves a binary started directly from the shared version store on the default profile', () => {
+  it('leaves a binary started directly from the shared version store on the default profile when nothing is recorded', () => {
     const p = resolveInstanceProfile({
       ...base,
       execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
     })
     expect(p.portable).toBe(false)
     expect(p.userData).toBe(base.defaultUserData)
+  })
+
+  it('uses the recorded install profile when a version starts from the shared store', () => {
+    // Since the portable layout the install writes to <install>/profile, so
+    // falling back to appData here would give the same install a second, empty
+    // data set — the layout looked like it reset on every launch.
+    const p = resolveInstanceProfile({
+      ...base,
+      execPath: '/home/u/.clawbench-desktop/app-0.150.0/clawbench-desktop',
+      primaryRoot: '/opt/ClawBench',
+      primaryRootExists: true,
+    })
+    expect(p.portable).toBe(true)
+    expect(p.userData).toBe('/opt/ClawBench/profile')
+    expect(p.root).toBe('/opt/ClawBench')
   })
 
   it('follows an explicit install directory — a handoff runs from the shared store', () => {
