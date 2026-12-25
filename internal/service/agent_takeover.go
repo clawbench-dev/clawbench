@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -257,8 +258,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 		ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ?) +
-			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ? AND archived = 0 AND removed = 0)`,
-		agentID, store.SessionTypeChat, agentID, store.SessionTypeGroupMember,
+			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type IN `+store.MemberSessionTypeInClause+` AND archived = 0 AND removed = 0)`,
+		agentID, store.SessionTypeChat, agentID,
 	).Scan(&sessionCount); countErr != nil {
 		return res, fmt.Errorf("count sessions of agent %s: %w", agentID, countErr)
 	}
@@ -304,6 +305,11 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 	}
 	res.Groups = len(groupIDs)
 
+	err = reassignDelegateMembersTx(ctx, tx, agentID, replacement.ID)
+	if err != nil {
+		return res, err
+	}
+
 	// Tasks are conversations too (each run creates a scheduled session), and an
 	// agent_id left dangling makes every future run fail. They move with the
 	// sessions rather than being paused: the user asked for a takeover, not for
@@ -330,8 +336,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 }
 
 // collectTakeoverNoticesTx lists the conversations that deserve a visible
-// "changed hands" row: live 1:1 chats and live groups that had this agent as a
-// member. Archived rows are skipped because AddSystemMessage refuses them — and
+// "changed hands" row: live 1:1 chats, and live groups and delegations that had
+// this agent as a member. Archived rows are skipped because AddSystemMessage refuses them — and
 // nobody is looking at an archived timeline anyway. Empty 1:1 placeholder
 // sessions are filtered out post-commit in writeTakeoverNotices so a missing or
 // broken chat_history table never aborts the deletion transaction itself.
@@ -342,8 +348,8 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 		       COALESCE(p.path, ''), s.archived
 		  FROM chat_sessions s
 		  LEFT JOIN projects p ON p.id = s.project_id
-		 WHERE s.agent_id = ? AND s.session_type IN (?, ?) AND s.removed = 0`,
-		agentID, store.SessionTypeChat, store.SessionTypeGroupMember,
+		 WHERE s.agent_id = ? AND (s.session_type = ? OR s.session_type IN `+store.MemberSessionTypeInClause+`) AND s.removed = 0`,
+		agentID, store.SessionTypeChat,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list takeover notices for agent %s: %w", agentID, err)
@@ -362,7 +368,7 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 		if archived != 0 {
 			continue
 		}
-		if sessionType == store.SessionTypeGroupMember {
+		if sessionType != store.SessionTypeChat {
 			if groupID == "" {
 				continue
 			}
@@ -372,6 +378,51 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 		out = append(out, takeoverNotice{ProjectPath: projectPath, SessionID: sessionID})
 	}
 	return out, rows.Err()
+}
+
+// reassignDelegateMembersTx renames the agent in delegation snapshots. A member
+// has no session row until its first task, so the snapshot is the only place
+// that names its agent. The model and effort were picked for the old one.
+func reassignDelegateMembersTx(ctx context.Context, tx *sql.Tx, agentID, replacementID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, snapshot_json FROM delegate_sessions
+		WHERE EXISTS (SELECT 1 FROM json_each(snapshot_json, '$.members') WHERE json_extract(value, '$.agentId') = ?)`, agentID)
+	if err != nil {
+		return fmt.Errorf("list delegations of agent %s: %w", agentID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	snapshots := map[string]map[string]any{}
+	for rows.Next() {
+		var sessionID, raw string
+		if err := rows.Scan(&sessionID, &raw); err != nil {
+			return fmt.Errorf("scan delegation of agent %s: %w", agentID, err)
+		}
+		var snapshot map[string]any
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+			return fmt.Errorf("decode delegation %s: %w", sessionID, err)
+		}
+		snapshots[sessionID] = snapshot
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for sessionID, snapshot := range snapshots {
+		members, _ := snapshot["members"].([]any)
+		for _, item := range members {
+			if m, ok := item.(map[string]any); ok && m["agentId"] == agentID {
+				m["agentId"], m["model"], m["thinkingEffort"] = replacementID, "", ""
+				delete(m, "modeId")
+				delete(m, "configOptions")
+			}
+		}
+		raw, err := json.Marshal(snapshot)
+		if err != nil {
+			return fmt.Errorf("encode delegation %s: %w", sessionID, err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE delegate_sessions SET snapshot_json = ? WHERE session_id = ?", string(raw), sessionID); err != nil {
+			return fmt.Errorf("reassign delegation %s: %w", sessionID, err)
+		}
+	}
+	return nil
 }
 
 // affectedGroupIDsTx returns the group rows whose roster contained agentID.

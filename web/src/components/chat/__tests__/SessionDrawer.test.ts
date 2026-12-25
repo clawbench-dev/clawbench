@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { nextTick, ref, defineComponent } from 'vue'
+import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, reactive, ref, defineComponent } from 'vue'
 import SessionDrawer from '@/components/chat/SessionDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -135,9 +135,12 @@ const mockAgents = {
     const a = mockAgents.agents.value.find(a => a.id === agentId)
     return a?.thinkingEffortLevels || []
   }),
+  getAgentThinkingEffortLevelsIncludingACP: () => ['low'],
+  getAgentAvailableModes: () => [{ id: 'default', name: 'Default' }],
+  getAgentAvailableConfigOptions: () => [{ configId: 'fast-mode', name: 'Default model only', type: 'boolean' }],
   refreshAgentModels: vi.fn().mockResolvedValue(undefined),
   updateAgentField: vi.fn(),
-  getDefaultModelId: vi.fn(),
+  getDefaultModelId: vi.fn((agentId: string) => mockAgents.getAgent(agentId)?.preferredModel || ''),
   getAgent: vi.fn((agentId: string) => {
     return mockAgents.agents.value.find(a => a.id === agentId)
   }),
@@ -478,6 +481,12 @@ describe('SessionDrawer', () => {
     const wrapper = mountDrawer()
     const items = wrapper.findAll('.model-item')
     expect(items[0].classes()).toContain('is-default')
+  })
+
+  it('keeps the default badge and star directly beside ModelRow for right alignment', () => {
+    const wrapper = mountDrawer()
+    expect(wrapper.find('.model-item.is-default > .model-row + .default-label').exists()).toBe(true)
+    expect(wrapper.find('.model-item:not(.is-default) > .model-row + .set-default-btn').exists()).toBe(true)
   })
 
   it('marks current model with current class', () => {
@@ -1385,6 +1394,249 @@ describe('SessionDrawer', () => {
       await nextTick()
       await wrapper.findAll('.auto-approve-toggle')[1].find('input').setValue(true)
       expect(mockIdentity.toggleCruise).toHaveBeenCalledWith(true)
+    })
+  })
+
+  describe('delegate draft', () => {
+    const sonnet = 'claude-sonnet-4-6'
+    const opus = 'claude-opus-4-5'
+    const capabilities = {
+      modelId: opus,
+      modeState: { availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'acceptEdits', name: 'Accept edits' }] },
+      thinkingEffortState: { availableLevels: [{ id: 'xhigh', name: 'Extra high' }] },
+      configOptions: [{
+        configId: 'fast-mode', name: 'Fast mode', currentValueId: 'off',
+        values: [{ id: 'off', name: 'Off' }, { id: 'on', name: 'On' }],
+      }],
+    }
+
+    beforeEach(() => {
+      vi.clearAllMocks()
+      mockApiGet.mockResolvedValue(capabilities)
+    })
+
+    function mountDraft(draft: object, props = {}) {
+      const wrapper = mountDrawer({ draft, ...props })
+      onTestFinished(() => wrapper.unmount())
+      const tab = (label: string) => wrapper.findAll('.model-tab').find(t => t.text() === label)!
+      return { wrapper, tab }
+    }
+
+    function expectDraftOnly(wrapper: ReturnType<typeof mountDrawer>) {
+      for (const event of ['switch-model', 'switch-thinking-effort', 'switch-mode', 'switch-config-option', 'changed', 'close']) {
+        expect(wrapper.emitted(event), event).toBeUndefined()
+      }
+      expect(mockApiPatch).not.toHaveBeenCalled()
+      expect(mockCompactMember).not.toHaveBeenCalled()
+      expect(mockIdentity.toggleAutoApprove).not.toHaveBeenCalled()
+      expect(mockIdentity.toggleCruise).not.toHaveBeenCalled()
+      expect(mockIdentity.setConfigOptionValue).not.toHaveBeenCalled()
+      expect(patchAgentPref).not.toHaveBeenCalled()
+      expect(mockAgents.updateAgentField).not.toHaveBeenCalled()
+      expect(mockApplyRefreshedModelList).not.toHaveBeenCalled()
+      expect(mockApplyRefreshedACPState).not.toHaveBeenCalled()
+    }
+
+    it('saves model, model-specific effort, Fast, mode and approval together without switching the live chat', async () => {
+      const draft = reactive({
+        agentId: 'claude', zone: 'execute', model: sonnet, thinkingEffort: 'low',
+        configOptions: { old: 'value' }, modeId: 'plan', autoApprove: false,
+      })
+      mockApiGet.mockResolvedValueOnce({ modelId: sonnet, configOptions: [] })
+      const { wrapper, tab } = mountDraft(draft)
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('chat.sessionInfo.contextUsage')
+      expect(wrapper.text()).not.toContain('chat.sessionSetting.advanced')
+      await wrapper.get('.model-item.current').trigger('click')
+      expect(draft).toMatchObject({ thinkingEffort: 'low', configOptions: { old: 'value' } })
+      await wrapper.get('.model-item:not(.current)').trigger('click')
+      await flushPromises()
+      expect(draft.model).toBe(opus)
+      expect(draft.thinkingEffort).toBe('')
+      expect(draft.configOptions).toEqual({})
+      expect(mockApiGet.mock.calls.map(([url]) => url)).toEqual([
+        `/api/delegate/capabilities?agentId=claude&model=${sonnet}`,
+        `/api/delegate/capabilities?agentId=claude&model=${opus}`,
+      ])
+      expect(wrapper.get('.model-item.current').text()).toContain('Opus')
+
+      await tab('chat.thinkingEffortSwitcher.title').trigger('click')
+      expect(wrapper.findAll('.thinking-item')).toHaveLength(1)
+      await wrapper.get('.thinking-item').trigger('click')
+      await tab('chat.sessionSetting.advanced').trigger('click')
+      expect(wrapper.get('.extra-config-title').text()).toBe('Fast mode')
+      await wrapper.get('.thinking-item:not(.current)').trigger('click')
+      expect(wrapper.get('.thinking-item.current').text()).toBe('On')
+      expect(capabilities.configOptions[0].currentValueId).toBe('off')
+
+      await tab('chat.modeSwitcher.title').trigger('click')
+      expect(wrapper.find('.auto-cruise-toggle').exists()).toBe(false)
+      expect(wrapper.get('.auto-approve-desc').text()).toBe('delegate.memberApproval')
+      await wrapper.get('.thinking-item:not(.current)').trigger('click')
+      await wrapper.get('.auto-approve-toggle input').setValue(true)
+      expect(draft).toEqual({
+        agentId: 'claude', zone: 'execute', model: opus, thinkingEffort: 'xhigh',
+        configOptions: { 'fast-mode': 'on' }, modeId: 'acceptEdits', autoApprove: true,
+      })
+      expect(mockIdentity.currentModelId.value).toBe(sonnet)
+      expect(mockIdentity.currentThinkingEffort.value).toBe('high')
+      expect(mockIdentity.currentModeId.value).toBe('code')
+      expect(mockIdentity.autoApprove.value).toBe(false)
+      expect(mockIdentity.configOptions.value).toEqual([])
+      expect(apiPost).not.toHaveBeenCalled()
+      expectDraftOnly(wrapper)
+    })
+
+    it('restores a lead draft and saves explicit off values without mutating the original options', async () => {
+      const original = { 'fast-mode': 'true', other: 'keep' }
+      const draft = reactive({ model: opus, thinkingEffort: 'xhigh', configOptions: original, autoApprove: true })
+      mockApiGet.mockResolvedValue({
+        ...capabilities,
+        configOptions: [{ configId: 'fast-mode', name: 'Fast', type: 'boolean', currentValueId: 'false' }],
+      })
+      const { wrapper, tab } = mountDraft(draft)
+      await flushPromises()
+      expect(wrapper.get('.model-item.current').text()).toContain('Opus')
+      await tab('chat.thinkingEffortSwitcher.title').trigger('click')
+      expect(wrapper.get('.thinking-item.current').text()).toContain('xhigh')
+      await tab('chat.sessionSetting.advanced').trigger('click')
+      expect(wrapper.get('.thinking-item.current').text()).toBe('chat.sessionSetting.on')
+      await wrapper.get('.thinking-item:not(.current)').trigger('click')
+      expect(draft.configOptions).toEqual({ 'fast-mode': 'false', other: 'keep' })
+      expect(original['fast-mode']).toBe('true')
+      await tab('chat.modeSwitcher.title').trigger('click')
+      expect(wrapper.get('.auto-approve-desc').text()).toBe('chat.autoApprove.description')
+      await wrapper.get('.auto-approve-toggle input').setValue(false)
+      expect(draft.autoApprove).toBe(false)
+      expectDraftOnly(wrapper)
+    })
+
+    it('ignores late capabilities and never borrows Fast from a different default model', async () => {
+      let finishFirst!: (value: typeof capabilities) => void
+      mockApiGet.mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve }))
+        .mockResolvedValueOnce({ modelId: opus, configOptions: null })
+      const draft = reactive({ model: sonnet })
+      const { wrapper } = mountDraft(draft)
+      expect(wrapper.text()).toContain('chat.sessionSetting.advanced')
+      await wrapper.get('.model-item:not(.current)').trigger('click')
+      expect(mockApiGet.mock.calls[0][1].signal.aborted).toBe(true)
+      finishFirst({ ...capabilities, modelId: sonnet })
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('chat.sessionSetting.advanced')
+      expect(draft.model).toBe(opus)
+      expectDraftOnly(wrapper)
+    })
+
+    it('uses model-specific effort levels even without an ACP command', async () => {
+      const draft = reactive({ agentId: 'kimi', model: '', thinkingEffort: '' })
+      mockApiGet.mockResolvedValue({ thinkingEffortState: capabilities.thinkingEffortState, configOptions: [] })
+      const { wrapper } = mountDraft(draft, { agentId: 'kimi', initialTab: 'thinking' })
+      await flushPromises()
+      await wrapper.get('.thinking-item').trigger('click')
+      expect(draft.thinkingEffort).toBe('xhigh')
+      expectDraftOnly(wrapper)
+    })
+
+    it('locks the readonly member mode even when cached and fetched modes are available', async () => {
+      const draft = reactive({ zone: 'readonly', model: opus, modeId: 'plan', autoApprove: true })
+      const { wrapper } = mountDraft(draft, { initialTab: 'mode' })
+      expect(wrapper.find('.thinking-item').exists()).toBe(false)
+      await flushPromises()
+      expect(wrapper.find('.thinking-item').exists()).toBe(false)
+      wrapper.vm.selectMode({ id: 'acceptEdits' })
+      await wrapper.get('.auto-approve-toggle input').setValue(false)
+      expect(draft.modeId).toBe('plan')
+      expect(draft.autoApprove).toBe(false)
+      expectDraftOnly(wrapper)
+    })
+
+    it('blocks default changes from stars, context menus, long presses and exposed actions', async () => {
+      const { wrapper, tab } = mountDraft(reactive({ model: opus }))
+      await flushPromises()
+      vi.useFakeTimers()
+      try {
+        for (const label of ['chat.modelSwitcher.title', 'chat.thinkingEffortSwitcher.title', 'chat.modeSwitcher.title']) {
+          await tab(label).trigger('click')
+          expect(wrapper.find('.set-default-btn').exists()).toBe(false)
+          const row = wrapper.get('.model-item, .thinking-item')
+          await row.trigger('contextmenu')
+          await row.trigger('touchstart')
+          vi.advanceTimersByTime(500)
+          await nextTick()
+          expect(wrapper.find('.popup-set-default').exists()).toBe(false)
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+      await wrapper.vm.setDefaultModel({ id: opus })
+      await wrapper.vm.setDefaultThinkingEffort('xhigh')
+      await wrapper.vm.setDefaultMode({ id: 'acceptEdits' })
+      wrapper.vm.pendingDefaultModel = opus
+      await wrapper.vm.setAsDefault()
+      expectDraftOnly(wrapper)
+    })
+
+    it('gives a draft precedence over a session id and ignores session-only actions', async () => {
+      const { wrapper } = mountDraft(reactive({ model: opus }), { targetSessionId: 'member-1' })
+      await flushPromises()
+      expect(mockApiGet.mock.calls.map(([url]) => url)).toEqual([`/api/delegate/capabilities?agentId=claude&model=${opus}`])
+      await wrapper.vm.onCruiseToggle(true)
+      await wrapper.vm.onCompact()
+      expectDraftOnly(wrapper)
+    })
+
+    it('keeps a manual refresh local even when the refreshed list drops the current chat model', async () => {
+      const draft = reactive({ model: opus })
+      vi.mocked(apiPost).mockResolvedValue({ models: [{ id: opus, name: 'Refreshed Opus' }], acpState: capabilities })
+      const { wrapper } = mountDraft(draft)
+      await flushPromises()
+      await wrapper.get('.refresh-btn').trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('.model-item')).toHaveLength(1)
+      expect(wrapper.get('.model-item.current').text()).toContain('Refreshed Opus')
+      expect(mockApiGet).toHaveBeenCalledTimes(2)
+      expect(draft).toEqual({ model: opus })
+      expectDraftOnly(wrapper)
+    })
+
+    it('loads the selected model immediately while a refresh is pending, even if the refresh fails', async () => {
+      let fail!: (error: Error) => void
+      vi.mocked(apiPost).mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+      mockApiGet.mockResolvedValueOnce(capabilities).mockResolvedValue({ modelId: sonnet, configOptions: [] })
+      const draft = reactive({ model: opus })
+      const { wrapper } = mountDraft(draft)
+      await flushPromises()
+      expect(wrapper.text()).toContain('chat.sessionSetting.advanced')
+      await wrapper.get('.refresh-btn').trigger('click')
+      await wrapper.get('.model-item:not(.current)').trigger('click')
+      await flushPromises()
+      const tabsDuringRefresh = wrapper.get('.session-setting-tabs').text()
+      fail(new Error('offline'))
+      await flushPromises()
+      expect(tabsDuringRefresh).not.toContain('chat.sessionSetting.advanced')
+      expect(wrapper.text()).not.toContain('chat.sessionSetting.advanced')
+      expect(wrapper.vm.refreshing).toBe(false)
+      expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.refreshFailed', expect.anything())
+      expect(draft.model).toBe(sonnet)
+      expectDraftOnly(wrapper)
+    })
+
+    it('discards a refresh that finishes after the draft was closed', async () => {
+      let finish!: (value: unknown) => void
+      vi.mocked(apiPost).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      const { wrapper } = mountDraft(reactive({ model: opus }))
+      await wrapper.get('.refresh-btn').trigger('click')
+      await wrapper.setProps({ open: false })
+      const aborted = vi.mocked(apiPost).mock.calls[0][2]?.signal?.aborted
+      await wrapper.setProps({ open: true })
+      const refreshingOnReopen = wrapper.vm.refreshing
+      finish({ models: [] })
+      await flushPromises()
+      expect(aborted).toBe(true)
+      expect(refreshingOnReopen).toBe(false)
+      expect(wrapper.get('.model-item.current').text()).toContain('Opus')
+      expect(mockToastShow).not.toHaveBeenCalled()
+      expectDraftOnly(wrapper)
     })
   })
 

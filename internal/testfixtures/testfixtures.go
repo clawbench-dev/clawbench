@@ -75,10 +75,12 @@ func InMemoryDB() (*sql.DB, error) {
 
 	// Workflow tables: app install / uninstall syncs the manifest's workflows
 	// into the workflows table, so the fixture must carry the real schema.
+	// Delegate tables: deleting an agent looks for delegations that name it.
 	for _, ddl := range []string{
 		dbschema.WorkflowsDDL,
 		dbschema.WorkflowRunsDDL,
 		dbschema.WorkflowRunNodesDDL,
+		dbschema.DelegateDDL,
 	} {
 		if _, err := db.ExecContext(context.Background(), ddl); err != nil {
 			_ = db.Close()

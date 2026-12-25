@@ -449,3 +449,24 @@ func assertErrorMsgKey(t *testing.T, w *httptest.ResponseRecorder, want string) 
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
 	assert.Equal(t, want, resp.MsgKey)
 }
+
+// A delegation member may be working while its lead is idle; moving then would
+// split its turn across two directories.
+func TestServeAISessionUpdate_MoveRefusesWhileDelegateMemberRuns(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	target := moveTargetProject(t, env)
+	lead, err := service.CreateSession(env.ProjectDir, "claude", "lead", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	member, err := service.CreateSession(env.ProjectDir, "claude", "Writer", "claude", "", "default", store.SessionTypeDelegateMember)
+	require.NoError(t, err)
+	_, err = env.DB().Exec("UPDATE chat_sessions SET group_id = ? WHERE id = ?", lead, member)
+	require.NoError(t, err)
+	stubSessionRunning(t, member)
+
+	req := newRequest(t, http.MethodPatch, "/api/ai/session/update?session_id="+lead, map[string]any{"projectPath": target})
+	w := callHandler(ServeAISessionUpdate, withProjectCookie(req, env.ProjectDir))
+	assertStatus(t, w, http.StatusConflict)
+	assertErrorMsgKey(t, w, "SessionRunning")
+}

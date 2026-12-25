@@ -1,7 +1,11 @@
 <template>
   <div ref="rootRef" class="chat-message" :class="[msg.role, { 'has-metadata': msg.role === 'assistant' && msg.metadata }]" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-streaming="msg.streaming ? 'true' : null">
 
-    <div v-if="msg.role === 'system'" class="chat-system-row">
+    <div v-if="msg.source === 'delegate' && msg.role === 'user'" class="chat-system-row">
+      <Network class="chat-system-icon" :size="13" aria-hidden="true" />
+      <span class="chat-system-text">{{ t(delegateLabel(msg.content)) }}</span>
+    </div>
+    <div v-else-if="msg.role === 'system'" class="chat-system-row">
       <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
       <span class="chat-system-text">{{ msg.content }}</span>
     </div>
@@ -382,7 +386,8 @@
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
+import { delegateLabel } from '@/components/delegate/message'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock, Network } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'

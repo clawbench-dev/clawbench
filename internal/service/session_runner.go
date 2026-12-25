@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sync"
+
+	"clawbench/internal/store"
 )
 
 // session_runner.go owns the single source of truth for "is this session
@@ -25,6 +28,13 @@ type sessionRunner struct {
 	sessionID string
 	ctx       context.Context
 	cancel    context.CancelFunc
+	pause     context.CancelCauseFunc
+
+	// A paused execution is no longer running, but until its owner unwinds
+	// it still owns the ACP stream, turn registration and cancel reason.
+	// A fast resume leaves wake set for that owner's deferred release.
+	executing bool
+	resume    func(string) bool
 
 	// turn is the CURRENT turn's registration, or nil between turns.
 	//
@@ -56,6 +66,15 @@ var (
 // existence check happen under one lock, so two concurrent submitters can never
 // both be told they created it.
 func submitRunner(sessionID string) (ctx context.Context, created bool) {
+	if QueuePaused != nil {
+		// Same lock order as pauseGroup's running snapshot. Either the pause
+		// sees our claim or we see the pause, without a speculative running event.
+		store.WriteLock()
+		defer store.WriteUnlock()
+		if QueuePaused(sessionID) {
+			return context.Background(), false
+		}
+	}
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
@@ -63,9 +82,63 @@ func submitRunner(sessionID string) (ctx context.Context, created bool) {
 		r.wake = true
 		return r.ctx, false
 	}
-	c, cancel := context.WithCancel(context.Background())
-	registry[sessionID] = &sessionRunner{sessionID: sessionID, ctx: c, cancel: cancel}
+	c, cancel := context.WithCancelCause(context.Background())
+	registry[sessionID] = &sessionRunner{sessionID: sessionID, ctx: c, cancel: func() { cancel(nil) }, pause: cancel}
+	terminalPushDone.Delete(sessionID)
 	return c, true
+}
+
+// A paused owner's late drain must not clear a queue already resumed by a
+// different owner. The cause travels with that specific run, not its ID.
+var errRunPaused = errors.New("session paused")
+
+// runOwner identifies a claim, not a deadline for DB operations. Its zero
+// value lets callers operate by session ID without matching a specific claim.
+type runOwner struct {
+	ctx context.Context
+}
+
+// QueuePaused is a read-only lookup installed by the composition root.
+// It may be called under the store write lock.
+var QueuePaused func(string) bool
+
+func queuePaused(sessionID string) bool {
+	return QueuePaused != nil && QueuePaused(sessionID)
+}
+
+// BeginSessionTurn reserves the stream through the owner's deferred finish.
+// This also covers the gap before runTurn registers its per-turn cancel.
+func BeginSessionTurn(owner context.Context, sessionID string) bool {
+	if errors.Is(context.Cause(owner), errRunPaused) || queuePaused(sessionID) {
+		return false
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	r := registry[sessionID]
+	if r == nil || r.ctx == nil {
+		// Standalone turns and normal stops keep their existing ctx handling.
+		return !errors.Is(context.Cause(owner), errRunPaused)
+	}
+	if r.ctx != owner || r.resume != nil {
+		return false
+	}
+	r.executing = true
+	return true
+}
+
+// A normal stop removes the runner before its drain clears the queue. An
+// absent runner alone therefore does not make a terminal callback stale.
+func staleRun(owner context.Context, sessionID string) bool {
+	if owner == nil {
+		return false
+	}
+	if errors.Is(context.Cause(owner), errRunPaused) {
+		return true
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	r := registry[sessionID]
+	return r != nil && (r.ctx != owner || r.resume != nil)
 }
 
 // adoptRunner registers an externally-managed execution (the scheduler) so it is
@@ -90,7 +163,7 @@ func adoptRunner(ctx context.Context, cancel context.CancelFunc, sessionID strin
 // still alive (mark set, so it will not exit before dequeuing), or none is left
 // (start one). Both outcomes leave exactly one consumer for the row.
 func WakeSessionRunner(sessionID string) {
-	if sessionID == "" {
+	if sessionID == "" || queuePaused(sessionID) {
 		return
 	}
 	if wakeRunnerIfPresent(sessionID) {
@@ -123,11 +196,19 @@ func wakeRunnerIfPresent(sessionID string) bool {
 // This replaces the old "self-heal after 100ms" workaround: the decision to exit
 // and the check for late work are now one atomic step.
 func retireRunner(sessionID string) bool {
+	return runOwner{}.retire(sessionID)
+}
+
+func retireClaimedRunner(owner context.Context, sessionID string) bool {
+	return runOwner{ctx: owner}.retire(sessionID)
+}
+
+func (owner runOwner) retire(sessionID string) bool {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
 	r, ok := registry[sessionID]
-	if !ok {
+	if !ok || r.resume != nil || (owner.ctx != nil && r.ctx != owner.ctx) {
 		return true // already gone (cancelled) — nothing to retire
 	}
 	if r.wake {
@@ -145,9 +226,7 @@ func retireRunner(sessionID string) bool {
 // would abort work that still has to run (emitting the terminal event,
 // persisting the final message).
 func removeRunner(sessionID string) {
-	registryMu.Lock()
-	delete(registry, sessionID)
-	registryMu.Unlock()
+	runOwner{}.release(sessionID, false)
 }
 
 // takeRunner removes and returns the runner so the caller can cancel it.
@@ -157,20 +236,40 @@ func removeRunner(sessionID string) {
 // lock-order inversion with the ACP connection manager, whose idle sweep calls
 // back into IsSessionRunning while holding its own mutex.
 func takeRunner(sessionID string) (*sessionRunner, bool) {
+	return stopRunner(sessionID, nil)
+}
+
+func stopRunner(sessionID string, resume func(string) bool) (*sessionRunner, bool) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	r, ok := registry[sessionID]
-	if ok {
+	r := registry[sessionID]
+	if r == nil {
+		return nil, false
+	}
+	if r.resume != nil {
+		if resume != nil {
+			// A second pause supersedes a resume still waiting for this owner.
+			r.wake = false
+		}
+		return nil, false
+	}
+	if resume != nil && r.pause != nil && (r.executing || r.turn != nil) {
+		r.resume, r.wake = resume, false
+		if r.turn != nil {
+			sessionCancelReasons.Store(sessionID, cancelReasonUser)
+			r.turn = nil
+		}
+	} else {
 		delete(registry, sessionID)
 	}
-	return r, ok
+	return r, true
 }
 
 // runnerContext returns the execution context for a running session, or nil.
 func runnerContext(sessionID string) context.Context {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	if r, ok := registry[sessionID]; ok {
+	if r, ok := registry[sessionID]; ok && r.resume == nil {
 		return r.ctx
 	}
 	return nil
@@ -180,8 +279,8 @@ func runnerContext(sessionID string) context.Context {
 func isRunnerRegistered(sessionID string) bool {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	_, ok := registry[sessionID]
-	return ok
+	r := registry[sessionID]
+	return r != nil && r.resume == nil
 }
 
 // runningRunnerIDs snapshots the registered session ids.
@@ -189,8 +288,10 @@ func runningRunnerIDs() []string {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	ids := make([]string, 0, len(registry))
-	for id := range registry {
-		ids = append(ids, id)
+	for id, r := range registry {
+		if r.resume == nil {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }
@@ -212,24 +313,42 @@ func allRunners() []*sessionRunner {
 // goroutine, replacing the previous sequence of separate unregister/cancel/
 // clear-flag defers whose order was load-bearing.
 func FinishSessionRun(sessionID string) {
-	if r, ok := takeRunner(sessionID); ok {
-		r.cancel()
-	}
+	runOwner{}.release(sessionID, true)
 }
 
 // FinishClaimedSessionRun releases only the caller's claim. A turn can retire
 // before broadcasting done, then unwind after a new prompt or history sync
 // already owns the session.
 func FinishClaimedSessionRun(owner context.Context, sessionID string) bool {
+	if owner == nil {
+		return false
+	}
+	return runOwner{ctx: owner}.release(sessionID, true)
+}
+
+func (owner runOwner) release(sessionID string, cancel bool) bool {
 	registryMu.Lock()
 	r, ok := registry[sessionID]
-	if !ok || r.ctx != owner {
+	if !ok || (owner.ctx != nil && r.ctx != owner.ctx) {
 		registryMu.Unlock()
 		return false
 	}
 	delete(registry, sessionID)
+	if r.resume != nil {
+		// The executor may already have read its reason when pause arrived.
+		sessionCancelReasons.CompareAndDelete(sessionID, cancelReasonUser)
+	}
 	registryMu.Unlock()
-	r.cancel()
+	if r.resume != nil {
+		// PauseSession owns cancellation. Never race its cause with cancel(nil).
+		if r.wake && store.ReadDBReady() && GetQueuedCount(sessionID) > 0 {
+			r.resume(sessionID)
+		}
+		return false
+	}
+	if cancel && r.cancel != nil {
+		r.cancel()
+	}
 	return true
 }
 

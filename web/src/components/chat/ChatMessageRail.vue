@@ -103,6 +103,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MessageIndexRow from './MessageIndexRow.vue'
+import { isIndexMessage } from '@/utils/userMsgIndexUtils'
 import { designToCss, UI_SCALE_EVENT } from '@/utils/uiScale'
 import type { SpeakerIdentity } from '@/utils/speakerIdentity'
 
@@ -110,6 +111,7 @@ import type { SpeakerIdentity } from '@/utils/speakerIdentity'
 export interface RailIndexMsg {
   id?: number | string
   role?: string
+  source?: string
   preview?: string
   content?: string
   createdAt?: string
@@ -201,7 +203,7 @@ const CARD_BORDER = 1
 const RAIL_INSET_DP = 12
 
 const items = computed(() => {
-  const list = props.messages.map((msg, i) => ({
+  const list = props.messages.filter(isIndexMessage).map((msg, i) => ({
     // `key` must survive a re-fetch of the index: message ids are stable, but the
     // fallback position is not, so it is only used when the row has no id.
     key: msg.id != null && msg.id !== '' ? String(msg.id) : `i${i}`,
@@ -764,7 +766,7 @@ onBeforeUnmount(() => {
  * Forcing the view to the tail here would drag it away from the reader as soon
  * as a turn finished while they were reading history.
  */
-watch(() => props.messages.length, () => { void refresh() })
+watch(() => items.value.length, () => { void refresh() })
 
 /**
  * The row the axis must keep on screen: the one carrying the "you are here"

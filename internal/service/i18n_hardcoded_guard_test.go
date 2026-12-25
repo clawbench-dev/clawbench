@@ -434,6 +434,11 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/plugin/workflow/") {
 			return nil
 		}
+		// 委派引擎的中文都是写给模型的：成员和主智能体的提示词、转给主智能体的
+		// 结果与审批消息、任务失败原因。界面直接显示的文案走 internal/i18n。
+		if strings.HasPrefix(rel, "internal/plugin/delegate/") {
+			return nil
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure
@@ -466,7 +471,8 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// Frontend files whose CJK is legitimate. Each entry states why.
 	allow := map[string]string{
 		// Frontend mirrors of backend parser regexes / probes.
-		"utils/groupRouting.ts": "mention-tag parser (mirrors internal/grouprouting)",
+		"utils/groupRouting.ts":          "mention-tag parser (mirrors internal/grouprouting)",
+		"components/delegate/message.ts": "match persisted approval and resume prompt prefixes from internal/plugin/delegate",
 		// Not copy: these are PATTERNS matched against an agent CLI's own error
 		// prose to decide whether the failure means "sign in". The Chinese
 		// alternatives exist because a backend or proxy may answer in Chinese; no

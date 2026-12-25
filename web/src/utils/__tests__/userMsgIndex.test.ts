@@ -11,6 +11,17 @@ import {
 
 const labels: IndexRowLabels = { attachment: 'Attachment', noText: '(no text)' }
 
+it('excludes delegate text and attachments from previews and all index searches', () => {
+  const user = { role: 'user', content: 'same input', files: ['notes.txt'] }
+  const notice = { ...user, source: 'delegate' }
+  expect(formatIndexMsg(notice, labels)).toBe('')
+  expect(formatIndexMsg(user, labels)).toBe(user.content)
+  for (const query of ['', 'same input', 'notes.txt']) {
+    expect(matchIndexMsg(notice, query, labels)).toBe(false)
+    expect(matchIndexMsg(user, query, labels)).toBe(true)
+  }
+})
+
 describe('extractPlainText', () => {
   it('returns empty string for empty content', () => {
     expect(extractPlainText('')).toBe('')

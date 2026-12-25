@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"clawbench/internal/ai"
@@ -65,13 +66,12 @@ func moveSessionToProject(sessionID, projectPath string) error {
 	// Close the cached agent processes. Safe because the guards above refuse a
 	// session that is producing; the next turn re-spawns under the new working
 	// directory. Async, matching the other close sites: CloseConn may block on
-	// cmd.Wait(). closeGroupMemberConns covers the group's member rows (the
-	// group row itself has no connection).
-	if service.IsGroupSession(sessionID) {
-		closeGroupMemberConns(sessionID)
-	} else {
+	// cmd.Wait(). closeGroupMemberConns covers the member rows of a group or a
+	// delegation (the group row itself has no connection).
+	if !service.IsGroupSession(sessionID) {
 		go ai.GetACPConnManager().CloseConn(sessionID)
 	}
+	closeGroupMemberConns(sessionID)
 	return nil
 }
 
@@ -147,6 +147,15 @@ func ensureSessionIdle(sessionID string) error {
 			}
 		}
 	}
+	// A delegation member works while its lead is idle, in the directory the move
+	// is about to leave.
+	delegates, err := service.ListDelegateMemberIDs(sessionID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(delegates, service.IsSessionRunning) {
+		return runningErr
+	}
 	streaming, err := service.SessionHasStreamingMessage(sessionID)
 	if err != nil {
 		return err
@@ -177,7 +186,7 @@ func writeSessionMoveError(w http.ResponseWriter, r *http.Request, err error) {
 			})
 	case errors.Is(err, errMoveGroupRunning):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "GroupRunning")
-	case errors.Is(err, errMoveSessionRunning), errors.Is(err, errMoveTruncatedStream):
+	case errors.Is(err, errMoveSessionRunning), errors.Is(err, errMoveTruncatedStream), errors.Is(err, service.ErrMoveDelegateBusy):
 		// A single conversation: its own turn, or a reply still being written.
 		writeLocalizedErrorf(w, r, http.StatusConflict, "SessionRunning")
 	case errors.As(err, &agentUnavailable):

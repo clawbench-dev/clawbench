@@ -374,7 +374,7 @@ describe('the group order stays in step with the backend', () => {
         // try the next root
       }
     }
-    const order = dialog.match(/const GROUP_ORDER: McpToolGroup\[\] = \[([^\]]*)\]/)
+    const order = dialog.match(/const GROUP_ORDER: \(McpToolGroup \| 'delegate'\)\[\] = \[([^\]]*)\]/)
     expect(order, 'GROUP_ORDER must be found in McpToolsDialog.vue').not.toBeNull()
     const frontendGroups = order![1]
       .split(',')

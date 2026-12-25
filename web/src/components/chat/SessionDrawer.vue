@@ -66,7 +66,7 @@
       >
         <Gauge :size="13" />{{ t('chat.sessionSetting.advanced') }}
       </button>
-      <button class="model-tab" :class="{ active: activeTab === 'usage' }" @click="activeTab = 'usage'">
+      <button v-if="!draft" class="model-tab" :class="{ active: activeTab === 'usage' }" @click="activeTab = 'usage'">
         <Activity :size="13" />{{ t('chat.sessionInfo.contextUsage') }}
       </button>
     </div>
@@ -115,7 +115,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="row.m.id !== defaultModelId" class="set-default-btn" @click.stop="setDefaultModel(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="!draft && row.m.id !== defaultModelId" class="set-default-btn" @click.stop="setDefaultModel(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -173,7 +173,7 @@
               <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
               <span class="default-star"><Star :size="12" fill="currentColor" /></span>
             </span>
-            <button v-if="level.id !== defaultThinkingEffort" class="set-default-btn" @click.stop="setDefaultThinkingEffort(level.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+            <button v-if="!draft && level.id !== defaultThinkingEffort" class="set-default-btn" @click.stop="setDefaultThinkingEffort(level.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
               <Star :size="12" />
             </button>
           </button>
@@ -184,7 +184,7 @@
 
     <!-- Mode tab -->
     <div v-if="activeTab === 'mode'" class="model-tab-content">
-      <div v-if="effectiveModes.length === 0 || (!isACP && !isBuiltin)" class="tab-empty-hint">
+      <div v-if="!draft && (effectiveModes.length === 0 || (!isACP && !isBuiltin))" class="tab-empty-hint">
         {{ t('chat.sessionSetting.notAvailable') }}
       </div>
       <template v-else>
@@ -211,7 +211,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="row.m.id !== defaultModeId" class="set-default-btn" @click.stop="setDefaultMode(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="!draft && row.m.id !== defaultModeId" class="set-default-btn" @click.stop="setDefaultMode(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -225,7 +225,7 @@
         <div class="auto-approve-toggle">
           <div class="auto-approve-label">
             <span class="auto-approve-title">{{ t('chat.autoApprove.title') }}</span>
-            <span class="auto-approve-desc">{{ t('chat.autoApprove.description') }}</span>
+            <span class="auto-approve-desc">{{ t(draft?.zone ? 'delegate.memberApproval' : 'chat.autoApprove.description') }}</span>
           </div>
           <label class="toggle-switch">
             <input type="checkbox" :checked="effectiveAutoApprove" @change="applyAutoApprove($event.target.checked)" />
@@ -236,7 +236,7 @@
              "run unattended" switches, and cruise FORCES auto-approve on
              (one-directional), so the user sees the link where it happens.
              The session-info chip stays as the quick toggle. -->
-        <div class="auto-approve-toggle auto-cruise-toggle">
+        <div v-if="!draft" class="auto-approve-toggle auto-cruise-toggle">
           <div class="auto-approve-label">
             <span class="auto-approve-title">{{ t('chat.cruise.label') }}</span>
             <span class="auto-approve-desc">{{ t('chat.cruise.hint') }}</span>
@@ -336,7 +336,7 @@ import ModelRow from '@/components/common/ModelRow.vue'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ContextUsageDetail from '@/components/chat/ContextUsageDetail.vue'
-import { apiGet, apiPatch } from '@/utils/api'
+import { apiGet, apiPatch, apiPost } from '@/utils/api'
 import { normalizeTokenRate } from '@/utils/usageDisplay'
 import { attachDragScroll, canDragScroll } from '@/utils/dragScroll'
 import { onHorizontalWheel } from '@/utils/horizontalWheelScroll'
@@ -344,7 +344,7 @@ import { appLog } from '@/utils/appLog'
 import { bareModelId } from '@/utils/modelSelection'
 import { compactGroupMember } from '@/composables/useGroupChat'
 import { useAgents } from '@/composables/useAgents'
-import { useAgentRefresh } from '@/composables/useAgentRefresh'
+import { AGENT_REFRESH_TIMEOUT_MS, useAgentRefresh } from '@/composables/useAgentRefresh'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -353,6 +353,7 @@ import { patchAgentPref } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
 
 const props = defineProps({
+  draft: Object,
   open: Boolean,
   agentId: String,
   initialTab: { type: String, default: 'model' },
@@ -384,7 +385,8 @@ const emit = defineEmits(['close', 'switch-model', 'switch-thinking-effort', 'sw
 
 const { t } = useI18n()
 const toast = useToast()
-const { getAgentModels, getAgentThinkingEffortLevels, getAgent, updateAgentField, isBuiltinAgent, supportsACP } = useAgents()
+const { getAgentModels, getDefaultModelId, getAgentThinkingEffortLevels, getAgent, updateAgentField, isBuiltinAgent, supportsACP,
+  getAgentAvailableModes, getAgentAvailableConfigOptions, getAgentThinkingEffortLevelsIncludingACP } = useAgents()
 const identity = useSessionIdentity()
 const { currentModelId, currentThinkingEffort, currentModeId, availableThinkingEfforts, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise } = identity
 
@@ -392,8 +394,35 @@ const { currentModelId, currentThinkingEffort, currentModeId, availableThinkingE
 // When targetSessionId is set (group member), the drawer describes THAT session
 // and the singleton refs above describe the CURRENT one. Every read below goes
 // through these indirections so a single component serves both cases.
-const isTargeted = computed(() => !!props.targetSessionId)
-const target = ref(null) // GET /api/ai/session/settings payload
+const isTargeted = computed(() => !!props.targetSessionId || !!props.draft)
+const sessionTarget = ref(null)
+const capabilities = ref(null)
+const target = computed({
+  get() {
+    const d = props.draft
+    if (!d) return sessionTarget.value
+    const a = getAgent(props.agentId)
+    const caps = capabilities.value
+    const defaultId = getDefaultModelId(props.agentId)
+    const modelId = d.model || caps?.modelId || defaultId
+    // The agent cache describes the default model. A different model may
+    // have neither its Fast option nor its ACP effort levels.
+    const fallbackLevels = modelId === defaultId ? getAgentThinkingEffortLevelsIncludingACP : getAgentThinkingEffortLevels
+    const options = caps?.configOptions ?? (modelId === defaultId ? getAgentAvailableConfigOptions(props.agentId) : [])
+    const modes = caps?.modeState?.availableModes || getAgentAvailableModes(props.agentId)
+    return {
+      modelId,
+      autoApprove: d.autoApprove ?? a?.autoApprove ?? false,
+      modeState: { currentModeId: d.modeId || a?.preferredMode, availableModes: d.zone === 'readonly' ? [] : modes },
+      thinkingEffortState: {
+        currentId: d.thinkingEffort || a?.preferredThinkingEffort,
+        availableLevels: caps?.thinkingEffortState?.availableLevels ?? fallbackLevels(props.agentId).map(id => ({ id })),
+      },
+      configOptions: options.map(opt => ({ ...opt, currentValueId: d.configOptions?.[opt.configId] ?? opt.currentValueId })),
+    }
+  },
+  set(value) { sessionTarget.value = value },
+})
 const targetUsage = ref(null)
 // The targeted row's latest measured output speed (member row context_state).
 const targetTokenRate = ref(null)
@@ -444,7 +473,7 @@ async function loadTarget() {
     compacting.value = false
     compactError.value = ''
   }
-  if (!props.targetSessionId) {
+  if (props.draft || !props.targetSessionId) {
     target.value = null
     targetUsage.value = null
     targetTokenRate.value = null
@@ -465,7 +494,7 @@ async function loadTarget() {
   }
 }
 
-watch(() => [props.open, props.targetSessionId], ([open]) => {
+watch(() => [props.open, props.targetSessionId, !!props.draft], ([open]) => {
   if (open) loadTarget()
 }, { immediate: true })
 
@@ -521,7 +550,7 @@ const canCompactHere = computed(() => {
 })
 
 async function onCompact() {
-  if (!isTargeted.value || compacting.value) return
+  if (props.draft || !isTargeted.value || compacting.value) return
   // Record WHICH member is compacting: the panel can be pointed at another one
   // while this request is still running, and the state must not leak across.
   const sid = target.value?.sessionId || props.targetSessionId
@@ -546,6 +575,7 @@ async function onCompact() {
 
 /** Auto-cruise toggle. Targeted sessions write through their own endpoint. */
 async function onCruiseToggle(enabled) {
+  if (props.draft) return
   if (!isTargeted.value) {
     toggleCruise(enabled)
     return
@@ -570,9 +600,62 @@ async function onCruiseToggle(enabled) {
 
 const activeTab = ref('model')
 const searchQuery = ref('')
-// Refresh-all is shared with the agent settings page (same endpoint, same
-// apply/toast behaviour) so the two entry points cannot drift.
-const { refreshing, canRefresh, refresh: handleRefresh } = useAgentRefresh(() => props.agentId)
+const { refreshing, canRefresh, refresh: refreshAgent } = useAgentRefresh(() => props.agentId)
+// Applying the shared refresh can reselect the live chat's model. Keep a
+// draft's model list local and reload its per-model capabilities below.
+const draftModels = ref(null)
+let draftRefreshController = null
+function resetDraftRefresh() {
+  if (draftRefreshController) {
+    draftRefreshController.abort()
+    draftRefreshController = null
+    refreshing.value = false
+  }
+  draftModels.value = null
+}
+watch([() => props.open, () => props.agentId, () => props.draft], resetDraftRefresh)
+onBeforeUnmount(resetDraftRefresh)
+
+async function handleRefresh() {
+  if (!props.draft) return refreshAgent()
+  if (!props.open || refreshing.value) return
+  const harnessId = getAgent(props.agentId)?.harnessId
+  const controller = new AbortController()
+  draftRefreshController = controller
+  refreshing.value = true
+  try {
+    if (!harnessId) throw new Error('Missing harness')
+    const data = await apiPost(`/api/harnesses/${harnessId}/refresh-models`, {}, {
+      timeoutMs: AGENT_REFRESH_TIMEOUT_MS, signal: controller.signal,
+    })
+    if (controller.signal.aborted) return
+    if (Array.isArray(data?.models)) draftModels.value = data.models
+    toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
+  } catch (err) {
+    if (controller.signal.aborted) return
+    appLog.w('SessionDrawer', 'refresh draft models failed', err)
+    toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    if (draftRefreshController === controller) {
+      draftRefreshController = null
+      refreshing.value = false
+    }
+  }
+}
+
+// Model changes must take effect even while a slow catalog refresh is running.
+watch(() => [props.open, props.agentId, props.draft?.model, draftModels.value], async ([open, id, model], _, cleanup) => {
+  if (!props.draft || !open || !id) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  capabilities.value = null
+  try {
+    const data = await apiGet(`/api/delegate/capabilities?${new URLSearchParams({ agentId: id, model: model || '' })}`, { signal: controller.signal })
+    if (!controller.signal.aborted) capabilities.value = data
+  } catch (err) {
+    if (!controller.signal.aborted) appLog.w('SessionDrawer', 'load draft options failed', err)
+  }
+}, { immediate: true })
 const showDefaultPopupMenu = ref(false)
 const longPressTarget = ref(null)
 const pendingDefaultModel = ref(null)
@@ -587,9 +670,10 @@ const longPressTriggered = ref(false)
 activeTab.value = props.initialTab || 'model'
 
 // Computed data
-const models = computed(() => getAgentModels(props.agentId || ''))
+const models = computed(() => draftModels.value ?? getAgentModels(props.agentId || ''))
 // Thinking levels: ACP mode shows ACP-reported levels only; CLI mode shows static levels
 const thinkingLevels = computed(() => {
+  if (props.draft) return effectiveEfforts.value
   if (isACP.value) {
     const acpLevels = effectiveEfforts.value
     if (acpLevels.length > 0) return acpLevels
@@ -753,6 +837,10 @@ async function persistTargeted(payload) {
 }
 
 function applyAutoApprove(checked) {
+  if (props.draft) {
+    props.draft.autoApprove = checked
+    return
+  }
   if (isTargeted.value) {
     // toggleAutoApprove() writes the CURRENT session, which would silently
     // change the group's setting while the drawer claims to edit the member.
@@ -836,6 +924,14 @@ watch(activeTab, () => nextTick(scrollActiveTabIntoView))
 // --- Model selection ---
 
 function selectModel(model) {
+  if (props.draft) {
+    if (model.id !== effectiveModelId.value) {
+      props.draft.thinkingEffort = ''
+      props.draft.configOptions = {}
+    }
+    props.draft.model = model.id
+    return
+  }
   if (longPressTriggered.value) {
     longPressTriggered.value = false
     return
@@ -864,6 +960,10 @@ function selectModel(model) {
 // --- Thinking effort selection ---
 
 function selectThinkingEffort(level) {
+  if (props.draft) {
+    props.draft.thinkingEffort = level
+    return
+  }
   if (longPressTriggered.value) {
     longPressTriggered.value = false
     return
@@ -884,6 +984,10 @@ function selectThinkingEffort(level) {
 
 function selectConfigOption(opt, value) {
   if (!opt?.configId || !value || value === opt.currentValueId) return
+  if (props.draft) {
+    props.draft.configOptions = { ...props.draft.configOptions, [opt.configId]: value }
+    return
+  }
   if (isTargeted.value) {
     // A member's drawer must write the MEMBER. The shared identity refs
     // describe the current chat, so going through them would silently change
@@ -917,6 +1021,10 @@ function selectConfigOption(opt, value) {
 // --- Mode selection ---
 
 function selectMode(mode) {
+  if (props.draft) {
+    if (props.draft.zone !== 'readonly') props.draft.modeId = mode.id
+    return
+  }
   if (longPressTriggered.value) {
     longPressTriggered.value = false
     return
@@ -937,6 +1045,7 @@ function selectMode(mode) {
 // Setting an item as default also selects it as the current session choice.
 
 async function setDefaultModel(model) {
+  if (props.draft) return
   try {
     await patchAgentPref(props.agentId, 'preferred_model', model.id)
     updateAgentField(props.agentId, 'preferredModel', model.id)
@@ -948,6 +1057,7 @@ async function setDefaultModel(model) {
 }
 
 async function setDefaultThinkingEffort(level) {
+  if (props.draft) return
   try {
     await patchAgentPref(props.agentId, 'preferred_thinking_effort', level)
     updateAgentField(props.agentId, 'preferredThinkingEffort', level)
@@ -960,6 +1070,7 @@ async function setDefaultThinkingEffort(level) {
 }
 
 async function setDefaultMode(mode) {
+  if (props.draft) return
   try {
     await patchAgentPref(props.agentId, 'preferred_mode', mode.id)
     updateAgentField(props.agentId, 'preferredMode', mode.id)
@@ -973,6 +1084,7 @@ async function setDefaultMode(mode) {
 // --- Long-press for "Set as Default" (kept for popup menu compat) ---
 
 function onTouchStart(model, event) {
+  if (props.draft) return
   longPressTriggered.value = false
   longPressTimer = setTimeout(() => {
     // Resolve element at callback time, not at touchstart time,
@@ -988,6 +1100,7 @@ function onTouchStart(model, event) {
 }
 
 function onTouchStartThinking(level, event) {
+  if (props.draft) return
   longPressTriggered.value = false
   longPressTimer = setTimeout(() => {
     const el = event.target.closest('.model-item, .thinking-item')
@@ -1001,6 +1114,7 @@ function onTouchStartThinking(level, event) {
 }
 
 function onTouchStartMode(mode, event) {
+  if (props.draft) return
   longPressTriggered.value = false
   longPressTimer = setTimeout(() => {
     const el = event.target.closest('.model-item, .thinking-item')
@@ -1026,6 +1140,7 @@ function onTouchMove() {
 }
 
 function showDefaultMenu(model) {
+  if (props.draft) return
   pendingDefaultModel.value = model.id
   pendingDefaultThinking.value = null
   pendingDefaultMode.value = null
@@ -1035,6 +1150,7 @@ function showDefaultMenu(model) {
 }
 
 function showThinkingDefaultMenu(level) {
+  if (props.draft) return
   pendingDefaultThinking.value = level
   pendingDefaultModel.value = null
   pendingDefaultMode.value = null
@@ -1043,6 +1159,7 @@ function showThinkingDefaultMenu(level) {
 }
 
 function showModeDefaultMenu(mode) {
+  if (props.draft) return
   pendingDefaultMode.value = mode.id
   pendingDefaultModel.value = null
   pendingDefaultThinking.value = null
@@ -1053,6 +1170,7 @@ function showModeDefaultMenu(mode) {
 async function setAsDefault() {
   showDefaultPopupMenu.value = false
   longPressTarget.value = null
+  if (props.draft) return
   try {
     if (pendingDefaultModel.value !== null) {
       await patchAgentPref(props.agentId, 'preferred_model', pendingDefaultModel.value)

@@ -54,6 +54,7 @@ import (
 	pluginall "clawbench/internal/plugin/all"
 	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
+	"clawbench/internal/plugin/delegate"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
 	"clawbench/internal/plugins"
@@ -1383,6 +1384,48 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 成员行上（映射成群会话），工作流节点的连接挂在隐藏的节点会话行上（映射成
 	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
 	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
+	service.TurnPromptAddendum = delegate.LeadPrompt
+	service.QueuePaused = delegate.Paused
+	service.WakeDelegateQueue = delegate.Wake
+	ai.PermissionHook = delegate.Permission
+	delegate.Wire(delegate.Runtime{
+		Chat:  service.RunMemberChat,
+		Claim: service.TryClaimSessionRun, Cancel: service.CancelSession, ShuttingDown: service.IsShuttingDown,
+		Finish: func(owner context.Context, sid string) bool {
+			finished := service.FinishClaimedSessionRun(owner, sid)
+			// After the release, so a client that reloads on it sees an idle session.
+			ws.EmitToSession(sid, ai.StreamEvent{Type: "done"})
+			return finished
+		},
+		InitialState: service.InitialSessionSettings, NextNumber: service.NextSessionNumber,
+		Running: service.IsSessionRunning,
+		Pause:   service.PauseSession, ResumeQueue: service.EnsureConsumer,
+		Changed:     func(sid string) { service.EmitSessionEventWSOnly(sid, "delegate_changed", false) },
+		HardDelete:  service.HardDeleteSessionTx,
+		CloseMember: func(sid string) { go ai.GetACPConnManager().CloseConn(sid) },
+		Run: func(ctx context.Context, turn delegate.Turn) delegate.TurnResult {
+			sid, project, backend, agent := turn.Session, turn.Project, turn.Backend, turn.Agent
+			fileDir := turn.Workspace
+			if fileDir == "" {
+				fileDir = service.ResolveFileDir(project)
+			}
+			req := service.BuildChatRequest(turn.Prompt, sid, project, backend, agent, turn.Model, turn.Effort, turn.Mode, fileDir, false)
+			if _, err := service.AddChatMessage(project, backend, sid, "user", turn.Message, nil, false, ""); err != nil {
+				return delegate.TurnResult{Err: err.Error()}
+			}
+			res := service.RunTurn(service.TurnSpec{
+				Ctx: ctx, Mode: service.ModeInteractive, ProjectPath: project,
+				BackendName: backend, SessionID: sid, AgentID: agent, ChatReq: req, FileDir: fileDir,
+				SuppressRecommendation: true, DrainOnFinalize: true,
+			})
+			ws.EmitToSession(sid, ai.StreamEvent{Type: "stream_finalize", StreamFinish: &ai.StreamFinishData{MessageID: res.MsgID}})
+			return delegate.TurnResult{
+				MsgID: res.MsgID, CancelReason: res.CancelReason, StopReason: res.StopReason, Err: res.Err,
+				AbnormalReason: res.AbnormalReason, Asked: res.Asked, ReceivedTerminal: res.ReceivedTerminal, Empty: res.Empty,
+			}
+		},
+		Enqueue: service.EnqueueDelegateMessage,
+	})
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn
@@ -1961,6 +2004,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 并行群聊里成员的卡不会被兄弟成员收走，回合结束后才到的权限请求（后台
 	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
 	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
+	cardreq.SetTimelineResolver(service.ResolveTimelineSessionID)
 	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
@@ -2397,6 +2441,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// execution row, same task) rather than as an interactive turn — see
 	// internal/service/task_restart_resume.go.
 	service.StartTaskRestartResume()
+	delegate.Ready()
 
 	// Start HTTP server using the pre-bound listener (blocking)
 	if scheme == schemeHTTPS {

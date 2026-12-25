@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, cpSync } from 'fs'
-import { join } from 'path'
+import { delimiter, join } from 'path'
 import { tmpdir } from 'os'
 
 const E2E_PORT = parseInt(process.env.E2E_PORT || '20100')
@@ -148,7 +148,8 @@ self_improve:
   // PATH for names without a separator). With the temp-dir project root this
   // silently produced `fork/exec ./acp-mock: no such file or directory`, which
   // disabled every ACP-backed test.
-  const tempAcpMockBinPath = join(tempDir, 'acp-mock')
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  const tempAcpMockBinPath = join(tempDir, `acp-mock${suffix}`)
   writeFileSync(join(agentsDir, 'acp-mock.yaml'), `backend: acp-mock
 icon: "\\U0001F916"
 id: acp-mock
@@ -194,7 +195,7 @@ system_prompt: |
   // E2E_SERVER_BIN overrides the binary path (e.g. a `-tags integration` build
   // that registers the acp-mock backend).
   const binPath = process.env.E2E_SERVER_BIN || join(projectRoot, 'clawbench')
-  const tempBinPath = join(tempDir, 'clawbench')
+  const tempBinPath = join(tempDir, `clawbench${suffix}`)
   writeFileSync(tempBinPath, readFileSync(binPath))
   chmodSync(tempBinPath, 0o755) // Make binary executable
 
@@ -228,7 +229,7 @@ system_prompt: |
       // Prepend tempDir to PATH so that any child process invoking "clawbench"
       // uses our copied binary instead of a potentially different version in
       // the system PATH. This ensures test isolation.
-      PATH: `${tempDir}:${process.env.PATH}`,
+      PATH: `${tempDir}${delimiter}${process.env.PATH}`,
       // Make the mock agent's reply take long enough that a test can enqueue
       // more messages while the first turn is still streaming. Without this the
       // reply is near-instant and the queued-messages spec races: messages 2/3

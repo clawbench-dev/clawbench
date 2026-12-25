@@ -1442,7 +1442,7 @@ describe('onSessionEvent', () => {
     expect(onDisconnectStream).not.toHaveBeenCalled()
   })
 
-  it('read status keeps session in runningSessions (unread-only refresh)', () => {
+  it.each(['read', 'delegate_changed'])('%s status keeps session in runningSessions during refresh', status => {
     // Regression: a "read" event (session marked read from another client)
     // must not drop the session from runningSessions — a session can be read
     // from elsewhere while still streaming.
@@ -1450,10 +1450,10 @@ describe('onSessionEvent', () => {
     session.onSessionEvent({ session_id: 's1', status: 'running' })
     expect(mockState.runningSessions.has('s1')).toBe(true)
 
-    session.onSessionEvent({ session_id: 's1', status: 'read' })
+    session.onSessionEvent({ session_id: 's1', status })
 
     expect(mockState.runningSessions.has('s1'),
-        "read must not remove the session from runningSessions").toBe(true)
+        `${status} must not remove the session from runningSessions`).toBe(true)
     expect(mockState.runningSessionsVersion).toBe(1)
   })
 

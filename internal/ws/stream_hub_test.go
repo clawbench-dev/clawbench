@@ -104,6 +104,7 @@ func TestStreamHub_Emit_UserMessage_WriteAhead(t *testing.T) {
 			MessageID: 42,
 			Content:   "hello",
 			QueueID:   "q-1",
+			Source:    "delegate",
 		},
 	})
 
@@ -119,6 +120,11 @@ func TestStreamHub_Emit_UserMessage_WriteAhead(t *testing.T) {
 	require.True(t, ok, "expected ChatStreamData")
 	assert.Equal(t, "session1", data.SessionID)
 	assert.Equal(t, "user_message", data.EventType)
+	assert.Equal(t, "delegate", data.Payload.(map[string]any)["source"])
+
+	// Reconnecting with the same client ID replays the original broadcast.
+	reconnected := mgr.Subscribe(nil, &writeMu, "client1", "")
+	assert.Equal(t, []ServerMessage{msg}, reconnected.GetBufferedEvents())
 }
 
 func TestStreamHub_Emit_NonUserMessage_NoWriteAhead(t *testing.T) {
@@ -158,6 +164,7 @@ func TestStreamHub_Emit_UserMessage_NoSubscribers_StillStored(t *testing.T) {
 		UserMessage: &ai.UserMessageData{
 			MessageID: 7,
 			Content:   "offline",
+			Source:    "delegate",
 		},
 	})
 
@@ -170,6 +177,7 @@ func TestStreamHub_Emit_UserMessage_NoSubscribers_StillStored(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "user_message", data.EventType)
 	assert.Equal(t, "session1", data.SessionID)
+	assert.Equal(t, "delegate", data.Payload.(map[string]any)["source"])
 }
 
 func TestStreamHub_Emit_UserMessage_NilPayload_NoWriteAhead(t *testing.T) {
@@ -982,6 +990,23 @@ func TestAttachToolMeta_NilMetaDirect(t *testing.T) {
 
 // --- userMessagePayload ---
 
+func TestStreamEventToPayload_MessageSource(t *testing.T) {
+	for _, source := range []string{"delegate", "scheduled", ""} {
+		for _, event := range []ai.StreamEvent{
+			{Type: "user_message", UserMessage: &ai.UserMessageData{MessageID: 42, Content: "same text", Source: source}},
+			{Type: "queue_added", QueueAdded: &ai.QueueAddedData{QueueID: "q-1", Text: "same text", Source: source}},
+		} {
+			payload, ok := StreamEventToPayload(event).(map[string]any)
+			require.True(t, ok, event.Type)
+			if source == "" {
+				assert.NotContains(t, payload, "source", event.Type)
+			} else {
+				assert.Equal(t, source, payload["source"], event.Type)
+			}
+		}
+	}
+}
+
 func TestStreamEventToPayload_UserMessage(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{
 		Type: "user_message",
@@ -1426,6 +1451,7 @@ func TestStreamHub_EmitLiveRunState_QuestionBeforeStreamStart(t *testing.T) {
 	firstPayload := first.Payload.(map[string]any)
 	assert.Equal(t, int64(51659), firstPayload["messageId"])
 	assert.Equal(t, "hello from dingtalk", firstPayload["content"])
+	assert.NotContains(t, firstPayload, "source")
 
 	second, ok := buffered[1].Data.(ChatStreamData)
 	require.True(t, ok)

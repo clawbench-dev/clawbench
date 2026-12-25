@@ -88,6 +88,7 @@ func (b *Broker) Request(ctx context.Context, sessionID, tool, title, detail str
 		return ErrNoClient
 	}
 
+	timeline := cardreq.TimelineSession(sessionID)
 	loc := i18n.LocalizerForLocale(model.Language)
 	data := map[string]any{
 		"title":  title,
@@ -98,13 +99,14 @@ func (b *Broker) Request(ctx context.Context, sessionID, tool, title, detail str
 		},
 	}
 	cardID, out, err := cardreq.Default().Open(cardreq.OpenRequest{
-		SessionID: sessionID,
-		Tag:       "confirm",
-		Title:     title,
-		Detail:    detail,
-		Data:      data,
-		Channel:   cardkit.ChannelWaiter,
-		ExpiresAt: time.Now().Add(Timeout),
+		SessionID:      timeline,
+		OwnerSessionID: sessionID,
+		Tag:            "confirm",
+		Title:          title,
+		Detail:         detail,
+		Data:           data,
+		Channel:        cardkit.ChannelWaiter,
+		ExpiresAt:      time.Now().Add(Timeout),
 	})
 	if err != nil {
 		// 登记不上（注册表正在关闭、或同 id 已在等）不能放行，也不干等。
@@ -129,7 +131,7 @@ func (b *Broker) Request(ctx context.Context, sessionID, tool, title, detail str
 			return ErrCancelled
 		}
 	case <-ctx.Done():
-		cardreq.Default().Cancel(sessionID, cardID)
+		cardreq.Default().Cancel(timeline, cardID)
 		return ErrCancelled
 	}
 }

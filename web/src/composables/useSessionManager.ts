@@ -124,7 +124,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     // thinkingEffort is deliberately NOT sent: the queue endpoint has no such
     // field, so it would be silently dropped. Thinking effort for a queued turn
     // comes from the agent/session state, exactly as it did before.
-    const isCurrentSession = sessionId === identity.currentSessionId?.value
+    const isCurrentSession = sessionId === identity.currentSessionId?.value && identity.currentSessionType?.value !== 'delegate_member'
     const agentId = isCurrentSession ? (identity.currentAgentId?.value || undefined) : undefined
     const modelId = isCurrentSession ? (identity.currentModelId?.value || undefined) : undefined
 

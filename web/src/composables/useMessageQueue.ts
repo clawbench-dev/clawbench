@@ -128,6 +128,12 @@ function fromWire(wire: QueuedMessageWire): QueuedMessage {
 
 // ── Public API ──
 
+// Internal deliveries belong to the lead's runner, never to the composer.
+// Apply this at both ingress points so shortcuts and merge see the same list.
+function isComposerMessage(wire: QueuedMessageWire): boolean {
+  return wire.source !== 'delegate'
+}
+
 /** The queue for the currently active session. */
 export const queuedMessages = computed<QueuedMessage[]>(() => {
   void queueVersion.value // reactive dependency
@@ -184,7 +190,7 @@ export function syncFromHistory(
   snapshotGen?: number,
 ): void {
   if (!sessionId) return
-  const incoming = (wire || []).map(fromWire)
+  const incoming = (wire || []).filter(isComposerMessage).map(fromWire)
   const incomingIds = new Set(incoming.map((m) => m.queueId))
 
   // The snapshot contains an in-flight entry → the POST is fully acked.
@@ -220,7 +226,7 @@ export function syncFromHistory(
 
 /** Add a queued message (optimistic push or queue_added from another device). */
 export function addQueued(sessionId: string, wire: QueuedMessageWire): void {
-  if (!sessionId || !wire.queueId) return
+  if (!sessionId || !wire.queueId || !isComposerMessage(wire)) return
   const list = queues.get(sessionId) || []
   const idx = list.findIndex((m) => m.queueId === wire.queueId)
   const next = fromWire(wire)

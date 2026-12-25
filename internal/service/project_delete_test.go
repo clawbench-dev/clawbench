@@ -447,3 +447,30 @@ func TestDeleteProjectData_SkillConfigWriteFailureIsNotFatal(t *testing.T) {
 
 	require.NoError(t, DeleteProjectData(id), "a config write failure must not fail the delete")
 }
+
+// A delegation leaves nothing behind: neither the saved group nor the tables
+// that hang off its lead conversation.
+func TestDeleteProjectData_RemovesDelegation(t *testing.T) {
+	setupProjectDeleteDB(t)
+	id := seedProjectRow(t, "/proj/delegate")
+	otherID := seedProjectRow(t, "/proj/keep")
+	for _, q := range []string{
+		"INSERT INTO delegate_groups (id, project_id, name, config_json) VALUES ('g', ?1, 'G', '{}'), ('keep', ?2, 'G', '{}')",
+		"INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id) VALUES ('lead', ?1, 'claude', 't', 'chat', ''), ('dm', ?1, 'claude', 't', 'delegate_member', 'lead')",
+		"INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json) SELECT 'lead', 'g', 'G', '{}' WHERE ?1 != ?2",
+		"INSERT INTO delegate_members (session_id, lead_session_id, member_id) SELECT 'dm', 'lead', 'm' WHERE ?1 != ?2",
+		"INSERT INTO delegate_batches (id, lead_session_id, queue_id) SELECT 'b', 'lead', 'q' WHERE ?1 != ?2",
+		"INSERT INTO delegate_tasks (id, batch_id, lead_session_id, member_id, member_name, kind, task) SELECT 't', 'b', 'lead', 'm', 'M', 'execute', 'x' WHERE ?1 != ?2",
+	} {
+		_, err := store.WriteExec(q, id, otherID)
+		require.NoError(t, err)
+	}
+	require.NoError(t, DeleteProjectData(id))
+	for _, table := range []string{"delegate_sessions", "delegate_members", "delegate_batches", "delegate_tasks"} {
+		var n int
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM "+table).Scan(&n))
+		assert.Zero(t, n, table)
+	}
+	assert.Zero(t, countRows(t, "delegate_groups", id))
+	assert.Equal(t, 1, countRows(t, "delegate_groups", otherID))
+}

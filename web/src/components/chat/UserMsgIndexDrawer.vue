@@ -3,11 +3,11 @@
     <template #header>
       <span class="bs-header-icon"><MessagesSquare :size="16" /></span>
       <span class="bs-header-title">{{ t('chat.messageList.conversationIndexTitle') }}</span>
-      <span class="panel-count count-badge count-badge--md">{{ isSearching ? `${filteredMessages.length}/${messages.length}` : messages.length }}</span>
+      <span class="panel-count count-badge count-badge--md">{{ isSearching ? `${filteredMessages.length}/${indexMessages.length}` : indexMessages.length }}</span>
     </template>
     <PanelSkeleton v-if="loading" class="msg-index-skeleton" variant="list" :rows="8" :meta="false" :label="t('chat.messageList.loadingMore')" />
     <LoadingIndicator v-else-if="jumping" size="md" :label="t('chat.messageList.loadingMore')" />
-    <div v-else-if="messages.length === 0" class="panel-empty">
+    <div v-else-if="indexMessages.length === 0" class="panel-empty">
       <MessagesSquare class="empty-state__icon" />
       <span class="panel-empty-text">{{ t('chat.messageList.noUserMessages') }}</span>
       <span class="panel-empty-hint">{{ t('chat.messageList.noUserMessagesHint') }}</span>
@@ -57,7 +57,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import MessageIndexRow from '@/components/chat/MessageIndexRow.vue'
-import { matchIndexMsg } from '@/utils/userMsgIndexUtils.ts'
+import { isIndexMessage, matchIndexMsg } from '@/utils/userMsgIndexUtils.ts'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
@@ -100,17 +100,18 @@ const rowLabels = computed(() => ({
   noText: t('chat.messageList.conversationIndexNoText'),
 }))
 
+const indexMessages = computed(() => props.messages.filter(isIndexMessage))
 const filteredMessages = computed(() => {
   const q = searchQuery.value.trim()
-  if (!q) return props.messages
-  return props.messages.filter(m => matchIndexMsg(m, q, rowLabels.value))
+  if (!q) return indexMessages.value
+  return indexMessages.value.filter(m => matchIndexMsg(m, q, rowLabels.value))
 })
 
 // Full-list ordinal per message object, so the index badge keeps the message's
 // original conversation number while the list is filtered.
 const msgOrdinal = computed(() => {
   const map = new Map()
-  props.messages.forEach((m, i) => map.set(m, i))
+  indexMessages.value.forEach((m, i) => map.set(m, i))
   return map
 })
 

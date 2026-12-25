@@ -685,6 +685,34 @@ describe('SessionList', () => {
     expect(wrapper.vm.visibleRows[0].running).toBe(true)
   })
 
+  it('shows the delegation group and paused state, hiding standby when the lead runs', async () => {
+    const { s1, s2 } = sessionsFixture()
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ sessions: [
+        { ...s1, delegateGroup: 'Reviews', delegateStandby: true },
+        { ...s2, delegateGroup: 'Checks', delegatePaused: true, delegateStandby: true },
+        { ...s2, id: 'pending', delegateStandby: true, pendingCard: true },
+      ], hasMore: false }),
+    })
+    const wrapper = await mountList()
+    await wrapper.vm.loadSessions()
+    await flushPromises()
+    const lead = wrapper.get('[data-session-id="s1"]')
+    expect(lead.get('svg.delegate-glyph').attributes('aria-label')).toBe('delegate.title')
+    expect(lead.get('.delegate-group').attributes('title')).toBe('Reviews')
+    expect(lead.get('.delegate-standby-frame').attributes('aria-label')).toBe('delegate.standby')
+    expect(lead.find('.delegate-light').exists()).toBe(false)
+    expect(lead.find('.session-running-line').exists()).toBe(false)
+    expect(wrapper.findAll('.session-row > .delegate-standby-frame')).toHaveLength(1)
+    expect(wrapper.get('[data-session-id="s2"] svg.lucide-circle-pause').attributes('aria-label')).toBe('delegate.status.paused')
+    await wrapper.setProps({ runningSessionIds: new Set(['s1']) })
+    expect(lead.find('.delegate-standby-frame').exists()).toBe(false)
+    expect(lead.find('.session-running-line').exists()).toBe(true)
+    expect(lead.get('.delegate-group').text()).toContain('Reviews')
+    wrapper.unmount()
+  })
+
   describe('group rows', () => {
     const groupSession = {
       id: 'g1',
@@ -2044,6 +2072,7 @@ describe('SessionList', () => {
 
       expect(wrapper.find('.pcard .pcard-state').text()).toBe('session.browseFailed')
       expect(wrapper.findAll('.pcard-row').length).toBe(0)
+      wrapper.unmount()
     })
   })
 

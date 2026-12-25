@@ -127,6 +127,7 @@ const i18n = createI18n({
   locale: 'zh',
   messages: {
     zh: {
+      delegate: { resultSource: '委派结果已回传' },
       chat: {
         message: {
           expandFull: '展开',
@@ -205,6 +206,18 @@ function createWrapper(props = {}, provideOverrides: Record<string, unknown> = {
 }
 
 describe('ChatMessageItem', () => {
+  it('marks only user messages from delegation results', () => {
+    const user = createWrapper({ msg: { id: '1', role: 'user', source: 'delegate', content: 'result', blocks: [] } })
+    expect(user.find('.chat-system-row').text()).toBe('委派结果已回传')
+    expect(user.text()).not.toContain('result')
+    const normal = createWrapper()
+    expect(normal.find('.chat-source-mark').exists()).toBe(false)
+    const assistant = createWrapper({ msg: { id: '2', role: 'assistant', source: 'delegate', content: 'result', blocks: [] } })
+    expect(assistant.find('.chat-source-mark').exists()).toBe(false)
+    user.unmount()
+    normal.unmount()
+    assistant.unmount()
+  })
   it('renders user message with wrapper', () => {
     const wrapper = createWrapper()
     expect(wrapper.find('.msg-content-wrapper').exists()).toBe(true)

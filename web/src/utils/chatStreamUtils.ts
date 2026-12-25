@@ -1680,6 +1680,9 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       )
       if (remote) {
         used.add(remote)
+        // A replay from an older server can lack the producer. Keep the live
+        // object, but restore its identity from the matching history row.
+        if (db.source) remote.source = db.source
         // A user message's attachments are immutable after insert, so the DB row
         // is authoritative — and for a bubble that arrived WITHOUT any (the
         // subscribe-time recovery user_message used to omit `files`, which is
@@ -1984,7 +1987,10 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       const hasIdentity = msgId > 0 || remoteQueueId !== ''
       const alreadyExists = state.some((m) => {
         if (m.role !== 'user') return false
-        if (msgId > 0 && m.id === msgId) return true
+        if (msgId > 0 && m.id === msgId) {
+          if (data.source && !m.source) m.source = data.source
+          return true
+        }
         if (remoteQueueId && (m.id === remoteQueueId || m.queueId === remoteQueueId)) return true
         if (hasIdentity) return false
         // Content is only a dedup key when it actually identifies the message.

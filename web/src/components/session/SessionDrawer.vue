@@ -71,6 +71,8 @@
       :group-mode="creatingGroup"
       :workflow-mode="creatingWorkflow"
       :workflow-busy="startingWorkflow"
+      :delegate-mode="creatingDelegate"
+      :delegate-busy="startingDelegate"
       :allow-instances="creatingGroup"
       :max-instances="creatingGroup ? store.state.groupMaxMembers : 0"
       :show-mode-switch="true"
@@ -90,6 +92,7 @@
       @select="handleAgentPicked"
       @pick-workflow="handleWorkflowPicked"
       @create-workflow="handleCreateWorkflow"
+      @pick-delegate="handleDelegatePicked"
     />
   </div>
 </template>
@@ -107,6 +110,7 @@ import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useToast } from '@/composables/useToast'
 import { startRun as startWorkflowRun } from '@/components/workflow/api'
+import { createDelegateSession } from '@/components/delegate/api'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { store } from '@/stores/app.ts'
@@ -122,7 +126,7 @@ const props = defineProps({
 const emit = defineEmits([
   'close', 'select', 'create', 'create-group', 'archive', 'destroy', 'open-session-search', 'pin',
   /** 想新建流程：宿主打开「工作流」页签的模板选择。 */
-  'create-workflow',
+  'create-workflow', 'create-delegate',
 ])
 
 const { isWideScreen } = useWideScreenLayout()
@@ -154,6 +158,7 @@ async function openAgentSelector() {
   // into this open).
   creatingGroup.value = false
   creatingWorkflow.value = false
+  creatingDelegate.value = false
   groupHostId.value = ''
   agentSelectorDrawer.open()
 }
@@ -162,6 +167,7 @@ async function handleCreateClick() {
   await loadAgents()
   creatingGroup.value = false
   creatingWorkflow.value = false
+  creatingDelegate.value = false
   groupHostId.value = ''
   agentSelectorDrawer.open()
 }
@@ -183,8 +189,15 @@ const groupHostId = ref('')
 const creatingWorkflow = ref(false)
 // 起运行的那几百毫秒里禁掉列表，避免连点起两次。
 const startingWorkflow = ref(false)
+const creatingDelegate = ref(false)
+const startingDelegate = ref(false)
+// Counts every entry to and exit from delegate mode, so a slow answer can tell
+// that the user left in between, even when they came back.
+let delegateVisit = 0
+watch(creatingDelegate, () => { delegateVisit++ }, { flush: 'sync' })
 
 const pickerTitle = computed(() => {
+  if (creatingDelegate.value) return t('delegate.title')
   if (creatingWorkflow.value) return t('workflow.list.pickTitle')
   return creatingGroup.value ? t('group.selectMembers') : t('session.selectAgent')
 })
@@ -195,7 +208,31 @@ const pickerTitle = computed(() => {
 function handleSwitchMode(mode) {
   creatingGroup.value = mode === 'group'
   creatingWorkflow.value = mode === 'workflow'
+  creatingDelegate.value = mode === 'delegate'
   groupHostId.value = ''
+}
+
+async function handleDelegatePicked(groupId) {
+  if (startingDelegate.value) return
+  startingDelegate.value = true
+  const visit = delegateVisit
+  try {
+    const created = await createDelegateSession(groupId)
+    // Closed or switched while waiting: the user moved on, so list the new
+    // session without pulling them into it.
+    if (visit !== delegateVisit) {
+      listRef.value?.loadSessions()
+      return
+    }
+    creatingDelegate.value = false
+    agentSelectorDrawer.close()
+    bottomSheetRef.value?.close()
+    emit('create-delegate', created)
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'error', icon: 'warning' })
+  } finally {
+    startingDelegate.value = false
+  }
 }
 
 /**
@@ -244,6 +281,7 @@ function handleAgentSelectorOpen(v) {
   }
   creatingGroup.value = false
   creatingWorkflow.value = false
+  creatingDelegate.value = false
   groupHostId.value = ''
   agentSelectorDrawer.close()
 }

@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { parseMessages, buildMessageSnapshot } from '@/utils/chatSessionUtils'
 
+describe('delegate member session wiring', () => {
+  it('keeps the native composer and routes member messages through the group lock and queue', async () => {
+    const { default: src } = await import('../ChatPanelContent.vue?raw')
+    expect(src).toContain("identity.currentSessionType.value === 'delegate_member'")
+    expect(src).toMatch(/<ChatInputBar\s+v-if="agentsList[^"]*"\s+:isDelegateMember="isDelegateMember"/)
+    expect(src).toContain('if (loading.value || isDelegateMember.value)')
+    expect(src).toContain('const delegateLocked = computed(() => !!delegateSession.state.value?.paused')
+    expect(src).toMatch(/async function sendMessageNow\([^)]*\) \{[\s\S]*?if \(effectiveInputDisabled\.value\) return false/)
+    expect(src).toMatch(/async function handleToolSendMessage\(text\) \{\s*if \(!text \|\| delegateLocked\.value\) return/)
+    expect(src).toContain('<DelegateMemberBar v-if="isDelegateMember"')
+    expect(src, 'a member finishing is not a reply to the user').toContain('if (!replayed && !isDelegateMember.value) playNotificationSound()')
+    expect(src).toContain('if (!isDelegateMember.value) notification.show(title, opts)')
+  })
+})
 // ── parseMessages ──
 
 describe('parseMessages', () => {
@@ -307,7 +321,7 @@ describe('ChatPanelContent — switching sessions tears down the previous one', 
 describe('ChatPanelContent — rewind does not prefill the input', () => {
   async function rewindBody() {
     const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
-    const source = typeof mod.default === 'string' ? mod.default : ''
+    const source = typeof mod.default === 'string' ? mod.default.replace(/\r\n/g, '\n') : ''
     const start = source.indexOf('async function handleRewindFromMessage')
     expect(start, 'handleRewindFromMessage must exist').toBeGreaterThanOrEqual(0)
     const end = source.indexOf('\n}\n', start)
@@ -341,7 +355,7 @@ describe('ChatPanelContent — rewind does not prefill the input', () => {
 describe('ChatPanelContent — 待读朗读点击有提示', () => {
   async function toggleBody() {
     const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
-    const source = typeof mod.default === 'string' ? mod.default : ''
+    const source = typeof mod.default === 'string' ? mod.default.replace(/\r\n/g, '\n') : ''
     const start = source.indexOf('function toggleStreamingSpeech')
     expect(start, 'toggleStreamingSpeech must exist').toBeGreaterThanOrEqual(0)
     const end = source.indexOf('\n}\n', start)

@@ -42,6 +42,7 @@ func Run(ctx context.Context, dataDir, agentID, sessionID string) error {
 	}
 
 	gw := NewGateway(tf.BaseURL, dataDir, agentID, sessionID)
+	filterDelegateTools(ctx, gw, enabled)
 
 	srv := newServer(&mcp.Implementation{
 		Name:    "clawbench",

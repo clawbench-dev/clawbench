@@ -69,13 +69,13 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 85（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
+	// 业务工具数量固定为 90（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
 	// 5 个知识库写工具 + 7 个端口映射工具 + 3 个桥接器/映射探测工具 + 1 个 skill_write
-	// + 6 个工作流工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
+	// + 6 个工作流工具 + 5 个委派工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
 	// 后者现在是出厂技能）。
 	// 端口映射与「设备服务」已合并：网络、服务两层的 5 个工具退场，设备服务
 	// 的登记/修改/删除就是建/改/删一条桥接器映射（端口映射那 7 个工具）。
-	require.Len(t, registered, 85)
+	require.Len(t, registered, 90)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -144,6 +144,7 @@ func TestCatalogGroupMembership(t *testing.T) {
 			"check_workflow", "create_workflow", "delete_workflow",
 			"get_workflow", "list_workflows", "update_workflow",
 		},
+		GroupDelegate: {"delegate_approve", "delegate_session", "delegate_status", "delegate_stop", "delegate_task"},
 		GroupTask: {
 			"create_task", "delete_task", "get_forge_binding", "get_task",
 			"list_task_executions", "list_tasks", "update_task",

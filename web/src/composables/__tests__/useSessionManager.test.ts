@@ -3,6 +3,7 @@ import { ref } from 'vue'
 
 // Mock dependencies
 const mockCurrentSessionId = ref('session-1')
+const mockCurrentSessionType = ref('')
 const mockCurrentBackend = ref('claude')
 const mockCurrentAgentId = ref('')
 const mockCurrentModelId = ref('')
@@ -11,6 +12,7 @@ const mockRunningSessions = ref(new Set<string>())
 vi.mock('@/composables/useSessionIdentity', () => ({
     useSessionIdentity: () => ({
         currentSessionId: mockCurrentSessionId,
+        currentSessionType: mockCurrentSessionType,
         currentBackend: mockCurrentBackend,
         currentAgentId: mockCurrentAgentId,
         currentModelId: mockCurrentModelId,
@@ -75,6 +77,7 @@ describe('useSessionManager', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         mockCurrentSessionId.value = 'session-1'
+        mockCurrentSessionType.value = ''
         mockCurrentBackend.value = 'claude'
         mockCurrentAgentId.value = ''
         mockCurrentModelId.value = ''
@@ -597,7 +600,11 @@ describe('useSessionManager', () => {
             fetchSpy.mockRestore()
         })
 
-        it('does NOT carry the current session config when enqueuing to a different session', async () => {
+        it.each([
+            ['session-OTHER', 'chat'],
+            ['session-1', 'delegate_member'],
+        ])('omits visible agent and model when queueing to %s from %s', async (target, type) => {
+            mockCurrentSessionType.value = type
             // enqueueToSession targets other sessions: the live refs describe the
             // session on screen, so forwarding them would misconfigure the target
             // turn. The backend must inherit the target session's own values.
@@ -610,7 +617,7 @@ describe('useSessionManager', () => {
             } as Response)
             const mgr = useSessionManager(opts)
 
-            await mgr.enqueueMessage('session-OTHER', 'hello', [], [], 'pending-1')
+            await mgr.enqueueMessage(target, 'hello', [], [], 'pending-1')
 
             const body = JSON.parse((fetchSpy.mock.calls[0] as any[])[1].body)
             expect(body.agentId).toBeUndefined()

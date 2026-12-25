@@ -1,6 +1,6 @@
 <template>
   <div class="chat-input-wrapper" ref="rootRef">
-    <div class="chat-composer-actions">
+    <div v-if="!isDelegateMember" class="chat-composer-actions">
     <!-- Primary session actions: the two most-used buttons, lifted out of the
          icon row into labelled pills so they read at a glance (which one creates
          a session, which one lists them). On a coarse pointer the labels drop
@@ -154,7 +154,7 @@
          never shown, so "did it hear me?" could only be answered by waiting to
          see whether a message went out. One line: the live transcript while
          listening, otherwise what the loop is doing. -->
-    <div v-if="freeDialogPhase !== 'idle'" class="free-dialog-slot" data-role="free-dialog-strip">
+    <div v-if="!isDelegateMember && freeDialogPhase !== 'idle'" class="free-dialog-slot" data-role="free-dialog-strip">
       <div class="free-dialog-strip">
         <span class="free-dialog-dot" :class="'is-' + freeDialogPhase" aria-hidden="true"></span>
         <span class="free-dialog-text" :class="{ 'is-hint': !freeDialogTranscript }">
@@ -176,7 +176,7 @@
          jolt the message area) while the inner chip owns the accept flight into the input box. Putting both
          on one element would make the collapse pull up while the flight pushes down. -->
     <Transition name="recommend-slide">
-      <div v-if="showRecommendationBanner" class="recommendation-slot">
+      <div v-if="!isDelegateMember && showRecommendationBanner" class="recommendation-slot">
         <div class="recommendation-chip" :class="{ accepted: recommendationAccepting }">
           <Sparkles :size="13" :stroke-width="1.5" class="recommendation-icon" />
           <span class="recommendation-text" :class="{ expanded: recommendationExpanded }" @click="toggleRecommendationExpand" :title="recommendationExpanded ? t('tool.askUser.recommendationCollapse') : t('tool.askUser.recommendationExpand')">{{ displayedRecommendation }}</span>
@@ -240,6 +240,7 @@
              needs content to schedule, so it stays disabled while the box is
              empty instead of opening a picker that cannot do anything. -->
         <button
+          v-if="!isDelegateMember"
           class="chat-schedule-btn"
           ref="scheduleBtnRef"
           type="button"
@@ -326,12 +327,14 @@
       </PopupMenu>
       <!-- Schedule-send picker. Anchored to the clock button in the input row. -->
       <ScheduleSendPopover
+        v-if="!isDelegateMember"
         v-model:show="showScheduleMenu"
         :target-element="scheduleBtnRef"
         @confirm="handleScheduleConfirm"
       />
       <!-- Session settings drawer -->
       <SessionDrawer
+        v-if="!isDelegateMember"
         :open="settingsDrawer.effectiveOpen.value"
         :agent-id="currentAgentId"
         :initial-tab="settingsDrawerInitialTab"
@@ -377,7 +380,7 @@
         @update:show="onSkillMenuShowChange"
       />
       <!-- Context usage detail popup -->
-      <PopupMenu v-if="showUsageInfo" :show="usageDrawer.effectiveOpen.value" @update:show="onUsagePopupUpdate" :target-element="usageElRef" :max-width="220" :max-height="320" :menu-items-count="10">
+      <PopupMenu v-if="!isDelegateMember && showUsageInfo" :show="usageDrawer.effectiveOpen.value" @update:show="onUsagePopupUpdate" :target-element="usageElRef" :max-width="220" :max-height="320" :menu-items-count="10">
         <div class="usage-popup">
           <div class="usage-popup-header">
             <Activity :size="14" />
@@ -392,7 +395,7 @@
         </div>
       </PopupMenu>
     </div>
-    <!-- Session info bar. Always rendered to reserve vertical space, preventing
+    <!-- Outside delegate members, reserve vertical space for session info, preventing
          layout shift when async data loads after messages.
          Single chat shows model / mode+auto-approve / cruise / context-usage.
          A GROUP session shows ONLY the group-level switches (auto-cruise,
@@ -402,7 +405,7 @@
          settings sheet (which is unchanged); cruise and concurrency are driven
          by the group roster props, and auto-approve by the shared session
          identity (all server-authoritative). -->
-    <div class="chat-session-info">
+    <div v-if="!isDelegateMember" class="chat-session-info">
       <template v-if="!isGroupSession">
         <!-- Empty currentModelName is a real state, not a loading gap: an ACP
              agent that has not reported its models yet has no model to name, and
@@ -929,6 +932,7 @@ const props = defineProps({
    *  session-info bar still renders for a group, but shows ONLY the group-level
    *  switches (auto-cruise, free-mode concurrency, auto-approve). */
   isGroupSession: { type: Boolean, default: false },
+  isDelegateMember: { type: Boolean, default: false },
   /** Group member roster ({ id, name, disabled }). Feeds the @ completion menu so a
    *  user can name a speaker in a group chat (design §13.4). */
   groupMembers: { type: Array, default: () => [] },
@@ -1306,6 +1310,15 @@ function openSettingsDrawer(tab) {
 // z-index, so it would otherwise stay visible over the settings page.
 const usageDrawer = useTabDrawer('chat', { autoRestore: false })
 const usageElRef = ref(null)
+
+// The composer is reused across sessions. Discard popups whose anchors disappear.
+watch(() => props.isDelegateMember, (member) => {
+  if (!member) return
+  showScheduleMenu.value = false
+  settingsDrawer.close()
+  usageDrawer.close()
+  onModeMouseUp()
+})
 
 // PopupMenu closes itself (outside click / Escape / inner click) by emitting
 // update:show=false; effectiveOpen is read-only so route the intent to the
@@ -1834,7 +1847,7 @@ const historyInputs = computed(() => {
   const list = []
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]
-    if (m.role !== 'user') continue
+    if (m.role !== 'user' || m.source === 'delegate') continue
     const text = typeof m.content === 'string' ? m.content.trim() : ''
     const files = Array.isArray(m.files) ? m.files : []
     if (text) list.push({ text, files })

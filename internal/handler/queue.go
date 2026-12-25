@@ -133,9 +133,7 @@ func QueueInjectHandler(w http.ResponseWriter, r *http.Request) {
 // POST /api/ai/queue/interrupt?session_id=xxx&queueId=xxx
 //
 // Semantics: "stop the current reply; the queue continues in order." It does
-// NOT jump the given message to the front — queue order is DB id order, and
-// re-ordering would break the "insert preserves the original row id" property
-// the whole design relies on. queueId is therefore a freshness check: it must
+// NOT change the manual send order. queueId is a freshness check: it must
 // still be a queued message, so a stale click on an already-drained bubble
 // cannot silently kill an unrelated turn.
 //
@@ -168,37 +166,20 @@ func QueueInterruptHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The acting message must still be queued. Two reasons: a stale bubble (its
-	// turn already ran) should not kill the current turn, and interrupting with
-	// nothing queued would stop the reply and have nothing to run — a net loss.
-	queued, err := service.GetQueuedMessages(sessionID)
+	// Capture the turn before the lookup. A concurrent drain can replace it
+	// while we check that the requested entry still belongs to the user queue.
+	turnID, running := service.CurrentTurnID(sessionID)
+	_, found, err := service.GetQueuedMessage(sessionID, queueID)
 	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "QueueReadFailed")
 		return
 	}
-	found := false
-	for _, q := range queued {
-		if q.QueueID == queueID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !found || (service.QueuePaused != nil && service.QueuePaused(sessionID)) {
 		writeJSON(w, http.StatusConflict, map[string]any{"interrupted": false, "reason": "not_queued"})
 		return
 	}
 
-	// Read the turn id BEFORE deciding, then interrupt only that exact turn. The
-	// old turn may finish and the drain loop start the next queued message in
-	// between; without the id check this would cut off a reply the user never
-	// asked to stop (the check-then-act race).
-	turnID, ok := service.CurrentTurnID(sessionID)
-	if !ok {
-		// No turn running: the drain loop will pick the queue up on its own.
-		writeJSON(w, http.StatusOK, map[string]any{"interrupted": false, "reason": "idle"})
-		return
-	}
-	if !service.InterruptSessionTurnIfCurrent(sessionID, turnID) {
+	if !running || !service.InterruptSessionTurnIfCurrent(sessionID, turnID) {
 		// The turn was replaced (or consumed) between the read and the act. Same
 		// outcome as idle: nothing of the user's was stopped, and the queue runs.
 		writeJSON(w, http.StatusOK, map[string]any{"interrupted": false, "reason": "idle"})
@@ -208,7 +189,7 @@ func QueueInterruptHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"interrupted": true})
 }
 
-// QueueMergeHandler collapses every queued message of a session into one. It
+// QueueMergeHandler collapses the user-visible queue into one message. It
 // backs the expanded queue panel's "merge" action, which is offered only when
 // more than one message is waiting.
 //
@@ -288,7 +269,7 @@ func QueueMergeHandler(w http.ResponseWriter, r *http.Request) {
 //
 // POST /api/ai/queue/reorder?session_id=xxx
 //
-// Body: {"queueIds": ["q-…", "q-…"]} — the WHOLE queue in its new order.
+// Body: {"queueIds": ["q-…", "q-…"]} — the whole user-visible queue in its new order.
 //
 // A stale list (another device enqueued, or a message was drained between the
 // drag and the drop) is refused with 409 rather than partially applied: writing
@@ -383,10 +364,20 @@ func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	enqueueOwnedSession(w, r, projectPath, sessionID)
+}
+
+// AIChat can resolve an explicit project for a cross-project reply. Keep the
+// verified project and session together when validating its attachments.
+func enqueueOwnedSession(w http.ResponseWriter, r *http.Request, projectPath, sessionID string) {
 	// Verify the session exists and resolve its backend/agent.
 	info := service.GetSessionFullInfo(sessionID)
 	if info == nil {
 		writeLocalizedError(w, r, model.NotFound(nil, "SessionNotFound"))
+		return
+	}
+	if info.ProjectPath != projectPath {
+		writeLocalizedErrorf(w, r, http.StatusForbidden, "AccessDenied")
 		return
 	}
 
@@ -419,6 +410,10 @@ func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 	// malicious) paths (R3).
 	validatedFiles, ok := validateQueueFiles(w, r, projectPath, req.FilePaths, req.Files)
 	if !ok {
+		return
+	}
+
+	if !validateMemberEnqueue(w, r, sessionID, info.AgentID, req.AgentID) {
 		return
 	}
 
@@ -467,10 +462,29 @@ func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == "/api/ai/chat" && !started {
+		writeJSON(w, http.StatusOK, map[string]any{"running": true, "queued": true})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"started": started,
 	})
+}
+
+func validateMemberEnqueue(w http.ResponseWriter, r *http.Request, sessionID, assigned, requested string) bool {
+	if !service.IsDelegateMemberSession(sessionID) {
+		return true
+	}
+	if service.QueuePaused != nil && service.QueuePaused(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "DelegateUnavailable")
+		return false
+	}
+	if requested != "" && requested != assigned {
+		writeLocalizedErrorf(w, r, http.StatusForbidden, "AccessDenied")
+		return false
+	}
+	return true
 }
 
 // validateQueueAgentOverride rejects an explicit agentId that the caller may not
@@ -787,8 +801,13 @@ func handleQueueDelete(w http.ResponseWriter, r *http.Request) {
 	// Cancel by queueId (preferred).
 	queueID := r.URL.Query().Get("queueId")
 	if queueID != "" {
-		if err := service.CancelQueuedMessage(sessionID, queueID); err != nil {
+		removed, err := service.CancelUserQueuedMessage(sessionID, queueID)
+		if err != nil {
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "QueueDeleteFailed")
+			return
+		}
+		if !removed {
+			writeLocalizedErrorf(w, r, http.StatusConflict, "QueueAlreadyDrained")
 			return
 		}
 		// Emit queue_cancel so other subscribed devices remove their pending
@@ -814,11 +833,8 @@ func handleQueueDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Clear all queued messages for the session.
-	// Collect queue IDs before clearing so other devices can remove their
-	// pending/_remote bubbles.
-	queueIDs, _ := service.GetQueuedQueueIDs(sessionID)
-	if err := service.ClearQueuedMessagesAndNotify(sessionID); err != nil {
+	queueIDs, err := service.ClearUserQueue(sessionID)
+	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "QueueClearFailed")
 		return
 	}

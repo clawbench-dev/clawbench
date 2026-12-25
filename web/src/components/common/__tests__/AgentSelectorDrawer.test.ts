@@ -57,6 +57,7 @@ vi.mock('@/composables/useAgents', () => ({
 vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: {
     name: 'BottomSheet',
+    props: ['open'],
     template: '<div class="bottom-sheet-stub" :data-open="open"><slot name="header" /><slot /><slot name="footer" /></div>',
     methods: { close: vi.fn() },
   },
@@ -147,6 +148,16 @@ describe('AgentSelectorDrawer', () => {
   })
 
   describe('rendering', () => {
+    it('renders the Network SVG next to the delegate drawer title', () => {
+      const wrapper = mountDrawer({ delegateMode: true }, {
+        global: { stubs: { DelegateGroupPicker: true } },
+      })
+      const icon = wrapper.get('svg.bs-header-icon.lucide-network')
+      expect(icon.get('path').attributes('d')).toBeTruthy()
+      expect(icon.element.nextElementSibling).toBe(wrapper.get('.agent-header-title').element)
+      wrapper.unmount()
+    })
+
     it('renders agent options from useAgents', () => {
       const wrapper = mountDrawer()
       const options = wrapper.findAll('.agent-option')
@@ -623,7 +634,7 @@ describe('AgentSelectorDrawer', () => {
 
   // Single vs group creation share one page; the segmented switch in the header
   // flips between them. Only the create page opts in (showModeSwitch).
-  describe('mode switch (single | group | workflow)', () => {
+  describe('mode switch (single | group | workflow | delegate)', () => {
     it('does not render the switch unless showModeSwitch is set', async () => {
       const wrapper = mountDrawer({ multiple: true, modelValue: [] })
       await flushPromises()
@@ -639,9 +650,10 @@ describe('AgentSelectorDrawer', () => {
 
       const sw = wrapper.find('.segmented-tabs')
       expect(sw.exists()).toBe(true)
-      // 三段：单聊 / 群聊 / 工作流。
-      expect(sw.findAll('.segmented-tab').length).toBe(3)
+      // 四段：单聊 / 群聊 / 工作流 / 委派。
+      expect(sw.findAll('.segmented-tab').length).toBe(4)
       expect(sw.find('[data-mode="workflow"]').exists()).toBe(true)
+      expect(sw.find('[data-mode="delegate"]').exists()).toBe(true)
       // Single mode -> the single tab is active.
       expect(sw.find('[data-mode="single"]').classes()).toContain('active')
       expect(sw.find('[data-mode="group"]').classes()).not.toContain('active')
@@ -686,39 +698,36 @@ describe('AgentSelectorDrawer', () => {
 
         const sw = wrapper.find('.segmented-tabs')
         expect(sw.exists()).toBe(true)
-        expect(sw.findAll('.segmented-tab').length).toBe(3)
+        expect(sw.findAll('.segmented-tab').length).toBe(4)
       } finally {
         mockAgents.splice(0, mockAgents.length, ...original)
       }
     })
 
-    it('hides the switch when no agent is selectable (all disabled)', async () => {
-      // Nothing to build a group from — the segmented control would be dead.
+    it('keeps delegation groups reachable when all agents are disabled', async () => {
       const original = [...mockAgents]
       mockAgents.splice(0, mockAgents.length, { id: 'agent-1', name: 'Agent One', backend: 'cli', specialty: '', disabled: true } as any)
       try {
         const wrapper = mountDrawer({ showModeSwitch: true })
         await flushPromises()
         vi.advanceTimersByTime(500)
-        expect(wrapper.find('.segmented-tabs').exists()).toBe(false)
+        expect(wrapper.find('[data-mode="delegate"]').exists()).toBe(true)
+        await wrapper.find('[data-mode="delegate"]').trigger('click')
+        expect(wrapper.emitted('switch-mode')).toEqual([['delegate']])
         expect(wrapper.find('.agent-list-empty').exists()).toBe(true)
       } finally {
         mockAgents.splice(0, mockAgents.length, ...original)
       }
     })
 
-    it('hides the switch when the agent list is empty (no install at all)', async () => {
-      // The OTHER way to have zero selectable agents: nothing installed. This
-      // is a distinct input from "all disabled" — a gate written as
-      // `selectableAgents.length >= 1` passes one and fails the other only if
-      // it reads the same list, so both must be pinned.
+    it('keeps the mode switch reachable when the agent list is empty', async () => {
       const original = [...mockAgents]
       mockAgents.splice(0, mockAgents.length)
       try {
         const wrapper = mountDrawer({ showModeSwitch: true })
         await flushPromises()
         vi.advanceTimersByTime(500)
-        expect(wrapper.find('.segmented-tabs').exists()).toBe(false)
+        expect(wrapper.find('[data-mode="delegate"]').exists()).toBe(true)
         expect(wrapper.find('.agent-list-empty').exists()).toBe(true)
       } finally {
         mockAgents.splice(0, mockAgents.length, ...original)

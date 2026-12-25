@@ -3472,7 +3472,8 @@ paths:
           description: |
             消息列表与状态。`messages` 只含 `chat_history` 行（对话内容）；
             尚未出队的排队消息不在其中，而是由 `queue` 数组单独返回（与
-            `GET /api/ai/queue` 同源，按入队顺序）。
+            `GET /api/ai/queue` 同源，按发送顺序）。两处均排除委派内部投递。
+            已领取的委派消息在 `messages` 中保留 `role: user` 和 `source: delegate`，客户端显示系统标记。
 
             `sessionType` 是该会话存储的 `session_type`（`chat` / `group` /
             `scheduled` / …），客户端据此判定群会话。**不要**用成员名单是否为空
@@ -4903,7 +4904,8 @@ paths:
       tags: [Queue]
       summary: 列出排队消息
       description: |
-        返回会话当前排队中的用户消息（`queued_messages` 表），按入队顺序。
+        按发送顺序返回用户可操作的待发消息。`source=delegate` 由主持人后台消费，
+        排在用户消息之后，排队接口不能查看、编辑、删除、插话、中断、合并或重排这些内部消息。
         排队消息在出队/插入当前回复前**不会**写入 `chat_history`，因此不会出现在
         `/api/ai/chat` 的 `messages` 中，只在这里与 `GET /api/ai/chat` 的 `queue` 字段可见。
       operationId: queueList
@@ -5041,7 +5043,7 @@ paths:
       tags: [Queue]
       summary: 删除排队消息
       description: |
-        按 `queueId` 删除单条；**省略 `queueId` 时清空该会话的全部排队消息**。
+        按 `queueId` 删除单条。省略 `queueId` 时只清空用户可见队列，保留待处理的委派结果。
         旧的按下标删除已不再支持（会返回 400）。
       operationId: queueDelete
       parameters:
@@ -5259,7 +5261,7 @@ paths:
       summary: 中断并发送
       description: |
         停止当前正在生成的回合，**保留队列**，让排队的下一条消息作为它自己的
-        回合运行（与用户取消不同：取消会清空队列）。
+        回合运行。普通取消会清空用户可见队列。委派内部投递不能用于中断。
 
         单聊与**群聊**均可用。群回合按**群会话 id** 注册可中断回合，因此本端点
         在群聊下同样能命中正在跑的回合（此前群回合只按成员行注册，端点恒返回
@@ -5290,7 +5292,7 @@ paths:
       tags: [Queue]
       summary: 合并全部排队消息
       description: |
-        把该会话当前**全部**排队消息合并成一条：旧的排队行被删除，插入一条新的
+        只合并该会话当前用户可见的全部排队消息。删除对应的旧行，插入一条新的
         排队行（正文按入队顺序以空行拼接，附件按同序拼接并去重）。整个「删旧 + 建新」
         在**一个事务**内完成，因此失败不会出现重复或丢消息。
 
@@ -5319,7 +5321,7 @@ paths:
       summary: 调整排队顺序
       description: |
         把该会话的排队消息重排成请求里的顺序（拖动排序）。`queueIds` 必须是**当前
-        整个队列**的 queueId 列表：长度、成员都要与库里的排队行完全一致，不允许重复。
+        用户可见队列**的 queueId 列表。长度、成员都要与可见行完全一致，不允许重复。
 
         顺序在一个事务内写成 1..N，随后排队的消息就按这个顺序逐条发出；服务端同时
         广播 `queue_reordered`（带完整新顺序）供其他设备同步。
@@ -15563,6 +15565,208 @@ paths:
       responses:
         "200": { description: 桥接器二进制 }
         "404": { description: 该平台程序不存在 }
+
+  /api/delegate/groups:
+    get:
+      tags: [Delegate]
+      summary: 委派分组列表
+      operationId: delegateGroupsList
+      responses:
+        "200": { description: "projectId, groups: Group[]" }
+        "403": { description: MCP 调用不可管理分组 }
+    post:
+      tags: [Delegate]
+      summary: 新建委派分组
+      operationId: delegateGroupsCreate
+      description: "GroupInput 含 name, lead, members, leadApproves, summaryLimit (120/300/600)。lead 和 member 含 agentId, model, thinkingEffort, modeId, configOptions, autoApprove。member 另含 id, name, zone, uses, brief。"
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/{id}:
+    get:
+      tags: [Delegate]
+      summary: 委派分组详情
+      operationId: delegateGroupsGet
+      responses:
+        "200": { description: Group（含 issues、createdAt、updatedAt） }
+        "403": { description: MCP 调用不可管理分组 }
+    put:
+      tags: [Delegate]
+      summary: 整体替换委派分组
+      operationId: delegateGroupsUpdate
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
+    delete:
+      tags: [Delegate]
+      summary: 删除委派分组
+      operationId: delegateGroupsDelete
+      responses:
+        "200": { description: "ok: true" }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/{id}/copy:
+    post:
+      tags: [Delegate]
+      summary: 复制委派分组配置到当前或指定项目
+      operationId: delegateGroupCopy
+      description: "请求 projectId 为目标项目，省略或为 0 时在本项目创建副本。"
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/importable:
+    get:
+      tags: [Delegate]
+      summary: 列出其他项目的委派分组
+      operationId: delegateGroupSources
+      responses:
+        "200": { description: "groups 列表，每项含 projectId, projectPath, id, name, count, issues" }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/groups/import:
+    post:
+      tags: [Delegate]
+      summary: 从其他项目导入委派分组
+      operationId: delegateGroupImport
+      description: "请求 projectId 和 groupId 指定源项目与分组，仅复制配置。"
+      responses:
+        "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
+  /api/delegate/sessions:
+    post:
+      tags: [Delegate]
+      summary: 创建委派主会话
+      operationId: delegateSessionsCreate
+      description: "请求 groupId；保存分组快照。"
+      responses:
+        "200": { description: "sessionId, agentId, backend, title, model" }
+        "403": { description: MCP 调用不可创建委派会话 }
+        "409": { description: 项目会话数已达上限 }
+  /api/delegate/sessions/{sessionId}:
+    get:
+      tags: [Delegate]
+      summary: 委派会话状态
+      operationId: delegateSessionsState
+      parameters:
+        - name: taskId
+          in: query
+          schema: { type: string }
+          description: 用户下载该任务的 Markdown 报告，所属主会话 MCP 默认仅获取摘要
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+          description: 主会话 MCP 分页读取报告，每页最多 1500 字
+      responses:
+        "200": { description: "delegate, groupName, leadApproves, members, tasks, paused, summaryLimit。普通会话 delegate=false，成员另含 parentId。带 taskId 时返回任务摘要、分页内容或 text/markdown 附件。" }
+  /api/delegate/sessions/{sessionId}/workers:
+    post:
+      tags: [Delegate]
+      summary: 按角色创建、归档、恢复或永久删除独立成员会话
+      operationId: delegateManageWorker
+      description: "当前用户或所属主会话调用。action=create 时传 role，可传 name、worktreePath。archive、restore、delete 传成员 sessionId；只有用户能永久删除已归档成员。"
+      responses:
+        "200": { description: "MemberState，含 id、name、sessionId 与 status" }
+        "400": { description: 动作不合法、成员忙碌或工作树不可用 }
+        "403": { description: 非所属主会话或请求越权 }
+        "404": { description: 会话不存在或已暂停 }
+  /api/delegate/sessions/{sessionId}/member:
+    post:
+      tags: [Delegate]
+      summary: 创建或返回已有的委派成员会话
+      operationId: delegateOpenMemberSession
+      description: 仅用户可调用。与 PUT 一样校验当前项目和主会话归属。同一主会话下重复提交同一成员 ID 时返回已有的成员会话 ID。
+      security:
+        - cookieAuth: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string }, description: 委派主会话 ID }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, description: 主会话分组快照中的成员 ID }
+      responses:
+        "200":
+          description: 成员会话已创建或已存在
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId]
+                properties:
+                  sessionId: { type: string, description: 委派成员会话 ID }
+        "400": { description: 请求体格式错误 }
+        "403": { description: MCP 调用、未选择项目或主会话不属于当前项目 }
+        "404": { description: 主会话不可用、成员不存在或创建会话时智能体不可用 }
+    put:
+      tags: [Delegate]
+      summary: 仅修改当前会话的成员快照
+      operationId: delegateEditMember
+      description: 用户提交 id, agentId, model, thinkingEffort, modeId, configOptions, autoApprove, brief。保留身份、区和用途。
+      responses:
+        "200": { description: "ok: true" }
+        "403": { description: 仅用户可修改 }
+  /api/delegate/sessions/{sessionId}/pause:
+    post:
+      tags: [Delegate]
+      summary: 暂停整组并保留未完成任务
+      operationId: delegatePause
+      responses:
+        "200": { description: "paused: true" }
+        "403": { description: 仅用户可暂停 }
+  /api/delegate/sessions/{sessionId}/resume:
+    post:
+      tags: [Delegate]
+      summary: 继续整组
+      operationId: delegateResume
+      responses:
+        "200": { description: "paused: false" }
+        "403": { description: 仅用户可恢复 }
+  /api/delegate/capabilities:
+    get:
+      tags: [Delegate]
+      summary: 查询指定模型的模式、推理强度和高级配置
+      operationId: delegateCapabilities
+      parameters:
+        - { name: agentId, in: query, required: true, schema: { type: string } }
+        - { name: model, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "modelId, modeState, thinkingEffortState, configOptions" }
+  /api/delegate/context:
+    get:
+      tags: [Delegate]
+      summary: MCP 会话工具可用性
+      operationId: delegateContext
+      description: 仅 MCP 子进程凭会话身份调用
+      responses:
+        "200": { description: "lead: boolean" }
+        "403": { description: 非 MCP 调用 }
+  /api/delegate/tasks:
+    post:
+      tags: [Delegate]
+      summary: 主会话 MCP 提交委派批次
+      operationId: delegateTasksSubmit
+      description: "请求 tasks 数组，每项 member、kind、task、acceptance；整批校验后提交。"
+      responses:
+        "200": { description: "batchId, tasks（id, member, kind, status）" }
+        "403": { description: 非主会话 MCP 调用 }
+  /api/delegate/tasks/{taskId}/stop:
+    post:
+      tags: [Delegate]
+      summary: 停止委派任务
+      operationId: delegateTasksStop
+      responses:
+        "200": { description: "ok: true" }
+  /api/delegate/approvals/{id}:
+    post:
+      tags: [Delegate]
+      summary: 主会话 MCP 处理成员审批
+      operationId: delegateApprovalsDecide
+      description: "请求 decision（approve、reject、ask_user）。"
+      responses:
+        "200": { description: "ok: true" }
+        "403": { description: 非主会话 MCP 调用 }
 
   /api/workflows:
     get:

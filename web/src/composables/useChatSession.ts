@@ -1596,7 +1596,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         loadSessionsOnce()
       }, 300)
       if (sid && sid === currentSessionId.value) void refreshPendingCards(sid)
-    } else if (data.status === 'read') {
+    } else if (data.status === 'read' || data.status === 'delegate_changed') {
       // The session was marked read from another client. This is a pure unread
       // count refresh — it must NOT remove the session from runningSessions
       // (a running session can be read from elsewhere while still streaming).

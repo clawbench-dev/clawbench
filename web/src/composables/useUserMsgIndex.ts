@@ -2,7 +2,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { flashElement } from '@/utils/domFlash'
-import { formatIndexMsg } from '@/utils/userMsgIndexUtils.ts'
+import { formatIndexMsg, isIndexMessage } from '@/utils/userMsgIndexUtils.ts'
 import { anchorCount } from '@/utils/btwAnchors.ts'
 
 /**
@@ -39,7 +39,7 @@ export function useUserMsgIndex(options: {
   const doHighlight = options.highlightMessage
     ?? ((el: Element) => flashElement(el, { className: 'chat-message-highlight' }))
 
-  const hasUserMessages = computed(() => options.getMessages().some(m => m.role === 'user'))
+  const hasUserMessages = computed(() => options.getMessages().some(m => m.role === 'user' && isIndexMessage(m)))
   const userMsgIndexList = ref<Record<string, unknown>[]>([])
   const drawer = useTabDrawer('chat')
   /** Read-only access — use drawer.open()/close()/toggle() to mutate */
@@ -47,7 +47,7 @@ export function useUserMsgIndex(options: {
   const loadingTarget = ref(false)
   const loadingIndex = ref(false)
 
-  function formatIndexLabel(msg: { role?: string; preview?: string; content?: string; files?: string[] }) {
+  function formatIndexLabel(msg: { role?: string; source?: string; preview?: string; content?: string; files?: string[] }) {
     return formatIndexMsg(msg, {
       attachment: t('chat.messageList.userMsgIndexAttachment'),
       noText: t('chat.messageList.conversationIndexNoText'),
@@ -68,12 +68,12 @@ export function useUserMsgIndex(options: {
       const resp = await fetch(`/api/ai/chat/user-messages?session_id=${encodeURIComponent(options.getCurrentSessionId())}`)
       if (resp.ok) {
         const data = await resp.json()
-        userMsgIndexList.value = data.messages || []
+        userMsgIndexList.value = (data.messages || []).filter(isIndexMessage)
       }
     } catch {
       // Offline fallback: the in-memory list only holds the pages loaded so far,
       // but it already carries both roles, so the drawer stays usable.
-      userMsgIndexList.value = options.getMessages().filter(m => m.role === 'user' || m.role === 'assistant')
+      userMsgIndexList.value = options.getMessages().filter(m => isIndexMessage(m) && (m.role === 'user' || m.role === 'assistant'))
     } finally {
       loadingIndex.value = false
     }
@@ -122,8 +122,8 @@ export function useUserMsgIndex(options: {
    * mark its row.
    *
    * Exposed as a lookup rather than an extra field on `userMsgIndexList`: the
-   * list is a straight copy of the API payload, and other consumers depend on
-   * that shape. Reading the anchors here keeps the rule shared with the chat
+   * filtered rows keep their API shape for other consumers.
+   * Reading the anchors here keeps the rule shared with the chat
    * area (both go through utils/btwAnchors) and stays reactive, since callers
    * pass a Vue-backed map.
    */
@@ -252,11 +252,15 @@ export function useUserMsgIndex(options: {
     if (messages.length === 0) return false
     let idx = messages.findIndex(m => m.id === currentActiveId)
     if (idx < 0) idx = 0
-    const next = direction === 'next'
-      ? (idx + 1) % messages.length
-      : (idx - 1 + messages.length) % messages.length
-    await jumpToUserMessage(messages[next] as { id: number | string })
-    return true
+    // The viewport anchor can itself be a notice. Walk the original timeline.
+    const step = direction === 'next' ? 1 : -1
+    for (let i = 0; i < messages.length; i++) {
+      idx = (idx + step + messages.length) % messages.length
+      if (!isIndexMessage(messages[idx])) continue
+      await jumpToUserMessage(messages[idx] as { id: number | string })
+      return true
+    }
+    return false
   }
 
   return {

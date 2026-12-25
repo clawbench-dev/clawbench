@@ -162,6 +162,19 @@ func TestGetLastUserMessageMeta_EmptyFilesArrayMeansNoAttachments(t *testing.T) 
 	require.False(t, hasFiles)
 }
 
+func TestGetLastUserMessageMeta_SkipsDelegate(t *testing.T) {
+	_, teardown := setupTestDBForRecommend(t)
+	defer teardown()
+
+	_, err := store.WriteExec(`INSERT INTO chat_history (session_id, project_id, role, content, backend, streaming, source, files)
+		VALUES ('lead', 'proj', 'user', 'my question', 'claude', 0, '', ''),
+		       ('lead', 'proj', 'user', 'internal result', 'claude', 0, 'delegate', '[{"path":"report.md"}]')`)
+	require.NoError(t, err)
+	plain, hasFiles := GetLastUserMessageMeta(context.Background(), "lead")
+	require.Equal(t, "my question", plain)
+	require.False(t, hasFiles)
+}
+
 func TestGetLastUserMessageMeta_SkipsStreamingAndQueued(t *testing.T) {
 	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()

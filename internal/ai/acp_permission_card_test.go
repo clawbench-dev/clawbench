@@ -182,6 +182,69 @@ func TestRequestPermission_AutoApproveOpensNoCard(t *testing.T) {
 	}
 }
 
+func TestRequestPermission_PluginHookPrecedesAutoApprove(t *testing.T) {
+	old := PermissionHook
+	t.Cleanup(func() { PermissionHook = old })
+	c, _ := newPermissionTestClient("delegate-member")
+	defer cardreq.Default().ResetForTest()
+	c.connRef.autoApprove = true
+	PermissionHook = func(ctx context.Context, session, kind, tool, input string) PermissionDecision {
+		require.Equal(t, "delegate-member", session)
+		return PermissionDeny
+	}
+	resp, err := c.RequestPermission(context.Background(), permissionRequest())
+	require.NoError(t, err)
+	require.NotNil(t, resp.Outcome.Selected)
+	assert.Equal(t, acp.PermissionOptionId("reject"), resp.Outcome.Selected.OptionId)
+	assert.Zero(t, cardreq.Default().Count())
+	resp, err = c.RequestPermission(context.Background(), permissionRequest(acp.PermissionOption{
+		Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow",
+	}))
+	require.NoError(t, err)
+	require.NotNil(t, resp.Outcome.Cancelled)
+
+	PermissionHook = func(context.Context, string, string, string, string) PermissionDecision {
+		return PermissionAskUser
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = c.RequestPermission(ctx, permissionRequest())
+	}()
+	waitPermissionCard(t, "delegate-member")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("escalated approval did not cancel")
+	}
+}
+
+// A hook decides on one request. It must not grant or refuse the later ones,
+// whatever order the agent lists its options in.
+func TestRequestPermission_HookPicksOneTimeOptions(t *testing.T) {
+	old := PermissionHook
+	t.Cleanup(func() { PermissionHook = old })
+	c, _ := newPermissionTestClient("delegate-member")
+	defer cardreq.Default().ResetForTest()
+	for decision, want := range map[PermissionDecision]acp.PermissionOptionId{
+		PermissionAllow: "once", PermissionDeny: "reject",
+	} {
+		PermissionHook = func(context.Context, string, string, string, string) PermissionDecision { return decision }
+		resp, err := c.RequestPermission(context.Background(), permissionRequest(
+			acp.PermissionOption{Name: "Always", Kind: acp.PermissionOptionKindAllowAlways, OptionId: "always"},
+			acp.PermissionOption{Name: "Once", Kind: acp.PermissionOptionKindAllowOnce, OptionId: "once"},
+			acp.PermissionOption{Name: "Never", Kind: acp.PermissionOptionKindRejectAlways, OptionId: "never"},
+			acp.PermissionOption{Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce, OptionId: "reject"},
+		))
+		require.NoError(t, err)
+		require.NotNil(t, resp.Outcome.Selected)
+		assert.Equal(t, want, resp.Outcome.Selected.OptionId)
+	}
+}
+
 // 没有会话归属的连接（connRef 没有 clawbench 会话）：取消，不留卡。
 func TestRequestPermission_NoSessionCancels(t *testing.T) {
 	cardreq.Default().ResetForTest()
@@ -338,4 +401,32 @@ func TestPermissionCardIDCarriesMemberAndToolCallID(t *testing.T) {
 	assert.True(t, strings.HasPrefix(a, "perm_"))
 	assert.Equal(t, "call_write_perm_1", permissionCardToolCallID(a), "underscores inside the tool call id survive")
 	assert.Equal(t, "", permissionCardToolCallID("not-a-perm-card"))
+}
+
+// Without a one-time option the hook's decision is not turned into a standing
+// one: an approval goes to the user, a refusal cancels the request.
+func TestRequestPermission_HookNeverPicksAlways(t *testing.T) {
+	old := PermissionHook
+	t.Cleanup(func() { PermissionHook = old })
+	c, _ := newPermissionTestClient("delegate-member")
+	defer cardreq.Default().ResetForTest()
+	always := []acp.PermissionOption{
+		{Name: "Always", Kind: acp.PermissionOptionKindAllowAlways, OptionId: "always"},
+		{Name: "Never", Kind: acp.PermissionOptionKindRejectAlways, OptionId: "never"},
+	}
+	PermissionHook = func(context.Context, string, string, string, string) PermissionDecision { return PermissionDeny }
+	resp, err := c.RequestPermission(context.Background(), permissionRequest(always...))
+	require.NoError(t, err)
+	require.NotNil(t, resp.Outcome.Cancelled)
+
+	PermissionHook = func(context.Context, string, string, string, string) PermissionDecision { return PermissionAllow }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = c.RequestPermission(ctx, permissionRequest(always...))
+	}()
+	waitPermissionCard(t, "delegate-member")
+	cancel()
+	<-done
 }

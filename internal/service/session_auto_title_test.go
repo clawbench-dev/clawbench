@@ -112,6 +112,9 @@ func TestCollectSessionUserMessages_IncludesCopiedHistory(t *testing.T) {
 	insertSessionWithTitle(t, "sess-collect", "t", TitleSourcePlaceholder)
 	insertAutoRenameUserMessage(t, 101, "sess-collect", "继承来的旧问题")
 	insertAutoRenameUserMessage(t, 102, "sess-collect", "分支上的新问题")
+	insertAutoRenameUserMessage(t, 103, "sess-collect", "internal result")
+	_, err := store.WriteExec(`UPDATE chat_history SET source = 'delegate' WHERE id = 103`)
+	require.NoError(t, err)
 
 	got := CollectSessionUserMessages("sess-collect", "")
 	assert.Equal(t, []string{"继承来的旧问题", "分支上的新问题"}, got)

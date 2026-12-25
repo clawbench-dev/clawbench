@@ -219,3 +219,33 @@ func TestServeAISessionUpdate_RenameMemberRowIgnored(t *testing.T) {
 		}
 	}
 }
+
+// Every delegation member has a connection of its own, so closing the lead has
+// to close them as well.
+func TestDelegateMemberConnectionsAreClosed(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	lead, err := service.CreateSession(env.ProjectDir, "claude", "lead", "claude", "", "default", store.SessionTypeChat)
+	require.NoError(t, err)
+	memberID, err := service.CreateSession(env.ProjectDir, "claude", "Writer", "claude", "", "default", store.SessionTypeDelegateMember)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET group_id = ? WHERE id = ?", lead, memberID)
+	require.NoError(t, err)
+
+	origTeardown := acpTeardown
+	t.Cleanup(func() { acpTeardown = origTeardown })
+	closed := make(chan string, 2)
+	acpTeardown = func(id string, _ bool) { closed <- id }
+	closeGroupMemberConns(lead)
+	select {
+	case id := <-closed:
+		assert.Equal(t, memberID, id)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the member connection was not closed")
+	}
+
+	_, err = store.WriteExec("ALTER TABLE chat_sessions RENAME TO hidden_sessions")
+	require.NoError(t, err)
+	closeGroupMemberConns(lead)
+	assert.Empty(t, closed)
+}

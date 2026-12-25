@@ -147,13 +147,14 @@ func (b *Broker) Request(ctx context.Context, sessionID, name, description, reas
 	// 自己 mint 卡片 id：先把「这张卡对应哪个凭证」记下来，再登记卡片。作答
 	// 只带卡片 id，这个顺序保证 Respond 永远不会早于记录（反过来先登记卡片，
 	// 用户在两步之间点了保存就会拿到 404）。
+	timeline := cardreq.TimelineSession(sessionID)
 	id := newID()
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return OutcomeUnavailable, ErrShuttingDown
 	}
-	b.open[id] = openCard{sessionID: sessionID, name: name, description: description}
+	b.open[id] = openCard{sessionID: timeline, name: name, description: description}
 	b.mu.Unlock()
 	defer b.forget(id)
 
@@ -163,11 +164,12 @@ func (b *Broker) Request(ctx context.Context, sessionID, name, description, reas
 	}
 	loc := i18n.LocalizerForLocale(model.Language)
 	_, out, err := cardreq.Default().Open(cardreq.OpenRequest{
-		CardID:    id,
-		SessionID: sessionID,
-		Tag:       cardTag,
-		Title:     i18n.T(loc, "SecretRequestTitle"),
-		Detail:    detail,
+		CardID:         id,
+		SessionID:      timeline,
+		OwnerSessionID: sessionID,
+		Tag:            cardTag,
+		Title:          i18n.T(loc, "SecretRequestTitle"),
+		Detail:         detail,
 		Data: map[string]any{
 			"name":        name,
 			"description": description,
@@ -199,7 +201,7 @@ func (b *Broker) Request(ctx context.Context, sessionID, name, description, reas
 		}
 	case <-ctx.Done():
 		// 调用方走了：卡片跟着取消，不能留在界面上等一个已经没人要的凭证。
-		cardreq.Default().Cancel(sessionID, id)
+		cardreq.Default().Cancel(timeline, id)
 		return OutcomeDeclined, ctx.Err()
 	}
 }

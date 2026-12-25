@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -274,11 +275,13 @@ var pushQueueSeq atomic.Int64
 
 // LaunchConfig configures a session execution launched from non-HTTP contexts.
 type LaunchConfig struct {
-	SessionID   string
-	ProjectPath string
-	BackendName string
-	AgentID     string
-	Message     string
+	memberMode, memberInstructions string
+	memberWorkspace                string
+	SessionID                      string
+	ProjectPath                    string
+	BackendName                    string
+	AgentID                        string
+	Message                        string
 	// Files are the message's attachments. They MUST be carried here: this
 	// engine builds its own prompt (executeStreamRunShared) and does not go
 	// through the handler's prompt builder, so omitting them silently drops
@@ -370,6 +373,7 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 			slog.String("session", sessionID))
 		return
 	}
+	cfg.RunCtx = ctx
 
 	// Counted BEFORE the goroutine is created, not on its first line: the run
 	// is in flight from the moment it is launched, and a goroutine that has
@@ -391,14 +395,12 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 		// interactive goroutine in internal/handler/chat.go.
 		defer sessionRunDone()
 
-		defer handleSessionPanic(cfg, sessionID)
-
-		// Single cleanup: removes the runner and cancels its context.
+		// Keep the claim through panic cleanup, which can finalize a row.
 		defer FinishClaimedSessionRun(ctx, sessionID)
+		defer handleSessionPanic(cfg, sessionID)
 		defer handleACPCleanup(sessionID, cfg.AgentID)
 
 		markDoneAndSendFinal := func(event ai.StreamEvent) {
-			SetSessionRunning(sessionID, false, true) // skip event — we emit directly
 			emitDrainEvent(sessionID, event)
 			// DingTalk/Feishu push — EmitSessionEvent is skipped above, so push
 			// must be triggered here for normal completion.
@@ -430,11 +432,13 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 			cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, drainResultOf(result))
 		}
 		RunDrainLoop(DrainConfig{
+			Owner:       ctx,
 			SessionID:   sessionID,
 			ProjectPath: cfg.ProjectPath,
 			BackendName: cfg.BackendName,
 			ExecuteRunWithMessage: func(msgID int64, row QueuedRow) DrainResult {
 				cfg.Message = row.Content
+				cfg.MessageID = msgID
 				// Carry the drained row's own attachments, replacing whatever the
 				// previous turn carried — otherwise turn N's files would be
 				// re-prefixed onto turn N+1's prompt.
@@ -468,6 +472,7 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 					// overwrites Message/Files when it dequeues the next real user
 					// message, so nothing leaks forward.
 					cfg.Message = prompt
+					cfg.MessageID = 0
 					cfg.Files = nil
 					res := executeStreamRunShared(ctx, cfg)
 					return DrainResult{
@@ -489,6 +494,7 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 				BackendName: cfg.BackendName,
 				RunTurn: func(prompt string) DrainResult {
 					cfg.Message = prompt
+					cfg.MessageID = 0
 					cfg.Files = nil
 					res := executeStreamRunShared(ctx, cfg)
 					return DrainResult{
@@ -578,6 +584,9 @@ type EnqueueStartConfig struct {
 //   - busy: the queued message is announced with queue_added (it has no
 //     chat_history row yet, so there is no message id).
 func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, err error) {
+	if IsDelegateMemberSession(cfg.SessionID) {
+		return false, 0, enqueueMemberChat(cfg)
+	}
 	// Sending always queues while a turn is running — for every backend.
 	//
 	// Mid-turn injection is NOT attempted here on purpose: joining the running
@@ -619,7 +628,14 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 		// Claim BY ID: a concurrent enqueue may have slipped an earlier row into
 		// the queue between our insert and the claim, and that earlier row
 		// belongs to the drain loop, not to this execution.
-		row, matMsgID, ok, cerr := ClaimByIDAndMaterialize(cfg.SessionID, queueRowID)
+		row, matMsgID, ok, cerr := runOwner{ctx: runCtx}.claimAndMaterialize(cfg.SessionID, "q.id = ?", []any{queueRowID}, false)
+		if errors.Is(cerr, errRunPaused) {
+			// Pause won after registration. The message is still accepted;
+			// reporting failure would invite the sender to post it twice.
+			FinishClaimedSessionRun(runCtx, cfg.SessionID)
+			emitQueuedMessage(cfg, effectiveQueueID)
+			return false, 0, nil
+		}
 		if cerr != nil || !ok {
 			// The row we just inserted is gone — a concurrent cancel/clear took
 			// it, or materializing it failed. Nothing to run; report failure so
@@ -633,7 +649,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 				slog.String("session", cfg.SessionID),
 				slog.Int64("queue_row_id", queueRowID),
 				slog.Any("error", cerr))
-			FinishSessionRun(cfg.SessionID)
+			FinishClaimedSessionRun(runCtx, cfg.SessionID)
 			return false, 0, fmt.Errorf("queued message could not be materialized")
 		}
 		// Announce the real user message so every device renders it inline.
@@ -665,6 +681,11 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 	// id, AddQueuedMessage generated one, and that stored id is what the later
 	// queue_drain/queue_inject events carry. Broadcasting the empty input would
 	// leave clients holding an entry they can never match or cancel.
+	emitQueuedMessage(cfg, effectiveQueueID)
+	return false, 0, nil
+}
+
+func emitQueuedMessage(cfg EnqueueStartConfig, effectiveQueueID string) {
 	ws.EmitToSession(cfg.SessionID, ai.StreamEvent{
 		Type: "queue_added",
 		QueueAdded: &ai.QueueAddedData{
@@ -675,7 +696,6 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 			Source:         cfg.Source,
 		},
 	})
-	return false, 0, nil
 }
 
 // EnqueueGroupMessage is the group counterpart of EnqueueAndMaybeStart, shared
@@ -750,7 +770,7 @@ func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, que
 		// session is not stranded as running with nothing consuming it.
 		slog.Warn("group: queued row vanished before materialize",
 			slog.String("session", sessionID), slog.Int64("queue_row_id", queueRowID), slog.Any("error", cerr))
-		FinishSessionRun(sessionID)
+		FinishClaimedSessionRun(runCtx, sessionID)
 		return false, fmt.Errorf("group queued message could not be materialized")
 	}
 	emitUserMessage(sessionID, matMsgID, row, false)
@@ -802,9 +822,12 @@ func handleSessionPanic(cfg LaunchConfig, sessionID string) {
 			slog.Any("panic", r),
 			slog.String("stack", string(debug.Stack())),
 		)
-		// Retire the runner and cancel its context together, so the session is
-		// not left running with nothing to cancel it.
-		FinishSessionRun(sessionID)
+		if staleRun(cfg.RunCtx, sessionID) || queuePaused(sessionID) {
+			if cfg.OnTurnDone != nil {
+				cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, DrainResult{CancelReason: cancelReasonUser})
+			}
+			return
+		}
 		// The run ended here (the panic unwound the drain loop before any of its
 		// terminal exits), so auto-cruise must not stay armed: nothing would ever
 		// run a confirmation round for it again, and the next message would
@@ -910,6 +933,9 @@ func drainResultOf(r streamRunResultShared) DrainResult {
 // Uses the correct SessionExecutor API: NewSessionExecutor(ctx, RunConfig) -> RunWithChannel(eventCh) -> Finalize(result, eventCh)
 func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResultShared {
 	fileDir := resolveFileDir(cfg.ProjectPath)
+	if cfg.memberWorkspace != "" {
+		fileDir = cfg.memberWorkspace
+	}
 
 	// Prefix the attachments onto the prompt. runTurn is the single turn
 	// implementation, but the prompt itself is built here, so the attachment
@@ -939,7 +965,7 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 
 	var opts []ChatRequestOption
 	// Bound the replayed history just before this turn's own user row. Launchers
-	// that materialized the row pass its id; the rest (restart resume, reaper)
+	// that materialized the row pass its id; the rest (restart resume, retries)
 	// only know that the newest row IS that message, so the fallback reads it
 	// back. Either way the built-in backend must not replay the question it is
 	// answering — the direct-send path has always done this, and every path that
@@ -954,21 +980,28 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 	if len(cfg.Files) > 0 {
 		opts = append(opts, WithTurnFiles(cfg.Files))
 	}
-	chatReq := BuildChatRequest(prompt, cfg.SessionID, cfg.ProjectPath, cfg.BackendName, agentID, "", "", "", fileDir, model.HasAttachmentEntries(cfg.Files), opts...)
+	if cfg.memberInstructions != "" && !ai.IsACPSlashCommand(cfg.Message) {
+		prompt = cfg.memberInstructions + "\n\n" + prompt
+	}
+	chatReq := BuildChatRequest(prompt, cfg.SessionID, cfg.ProjectPath, cfg.BackendName, agentID, "", "", cfg.memberMode, fileDir, model.HasAttachmentEntries(cfg.Files), opts...)
 
 	// The one AI-turn implementation — shared with the /api/ai/chat handler and
 	// the scheduler so a fix can no longer land in only one copy.
+	if !BeginSessionTurn(ctx, cfg.SessionID) {
+		return streamRunResultShared{cancelReason: cancelReasonUser}
+	}
 	res := runTurn(TurnSpec{
-		Ctx:             ctx,
-		Mode:            ModeInteractive,
-		ProjectPath:     cfg.ProjectPath,
-		BackendName:     cfg.BackendName,
-		SessionID:       cfg.SessionID,
-		AgentID:         agentID,
-		ChatReq:         chatReq,
-		FileDir:         fileDir,
-		DrainOnFinalize: true,
-		LocalizeError:   serviceLocalizeError,
+		Ctx:                    ctx,
+		Mode:                   ModeInteractive,
+		ProjectPath:            cfg.ProjectPath,
+		BackendName:            cfg.BackendName,
+		SessionID:              cfg.SessionID,
+		AgentID:                agentID,
+		ChatReq:                chatReq,
+		FileDir:                fileDir,
+		DrainOnFinalize:        true,
+		SuppressRecommendation: cfg.memberInstructions != "",
+		LocalizeError:          serviceLocalizeError,
 		// Carried so the executor can pin this turn's reply to the scheduled
 		// execution that posted the message (0 for the user's own turns).
 		ExecutionID: cfg.ExecutionID,

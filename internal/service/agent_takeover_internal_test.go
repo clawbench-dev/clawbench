@@ -224,3 +224,20 @@ func TestWriteTakeoverNotices_SkipsEmptySessionID(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM chat_history").Scan(&rows))
 	assert.Zero(t, rows, "a notice with no session id must not be written")
 }
+
+// A slash command only works at the very start of the prompt.
+func TestTurnAddendum(t *testing.T) {
+	previous := TurnPromptAddendum
+	t.Cleanup(func() { TurnPromptAddendum = previous })
+	TurnPromptAddendum = nil
+	assert.Equal(t, "hi", withTurnAddendum("hi", "lead"))
+	TurnPromptAddendum = func(id string) string {
+		if id == "lead" {
+			return "you lead"
+		}
+		return ""
+	}
+	assert.Equal(t, "you lead\n\nhi", withTurnAddendum("hi", "lead"))
+	assert.Equal(t, "hi", withTurnAddendum("hi", "other"))
+	assert.Equal(t, "/compact", withTurnAddendum("/compact", "lead"))
+}

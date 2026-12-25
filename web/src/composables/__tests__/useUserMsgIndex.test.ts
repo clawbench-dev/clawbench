@@ -113,6 +113,19 @@ describe('useUserMsgIndex — toggleUserMsgIndex', () => {
     vi.restoreAllMocks()
   })
 
+  it.each(['online', 'offline'])('excludes internal rows from the %s index', async mode => {
+    const notice = { id: 1, role: 'user', source: 'delegate', content: 'result' }
+    const reply = { id: 2, role: 'assistant', content: 'reply' }
+    const list = [notice, reply]
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    if (mode === 'offline') fetchSpy.mockRejectedValue(new Error('offline'))
+    else fetchSpy.mockResolvedValue({ ok: true, json: async () => ({ messages: list }) } as Response)
+    const { vm } = createComposable({ getMessages: () => list })
+    await vm.ensureIndexLoaded()
+    expect(vm.hasUserMessages).toBe(false)
+    expect(vm.userMsgIndexList).toEqual([reply])
+  })
+
   it('closes overlay when already open', async () => {
     const { vm } = createComposable()
     vm.drawer.open()
@@ -575,6 +588,19 @@ describe('useUserMsgIndex — jumpToAdjacentMessage', () => {
     el.querySelectorAll = vi.fn().mockReturnValue(items)
     return { el, items }
   }
+
+  it('skips delegate notices while retaining the original scroll targets', async () => {
+    const notice = { id: 2, role: 'user', source: 'delegate' }
+    const list = [{ id: 1, role: 'user' }, notice, { id: 3, role: 'assistant' }]
+    const { vm, messagesRef } = createComposable({ getMessages: () => list })
+    const { el, items } = makeListRef(3)
+    messagesRef.value = el
+    await vm.jumpToAdjacentMessage('next', 1)
+    await vm.jumpToAdjacentMessage('prev', 3)
+    expect(items[0].scrollIntoView).toHaveBeenCalledOnce()
+    expect(items[1].scrollIntoView).not.toHaveBeenCalled()
+    expect(items[2].scrollIntoView).toHaveBeenCalledOnce()
+  })
 
   it('jumps to the next message, including assistant messages', async () => {
     const { vm, messagesRef } = createComposable()

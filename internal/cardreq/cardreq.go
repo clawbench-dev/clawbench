@@ -19,6 +19,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"clawbench/internal/model"
@@ -213,6 +214,20 @@ func newCardID() string {
 		return "card-req-" + hex.EncodeToString([]byte(time.Now().Format("150405.000000")))
 	}
 	return "card-req-" + hex.EncodeToString(buf)
+}
+
+var timelineResolver atomic.Pointer[func(string) string]
+
+// SetTimelineResolver installs the lookup behind TimelineSession.
+func SetTimelineResolver(fn func(sessionID string) string) { timelineResolver.Store(&fn) }
+
+// TimelineSession maps a hidden session (a group, workflow or delegation member)
+// to the conversation the user is looking at, which is where its cards belong.
+func TimelineSession(sessionID string) string {
+	if fn := timelineResolver.Load(); fn != nil && *fn != nil {
+		return (*fn)(sessionID)
+	}
+	return sessionID
 }
 
 // Open registers a pending card. The returned channel receives exactly one

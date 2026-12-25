@@ -126,8 +126,8 @@ const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
  * 这张表是手写的，后端 `Groups()` 里出现而这里没有的组会整组落进「其他」——
  * 所以 `McpToolsDialog.test.ts` 有一条测试逐个比对两边（顺序也要一致）。
  */
-const GROUP_ORDER: McpToolGroup[] = [
-    'history', 'kb', 'usage', 'task', 'workflow', 'agent', 'skill', 'memory', 'mcp',
+const GROUP_ORDER: (McpToolGroup | 'delegate')[] = [
+    'history', 'kb', 'usage', 'task', 'workflow', 'delegate', 'agent', 'skill', 'memory', 'mcp',
     'profile', 'secret', 'device', 'proxy', 'browser', 'other',
 ]
 
@@ -143,9 +143,9 @@ function resetDraft() {
 }
 
 const groups = computed(() => {
-    const buckets = new Map<McpToolGroup, McpTool[]>()
+    const buckets = new Map<(typeof GROUP_ORDER)[number], McpTool[]>()
     for (const tool of tools.value) {
-        const g = (GROUP_ORDER.includes(tool.group) ? tool.group : 'other') as McpToolGroup
+        const g = GROUP_ORDER.includes(tool.group) ? tool.group : 'other'
         const arr = buckets.get(g) ?? []
         arr.push(tool)
         buckets.set(g, arr)

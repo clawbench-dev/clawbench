@@ -415,6 +415,27 @@ func TestAddChatMessage_AutoTitle(t *testing.T) {
 	assert.Equal(t, "This is my question about Go testing", title)
 }
 
+func TestAutoTitleSkipsMaterializedDelegateMessage(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "New Session")
+	const text = "Review results"
+	_, err := service.AddQueuedMessage("/project", "claude", sid, text, nil, "q-1", "", "delegate")
+	require.NoError(t, err)
+	_, _, claimed, err := service.ClaimNextAndMaterialize(sid)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	title, err := store.GetSessionTitle(sid)
+	require.NoError(t, err)
+	assert.Equal(t, "New Session", title)
+
+	// The same text typed by the user still earns the first automatic title.
+	_, err = service.AddChatMessage("/project", "claude", sid, "user", text, nil, false, "")
+	require.NoError(t, err)
+	title, err = store.GetSessionTitle(sid)
+	require.NoError(t, err)
+	assert.Equal(t, text, title)
+}
+
 // TestAddChatMessage_AutoTitleSkippedWhenUserRenamed verifies that a manual
 // rename performed before the first message survives the auto-title step.
 func TestAddChatMessage_AutoTitleSkippedWhenUserRenamed(t *testing.T) {
@@ -1819,6 +1840,40 @@ func TestGetLiveRunStates_ResolvesQuestionByIdOrder(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Empty(t, service.GetLiveRunStates(sid), "nothing streaming → no live run state")
+}
+
+func TestGetLiveRunStates_RecoversQuestionSource(t *testing.T) {
+	db := setupDB(t)
+	pid := store.ProjectIDForTest(t, "/project")
+	for _, source := range []string{"delegate", "scheduled"} {
+		t.Run(source, func(t *testing.T) {
+			sid := helperCreateSession(t, "/project", "claude", "Live Run")
+			// A later user row with identical text must not supply the source.
+			_, err := db.Exec(`INSERT INTO chat_history (project_id, session_id, role, content, streaming, source) VALUES
+				(?, ?, 'user', 'same text', 0, ?),
+				(?, ?, 'assistant', '', 1, ''),
+				(?, ?, 'user', 'same text', 0, '')`, pid, sid, source, pid, sid, pid, sid)
+			require.NoError(t, err)
+			_, claimed := service.TryClaimSessionRun(sid)
+			require.True(t, claimed)
+			t.Cleanup(func() { service.SetSessionRunning(sid, false, true) })
+
+			mgr := ws.NewManagerForTest()
+			sub := mgr.Subscribe(nil, &sync.Mutex{}, "late", "")
+			hub := mgr.StreamHub()
+			hub.SetStreamStateLookupFunc(service.GetLiveRunStates)
+			hub.Subscribe("late", sid)
+			hub.EmitLiveRunStateToClient("late", sid)
+			events := sub.GetBufferedEvents()
+			require.Len(t, events, 2)
+			question := events[0].Data.(ws.ChatStreamData)
+			require.Equal(t, "user_message", question.EventType)
+			assert.Equal(t, source, question.Payload.(map[string]any)["source"])
+			start := events[1].Data.(ws.ChatStreamData)
+			require.Equal(t, "stream_start", start.EventType)
+			assert.NotContains(t, start.Payload, "source")
+		})
+	}
 }
 
 // TestGetLiveRunStates_CarriesGroupSpeaker guards the group-chat switch-back

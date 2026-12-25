@@ -10,6 +10,7 @@ package all
 
 import (
 	"clawbench/internal/plugin/browser"
+	"clawbench/internal/plugin/delegate"
 	"clawbench/internal/plugin/forge"
 	"clawbench/internal/plugin/kb"
 	"clawbench/internal/plugin/live"
@@ -43,4 +44,5 @@ func RegisterAll(port int) {
 	pdftrans.Register()
 	browser.Register()
 	workflow.Register()
+	delegate.Register()
 }

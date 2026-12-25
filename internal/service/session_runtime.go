@@ -77,6 +77,11 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardI
 // (the goroutine already broadcast "completed"), so clients never see a stale
 // "cancelled" overwriting a terminal "completed".
 func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
+	// The user follows a delegation through its lead: a member's own turn ending
+	// must not pop up anywhere. An open member view hears it from the stream.
+	if turnTerminalStatus(status) && IsDelegateMemberSession(sessionID) {
+		return
+	}
 	mgr := ws.GetManager()
 
 	// The notification record must happen even with no manager to broadcast to
@@ -333,6 +338,9 @@ func EmitTurnAnsweredNotification(sessionID string) {
 // push to DingTalk/Feishu (deleting the pending event when the push lands, so
 // the Android replay does not notify the same answer twice).
 func pushSessionTerminal(sessionID, status string) {
+	if IsDelegateMemberSession(sessionID) {
+		return // see emitSessionEvent
+	}
 	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""
@@ -506,7 +514,7 @@ func GetLastUserMessageMeta(ctx context.Context, sessionID string) (plain string
 	var files string
 	err := store.ReadDB().QueryRowContext(
 		ctx,
-		"SELECT content, COALESCE(files, '') FROM chat_history WHERE session_id = ? AND role = 'user' AND streaming = 0 ORDER BY id DESC LIMIT 1",
+		"SELECT content, COALESCE(files, '') FROM chat_history WHERE session_id = ? AND role = 'user' AND streaming = 0 AND COALESCE(source, '') <> 'delegate' ORDER BY id DESC LIMIT 1",
 		sessionID,
 	).Scan(&content, &files)
 	if err != nil {
@@ -731,8 +739,7 @@ func TrySetSessionRunning(sessionID string) bool {
 // rows that are still queued. Returning the context with the claim removes the
 // window entirely.
 func TryClaimSessionRun(sessionID string) (ctx context.Context, created bool) {
-	ctx, created = tryClaimSessionRun(sessionID)
-	return ctx, created
+	return tryClaimSessionRun(sessionID)
 }
 
 func tryClaimSessionRun(sessionID string) (ctx context.Context, created bool) {
@@ -740,9 +747,6 @@ func tryClaimSessionRun(sessionID string) (ctx context.Context, created bool) {
 	if !created {
 		return ctx, false
 	}
-
-	// Reset the terminal-push guard so a new run of the same session can push again.
-	terminalPushDone.Delete(sessionID)
 
 	// Emit event so frontends know the session started running
 	EmitSessionEvent(sessionID, "running", false)
@@ -799,7 +803,7 @@ var turnSeq atomic.Uint64
 func RegisterSessionTurnCancel(sessionID string, cancel context.CancelFunc) uint64 {
 	id := turnSeq.Add(1)
 	registryMu.Lock()
-	if r, ok := registry[sessionID]; ok {
+	if r, ok := registry[sessionID]; ok && r.resume == nil {
 		r.turn = &sessionTurn{id: id, cancel: cancel}
 	}
 	// No runner means no execution to interrupt. Creating a runner here would
@@ -1010,6 +1014,22 @@ func GetCancelReason(sessionID string) string {
 		return ""
 	}
 	return reason
+}
+
+// PauseSession cancels execution while preserving queued turns for resume.
+func PauseSession(sessionID string) bool {
+	runner, ok := stopRunner(sessionID, EnsureConsumer)
+	if !ok {
+		return true
+	}
+	if runner.pause != nil {
+		runner.pause(errRunPaused)
+	} else if runner.cancel != nil {
+		runner.cancel()
+	}
+	ws.EmitToSession(sessionID, ai.StreamEvent{Type: statusCancelled})
+	EmitSessionEventWSOnly(sessionID, statusCancelled, false)
+	return true
 }
 
 // CancelSession cancels an ongoing AI stream for a session.

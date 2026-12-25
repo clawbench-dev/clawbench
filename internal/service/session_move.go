@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -116,6 +117,30 @@ func MoveSessionToProject(sessionID, targetProjectPath string, targetProjectID i
 	return moveChatToProject(sessionID, targetProjectID, sortOrder)
 }
 
+// ErrMoveDelegateBusy refuses to move a delegation with unfinished tasks.
+var ErrMoveDelegateBusy = errors.New("delegation has unfinished tasks")
+
+// delegateAgentUnavailable is chatAgentUnavailable for the members of a
+// delegation. It reads the snapshot: a member without a task has no session row.
+func delegateAgentUnavailable(leadID string, targetProjectID int64) (string, error) {
+	rows, err := store.ReadDB().Query(`SELECT DISTINCT json_extract(m.value, '$.agentId')
+		FROM delegate_sessions d, json_each(d.snapshot_json, '$.members') m WHERE d.session_id = ?`, leadID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var agentID string
+		if err := rows.Scan(&agentID); err != nil {
+			return "", err
+		}
+		if name := agentUnavailable(agentID, targetProjectID); name != "" {
+			return name, nil
+		}
+	}
+	return "", rows.Err()
+}
+
 // chatAgentUnavailable reports the agent a single conversation uses when that
 // agent cannot be used in the target project (empty otherwise), following the
 // same rule as unavailableMembers: a global agent is usable everywhere, a
@@ -128,14 +153,18 @@ func chatAgentUnavailable(sessionID string, targetProjectID int64) (string, erro
 	).Scan(&agentID); err != nil {
 		return "", fmt.Errorf("load session agent for move: %w", err)
 	}
+	return agentUnavailable(agentID, targetProjectID), nil
+}
+
+func agentUnavailable(agentID string, targetProjectID int64) string {
 	agent := model.GetAgent(agentID)
 	if agent == nil || agent.ProjectID == nil || *agent.ProjectID == targetProjectID {
-		return "", nil
+		return ""
 	}
 	if agent.Name != "" {
-		return agent.Name, nil
+		return agent.Name
 	}
-	return agent.ID, nil
+	return agent.ID
 }
 
 // moveChatToProject moves one single-agent conversation.
@@ -149,37 +178,37 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 		return false, &MoveAgentUnavailableError{Name: name}
 	}
 
+	// A delegation lead takes its members along. Each member row is a private
+	// conversation with its own messages and native session, so it moves the
+	// same way; left behind, it would keep working in the old directory.
+	members, err := ListDelegateMemberIDs(sessionID)
+	if err != nil {
+		return false, err
+	}
+	if name, err := delegateAgentUnavailable(sessionID, targetProjectID); err != nil {
+		return false, err
+	} else if name != "" {
+		return false, &MoveAgentUnavailableError{Name: name}
+	}
+	sessionIDs := append([]string{sessionID}, members...)
+
 	// Render the history BEFORE the transaction: it reads the messages this
 	// move is about to re-attribute, and the value is a plain string copy.
-	forkContext := BuildForkContext(sessionID)
+	forkContexts := make([]string, len(sessionIDs))
+	for i, id := range sessionIDs {
+		forkContexts[i] = BuildForkContext(id)
+	}
 
 	if err := moveInTransaction(func(tx *sql.Tx) error {
-		stateExpr := `CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END`
-		if forkContext == "" {
-			if _, err := tx.ExecContext(
-				context.Background(),
-				"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
-				targetProjectID, sortOrder, sessionID,
-			); err != nil {
-				return fmt.Errorf("move session: %w", err)
-			}
-		} else {
-			payload, err := json.Marshal(forkContext)
-			if err != nil {
-				return fmt.Errorf("encode moved session history: %w", err)
-			}
-			if _, err := tx.ExecContext(
-				context.Background(),
-				`UPDATE chat_sessions
-				    SET project_id = ?, sort_order = ?, external_session_id = '',
-				        context_state = json_set(`+stateExpr+`, '$.fork_context', json(?))
-				  WHERE id = ?`,
-				targetProjectID, sortOrder, string(payload), sessionID,
-			); err != nil {
-				return fmt.Errorf("move session: %w", err)
+		if err := checkDelegateMoveTx(tx, sessionID, members); err != nil {
+			return err
+		}
+		for i, id := range sessionIDs {
+			if err := moveChatRowTx(tx, id, forkContexts[i], targetProjectID, sortOrder); err != nil {
+				return err
 			}
 		}
-		if err := moveSessionRowsTx(tx, []string{sessionID}, targetProjectID); err != nil {
+		if err := moveSessionRowsTx(tx, sessionIDs, targetProjectID); err != nil {
 			return err
 		}
 		return clearProjectTagLinks(tx, sessionID)
@@ -187,8 +216,68 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 		return false, err
 	}
 
-	reattributeMovedRAG(sessionID, targetProjectID)
+	for _, id := range sessionIDs {
+		reattributeMovedRAG(id, targetProjectID)
+	}
 	return true, nil
+}
+
+// Check under the move's write lock because the scheduler can start work in
+// the old project. The count also catches a new member created since listing.
+func checkDelegateMoveTx(tx *sql.Tx, sessionID string, members []string) error {
+	var pending bool
+	var memberCount int
+	if err := tx.QueryRowContext(
+		context.Background(),
+		`SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running'))
+				OR EXISTS(SELECT 1 FROM delegate_batches WHERE lead_session_id = ? AND state = 'delivering')
+				OR EXISTS(SELECT 1 FROM queued_messages q JOIN chat_sessions m ON m.id=q.session_id
+					WHERE m.group_id=? AND m.session_type=?),
+			(SELECT COUNT(*) FROM chat_sessions WHERE group_id = ? AND session_type = ?)`,
+		sessionID, sessionID, sessionID, store.SessionTypeDelegateMember, sessionID, store.SessionTypeDelegateMember,
+	).Scan(&pending, &memberCount); err != nil {
+		return fmt.Errorf("check delegated tasks: %w", err)
+	}
+	if pending || memberCount != len(members) || (len(members) > 0 && IsSessionRunning(sessionID)) {
+		return ErrMoveDelegateBusy
+	}
+	for _, memberID := range members {
+		if IsSessionRunning(memberID) {
+			return ErrMoveDelegateBusy
+		}
+	}
+	return nil
+}
+
+// moveChatRowTx re-files one conversation row and drops its native session id.
+// Its rendered history, when there is any, is handed to the next turn instead.
+func moveChatRowTx(tx *sql.Tx, sessionID, forkContext string, targetProjectID int64, sortOrder int) error {
+	if forkContext == "" {
+		if _, err := tx.ExecContext(
+			context.Background(),
+			"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
+			targetProjectID, sortOrder, sessionID,
+		); err != nil {
+			return fmt.Errorf("move session: %w", err)
+		}
+		return nil
+	}
+	payload, err := json.Marshal(forkContext)
+	if err != nil {
+		return fmt.Errorf("encode moved session history: %w", err)
+	}
+	stateExpr := `CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END`
+	if _, err := tx.ExecContext(
+		context.Background(),
+		`UPDATE chat_sessions
+		    SET project_id = ?, sort_order = ?, external_session_id = '',
+		        context_state = json_set(`+stateExpr+`, '$.fork_context', json(?))
+		  WHERE id = ?`,
+		targetProjectID, sortOrder, string(payload), sessionID,
+	); err != nil {
+		return fmt.Errorf("move session: %w", err)
+	}
+	return nil
 }
 
 // moveGroupToProject moves a group timeline together with every member row.

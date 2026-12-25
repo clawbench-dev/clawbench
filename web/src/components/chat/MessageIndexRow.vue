@@ -51,7 +51,7 @@
           size="md"
         />
         <Bot v-else-if="msg.role === 'assistant'" :size="16" />
-        <Megaphone v-else-if="msg.role === 'system'" :size="16" />
+        <Megaphone v-else-if="msg.role === 'system' || delegated" :size="16" />
         <User v-else :size="16" />
       </span>
       <span class="msg-text" :class="{ 'msg-text--muted': isPlaceholder }" v-html="rowHighlight"></span>
@@ -80,8 +80,10 @@ import { assistantIndexText, formatIndexMsg } from '@/utils/userMsgIndexUtils.ts
 import { highlightText } from '@/utils/searchUtils'
 import { formatRelativeTime } from '@/utils/format.ts'
 import type { SpeakerIdentity } from '@/utils/speakerIdentity'
+import { delegateLabel } from '@/components/delegate/message'
 
 interface IndexMsg {
+  source?: string
   id?: number | string
   role?: string
   preview?: string
@@ -163,7 +165,9 @@ const isPlaceholder = computed(
  * cannot tell the glyphs apart. System rows (group membership events) get their
  * own label so they are never read as a user turn.
  */
+const delegated = computed(() => props.msg.role === 'user' && props.msg.source === 'delegate')
 const roleLabel = computed(() => {
+  if (delegated.value) return t(delegateLabel(props.msg.content))
   if (props.msg.role === 'assistant') return t('chat.messageList.conversationIndexRoleAssistant')
   if (props.msg.role === 'system') return t('chat.messageList.conversationIndexRoleSystem')
   return t('chat.messageList.conversationIndexRoleUser')
@@ -172,13 +176,13 @@ const roleLabel = computed(() => {
 /** The chip's role modifier class. A system row is neither user nor assistant. */
 const roleClass = computed(() => {
   if (props.msg.role === 'assistant') return 'role-assistant'
-  if (props.msg.role === 'system') return 'role-system'
+  if (props.msg.role === 'system' || delegated.value) return 'role-system'
   return 'role-user'
 })
 
 /** Row display text with the active query's matches wrapped in <mark>. */
 const rowHighlight = computed(() =>
-  highlightText(formatIndexMsg(props.msg, rowLabels.value), props.searchQuery),
+  highlightText(delegated.value ? roleLabel.value : formatIndexMsg(props.msg, rowLabels.value), props.searchQuery),
 )
 
 /** Tooltip/label for the /btw marker (icon-only, so the text must live here). */

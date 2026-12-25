@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"clawbench/internal/store"
-
+	"clawbench/internal/dbutil"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // Queued-message storage.
@@ -105,9 +105,8 @@ func newQueueID() string { return NewQueueID() }
 // touch chat_history: the message is materialized only when it is dequeued (or
 // injected mid-turn).
 //
-// The session title is still updated at enqueue time (the message is what the
-// user asked, so it should name the session even while it waits) via
-// applyAutoTitle, mirroring the old behavior of titling on the first message.
+// User requests can name a session while they wait. Internal delegate
+// deliveries must leave the title available for the first user request.
 //
 // A caller that passes an empty queueID gets a generated one, but it must NOT
 // rely on that: the stored id is what the later queue_drain/queue_inject events
@@ -117,8 +116,7 @@ func newQueueID() string { return NewQueueID() }
 //
 // Returns the queued_messages row id.
 func AddQueuedMessage(projectPath, backend, sessionID, content string, files []model.FileEntry, queueID, fallbackTitle string, source ...string) (int64, error) {
-	// source is variadic so the many existing callers stay untouched; only a
-	// non-user producer (an in-chat scheduled run) passes one.
+	// Non-user producers (scheduled runs and delegation) supply a source.
 	msgSource := ""
 	if len(source) > 0 {
 		msgSource = source[0]
@@ -172,6 +170,9 @@ func addQueuedMessage(projectPath, backend, sessionID, content string, files []m
 	if err != nil {
 		return 0, err
 	}
+	if msgSource == delegateMessageSource {
+		return rowID, nil
+	}
 
 	// Title the session now — the queued message is still the user's request,
 	// and a session whose first message is queued would otherwise stay "New
@@ -192,13 +193,17 @@ func addQueuedMessage(projectPath, backend, sessionID, content string, files []m
 	return rowID, nil
 }
 
+// Internal deliveries share storage and the consumer with the user's queue.
+// All user operations, including cancellation, must use the same projection.
+const userQueueFilter = "source <> 'delegate'"
+
 // claimQueuedRowTx selects the next queued row for a session and deletes it,
 // inside the caller's transaction. The SELECT and DELETE are guarded by the
 // global write mutex (held by store.WriteBegin), so two concurrent claimers can never
 // take the same row.
 //
 // orderClause / whereClause let the three public variants share this body:
-//   - next:   ORDER BY sort_order, id ASC LIMIT 1
+//   - next:   manual user order first, then internal deliveries in arrival order
 //   - by id:  WHERE id = ?
 //   - by qid: WHERE queue_id = ?
 //
@@ -217,7 +222,8 @@ func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (
 		query += " AND " + where
 		qargs = append(qargs, args...)
 	}
-	query += " ORDER BY q.sort_order ASC, q.id ASC LIMIT 1"
+	// Older clients could reorder internal rows. Ignore their sort_order.
+	query += ` ORDER BY q.source = 'delegate', CASE WHEN q.source <> 'delegate' THEN q.sort_order END, q.id LIMIT 1`
 
 	var row QueuedRow
 	var filesJSON sql.NullString
@@ -264,7 +270,7 @@ func materializeQueuedRowTx(tx *sql.Tx, row QueuedRow, injected bool) (int64, er
 	return msgID, err
 }
 
-// ClaimNextAndMaterialize claims the oldest queued message for a session and
+// ClaimNextAndMaterialize claims the next queued message for a session and
 // inserts it into chat_history in a single transaction. It returns the claimed
 // row and the new chat_history message id.
 //
@@ -272,24 +278,87 @@ func materializeQueuedRowTx(tx *sql.Tx, row QueuedRow, injected bool) (int64, er
 // real DB failure and must be treated as retryable by the drain loop, never as
 // "queue empty" — that would silently lose messages.
 func ClaimNextAndMaterialize(sessionID string) (QueuedRow, int64, bool, error) {
-	return claimAndMaterialize(sessionID, "", nil, false)
+	return runOwner{}.claimAndMaterialize(sessionID, "", nil, false)
 }
 
 // ClaimByIDAndMaterialize claims a specific queued_messages row by its table id.
 // Used when the caller already knows which row it inserted (idle-path enqueue).
 func ClaimByIDAndMaterialize(sessionID string, queueRowID int64) (QueuedRow, int64, bool, error) {
-	return claimAndMaterialize(sessionID, "q.id = ?", []any{queueRowID}, false)
+	return runOwner{}.claimAndMaterialize(sessionID, "q.id = ?", []any{queueRowID}, false)
 }
 
-// ClaimByQueueIDAndMaterialize claims a queued message by its client-generated
-// queue id. Used by mid-turn injection, which is addressed by the id the UI
-// holds. injected marks the materialized chat_history row as having joined the
-// running reply (see materializeQueuedRowTx).
+// ClaimByQueueIDAndMaterialize also supports internal delivery recovery by ID.
+// Only user-visible messages can join an existing reply.
 func ClaimByQueueIDAndMaterialize(sessionID, queueID string, injected bool) (QueuedRow, int64, bool, error) {
-	return claimAndMaterialize(sessionID, "q.queue_id = ?", []any{queueID}, injected)
+	if injected {
+		return claimQueuedForInjection(sessionID, queueID, true)
+	}
+	return runOwner{}.claimAndMaterialize(sessionID, "q.queue_id = ?", []any{queueID}, injected)
 }
 
-func claimAndMaterialize(sessionID, where string, args []any, injected bool) (QueuedRow, int64, bool, error) {
+// Split-reply backends inject with the history flag off, so the source
+// restriction belongs in the claim regardless of the flag.
+func claimQueuedForInjection(sessionID, queueID string, mergeOnly bool) (QueuedRow, int64, bool, error) {
+	return runOwner{}.claimAndMaterialize(sessionID, "q.queue_id = ? AND q."+userQueueFilter, []any{queueID}, mergeOnly)
+}
+
+// Check under the same write lock as pause/resume. The row alone cannot
+// identify an old owner that waited for the lock through BOTH operations.
+func (owner runOwner) queueBlockedTx(tx *sql.Tx, sessionID string) (bool, error) {
+	if staleRun(owner.ctx, sessionID) {
+		return true, nil
+	}
+	if QueuePaused == nil {
+		return false, nil
+	}
+	var paused bool
+	err := tx.QueryRowContext(context.Background(), `SELECT EXISTS(
+		SELECT 1 FROM delegate_pauses WHERE lead_session_id IN
+		(?, (SELECT lead_session_id FROM delegate_members WHERE session_id=?)))`, sessionID, sessionID).Scan(&paused)
+	return paused, err
+}
+
+// AddClaimedUserMessage persists a direct send only if the claim survived
+// until the write. A zero ID without an error sends it down the queue path.
+func AddClaimedUserMessage(owner context.Context, projectPath, backend, sessionID, content string, files []model.FileEntry, fallbackTitle string) (int64, error) {
+	if QueuePaused == nil {
+		return AddChatMessage(projectPath, backend, sessionID, "user", content, files, false, fallbackTitle)
+	}
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return 0, err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	blocked, err := runOwner{ctx: owner}.queueBlockedTx(tx, sessionID)
+	if err != nil || blocked {
+		return 0, err
+	}
+	var archived bool
+	if scanErr := tx.QueryRowContext(context.Background(), "SELECT archived FROM chat_sessions WHERE id=?", sessionID).Scan(&archived); scanErr != nil {
+		return 0, scanErr
+	}
+	if archived {
+		return 0, fmt.Errorf("cannot add message to archived session %s", sessionID)
+	}
+	id, titled, err := insertChatMessageTx(tx, projectID, backend, sessionID, "user", content, files, 0, fallbackTitle, "", false)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if titled {
+		ScheduleAutoRename(sessionID, content, files)
+	}
+	return id, nil
+}
+
+func (owner runOwner) claimAndMaterialize(sessionID, where string, args []any, injected bool) (QueuedRow, int64, bool, error) {
 	tx, err := store.WriteBegin()
 	if err != nil {
 		return QueuedRow{}, 0, false, err
@@ -297,6 +366,13 @@ func claimAndMaterialize(sessionID, where string, args []any, injected bool) (Qu
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 
+	blocked, err := owner.queueBlockedTx(tx, sessionID)
+	if err != nil || blocked {
+		if blocked && owner.ctx != nil {
+			err = errRunPaused
+		}
+		return QueuedRow{}, 0, false, err
+	}
 	row, ok, err := claimQueuedRowTx(tx, sessionID, where, args...)
 	if err != nil || !ok {
 		return QueuedRow{}, 0, false, err
@@ -358,40 +434,77 @@ func RequeueMaterialized(row QueuedRow, msgID int64) error {
 	return tx.Commit()
 }
 
-// ClearQueuedMessages deletes every queued message of a session. Used by
-// session cancel/force-cancel and rewind — cancel semantics are "drop the
-// queued messages", so they are truly removed and can never resurface.
+// ClearQueuedMessages drops user work only. Delegation may already have
+// marked its batch delivered and will not post a second copy.
 //
 // NOTE: this function only deletes rows — it does NOT emit queue_cancel.
 // Callers are responsible for emitting the WS event so other devices remove
 // their pending bubbles.
 func ClearQueuedMessages(sessionID string) error {
-	_, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ?", sessionID)
+	_, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND "+userQueueFilter, sessionID)
 	return err
 }
 
-// ClearQueuedMessagesAndNotify is ClearQueuedMessages plus the waiter wake-up.
-//
-// Every production path that drops a session's queue must use this one: a
-// producer blocked on one of those messages (an in-chat scheduled run) would
-// otherwise wait for a turn that can never happen, with no timeout. The plain
-// ClearQueuedMessages stays for callers that already hold the queue ids and
-// emit their own queue_cancel event.
+// ClearQueuedMessagesAndNotify drops user work on stop unless the session
+// was paused. Producers waiting on removed messages must be woken.
 func ClearQueuedMessagesAndNotify(sessionID string) error {
-	queueIDs, _ := GetQueuedQueueIDs(sessionID)
-	if err := ClearQueuedMessages(sessionID); err != nil {
-		return err
+	ids, err := deleteUserQueue(sessionID, &runOwner{})
+	if err == nil {
+		notifyQueuedMessagesDropped(ids)
 	}
-	notifyQueuedMessagesDropped(queueIDs)
-	return nil
+	return err
 }
 
-// GetQueuedQueueIDs returns the non-empty queue_ids of a session's queued
-// messages, oldest first. Used to emit queue_cancel with the exact ids.
+// ClearUserQueue handles explicit user deletion or rewind, just like deleting
+// a single queued message. It returns the exact IDs to broadcast.
+func ClearUserQueue(sessionID string) ([]string, error) {
+	ids, err := deleteUserQueue(sessionID, nil)
+	if err == nil {
+		notifyQueuedMessagesDropped(ids)
+	}
+	return ids, err
+}
+
+// clearRunQueue returns only the rows this drain actually deleted. A pause
+// must prevent both the deletion and any dropped-message notifications.
+func clearRunQueue(owner context.Context, sessionID string) ([]string, error) {
+	return deleteUserQueue(sessionID, &runOwner{ctx: owner})
+}
+
+func deleteUserQueue(sessionID string, run *runOwner) ([]string, error) {
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return nil, err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	if run != nil {
+		if blocked, checkErr := run.queueBlockedTx(tx, sessionID); checkErr != nil || blocked {
+			return nil, checkErr
+		}
+	}
+	ids, err := queuedQueueIDs(tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(context.Background(), "DELETE FROM queued_messages WHERE session_id = ? AND "+userQueueFilter, sessionID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetQueuedQueueIDs returns the non-empty IDs eligible for queue_cancel.
 func GetQueuedQueueIDs(sessionID string) ([]string, error) {
-	rows, err := store.ReadDB().QueryContext(
+	return queuedQueueIDs(store.ReadDB(), sessionID)
+}
+
+func queuedQueueIDs(q dbutil.Reader, sessionID string) ([]string, error) {
+	rows, err := q.QueryContext(
 		context.Background(),
-		"SELECT queue_id FROM queued_messages WHERE session_id = ? AND queue_id != '' ORDER BY sort_order ASC, id ASC",
+		"SELECT queue_id FROM queued_messages WHERE session_id = ? AND queue_id != '' AND "+userQueueFilter+" ORDER BY sort_order, id",
 		sessionID,
 	)
 	if err != nil {
@@ -409,7 +522,7 @@ func GetQueuedQueueIDs(sessionID string) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// GetQueuedCount returns the number of queued messages for a session.
+// GetQueuedCount includes internal deliveries so the consumer wakes for them.
 func GetQueuedCount(sessionID string) int {
 	var count int
 	_ = store.ReadDB().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM queued_messages WHERE session_id = ?", sessionID).Scan(&count)
@@ -427,7 +540,7 @@ var ErrQueueOrderMismatch = errors.New("queue order does not match the queued me
 
 // ReorderQueuedMessages rewrites the manual send order of a session's queue.
 //
-// orderedQueueIDs must be a permutation of the queue's current queue ids —
+// orderedQueueIDs must be a permutation of the user-visible queue ids —
 // same length, same members, no duplicates. Rows are written 1..N under the
 // write mutex, so a concurrent drain sees either the old order or the new one,
 // never a half-applied mix.
@@ -444,22 +557,9 @@ func ReorderQueuedMessages(sessionID string, orderedQueueIDs []string) error {
 
 	// Read the current order inside the same transaction: the comparison below
 	// and the updates must see one consistent snapshot.
-	rows, err := tx.QueryContext(context.Background(),
-		"SELECT queue_id FROM queued_messages WHERE session_id = ? ORDER BY sort_order ASC, id ASC", sessionID)
+	current, err := queuedQueueIDs(tx, sessionID)
 	if err != nil {
 		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var current []string
-	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			return scanErr
-		}
-		current = append(current, id)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return rowsErr
 	}
 
 	if !sameQueueIDs(current, orderedQueueIDs) {
@@ -468,7 +568,7 @@ func ReorderQueuedMessages(sessionID string, orderedQueueIDs []string) error {
 	for i, id := range orderedQueueIDs {
 		if _, uErr := tx.ExecContext(
 			context.Background(),
-			"UPDATE queued_messages SET sort_order = ? WHERE session_id = ? AND queue_id = ?",
+			"UPDATE queued_messages SET sort_order = ? WHERE session_id = ? AND queue_id = ? AND "+userQueueFilter,
 			i+1, sessionID, id,
 		); uErr != nil {
 			return uErr
@@ -495,14 +595,14 @@ func sameQueueIDs(a, b []string) bool {
 	return true
 }
 
-// GetQueuedMessages returns the queued messages of a session in send order.
+// GetQueuedMessages returns the user-visible queue in send order.
 func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
 		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? ORDER BY q.sort_order ASC, q.id ASC`,
+		  WHERE q.session_id = ? AND q.`+userQueueFilter+` ORDER BY q.sort_order, q.id`,
 		sessionID,
 	)
 	if err != nil {
@@ -527,13 +627,17 @@ func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 // CancelQueuedMessage deletes a single queued message by queue_id. The row is
 // truly removed so a canceled message can never resurface.
 func CancelQueuedMessage(sessionID, queueID string) error {
-	if _, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ?", sessionID, queueID); err != nil {
-		return err
+	_, err := CancelUserQueuedMessage(sessionID, queueID)
+	return err
+}
+
+// CancelUserQueuedMessage wakes a waiting producer only if its row was removed.
+func CancelUserQueuedMessage(sessionID, queueID string) (bool, error) {
+	removed, err := CancelQueuedMessageIfPresent(sessionID, queueID)
+	if removed {
+		notifyQueuedMessagesDropped([]string{queueID})
 	}
-	// Same reason as ClearQueuedMessagesAndNotify: a producer waiting on this
-	// exact message must be told it will never run.
-	notifyQueuedMessagesDropped([]string{queueID})
-	return nil
+	return removed, err
 }
 
 // CancelQueuedMessageIfPresent deletes one queued message and reports whether
@@ -543,7 +647,7 @@ func CancelQueuedMessage(sessionID, queueID string) error {
 // the message never started (nothing else to do), false means it was already
 // claimed and is running (the caller must cancel the session's turn instead).
 func CancelQueuedMessageIfPresent(sessionID, queueID string) (bool, error) {
-	res, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ?", sessionID, queueID)
+	res, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ? AND "+userQueueFilter, sessionID, queueID)
 	if err != nil {
 		return false, err
 	}
@@ -556,33 +660,39 @@ func CancelQueuedMessageIfPresent(sessionID, queueID string) (bool, error) {
 
 // GetQueuedMessage returns one queued message by its queue id.
 //
-// found=false means the row is gone (drained, injected, or cancelled). Callers
+// found=false means the row is gone or belongs to an internal delivery. Callers
 // use it to decide BEFORE writing whether an edit would leave the entry
 // unsendable, without having to read the row back out of an update.
 func GetQueuedMessage(sessionID, queueID string) (model.QueuedMessage, bool, error) {
 	if sessionID == "" || queueID == "" {
 		return model.QueuedMessage{}, false, nil
 	}
+	row, found, err := userQueuedRow(store.ReadDB(), sessionID, queueID)
+	if !found {
+		return model.QueuedMessage{}, false, err
+	}
+	return row.ToModel(), true, nil
+}
+
+func userQueuedRow(db dbutil.Reader, sessionID, queueID string) (QueuedRow, bool, error) {
 	var row QueuedRow
 	var filesJSON sql.NullString
-	err := store.ReadDB().QueryRowContext(
+	err := db.QueryRowContext(
 		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
-		   FROM queued_messages q
-		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? AND q.queue_id = ?`,
+		`SELECT id, queue_id, content, files, source, created_at
+		   FROM queued_messages WHERE session_id = ? AND queue_id = ? AND `+userQueueFilter,
 		sessionID, queueID,
-	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.SortOrder, &row.CreatedAt)
+	).Scan(&row.ID, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return model.QueuedMessage{}, false, nil
+		return QueuedRow{}, false, nil
 	}
 	if err != nil {
-		return model.QueuedMessage{}, false, err
+		return QueuedRow{}, false, err
 	}
 	if filesJSON.Valid && filesJSON.String != "" {
 		row.Files = unmarshalFilesJSON(filesJSON.String)
 	}
-	return row.ToModel(), true, nil
+	return row, true, nil
 }
 
 // UpdateQueuedMessage rewrites a still-queued message in place, addressed by
@@ -618,27 +728,9 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 
-	var row QueuedRow
-	var filesJSON sql.NullString
-	// Reuse the claim's projection so the returned row carries the same fields
-	// the queue API serves (project path, files, created_at) without a second
-	// read after the update.
-	qErr := tx.QueryRowContext(
-		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
-		   FROM queued_messages q
-		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? AND q.queue_id = ?`,
-		sessionID, queueID,
-	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.SortOrder, &row.CreatedAt)
-	if errors.Is(qErr, sql.ErrNoRows) {
-		return model.QueuedMessage{}, false, nil
-	}
-	if qErr != nil {
-		return model.QueuedMessage{}, false, qErr
-	}
-	if filesJSON.Valid && filesJSON.String != "" {
-		row.Files = unmarshalFilesJSON(filesJSON.String)
+	row, found, err := userQueuedRow(tx, sessionID, queueID)
+	if !found {
+		return model.QueuedMessage{}, false, err
 	}
 
 	// nil means "leave attachments alone" (a text-only edit); anything else —
@@ -679,7 +771,7 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	return row.ToModel(), true, nil
 }
 
-// loadQueuedParts reads every queued message of a session in queue
+// loadQueuedParts reads the user-visible messages of a session in queue
 // (sort_order) order. The caller must already hold the write mutex/transaction
 // so no drain can claim a row between this read and the delete that follows the
 // merge.
@@ -689,7 +781,7 @@ func loadQueuedParts(tx *sql.Tx, sessionID string) ([]QueuedRow, error) {
 		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? ORDER BY q.sort_order ASC, q.id ASC`,
+		  WHERE q.session_id = ? AND q.`+userQueueFilter+` ORDER BY q.sort_order, q.id`,
 		sessionID,
 	)
 	if err != nil {
@@ -726,7 +818,7 @@ func mergeQueuedFiles(parts []QueuedRow) []model.FileEntry {
 	return model.DedupeFileEntries(merged)
 }
 
-// MergeQueuedMessages collapses every queued message of a session into ONE
+// MergeQueuedMessages collapses a session's user-visible messages into ONE
 // queued message: the old rows are deleted and a single row carrying all the
 // text and attachments is inserted, in one transaction under the write mutex.
 //
@@ -868,7 +960,7 @@ func UpdateQueuedMessageQuoteNote(sessionID, queueID, quoteID, note string) ([]m
 	var filesJSON sql.NullString
 	if qErr := tx.QueryRowContext(
 		context.Background(),
-		"SELECT files FROM queued_messages WHERE session_id = ? AND queue_id = ?",
+		"SELECT files FROM queued_messages WHERE session_id = ? AND queue_id = ? AND "+userQueueFilter,
 		sessionID, queueID,
 	).Scan(&filesJSON); qErr != nil {
 		if errors.Is(qErr, sql.ErrNoRows) {
@@ -894,7 +986,7 @@ func UpdateQueuedMessageQuoteNote(sessionID, queueID, quoteID, note string) ([]m
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(context.Background(), "UPDATE queued_messages SET files = ? WHERE session_id = ? AND queue_id = ?", string(data), sessionID, queueID); err != nil {
+	if _, err := tx.ExecContext(context.Background(), "UPDATE queued_messages SET files = ? WHERE session_id = ? AND queue_id = ? AND "+userQueueFilter, string(data), sessionID, queueID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

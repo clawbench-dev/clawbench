@@ -212,7 +212,7 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 	rows, err := store.ReadDB().Query(
 		`SELECT h.id, h.role,
 		        CASE WHEN h.role = 'assistant' AND COALESCE(h.preview, '') <> '' THEN '' ELSE h.content END,
-		        h.files, h.created_at, COALESCE(h.agent_id, ''), COALESCE(h.preview, '')
+		        h.files, h.created_at, COALESCE(h.agent_id, ''), COALESCE(h.preview, ''), COALESCE(h.source, '')
 		 FROM chat_history h
 		 WHERE h.session_id = ? AND h.streaming = 0
 		 ORDER BY h.id ASC`,
@@ -227,7 +227,7 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 		var msg model.ChatMessage
 		var filesJSON sql.NullString
 		var storedPreview string
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &msg.AgentID, &storedPreview); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &msg.AgentID, &storedPreview, &msg.Source); err != nil {
 			return nil, err
 		}
 		if msg.Role == roleAssistant {
@@ -668,8 +668,7 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	if injected {
 		injectedInt = 1
 	}
-	// Variadic for the same reason as AddQueuedMessage: only the in-chat
-	// scheduled path tags its message, every other caller leaves it empty.
+	// Scheduled runs and delegation tag their messages. Manual input leaves this empty.
 	msgSource := ""
 	if len(source) > 0 {
 		msgSource = source[0]
@@ -697,7 +696,8 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	}
 
 	titled := false
-	if role == "user" {
+	// A delegate delivery must leave the placeholder for the first user input.
+	if role == "user" && msgSource != delegateMessageSource {
 		var err error
 		titled, err = maybeAutoTitleSessionTx(tx, sessionID, content, files, fallbackTitle)
 		if err != nil {
@@ -1280,6 +1280,43 @@ func GetOverviewSessions() ([]model.ChatSession, error) {
 		sessions = append(sessions, s)
 	}
 	return sessions, rows.Err()
+}
+
+// DecorateDelegates looks up all visible lead sessions in one query. A lead
+// waiting on a batch stays visible even after its own run has finished.
+func DecorateDelegates(sessions []model.ChatSession, running map[string]bool) {
+	index := map[string]int{}
+	ids := []string{}
+	for i, s := range sessions {
+		if s.AgentSource == "delegate" {
+			index[s.ID] = i
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) == 0 || !store.DBReady() {
+		return
+	}
+	raw, _ := json.Marshal(ids)
+	rows, err := store.ReadDB().Query(`SELECT s.session_id,s.group_name,p.lead_session_id IS NOT NULL,
+		EXISTS(SELECT 1 FROM delegate_batches b WHERE b.lead_session_id=s.session_id AND b.state!='delivered')
+		FROM delegate_sessions s LEFT JOIN delegate_pauses p ON p.lead_session_id=s.session_id
+		WHERE s.session_id IN (SELECT value FROM json_each(?))`, string(raw))
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		var paused, waiting bool
+		if rows.Scan(&id, &name, &paused, &waiting) == nil {
+			s := &sessions[index[id]]
+			s.DelegateGroup, s.DelegatePaused = name, paused
+			s.DelegateStandby = waiting && !paused && !running[id]
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("failed to read delegate session states", "err", err)
+	}
 }
 
 // GetSessionsPaged retrieves chat sessions with cursor-based pagination,
@@ -2332,6 +2369,23 @@ type ContextState struct {
 	// merging it into the usage snapshot would make a reconnecting client read
 	// an old turn's speed as part of the current window.
 	TokenRate *TokenRateStat `json:"tokenRate,omitempty"`
+}
+
+// InitialSessionSettings seeds explicit choices in the same transaction as
+// creation, before the first message can read the session.
+func InitialSessionSettings(modelID, effort, mode string, options map[string]string) (string, error) {
+	var state ContextState
+	if effort != "" {
+		state.ThinkingEffort = &ThinkingEffortPersist{CurrentID: effort, ModelID: modelID, UserPicked: true}
+	}
+	if mode != "" {
+		state.Mode = &ModeStatePersist{CurrentModeID: mode}
+	}
+	if len(options) > 0 {
+		state.ConfigOptions = &ConfigOptionsPersist{Values: options}
+	}
+	raw, err := json.Marshal(state)
+	return string(raw), err
 }
 
 // ConfigOptionsPersist is the DB-persisted form of the user's picks among the
@@ -3464,7 +3518,7 @@ func GetStreamingMessageID(sessionID string) int64 {
 // turn, and without the speaker the placeholder it creates is speakerless —
 // the group speaker header then stays missing for the rest of the turn (the
 // frontend's db_load merge can heal it only because it also adopts agentId;
-// see rebuildFromDb). QuestionFiles is filled for the same reason: the
+// see rebuildFromDb). QuestionFiles and QuestionSource travel with it because the
 // recovery user_message is the only payload a late subscriber gets for the
 // question bubble.
 func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
@@ -3491,7 +3545,7 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	// still open holds one connection per in-flight stream.
 	for i := range states {
 		var qID int64
-		var qContent string
+		var qContent, qSource string
 		var qFilesJSON sql.NullString
 		// `files` is read here because the recovery user_message is the ONLY
 		// thing a late subscriber gets for the question bubble: a client that
@@ -3500,11 +3554,12 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 		// payload is what builds the bubble. Without the attachments a queued
 		// image message rendered as text only.
 		if qErr := store.ReadDB().QueryRow(
-			"SELECT id, content, files FROM chat_history WHERE session_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
+			"SELECT id, content, files, COALESCE(source, '') FROM chat_history WHERE session_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
 			sessionID, states[i].MessageID,
-		).Scan(&qID, &qContent, &qFilesJSON); qErr == nil {
+		).Scan(&qID, &qContent, &qFilesJSON, &qSource); qErr == nil {
 			states[i].QuestionID = qID
 			states[i].QuestionContent = qContent
+			states[i].QuestionSource = qSource
 			if qFilesJSON.Valid && qFilesJSON.String != "" {
 				states[i].QuestionFiles = unmarshalFilesJSON(qFilesJSON.String)
 			}
@@ -3699,6 +3754,14 @@ func HardDeleteSession(sessionID string) error {
 	defer store.WriteUnlock()
 	defer tx.Rollback()
 
+	if err := HardDeleteSessionTx(tx, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// HardDeleteSessionTx lets delegation remove the archived member and its reports atomically.
+func HardDeleteSessionTx(tx *sql.Tx, sessionID string) error {
 	_, _ = tx.Exec("DELETE FROM chat_tool_calls WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id = ?", sessionID)
 	// Delete tts_summaries before chat_history (it references chat_history.id)
@@ -3734,14 +3797,15 @@ func HardDeleteSession(sessionID string) error {
 	// #48). Cascade them in the SAME transaction as the group row, before it is
 	// deleted (the group_id link points at the row being removed).
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	err := store.DeleteDelegateMembers(tx, "?", []any{sessionID})
+	if err != nil {
+		return err
+	}
 	// A group's undelivered private notes belong to the group; without this
 	// they would linger forever (the table has no FK to chat_sessions).
 	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id = ?", sessionID)
 	_, err = tx.Exec("DELETE FROM chat_sessions WHERE id = ?", sessionID)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 // ReplayMessage is a single message from a LoadSession replay, ready to persist.

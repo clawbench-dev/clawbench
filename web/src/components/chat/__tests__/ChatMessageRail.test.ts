@@ -119,6 +119,21 @@ describe('ChatMessageRail — renders the index as a numbered timeline', () => {
     expect(w.findAll('.msg-rail-row')[2].classes()).toContain('active')
   })
 
+  it('numbers visible rows and the pending reply without delegate notices', async () => {
+    const [user, reply] = rows(2)
+    const w = mountRail({
+      messages: [user, { ...user, id: 7, source: 'delegate' }, reply],
+      generating: true, activeId: reply.id,
+    })
+    const nodes = w.findAll('.msg-rail-node')
+    expect(nodes.map(n => n.find('.msg-index').text())).toEqual(['1', '2', '3'])
+    expect(w.findAll('.msg-rail-row')).toHaveLength(3)
+    expect(nodes[1].classes()).toContain('active')
+    expect(nodes[2].classes()).toContain('msg-rail-node--pending')
+    await nodes[1].trigger('click')
+    expect(w.emitted('select')?.[0]).toEqual([reply])
+  })
+
   it('renders nothing at all for an empty index', () => {
     const w = mountRail({ messages: [] })
     expect(w.find('.msg-rail').exists()).toBe(false)

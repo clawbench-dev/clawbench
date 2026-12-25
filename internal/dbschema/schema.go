@@ -762,6 +762,77 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_devices_local ON connection_dev
 CREATE INDEX IF NOT EXISTS idx_connection_devices_revoked_name ON connection_devices(revoked, name);
 `
 
+// DelegateDDL keeps group definitions independent of immutable session snapshots.
+const DelegateDDL = `
+CREATE TABLE IF NOT EXISTS delegate_groups (
+    id TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(project_id, name)
+);
+CREATE TABLE IF NOT EXISTS delegate_sessions (
+    session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS delegate_pauses (
+    lead_session_id TEXT PRIMARY KEY REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
+    resume_lead INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS delegate_members (
+    session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    lead_session_id TEXT NOT NULL REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    UNIQUE(lead_session_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS delegate_batches (
+    id TEXT PRIMARY KEY,
+    lead_session_id TEXT NOT NULL REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
+    state TEXT NOT NULL DEFAULT 'open',
+    queue_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS delegate_tasks (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES delegate_batches(id) ON DELETE CASCADE,
+    lead_session_id TEXT NOT NULL REFERENCES delegate_sessions(session_id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    member_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    task TEXT NOT NULL,
+    acceptance TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    result TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    warning TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_delegate_tasks_lead ON delegate_tasks(lead_session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_delegate_tasks_batch ON delegate_tasks(batch_id, status);
+`
+
+// DelegatePurgeDDL needs both the session and delegation schemas.
+const DelegatePurgeDDL = `
+-- A pooled SQLite connection may lack the per-connection foreign_keys pragma.
+-- Purge the reports on physical deletion even on such connections.
+CREATE TRIGGER IF NOT EXISTS delegate_purge_lead AFTER DELETE ON chat_sessions
+WHEN EXISTS (SELECT 1 FROM delegate_sessions WHERE session_id=OLD.id)
+BEGIN
+    DELETE FROM delegate_tasks WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_batches WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_pauses WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_members WHERE lead_session_id=OLD.id;
+    DELETE FROM delegate_sessions WHERE session_id=OLD.id;
+END;
+`
+
 // WorkflowsDDL is the workflow definition. The graph (nodes + edges + canvas
 // coordinates) is one JSON column: saving is a single-row update, a run
 // snapshot is a copy, and adding a node field never needs a migration.

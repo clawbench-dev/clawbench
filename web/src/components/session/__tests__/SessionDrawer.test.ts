@@ -50,8 +50,8 @@ const {
   },
   AgentSelectorDrawerStub: {
     name: 'AgentSelectorDrawer',
-    props: ['title', 'multiple', 'groupMode', 'workflowMode', 'hostId', 'confirmLabel', 'showModeSwitch'],
-    emits: ['switch-mode', 'select', 'update:hostId', 'update:open', 'pick-workflow', 'create-workflow'],
+    props: ['title', 'multiple', 'groupMode', 'workflowMode', 'delegateMode', 'hostId', 'confirmLabel', 'showModeSwitch'],
+    emits: ['switch-mode', 'select', 'update:hostId', 'update:open', 'pick-workflow', 'create-workflow', 'pick-delegate'],
     template: '<div class="agent-selector-drawer-stub" :data-title="title" :data-multiple="String(multiple)" :data-group-mode="String(groupMode)" :data-workflow-mode="String(workflowMode)" :data-host-id="hostId" :data-show-mode-switch="String(showModeSwitch)" />',
     methods: { preload: vi.fn(), open: vi.fn(), close: vi.fn() },
   },
@@ -95,6 +95,8 @@ const { mockStartWorkflowRun, mockSwitchSession, mockOpenChatPanel, mockToastSho
   mockToastShow: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', () => ({ startRun: mockStartWorkflowRun }))
+const { mockCreateDelegateSession } = vi.hoisted(() => ({ mockCreateDelegateSession: vi.fn() }))
+vi.mock('@/components/delegate/api', () => ({ createDelegateSession: mockCreateDelegateSession }))
 vi.mock('@/composables/useSessionIdentity', () => ({
   useSessionIdentity: () => ({ switchSession: mockSwitchSession, openChatPanel: mockOpenChatPanel }),
 }))
@@ -394,6 +396,64 @@ describe('SessionDrawer', () => {
   })
 
   describe('agent selector / create', () => {
+    it('creates a delegate session from the chosen group and forwards its identity', async () => {
+      const created = { sessionId: 'lead-1', agentId: 'agent-1', backend: 'cli', title: 'Team', model: '' }
+      mockCreateDelegateSession.mockResolvedValue(created)
+      const wrapper = mountDrawer()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'delegate')
+      await nextTick()
+      expect(selector.props('delegateMode')).toBe(true)
+      selector.vm.$emit('pick-delegate', 'group-1')
+      await flushPromises()
+      expect(mockCreateDelegateSession).toHaveBeenCalledWith('group-1')
+      expect(wrapper.emitted('create-delegate')).toEqual([[created]])
+      wrapper.unmount()
+    })
+    it('does not pull the user into a delegate session once the picker was closed', async () => {
+      let finish: (v: unknown) => void = () => {}
+      mockCreateDelegateSession.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      const wrapper = mountDrawer()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'delegate')
+      await nextTick()
+      selector.vm.$emit('pick-delegate', 'group-1')
+      selector.vm.$emit('update:open', false)
+      finish({ sessionId: 'lead-1' })
+      await flushPromises()
+      expect(wrapper.emitted('create-delegate')).toBeUndefined()
+      wrapper.unmount()
+    })
+    it('says why a delegate session could not be created and keeps the picker open', async () => {
+      mockCreateDelegateSession.mockRejectedValue(new Error('limit reached'))
+      const wrapper = mountDrawer()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'delegate')
+      await nextTick()
+      selector.vm.$emit('pick-delegate', 'group-1')
+      await flushPromises()
+      expect(mockToastShow).toHaveBeenCalledWith('limit reached', expect.objectContaining({ type: 'error' }))
+      expect(wrapper.emitted('create-delegate')).toBeUndefined()
+      expect(selector.props('delegateMode')).toBe(true)
+      wrapper.unmount()
+    })
+    it('does not follow a late delegate session after leaving and coming back', async () => {
+      let finish: (v: unknown) => void = () => {}
+      mockCreateDelegateSession.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      const wrapper = mountDrawer()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'delegate')
+      await nextTick()
+      selector.vm.$emit('pick-delegate', 'group-1')
+      selector.vm.$emit('switch-mode', 'single')
+      await nextTick()
+      selector.vm.$emit('switch-mode', 'delegate')
+      finish({ sessionId: 'lead-1' })
+      await flushPromises()
+      expect(wrapper.emitted('create-delegate')).toBeUndefined()
+      expect(selector.props('delegateMode')).toBe(true)
+      wrapper.unmount()
+    })
     it('opens the selector when multiple agents exist', async () => {
       const wrapper = mountDrawer()
       await flushPromises()

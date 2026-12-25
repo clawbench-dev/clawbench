@@ -144,11 +144,17 @@ export interface IndexRowLabels {
 /** A conversation-index row: role + content + attachments (legacy string[] or FileEntry-like objects). */
 type IndexMsg = {
   role?: string
+  source?: string
   preview?: string
   content?: string
   /** In-memory chat messages carry parsed blocks instead of raw JSON content. */
   blocks?: Array<{ type?: string; text?: string }>
   files?: Array<string | { path?: string }>
+}
+
+// Delegate notices belong to the timeline only. User text can be identical.
+export function isIndexMessage(msg: { source?: unknown }): boolean {
+  return !!msg && msg.source !== 'delegate'
 }
 
 /** Text of a message's text blocks, joined with spaces. Empty when there are none. */
@@ -196,6 +202,7 @@ export function formatIndexMsg(
   labels: IndexRowLabels,
   maxLen: number = INDEX_TEXT_MAX_LENGTH,
 ): string {
+  if (!isIndexMessage(msg)) return ''
   if (msg.role === 'assistant') {
     const text = assistantIndexText(msg)
     return text ? truncateIndexText(text, maxLen) : labels.noText
@@ -221,12 +228,12 @@ export function formatIndexMsg(
  *   - Attachment-only rows display the generic "[{labels.attachment}]" label;
  *     when provided it is also matched, so a user typing that visible label
  *     (e.g. "附件" / "Attachment") finds the row.
- *   - Empty/whitespace query matches everything (no filtering).
+ *   - Empty/whitespace query matches every visible index row.
  */
 export function matchIndexMsg(msg: IndexMsg, query: string, labels?: IndexRowLabels): boolean {
+  if (!isIndexMessage(msg)) return false
   const q = (query || '').trim().toLowerCase()
   if (!q) return true
-  if (!msg) return false
 
   // 1) Row text — same extraction the row displays.
   if (msg.role === 'assistant') {

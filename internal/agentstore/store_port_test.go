@@ -1270,6 +1270,22 @@ func TestGetAgentUsage_PlainGroupMemberCountsAsSession(t *testing.T) {
 	assert.Equal(t, 1, u.Total())
 }
 
+// A delegation member's conversation is hidden the same way. An agent used only
+// there must not look unused, or deleting it would skip the takeover.
+func TestGetAgentUsage_DelegateMemberCountsAsSession(t *testing.T) {
+	db := setupTestDBForAgents(t)
+	setupUsageSchema(t, db)
+	insertUsageSession(t, db, "lead", "other", "chat", 0)
+	insertUsageSession(t, db, "dm", "member", "delegate_member", 0)
+
+	u, err := agentstore.GetAgentUsage("member")
+	require.NoError(t, err)
+	assert.Equal(t, agentstore.AgentUsageCounts{Sessions: 1, Memberships: 1}, u)
+	all, err := agentstore.GetAllAgentUsage()
+	require.NoError(t, err)
+	assert.Equal(t, u, all["member"])
+}
+
 func TestGetAgentUsage_Empty(t *testing.T) {
 	db := setupTestDBForAgents(t)
 	setupUsageSchema(t, db)

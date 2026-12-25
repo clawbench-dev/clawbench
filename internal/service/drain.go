@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"runtime/debug"
 	"time"
@@ -51,6 +53,9 @@ func (r DrainResult) clean() bool {
 
 // DrainConfig holds the parameters for the drain loop.
 type DrainConfig struct {
+	// Owner is the claim that launched this loop. Group drains use their
+	// own orchestrator and leave this unset.
+	Owner       context.Context
 	SessionID   string
 	ProjectPath string
 	BackendName string
@@ -124,6 +129,13 @@ const maxDequeueRetries = 5
 // can inject persistent/transient failures into the drain loop.
 var dequeueQueuedMessage = ClaimNextAndMaterialize
 
+func dequeueForRun(owner context.Context, sessionID string) (QueuedRow, int64, bool, error) {
+	if owner == nil {
+		return dequeueQueuedMessage(sessionID)
+	}
+	return runOwner{ctx: owner}.claimAndMaterialize(sessionID, "", nil, false)
+}
+
 // emitUserMessage announces a user message that has just been materialized into
 // chat_history. It is the single source of a user bubble's content: queue_drain
 // carries no text/files and never creates a bubble, so a client can never render
@@ -152,17 +164,7 @@ func emitUserMessage(sessionID string, msgID int64, row QueuedRow, injected bool
 // removes pending bubbles, then send a terminal error event so the session
 // leaves the loading state with a visible failure instead of hanging.
 func abortDrain(cfg DrainConfig, cause error) {
-	queueIDs, _ := GetQueuedQueueIDs(cfg.SessionID)
-	_ = ClearQueuedMessagesAndNotify(cfg.SessionID)
-	if len(queueIDs) > 0 {
-		emitDrainEvent(cfg.SessionID, ai.StreamEvent{
-			Type: eventTypeQueueCancel,
-			QueueEvent: &ai.QueueEventData{
-				SessionID: cfg.SessionID,
-				QueueIDs:  queueIDs,
-			},
-		})
-	}
+	clearQueueAndEmitCancel(cfg)
 	slog.Error("drain: dequeue kept failing past retry window, aborting queue",
 		slog.String("session", cfg.SessionID),
 		slog.String("error", cause.Error()))
@@ -172,8 +174,10 @@ func abortDrain(cfg DrainConfig, cause error) {
 	})
 }
 
-// finishDrainRun ends the run: it turns auto-cruise back OFF (one-shot switch —
-// see DisarmCruiseOnRunEnd) and only then sends the terminal event.
+// finishDrainRun ends the run and turns auto-cruise back OFF once the whole
+// delegation group is idle. A lead may finish its own turn while a child is
+// still working, so the switch must stay armed for the lead run that consumes
+// the eventual delegated report.
 //
 // The order is load-bearing. Clients treat the terminal event as "the run is
 // over" and immediately re-read the session (GET /api/ai/chat for a chat, the
@@ -185,7 +189,23 @@ func abortDrain(cfg DrainConfig, cause error) {
 // error, empty — because each of them is "the run ended" from the user's point
 // of view.
 func finishDrainRun(cfg DrainConfig, event ai.StreamEvent) {
-	DisarmCruiseOnRunEnd(cfg.SessionID)
+	if staleRun(cfg.Owner, cfg.SessionID) || queuePaused(cfg.SessionID) {
+		return
+	}
+	if hasActiveDelegateWork(cfg.SessionID) {
+		slog.Info("cruise: kept armed, delegated work is still active",
+			slog.String("session", cfg.SessionID))
+	} else {
+		DisarmCruiseOnRunEnd(cfg.SessionID)
+	}
+	// Retire before the terminal WS event so a client reloading history
+	// sees idle. Never remove a replacement by session ID.
+	if cfg.Owner != nil {
+		FinishClaimedSessionRun(cfg.Owner, cfg.SessionID)
+	}
+	if staleRun(cfg.Owner, cfg.SessionID) {
+		return
+	}
 	cfg.MarkDoneAndSendFinal(event)
 }
 
@@ -197,9 +217,12 @@ func finishDrainRun(cfg DrainConfig, event ai.StreamEvent) {
 // the drain loop had already exited, so nothing would ever claim them and
 // the UI's queue entries could not be cancelled (ISS-239).
 func clearQueueAndEmitCancel(cfg DrainConfig) {
-	// Collect queue IDs before clearing for queue_cancel event
-	queueIDs, _ := GetQueuedQueueIDs(cfg.SessionID)
-	_ = ClearQueuedMessagesAndNotify(cfg.SessionID)
+	queueIDs, err := clearRunQueue(cfg.Owner, cfg.SessionID)
+	if err != nil {
+		slog.Error("drain: failed to clear queue", "session", cfg.SessionID, "err", err)
+		return
+	}
+	notifyQueuedMessagesDropped(queueIDs)
 
 	// Emit queue_cancel so frontend can immediately remove pending messages
 	if len(queueIDs) > 0 {
@@ -326,6 +349,11 @@ func shouldCruiseContinue(cfg DrainConfig, result DrainResult) bool {
 			slog.String("session", cfg.SessionID))
 		return false
 	}
+	if hasActiveDelegateWork(cfg.SessionID) {
+		slog.Info("cruise: skipped, delegated work is still active",
+			slog.String("session", cfg.SessionID))
+		return false
+	}
 	if !IsSessionRunning(cfg.SessionID) {
 		slog.Info("cruise: skipped, session no longer running",
 			slog.String("session", cfg.SessionID))
@@ -448,6 +476,9 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 	hooksDeclined := false
 
 	for {
+		if staleRun(cfg.Owner, cfg.SessionID) || queuePaused(cfg.SessionID) {
+			return
+		}
 		// Resume an abnormally terminated turn, or run the next single-chat
 		// cruise confirmation round, before deciding the loop is done. Both
 		// must run BEFORE drainHandleTerminal, which treats Err/Empty as
@@ -470,7 +501,10 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 
 		// Normal completion — claim the next queued message and materialize it
 		// into chat_history (id allocated now, before its reply).
-		row, msgID, ok, err := dequeueQueuedMessage(cfg.SessionID)
+		row, msgID, ok, err := dequeueForRun(cfg.Owner, cfg.SessionID)
+		if errors.Is(err, errRunPaused) {
+			return
+		}
 		if err != nil {
 			if !retryDequeueAfterError(cfg, &dequeueFailures, err) {
 				return
@@ -481,7 +515,7 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 			// The queue looks empty. Retire the runner: if a message arrived
 			// since we looked, retireRunner reports it and we keep going rather
 			// than exit and strand it.
-			if !retireRunner(cfg.SessionID) {
+			if !retireClaimedRunner(cfg.Owner, cfg.SessionID) {
 				continue
 			}
 			finishDrainRun(cfg, ai.StreamEvent{Type: eventTypeDone})
@@ -511,8 +545,7 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 		// Gated on a CLEAN completion: an interrupted or abnormally-terminated
 		// turn is not an answer worth announcing (the user cut it short, or it
 		// was abandoned), and `result` still holds that turn at this point.
-		if cfg.OnTurnAnswered != nil &&
-			result.CancelReason == "" && result.Err == "" && !result.Empty && result.AbnormalReason == "" {
+		if cfg.OnTurnAnswered != nil && result.clean() && !result.Empty {
 			cfg.OnTurnAnswered()
 		}
 
