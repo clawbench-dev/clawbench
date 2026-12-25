@@ -15768,7 +15768,7 @@ paths:
   /api/workflows/{id}/generate-name:
     post:
       tags: [Workflows]
-      summary: AI 自动命名工作流（返回候选名称，不落库）
+      summary: AI 自动命名工作流（返回候选名称，不落库）；优先参考第一次运行的用户输入，没跑过时用流程定义
       operationId: workflowsGenerateName
       responses:
         "200":

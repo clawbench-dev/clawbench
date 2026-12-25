@@ -134,6 +134,28 @@ func countRuns(workflowID string) int {
 	return n
 }
 
+// firstRunInput 返回某流程第一次运行时用户填的输入（自动命名优先参考它）。
+//
+// 按 started_at 升序、同一秒按插入顺序（rowid）取第一条非空的 input：用户
+// 第一次点「运行」时在「传给流程的输入」里写的那段话，就是他要这个流程做的事。
+// 没跑过、或每次都留空时返回 ""，调用方退回用流程定义命名。
+func firstRunInput(workflowID string) string {
+	if !dbReady() {
+		return ""
+	}
+	var input string
+	err := readDB().QueryRow(
+		`SELECT input FROM workflow_runs
+		  WHERE workflow_id = ? AND TRIM(input) != ''
+		  ORDER BY started_at ASC, rowid ASC LIMIT 1`,
+		workflowID,
+	).Scan(&input)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(input)
+}
+
 // StartRun 启动调度协程。同一运行重复调用是空操作（返回当前是否在跑）。
 func StartRun(run *Run) {
 	if run == nil || run.SessionID == "" {

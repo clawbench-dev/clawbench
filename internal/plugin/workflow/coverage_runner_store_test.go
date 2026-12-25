@@ -256,6 +256,26 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// 自动命名优先参考用户第一次运行时的输入：按 started_at 取最早那条非空的。
+func TestFirstRunInput(t *testing.T) {
+	useFixtureDB(t)
+
+	require.Equal(t, "", firstRunInput("wf_none"), "没跑过的流程没有首次输入")
+
+	g := lineGraph("a").normalized()
+	runs := []*Run{
+		{ID: "r2", WorkflowID: "wf_in", Snapshot: g, Input: "第二次输入", Status: RunSucceeded, StartedAt: "2026-01-02T00:00:00Z"},
+		{ID: "r0", WorkflowID: "wf_in", Snapshot: g, Input: "   ", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:00Z"},
+		{ID: "r1", WorkflowID: "wf_in", Snapshot: g, Input: " 第一次输入 ", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:01Z"},
+		{ID: "r3", WorkflowID: "wf_empty", Snapshot: g, Input: "", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:00Z"},
+	}
+	for _, r := range runs {
+		require.NoError(t, insertRun(r))
+	}
+	require.Equal(t, "第一次输入", firstRunInput("wf_in"))
+	require.Equal(t, "", firstRunInput("wf_empty"), "每次都留空时退回流程定义")
+}
+
 func TestTypesAndDBIO(t *testing.T) {
 	require.True(t, RunSucceeded.IsTerminal())
 	require.True(t, RunFailed.IsTerminal())

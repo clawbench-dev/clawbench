@@ -74,7 +74,15 @@ func generateWorkflowNameRoute(w http.ResponseWriter, r *http.Request, wf *Workf
 	if language == "" {
 		language = model.DefaultLanguage
 	}
-	name, err := summarize.GenerateWorkflowName(ctx, summarizer, workflowDefinitionText(wf), language)
+	// 自动命名优先参考用户第一次运行时的输入（用户自己说的话最能说明这个
+	// 流程是干什么的）；没跑过或每次输入都留空时，退回用流程定义命名。
+	var name string
+	var err error
+	if input := firstRunInput(wf.ID); input != "" {
+		name, err = summarize.GenerateWorkflowNameFromRequest(ctx, summarizer, input, language)
+	} else {
+		name, err = summarize.GenerateWorkflowName(ctx, summarizer, workflowDefinitionText(wf), language)
+	}
 	if err != nil {
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusInternalServerError, Msg: "生成名称失败：" + err.Error()})
 		return
