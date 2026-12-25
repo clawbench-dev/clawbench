@@ -168,17 +168,17 @@
         <div class="wf-cap-row">
           <span class="wf-cap-text">{{ t('settings.items.mcpAgentSection') }}</span>
           <span class="wf-cap-value" :title="mcpSummary">{{ mcpSummary || '—' }}</span>
-          <button type="button" class="fbtn wf-cap-btn" :disabled="readonly || !agentRef" @click="mcpDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+          <button type="button" class="fbtn wf-cap-btn" :disabled="!agentRef" @click="mcpDrawerOpen = true">{{ capActionLabel }}</button>
         </div>
         <div class="wf-cap-row">
           <span class="wf-cap-text">{{ t('settings.items.skillsAgentSection') }}</span>
           <span class="wf-cap-value" :title="skillsSummary">{{ skillsSummary || '—' }}</span>
-          <button type="button" class="fbtn wf-cap-btn" :disabled="readonly || !agentRef" @click="skillsDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+          <button type="button" class="fbtn wf-cap-btn" :disabled="!agentRef" @click="skillsDrawerOpen = true">{{ capActionLabel }}</button>
         </div>
         <div class="wf-cap-row">
           <span class="wf-cap-text">{{ t('settings.items.kbAgentSection') }}</span>
           <span class="wf-cap-value" :title="kbSummary">{{ kbSummary || '—' }}</span>
-          <button type="button" class="fbtn wf-cap-btn" :disabled="readonly || !agentRef || kbUnsupported" @click="kbDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+          <button type="button" class="fbtn wf-cap-btn" :disabled="!agentRef || kbUnsupported" @click="kbDrawerOpen = true">{{ capActionLabel }}</button>
         </div>
       </section>
 
@@ -200,9 +200,10 @@
       </div>
     </template>
 
-    <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agentRef as any" @close="mcpDrawerOpen = false" />
+    <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agentRef as any" :readonly="readonly" @close="mcpDrawerOpen = false" />
     <AgentSkillsDrawer
       :open="skillsDrawerOpen"
+      :readonly="readonly"
       :builtin="skillBuiltin"
       :others="skillRows"
       :project-path="skillsProjectPath"
@@ -216,6 +217,7 @@
     />
     <AgentKBDrawer
       :open="kbDrawerOpen"
+      :readonly="readonly"
       :rows="kbRows"
       :project-path="kbProjectPath"
       :loaded="kbLoaded"
@@ -351,6 +353,10 @@ const modeOptions = computed(() => {
 const mcpDrawerOpen = ref(false)
 const skillsDrawerOpen = ref(false)
 const kbDrawerOpen = ref(false)
+/** 只读（快照页 / 应用托管流程）时三行能力仍然能点开看，但只能看不能改。 */
+const capActionLabel = computed(() =>
+  props.readonly ? t('workflow.node.view') : t('workflow.node.configure'),
+)
 const hostApps = useHostApps()
 // 候选服务清单与设置页同一口径：内置 + 全局 + 这个智能体能看到的应用服务。
 const mcpServers = computed(() =>

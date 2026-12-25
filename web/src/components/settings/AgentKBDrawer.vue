@@ -17,6 +17,7 @@
         :chips="chips"
         :visible-count="selectableCollections.length"
         :saving="saving"
+        :readonly="readonly"
         @select="setVisible"
       >
         <template #search>
@@ -26,6 +27,7 @@
     </template>
 
     <template #banner>
+      <p v-if="readonly" class="kb-drawer__hint">{{ t('settings.items.capabilityReadonlyHint') }}</p>
       <p class="kb-drawer__hint">{{ t('settings.items.kbAgentNewAutoHint') }}</p>
       <p v-if="loaded && !projectPath" class="kb-drawer__hint">
         {{ t('settings.items.kbAgentNoProjectHint') }}
@@ -46,7 +48,7 @@
         :name="col.name"
         :description="col.description"
         :checked="col.selected === true"
-        :disabled="saving"
+        :disabled="readonly || saving"
         :badge="badgeOf(col)"
         :badge-tone="col.scope === 'global' ? 'accent' : 'app'"
         :trailing="t('settings.items.kbAgentDocCount', { count: col.doc_count })"
@@ -81,6 +83,8 @@ const props = defineProps<{
   saving: boolean
   error: string
   selectedCount: number
+  /** View-only (workflow snapshot): show the checklist, never write. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -131,6 +135,7 @@ function badgeOf(col: AgentKBRow): string {
 
 /** 全选 / 取消全选：只对当前过滤出来的那批生效。 */
 function setVisible(on: boolean) {
+  if (props.readonly) return
   const ids = selectableCollections.value.map((c) => c.id)
   if (ids.length === 0) return
   emit('bulk', ids, on)

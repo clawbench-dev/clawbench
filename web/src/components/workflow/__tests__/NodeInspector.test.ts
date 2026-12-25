@@ -176,4 +176,41 @@ describe('NodeInspector', () => {
     expect(card.text()).toContain('workflow.node.capabilities')
     expect(card.findAll('.wf-cap-row').length).toBe(3)
   })
+
+  // 只读（快照页）：三行能力的按钮仍可点开查看，文案换成「查看」。
+  it('keeps the capability buttons clickable in readonly mode and labels them view', async () => {
+    const node = {
+      id: 'n1',
+      type: 'agent',
+      name: '步骤一',
+      x: 0,
+      y: 0,
+      agentId: 'a1',
+      model: 'mock-pro',
+      prompt: '执行',
+      maxRetries: 0,
+      retryDelaySec: 2,
+      timeoutSec: 1800,
+    }
+    const wrapper = mount(NodeInspector, {
+      props: { node, prevNodes: [], readonly: true },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const buttons = wrapper.findAll('.wf-cap-btn')
+    expect(buttons.length).toBe(3)
+    expect(buttons.every((b) => !(b.element as HTMLButtonElement).disabled)).toBe(true)
+    expect(buttons[0].text()).toBe('workflow.node.view')
+    // 抽屉本身也带着只读标记打开
+    expect(wrapper.findComponent({ name: 'AgentMCPDrawer' }).props('readonly')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentSkillsDrawer' }).props('readonly')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentKBDrawer' }).props('readonly')).toBe(true)
+  })
 })

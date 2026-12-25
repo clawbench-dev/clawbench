@@ -22,6 +22,7 @@
         :chips="chips"
         :visible-count="selectableServers.length"
         :saving="saving"
+        :readonly="readonly"
         @select="setVisible"
       >
         <template #search>
@@ -31,6 +32,9 @@
     </template>
 
     <template #banner>
+      <div v-if="readonly" class="mcp-drawer__hint">
+        {{ t('settings.items.capabilityReadonlyHint') }}
+      </div>
       <div v-if="unsupported" class="mcp-drawer__banner mcp-drawer__banner--warn">
         <AlertCircle :size="13" />
         <span>{{ t('settings.items.mcpAgentUnsupported') }}</span>
@@ -57,7 +61,7 @@
         :key="srv.name"
         :name="srv.name"
         :checked="isMcpServerEnabled(agent, srv.name)"
-        :disabled="!transportSupported(srv.transport) || saving"
+        :disabled="readonly || !transportSupported(srv.transport) || saving"
         :dimmed="!transportSupported(srv.transport)"
         :badge="badgeOf(srv)"
         :badge-tone="srv.appId ? 'app' : 'accent'"
@@ -99,6 +103,8 @@ import { appLog } from '@/utils/appLog'
 const props = defineProps<{
   open: boolean
   agent: (McpPolicyAgent & { id: string; backend: string }) | null
+  /** View-only (workflow snapshot): show the checklist, never write. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -192,7 +198,7 @@ const showsSlowStartHint = computed(
 )
 
 async function save(payload: McpChecklistPayload) {
-  if (!props.agent || saving.value) return
+  if (!props.agent || saving.value || props.readonly) return
   saving.value = true
   error.value = ''
   try {
@@ -241,6 +247,7 @@ function toggle(srv: McpServerRow, checked: boolean) {
 
 /** 全选 / 取消全选：只对当前过滤出来的那批生效。 */
 function setVisible(on: boolean) {
+  if (props.readonly) return
   void save(buildChecklist((_o, set) => {
     for (const s of selectableServers.value) {
       set(s.name, on)

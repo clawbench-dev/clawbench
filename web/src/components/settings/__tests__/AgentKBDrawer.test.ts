@@ -100,4 +100,16 @@ describe('AgentKBDrawer', () => {
     const w = mountDrawer()
     expect(w.text()).toContain('以后新建的知识库会自动对所有专家生效')
   })
+
+  // 快照页里抽屉只读：能看清单，但勾不动、也不发 toggle/bulk。
+  it('readonly: boxes and bulk buttons are disabled, nothing is emitted', async () => {
+    const w = mountDrawer({ readonly: true })
+    const boxes = w.findAll('input[type="checkbox"]')
+    expect(boxes.length).toBe(2)
+    expect(boxes.every((b) => (b.element as HTMLInputElement).disabled)).toBe(true)
+    expect(w.find('[data-action="select-visible"]').attributes('disabled')).toBeDefined()
+    await w.find('[data-action="select-visible"]').trigger('click')
+    expect(w.emitted('bulk')).toBeFalsy()
+    expect(w.emitted('toggle')).toBeFalsy()
+  })
 })
