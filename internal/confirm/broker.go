@@ -43,6 +43,10 @@ var (
 	ErrDenied = errors.New("用户拒绝执行此操作")
 	// ErrCancelled：卡片被取消（回合结束、用户取消或服务退出）。
 	ErrCancelled = errors.New("确认已取消，操作未执行")
+	// ErrUnattended：这次调用属于一个无人值守在跑的会话（定时任务、工作流
+	// 无人值守运行、单聊/群聊的无人值守开关）。没人守着，需确认的动作一律
+	// 直接拒绝，不弹卡也不等待。
+	ErrUnattended = errors.New("当前会话处于无人值守模式，没人能确认这个操作，已拒绝；请改为不需要确认的做法或跳过它")
 )
 
 var defaultBroker = NewBroker()

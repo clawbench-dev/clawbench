@@ -95,6 +95,15 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 				http.StatusConflict, secretrequest.ErrUnattributed.Error(), secretrequest.ErrUnattributed))
 			return
 		}
+		// 无人值守：没人守着，凭证输入卡弹出来也没人填。直接拒绝，不弹卡、
+		// 不等 2 分钟——与需确认的 MCP 动作同一口径。
+		if confirm.SessionUnattended(sessionID) {
+			slog.Info("secret request: unattended session, refusing without asking",
+				"path", r.URL.Path, "session", sessionID)
+			model.WriteError(w, model.NewAppError(
+				http.StatusForbidden, secretrequest.ErrUnattended.Error(), secretrequest.ErrUnattended))
+			return
+		}
 	}
 
 	values, err := secretstore.ResolveAll()

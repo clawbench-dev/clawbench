@@ -160,7 +160,17 @@
 
 状态：**已实施**（见下方「实施记录」）。
 
-## 12. 实施记录
+## 12. 补充（2026-12-25，用户拍板）
+
+**无人值守时，需确认的 MCP 动作一律直接拒绝。**
+
+- 需确认清单在 `internal/confirm/rules.go`（删除、发邮件、改配置、写记忆、`secret_run`、扫局域网…），由 `confirm.Guard` 在 MCP 请求上拦下并弹确认卡等用户点。无人值守时没人能点，所以：**不弹卡、不等待，立刻返回 403**（`confirm.ErrUnattended`），模型拿到后按无人值守的提示词自己往下走。
+- 判定：`service.SessionIsUnattended(sessionID)`（`internal/service/cruise.go`）——先经 `ResolveTimelineSessionID` 把隐藏的成员行 / 节点行映射到用户在看的会话，再看三种来源：`cruise` 开关（单聊 / 群聊）、`workflow_runs.unattended`（工作流运行）、`GlobalScheduler.runningExecutions` 里是否有该会话的 AI 阶段执行（定时任务）。注入点：`confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)`（`cmd/server/main.go`）。
+- 同口径扩到 `secret_request` 的凭证输入卡（`internal/handler/secret_actions.go` + `secretrequest.ErrUnattended`，403），因为那张卡同样要人填。
+- 测试：`internal/confirm/middleware_test.go` 的 `TestGuardUnattendedRefusesWithoutAsking` / `TestGuardUnattendedIsPerSession`；`internal/service/cruise_test.go` 的 `TestSessionIsUnattended`。
+- 文档：`docs/spec/features/mcp.md`、`docs/spec/features/credential-vault.md`、`docs/user-guide/tasks.md`。
+
+## 13. 实施记录
 
 - 共享常量：`internal/service/cruise.go` 的 `UnattendedNoAskNote` / `UnattendedNudge`；工作流的 `unattendedNote` / `nodeNoAskNote` 由前者拼出来，`runner.go` 的敦促语改用 `service.UnattendedNudge`。
 - 工作流：`types.go` 加 `Node.AllowQuestion *bool` 与 `nodeAllowsQuestion`（缺省开），`allowQuestion` 从 `retiredNodeKeys` 移进 `nodeKeys`；`engine.go` 加 `noAskNoteFor` / `appendNoAskNote`（无人值守优先，其次节点开关），`nodeStart.AskAllowed`（与 `Interactive` 分开），`nodeAsked` 看节点开关；`runner.go` 的 `retryAfterAskUnattended` 改名 `retryAfterAskDisallowed`、`maxAskNudges = 2`，`res.Asked && st.AskAllowed` 才算等待。

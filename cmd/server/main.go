@@ -1964,6 +1964,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
 	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
 	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
+	// 无人值守（定时任务、工作流无人值守运行、单聊/群聊的无人值守开关）时
+	// 需确认的 MCP 动作一律直接拒绝：没人守着，弹卡也等不到人。
+	confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
 	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。

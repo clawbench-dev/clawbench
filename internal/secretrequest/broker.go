@@ -63,6 +63,10 @@ var (
 	// so there is nowhere to show the card. It is shown to the model as-is: the
 	// model has to stop asking and send the user to the vault instead.
 	ErrUnattributed = errors.New("无法确定这次请求属于哪个会话，所以没有弹出凭证卡片；请让用户在 设置 › 凭证 里手动添加这个凭证")
+	// ErrUnattended means the conversation is running unattended: nobody is
+	// there to fill in the credential card, so the request is refused instead of
+	// opening a card nobody will answer.
+	ErrUnattended = errors.New("当前会话处于无人值守模式，没人能填写凭证，已拒绝；请让用户在 设置 › 凭证 里手动添加这个凭证")
 	// ErrTimeout means the user did not answer in time.
 	ErrTimeout = errors.New("timed out waiting for the user")
 	// ErrCancelled means the card was cancelled before the user answered: the
