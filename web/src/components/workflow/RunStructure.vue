@@ -52,7 +52,7 @@
           </div>
           <div
             class="wf-structure-row"
-            :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running' }"
+            :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
             :data-status="row.status"
             :data-node-id="row.nodeId"
             :data-exec-id="row.execId"
@@ -247,6 +247,11 @@ function linkText(link: TimelineLink): string {
 function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
   if (n.sessionId === '') return
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: n.execId || '' })
+}
+
+/** 「等你回答」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+function isWaiting(status: NodeStatus): boolean {
+  return status === 'waiting_input'
 }
 
 function truncate(text: string, max = 200): string {

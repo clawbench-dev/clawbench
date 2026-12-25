@@ -172,3 +172,30 @@ describe('opening a snapshot with unsaved edits on the canvas (source contract)'
     expect(fn.indexOf('confirmLeave')).toBeLessThan(fn.indexOf('snapshotRunId.value = payload.runId'))
   })
 })
+
+describe('snapshot page paints the state of the run that was opened (source contract)', () => {
+  const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
+  const node = readWebFile('src/components/workflow/WorkflowNode.vue')
+
+  it('writes nodeStatuses of the opened run onto the nodes (not of other runs on the same snapshot)', () => {
+    // 状态来源只能是 props.snapshotRunId 这一次运行的 nodeStatuses
+    expect(canvas).toMatch(/runStatuses = run\.nodeStatuses/)
+    expect(canvas).toMatch(/if \(snapshotMode\.value\) applyRunStatuses\(runStatuses\)/)
+    expect(canvas).toMatch(/function applyRunStatuses[\s\S]*?data\.runStatus = s[\s\S]*?delete data\.runStatus/)
+    // 同一张快照被多条运行用过：不按快照去拉别人的状态，也不合并
+    expect(canvas).not.toContain('listWorkflowSnapshots(')
+    expect(canvas).toMatch(/if \(!snapshotMode\.value \|\| props\.snapshotRunId !== run\.id\) return/)
+  })
+
+  it('keeps polling the opened run only while it is still active', () => {
+    expect(canvas).toMatch(/snapshotActive = isActiveRun\(run\.status\)/)
+    expect(canvas).toMatch(/if \(snapshotMode\.value && snapshotActive\) scheduleSnapshotPoll\(\)/)
+    expect(canvas).toMatch(/if \(isActiveRun\(run\.status\)\) scheduleSnapshotPoll\(\)/)
+    expect(canvas).toContain('stopSnapshotPoll()')
+  })
+
+  it('the snapshot canvas node uses the shared waiting motion class', () => {
+    expect(node).toContain(`'wf-waiting-surface': isWaiting`)
+    expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'waiting_input'\)/)
+  })
+})

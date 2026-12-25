@@ -1,6 +1,6 @@
 <template>
   <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
-  <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running' }]">
+  <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running', 'wf-waiting-surface': isWaiting }]">
     <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
       <Bot class="wf-node-icon" :size="13" />
@@ -63,6 +63,8 @@ const { getAgent, getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
 // 状态/错误也挂在 data 上（Vue Flow 只透传 data/type/selected 等固定 props）。
 const status = computed(() => props.runStatus || ((props.data as FlowNodeData & { runStatus?: string })?.runStatus ?? ''))
+/** 「等你回答」：整张节点卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+const isWaiting = computed(() => status.value === 'waiting_input')
 const errorMessage = computed(() => props.errorText || ((props.data as FlowNodeData & { errorText?: string })?.errorText ?? ''))
 const hasError = computed(() => !!errorMessage.value)
 function backendOf(id: string) {

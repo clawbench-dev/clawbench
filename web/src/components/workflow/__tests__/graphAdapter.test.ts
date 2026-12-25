@@ -134,3 +134,23 @@ describe('condition prompt normalization', () => {
     expect(byId.get('e2')!.condition).toEqual({ type: 'prompt', prompt: '留' })
   })
 })
+
+describe('runStatus is a snapshot-only paint mark, never part of the saved graph', () => {
+  it('strips runStatus when converting flow nodes back to the server graph', () => {
+    const graph = flowToGraph(
+      [
+        {
+          id: 'a',
+          type: 'workflowNode',
+          position: { x: 0, y: 0 },
+          data: { id: 'a', type: 'agent', name: '步骤', agentId: 'ag', prompt: 'p', runStatus: 'waiting_input' },
+        },
+      ] as never,
+      [],
+    )
+    expect((graph.nodes[0] as unknown as Record<string, unknown>).runStatus).toBeUndefined()
+    // 其余节点字段照旧保留
+    expect(graph.nodes[0].id).toBe('a')
+    expect(graph.nodes[0].prompt).toBe('p')
+  })
+})

@@ -60,6 +60,33 @@
     }
 }
 
+/* ==========================================================================
+   「等你回答 / 等待确认」的呼吸闪烁 — 与「正在执行」同一套动效语言（同在
+   workflow-running.css，只在结构视图的节点行挂，画布上不画运行状态）。
+
+   - .wf-waiting-surface：整张卡片在警告橙上缓慢呼吸（底色 + 边框一起明暗），
+     1.2s 与顶部状态条那个脉动小圆点同节奏；不动尺寸、不位移，不会让相邻行跳动。
+   - 只给 waiting_input / waiting_approval 用，running 走上面的扫光，两者互斥。
+
+   同样刻意不响应 prefers-reduced-motion：这是「在等你」唯一的动感通道。
+   ========================================================================== */
+
+.wf-waiting-surface {
+    position: relative;
+    animation: wf-waiting-breathe 1.2s ease-in-out infinite;
+}
+
+@keyframes wf-waiting-breathe {
+    0%, 100% {
+        background-color: var(--bg-secondary);
+        border-color: color-mix(in srgb, var(--color-warning, #e08a00) 40%, var(--border-color));
+    }
+    50% {
+        background-color: color-mix(in srgb, var(--color-warning, #e08a00) 16%, var(--bg-secondary));
+        border-color: var(--color-warning, #e08a00);
+    }
+}
+
 /* 状态点/状态文字已经表达了「正在跑」，但「正在执行」的动效是唯一区分
    「在跑」与「卡住」的动感通道：与 BusyBar、会话行底边彗星、加载环同一口径，
    刻意不响应 prefers-reduced-motion（Windows「减少动画」打开时它也必须照常动）。 */

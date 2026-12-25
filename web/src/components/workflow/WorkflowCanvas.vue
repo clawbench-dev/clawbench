@@ -52,10 +52,12 @@ import {
   generateWorkflowName,
   getRun,
   getWorkflow,
+  isActiveRun,
   issuesFromError,
   saveWorkflow,
   startRun,
   type CheckIssue,
+  type NodeStatus,
   type WorkflowScope,
   type WorkflowEdge,
   type WorkflowGraph,
@@ -167,6 +169,48 @@ const appOwned = ref(false)
 const snapshotMode = computed(() => !!props.snapshotRunId)
 /** 快照页顶部的说明：快照时间（那次运行的开始时间）。 */
 const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null)
+
+/**
+ * 快照页的节点状态：来自**打开这次快照的那条运行**（props.snapshotRunId）的
+ * `nodeStatuses`，写到节点 data 的 `runStatus` 上，画布节点才能显示「运行中 /
+ * 等你回答」的动效。同一张快照可能被多条运行用过，这里只认这一次运行，不混用。
+ * 运行还没结束时每 3 秒静默刷新一次状态。
+ */
+const SNAPSHOT_POLL_MS = 3000
+let snapshotPollTimer = 0
+
+function stopSnapshotPoll() {
+  if (snapshotPollTimer) clearTimeout(snapshotPollTimer)
+  snapshotPollTimer = 0
+}
+
+function applyRunStatuses(statuses?: Record<string, NodeStatus>) {
+  for (const n of nodes.value) {
+    const data = n.data as FlowNodeData
+    const s = statuses?.[n.id]
+    if (s) data.runStatus = s
+    else delete data.runStatus
+  }
+}
+
+function scheduleSnapshotPoll() {
+  stopSnapshotPoll()
+  if (!snapshotMode.value || !props.snapshotRunId) return
+  snapshotPollTimer = window.setTimeout(async () => {
+    snapshotPollTimer = 0
+    if (!snapshotMode.value || !props.snapshotRunId) return
+    try {
+      const run = await getRun(props.snapshotRunId)
+      // 运行期间用户可能已经切去别的快照页：回来时核对一次再落状态。
+      if (!snapshotMode.value || props.snapshotRunId !== run.id) return
+      applyRunStatuses(run.nodeStatuses)
+      if (isActiveRun(run.status)) scheduleSnapshotPoll()
+    } catch (err) {
+      appLog.w(TAG, 'poll snapshot run failed', err)
+      scheduleSnapshotPoll()
+    }
+  }, SNAPSHOT_POLL_MS)
+}
 /** 编辑相关的锁定：来自应用的流程、以及快照页，都只读。 */
 const locked = computed(() => appOwned.value || snapshotMode.value)
 /** 「历史快照」侧边面板（只在编辑页有）。 */
@@ -274,6 +318,8 @@ async function load() {
   loadError.value = false
   try {
     let graph: WorkflowGraph
+    let runStatuses: Record<string, NodeStatus> | undefined
+    let snapshotActive = false
     if (snapshotMode.value) {
       // 快照页：图的来源就是那次运行冻结的快照（流程后来删了也还能看）。
       const run = await getRun(props.snapshotRunId || '')
@@ -282,6 +328,9 @@ async function load() {
       snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
       autoApprove.value = !!graph.autoApprove
       appOwned.value = false
+      // 只认打开这次快照的那条运行的状态（同一张快照被多条运行用过，不混用）。
+      runStatuses = run.nodeStatuses
+      snapshotActive = isActiveRun(run.status)
     } else {
       const detail = await getWorkflow(props.workflowId)
       name.value = detail.name
@@ -295,6 +344,8 @@ async function load() {
     suppressDirty = true
     nodes.value = flow.nodes
     edges.value = flow.edges
+    // 快照页：把这次运行的节点状态挂到节点 data 上（画布节点据此显示动效）。
+    if (snapshotMode.value) applyRunStatuses(runStatuses)
     await nextTick()
     suppressDirty = false
     dirty.value = false
@@ -304,6 +355,9 @@ async function load() {
     edgeErrors.value = {}
     // 快照页只读：不拉检查清单，也不在图上画错误标记。
     if (!snapshotMode.value) await refreshIssues()
+    // 快照页那条运行还没结束：静默轮询它的节点状态，动效才会跟着走。
+    stopSnapshotPoll()
+    if (snapshotMode.value && snapshotActive) scheduleSnapshotPoll()
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
     // 载入新图：撤销/重做从这里重新起算，上一张图的历史不能撤回来。
@@ -602,6 +656,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  stopSnapshotPoll()
   clearTimeout(fitTimer)
   clearTimeout(historyTimer)
   ro?.disconnect()
@@ -1105,6 +1160,7 @@ defineExpose({ requestBack, confirmLeave })
           :node="selectedNodeData"
           :prev-nodes="prevNodes"
           :readonly="locked"
+          :run-status="selectedNodeData.runStatus"
           @delete="deleteSelected"
         />
         <div v-else class="wf-inspector-empty">

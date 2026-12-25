@@ -46,6 +46,21 @@ describe('workflow running motion', () => {
     expect(structureSfc).toContain("import '@/assets/workflow-running.css'")
   })
 
+  it('breathes the waiting row (等你回答) with the shared waiting class', () => {
+    // 用户要求：等待用户操作的那一行卡片要有显眼的闪烁动效，不能只是静态橙色文字。
+    expect(css).toMatch(/\.wf-waiting-surface\s*\{[\s\S]*?animation:\s*wf-waiting-breathe/)
+    expect(css).toMatch(/@keyframes wf-waiting-breathe/)
+    expect(structureSfc).toContain(`'wf-waiting-surface': isWaiting(row.status)`)
+    expect(structureSfc).toMatch(/function isWaiting\([\s\S]*?waiting_input/)
+  })
+
+  it('breathes the waiting node on the read-only snapshot canvas too', () => {
+    // 只读快照页现在也会把「打开的那条运行」的节点状态挂到节点上，画布节点
+    // 复用同一套等待动效（同一个类，不另写动画）。
+    expect(nodeSfc).toContain(`'wf-waiting-surface': isWaiting`)
+    expect(nodeSfc).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'waiting_input'/)
+  })
+
   it('does not opt out its own animation in either component', () => {
     // 动效只能有一份声明，组件 scoped 块里出现同名 keyframes 就是漂移
     expect(nodeSfc).not.toMatch(/@keyframes[\s\S]*?wf-running/)

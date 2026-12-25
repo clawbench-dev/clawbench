@@ -17,8 +17,9 @@ import type {
 import i18n from '@/i18n'
 import { useAgents } from '@/composables/useAgents'
 
-/** 节点 `data` 里放的就是服务端节点字段（除 x/y）。 */
-export type FlowNodeData = Omit<WorkflowNode, 'x' | 'y'>
+/** 节点 `data` 里放的就是服务端节点字段（除 x/y）。`runStatus` 只存在于只读
+ *  快照页（来自那次运行的 nodeStatuses），不是图的一部分、不会被保存。 */
+export type FlowNodeData = Omit<WorkflowNode, 'x' | 'y'> & { runStatus?: string }
 
 export const CURRENT_GRAPH_VERSION = 1
 
@@ -124,6 +125,9 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
       // 清，dirty 快照就跟着变了——「刚保存完又显示未保存」。这里剥掉。
       const nodeData = { ...(n.data as FlowNodeData & { errorText?: string }) }
       delete nodeData.errorText
+      // runStatus 是只读快照页按某次运行画上去的临时标记（跟 errorText 一样
+      // 不属于图）：不剥掉，保存时会带上未知键，而且切状态会把「未保存」点亮。
+      delete nodeData.runStatus
       return {
         ...nodeData,
         id: n.id,
