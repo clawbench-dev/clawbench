@@ -37,7 +37,7 @@ func ensureWorkflowTarget(projectPath, workflowID string) error {
 	if err != nil {
 		return err
 	}
-	if workflowProjectID != projectID {
+	if workflowProjectID != projectID && workflowProjectID != 0 {
 		return fmt.Errorf("workflow belongs to another project")
 	}
 	return nil

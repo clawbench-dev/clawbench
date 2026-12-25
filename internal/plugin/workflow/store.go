@@ -18,6 +18,33 @@ type sqlScanner interface {
 	Scan(dest ...any) error
 }
 
+// 流程的作用域：项目只属于当前项目，全局对所有项目可见（project_id = 0）。
+const (
+	ScopeProject = "project"
+	ScopeGlobal  = "global"
+)
+
+// Scope 返回这条流程的作用域。应用自带的流程与 project_id = 0 的流程都是全局的。
+func (w *Workflow) Scope() string {
+	if w.ProjectID == 0 || w.SourceApp != "" {
+		return ScopeGlobal
+	}
+	return ScopeProject
+}
+
+// parseScope 把请求里的 scope 解析成落库的 project_id：global → 0，
+// project → 调用方项目 id；未知值报 400。
+func parseScope(scope string, callerProjectID int64) (int64, error) {
+	switch scope {
+	case ScopeProject:
+		return callerProjectID, nil
+	case ScopeGlobal:
+		return 0, nil
+	default:
+		return 0, errInvalidGraph(Issue{Message: "scope 只能是 project 或 global"})
+	}
+}
+
 // Workflow 是 workflows 的一行。Graph 已解析（含默认值补齐）。
 type Workflow struct {
 	ID          string
@@ -184,15 +211,16 @@ func insertWorkflow(w *Workflow) error {
 	return err
 }
 
-// updateWorkflow 整体保存一张图（单行更新）。
-func updateWorkflow(id string, name, description string, g Graph) error {
+// updateWorkflow 整体保存一张图（单行更新）。projectID 是落库的作用域归属
+// （0 = 全局，否则是项目 id）。
+func updateWorkflow(id, name, description string, g Graph, projectID int64) error {
 	gj, err := marshalGraph(g)
 	if err != nil {
 		return err
 	}
 	res, err := writeExec(
-		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, updated_at = ? WHERE id = ?`,
-		name, description, gj, now(), id,
+		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, project_id = ?, updated_at = ? WHERE id = ?`,
+		name, description, gj, projectID, now(), id,
 	)
 	if err != nil {
 		return err
@@ -208,10 +236,10 @@ func getWorkflow(id string) (*Workflow, error) {
 
 // listWorkflows 按项目列流程，最近更新的在前。
 //
-// 应用自带的工作流（source_app 非空）是全局的：每个项目都列出来。
+// 全局流程（project_id = 0，含应用自带的工作流）每个项目都列出来。
 func listWorkflows(projectID int64) ([]*Workflow, error) {
 	rows, err := readDB().Query(
-		`SELECT `+workflowCols+` FROM workflows WHERE project_id = ? OR source_app <> '' ORDER BY updated_at DESC, id`,
+		`SELECT `+workflowCols+` FROM workflows WHERE project_id = ? OR project_id = 0 OR source_app <> '' ORDER BY updated_at DESC, id`,
 		projectID,
 	)
 	if err != nil {

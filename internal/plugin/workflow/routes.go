@@ -54,6 +54,8 @@ type workflowSummary struct {
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
+	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
+	Scope     string `json:"scope"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
 }
@@ -118,6 +120,8 @@ type workflowDetail struct {
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
+	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
+	Scope     string `json:"scope"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
 }
@@ -203,6 +207,7 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
 			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
 			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
+			Scope:     wf.Scope(),
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 		}
 		if rb, ok := lastRuns[wf.ID]; ok {
@@ -218,6 +223,8 @@ type workflowInput struct {
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	Graph       *Graph  `json:"graph"`
+	// Scope 缺省（或空）时：新建 = project（项目），更新 = 保持原作用域。
+	Scope *string `json:"scope"`
 }
 
 func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string) {
@@ -247,7 +254,15 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 	if in.Description != nil {
 		desc = *in.Description
 	}
-	wf := &Workflow{ID: newID("wf"), ProjectID: projectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
+	scopeProjectID := projectID
+	if in.Scope != nil && *in.Scope != "" {
+		scopeProjectID, err = parseScope(*in.Scope, projectID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	}
+	wf := &Workflow{ID: newID("wf"), ProjectID: scopeProjectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
 	if err := insertWorkflow(wf); err != nil {
 		writeWorkflowError(w, r, err)
 		return
@@ -281,12 +296,12 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
 		}
-		updateWorkflowRoute(w, r, wf, true)
+		updateWorkflowRoute(w, r, project, wf, true)
 	case http.MethodPatch:
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
 		}
-		updateWorkflowRoute(w, r, wf, false)
+		updateWorkflowRoute(w, r, project, wf, false)
 	case http.MethodDelete:
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
@@ -330,7 +345,7 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 	}
 }
 
-func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, replaceGraph bool) {
+func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, replaceGraph bool) {
 	var in workflowInput
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -346,6 +361,19 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, r
 	if in.Description != nil {
 		desc = *in.Description
 	}
+	scopeProjectID := wf.ProjectID
+	if in.Scope != nil && *in.Scope != "" {
+		callerID, err := store.ProjectIDForPath(project)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		scopeProjectID, err = parseScope(*in.Scope, callerID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	}
 	if in.Graph != nil {
 		g = in.Graph.normalized()
 		if issues := validateGraph(g); len(issues) > 0 {
@@ -356,7 +384,7 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, r
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
 		g = wf.Graph
 	}
-	if err := updateWorkflow(wf.ID, name, desc, g); err != nil {
+	if err := updateWorkflow(wf.ID, name, desc, g, scopeProjectID); err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
@@ -401,8 +429,8 @@ func loadOwnedWorkflow(w http.ResponseWriter, r *http.Request, project, id strin
 		writeWorkflowError(w, r, err)
 		return nil, false
 	}
-	// 应用自带的工作流是全局的（project_id=0），哪个项目都能读、能运行。
-	if wf.ProjectID != projectID && wf.SourceApp == "" {
+	// 全局流程（project_id=0，含应用自带的工作流）哪个项目都能读、能运行。
+	if wf.ProjectID != projectID && wf.ProjectID != 0 {
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusForbidden, Msg: "workflow belongs to another project"})
 		return nil, false
 	}
@@ -431,6 +459,7 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
 		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
 		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
+		Scope:     wf.Scope(),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
 }

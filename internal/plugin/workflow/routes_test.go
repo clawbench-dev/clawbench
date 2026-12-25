@@ -256,6 +256,73 @@ func TestRoutes_ProjectIsolation(t *testing.T) {
 	require.Empty(t, list.Workflows)
 }
 
+// 作用域：默认局部（只有本项目可见），可以改成全局（所有项目可见、可运行、可改）。
+func TestRoutes_WorkflowScope(t *testing.T) {
+	useRouteFixtureDB(t)
+	dirA, dirB := newProjectDir(t), newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 默认局部。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "A", "graph": workflowGraph()}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.Equal(t, ScopeProject, created.Scope, "新建流程默认局部")
+
+	// 别的项目看不到。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var list struct {
+		Workflows []workflowSummary `json:"workflows"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Workflows)
+
+	// 改成全局（PATCH 只带 scope，不动图）。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirA, map[string]any{"scope": "global"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var patched workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &patched))
+	require.Equal(t, ScopeGlobal, patched.Scope)
+	require.Len(t, patched.Graph.Nodes, 3, "只改作用域不动图")
+
+	// 现在另一个项目能看到、能读、能改。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Workflows, 1)
+	require.Equal(t, ScopeGlobal, list.Workflows[0].Scope)
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"name": "改名后"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// 改回局部：归属落到当前项目（dirB），dirA 再也看不到。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"scope": "project"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirA, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Workflows)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 新建时直接指定全局。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "G", "graph": workflowGraph(), "scope": "global"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var globalDetail workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &globalDetail))
+	require.Equal(t, ScopeGlobal, globalDetail.Scope)
+
+	// 非法作用域 400。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"scope": "everywhere"}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "X", "graph": workflowGraph(), "scope": "everywhere"}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
 func TestRoutes_RunsListAndDetail(t *testing.T) {
 	useRouteFixtureDB(t)
 	project := newProjectDir(t)

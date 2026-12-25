@@ -65,7 +65,8 @@ func startTaskRun(req service.WorkflowTaskRequest) (service.WorkflowTaskStart, e
 	if err != nil {
 		return service.WorkflowTaskStart{}, err
 	}
-	if wf.ProjectID != projectID {
+	// 全局流程（project_id=0）任何项目都能绑定定时任务。
+	if wf.ProjectID != projectID && wf.ProjectID != 0 {
 		return service.WorkflowTaskStart{}, errors.New("workflow belongs to another project")
 	}
 	run, err := CreateRun(StartParams{

@@ -21,6 +21,7 @@ const {
   mockDuplicateWorkflow,
   mockRenameWorkflow,
   mockGenerateWorkflowName,
+  mockSetWorkflowScope,
   mockPrompt,
   mockConfirm,
   mockToastShow,
@@ -31,6 +32,7 @@ const {
   mockDuplicateWorkflow: vi.fn(),
   mockRenameWorkflow: vi.fn(),
   mockGenerateWorkflowName: vi.fn(),
+  mockSetWorkflowScope: vi.fn(),
   mockPrompt: vi.fn(),
   mockConfirm: vi.fn(),
   mockToastShow: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     duplicateWorkflow: mockDuplicateWorkflow,
     renameWorkflow: mockRenameWorkflow,
     generateWorkflowName: mockGenerateWorkflowName,
+    setWorkflowScope: mockSetWorkflowScope,
   }
 })
 
@@ -81,6 +84,7 @@ function summary(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
     nodeCount: 3,
     edgeCount: 2,
     agents: ['codebuddy', 'ghost-agent'],
+    scope: 'project',
     updatedAt: '2026-12-23T00:00:00Z',
     ...overrides,
   }
@@ -222,5 +226,39 @@ describe('WorkflowList', () => {
     await (wrapper.vm as unknown as { reload: () => Promise<void> }).reload()
     await flushPromises()
     expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
+  })
+
+  it('toggles the scope badge on a card and saves immediately', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    mockSetWorkflowScope.mockResolvedValue(undefined)
+    const wrapper = mountList()
+    await flushPromises()
+
+    const badge = wrapper.find('[data-role="workflow-scope-toggle"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toContain('workflow.list.scopeProject')
+    expect(badge.classes()).not.toContain('is-global')
+
+    await badge.trigger('click')
+    await flushPromises()
+    expect(mockSetWorkflowScope).toHaveBeenCalledWith('wf-1', 'global')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('workflow.list.scopeGlobal')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').classes()).toContain('is-global')
+    // 点胶囊不能打开画布。
+    expect(wrapper.emitted('open')).toBeUndefined()
+
+    // 再点一次改回局部。
+    await wrapper.find('[data-role="workflow-scope-toggle"]').trigger('click')
+    await flushPromises()
+    expect(mockSetWorkflowScope).toHaveBeenLastCalledWith('wf-1', 'project')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('workflow.list.scopeProject')
+  })
+
+  it('keeps the app badge instead of a scope toggle for app-provided flows', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ sourceApp: 'app-x' })])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.find('.wf-app-badge').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').exists()).toBe(false)
   })
 })

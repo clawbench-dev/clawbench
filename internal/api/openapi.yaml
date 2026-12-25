@@ -15680,18 +15680,23 @@ paths:
   /api/workflows:
     get:
       tags: [Workflows]
-      summary: 工作流列表
+      summary: 工作流列表（本项目 + 全局流程）
       operationId: workflowsList
       responses:
         "200":
-          description: 工作流列表
+          description: 工作流列表（每行带 scope：project / global）
     post:
       tags: [Workflows]
       summary: 新建工作流
       operationId: workflowsCreate
+      description: |
+        可选 scope：project（项目，只属于当前项目，默认）或 global（全局，所有项目可见）。
+        缺省按项目创建。
       responses:
         "200":
           description: 新建成功
+        "400":
+          description: 图或作用域不合法
   /api/workflows/{id}:
     get:
       tags: [Workflows]
@@ -15714,11 +15719,12 @@ paths:
           description: 图不合法，details 带节点/边 id
     patch:
       tags: [Workflows]
-      summary: 局部更新（改名 / 改描述 / 带图时保存图）
+      summary: 局部更新（改名 / 改描述 / 改作用域 / 带图时保存图）
       operationId: workflowsPatch
       description: |
         与 PUT 相同的请求体，但只更新传了的字段；不带 graph 时不动图。
-        设置页/列表行的「重命名」走这里，不必先读回整张图。
+        设置页/列表行的「重命名」与卡片上的「项目 / 全局」作用域切换走这里，
+        不必先读回整张图。scope 只能是 project（项目，默认）或 global（全局）。
       responses:
         "200":
           description: 更新后的流程详情

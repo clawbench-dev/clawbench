@@ -6,7 +6,7 @@
  * 所有组件只依赖这个模块，服务端字段有微调时只改这里。后端的 Go 类型在
  * `internal/plugin/workflow/types.go` / `store.go`，字段名以那边为准。
  */
-import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 
 // ───────────────────────────── 图 ─────────────────────────────
 
@@ -195,8 +195,12 @@ export interface WorkflowSummary {
   /** 非空表示来自托管应用（只读，卸载应用时收回）。 */
   sourceApp?: string
   sourceKey?: string
+  /** 作用域：project（项目，只属于当前项目，默认）或 global（所有项目可见）。 */
+  scope: WorkflowScope
   updatedAt: string
 }
+
+export type WorkflowScope = 'project' | 'global'
 
 export interface WorkflowDetail extends WorkflowSummary {
   graph: WorkflowGraph
@@ -238,6 +242,7 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
     lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
     sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
     sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
+    scope: detail.scope === 'global' ? 'global' : 'project',
     updatedAt: String(detail.updatedAt ?? ''),
   }
 }
@@ -268,6 +273,7 @@ export interface CreateWorkflowInput {
   name: string
   description?: string
   graph: WorkflowGraph
+  scope?: WorkflowScope
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<WorkflowDetail> {
@@ -275,8 +281,13 @@ export async function createWorkflow(input: CreateWorkflowInput): Promise<Workfl
   return getWorkflow(String(detail.id))
 }
 
-export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph }): Promise<void> {
+export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<void> {
   await apiPut(`/api/workflows/${encodeURIComponent(id)}`, input)
+}
+
+/** 只改作用域（项目 / 全局）：后端 PATCH 只动传了的字段，不用带图。 */
+export async function setWorkflowScope(id: string, scope: WorkflowScope): Promise<void> {
+  await apiPatch(`/api/workflows/${encodeURIComponent(id)}`, { scope })
 }
 
 export async function deleteWorkflow(id: string): Promise<void> {
@@ -289,8 +300,7 @@ export async function deleteWorkflow(id: string): Promise<void> {
  * 后端补 PATCH 后改成直接 PATCH 即可。
  */
 export async function renameWorkflow(id: string, name: string): Promise<void> {
-  const detail = await getWorkflow(id)
-  await saveWorkflow(id, { name, description: detail.description, graph: detail.graph })
+  await apiPatch(`/api/workflows/${encodeURIComponent(id)}`, { name })
 }
 
 export async function generateWorkflowName(id: string): Promise<string> {
@@ -300,7 +310,8 @@ export async function generateWorkflowName(id: string): Promise<string> {
 
 export async function duplicateWorkflow(id: string, name: string): Promise<WorkflowDetail> {
   const src = await getWorkflow(id)
-  return createWorkflow({ name, description: src.description, graph: src.graph })
+  // 复制出来的是自己项目里的流程（不改到共享的全局流程）。
+  return createWorkflow({ name, description: src.description, graph: src.graph, scope: 'project' })
 }
 
 /** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */

@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, Bot, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
+import { ArrowLeft, Bot, Folder, Globe, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -54,6 +54,7 @@ import {
   saveWorkflow,
   startRun,
   type CheckIssue,
+  type WorkflowScope,
   type WorkflowEdge,
   type WorkflowGraph,
   type NodeType,
@@ -150,6 +151,8 @@ const saving = ref(false)
 const dirty = ref(false)
 /** 工作流级「自动同意审批」开关。 */
 const autoApprove = ref(false)
+/** 作用域：project（项目，默认）或 global（所有项目可见）。 */
+const scope = ref<WorkflowScope>('project')
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
 /** 编辑相关的锁定：仅来自应用的工作流。 */
@@ -268,6 +271,7 @@ async function load() {
     name.value = detail.name
     description.value = detail.description
     autoApprove.value = !!detail.graph?.autoApprove
+    scope.value = detail.scope === 'global' ? 'global' : 'project'
     appOwned.value = !!detail.sourceApp
     const flow = graphToFlow(detail.graph)
     suppressDirty = true
@@ -328,10 +332,10 @@ onMounted(() => {
 let savedGraphSnapshot = ''
 function saveableSnapshot(): string {
   // 名称/描述也属于「保存的内容」，改名同样要提示保存。
-  return JSON.stringify({ name: name.value, description: description.value, graph: currentGraph.value })
+  return JSON.stringify({ name: name.value, description: description.value, scope: scope.value, graph: currentGraph.value })
 }
 watch(
-  [currentGraph, name, description],
+  [currentGraph, name, description, scope],
   () => {
     if (suppressDirty || loading.value) return
     if (saveableSnapshot() === savedGraphSnapshot) return
@@ -351,6 +355,12 @@ const addBtn = ref<HTMLElement | null>(null)
 function addNodeFromMenu(type: NodeType) {
   addMenuOpen.value = false
   addNode(type)
+}
+
+function toggleScope() {
+  if (locked.value) return
+  scope.value = scope.value === 'global' ? 'project' : 'global'
+  toast.show(t(scope.value === 'global' ? 'workflow.canvas.scopeGlobalOn' : 'workflow.canvas.scopeProjectOn'))
 }
 
 function toggleAutoApprove() {
@@ -616,6 +626,7 @@ async function save(): Promise<boolean> {
     await saveWorkflow(props.workflowId, {
       name: name.value.trim() || t('workflow.list.namePlaceholder'),
       description: description.value,
+      scope: scope.value,
       graph: currentGraph.value,
     })
     savedGraphSnapshot = saveableSnapshot()
@@ -772,6 +783,21 @@ defineExpose({ requestBack })
         <Pencil v-if="!locked" :size="12" />
       </button>
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
+      <button
+        v-if="!appOwned"
+        type="button"
+        class="wf-scope-pill"
+        :class="{ 'is-global': scope === 'global' }"
+        data-role="workflow-scope-toggle"
+        :disabled="locked"
+        :title="scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
+        :aria-label="scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject')"
+        @click="toggleScope"
+      >
+        <Globe v-if="scope === 'global'" :size="11" />
+        <Folder v-else :size="11" />
+        <span>{{ scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject') }}</span>
+      </button>
 
       <div class="wf-header-toolbar">
         <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
@@ -1094,6 +1120,39 @@ defineExpose({ requestBack })
   border-radius: 50%;
   background: var(--accent-color);
   flex: none;
+}
+
+/* 作用域胶囊：项目（默认，低调）/ 全局（主题色，一眼看出共享给所有项目）。 */
+.wf-scope-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  font-size: calc(10 * var(--dp));
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wf-scope-pill:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
+  color: var(--text-primary);
+}
+
+.wf-scope-pill.is-global {
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+}
+
+.wf-scope-pill:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。
