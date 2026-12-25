@@ -17,88 +17,118 @@
     </div>
 
     <div class="wf-structure-list">
-      <!-- **一次执行一行，按实际发生的先后排**（服务端按 started_at 排好序）。
-           环路里同一个节点跑几遍就列几行，顺序就是当时发生的顺序。
+      <!-- **一条直线的时间轴：只按真实执行发生的先后排**（服务端按 started_at 排好序，
+           这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
+           顺序就是当时发生的顺序，不按图的结构折回去。
+           左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
+           是怎么走过来的（成功 / 失败 / 打回 / 循环 / 重跑），轴的那一段跟标签同色。
            点卡片本身只展开/收起它的产出；进该次执行的会话走右上角「进入会话」。 -->
       <div
         v-for="row in rows"
         :key="row.key"
-        class="wf-structure-row"
-        :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running' }"
-        :data-status="row.status"
+        class="wf-timeline-item"
         :data-node-id="row.nodeId"
         :data-exec-id="row.execId"
-        @click="onRowClick(row)"
       >
-        <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
-        <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
-             正文在下面占满整张卡片的宽度。 -->
-        <div class="wf-structure-row-head">
-          <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
-          <span class="wf-structure-row-name">{{ row.name }}</span>
-          <span v-if="row.showRound" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
-          <span class="wf-structure-row-status">
-            <CheckCircle2
-              v-if="row.status === 'succeeded'"
-              class="wf-status-icon"
-              :data-tone="runStatusTone(row.status)"
-              :size="12"
-            />
-            <XCircle
-              v-else-if="row.status === 'failed'"
-              class="wf-status-icon"
-              :data-tone="runStatusTone(row.status)"
-              :size="12"
-            />
-            <CircleMinus
-              v-else-if="row.status === 'skipped'"
-              class="wf-status-icon"
-              :data-tone="runStatusTone(row.status)"
-              :size="12"
-            />
-            {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
-          </span>
-          <div class="wf-structure-row-actions">
-            <button
-              v-if="row.sessionId"
-              class="wf-structure-btn wf-structure-btn-small"
-              data-action="workflow-open-node"
-              @click.stop="openNode(row)"
-            >
-              {{ t('workflow.run.openNode') }}
-            </button>
-            <span v-if="canRetry(row.status)" class="wf-structure-retry">
-              <button
-                class="wf-structure-btn wf-structure-btn-small"
-                data-action="workflow-retry-node"
-                @click.stop="retry(row.nodeId)"
-              >
-                {{ t('workflow.run.retry') }}
-              </button>
-              <FieldHelp :text="t('workflow.run.retryHint')" />
-            </span>
+        <!-- 两张卡片之间的「流转节点」：轴上一颗小圆环（颜色 = 这条链路的结果）+ 右边链路标签。
+             竖线从这一行贯穿过去（圆环压在线上），跟上下卡片的轴接成一整条，不留断口。 -->
+        <div v-if="row.link" class="wf-timeline-gap" :data-kind="row.link.kind" :data-tone="row.link.tone">
+          <div class="wf-timeline-gap-axis" aria-hidden="true">
+            <span class="wf-timeline-gap-line" :data-tone="row.link.tone"></span>
+            <span class="wf-timeline-gap-dot" :data-tone="row.link.tone"></span>
+          </div>
+          <div class="wf-timeline-link" :data-kind="row.link.kind" :data-tone="row.link.tone">
+            <span class="wf-timeline-link-tag">{{ linkText(row.link) }}</span>
           </div>
         </div>
-        <div class="wf-structure-row-main">
-          <div class="wf-structure-row-meta">
-            <span v-if="row.agentId">{{ row.agentId }}</span>
-            <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
-            <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
+        <div class="wf-timeline-row">
+          <!-- 左边的轴：圆点对着卡片垂直中央，上半段是来路、下半段是去路。 -->
+          <div class="wf-timeline-axis" aria-hidden="true">
+            <span v-if="row.link" class="wf-timeline-line" :data-tone="row.link.tone"></span>
+            <span v-else class="wf-timeline-line is-empty"></span>
+            <span class="wf-timeline-dot" :data-tone="runStatusTone(row.status)"></span>
+            <span v-if="row.nextTone" class="wf-timeline-line" :data-tone="row.nextTone"></span>
+            <span v-else class="wf-timeline-line is-empty"></span>
           </div>
-          <div v-if="row.output" class="wf-structure-row-output" @click="onOutputClick">
-            <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
-              <div class="wf-output-md markdown-body" v-html="outputHtml(row.output)"></div>
+          <div
+            class="wf-structure-row"
+            :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running' }"
+            :data-status="row.status"
+            :data-node-id="row.nodeId"
+            :data-exec-id="row.execId"
+            @click="onRowClick(row)"
+          >
+            <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
+            <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
+                 正文在下面占满整张卡片的宽度。 -->
+            <div class="wf-structure-row-head">
+              <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
+              <span class="wf-structure-row-name">{{ row.name }}</span>
+              <span v-if="row.showRound" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
+              <span class="wf-structure-row-status">
+                <CheckCircle2
+                  v-if="row.status === 'succeeded'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                <XCircle
+                  v-else-if="row.status === 'failed'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                <CircleMinus
+                  v-else-if="row.status === 'skipped'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
+              </span>
+              <div class="wf-structure-row-actions">
+                <button
+                  v-if="row.sessionId"
+                  class="wf-structure-btn wf-structure-btn-small"
+                  data-action="workflow-open-node"
+                  @click.stop="openNode(row)"
+                >
+                  {{ t('workflow.run.openNode') }}
+                </button>
+                <span v-if="canRetry(row.status)" class="wf-structure-retry">
+                  <button
+                    class="wf-structure-btn wf-structure-btn-small"
+                    data-action="workflow-retry-node"
+                    @click.stop="retry(row.nodeId)"
+                  >
+                    {{ t('workflow.run.retry') }}
+                  </button>
+                  <FieldHelp :text="t('workflow.run.retryHint')" />
+                </span>
+              </div>
             </div>
-            <button
-              v-if="isLongOutput(row.output)"
-              class="wf-output-toggle"
-              data-action="workflow-toggle-output"
-              @click.stop="toggleOutput(row.key)"
-            >
-              {{ expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
-            </button>
+            <div class="wf-structure-row-main">
+              <div class="wf-structure-row-meta">
+                <span v-if="row.agentId">{{ row.agentId }}</span>
+                <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
+                <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
+              </div>
+              <div v-if="row.output" class="wf-structure-row-output" @click="onOutputClick">
+                <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
+                  <div class="wf-output-md markdown-body" v-html="outputHtml(row.output)"></div>
+                </div>
+                <button
+                  v-if="isLongOutput(row.output)"
+                  class="wf-output-toggle"
+                  data-action="workflow-toggle-output"
+                  @click.stop="toggleOutput(row.key)"
+                >
+                  {{ expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+                </button>
+              </div>
+              <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
+            </div>
           </div>
-          <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
         </div>
       </div>
     </div>
@@ -122,6 +152,7 @@ import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import FieldHelp from './FieldHelp.vue'
+import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
   retryNode as apiRetryNode,
   runStatusKey,
@@ -162,6 +193,10 @@ interface Row {
   sessionId: string
   /** 这个节点在本运行里跑了不止一次：行上带「第 N 轮」帮人认出是第几次。 */
   showRound: boolean
+  /** 上一步走到这一步的链路（第一步为空）。 */
+  link: TimelineLink | null
+  /** 下一步离开这一步的链路色档（最后一步为空）；轴的下半段用它上色。 */
+  nextTone: TimelineLink['tone'] | null
 }
 
 /** 每个节点一共跑了几次（决定行上要不要带轮次标记）。 */
@@ -174,20 +209,22 @@ const runsPerNode = computed(() => {
 })
 
 /**
- * **一次执行一行，按实际发生的先后排。**
+ * **一条直线的时间轴，一次执行一行，按实际发生的先后排。**
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
- * 排好序，这里不重排、不按节点分组）。还没开始过的节点（图里有、一条记录都
- * 没有）不在这里列——详情列表只列实际发生过的执行；没跑到的节点在只读快照页
- * 的整张图里能看到。
+ * 排好序，这里再用 orderExecutions 兜一次底），不按节点分组、不按图的结构
+ * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环 /
+ * 重跑），在左侧时间轴上显示出来。
+ *
+ * 还没开始过的节点（图里有、一条记录都没有）不在这里列——详情列表只列实际
+ * 发生过的执行；没跑到的节点在只读快照页的整张图里能看到。
  */
 const rows = computed<Row[]>(() => {
-  const nodes = props.run.nodes ?? []
   const graphNodes = props.run.graph?.nodes ?? []
   const graphName = new Map(graphNodes.map((gn) => [gn.id, gn.name || gn.id]))
   const graphAgent = new Map(graphNodes.map((gn) => [gn.id, gn.agentId || '']))
 
-  return nodes.map((n) => ({
+  return buildRunTimeline(props.run).map(({ exec: n, link }, i, all) => ({
     key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
     nodeId: n.nodeId,
     execId: n.id || '',
@@ -201,8 +238,26 @@ const rows = computed<Row[]>(() => {
     error: n.error || '',
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
+    link,
+    nextTone: all[i + 1]?.link?.tone ?? null,
   }))
 })
+
+/** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */
+function linkText(link: TimelineLink): string {
+  if (link.label) return link.label
+  if (link.kind === 'reject') return t('workflow.run.linkReject')
+  if (link.kind === 'retry') return t('workflow.run.linkRetry')
+  if (link.kind === 'loop') return t('workflow.run.linkLoop')
+  if (link.kind === 'next') {
+    return link.tone === 'bad'
+      ? t('workflow.run.linkAfterFail')
+      : t('workflow.run.linkNext')
+  }
+  return link.tone === 'bad'
+    ? t('workflow.run.linkFail')
+    : t('workflow.run.linkOk')
+}
 
 /** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
 function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
@@ -397,11 +452,196 @@ async function retry(nodeId: string) {
 .wf-structure-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 0;
   margin-top: var(--space-3);
 }
 
+/* 时间轴的一条 = 「两张卡片之间的链路行」+「节点卡片行」。
+   条目本身不分 gap，靠链路行自己的上下留白撑开距离。 */
+.wf-timeline-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* 两张卡片之间的「流转节点」：轴上一颗小圆环（颜色 = 这条链路的结果）+ 右边链路标签。
+   上下留白比卡片内部大一档，让过渡描述不贴着卡片；轴那一列绝对定位撑满整行（含留白），
+   竖线从这里贯穿过去，圆环压在线上，整条轴连成一根、不留断口。 */
+.wf-timeline-gap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 0 var(--space-5) calc(14 * var(--dp) + var(--space-3));
+}
+
+.wf-timeline-gap-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(14 * var(--dp));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。 */
+.wf-timeline-gap-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(2 * var(--dp));
+  background: var(--border-strong, #999);
+}
+
+.wf-timeline-gap-line[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-gap-line[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-line[data-tone='warning'] {
+  background: var(--color-warning, #e08a00);
+}
+
+/* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
+   底色盖住穿过来的竖线，看起来就是线从圆环上下两端接上。 */
+.wf-timeline-gap-dot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: calc(9 * var(--dp));
+  height: calc(9 * var(--dp));
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: calc(2 * var(--dp)) solid var(--border-strong, #999);
+  background: var(--bg-primary);
+}
+
+.wf-timeline-gap-dot[data-tone='ok'] {
+  border-color: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-gap-dot[data-tone='bad'] {
+  border-color: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-dot[data-tone='warning'] {
+  border-color: var(--color-warning, #e08a00);
+}
+
+/* 节点卡片行：圆点对着卡片垂直中央，所以轴上下两段各占一半高度。 */
+.wf-timeline-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+}
+
+.wf-timeline-axis {
+  flex: none;
+  width: calc(14 * var(--dp));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* 圆点上面那一段（来路）/ 下面那一段（去路）：都吃 flex:1，圆点自然落在卡片中线上。
+   不留圆角，两段与相邻行（卡片间那条链路）的竖线严丝合缝。 */
+.wf-timeline-line {
+  flex: 1;
+  width: calc(2 * var(--dp));
+  min-height: calc(10 * var(--dp));
+  background: var(--border-strong, #999);
+}
+
+.wf-timeline-line[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-line[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-line[data-tone='warning'] {
+  background: var(--color-warning, #e08a00);
+}
+
+/* 没有来路（第一步）/ 没有去路（最后一步）：留空，不画线。 */
+.wf-timeline-line.is-empty {
+  background: transparent;
+}
+
+.wf-timeline-dot {
+  flex: none;
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.wf-timeline-dot[data-tone='running'],
+.wf-timeline-dot[data-tone='waiting'] {
+  background: var(--color-warning, #e08a00);
+}
+
+.wf-timeline-dot[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-dot[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-dot[data-tone='muted'] {
+  background: var(--border-strong, #999);
+}
+
+/* 节点之间的链路标签：说明这一步是怎么走过来的。 */
+.wf-timeline-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: calc(10 * var(--dp));
+  color: var(--text-muted);
+  padding-left: calc(2 * var(--dp));
+}
+
+.wf-timeline-link-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: calc(1 * var(--dp)) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.wf-timeline-link[data-tone='ok'] .wf-timeline-link-tag {
+  border-color: var(--color-success, #2f9e44);
+  color: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-link[data-tone='bad'] .wf-timeline-link-tag {
+  border-color: var(--color-danger, #d33);
+  color: var(--color-danger, #d33);
+}
+
+.wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
+  border-color: var(--color-warning, #e08a00);
+  color: var(--color-warning, #e08a00);
+}
+
 .wf-structure-row {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

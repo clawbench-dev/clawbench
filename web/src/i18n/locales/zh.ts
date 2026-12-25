@@ -8434,6 +8434,13 @@ export default {
       interactive: '交互式',
       switchToUnattendedHint: '打开无人值守：审批自动通过、不再提问、流转不确认（只管这一次运行）',
       switchToInteractiveHint: '关掉无人值守：每次流转前会停下来等你确认（只管这一次运行）',
+      linkOk: '通过',
+      linkFail: '失败',
+      linkReject: '打回',
+      linkLoop: '循环回边',
+      linkRetry: '重跑同一步',
+      linkNext: '下一步',
+      linkAfterFail: '失败后继续',
     },
   },
 } as const

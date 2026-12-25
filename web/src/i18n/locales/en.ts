@@ -8420,6 +8420,13 @@ export default {
       interactive: 'Interactive',
       switchToUnattendedHint: 'Turn on unattended: approvals auto-pass, no questions, no flow confirmation (this run only)',
       switchToInteractiveHint: 'Turn off unattended: stop before each transition and wait for you (this run only)',
+      linkOk: 'Passed',
+      linkFail: 'Failed',
+      linkReject: 'Rejected',
+      linkLoop: 'Loop back',
+      linkRetry: 'Re-ran the same step',
+      linkNext: 'Next step',
+      linkAfterFail: 'Continued after failure',
     },
   },
 } as const

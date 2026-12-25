@@ -116,14 +116,16 @@ describe('RunStructure row layout', () => {
     expect(rowRule).toContain('flex-direction: column')
   })
 
-  // 卡片之间要留出呼吸感（10dp），卡片内的「进入会话 / 重跑」按钮要抬到
+  // 卡片之间要留出呼吸感，卡片内的「进入会话 / 重跑」按钮要抬到
   // 28dp 高、12dp 字，不再是被挤扁的小碎块。
   it('gives the cards breathing room and the inline buttons a 28dp touch height', () => {
     const sfc = readWebFile('src/components/workflow/RunStructure.vue')
-    const listRule = sfc.match(/\.wf-structure-list \{[\s\S]*?\}/)?.[0] ?? ''
+    const gapRule = sfc.match(/\.wf-timeline-gap \{[\s\S]*?\}/)?.[0] ?? ''
     const smallBtnRule = sfc.match(/\.wf-structure-btn-small \{[\s\S]*?\}/)?.[0] ?? ''
 
-    expect(listRule).toContain('gap: var(--space-5)')
+    // 过渡链路那一行上下留白（不是贴在卡片边上），左边让出轴那一列
+    expect(gapRule).toContain('padding: var(--space-5) 0 var(--space-5) calc(14 * var(--dp) + var(--space-3))')
+    expect(sfc).toMatch(/\.wf-timeline-gap-axis \{[\s\S]*?position: absolute;[\s\S]*?top: 0;[\s\S]*?bottom: 0;/)
     expect(smallBtnRule).toContain('min-height: calc(28 * var(--dp))')
     expect(smallBtnRule).toContain('font-size: var(--font-size-sm)')
     expect(smallBtnRule).toContain('padding: 0 var(--space-5)')
@@ -274,5 +276,51 @@ describe('RunStructure lists every execution in time order', () => {
     const rows = wrapper.findAll('.wf-structure-row')
     expect(rows.length).toBe(3)
     expect(rows.map((r) => r.attributes('data-node-id'))).toEqual(['a', 'b', 'a'])
+  })
+
+  // 左侧一条节点时间轴：每一步一个圆点，圆点之间由竖线连起来；相邻两步之间
+  // 那条链路上标出这次是怎么走过来的（通过 / 打回 / 循环 / 重跑）。
+  it('draws a node timeline on the left with the link between steps', () => {
+    const run = loopRun()
+    run.graph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '甲', agentId: 'ag', prompt: 'x' },
+        { id: 'b', type: 'agent', name: '乙', agentId: 'ag', prompt: 'x' },
+      ],
+      edges: [
+        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' }, when: 'success' },
+        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, when: 'success', label: '不通过' },
+      ],
+    } as unknown as typeof run.graph
+    const wrapper = mount(RunStructure, {
+      props: { run },
+      })
+    const items = wrapper.findAll('.wf-timeline-item')
+    expect(items.length).toBe(3)
+    // 每一步左边都有圆点；圆点对着卡片垂直中央，所以上下各有一段轴（空的那段不画线）。
+    for (const it of items) {
+      expect(it.find('.wf-timeline-dot').exists()).toBe(true)
+      expect(it.find('.wf-timeline-axis .wf-timeline-line').exists()).toBe(true)
+    }
+    // 第一步没有来路（上半段是空的），最后一步没有去路（下半段是空的）。
+    const firstLines = items[0].findAll('.wf-timeline-axis .wf-timeline-line')
+    expect(firstLines[0].classes()).toContain('is-empty')
+    const lastLines = items[2].findAll('.wf-timeline-axis .wf-timeline-line')
+    expect(lastLines[lastLines.length - 1].classes()).toContain('is-empty')
+    // 两张卡片之间那条链路：左边轴上有贯穿的竖线 + 一颗「流转节点」小圆环，跟标签同色。
+    expect(items[0].find('.wf-timeline-gap').exists()).toBe(false)
+    expect(items[1].find('.wf-timeline-gap-line').exists()).toBe(true)
+    expect(items[1].find('.wf-timeline-gap-dot').exists()).toBe(true)
+    expect(items[1].find('.wf-timeline-gap-dot').attributes('data-tone')).toBe('ok')
+    expect(items[2].find('.wf-timeline-gap-line').exists()).toBe(true)
+    expect(items[2].find('.wf-timeline-gap-dot').attributes('data-tone')).toBe('warning')
+    // 链路标签：a→b 成功；b→a 是回边、带边上的名字。
+    const links = wrapper.findAll('.wf-timeline-link')
+    expect(links.length).toBe(2)
+    expect(links[0].attributes('data-tone')).toBe('ok')
+    expect(links[1].attributes('data-tone')).toBe('warning')
+    expect(links[1].attributes('data-kind')).toBe('loop')
+    expect(links[1].text()).toContain('不通过')
   })
 })
