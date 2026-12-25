@@ -21,7 +21,7 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 ## 字段约束（写错就 400）
 - **不要传 `version`**：工具入参的 schema 里没有这个字段，写了直接报 `unexpected additional properties ["version"]`，工具自己会补。
 - 节点：`id`（唯一）、`type`（`agent`）、`name`。**节点只有专家一种**（原来的 script 节点整个删了，传 `type: "script"` 会被拒绝）。
-  - 节点字段：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)。**没有 `allowQuestion` / `confirm{enabled}` 这两个开关了**（旧图里还带着这些键的话解码时忽略）：交互模式下节点提问就停下来等你回答、成功产出后停在流转确认；无人值守时都不问。
+  - 节点字段：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`allowQuestion`（布尔，缺省 `true`，只在交互式运行下生效）、`maxRetries`(0–5)、`retryDelaySec`(0–60)、`timeoutSec`(60–7200)。`allowQuestion` 开着：交互式运行下这个节点提问就停下来等你回答；关着：它不许提问（提示词要求按最合理假设继续）。**无人值守是最高约束**，一开就压过这个开关（节点开不开都不问）。**没有 `confirm{enabled}` 了**（旧图里还带着这个键解码时忽略）：流转确认是交互模式的固定行为，每个节点成功产出后都停。
 - 边：`id`（唯一）、`from`、`to`、`when`（`success` 默认 / `failure` / `always`）、`condition{type,prompt}`、`default`、`label`、`maxLoops`(1–20)。
 - 提示词变量：`{{input}}` `{{prev}}` `{{step:节点id}}` `{{now}}` `{{round}}` `{{trigger}}` `{{project.path}}`。
 

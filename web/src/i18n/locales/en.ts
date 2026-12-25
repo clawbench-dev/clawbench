@@ -8347,6 +8347,8 @@ export default {
       varHelpProjectNote: 'The agent already runs with this directory as its working directory; insert this only so the prompt can mention the path correctly.',
       promptClickToEdit: 'Click to edit the prompt',
       promptEditTitle: 'Edit prompt',
+      allowQuestion: 'Allow questions',
+      allowQuestionHint: 'On: this step may stop mid-run and ask you a question, then continue with your answer. Off: it continues on the most reasonable assumption. Only applies to an interactive run — turning on unattended mode makes every step skip asking.',
       execSection: 'Execution',
       timeoutSec: 'Timeout (s)',
       maxRetries: 'Retries on failure',

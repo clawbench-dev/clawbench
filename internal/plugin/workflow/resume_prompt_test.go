@@ -369,11 +369,45 @@ func TestMessageHasAskCard(t *testing.T) {
 }
 
 // 无人值守时提示词里带「不要提问」的说明；交互式不带。
-func TestAppendUnattendedNote(t *testing.T) {
-	require.Contains(t, appendUnattendedNote("做一件事", &Run{Unattended: true}), unattendedNote)
-	require.Equal(t, "做一件事", appendUnattendedNote("做一件事", &Run{}))
-	require.Equal(t, "做一件事", appendUnattendedNote("做一件事", nil))
+// 交互式下节点「允许提问」关着时也带（节点级那句）；开着则不带。
+func TestAppendNoAskNote(t *testing.T) {
+	open := Node{ID: "a", Type: NodeTypeAgent, Name: "a"}
+	off := false
+	closed := Node{ID: "a", Type: NodeTypeAgent, Name: "a", AllowQuestion: &off}
+	on := true
+	explicitOn := Node{ID: "a", Type: NodeTypeAgent, Name: "a", AllowQuestion: &on}
+
+	require.Contains(t, appendNoAskNote("做一件事", &Run{Unattended: true}, open), unattendedNote)
+	require.Equal(t, "做一件事", appendNoAskNote("做一件事", &Run{}, open), "交互式 + 默认开：不追加")
+	require.Equal(t, "做一件事", appendNoAskNote("做一件事", nil, open))
+	require.Equal(t, "做一件事", appendNoAskNote("做一件事", &Run{}, explicitOn))
+	// 交互式 + 节点开关关着：追加节点级那句。
+	got := appendNoAskNote("做一件事", &Run{}, closed)
+	require.Contains(t, got, nodeNoAskNote)
+	require.NotContains(t, got, unattendedNote)
+	// 无人值守是最高约束：节点开关开着也照样追加无人值守那句。
+	un := appendNoAskNote("做一件事", &Run{Unattended: true}, explicitOn)
+	require.Contains(t, un, unattendedNote)
+	require.NotContains(t, un, nodeNoAskNote)
 	// 已经写过的不重复追加。
-	once := appendUnattendedNote("做一件事", &Run{Unattended: true})
-	require.Equal(t, once, appendUnattendedNote(once, &Run{Unattended: true}))
+	once := appendNoAskNote("做一件事", &Run{Unattended: true}, open)
+	require.Equal(t, once, appendNoAskNote(once, &Run{Unattended: true}, open))
+}
+
+// 节点级「允许提问」：缺省是开；显式 false 才算关。
+func TestNodeAllowsQuestion(t *testing.T) {
+	off := false
+	on := true
+	require.True(t, nodeAllowsQuestion(Node{}), "缺省 = 开")
+	require.True(t, nodeAllowsQuestion(Node{AllowQuestion: &on}))
+	require.False(t, nodeAllowsQuestion(Node{AllowQuestion: &off}))
+}
+
+// 老图里的 allowQuestion 键现在重新有意义：false 解码成关闭，true 解码成打开。
+func TestGraphParse_AllowQuestionDecoded(t *testing.T) {
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"prompt":"p","allowQuestion":false},{"id":"b","type":"agent","name":"b","x":0,"y":0,"prompt":"p","allowQuestion":true}],"edges":[]}`)
+	g, err := parseGraph(raw)
+	require.NoError(t, err)
+	require.False(t, nodeAllowsQuestion(g.Nodes[0]))
+	require.True(t, nodeAllowsQuestion(g.Nodes[1]))
 }

@@ -81,12 +81,21 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
     expect(node.modeId).toBe('plan')
   })
 
-  it('templates carry no per-node question switch (asking is an interactive-mode behaviour)', () => {
+  it('templates turn allowQuestion on for the clarify step and off for the rest', () => {
     for (const id of ['makerReviewer', 'parallelReview', 'blank'] as const) {
-      const first = buildTemplateGraph(id).nodes[0]
-      expect((first as Record<string, unknown>).allowQuestion).toBeUndefined()
-      expect((first as Record<string, unknown>).clarify).toBeUndefined()
+      const nodes = buildTemplateGraph(id).nodes
+      expect(nodes[0].allowQuestion).toBe(true)
+      expect((nodes[0] as Record<string, unknown>).clarify).toBeUndefined()
+      for (const n of nodes.slice(1)) {
+        expect(n.allowQuestion).toBe(false)
+      }
     }
+  })
+
+  it('defaults allowQuestion to true when the server omits it', () => {
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).allowQuestion).toBe(true)
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', allowQuestion: false }).allowQuestion).toBe(false)
+    expect(createNode().allowQuestion).toBe(true)
   })
 })
 

@@ -78,6 +78,9 @@ var allowedCJKFiles = map[string]string{
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
 	"internal/service/group_prompt.go": "group-chat AI system prompts (host/member/free)",
+	// Single-chat unattended prompts (UnattendedNoAskNote / UnattendedNudge):
+	// AI-facing instructions sent to the model, never rendered to a user.
+	"internal/service/cruise.go": "single-chat unattended AI prompts (no-ask note + nudge)",
 	// The CPU-baseline reason names the missing CPU flags. It is deliberately
 	// untranslated: the upgrade error it is embedded in has an English prefix
 	// and only appears when the downloaded binary cannot run on this machine at

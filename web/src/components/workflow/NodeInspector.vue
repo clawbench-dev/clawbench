@@ -120,9 +120,28 @@
         </div>
       </div>
 
-      <!-- 「允许提问」开关已删除：交互模式下节点提问就停下来等你回答，
-           无人值守时不问——不是逐节点配置。
-           原来的「跑完要确认」开关也删了：确认点是交互模式的固定行为。 -->
+      <div class="wf-field">
+        <label class="wf-switch-row">
+          <span class="wf-switch">
+            <input
+              :checked="node.allowQuestion !== false"
+              type="checkbox"
+              :disabled="readonly"
+              data-role="workflow-allow-question"
+              @change="(e: Event) => (node.allowQuestion = (e.target as HTMLInputElement).checked)"
+            />
+            <span class="wf-switch-track"></span>
+          </span>
+          <span class="wf-switch-label">{{ t('workflow.node.allowQuestion') }}</span>
+        </label>
+        <div class="wf-info-banner" role="note">
+          <Info :size="14" class="wf-info-banner-icon" aria-hidden="true" />
+          <span>{{ t('workflow.node.allowQuestionHint') }}</span>
+        </div>
+      </div>
+
+      <!-- 原来的「跑完要确认」开关已删除：确认点是交互模式的固定行为，
+           不是逐节点配置（无人值守时不问，交互模式每个节点跑完都问）。 -->
     </template>
 
     <template v-else>
@@ -229,7 +248,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Check, Trash2 } from 'lucide-vue-next'
+import { Bot, Check, Info, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import DefaultableSelect from './DefaultableSelect.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -276,7 +295,7 @@ const {
 } = useAgents()
 const { getServerValue } = useSettingsConfig()
 
-/** 两个页签：基础（名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问）与高级（能力 / 执行设置 / 确认点）。 */
+/** 两个页签：基础（名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问）与高级（能力 / 执行设置）。 */
 const tab = ref<'basic' | 'advanced'>('basic')
 
 const agentRef = computed(() => (props.node.agentId ? getAgent(props.node.agentId) ?? null : null))
@@ -839,6 +858,26 @@ function onAgentChange(v: unknown) {
 
 .wf-hint-warn {
   color: var(--color-warning, #e08a00);
+}
+
+/* 开关下方的说明块（同端口映射表单的 .map-info-banner 口径：平静的底色 +
+   图标，读起来是解释而不是警告）。 */
+.wf-info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f5f5f5);
+  font-size: calc(10 * var(--dp));
+  color: var(--text-secondary, #666);
+  line-height: 1.5;
+}
+
+.wf-info-banner-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-color, #0066cc);
 }
 
 .wf-section-title {

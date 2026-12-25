@@ -24,6 +24,9 @@ type chatRequestOptions struct {
 	// turnFiles are this turn's attachments. Only the built-in backend reads
 	// them, and only to send an attached picture as a picture.
 	turnFiles []model.FileEntry
+	// unattended marks this turn as an unattended execution (a scheduled task
+	// run): prepend UnattendedNoAskNote to the prompt. See WithUnattendedPrompt.
+	unattended bool
 }
 
 // WithCurrentMessageID tells BuildChatRequest which persisted row is this
@@ -52,6 +55,16 @@ func WithCurrentMessageID(id int64) ChatRequestOption {
 // same paths in the prompt and reads them itself.
 func WithTurnFiles(files []model.FileEntry) ChatRequestOption {
 	return func(o *chatRequestOptions) { o.turnFiles = files }
+}
+
+// WithUnattendedPrompt tells BuildChatRequest this turn is an unattended
+// execution (scheduled task): prepend UnattendedNoAskNote to the prompt.
+//
+// The scheduled-task path is unattended by definition, so the model is told
+// not to ask the user and to decide on its own. Same position and transient
+// nature as the cruise addendum: it rides the prompt, never the persisted row.
+func WithUnattendedPrompt() ChatRequestOption {
+	return func(o *chatRequestOptions) { o.unattended = true }
 }
 
 // chat_request.go holds the ONE implementation of "turn a user message into an
@@ -268,6 +281,12 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	var reqOpts chatRequestOptions
 	for _, opt := range opts {
 		opt(&reqOpts)
+	}
+
+	// Unattended execution (scheduled task): nobody can answer, so tell the
+	// model not to ask. Same transient-prompt mechanism as the cruise addendum.
+	if reqOpts.unattended && !ai.IsACPSlashCommand(prompt) && !strings.Contains(prompt, UnattendedNoAskNote) {
+		prompt = UnattendedNoAskNote + "\n\n" + prompt
 	}
 
 	prompt = prependCardNotices(prompt, sessionID)

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clarify_test.go 钉住旧版入口澄清标记的兼容剥离，以及并入 allowQuestion
-// 后的多轮提问行为（没有轮次上限；定时运行不进入等待）。
+// clarify_test.go 钉住旧版入口澄清标记的兼容剥离，以及允许提问的节点
+// 的多轮提问行为（没有轮次上限；定时运行不进入等待）。
 
 func TestClarifyTags(t *testing.T) {
 	require.True(t, hasClarifyDone("好的。\n"+clarifyDoneBlock()))

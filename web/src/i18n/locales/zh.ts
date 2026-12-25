@@ -8361,6 +8361,8 @@ export default {
       varHelpProjectNote: '专家执行时的工作目录本来就是这个目录；这里插它是为了让提示词里提到目录时不会写错项目。',
       promptClickToEdit: '点击编辑提示词',
       promptEditTitle: '编辑提示词',
+      allowQuestion: '允许提问',
+      allowQuestionHint: '开着：这个步骤可以中途停下来问你，你回答后它接着做。关着：信息不足时它按最合理的假设自己做完。只在交互式运行下生效——切到无人值守时所有步骤一律不问。',
       execSection: '执行设置',
       timeoutSec: '超时（秒）',
       maxRetries: '失败重试',

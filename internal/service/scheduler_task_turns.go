@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
 
@@ -32,6 +33,36 @@ type taskTurnSpec struct {
 	// finishes that same run instead of starting a new one. Counting again would
 	// make a "limited" task exhaust its budget one run early.
 	CountRun bool
+}
+
+// maxUnattendedAskNudges is how many times a scheduled (unattended) run nudges
+// the model after it wrote an ask card: nobody can answer, so the model is told
+// to decide on its own and carry on, bounded so a model that keeps asking
+// cannot spin the run forever (after the cap the reply is taken as the output).
+const maxUnattendedAskNudges = 2
+
+// messageHasAskCard reports whether an assistant message carries a question
+// card (a `card` block named `ask`, not from a sub-agent).
+func messageHasAskCard(sessionID string, msgID int64) bool {
+	if msgID <= 0 || sessionID == "" {
+		return false
+	}
+	var content string
+	if err := store.ReadDB().QueryRow(
+		`SELECT content FROM chat_history WHERE id = ? AND session_id = ?`, msgID, sessionID,
+	).Scan(&content); err != nil {
+		return false
+	}
+	blocks, ok := parseContentBlocks(content)
+	if !ok {
+		return false
+	}
+	for _, b := range blocks {
+		if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+			return true
+		}
+	}
+	return false
 }
 
 // settleExecutionStatus writes the run's terminal status.
@@ -171,9 +202,16 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 	// the execution row stays "running" across attempts: marking it failed
 	// mid-retry would count the run as finished in the unread query and push a
 	// notification for a task that is still going.
-	attempt := 0
+	// Turns of this execution: 1 = the first turn, later ones are either a
+	// retry (after an abnormal end) or a nudge (the model asked the user a
+	// question in an unattended run). Only retries consume the auto-continue
+	// budget; a nudge turn does not.
+	turns := 0
+	retries := 0
+	askNudges := 0
+	nudgeNext := false
 	for {
-		attempt++
+		turns++
 
 		// Retries resume the existing CLI/ACP session instead of starting a
 		// new one. The first attempt already persisted an assistant row, so
@@ -181,7 +219,18 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 		// it had built before it died. (For pi, `Resume && SessionID != ""`
 		// outranks ScheduledExecution, so --no-session cannot discard it.)
 		turnReq := chatReq
-		if attempt > 1 {
+		switch {
+		case nudgeNext:
+			// Unattended run, yet the model wrote an ask card: nobody can
+			// answer, so nudge it to decide on its own and carry on.
+			nudgeNext = false
+			turnReq = BuildChatRequest(UnattendedNudge, sessionID, projectPath, backendName,
+				task.AgentID, effectiveModel, effectiveThinking, "", projectPath, false, WithUnattendedPrompt())
+		case turns > 1:
+			retries++
+			// No unattended note here: a retry resumes the same session, whose
+			// earlier turn already carried it (and the auto-continue prompt is
+			// asserted verbatim by the retry tests).
 			turnReq = BuildChatRequest(AutoContinuePrompt(), sessionID, projectPath, backendName,
 				task.AgentID, effectiveModel, effectiveThinking, "", projectPath, false)
 		}
@@ -210,7 +259,7 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 				// Only the first attempt announces "running". A retry is a
 				// continuation of the same execution, so re-emitting would make
 				// the task list flicker back into a state it never left.
-				if attempt == 1 {
+				if turns == 1 {
 					emitTaskEvent(fmt.Sprintf("%d", task.ID), "running", fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
 				}
 			},
@@ -246,23 +295,32 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 		// The attempt is over. Persist what it produced, then classify the
 		// outcome to decide whether to resume.
 		abnormal := settleTaskAttempt(at, task.ID, sessionID, executor, eventCh)
+		msgID := at.msgID
 		at.release()
 
-		// Clean finish — fall through to the completion bookkeeping below.
+		// Clean finish — unless the model asked the user a question. A scheduled
+		// run is unattended, so nobody can answer: nudge it to decide on its own
+		// (bounded, same cap as the workflow node nudge) instead of treating a
+		// question card as a finished run.
 		if abnormal == "" {
+			if askNudges < maxUnattendedAskNudges && msgID > 0 && messageHasAskCard(sessionID, msgID) {
+				askNudges++
+				nudgeNext = true
+				continue
+			}
 			break
 		}
 
 		// Abnormal end. Resume it when the user opted in and the budget allows.
-		// attempt-1 is the number of RETRIES already spent: attempt counts turns
-		// (the first turn is attempt 1 and is not a retry), while max_retries
-		// counts resumes. Passing attempt here would spend one retry too few.
+		// retries is the number of RETRIES already spent: turns counts turns
+		// (the first turn is 1 and is not a retry), while max_retries counts
+		// resumes. Passing turns here would spend one retry too few.
 		//
 		// shouldRetryTurn excludes permanent failures (an exhausted quota, a
 		// signed-out agent): those fall straight through to the failure report
 		// below instead of burning the retry budget on a request that cannot
 		// succeed.
-		if AutoContinueEnabled() && shouldRetryTurn(abnormal) && AutoContinueAttemptsAllowed(attempt-1, model.ChatAutoContinueMaxRetries) {
+		if AutoContinueEnabled() && shouldRetryTurn(abnormal) && AutoContinueAttemptsAllowed(retries, model.ChatAutoContinueMaxRetries) {
 			if autoContinueSleep(ctx, autoContinueDelay) && ctx.Err() == nil {
 				// Close the failed turn's bubble before resuming, mirroring the
 				// interactive runner. Without this per-turn boundary the live
@@ -279,7 +337,7 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 					slog.Info("task auto-continue: resuming abnormally terminated execution",
 						slog.Int64("task_id", task.ID),
 						slog.String("session_id", sessionID),
-						slog.Int("attempt", attempt),
+						slog.Int("attempt", turns),
 						slog.String("reason", abnormal))
 					continue
 				}
@@ -287,7 +345,7 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 				slog.Info("task auto-continue: cancelled during delay",
 					slog.Int64("task_id", task.ID),
 					slog.String("session_id", sessionID),
-					slog.Int("attempt", attempt))
+					slog.Int("attempt", turns))
 			}
 		}
 

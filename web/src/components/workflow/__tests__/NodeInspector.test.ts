@@ -108,12 +108,13 @@ describe('NodeInspector', () => {
     const wrapper = mountInspector()
     const tabs = wrapper.findAll('.segmented-tab')
     expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
-    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词。
-    // 「允许提问」「跑完要确认」两个开关都已删除（交互模式固定行为，不是逐节点配置）。
+    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问。
+    // 「允许提问」开关是节点级配置（缺省开）；「跑完要确认」已删除（交互模式固定行为）。
     const basic = wrapper.html()
     expect(basic).toContain('workflow.node.thinkingEffort')
     expect(basic).toContain('workflow.node.mode')
-    expect(basic).not.toContain('workflow.node.allowQuestion')
+    expect(basic).toContain('workflow.node.allowQuestion')
+    expect(basic).toContain('workflow.node.allowQuestionHint')
     expect(basic).not.toContain('workflow.node.confirm')
     // 能力与执行设置不在基础页
     expect(basic).not.toContain('workflow.node.capabilities')
@@ -126,13 +127,20 @@ describe('NodeInspector', () => {
     expect(advanced).not.toContain('workflow.node.allowQuestion')
   })
 
-  // 「允许提问」「跑完要确认」两个节点级开关都已删除（交互模式固定行为），
-  // 基础页不再有开关行与问号说明。
-  it('has no per-node question / confirm switches left', () => {
+  // 「允许提问」开关：缺省是开（node.allowQuestion 没写时勾选），能关掉。
+  it('renders the allow-question switch on by default and can be turned off', async () => {
     const wrapper = mountInspector()
-    expect(wrapper.find('p.wf-hint').exists()).toBe(false)
-    expect(wrapper.findAll('.wf-switch-row').length).toBe(0)
-    expect(wrapper.find('.field-help').exists()).toBe(false)
+    const rows = wrapper.findAll('.wf-switch-row')
+    expect(rows.length).toBe(1)
+    const input = wrapper.find('[data-role="workflow-allow-question"]')
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    await input.setValue(false)
+    expect(wrapper.props('node').allowQuestion).toBe(false)
+    await input.setValue(true)
+    expect(wrapper.props('node').allowQuestion).toBe(true)
+    // 说明文字在开关下方的提示块里，不塞进 label。
+    expect(wrapper.find('.wf-info-banner').text()).toContain('workflow.node.allowQuestionHint')
+    expect(wrapper.find('.wf-switch-label').text()).toBe('workflow.node.allowQuestion')
   })
 
   it('shows the knowledge-base capability row next to MCP and skills', async () => {

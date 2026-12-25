@@ -958,6 +958,12 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 	if len(cfg.Files) > 0 {
 		opts = append(opts, WithTurnFiles(cfg.Files))
 	}
+	// A scheduled task's message in a conversation (in-chat run) is unattended:
+	// nobody is watching the conversation for an answer, so tell the model not
+	// to ask. The execution id is what marks the message as a task's.
+	if cfg.ExecutionID > 0 {
+		opts = append(opts, WithUnattendedPrompt())
+	}
 	chatReq := BuildChatRequest(prompt, cfg.SessionID, cfg.ProjectPath, cfg.BackendName, agentID, "", "", "", fileDir, model.HasAttachmentEntries(cfg.Files), opts...)
 
 	// The one AI-turn implementation — shared with the /api/ai/chat handler and

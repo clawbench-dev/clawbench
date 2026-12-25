@@ -28,9 +28,11 @@ export interface WorkflowNode {
   /** 本步骤的模式覆盖（空 = 跟智能体默认）。 */
   modeId?: string
   prompt?: string
-  // 旧的 allowQuestion / clarify / confirm 已删除：交互模式下节点提问就停下来等，
-  // 无人值守时不问。脚本节点也整个删了（节点只有专家一种）：老图里的
-  // scriptLanguage / script 读进来忽略、保存时不再写，后端解码同样忽略它们。
+  /** 节点级「允许提问」开关（缺省 = 开）。只在交互式运行下生效；无人值守一律不许提问。 */
+  allowQuestion?: boolean
+  // 旧的 clarify / confirm 已删除：流转确认是交互模式的固定行为，无人值守时不问。
+  // 脚本节点也整个删了（节点只有专家一种）：老图里的 scriptLanguage / script
+  // 读进来忽略、保存时不再写，后端解码同样忽略它们。
   // ── 通用 ──
   maxRetries?: number
   retryDelaySec?: number

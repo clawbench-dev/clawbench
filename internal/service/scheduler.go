@@ -1461,20 +1461,19 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		slog.String("name", task.Name),
 	)
 
-	// ACP tasks have no user present to approve permission requests.
-	// Enable auto-approve so the ACP client automatically selects the first
-	// allow option, preventing indefinite blocking on permission dialogs.
+	// A scheduled run is unattended: no user is present to approve permission
+	// requests, so auto-approve is enabled for the DURATION of the execution
+	// and the session's previous setting is restored when it ends.
 	//
-	// NOT for in-chat runs: the conversation belongs to the user, and this
-	// setting is persistent — flipping it would silently auto-approve every
-	// later manual turn too. A scheduled turn that needs permission waits for
-	// the user, which is the honest behavior for a run inside their own chat.
-	if !inChat && agent.SupportsACP() {
-		if err := UpdateSessionAutoApprove(sessionID, true); err != nil {
-			slog.Error("failed to enable auto-approve for scheduled ACP session",
-				slog.String("session_id", sessionID),
-				slog.String("err", err.Error()))
-		}
+	// The restore matters for in-chat runs in particular: that conversation
+	// belongs to the user and the setting is persistent, so leaving it on
+	// would silently auto-approve every later manual turn. It matters for the
+	// standalone ⏰ session too — the user can continue chatting in it from the
+	// execution details.
+	prevAutoApprove := GetSessionAutoApprove(sessionID)
+	if !prevAutoApprove {
+		ApplySessionAutoApprove(sessionID, true)
+		defer ApplySessionAutoApprove(sessionID, false)
 	}
 
 	// Record execution linked to the session
@@ -1541,6 +1540,10 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	}
 
 	promptForAI := renderedPrompt
+	// A scheduled run is unattended: nobody can answer a question, so tell the
+	// model not to ask. Prepended to the prompt only (the persisted user row is
+	// renderedPrompt), same transient mechanism as the cruise addendum.
+	promptForAI = UnattendedNoAskNote + "\n\n" + promptForAI
 
 	// Build chat request — no session resume, standalone execution.
 	//

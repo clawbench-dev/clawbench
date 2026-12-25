@@ -3836,3 +3836,33 @@ func TestDrainLoop_CarriesEachRowsExecutionID(t *testing.T) {
 	assert.NotEqual(t, firstPin, secondPin,
 		"each run must keep its own reply — a drained turn must not inherit the previous execution")
 }
+
+// TestBuildChatRequest_UnattendedPromptInjected pins the shared "do not ask"
+// note: it is prepended only when the caller says the turn is unattended (a
+// scheduled execution), and it never leaks into the persisted message (it rides
+// the prompt, like the cruise addendum).
+func TestBuildChatRequest_UnattendedPromptInjected(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-unattended",
+	)
+	require.NoError(t, err)
+
+	req := BuildChatRequest("hello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.NotContains(t, req.Prompt, UnattendedNoAskNote, "interactive turn must not carry the note")
+
+	req = BuildChatRequest("hello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.Contains(t, req.Prompt, UnattendedNoAskNote, "unattended turn must carry the note")
+	assert.Contains(t, req.Prompt, "hello", "the message must survive the note")
+
+	// Slash commands keep their leading "/" (the note would break command routing).
+	req = BuildChatRequest("/compact", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.True(t, strings.HasPrefix(strings.TrimSpace(req.Prompt), "/compact"), "slash command must stay first: %q", req.Prompt)
+
+	// The note is idempotent: a prompt that already carries it is left alone.
+	req = BuildChatRequest(UnattendedNoAskNote+"\n\nhello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.Equal(t, 1, strings.Count(req.Prompt, UnattendedNoAskNote), "must not be doubled")
+}

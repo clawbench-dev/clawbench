@@ -597,3 +597,51 @@ func TestEnterAskCard_SecondAskStaysWaiting(t *testing.T) {
 	require.Equal(t, 2, run.State.AskCounts["a"])
 	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
 }
+
+// 节点级「允许提问」：交互式运行下关掉开关的节点提问不算等待（不算 waiting_input，
+// 走成功产出继续流转）；开着的节点照旧停在等待。无人值守时开不开都不算等待。
+func TestNodeAsked_AllowQuestionSwitch(t *testing.T) {
+	useFixtureDB(t)
+	quietStreams(t)
+	off := false
+	g := Graph{Version: 1, Nodes: []Node{
+		{ID: "a", Type: NodeTypeAgent, Name: "允许提问"},
+		{ID: "b", Type: NodeTypeAgent, Name: "不许提问", AllowQuestion: &off},
+	}}
+	g = g.normalized()
+
+	// 交互式：a 开着 → 停在等待；b 关着 → 不等待。
+	run := &Run{ID: "r_aq", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
+	require.True(t, nodeAsked(g.Nodes[0], run, nodeOutcome{Status: NodeWaitingInput, Asked: true}))
+	require.False(t, nodeAsked(g.Nodes[1], run, nodeOutcome{Status: NodeWaitingInput, Asked: true}))
+	require.False(t, nodeAsked(g.Nodes[1], run, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+
+	// 无人值守时执行器不把 ask 卡识别成等待（Interactive=false → ModeScheduled），
+	// Asked 恒为 false，所以这里按「成功产出」判定即可。
+	un := &Run{ID: "r_aq2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, Unattended: true}
+	require.False(t, nodeAsked(g.Nodes[0], un, nodeOutcome{Status: NodeSucceeded, Asked: false}))
+}
+
+// 交互式运行下关掉「允许提问」的节点被 fake 执行器报成 waiting_input 时，
+// 引擎不把它当等待：按成功产出继续往下走。
+func TestEngine_AllowQuestionOffNodeDoesNotWait(t *testing.T) {
+	useFixtureDB(t)
+	off := false
+	g := Graph{Version: 1, Nodes: []Node{
+		{ID: "a", Type: NodeTypeAgent, Name: "澄清", AllowQuestion: &off},
+		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
+	}}
+	g.Edges = []Edge{{ID: "e1", From: "a", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
+	g = g.normalized()
+
+	run := &Run{ID: "r_aq3", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{seq: map[string][]nodeOutcome{
+		"a": {{Status: NodeSucceeded, Asked: true, Output: "我按最合理假设继续了"}},
+	}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.NotEqual(t, RunWaitingInput, res.status, "开关关掉的节点提问不算等待")
+	require.Equal(t, []string{"a", "w"}, exec.called(), "不等待，继续推进下游")
+}

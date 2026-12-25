@@ -121,6 +121,21 @@ func NewCruiseRunner(cfg CruiseRunnerConfig) func(attempt int, prev DrainResult)
 	}
 }
 
+// UnattendedNoAskNote is the shared "nobody can answer — do not ask" instruction
+// appended/prepended to a turn's prompt whenever the run is unattended (a
+// scheduled task execution, or a workflow run in unattended mode). It rides the
+// prompt (transient) rather than the system prompt for the same reason the
+// cruise addendum does: a resumed CLI may not re-send the system prompt.
+const UnattendedNoAskNote = "当前是无人值守模式，没有人能回答你的问题。" +
+	"请不要向用户提问（不要写 ask 卡片块），信息不足就按最合理的假设继续，" +
+	"并在产出里说明你选了什么、为什么。"
+
+// UnattendedNudge is the follow-up sent when the model wrote an ask card anyway
+// in a context where nobody can answer (unattended run, or a workflow node whose
+// 「允许提问」 switch is off). It tells the model to decide on its own and carry on.
+const UnattendedNudge = "当前是无人值守模式，没有人能回答你的问题。" +
+	"请不要向用户提问、不要等待确认，按最合理的假设直接继续完成任务，并在产出里说明你的假设。"
+
 // DisarmCruiseOnRunEnd turns a session's auto-cruise switch back OFF when the
 // run that was cruising has ENDED — cruise is a one-shot: enable it, send one
 // message, and when that run finishes the switch is off again. Without this

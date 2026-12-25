@@ -51,6 +51,9 @@ type nodeStart struct {
 	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片并停下来等人）。
 	// 交互模式（Unattended=false）下一直是 true；无人值守时 false。
 	Interactive bool
+	// AskAllowed 表示这个节点这一轮「允许提问」（交互式运行 AND 节点开关打开）。
+	// 与 Interactive 分开：Interactive 决定执行模式，节点开关只决定提问算不算等待。
+	AskAllowed bool
 	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
 	AutoApprove bool
 }
@@ -177,14 +180,15 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	emitNodeFinalize(st.RunSessionID, res.MsgID)
 	e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
 
-	// 停在提问上：不写产出、不推进。
-	if res.Asked {
+	// 停在提问上：不写产出、不推进。只在允许提问时才算等待。
+	if res.Asked && st.AskAllowed {
 		return nodeOutcome{Status: NodeWaitingInput, MsgID: res.MsgID, Asked: true}
 	}
-	// 无人值守（非交互）时没人能答：模型若仍写了 ask 卡片，不把这一轮当成功。
-	// 用一句「别问了，按最合理假设继续」敦促它重跑，直到它不再提问。
-	if !st.Interactive && res.MsgID > 0 && messageHasAskCard(nodeSess, res.MsgID) {
-		return e.retryAfterAskUnattended(ctx, st, nodeSess, res.MsgID)
+	// 不能提问（无人值守，或节点「允许提问」关着）时没人能答：模型若仍写了
+	// ask 卡片，不把这一轮当成功。用一句「别问了，按最合理假设继续」敦促它
+	// 重跑，直到它不再提问。
+	if res.MsgID > 0 && messageHasAskCard(nodeSess, res.MsgID) {
+		return e.retryAfterAskDisallowed(ctx, st, nodeSess, res.MsgID)
 	}
 	if res.Err != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
@@ -244,18 +248,15 @@ func messageHasAskCard(sessionID string, msgID int64) bool {
 	return false
 }
 
-// unattendedNudge 是无人值守里模型提问后的敦促语（与群聊无人值守同一口径）。
-const unattendedNudge = "当前是无人值守模式，没有人能回答你的问题。" +
-	"请不要向用户提问、不要等待确认，按最合理的假设直接继续完成任务，并在产出里说明你的假设。"
+// retryAfterAskDisallowed 在不能提问时（无人值守，或节点「允许提问」关着）
+// 模型仍然提问后敦促它继续：同一节点会话里再跑一轮，发一句「别问了，自己定」。
+// 最多重试 maxAskNudges 次，避免模型反复提问把节点转成死循环（到顶就按这一轮
+// 的正文当产出）。
+const maxAskNudges = 2
 
-// retryAfterAskUnattended 在无人值守下模型提问后敦促它继续：同一节点会话里再跑
-// 一轮，发一句「别问了，自己定」。最多重试 maxUnattendedAskNudges 次，避免模型
-// 反复提问把节点转成死循环（到顶就按这一轮的正文当产出）。
-const maxUnattendedAskNudges = 2
-
-func (e *engine) retryAfterAskUnattended(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
-	for i := 0; i < maxUnattendedAskNudges; i++ {
-		req := service.BuildChatRequest(unattendedNudge, nodeSess, st.ProjectPath, backendForAgent(st.Node.AgentID),
+func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
+	for i := 0; i < maxAskNudges; i++ {
+		req := service.BuildChatRequest(service.UnattendedNudge, nodeSess, st.ProjectPath, backendForAgent(st.Node.AgentID),
 			st.Node.AgentID, st.Node.Model, st.Node.ThinkingEffort, st.Node.ModeID, service.ResolveFileDir(st.ProjectPath), false)
 		service.ApplyNodeResumeOverrides(&req, nodeSess, st.Node.AgentID)
 		res := service.RunTurn(service.TurnSpec{

@@ -51,10 +51,11 @@ func TestValidateEdge_PromptConditionRequiresText(t *testing.T) {
 	require.Contains(t, issues[0].Message, "条件提示词不能为空")
 }
 
-// 旧的 clarify / allowQuestion / confirm 字段已从节点上删除：老图的 graph_json
-// 里还存着它们，解码时忽略（不要因为多一个键就打不开），保存时自然不再写。
+// 旧的 clarify / confirm 字段已从节点上删除：老图的 graph_json 里还存着它们，
+// 解码时忽略（不要因为多一个键就打不开），保存时自然不再写。
+// allowQuestion 已经重新启用（节点级「允许提问」开关），不再是被忽略的旧键。
 func TestGraphParse_RetiredNodeKeysIgnored(t *testing.T) {
-	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"allowQuestion":true,"confirm":{"enabled":true}}],"edges":[]}`)
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"confirm":{"enabled":true}}],"edges":[]}`)
 	g, err := parseGraph(raw)
 	require.NoError(t, err)
 	require.Len(t, g.Nodes, 1)

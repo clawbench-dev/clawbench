@@ -42,11 +42,10 @@ type workflowNodeInput struct {
 	Prompt         string  `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
 	ThinkingEffort string  `json:"thinkingEffort,omitempty" jsonschema:"agent 节点可选：思考深度（不填用该专家默认）"`
 	ModeID         string  `json:"modeId,omitempty" jsonschema:"agent 节点可选：模式 id（不填用该专家默认）"`
+	AllowQuestion  *bool   `json:"allowQuestion,omitempty" jsonschema:"agent 节点可选：这个步骤允不允许向用户提问（缺省 true）。只在交互式运行下生效；无人值守运行一律不许提问"`
 	MaxRetries     int     `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
 	RetryDelaySec  int     `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
 	TimeoutSec     int     `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
-	// 没有 allowQuestion：提问与否不是节点级开关——交互模式下节点提问就停下来
-	// 等回答，无人值守时不问。
 	// 没有 confirm：流转确认是交互模式的固定行为（每个节点跑完都停），
 	// 不是逐节点配置；定时触发（无人值守）时自动不问。
 }

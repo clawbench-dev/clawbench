@@ -74,10 +74,19 @@ type Node struct {
 	ModeID         string `json:"modeId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 
+	// AllowQuestion 是节点级「允许提问」开关（缺省 = 开，见 nodeAllowsQuestion）。
+	// 只在交互式运行下生效；无人值守是最高约束，一律不许提问。
+	AllowQuestion *bool `json:"allowQuestion,omitempty"`
+
 	// 通用执行参数。0 表示「用默认值」，见 normalize。
 	MaxRetries    int `json:"maxRetries,omitempty"`
 	RetryDelaySec int `json:"retryDelaySec,omitempty"`
 	TimeoutSec    int `json:"timeoutSec,omitempty"`
+}
+
+// nodeAllowsQuestion 报告节点级「允许提问」是否打开（缺省 = 开）。
+func nodeAllowsQuestion(n Node) bool {
+	return n.AllowQuestion == nil || *n.AllowQuestion
 }
 
 // 确认点不是逐节点配置，而是**交互模式下的固定行为**——每个节点成功产出后、
@@ -198,15 +207,15 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
+	"allowQuestion",
 	"maxRetries", "retryDelaySec", "timeoutSec",
 }
 
 // retiredNodeKeys 是已经从节点上删掉、但老流程的 graph_json 里还存着的键。
 // 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
 //   - scriptLanguage / script：脚本节点整个删掉了（节点只有专家一种）
-//   - allowQuestion：提问与否不再按节点开关，交互模式一律停下等回答、无人值守不问
 //   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
-var retiredNodeKeys = []string{"scriptLanguage", "script", "allowQuestion", "clarify", "confirm"}
+var retiredNodeKeys = []string{"scriptLanguage", "script", "clarify", "confirm"}
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 

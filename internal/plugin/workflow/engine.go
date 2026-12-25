@@ -289,8 +289,12 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		Prompt:       prompt,
 		// 这次执行要接着用的节点会话（空 = 新开一条）。
 		NodeSessionID: d.sessionID,
-		// 交互模式下节点提问就会停下来等人（不再有节点级开关）；无人值守不问。
+		// 交互模式下节点提问就会停下来等人；无人值守不问。
 		Interactive: !run.Unattended,
+		// AskAllowed 是「这个节点这一轮能不能提问」：运行级交互 AND 节点开关。
+		// 与 Interactive 分开：Interactive 决定执行模式（取消原因、错误本地化等），
+		// 节点开关只决定提问算不算等待。
+		AskAllowed:  !run.Unattended && nodeAllowsQuestion(n),
 		AutoApprove: run.Snapshot.AutoApprove || run.Unattended,
 	}
 	e.running[nodeID] = row
@@ -829,25 +833,42 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 		return "", err
 	}
 	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
-	return appendUnattendedNote(prompt, run), nil
+	return appendNoAskNote(prompt, run, n), nil
+}
+
+// noAskNoteFor 返回这个节点这一轮该追加的「不要提问」说明（空 = 允许提问）。
+//
+// 两种来源：本次运行无人值守（最高约束，压过节点开关），或节点自己的
+// 「允许提问」开关关着（只在交互式运行下才需要看它）。
+func noAskNoteFor(run *Run, n Node) string {
+	if run != nil && run.Unattended {
+		return unattendedNote
+	}
+	if !nodeAllowsQuestion(n) {
+		return nodeNoAskNote
+	}
+	return ""
 }
 
 // unattendedNote 是无人值守模式追加给模型的一句要求。
 //
 // 无人值守时没人能回答提问卡片，引擎也不会把提问识别成等待；与其让卡片画出来
 // 没人答，不如直接要求模型别问、按最合理的假设继续（与群聊无人值守同一口径）。
-const unattendedNote = "本次运行是无人值守模式：不要向用户提问（不要写 ask 卡片块），" +
-	"信息不足就按最合理的假设继续，并在产出里说明你选了什么、为什么。"
+const unattendedNote = "本次运行是无人值守模式：" + service.UnattendedNoAskNote
 
-// appendUnattendedNote 在无人值守的运行里给提示词追加「不要提问」的说明。
-func appendUnattendedNote(prompt string, run *Run) string {
-	if run == nil || !run.Unattended || strings.Contains(prompt, unattendedNote) {
+// nodeNoAskNote 是交互式运行里「允许提问」关掉的节点追加的一句要求。
+const nodeNoAskNote = "这个步骤不允许向用户提问：" + service.UnattendedNoAskNote
+
+// appendNoAskNote 在不能提问的节点提示词末尾追加说明（已写过的不重复追加）。
+func appendNoAskNote(prompt string, run *Run, n Node) string {
+	note := noAskNoteFor(run, n)
+	if note == "" || strings.Contains(prompt, note) {
 		return prompt
 	}
 	if prompt == "" {
-		return unattendedNote
+		return note
 	}
-	return prompt + "\n\n" + unattendedNote
+	return prompt + "\n\n" + note
 }
 
 // resumeOpening 是短提示词的开头一句（按续跑原因取）。
@@ -872,7 +893,7 @@ func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
 	}
 	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
-	return appendUnattendedNote(prompt, run)
+	return appendNoAskNote(prompt, run, n)
 }
 
 // launchDecision 描述这次启动的「会话归属」：接回哪条节点会话、发哪种提示词。
@@ -1086,7 +1107,10 @@ func needsFlowConfirm(run *Run) bool {
 //
 // 模型真的提了问（交互模式下才会被识别成 ask 卡）才停。无人值守时
 // Interactive=false，ask 卡根本不被识别成等待，所以这里不必再看触发来源。
-func nodeAsked(_ Node, _ *Run, out nodeOutcome) bool {
+func nodeAsked(n Node, _ *Run, out nodeOutcome) bool {
+	if !nodeAllowsQuestion(n) {
+		return false
+	}
 	if out.Status == NodeWaitingInput {
 		return true
 	}
