@@ -1,4 +1,5 @@
 import type { NodeStatus, WorkflowRun } from './api'
+import { sortMessages, type ChatMessage } from '@/utils/chatStreamUtils'
 
 /**
  * 工作流运行里「一次节点执行」的一条记录（`workflow_run_nodes` 一行）。
@@ -99,6 +100,33 @@ function isThisExecutionsConfirmCard(
     return true
   }
   return false
+}
+
+/**
+ * 节点视图的消息 = 按节点会话自己拉到的历史 + 运行聚合里的实时消息。
+ *
+ * 节点视图的分页（总数 / 还有多少条更早消息 / 加载更多）用的是**这条节点会话
+ * 自己的**历史，不再借整条运行聚合的 total——那样会把别的节点的消息也算进来。
+ * 但实时流（以及写在运行会话里的确认卡）只在运行聚合里，所以两份按 id 合并：
+ * 同 id 以聚合里那份为准（流式内容更新），按 chat_history.id 排序。
+ */
+export function mergeNodeMessages(history: ChatMessage[], live: ChatMessage[]): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>()
+  for (const m of history) byId.set(String(m.id), m)
+  for (const m of live) byId.set(String(m.id), m)
+  const merged = [...byId.values()]
+  sortMessages(merged)
+  return merged
+}
+
+/** 一条会话自己的历史分页（节点视图用）：从列表里取最旧/最新的数据库 id。 */
+export function oldestDbMessageId(msgs: Array<{ id?: unknown }>): number | null {
+  let oldest: number | null = null
+  for (const m of msgs) {
+    if (typeof m.id !== 'number') continue
+    if (oldest === null || m.id < oldest) oldest = m.id
+  }
+  return oldest
 }
 
 /** 页面上的消息带已解析的 blocks；兜底再试一次 content 里的 JSON 信封。 */

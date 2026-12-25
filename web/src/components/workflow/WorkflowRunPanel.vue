@@ -2,7 +2,7 @@
   <div class="wf-run-panel">
     <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
          运行级的东西都在这里：状态、进度、无人值守开关、暂停 / 继续 / 取消。
-         进节点视图后只剩「返回全景 + 正在与谁对话 + 查看提示词」——整条运行的
+         进节点视图后只剩「返回全景 + 正在与谁对话」——整条运行的
          控制不进节点会话。 -->
     <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
       <template v-if="nodeChat">
@@ -23,14 +23,6 @@
           @update:model-value="(v: unknown) => $emit('pick-execution', String(v))"
         />
         <span v-else-if="currentExec" class="wf-run-exec-meta">{{ executionLabel(currentExec) }}</span>
-        <button
-          v-if="promptRows.length"
-          class="wf-run-prompt-toggle"
-          data-action="workflow-node-prompt"
-          @click="showPrompt = !showPrompt"
-        >
-          {{ showPrompt ? t('workflow.run.hidePrompt') : t('workflow.run.showPrompt') }}
-        </button>
       </template>
       <template v-else>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
@@ -90,28 +82,6 @@
       </template>
     </div>
 
-    <!-- 节点会话里「系统到底喂了什么」：按轮次列出每轮实际发出的提示词（可复制）。 -->
-    <div v-if="enabled && nodeChat && showPrompt && promptRows.length" class="wf-run-prompts" data-role="workflow-node-prompts">
-      <div v-for="row in promptRows" :key="row.key" class="wf-run-prompt">
-        <div class="wf-run-prompt-head">
-          <span class="wf-run-prompt-round">
-            {{ t('workflow.run.promptRound', { round: row.iteration + 1, seq: row.execSeq + 1 }) }}
-          </span>
-          <span class="wf-run-prompt-status">{{ t(`workflow.status.${runStatusKey(row.status)}`) }}</span>
-          <button
-            v-if="row.inputPrompt"
-            class="wf-run-prompt-copy"
-            data-action="workflow-node-prompt-copy"
-            @click="copyPrompt(row)"
-          >
-            {{ copiedKey === row.key ? t('workflow.run.promptCopied') : t('workflow.run.promptCopy') }}
-          </button>
-        </div>
-        <pre v-if="row.inputPrompt" class="wf-run-prompt-body">{{ row.inputPrompt }}</pre>
-        <div v-else class="wf-run-prompt-empty">{{ t('workflow.run.promptEmpty') }}</div>
-      </div>
-    </div>
-
     <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
     <template v-if="enabled && !nodeChat">
       <RunStructure
@@ -150,7 +120,6 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
-import { copyText } from '@/utils/clipboard'
 import { store } from '@/stores/app'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import RunStructure from './RunStructure.vue'
@@ -244,11 +213,6 @@ watch(
 const pollEnabled = computed(() => props.active !== false && !!runId.value)
 const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 
-/** 提示词面板展开状态（只在节点会话视图里有意义）。 */
-const showPrompt = ref(false)
-/** 刚复制过的那一行（按钮文字短暂变成「已复制」）。 */
-const copiedKey = ref('')
-
 /** 该节点在本运行里的全部执行记录（按实际发生的先后，服务端已排好序）。 */
 const promptRows = computed(() => {
   const nodeId = props.nodeChat?.nodeId
@@ -280,16 +244,6 @@ const currentExec = computed(() => {
 function executionLabel(n: { iteration: number; execSeq: number; attempt: number; status?: string }): string {
   const round = t('workflow.run.promptRound', { round: n.iteration + 1, seq: n.execSeq + 1 })
   return n.attempt > 0 ? `${round} · ${t('workflow.run.attempt', { n: n.attempt })}` : round
-}
-
-function copyPrompt(row: { key: string; inputPrompt: string }) {
-  if (!row.inputPrompt) return
-  copyText(row.inputPrompt, () => {
-    copiedKey.value = row.key
-    setTimeout(() => {
-      if (copiedKey.value === row.key) copiedKey.value = ''
-    }, 1500)
-  })
 }
 
 /** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
@@ -602,18 +556,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   flex: none;
 }
 
-.wf-run-prompt-toggle {
-  margin-left: auto;
-  flex: none;
-  border: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-  padding: 1px var(--space-2);
-  cursor: pointer;
-}
-
 /* 运行级控制：无人值守开关 + 暂停 / 继续 / 取消。都排在状态条右侧，窄屏会
    自动换行（状态条本身是 flex-wrap）。 */
 .wf-run-mode-toggle {
@@ -674,61 +616,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
 /* 等待 / 暂停 / 中断的说明条：跟在状态与进度后面，窄屏可折行。 */
 .wf-run-hint {
   flex: 1 1 100%;
-  color: var(--text-muted);
-}
-
-.wf-run-prompts {
-  flex: none;
-  max-height: 40vh;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-4);
-  background: var(--bg-primary);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.wf-run-prompt + .wf-run-prompt {
-  margin-top: var(--space-3);
-}
-
-.wf-run-prompt-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.wf-run-prompt-round {
-  font-weight: 600;
-}
-
-.wf-run-prompt-copy {
-  margin-left: auto;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-  padding: 0 var(--space-2);
-  cursor: pointer;
-}
-
-.wf-run-prompt-body {
-  margin: var(--space-1) 0 0;
-  padding: var(--space-2);
-  background: var(--bg-secondary);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--font-size-xs);
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-x: auto;
-}
-
-.wf-run-prompt-empty {
-  margin-top: var(--space-1);
-  font-size: var(--font-size-xs);
   color: var(--text-muted);
 }
 

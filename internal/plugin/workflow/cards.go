@@ -20,6 +20,14 @@ const cardPreviewChars = 800
 // 节点与运行都进 waiting_approval，出边判定推迟到人工放行之后。
 func (e *engine) enterConfirm(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome) runResult {
 	state.NodeStatuses[n.ID] = NodeWaitingApproval
+	// 路由值必须随确认点一起落库：产出正文里的路由块已被删掉，人工放行后
+	// 只能靠这里存下来的值判定条件出边。
+	if len(out.Routes) > 0 {
+		state.ensure()
+		state.Routes[n.ID] = append([]string(nil), out.Routes...)
+	} else {
+		delete(state.Routes, n.ID)
+	}
 	enterWait(state, clockNow())
 	run.Status = RunWaitingApproval
 	e.persistProgress(run, state)

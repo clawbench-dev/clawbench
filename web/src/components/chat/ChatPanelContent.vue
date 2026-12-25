@@ -43,10 +43,10 @@
       :hostMemberId="props.groupHostMemberId"
       :userNickname="userNickname"
       :currentSessionId="identity.currentSessionId.value"
-      :hasMore="session.hasMore.value"
-      :loadingMore="session.loadingMore.value"
+      :hasMore="nodeViewActive ? nodeHistoryHasMore.value : session.hasMore.value"
+      :loadingMore="nodeViewActive ? nodeHistoryLoadingMore.value : session.loadingMore.value"
       :switching="session.switching.value"
-      :totalMessages="session.totalMessages.value"
+      :totalMessages="nodeViewActive ? nodeViewTotalMessages : session.totalMessages.value"
       :active="props.active"
       :btwAnchors="btwAnchors"
       :forkingMessageId="forkingMessageId"
@@ -509,7 +509,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { filterMessagesForNode, nodeExecutions } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
@@ -536,7 +536,7 @@ import { stopGroupMember } from '@/composables/useGroupChat'
 import { collectStopTargets } from '@/utils/chatStopTargets'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useNotification } from '@/composables/useNotification.ts'
-import { resolveMidTurnSupported } from '@/utils/chatSessionUtils.ts'
+import { resolveMidTurnSupported, parseMessages } from '@/utils/chatSessionUtils.ts'
 import { serverConfig, patchAgentPref, localConfig } from '@/composables/useSettingsConfig'
 import { nextClientSeq } from '@/utils/chatStreamUtils.ts'
 import { useFileUpload } from '@/composables/useFileUpload.ts'
@@ -840,11 +840,125 @@ const workflowWaiting = ref(false)
 const workflowRun = ref(null)
 const workflowNode = ref(null)
 
+// ── 节点视图自己的历史（按节点会话拉，不借运行聚合的分页）──
+//
+// 以前节点视图是把运行聚合出来的消息过滤一遍，可顶部「还有 N 条更早消息」
+// 用的仍是整条运行的 total——数字把别的节点也算进去了。现在节点视图按
+// 当前那次执行的节点会话单独拉历史与分页，实时消息与确认卡仍来自运行聚合。
+const nodeHistory = ref([])
+const nodeHistoryTotal = ref(0)
+const nodeHistoryLoadingMore = ref(false)
+const nodeHistoryNoMore = ref(false)
+const nodeHistoryOldestId = ref(null)
+let nodeHistorySeq = 0
+
+const nodeViewActive = computed(() => isWorkflowSession.value && !!workflowNode.value)
+
+const nodeHistoryHasMore = computed(() => {
+  if (nodeHistoryNoMore.value) return false
+  if (nodeHistoryOldestId.value === null) return false
+  return nodeHistory.value.length < nodeHistoryTotal.value
+})
+
+/** 节点会话自己拉一次首页历史（节点视图打开 / 切执行 / 运行状态变化时）。 */
+async function loadNodeHistory() {
+  const node = workflowNode.value
+  const sessionId = node?.sessionId
+  if (!sessionId) {
+    nodeHistory.value = []
+    nodeHistoryTotal.value = 0
+    nodeHistoryOldestId.value = null
+    nodeHistoryNoMore.value = false
+    return
+  }
+  const seq = ++nodeHistorySeq
+  const limit = store.state.chatInitialMessages
+  try {
+    const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(sessionId)}&limit=${limit}&view=summary`)
+    if (seq !== nodeHistorySeq) return
+    if (!resp.ok) {
+      appLog.w(TAG, 'load node history failed', resp.status)
+      return
+    }
+    const data = await resp.json()
+    if (seq !== nodeHistorySeq) return
+    const rawMsgs = data.messages || []
+    const parsed = parseMessages(rawMsgs, (content, opts) => render.parseAssistantContent(content, opts), !!data.running)
+    nodeHistory.value = parsed
+    nodeHistoryTotal.value = typeof data.total === 'number' ? data.total : parsed.length
+    nodeHistoryOldestId.value = oldestDbMessageId(parsed)
+    nodeHistoryNoMore.value = false
+    if (nodeHistoryTotal.value <= parsed.length) nodeHistoryNoMore.value = true
+  } catch (err) {
+    appLog.w(TAG, 'load node history failed', err)
+  }
+}
+
+/** 节点视图向上滚动：拉这条节点会话更早的一页。 */
+async function loadMoreNodeHistory() {
+  const sessionId = workflowNode.value?.sessionId
+  if (!sessionId || nodeHistoryLoadingMore.value || !nodeHistoryHasMore.value) return
+  const beforeId = nodeHistoryOldestId.value
+  if (beforeId === null) return
+  nodeHistoryLoadingMore.value = true
+  const seq = nodeHistorySeq
+  try {
+    const pageSize = store.state.chatPageSize
+    const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(sessionId)}&limit=${pageSize}&before_id=${beforeId}&view=summary`)
+    if (!resp.ok) return
+    const data = await resp.json()
+    if (seq !== nodeHistorySeq) return
+    const older = parseMessages(data.messages || [], (content, opts) => render.parseAssistantContent(content, opts), !!data.running)
+    if (older.length > 0) {
+      const seen = new Set(nodeHistory.value.map((m) => String(m.id)))
+      const fresh = older.filter((m) => !seen.has(String(m.id)))
+      nodeHistory.value = [...fresh, ...nodeHistory.value]
+      const oldest = oldestDbMessageId(older)
+      if (oldest !== null) nodeHistoryOldestId.value = oldest
+      if (typeof data.total === 'number') nodeHistoryTotal.value = data.total
+    } else {
+      nodeHistoryNoMore.value = true
+      if (typeof data.total === 'number') nodeHistoryTotal.value = data.total
+    }
+  } catch (err) {
+    appLog.w(TAG, 'load more node history failed', err)
+  } finally {
+    nodeHistoryLoadingMore.value = false
+  }
+}
+
 /** 节点视图只显示**那一次执行**的对话；整条运行视图显示全部消息。 */
 const visibleMessages = computed(() => {
-  if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
-  return filterMessagesForNode(renderedMessages.value, workflowNode.value)
+  if (!nodeViewActive.value) return renderedMessages.value
+  const live = filterMessagesForNode(renderedMessages.value, workflowNode.value)
+  return mergeNodeMessages(nodeHistory.value, live)
 })
+
+/**
+ * 节点视图的「总数」：这条节点会话自己的历史总数，加上只在运行聚合里出现、
+ * 不在节点历史里的那几条（确认卡 / 实时气泡）——这样「还有 N 条更早消息」
+ * 只数这条节点会话，不会把整条运行的消息都算进来。
+ */
+const nodeViewTotalMessages = computed(() => {
+  const extra = Math.max(0, visibleMessages.value.length - nodeHistory.value.length)
+  return nodeHistoryTotal.value + extra
+})
+
+// 节点视图打开 / 换执行时，按该节点会话拉一次它自己的历史。
+watch(
+  () => workflowNode.value?.sessionId,
+  (sid) => {
+    if (!sid) {
+      nodeHistorySeq++
+      nodeHistory.value = []
+      nodeHistoryTotal.value = 0
+      nodeHistoryOldestId.value = null
+      nodeHistoryNoMore.value = false
+      return
+    }
+    void loadNodeHistory()
+  },
+)
 
 /**
  * 运行停在提问上的那次执行（可能属于别的节点：比如打回后重做的上游步骤）。
@@ -3158,6 +3272,7 @@ async function sendWorkflowAnswer(text) {
   try {
     await chatWithNode(run.id, targetNode.nodeId, raw)
     await session.loadHistory(false, false, true)
+    if (nodeViewActive.value) void loadNodeHistory()
     scrollBottom(true)
   } catch (err) {
     appLog.w('ChatPanel', 'workflow node chat failed', err)
@@ -3444,6 +3559,7 @@ function onWorkflowConfirmSubmitted(action) {
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
+    if (nodeViewActive.value) void loadNodeHistory()
 }
 
 const runPanelRef = ref(null)
@@ -3586,6 +3702,10 @@ function handleRenderFlush() {
 }
 
 async function handleLoadMore() {
+    if (nodeViewActive.value) {
+      await loadMoreNodeHistory()
+      return
+    }
     const el = messageListRef.value?.messagesRef
     if (!el) return
     const oldScrollHeight = el.scrollHeight

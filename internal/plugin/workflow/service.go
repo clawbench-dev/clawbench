@@ -908,7 +908,10 @@ func resumeAfterApproval(run *Run, nodeID string) {
 		}
 	}
 
-	out := nodeOutcome{Status: NodeSucceeded}
+	// 路由值在进确认点时存在账本里；放行时取出来判定出边，用完清掉。
+	routes := run.State.Routes[nodeID]
+	delete(run.State.Routes, nodeID)
+	out := nodeOutcome{Status: NodeSucceeded, Routes: routes}
 	if !hasOutbound(idx, nodeID) {
 		if res, end := e.tryEnd(state); end && e.terminal == nil {
 			e.terminal = &res
@@ -951,6 +954,7 @@ func resetForRework(run *Run, confirmNodeID, target, comment string) {
 	_ = resetNodesPending(run.ID, ids, iter)
 	for _, id := range ids {
 		state.NodeStatuses[id] = NodePending
+		delete(state.Routes, id)
 		for _, edge := range idx.out[id] {
 			delete(state.Verdicts, edge.ID)
 		}

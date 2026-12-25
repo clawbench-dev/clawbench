@@ -264,7 +264,7 @@ UNIQUE：`(message_id)`
 | workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
 | project_id | INTEGER | NOT NULL | `0` | 所属项目 |
 | snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
-| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）与 `resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer` / `restart`） |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer` / `restart`）与 `routes`（停在流转确认点时该节点本轮提交的路由值，放行后判定条件出边用，用完即清） |
 | input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
 | status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
 | wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |

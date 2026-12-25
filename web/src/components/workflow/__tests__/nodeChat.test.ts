@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterMessagesForNode, nodeExecutions } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
 import type { WorkflowRun } from '@/components/workflow/api'
 
 describe('workflow node executions', () => {
@@ -65,5 +65,26 @@ describe('workflow node chat message filter', () => {
     expect(
       filterMessagesForNode(messages, { sessionId: 's-a1', nodeId: 'a', execId: 'e1' }).map((m) => m.id),
     ).toEqual([1, 2])
+  })
+})
+
+describe('node view history merge (its own session, not the whole run)', () => {
+  it('merges the node session history with live/aggregate messages, aggregate wins on same id', () => {
+    const history = [
+      { id: 10, role: 'user', content: '提示词' },
+      { id: 11, role: 'assistant', content: '旧回复' },
+    ]
+    const live = [
+      { id: 11, role: 'assistant', content: '流式更新后的回复' },
+      { id: 12, role: 'assistant', content: '确认卡' },
+    ]
+    const merged = mergeNodeMessages(history, live)
+    expect(merged.map((m) => m.id)).toEqual([10, 11, 12])
+    expect(merged[1].content).toBe('流式更新后的回复')
+  })
+
+  it('oldestDbMessageId ignores transient string ids', () => {
+    expect(oldestDbMessageId([{ id: 'pending-1' }, { id: 5 }, { id: 9 }])).toBe(5)
+    expect(oldestDbMessageId([{ id: 'pending-1' }])).toBeNull()
   })
 })

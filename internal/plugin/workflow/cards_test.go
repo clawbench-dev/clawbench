@@ -159,6 +159,40 @@ func TestConfirm_ApproveTakesEdges(t *testing.T) {
 	require.Equal(t, RunRunning, run.Status)
 }
 
+// 放行后必须保留节点本轮提交的路由值：条件出边要在确认通过后才判定，
+// 路由块本身已从产出正文删掉，只存在内存里的话放行后会误走默认边。
+func TestConfirm_ApproveKeepsRoutesForConditionalEdges(t *testing.T) {
+	useFixtureDB(t)
+	quietStreams(t)
+	g := Graph{
+		Version: 1,
+		Nodes: []Node{
+			node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent),
+		},
+		Edges: []Edge{
+			{ID: "e_yes", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中"}},
+			{ID: "e_def", From: "s", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionNone}, Default: true},
+		},
+	}.normalized()
+	run := &Run{ID: "r_route", WorkflowID: "wf", WorkflowName: "路由", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{
+		"s": {Status: NodeSucceeded, Output: "out-s", Routes: []string{"e_yes"}},
+	}}
+	e := newInteractiveEngine(t, run, exec)
+	rec := recordCards(t)
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunWaitingApproval, res.status)
+	require.Len(t, rec.blocks, 1)
+	require.Equal(t, []string{"e_yes"}, run.State.Routes["s"], "进确认点时路由值应落进账本")
+
+	resumeAfterApproval(run, "s")
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["s"])
+	require.True(t, run.State.Verdicts["e_yes"], "放行后应走命中分支")
+	require.False(t, run.State.Verdicts["e_def"], "默认边不应被误走")
+	require.Empty(t, run.State.Routes["s"], "放行后路由值应被消费掉")
+}
+
 func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
 	useFixtureDB(t)
 	// s → a(确认，打回 s) → b，且 a 还有一条旁支 c（成功分支），上一轮 c 也跑过。

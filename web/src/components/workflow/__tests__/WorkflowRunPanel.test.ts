@@ -82,7 +82,7 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
   })
 
-  it('lists each execution prompt of the node, with an empty row when there is none', async () => {
+  it('does not render a separate prompt panel (the prompt is an ordinary user message)', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -94,7 +94,6 @@ describe('WorkflowRunPanel', () => {
       round: 0,
       nodes: [
         { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
-        { id: 'n2', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 1, status: 'succeeded', sessionId: 'ns1', inputPrompt: '' },
       ],
       counts: { succeeded: 1, skipped: 0, failed: 0, pending: 0 },
     })
@@ -105,29 +104,9 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
 
-    // 折叠态：一块面板都没有。
-    expect(wrapper.find('[data-role="workflow-node-prompts"]').exists()).toBe(false)
-
-    await wrapper.find('[data-action="workflow-node-prompt"]').trigger('click')
-    const panels = wrapper.find('[data-role="workflow-node-prompts"]')
-    expect(panels.exists()).toBe(true)
-    expect(panels.findAll('.wf-run-prompt').length).toBe(2)
-    expect(panels.text()).toContain('做一件事')
-    expect(panels.find('.wf-run-prompt-empty').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('does not offer the prompt toggle outside a node chat', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'succeeded', totalNodes: 1, doneNodes: 1, skippedNodes: 0, round: 0,
-      nodes: [{ id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', inputPrompt: 'x' }],
-      counts: {},
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
+    // 提示词已经写成节点会话里的一条普通用户消息，状态条上不再有单独入口。
     expect(wrapper.find('[data-action="workflow-node-prompt"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-node-prompts"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -153,6 +153,10 @@ type RunState struct {
 	//   "retry"   —— 手动「重跑这一步」
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
+	// Routes 是停在流转确认点时该节点本轮提交的路由值（workflow-route 块）。
+	// 确认通过后判定出边要用它——产出的正文里路由块已经删掉，不落账本的话
+	// 条件边会在人工放行后全丢，误走默认边（或直接报没有命中出边）。
+	Routes map[string][]string `json:"routes,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -179,6 +183,9 @@ func (s *RunState) ensure() {
 	}
 	if s.Resume == nil {
 		s.Resume = map[string]string{}
+	}
+	if s.Routes == nil {
+		s.Routes = map[string][]string{}
 	}
 }
 
