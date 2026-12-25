@@ -71,6 +71,7 @@ import {
   duplicateDirectedEdges,
   type FlowNodeData,
 } from './graphAdapter'
+import { createEditHistory } from './editHistory'
 
 const props = defineProps<{
   workflowId: string
@@ -305,6 +306,10 @@ async function load() {
     if (!snapshotMode.value) await refreshIssues()
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
+    // 载入新图：撤销/重做从这里重新起算，上一张图的历史不能撤回来。
+    clearTimeout(historyTimer)
+    historyTimer = 0
+    history.reset(savedGraphSnapshot)
     pendingFit = true
     await nextTick()
     // 首次打开等 onNodesInitialized；同一张图再次打开时它不会再发，交给下面的
@@ -355,11 +360,83 @@ function saveableSnapshot(): string {
 watch(
   [currentGraph, name, description, scope],
   () => {
-    if (suppressDirty || loading.value) return
+    if (suppressDirty || loading.value || restoringHistory) return
+    scheduleHistory()
     if (saveableSnapshot() === savedGraphSnapshot) return
     dirty.value = true
   },
 )
+
+// ── Undo / Redo（Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y）──
+//
+// 每次改动后的整图快照进历史栈（见 editHistory.ts）。打字/拖动会连续触发
+// 上面的 watch，用防抖合并成一步，撤销才不会一个字一个字地退。快照格式和
+// saveableSnapshot 一样，撤回就是把旧快照整张放回去。
+const HISTORY_DEBOUNCE_MS = 400
+const history = createEditHistory()
+let historyTimer = 0
+let restoringHistory = false
+
+function commitHistory() {
+  historyTimer = 0
+  if (restoringHistory || suppressDirty) return
+  history.record(saveableSnapshot())
+}
+
+function scheduleHistory() {
+  if (suppressDirty || loading.value || restoringHistory) return
+  clearTimeout(historyTimer)
+  historyTimer = window.setTimeout(commitHistory, HISTORY_DEBOUNCE_MS)
+}
+
+/** 防抖还没落盘就按了撤销：先把当前状态记进去，再往回退一步。 */
+function flushHistory() {
+  if (!historyTimer) return
+  clearTimeout(historyTimer)
+  historyTimer = 0
+  if (!restoringHistory && !suppressDirty) history.record(saveableSnapshot())
+}
+
+function applySnapshot(snapshot: string) {
+  let parsed: { name: string; description: string; scope: WorkflowScope; graph: WorkflowGraph }
+  try {
+    parsed = JSON.parse(snapshot)
+  } catch (err) {
+    appLog.w(TAG, 'restore history snapshot failed', err)
+    return
+  }
+  restoringHistory = true
+  name.value = parsed.name
+  description.value = parsed.description
+  scope.value = parsed.scope === 'global' ? 'global' : 'project'
+  autoApprove.value = !!parsed.graph.autoApprove
+  const flow = graphToFlow(parsed.graph)
+  nodes.value = flow.nodes
+  edges.value = flow.edges
+  edgeEditTick.value++
+  // 选中的节点/连线可能已经被这一步撤回删掉了，清掉悬空的选中。
+  if (selectedNodeId.value && !flow.nodes.some((n) => n.id === selectedNodeId.value)) selectedNodeId.value = null
+  if (selectedEdgeId.value && !flow.edges.some((e) => e.id === selectedEdgeId.value)) selectedEdgeId.value = null
+  // 校验标记（errorText）不在快照里，放回节点上，别让错误角标跟着没了。
+  if (issues.value.length) applyIssueMarks(issues.value)
+  // 「未保存」按当前状态重算：撤回已保存的样子就不该再亮着。
+  dirty.value = saveableSnapshot() !== savedGraphSnapshot
+  void nextTick(() => {
+    restoringHistory = false
+  })
+}
+
+function undoEdit() {
+  flushHistory()
+  const snapshot = history.undo()
+  if (snapshot !== null) applySnapshot(snapshot)
+}
+
+function redoEdit() {
+  flushHistory()
+  const snapshot = history.redo()
+  if (snapshot !== null) applySnapshot(snapshot)
+}
 
 function markDirty() {
   if (!suppressDirty && !locked.value) dirty.value = true
@@ -491,6 +568,17 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   if (locked.value) return
+  // Ctrl/Cmd+Z 撤销；Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做。焦点在输入框 / 提示词
+  // 编辑器里时不管，让浏览器自己撤文字。
+  const key = e.key.toLowerCase()
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y')) {
+    if (isEditableKeyTarget(e.target)) return
+    if (dialog.state.value.visible || hasOpenDrawer.value) return
+    e.preventDefault()
+    if (key === 'y' || e.shiftKey) redoEdit()
+    else undoEdit()
+    return
+  }
   // 删除/退格键只在该敲「删节点」的时候算数：焦点在输入框 / 代码编辑器（CodeMirror
   // 的 contenteditable）里时，退格是删字，绝不能拿去删节点；有确认框或抽屉开着
   // 时同理（抽屉里的编辑器文字流回 window 监听时 target 常常已经不是输入框本身）。
@@ -518,6 +606,7 @@ onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   clearTimeout(fitTimer)
+  clearTimeout(historyTimer)
   ro?.disconnect()
   if (autoMaximized && wide.chatCollapsed.value) toggleChatPane()
 })
