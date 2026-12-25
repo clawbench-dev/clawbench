@@ -329,6 +329,7 @@ func CancelRun(runID string) error {
 			return setErr
 		}
 		if ok {
+			markRunningNodesFailed(run.ID)
 			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -357,6 +358,7 @@ func CancelRun(runID string) error {
 		return err
 	}
 	if ok {
+		markRunningNodesFailed(run.ID)
 		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -657,9 +659,11 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 			markResume(run, id, "restart")
 		}
 	}
-	if len(reset) > 0 {
-		if it, ok := maxIteration(run.State, reset); ok {
-			if err := resetNodesPending(run.ID, reset, it); err != nil {
+	// 每个节点按**自己的轮次**把记录回 pending：各节点轮次常常不同（回边只把
+	// 目标那一支的轮次 +1），拿一个统一的轮次会把轮次低的节点漏掉。
+	for _, id := range reset {
+		if it, ok := run.State.Rounds[id]; ok {
+			if err := resetNodesPending(run.ID, []string{id}, it); err != nil {
 				slog.Warn("workflow: reset nodes failed", "run", run.ID, "err", err)
 			}
 		}
@@ -670,18 +674,6 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 	}
 	StartRun(run)
 	return run, nil
-}
-
-// maxIteration 返回给定节点的最大轮次（重置记录用当前轮）。
-func maxIteration(state RunState, ids []string) (int, bool) {
-	it, ok := 0, false
-	for _, id := range ids {
-		if r, exists := state.Rounds[id]; exists {
-			it = r
-			ok = true
-		}
-	}
-	return it, ok
 }
 
 // RetryNode 重跑单个节点（规格 12.6「重跑这一步」）。
@@ -949,7 +941,6 @@ func resetForRework(run *Run, confirmNodeID, target, comment string) {
 	state := &run.State
 	state.ensure()
 	ids := append([]string{target}, descendants(idx, target)...)
-	iter := state.Rounds[target]
 
 	// 确认节点本身既不在 target 子树里（它在上游方向），也要回到 pending。
 	ids = append(ids, confirmNodeID)
@@ -965,8 +956,15 @@ func resetForRework(run *Run, confirmNodeID, target, comment string) {
 		}
 	}
 
-	_ = markNodesStale(run.ID, ids, iter)
-	_ = resetNodesPending(run.ID, ids, iter)
+	// 旧记录按**每个节点自己的轮次**标 stale：打回目标与确认节点常常不在同一轮
+	// （回边进入过的节点轮次更高），拿目标的轮次一刀切会把确认节点那一轮的
+	// 记录漏掉，那条 waiting_approval 记录就永久留在结构视图里显示「待你确认」。
+	for _, id := range ids {
+		if it, ok := state.Rounds[id]; ok {
+			_ = markNodesStale(run.ID, []string{id}, it)
+			_ = resetNodesPending(run.ID, []string{id}, it)
+		}
+	}
 	for _, id := range ids {
 		state.NodeStatuses[id] = NodePending
 		delete(state.Routes, id)

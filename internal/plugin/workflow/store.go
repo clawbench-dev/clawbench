@@ -803,10 +803,13 @@ func allNodeSessions(runID string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// markRunningNodesFailed 把仍在 running 的节点记录标失败（取消收尾用）。
+// markRunningNodesFailed 把还没结束的节点记录标失败（取消收尾用）。
+//
+// 等待态（waiting_input / waiting_approval）也要一起收掉：运行已经取消了，
+// 那条记录不可能再有人点确认，留着它结构视图里就挂一条永远点不完的「待你确认」。
 func markRunningNodesFailed(runID string) {
 	if _, err := writeExec(
-		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status = 'running'`,
+		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input','waiting_approval')`,
 		now(), runID,
 	); err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)

@@ -224,6 +224,42 @@ func TestConfirm_RejectResetsTargetAndDescendants(t *testing.T) {
 	require.Equal(t, RunRunning, run.Status)
 }
 
+// 打回时旧记录要按**每个节点自己的轮次**标 stale：回边进入过的节点轮次比
+// 打回目标高（图里 n1→n2→n1 走了一圈后 n2 在第 2 轮），拿目标的轮次一刀切
+// 会把确认节点那一轮的 waiting_approval 记录漏掉，结构视图里就一直挂着一条
+// 永远点不完的「待你确认」。
+func TestConfirm_RejectMarksConfirmNodeAtItsOwnRound(t *testing.T) {
+	useFixtureDB(t)
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("n0", NodeTypeAgent), node("n1", NodeTypeAgent), node("n2", NodeTypeAgent)},
+		Edges: []Edge{
+			{ID: "e1", From: "n0", To: "n1", When: WhenSuccess},
+			{ID: "e2", From: "n1", To: "n2", When: WhenSuccess},
+			{ID: "e3", From: "n2", To: "n1", When: WhenSuccess},
+		},
+	}.normalized()
+	run := &Run{ID: "r_round", WorkflowID: "wf", WorkflowName: "循环", Snapshot: g, Status: RunWaitingApproval, TotalNodes: len(g.Nodes)}
+	run.State.NodeStatuses = map[string]NodeStatus{"n0": NodePending, "n1": NodePending, "n2": NodeWaitingApproval}
+	run.State.Rounds = map[string]int{"n0": 0, "n1": 1, "n2": 1}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n0", NodeName: "n0", NodeType: "agent", Iteration: 0, Status: NodeSucceeded}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n1", NodeName: "n1", NodeType: "agent", Iteration: 1, Status: NodeSucceeded}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "n2", NodeName: "n2", NodeType: "agent", Iteration: 1, Status: NodeWaitingApproval}))
+
+	resetForRework(run, "n2", "n0", "重来")
+
+	row, err := latestRunNode(run.ID, "n2", 1)
+	require.NoError(t, err)
+	require.Equal(t, NodeStale, row.Status, "确认节点自己那一轮的记录要标 stale，不能留着 waiting_approval")
+	row, err = latestRunNode(run.ID, "n1", 1)
+	require.NoError(t, err)
+	require.Equal(t, NodeStale, row.Status)
+	row, err = latestRunNode(run.ID, "n0", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodeStale, row.Status)
+}
+
 // 打回不设上限：同一目标被反复打回多少轮都还能继续打回（以前有「最多返工
 // 次数」，用完后运行直接失败）。这里按账本层验证 —— ConfirmNode 末尾会起真实
 // 调度，不适合单测里反复调。
