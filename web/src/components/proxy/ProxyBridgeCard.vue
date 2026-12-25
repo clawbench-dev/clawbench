@@ -1,6 +1,6 @@
 <template>
-  <div class="bridge-card" :class="{ open: expanded, offline: !bridge.online }" :data-bridge-id="bridge.id">
-    <button type="button" class="bridge-head" data-action="bridge-toggle" @click="$emit('toggle', bridge.id)">
+  <div class="bridge-card" :class="{ offline: !bridge.online }" :data-bridge-id="bridge.id">
+    <div class="bridge-head">
       <span class="bridge-icon" :data-kind="kindClass" aria-hidden="true">
         <component :is="kindIcon" :size="20" />
       </span>
@@ -22,10 +22,9 @@
         <Pencil :size="12" />
       </button>
       <span class="bridge-id" :title="bridge.id">{{ bridge.id }}</span>
-      <ChevronDown :size="14" class="bridge-chev" :class="{ open: expanded }" />
-    </button>
+    </div>
 
-    <div v-if="expanded" class="bridge-body">
+    <div class="bridge-body">
       <!-- 1. Capabilities -->
       <div class="bridge-row">
         <span class="bridge-label">{{ t('proxy.bridgeCapabilities') }}</span>
@@ -33,41 +32,8 @@
         <span v-if="!(bridge.capabilities || []).length" class="bridge-hint">{{ t('proxy.bridgeNoCapabilities') }}</span>
       </div>
 
-      <!-- 2. Two scans: this bridge's own listening ports, and the LAN it sits on -->
-      <div class="bridge-scanbox">
-        <div class="bridge-scanbox-text">
-          <div class="bridge-scanbox-title">{{ t('proxy.bridgeScanTitle') }}</div>
-          <div class="bridge-hint">{{ scanHint }}</div>
-        </div>
-        <div class="bridge-scan-actions">
-          <button
-            type="button"
-            class="fbtn"
-            data-action="bridge-scan-ports"
-            :disabled="!canPortScan || portsScanning || scanning"
-            :title="canPortScan ? '' : portScanHint"
-            @click="$emit('scanPorts', bridge.id)"
-          >
-            <span v-if="portsScanning" class="bridge-spin" aria-hidden="true" />
-            <span>{{ portsScanning ? t('proxy.bridgeScanBusy') : t('proxy.bridgePortsScanButton') }}</span>
-          </button>
-          <button
-            type="button"
-            class="fbtn"
-            data-action="bridge-scan"
-            :disabled="!canScan || scanning || portsScanning"
-            @click="$emit('scan', bridge.id)"
-          >
-            <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
-            <span>{{ scanning ? t('proxy.bridgeScanBusy') : (scanResult ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')) }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Why the own-ports button is off (mobile clients cannot read the OS socket table) -->
-      <div v-if="!hasPortScanCap" class="bridge-hint" data-role="bridge-ports-nocap">{{ portScanHint }}</div>
-
-      <!-- 3a. Own listening-port scan summary -->
+      <!-- 2. Scan results (the two scan buttons sit in the card's bottom row) -->
+      <!-- 2a. Own listening-port scan summary -->
       <div v-if="portsScan && portsScan.status === 'error'" class="bridge-error">
         {{ t('proxy.bridgeScanFailed') }}{{ portsScan.error ? ' — ' + portsScan.error : '' }}
       </div>
@@ -81,7 +47,7 @@
         <div v-else class="bridge-hint">{{ t('proxy.bridgePortsScanNoPorts') }}</div>
       </template>
 
-      <!-- 3b. Scan summary (the port list lives in the drawer, never inline) -->
+      <!-- 2b. Scan summary (the port list lives in the drawer, never inline) -->
       <div v-if="scan && scan.status === 'error'" class="bridge-error">
         {{ t('proxy.bridgeScanFailed') }}{{ scan.error ? ' — ' + scan.error : '' }}
       </div>
@@ -95,7 +61,7 @@
         <div v-else class="bridge-hint">{{ t('proxy.bridgeScanNoDevices') }}</div>
       </template>
 
-      <!-- 4. Mappings already pointing at this bridge: the whole row hides when
+      <!-- 3. Mappings already pointing at this bridge: the whole row hides when
            there are none (an empty "已有映射：还没有" is just noise). -->
       <div v-if="usedMappings.length" class="bridge-row bridge-used">
         <span class="bridge-label">{{ t('proxy.bridgeUsedMappings') }}</span>
@@ -106,24 +72,57 @@
         <span v-if="usedMappings.length > 3" class="bridge-hint">{{ t('proxy.bridgeMoreMappings', { count: usedMappings.length - 3 }) }}</span>
       </div>
 
-      <!-- 5. Actions: reconnect only for an online bridge (an offline one has no
-           channel to drop — it dials back on its own); every device can be
-           deleted (a native client reappears on its next reconnect). -->
+      <!-- 4. Bottom action row, all right-aligned: the two scan buttons, plus
+           reconnect (online bridges only — an offline one has no channel to
+           drop) and delete. -->
       <div class="bridge-actions">
+        <span class="tip-anchor" v-tip="portScanTip">
+          <button
+            type="button"
+            class="card-icon-btn"
+            data-action="bridge-scan-ports"
+            :disabled="!canPortScan || portsScanning || scanning"
+            :aria-label="t('proxy.bridgePortsScanButton')"
+            @click="$emit('scanPorts', bridge.id)"
+          >
+            <span v-if="portsScanning" class="bridge-spin" aria-hidden="true" />
+            <ScanSearch v-else :size="14" />
+          </button>
+        </span>
+        <span class="tip-anchor" v-tip="scanTip">
+          <button
+            type="button"
+            class="card-icon-btn"
+            data-action="bridge-scan"
+            :disabled="!canScan || scanning || portsScanning"
+            :aria-label="t('proxy.bridgeScanButton')"
+            @click="$emit('scan', bridge.id)"
+          >
+            <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
+            <Radar v-else :size="14" />
+          </button>
+        </span>
         <button
           v-if="bridge.online"
           type="button"
-          class="fbtn"
+          class="card-icon-btn"
           data-action="bridge-reconnect"
           :title="t('proxy.bridgeReconnectHint')"
+          :aria-label="t('proxy.bridgeReconnectHint')"
           @click="$emit('reconnect', bridge)"
-        >{{ t('proxy.bridgeReconnect') }}</button>
+        >
+          <RefreshCw :size="14" />
+        </button>
         <button
           type="button"
-          class="fbtn fbtn-danger"
+          class="card-icon-btn danger"
           data-action="bridge-revoke"
+          :title="t('proxy.bridgeRevoke')"
+          :aria-label="t('proxy.bridgeRevoke')"
           @click="$emit('revoke', bridge)"
-        >{{ t('proxy.bridgeRevoke') }}</button>
+        >
+          <Trash2 :size="14" />
+        </button>
       </div>
     </div>
   </div>
@@ -132,13 +131,12 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Router, Monitor, Smartphone, Pencil } from 'lucide-vue-next'
+import { Router, Monitor, Smartphone, Pencil, ScanSearch, Radar, RefreshCw, Trash2 } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
 const props = defineProps({
   bridge: { type: Object, required: true },
-  expanded: { type: Boolean, default: false },
   /** { status: 'busy' | 'done' | 'error', error?, result?: { devices: [{ip, ports:[{port,protocol}]}] } } */
   scan: { type: Object, default: null },
   /** Own-listening-port scan of this bridge: { status, error?, ports?: [{port, protocol, processName}] } */
@@ -147,7 +145,7 @@ const props = defineProps({
   mappings: { type: Array, default: () => [] },
 })
 
-defineEmits(['toggle', 'scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke', 'rename'])
+defineEmits(['scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke', 'rename'])
 
 /** Capability bits shown to the user in their own language; unknown bits pass through. */
 function capabilityLabel(c) {
@@ -190,19 +188,28 @@ const portsScanning = computed(() => props.portsScan?.status === 'busy')
 const portsResult = computed(() => (props.portsScan?.status === 'done' ? (props.portsScan.ports || []) : null))
 const canPortScan = computed(() => !!props.bridge.online && hasPortScanCap.value)
 
+/** Tooltip when the own-ports button is disabled; empty when it is usable. */
 const portScanHint = computed(() => {
   if (!hasPortScanCap.value) return t('proxy.bridgePortsScanNoCap')
   if (!props.bridge.online) return t('proxy.bridgeScanOffline')
-  return t('proxy.bridgePortsScanDesc')
+  return ''
 })
+
+/** v-tip text: the reason while disabled, the button name while usable. */
+const portScanTip = computed(() => portScanHint.value || t('proxy.bridgePortsScanButton'))
 
 const canScan = computed(() => !!props.bridge.online && (props.bridge.capabilities || []).includes('lan_scan'))
 
+/** Tooltip when the LAN-scan button is disabled; empty when it is usable. */
 const scanHint = computed(() => {
   if (!(props.bridge.capabilities || []).includes('lan_scan')) return t('proxy.bridgeScanNoCap')
   if (!props.bridge.online) return t('proxy.bridgeScanOffline')
-  return t('proxy.bridgeScanDesc')
+  return ''
 })
+
+/** v-tip text: the reason while disabled, the button name while usable. */
+const scanTip = computed(() =>
+  scanHint.value || (scanResult.value ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')))
 
 /** Own ports already covered by a bridge mapping for this bridge (127.0.0.1:port). */
 const portsMappedCount = computed(() => {
@@ -258,13 +265,8 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   row-gap: var(--space-3);
   width: 100%;
   padding: var(--space-5) var(--space-5);
-  border: none;
-  background: transparent;
   color: var(--text-primary, #1a1a1a);
-  text-align: left;
-  cursor: pointer;
   flex-wrap: wrap;
-  font-family: inherit;
 }
 
 /* Type icon at the far left of the card header: the kind is told by the glyph
@@ -348,16 +350,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   flex: 1;
 }
 
-.bridge-chev {
-  flex-shrink: 0;
-  color: var(--text-muted, #999);
-  transition: transform var(--duration-base) ease;
-}
-
-.bridge-chev.open {
-  transform: rotate(180deg);
-}
-
 .bridge-body {
   display: flex;
   flex-direction: column;
@@ -406,39 +398,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   white-space: nowrap;
 }
 
-.bridge-scanbox {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary, #fff);
-  border: 1px solid var(--border-color, #e5e5e5);
-  flex-wrap: wrap;
-}
-
-.bridge-scan-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.bridge-scanbox-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.bridge-scanbox-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-}
-
 .bridge-summary {
   display: flex;
   align-items: center;
@@ -456,10 +415,25 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   border-radius: var(--radius-xs);
 }
 
+/* Bottom action row, everything right-aligned. Wraps on a narrow card. */
 .bridge-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-color, #e5e5e5);
+}
+
+/* A disabled button swallows pointer events, so the v-tip anchor is a wrapper
+   span around it: hovering the (disabled) button still shows the reason. */
+.tip-anchor {
+  display: inline-flex;
+}
+
+.tip-anchor:has(:disabled) {
+  cursor: not-allowed;
 }
 
 .bridge-spin {
@@ -469,6 +443,37 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   border-top-color: transparent;
   border-radius: 50%;
   animation: bridge-spin 0.8s linear infinite;
+}
+
+/* Standalone icon button: the same shape as `.port-action-btn` on a mapping
+   card (28dp square, no border / background, icon only). */
+.card-icon-btn {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  background: none;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  transition: all var(--duration-base);
+}
+
+@media (hover: hover) {
+  .card-icon-btn:hover:not(:disabled) {
+    color: var(--text-secondary, #666);
+    background: var(--bg-tertiary, #f0f0f0);
+  }
+  .card-icon-btn.danger:hover:not(:disabled) { color: var(--color-red, #dc3545); }
+}
+
+.card-icon-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+  /* Let the hover reach the v-tip wrapper so the disabled reason can show. */
+  pointer-events: none;
 }
 
 @keyframes bridge-spin {

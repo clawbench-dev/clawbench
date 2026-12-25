@@ -18,37 +18,8 @@
         <span class="srv-pill">{{ t('proxy.serverCapLanScan') }}</span>
       </div>
 
-      <!-- 2. Two scans: ports listening on this host, and the host's own subnet -->
-      <div class="srv-scanbox">
-        <div class="srv-scanbox-text">
-          <div class="srv-scanbox-title">{{ t('proxy.serverScanTitle') }}</div>
-          <div class="srv-hint">{{ t('proxy.serverScanDesc') }}</div>
-        </div>
-        <div class="srv-scan-actions">
-          <button
-            type="button"
-            class="fbtn"
-            data-action="server-scan-ports"
-            :disabled="portsBusy"
-            @click="$emit('scanPorts')"
-          >
-            <span v-if="portsBusy" class="srv-spin" aria-hidden="true" />
-            <span>{{ portsBusy ? t('proxy.bridgeScanBusy') : t('proxy.serverScanPortsButton') }}</span>
-          </button>
-          <button
-            type="button"
-            class="fbtn"
-            data-action="server-scan-lan"
-            :disabled="lanBusy"
-            @click="$emit('scanLan')"
-          >
-            <span v-if="lanBusy" class="srv-spin" aria-hidden="true" />
-            <span>{{ lanBusy ? t('proxy.bridgeScanBusy') : t('proxy.serverScanLanButton') }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 3a. Server port scan summary -->
+      <!-- 2. Scan results (the two scan buttons live in the card's bottom row) -->
+      <!-- 2a. Server port scan summary -->
       <div v-if="portsScan && portsScan.status === 'error'" class="srv-error">
         {{ t('proxy.bridgeScanFailed') }}{{ portsScan.error ? ' — ' + portsScan.error : '' }}
       </div>
@@ -62,7 +33,7 @@
         <div v-else class="srv-hint">{{ t('proxy.serverScanNoPorts') }}</div>
       </template>
 
-      <!-- 3b. Server subnet scan summary (the port list lives in the drawer) -->
+      <!-- 2b. Server subnet scan summary (the port list lives in the drawer) -->
       <div v-if="lanScan && lanScan.status === 'error'" class="srv-error">
         {{ t('proxy.bridgeScanFailed') }}{{ lanScan.error ? ' — ' + lanScan.error : '' }}
       </div>
@@ -76,7 +47,7 @@
         <div v-else class="srv-hint">{{ t('proxy.bridgeScanNoDevices') }}</div>
       </template>
 
-      <!-- 4. Forward mappings: their target is on the server host -->
+      <!-- 3. Forward mappings: their target is on the server host -->
       <div v-if="forwardMappings.length" class="srv-row srv-used">
         <span class="srv-label">{{ t('proxy.bridgeUsedMappings') }}</span>
         <span v-for="m in forwardMappings.slice(0, 3)" :key="m.localPort" class="srv-used-item">
@@ -87,6 +58,36 @@
           {{ t('proxy.bridgeMoreMappings', { count: forwardMappings.length - 3 }) }}
         </span>
       </div>
+
+      <!-- 4. Bottom action row, all right-aligned — the same layout as a
+           client / bridge card. Icon-only buttons, same shape as the action
+           icons on a mapping card (no pill frame; words live in title). -->
+      <div class="srv-actions">
+        <button
+          type="button"
+          class="card-icon-btn"
+          data-action="server-scan-ports"
+          :disabled="portsBusy"
+          :title="t('proxy.serverScanPortsButton')"
+          :aria-label="t('proxy.serverScanPortsButton')"
+          @click="$emit('scanPorts')"
+        >
+          <span v-if="portsBusy" class="srv-spin" aria-hidden="true" />
+          <ScanSearch v-else :size="14" />
+        </button>
+        <button
+          type="button"
+          class="card-icon-btn"
+          data-action="server-scan-lan"
+          :disabled="lanBusy"
+          :title="t('proxy.serverScanLanButton')"
+          :aria-label="t('proxy.serverScanLanButton')"
+          @click="$emit('scanLan')"
+        >
+          <span v-if="lanBusy" class="srv-spin" aria-hidden="true" />
+          <Radar v-else :size="14" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -94,7 +95,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Server } from 'lucide-vue-next'
+import { Server, ScanSearch, Radar } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -264,39 +265,6 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   white-space: nowrap;
 }
 
-.srv-scanbox {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary, #fff);
-  border: 1px solid var(--border-color, #e5e5e5);
-  flex-wrap: wrap;
-}
-
-.srv-scanbox-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.srv-scanbox-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-}
-
-.srv-scan-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
 .srv-summary {
   display: flex;
   align-items: center;
@@ -314,6 +282,17 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   border-radius: var(--radius-xs);
 }
 
+/* Bottom action row, everything right-aligned. Wraps on a narrow card. */
+.srv-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-color, #e5e5e5);
+}
+
 .srv-spin {
   width: calc(10 * var(--dp));
   height: calc(10 * var(--dp));
@@ -323,7 +302,36 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   animation: srv-spin 0.8s linear infinite;
 }
 
+/* Standalone icon button: the same shape as `.port-action-btn` on a mapping
+   card (28dp square, no border / background, icon only). */
+.card-icon-btn {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  background: none;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  transition: all var(--duration-base);
+}
+
+@media (hover: hover) {
+  .card-icon-btn:hover:not(:disabled) {
+    color: var(--text-secondary, #666);
+    background: var(--bg-tertiary, #f0f0f0);
+  }
+}
+
+.card-icon-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
 @keyframes srv-spin {
   to { transform: rotate(360deg); }
 }
+
 </style>

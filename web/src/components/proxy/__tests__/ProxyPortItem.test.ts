@@ -26,6 +26,7 @@ vi.mock('lucide-vue-next', () => {
     Pencil: stub('icon-pencil'),
     Router: stub('icon-router'),
     Server: stub('icon-server'),
+    PlugZap: stub('icon-plug-zap'),
     Trash2: stub('icon-trash'),
     RefreshCw: stub('icon-refresh-cw'),
     RotateCw: stub('icon-rotate-cw'),
@@ -199,7 +200,12 @@ describe('ProxyPortItem', () => {
 
   it('emits test / edit / remove', async () => {
     const w = mountItem({ localPort: 8080 })
-    await w.find('[data-action="proxy-item-test"]').trigger('click')
+    // Icon-only test button: no text label, the words ride in title/aria-label.
+    const testBtn = w.find('[data-action="proxy-item-test"]')
+    expect(testBtn.text()).toBe('')
+    expect(testBtn.find('.icon-plug-zap').exists()).toBe(true)
+    expect(testBtn.attributes('title')).toBe('测试')
+    await testBtn.trigger('click')
     await w.find('[data-action="proxy-item-edit"]').trigger('click')
     await w.find('[data-action="proxy-item-delete"]').trigger('click')
     expect(w.emitted('test')![0]).toEqual([8080])

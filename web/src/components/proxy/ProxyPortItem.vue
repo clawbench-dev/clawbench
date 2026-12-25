@@ -109,11 +109,16 @@
            the server). Serial targets and local reverse targets would always 400. -->
       <button
         v-if="canTest"
-        class="port-action-text"
+        class="port-action-btn test"
         data-action="proxy-item-test"
         :disabled="testing"
+        :title="t('proxy.testMapping')"
+        :aria-label="t('proxy.testMapping')"
         @click.stop="$emit('test', localPort)"
-      >{{ testing ? '…' : t('proxy.testMapping') }}</button>
+      >
+        <span v-if="testing" class="port-test-spin" aria-hidden="true" />
+        <PlugZap v-else :size="14" />
+      </button>
       <button class="port-action-btn edit" data-action="proxy-item-edit" @click.stop="$emit('edit', localPort)" :title="t('common.edit')">
         <Pencil :size="14" />
       </button>
@@ -125,7 +130,7 @@
 </template>
 
 <script setup>
-import { ArrowRight, Cable, CircleAlert, Monitor, Pencil, Router, Server, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, Cable, CircleAlert, Monitor, Pencil, PlugZap, Router, Server, Trash2 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -680,7 +685,21 @@ const statusText = computed(() => {
   }
   .port-action-btn.edit:hover:not(:disabled) { color: var(--color-orange, #f59e0b); }
   .port-action-btn.delete:hover:not(:disabled) { color: var(--color-red, #dc3545); }
+  .port-action-btn.test:hover:not(:disabled) { color: var(--color-green, #16a34a); }
   .port-action-btn.copy-address:hover:not(:disabled) { color: var(--color-purple, #8b5cf6); }
+}
+
+.port-test-spin {
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border: calc(1.5 * var(--dp)) solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: port-test-spin 0.8s linear infinite;
+}
+
+@keyframes port-test-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* Narrow: stack the endpoints, turn the arrow downward */

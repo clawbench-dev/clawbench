@@ -186,7 +186,7 @@
             :lan-scan="serverLanScan"
             :mappings="ports"
             @scan-ports="scanServerPorts"
-            @scan-lan="scanServerLan"
+            @scan-lan="scanServerLan()"
             @view-ports="openServerPortsResult"
             @view-lan="openServerLanResult"
           />
@@ -202,11 +202,9 @@
               v-for="b in clients"
               :key="b.id"
               :bridge="b"
-              :expanded="!collapsedBridges.has(b.id)"
               :scan="bridgeScans[b.id] || null"
               :ports-scan="bridgePortScans[b.id] || null"
               :mappings="ports"
-              @toggle="toggleBridge"
               @scan="scanBridge"
               @scan-ports="scanBridgePorts"
               @view-result="openBridgeResult"
@@ -236,11 +234,9 @@
               v-for="b in connectors"
               :key="b.id"
               :bridge="b"
-              :expanded="!collapsedBridges.has(b.id)"
               :scan="bridgeScans[b.id] || null"
               :ports-scan="bridgePortScans[b.id] || null"
               :mappings="ports"
-              @toggle="toggleBridge"
               @scan="scanBridge"
               @scan-ports="scanBridgePorts"
               @view-result="openBridgeResult"
@@ -463,32 +459,6 @@ const bridgesLoaded = ref(false)
 // `kind` so each list only shows the devices the user acts on there.
 const clients = computed(() => bridges.value.filter(b => b.kind !== 'connector'))
 const connectors = computed(() => bridges.value.filter(b => b.kind === 'connector'))
-
-// Cards are expanded by default (they are short); only the ones the user
-// folded away are remembered, so a fresh list shows everything.
-const COLLAPSED_STORAGE_KEY = 'clawbench-proxy-bridges-collapsed'
-function loadCollapsedBridges() {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return new Set(Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [])
-  } catch {
-    return new Set()
-  }
-}
-const collapsedBridges = ref(loadCollapsedBridges())
-
-function toggleBridge(id) {
-  const next = new Set(collapsedBridges.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  collapsedBridges.value = next
-  try {
-    localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...next]))
-  } catch {
-    // Storage unavailable — the in-memory collapse state still works this session.
-  }
-}
 
 function bridgeOf(id) {
   return bridges.value.find(b => b.id === id) || null
