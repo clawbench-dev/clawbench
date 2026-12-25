@@ -175,6 +175,11 @@ func (e *engine) streamSkipped(run *Run, n Node) {
 	e.sys(run, fmt.Sprintf("第 %d 步 · %s 已跳过（分支未选中）", e.stepIndex(n.ID), n.Name))
 }
 
+// streamReentered 写「重新进入」：之前被跳过的节点又被走通的入边激活了（规格 8.3 末段）。
+func (e *engine) streamReentered(run *Run, n Node) {
+	e.sys(run, fmt.Sprintf("第 %d 步 · %s 重新进入", e.stepIndex(n.ID), n.Name))
+}
+
 // streamEdgeTaken 写边判定留痕：只写走了的那条（规格 11.2 / 吸收第 3 条）。
 func (e *engine) streamEdgeTaken(run *Run, from Node, e2 *Edge, to Node) {
 	label := e2.Label

@@ -444,6 +444,51 @@ func TestEngine_SkipPropagatesDownstream(t *testing.T) {
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["d"])
 }
 
+// 跳过不是终态（规格 8.3 末段）：评审先判「不通过」把定稿跳过，下一轮
+// 改判「通过」后定稿必须被重新激活并真的执行（无人值守时每步都判跳过，
+// 以前定稿会一直停在 skipped，运行直接带着「已跳过」收尾）。
+func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
+	useFixtureDB(t)
+
+	// s → 起草 → 评审 --e_rewrite(prompt)--> 起草
+	//                 └─ e_pass(default) --> 定稿
+	g := Graph{Version: 1, Nodes: []Node{
+		node("s", NodeTypeAgent), node("draft", NodeTypeAgent),
+		node("review", NodeTypeAgent), node("final", NodeTypeAgent),
+	}}
+	g.Edges = []Edge{
+		edge("e1", "s", "draft"),
+		edge("e2", "draft", "review"),
+		{ID: "e_rewrite", From: "review", To: "draft", When: WhenSuccess,
+			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3},
+		{ID: "e_pass", From: "review", To: "final", When: WhenSuccess, Default: true, MaxLoops: 3},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r_reenter", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
+	require.NoError(t, insertRun(run))
+
+	exec := &fakeExec{
+		results: map[string]nodeOutcome{},
+		seq: map[string][]nodeOutcome{
+			"review": {
+				{Status: NodeSucceeded, Output: "需要改进", Routes: []string{"e_rewrite"}},
+				{Status: NodeSucceeded, Output: "通过"},
+			},
+		},
+	}
+	e := newFakeEngine(t, run, exec)
+	var systems []string
+	streamHooks.system = func(_, _, text string) { systems = append(systems, text) }
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["final"], "定稿最终必须执行，不能停在 skipped")
+	require.Equal(t, 0, run.SkippedNodes, "定稿最终执行了，不再计为跳过")
+	require.Contains(t, exec.called(), "final")
+	require.Equal(t, "final", exec.called()[len(exec.called())-1], "定稿在评审通过后才执行")
+	require.Contains(t, systems, "第 4 步 · final 重新进入")
+}
+
 func TestEngine_ProgressNeverDecreases(t *testing.T) {
 	useFixtureDB(t)
 

@@ -486,9 +486,20 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 		state.NodeStatuses[edge.To] = NodePending
 	}
 
+	// 跳过不是终态（规格 8.3）：一条边走通了，目标若还停在 skipped
+	// （上一轮分支没选中被跳掉的），必须重新激活回 pending，否则
+	// pickReady 永远不选它，流程会带着「已跳过」直接收尾。
+	reentered := state.NodeStatuses[edge.To] == NodeSkipped
+	if reentered {
+		state.NodeStatuses[edge.To] = NodePending
+	}
+
 	to, ok := e.nodeByID[edge.To]
 	if ok {
 		e.streamEdgeTaken(run, from, edge, to)
+		if reentered {
+			e.streamReentered(run, to)
+		}
 	}
 	return nil
 }
