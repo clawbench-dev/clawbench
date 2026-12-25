@@ -61,6 +61,13 @@
       </div>
     </div>
 
+    <!-- Tunnel failure reason: the page used to show this in a top banner;
+         it now rides on each affected mapping so the row explains itself. -->
+    <div v-if="showTunnelReason" class="port-alert" role="status">
+      <CircleAlert :size="14" />
+      <span>{{ tunnelReason }}</span>
+    </div>
+
     <!-- Serial line spec + keep-open note -->
     <div v-if="isSerial" class="port-tags">
       <span class="port-tag mono">{{ serialSpecText }}</span>
@@ -118,7 +125,7 @@
 </template>
 
 <script setup>
-import { ArrowRight, Cable, Monitor, Pencil, Router, Server, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, Cable, CircleAlert, Monitor, Pencil, Router, Server, Trash2 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -147,6 +154,8 @@ const props = defineProps({
   active: { type: Boolean, default: false },
   enabled: { type: Boolean, default: true },
   tunnelDisconnected: { type: Boolean, default: false },
+  /** Why the tunnel is unhealthy (auth failure, unreachable, no response…). */
+  tunnelReason: { type: String, default: '' },
   testing: { type: Boolean, default: false },
   reconnecting: { type: Boolean, default: false },
   toggling: { type: Boolean, default: false },
@@ -257,6 +266,20 @@ const statusClass = computed(() => {
   if (props.active) return 'active'
   if (props.tunnelDisconnected && props.targetKind !== 'bridge') return 'tunnel-down'
   return 'inactive'
+})
+
+/**
+ * Whether to show the tunnel failure reason on this row. Only rows the tunnel
+ * actually affects: disabled ones are not expected to work, bridge rows are
+ * bound by the server, and a row that is up (active) has nothing to explain.
+ */
+const showTunnelReason = computed(() => {
+  if (!props.tunnelReason) return false
+  if (!props.enabled) return false
+  if (peerOffline.value) return false
+  if (props.targetKind === 'bridge') return false
+  if (statusClass.value === 'active') return false
+  return true
 })
 
 const statusText = computed(() => {
@@ -510,6 +533,25 @@ const statusText = computed(() => {
 
 .port-link.is-reverse {
   color: var(--color-purple, #8b5cf6);
+}
+
+/* Tunnel failure reason line: the row-level replacement for the old page-top
+   banner. Same orange as WarningBanner so "something is off" reads the same. */
+.port-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color-orange, #d18616) 10%, transparent);
+  color: var(--color-orange, #b45309);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+.port-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 /* Serial spec tags (the protocol badge lives under the arrow) */

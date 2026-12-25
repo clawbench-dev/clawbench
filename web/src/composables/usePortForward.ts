@@ -478,7 +478,12 @@ export function usePortForward() {
   }
 
   async function loadPorts(silent = false) {
-    if (!silent) loading.value = true
+    // Only a first load (nothing on screen yet) may show the skeleton. A reload
+    // of an already-rendered list must keep the rows in place: the tunnel poll
+    // re-reads the list every few seconds while the tunnel is down, and
+    // swapping the rows for the placeholder on each round made the page flicker
+    // exactly when the tunnel was unhealthy.
+    if (!silent && ports.value.length === 0) loading.value = true
     try {
       ports.value = await fetchRegisteredPorts()
       // Clear connectingPorts when backend reports a port as active.

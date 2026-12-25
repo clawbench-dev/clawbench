@@ -1150,20 +1150,31 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(mapped?.classes()).toContain('mapped')
   })
 
-  it('hides the tunnel banner when only bridge mappings exist', async () => {
+  it('has no page-top tunnel error banner; the failure reason rides on the rows', async () => {
     platform.native.value = true
     platform.web.value = false
     state.tunnelStatus.value = 'disconnected'
-    state.ports.value = [bridgeMapping]
+    state.tunnelErrorType.value = 'auth'
+    state.ports.value = [forwardMapping]
     state.sshInfo.value = { enabled: true, command: 'ssh -L' }
     const w = mountPanel()
     await flushPromises()
+    // No banner at the top of the page any more.
     expect(w.find('.tunnel-banner.error').exists()).toBe(false)
+    expect(w.find('.tunnel-banner.warning').exists()).toBe(false)
+    // The reason is carried by each mapping row instead.
+    const row = w.findComponent({ name: 'ProxyPortItem' })
+    expect(row.props('tunnelReason')).toContain('SSH 认证失败')
+  })
 
+  it('passes no tunnel reason while the tunnel is healthy', async () => {
+    platform.native.value = true
+    platform.web.value = false
+    state.tunnelStatus.value = 'ok'
     state.ports.value = [forwardMapping]
-    const w2 = mountPanel()
+    const w = mountPanel()
     await flushPromises()
-    expect(w2.find('.tunnel-banner.error').exists()).toBe(true)
+    expect(w.findComponent({ name: 'ProxyPortItem' }).props('tunnelReason')).toBe('')
   })
 
   it('hides the transport row when the tunnel cannot carry forwards', async () => {

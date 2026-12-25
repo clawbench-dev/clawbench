@@ -3329,11 +3329,9 @@ export default {
   proxy: {
     title: 'Port Mapping',
     tunnelDisconnected: 'Tunnel disconnected{transport}',
-    tunnelDisconnectedDetail: 'Port mapping unavailable, please check network or reload',
     tunnelErrorAuth: 'SSH authentication failed, please check your password or log in again',
     tunnelErrorNetwork: 'SSH server unreachable, please check your network connection or server address',
     tunnelErrorHostKey: 'SSH server key changed, the server may have been restarted',
-    portsNoResponse: 'Mapped ports not responding',
     tunnelConnectedButNoResponse: 'Tunnel connected{transport}, but all port services are unresponsive',
     backgroundTip: 'When using external browser, ensure background running permission is granted — otherwise the tunnel will be killed when app goes to background{transport}',
     retryCheck: 'Retry',
@@ -3616,13 +3614,6 @@ export default {
     scanMappedTag: 'mapped',
     scanNoMatch: 'Nothing matches (total: {devices}, {ports}).',
     lanScanFailed: 'Scan failed',
-    toast: {
-      checkFailed: 'Detection failed, please check network',
-      tunnelRecovered: 'Tunnel recovered{transport}',
-      tunnelConnectedNoResponse: 'Tunnel connected{transport}, but port services not responding',
-      tunnelStillDisconnected: 'Tunnel still disconnected{transport}',
-      portsStillNoResponse: 'Port services still not responding',
-    },
   },
   portForward: {
     tunnelDegraded: 'Tunnel connected{transport}, but all mapped ports are unresponsive',

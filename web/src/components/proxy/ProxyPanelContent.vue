@@ -45,25 +45,10 @@
       ></PanelTabBar>
 
       <div class="proxy-scroll">
-        <!-- App mode: tunnel status banners -->
+        <!-- App mode: android background-service tip only. The tunnel failure
+             state is not a banner here: each mapping row carries its own state
+             dot plus the failure reason, so the page does not repeat it. -->
         <template v-if="isNativeApp && !tunnelUnavailable">
-          <div v-if="tunnelStatus === 'disconnected' && hasEnabledPorts" class="tunnel-banner error">
-            <XCircle :size="16" />
-            <div class="tunnel-banner-content">
-              <span class="tunnel-banner-title">{{ t('proxy.tunnelDisconnected', { transport: transportSuffix }) }}</span>
-              <span class="tunnel-banner-detail">{{ tunnelErrorDetail }}</span>
-            </div>
-            <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
-          </div>
-          <div v-else-if="tunnelStatus === 'degraded' && hasEnabledPorts" class="tunnel-banner warning">
-            <AlertTriangle :size="16" />
-            <div class="tunnel-banner-content">
-              <span class="tunnel-banner-title">{{ t('proxy.portsNoResponse') }}</span>
-              <span class="tunnel-banner-detail">{{ t('proxy.tunnelConnectedButNoResponse', { transport: transportSuffix }) }}</span>
-            </div>
-            <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
-          </div>
-
           <!-- Android WebView: background service tip. Deliberately NOT shown in
                the Electron shell, which also reports isAppMode: a desktop window
                keeps running while minimized, so the tip does not apply. -->
@@ -173,6 +158,7 @@
               :active="p.active"
               :enabled="p.enabled"
               :tunnel-disconnected="tunnelStatus === 'disconnected'"
+              :tunnel-reason="tunnelFailureReason"
               :tunnel-ready="localReachable.get(p.localPort) ?? null"
               :testing="testingPorts.has(p.localPort)"
               :reconnecting="reconnectingPorts.has(p.localPort)"
@@ -359,7 +345,7 @@
 </template>
 
 <script setup>
-import { XCircle, AlertTriangle, Info, Plus, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Settings as SettingsIcon, Server as ServerIcon, Network as NetworkIcon, Link as LinkIcon } from 'lucide-vue-next'
+import { Info, Plus, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Settings as SettingsIcon, Server as ServerIcon, Network as NetworkIcon, Link as LinkIcon } from 'lucide-vue-next'
 import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'
@@ -398,10 +384,10 @@ const props = defineProps({
 })
 
 const {
-  ports, detectedPorts, loading, refreshing, sshInfo, sshInfoResolved, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType,
+  ports, detectedPorts, loading, refreshing, sshInfo, sshInfoResolved, tunnelStatus, tunnelError, tunnelErrorType,
   activeTransport, transportAllowsH2, localReachable, scanning, scanError,
   registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts,
-  checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, reconnectPort,
+  refreshPortForward, transportAnnotation, openPortWithCheck, reconnectPort,
 } = usePortForward()
 
 const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
@@ -430,21 +416,24 @@ const transportLabel = computed(() => {
 const transportSuffix = computed(() => transportAnnotation())
 
 /**
- * Whether any enabled mapping rides the tunnel (bridge mappings are bound by
- * the server and must not drive the tunnel banners).
+ * Why the tunnel is down (or why the mapped ports are unresponsive), as a short
+ * line handed to each mapping row. There used to be a page-top banner for this;
+ * it now rides on the rows themselves so every entry states its own condition.
+ * Empty when nothing is wrong (or when the tunnel state is not yet known).
  */
-const hasEnabledPorts = computed(() => ports.value.some(p => p.enabled && p.targetKind !== 'bridge'))
-
-const tunnelErrorDetail = computed(() => {
-  if (!tunnelError.value && !tunnelErrorType.value) {
-    return t('proxy.tunnelDisconnectedDetail')
+const tunnelFailureReason = computed(() => {
+  if (tunnelStatus.value === 'disconnected') {
+    const type = tunnelErrorType.value
+    if (type === 'auth') return t('proxy.tunnelErrorAuth')
+    if (type === 'network') return t('proxy.tunnelErrorNetwork')
+    if (type === 'hostkey') return t('proxy.tunnelErrorHostKey')
+    if (tunnelError.value) return tunnelError.value
+    return t('proxy.tunnelDisconnected', { transport: transportSuffix.value })
   }
-  const type = tunnelErrorType.value
-  if (type === 'auth') return t('proxy.tunnelErrorAuth')
-  if (type === 'network') return t('proxy.tunnelErrorNetwork')
-  if (type === 'hostkey') return t('proxy.tunnelErrorHostKey')
-  if (tunnelError.value) return tunnelError.value
-  return t('proxy.tunnelDisconnectedDetail')
+  if (tunnelStatus.value === 'degraded') {
+    return t('proxy.tunnelConnectedButNoResponse', { transport: transportSuffix.value })
+  }
+  return ''
 })
 
 const tunnelGuideExpanded = ref(false)
@@ -1045,25 +1034,6 @@ async function handleClearAll() {
   }
 }
 
-async function handleRetryTunnel() {
-  const prevStatus = tunnelStatus.value
-  try {
-    await checkTunnelHealth()
-  } catch {
-    toast.show(t('proxy.toast.checkFailed'), { icon: 'blocked', type: 'error' })
-    return
-  }
-  if (tunnelStatus.value === 'ok') {
-    toast.show(t('proxy.toast.tunnelRecovered', { transport: transportSuffix.value }), { icon: 'link', type: 'success' })
-  } else if (tunnelStatus.value === 'degraded' && prevStatus === 'disconnected') {
-    toast.show(t('proxy.toast.tunnelConnectedNoResponse', { transport: transportSuffix.value }), { icon: 'info', type: 'info' })
-  } else if (tunnelStatus.value === 'disconnected') {
-    toast.show(t('proxy.toast.tunnelStillDisconnected', { transport: transportSuffix.value }), { icon: 'blocked', type: 'error' })
-  } else if (tunnelStatus.value === 'degraded') {
-    toast.show(t('proxy.toast.portsStillNoResponse'), { icon: 'blocked', type: 'error' })
-  }
-}
-
 // Refresh whenever the panel becomes the visible one, and load the bridge list.
 watch(() => props.active, (isActive) => {
   if (isActive) {
@@ -1173,32 +1143,18 @@ onMounted(() => {
   cursor: not-allowed;
 }
 
-/* Tunnel status banner */
+/* Tunnel tip banner (android background tip / web app recommendation) */
 .tunnel-banner {
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-md);
-  border-left: 3px solid;
   flex-shrink: 0;
-}
-
-.tunnel-banner.error {
-  background: rgba(239, 68, 68, 0.08);
-  border-left-color: #ef4444;
-  color: #dc2626;
-}
-
-.tunnel-banner.warning {
-  background: rgba(245, 158, 11, 0.08);
-  border-left-color: #f59e0b;
-  color: #d97706;
 }
 
 .tunnel-banner.tip {
   background: rgba(59, 130, 246, 0.06);
-  border-left: none;
   color: var(--text-secondary, #666);
 }
 
@@ -1225,27 +1181,6 @@ onMounted(() => {
 .tunnel-banner-detail {
   font-size: var(--font-size-xs);
   opacity: var(--opacity-hover);
-}
-
-.tunnel-retry-btn {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.15);
-  cursor: pointer;
-  transition: background var(--duration-base);
-  margin-left: auto;
-  align-self: center;
-}
-
-.tunnel-retry-btn:disabled {
-  cursor: not-allowed;
-  opacity: var(--opacity-muted);
 }
 
 /* Tunnel guide (web mode) */

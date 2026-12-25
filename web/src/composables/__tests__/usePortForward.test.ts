@@ -260,6 +260,25 @@ describe('usePortForward', () => {
             expect(loading.value).toBe(false)
         })
 
+        it('does not flash the skeleton when reloading an already-rendered list', async () => {
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: false, enabled: true }],
+            })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { loadPorts, loading, ports } = usePortForward()
+
+            await loadPorts()
+            expect(ports.value).toHaveLength(1)
+
+            // A non-silent reload (the tunnel poll does this every round) must
+            // keep the rows on screen instead of swapping in the skeleton.
+            const promise = loadPorts()
+            expect(loading.value).toBe(false)
+            await promise
+            expect(loading.value).toBe(false)
+        })
+
         it('clears connectingPorts for active ports in web mode', async () => {
             mockApiGet.mockResolvedValue({
                 ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: true }],

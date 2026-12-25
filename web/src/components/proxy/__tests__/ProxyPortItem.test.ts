@@ -20,6 +20,7 @@ vi.mock('lucide-vue-next', () => {
     ArrowRight: stub('icon-arrow-right'),
     Cable: stub('icon-cable'),
     Check: stub('icon-check'),
+    CircleAlert: stub('icon-circle-alert'),
     Copy: stub('icon-copy'),
     Monitor: stub('icon-monitor'),
     Pencil: stub('icon-pencil'),
@@ -164,6 +165,20 @@ describe('ProxyPortItem', () => {
     const off = mountItem({ localPort: 8080, enabled: false })
     await off.find('.toggle-switch').trigger('click')
     expect(off.emitted('toggleEnabled')![0]).toEqual([8080, true])
+  })
+
+  it('shows the tunnel failure reason on an enabled, not-active local row', () => {
+    const w = mountItem({ active: false, enabled: true, tunnelReason: 'SSH 认证失败，请检查密码是否正确，或重新登录' })
+    const alert = w.find('.port-alert')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('SSH 认证失败')
+
+    // Hidden when the row is up, disabled, or bound by a bridge.
+    expect(mountItem({ active: true, tunnelReason: 'x' }).find('.port-alert').exists()).toBe(false)
+    expect(mountItem({ active: false, enabled: false, tunnelReason: 'x' }).find('.port-alert').exists()).toBe(false)
+    expect(mountItem({
+      active: false, direction: 'reverse', targetKind: 'bridge', deviceId: 'b', host: '1.1.1.1', port: 22, tunnelReason: 'x',
+    }).find('.port-alert').exists()).toBe(false)
   })
 
   it('status dot reflects the local probe, active flag and bridge offline state', () => {

@@ -3343,11 +3343,9 @@ export default {
   proxy: {
     title: '端口映射',
     tunnelDisconnected: '隧道未连接{transport}',
-    tunnelDisconnectedDetail: '端口映射将无法使用，请检查网络或重新打开页面',
     tunnelErrorAuth: 'SSH 认证失败，请检查密码是否正确，或重新登录',
     tunnelErrorNetwork: 'SSH 服务器不可达，请检查网络连接或服务器地址',
     tunnelErrorHostKey: 'SSH 服务器密钥已变更，可能存在安全风险，请确认服务器是否重启',
-    portsNoResponse: '转发端口无响应',
     tunnelConnectedButNoResponse: '隧道已连接{transport}，但所有端口的服务均未响应',
     backgroundTip: '使用外部浏览器时，请确保已授予应用后台运行权限，否则 APP 进入后台后隧道会被系统终止{transport}',
     retryCheck: '重新检测',
@@ -3630,13 +3628,6 @@ export default {
     scanMappedTag: '已映射',
     scanNoMatch: '没有匹配的结果（共 {devices} / {ports}）。',
     lanScanFailed: '扫描失败',
-    toast: {
-      checkFailed: '检测失败，请检查网络连接',
-      tunnelRecovered: '隧道已恢复{transport}',
-      tunnelConnectedNoResponse: '隧道已连接{transport}，但端口服务未响应',
-      tunnelStillDisconnected: '隧道仍未连接{transport}',
-      portsStillNoResponse: '端口服务仍未响应',
-    },
   },
   portForward: {
     tunnelDegraded: '隧道已连接{transport}，但所有转发端口均无服务响应',
