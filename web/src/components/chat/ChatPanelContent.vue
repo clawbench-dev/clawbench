@@ -3045,14 +3045,43 @@ async function scheduleMessage(sendAtISO) {
     return false
   }
 
-  clearAll()
-  resetQuotePin()
-  inputBarRef.value?.clearInput()
-  clearPendingFiles()
+  clearComposerState()
   discardAttachmentDraft(sid)
   toast.show(t('chat.schedule.created'), { type: 'info' })
   await refreshScheduled(sid)
   return true
+}
+
+
+/**
+ * 发送前清空输入框：正文、引用卡片、@ 卡片、待上传文件。
+ *
+ * 单聊、工作流、定时发送共用这一份——各写一遍的时候，工作流那次就把清空写在
+ * 等回复之后，用户发的字一直挂在输入框里（单聊是先清再等）。
+ */
+function clearComposerState() {
+  clearAll()
+  resetQuotePin()
+  inputBarRef.value?.clearInput()
+  clearPendingFiles()
+}
+
+/** 快照 clearAll() 要丢掉的卡片。失败恢复时只放回用户原文 + 这些卡片（不放序列化后的协议串）。 */
+function snapshotStagedCards() {
+  return {
+    mentions: stagedMentions.value.map(m => ({ ...m })),
+    quotes: stagedQuotes.value.map(q => ({ ...q })),
+  }
+}
+
+/** 发送失败：把用户原文与刚才被清掉的卡片放回输入框。 */
+function restoreComposerState(rawText, captured) {
+  try {
+    inputBarRef.value?.restoreInput(rawText)
+    restoreStagedCards(captured.mentions, captured.quotes)
+  } catch (e) {
+    appLog.e(TAG, 'restoreInput failed', e)
+  }
 }
 
 /**
@@ -3076,21 +3105,23 @@ function onComposerSend(text) {
 async function sendWorkflowAnswer(text) {
   const raw = String(text ?? '').trim()
   if (!raw) return
+  // 和单聊一样：发送前就把输入框清掉（用户立刻看到反馈），失败再原样放回去。
+  // 这两条工作流接口都是同步阻塞到这一轮结束才返回的，清空放在 await 之后会让
+  // 用户发的字在输入框里一直挂到回复结束。
+  const captured = snapshotStagedCards()
   const run = workflowRun.value
   // 运行停在提问上：仍走 answer 接口续跑那一轮（节点会话视图/整条运行视图都一样）。
   const waiting = currentWorkflowAnswerTarget()
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
   // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
   if (run?.status === 'waiting_input' && waiting && viewingWorkflowWaitingNode.value) {
+    clearComposerState()
     try {
       await answerQuestion(waiting.runId, waiting.nodeId, raw)
-      clearAll()
-      resetQuotePin()
-      inputBarRef.value?.clearInput()
-      clearPendingFiles()
       scrollBottom(true)
     } catch (err) {
       appLog.w('ChatPanel', 'workflow answer failed', err)
+      restoreComposerState(raw, captured)
       toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
     }
     return
@@ -3116,16 +3147,14 @@ async function sendWorkflowAnswer(text) {
     toast.show(t('workflow.run.noNodeToChat'), { type: 'error', icon: 'error' })
     return
   }
+  clearComposerState()
   try {
     await chatWithNode(run.id, targetNode.nodeId, raw)
-    clearAll()
-    resetQuotePin()
-    inputBarRef.value?.clearInput()
-    clearPendingFiles()
     await session.loadHistory(false, false, true)
     scrollBottom(true)
   } catch (err) {
     appLog.w('ChatPanel', 'workflow node chat failed', err)
+    restoreComposerState(raw, captured)
     toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
   }
 }
@@ -3153,8 +3182,7 @@ async function sendMessage(text) {
      // Snapshot the cards that clearAll() is about to drop. On a send failure the
      // restored text is the user's RAW text (no protocol tags), so without this
      // the @ intent and any private note would be lost silently.
-     const capturedMentions = stagedMentions.value.map(m => ({ ...m }))
-     const capturedQuotes = stagedQuotes.value.map(q => ({ ...q }))
+     const captured = snapshotStagedCards()
 
      const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
 
@@ -3182,10 +3210,7 @@ async function sendMessage(text) {
        const capturedAttached = [...attachedFiles.value, ...quoteEntries]
        const capturedPending = pendingFiles.value.filter(f => f.path).map(f => ({ path: f.path, isDir: false }))
        // Clear input state synchronously so user sees immediate feedback
-       clearAll()
-       resetQuotePin()
-       inputBarRef.value?.clearInput()
-       clearPendingFiles()
+       clearComposerState()
        // Push an optimistic queue entry and enqueue it. The backend handles the
        // "session not running" race internally (self-heal), so no
        // needs_start/resubmit round-trip is needed here. Shared with the
@@ -3206,15 +3231,7 @@ async function sendMessage(text) {
          // enqueueMessage already toasted queueFailed; here we just restore the
          // input so the user's text isn't lost.
          appLog.w(TAG, 'enqueue path failed, restoring input', err)
-         try {
-           // Restore the user's OWN text, not the serialized form: putting the
-           // raw protocol tags back in the textarea is the exact ugliness the
-           // member cards exist to remove. The cards themselves are restored too.
-           inputBarRef.value?.restoreInput(rawText)
-           restoreStagedCards(capturedMentions, capturedQuotes)
-         } catch (e) {
-           appLog.e(TAG, 'restoreInput failed', e)
-         }
+         restoreComposerState(rawText, captured)
          return false
        }
        return true
@@ -3228,10 +3245,7 @@ async function sendMessage(text) {
     const { allFiles, filePaths } = buildSendPayload(pendingFiles.value, [...attachedFiles.value, ...quoteEntries])
 
     // Clear input state before async request
-    clearAll()
-    resetQuotePin()
-    inputBarRef.value?.clearInput()
-    clearPendingFiles()
+    clearComposerState()
 
     try {
       // A false return means nothing was sent (the model-init lock came up
@@ -3239,8 +3253,7 @@ async function sendMessage(text) {
       // above, so this must take the SAME restore path as a delivery failure —
       // otherwise the user's text vanishes with no message and no explanation.
       if (await sendMessageNow(inputText, filePaths, allFiles) === false) {
-        inputBarRef.value?.restoreInput(rawText)
-        restoreStagedCards(capturedMentions, capturedQuotes)
+        restoreComposerState(rawText, captured)
         return false
       }
       // The attachment/quotes were consumed by this message — drop the
@@ -3253,14 +3266,7 @@ async function sendMessage(text) {
       // catch has already toasted the failure; this catch only decides
       // whether the typed text comes back.
       appLog.w(TAG, 'sendMessage failed, restoring input', err)
-      try {
-        // Restore the user's OWN text (not the serialized form) plus the cards
-        // that clearAll() dropped — see the enqueue path above.
-        inputBarRef.value?.restoreInput(rawText)
-        restoreStagedCards(capturedMentions, capturedQuotes)
-      } catch (e) {
-        appLog.e(TAG, 'restoreInput failed', e)
-      }
+      restoreComposerState(rawText, captured)
       // Report the failure to the caller. Returning rather than throwing keeps
       // the fire-and-forget call sites (@send, the registered identity action)
       // free of unhandled rejections, while still letting an ask-card answer
