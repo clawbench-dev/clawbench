@@ -20,14 +20,16 @@ import (
 var streamHooks = struct {
 	system   func(projectPath, sessionID, text string)
 	user     func(projectPath, sessionID, text string)
-	nodeUser func(projectPath, sessionID, speakerID, text string)
-	done     func(sessionID string)
+	nodeUser   func(projectPath, sessionID, speakerID, text string)
+	nodePrompt func(projectPath, sessionID, speakerID, text string) int64
+	done       func(sessionID string)
 	finup    func(sessionID string, msgID int64)
 	card     func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
 }{
-	system:   defaultSystemMessage,
-	user:     defaultUserMessage,
-	nodeUser: defaultNodeUserMessage,
+	system:     defaultSystemMessage,
+	user:       defaultUserMessage,
+	nodeUser:   defaultNodeUserMessage,
+	nodePrompt: defaultNodePromptMessage,
 	done: func(sessionID string) {
 		if sessionID != "" {
 			ws.EmitToSession(sessionID, ai.StreamEvent{Type: "done"})
@@ -96,6 +98,35 @@ func defaultNodeUserMessage(projectPath, runSessionID, nodeSessionID, text strin
 		Type:        "user_message",
 		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, SpeakerID: nodeSessionID, SessionID: nodeSessionID},
 	})
+}
+
+// emitNodePrompt 写节点这一轮自己的提示词（不是用户打的字，是引擎拼的任务书）。
+//
+// 它仍是一条 role='user' 的普通消息——模型要当用户输入读它，内置专家也靠它
+// 重放历史；只是带上 source=workflow_prompt 标签，让界面把它折成一行系统样式
+// 的「这一步的提示词 · N 字」，点开看全文。追问、回答提问走的是 emitNodeUser，
+// 不带这个标签，照常是用户气泡。
+func emitNodePrompt(projectPath, runSessionID, nodeSessionID, text string) int64 {
+	if text == "" {
+		return 0
+	}
+	return streamHooks.nodePrompt(projectPath, runSessionID, nodeSessionID, text)
+}
+
+func defaultNodePromptMessage(projectPath, runSessionID, nodeSessionID, text string) int64 {
+	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", nodeSessionID, "user", text, nil, false, "", nodeSessionID, service.MessageSourceWorkflowPrompt)
+	if err != nil {
+		slog.Warn("workflow: write node prompt message failed", "session", nodeSessionID, "err", err)
+		return 0
+	}
+	ws.EmitToSession(runSessionID, ai.StreamEvent{
+		Type: "user_message",
+		UserMessage: &ai.UserMessageData{
+			MessageID: id, Content: text, SpeakerID: nodeSessionID, SessionID: nodeSessionID,
+			Source: service.MessageSourceWorkflowPrompt,
+		},
+	})
+	return id
 }
 
 // streamStepStart 写「第 N 步 · 节点名 · 智能体」分隔行。

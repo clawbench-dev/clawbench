@@ -77,6 +77,7 @@ func quietStreamsAll(t *testing.T) {
 	streamHooks.system = func(_, _, _ string) {}
 	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.nodeUser = func(_, _, _, _ string) {}
+	streamHooks.nodePrompt = func(_, _, _, _ string) int64 { return 0 }
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
 	streamHooks.card = func(_, _ string, _ model.ContentBlock) (int64, error) { return 1, nil }

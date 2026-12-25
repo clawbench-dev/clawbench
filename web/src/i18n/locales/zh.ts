@@ -1555,6 +1555,10 @@ export default {
       creditUsed: '本次消耗 {value} 积分',
       costUsed: '本次花费 {value}',
       tokenUsed: '输入 {input} / 输出 {output}',
+      // 工作流节点提示词折叠成一行系统样式的细条（见 PromptDetailModal）。
+      promptDetailRow: '这一步的提示词 · {count} 字',
+      promptDetailTitle: '这一步的提示词',
+      promptDetailHint: '点击查看完整提示词',
     },
     fileChanges: {
       title: '查看变更文件',

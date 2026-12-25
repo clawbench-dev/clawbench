@@ -180,12 +180,23 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	}
 
 	fileDir := service.ResolveFileDir(st.ProjectPath)
+	// 这一轮实际发给模型的提示词，先当成一条普通用户消息写进节点会话——
+	// 节点会话就长得跟普通单聊一样：提示词（用户消息）→ 专家回复。以前它只
+	// 记在 workflow_run_nodes.input_prompt 里，靠一个「查看提示词」面板单独展示。
+	// 落库时带 source=workflow_prompt 标签，界面据此把它折成一行系统样式的
+	// 「这一步的提示词 · N 字」，点开看全文。返回的消息 id 交给 BuildChatRequest，
+	// 内置专家重放历史时就不会把这句话再发一遍给模型。
+	promptMsgID := emitNodePrompt(st.ProjectPath, st.RunSessionID, nodeSess, st.Prompt)
 	// 模型 / 思考深度 / 模式：**用户在这条节点会话里改过就优先**（会话 pick），
 	// 没改过才用画布上该节点的配置。这样在节点里换模型只影响这条会话，
 	// 不改工作流本身（下一次运行仍按画布配置）。
 	model, effort, modeID := nodeTurnConfig(nodeSess, st.Node)
+	var reqOpts []service.ChatRequestOption
+	if promptMsgID > 0 {
+		reqOpts = append(reqOpts, service.WithCurrentMessageID(promptMsgID))
+	}
 	req := service.BuildChatRequest(st.Prompt, nodeSess, st.ProjectPath, backend, agentID,
-		model, effort, modeID, fileDir, false)
+		model, effort, modeID, fileDir, false, reqOpts...)
 	// 同一次执行被接着跑（回答提问 / 服务重启后继续）时必须 resume 上一条后端会话，
 	// 否则模型丢了它刚问过的问题。节点会话现在自己存消息，但它的「有没有历史」
 	// 仍然以 external_session_id 为准（连接语义），所以这条修正照旧要做。

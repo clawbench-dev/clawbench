@@ -5,6 +5,22 @@
       <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
       <span class="chat-system-text">{{ msg.content }}</span>
     </div>
+    <!-- 工作流节点这一轮的提示词（source=workflow_prompt）：折成一行系统样式的
+         细条，点开在模态框里用和聊天气泡同一套渲染看全文。库里它仍是一条普通
+         用户消息——模型要当用户输入读它，内置专家也要重放它。 -->
+    <button
+      v-else-if="isWorkflowPrompt"
+      type="button"
+      class="chat-system-row chat-system-row--prompt"
+      data-action="workflow-prompt-open"
+      :title="t('chat.message.promptDetailHint')"
+      :aria-label="t('chat.message.promptDetailHint')"
+      @click="promptDetailOpen = true"
+    >
+      <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
+      <span class="chat-system-text">{{ t('chat.message.promptDetailRow', { count: promptCharCount }) }}</span>
+      <ChevronRight class="chat-system-chevron" :size="12" aria-hidden="true" />
+    </button>
     <template v-else>
     <!-- Speaker attribution: who produced this assistant message. In a group
          the speaker is the member whose row id is `msg.agentId`, resolved via
@@ -377,13 +393,51 @@
       @file-open="handleOpenFilePayload"
       @back="handleFileDiffsBack"
     />
+
+    <!-- 提示词详情：正文走和气泡同一套 ContentBlocks 渲染（Markdown / 代码块 /
+         表格与聊天里逐像素一致），只是放进模态框里看全文。 -->
+    <PromptDetailModal
+      v-if="isWorkflowPrompt"
+      :open="promptDetailOpen"
+      :text="promptDetailText"
+      @close="promptDetailOpen = false"
+    >
+      <div class="chat-message user prompt-detail-bubble">
+        <div class="msg-card">
+          <ContentBlocks
+            v-if="msg.blocks"
+            :blocks="msg.blocks"
+            :msgId="msg.id"
+            :msgIndex="0"
+            :sessionId="sessionId"
+            :expandedTools="expandedTools"
+            :blockTasks="blockTasks"
+            :streaming="false"
+            :startedAt="msg.createdAt"
+            :renderTextBlock="renderTextBlock"
+            :formatToolInput="formatToolInput"
+            :toolCallSummary="toolCallSummary"
+            :truncate="truncate"
+            :getAgentBackend="getAgentBackend"
+            :getAgentName="getAgentName"
+            :getAgentAvatar="getAgentAvatar"
+            :staticBlockCache="staticBlockCache"
+            :active="true"
+            :readOnly="true"
+            :isGroupSession="isGroupSession"
+            :hideSessionActions="true"
+            @render-flush="$emit('render-flush')"
+          />
+        </div>
+      </div>
+    </PromptDetailModal>
   </div>
 </template>
 
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, ChevronRight, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
@@ -411,6 +465,7 @@ import { copyElementAsImage } from '@/utils/blockImageCopy'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RealAgentNameTag from '@/components/common/RealAgentNameTag.vue'
+import PromptDetailModal from './PromptDetailModal.vue'
 
 const { t } = useI18n()
 
@@ -643,6 +698,19 @@ const copyableUserText = computed(() => {
   if (props.msg?.role !== 'user') return ''
   return extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || '')
 })
+
+/** 这一条是工作流节点这一轮的提示词（库里仍是 role=user，只是带 source 标签）。 */
+const isWorkflowPrompt = computed(
+  () => props.msg?.role === 'user' && props.msg?.source === 'workflow_prompt',
+)
+/** 提示词原文：行上的字数与模态框里的复制都用它，和气泡看到的是同一段文本。 */
+const promptDetailText = computed(() =>
+  extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || ''),
+)
+const promptDetailOpen = ref(false)
+
+/** 折叠行上的字数：按码点算（一个汉字 / 一个 emoji 都是 1），不按 UTF-16 长度。 */
+const promptCharCount = computed(() => Array.from(promptDetailText.value).length)
 
 /**
  * This turn's consumption, rendered inside the bubble.
@@ -1986,5 +2054,36 @@ onBeforeUnmount(() => {
 
 .chat-system-text {
   min-width: 0;
+}
+
+/* 可点的提示词行：仍是系统样式的那条细条，多一个箭头表示能点开看全文。 */
+.chat-system-row--prompt {
+  border: none;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-snug);
+  cursor: pointer;
+}
+
+.chat-system-row--prompt:hover {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.chat-system-chevron {
+  flex-shrink: 0;
+  opacity: var(--opacity-hover, 0.7);
+}
+
+/* 模态框里的提示词气泡：和聊天里同一个 .chat-message.user / .msg-card 渲染，
+   只是不再靠右缩进——框里只有它一条，撑满可读宽度。 */
+.prompt-detail-bubble.chat-message.user {
+  align-items: stretch;
+}
+
+.prompt-detail-bubble .msg-card {
+  margin-right: 0;
+  max-width: 100%;
+  border-radius: var(--radius-lg);
 }
 </style>

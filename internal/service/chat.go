@@ -504,7 +504,7 @@ func AddChatMessage(projectPath, backend, sessionID, role, content string, files
 // agentID is written to chat_history.agent_id. For a group-chat member turn it
 // is the member session ROW id (see design §4.3), NOT a real agent id; for
 // ordinary single-agent turns it is empty.
-func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content string, files []model.FileEntry, streaming bool, fallbackTitle, agentID string) (int64, error) {
+func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content string, files []model.FileEntry, streaming bool, fallbackTitle, agentID string, source ...string) (int64, error) {
 	// Guard: reject messages to archived sessions
 	var isArchived int
 	if err := store.ReadDB().QueryRow("SELECT archived FROM chat_sessions WHERE id = ?", sessionID).Scan(&isArchived); err == nil && isArchived == 1 {
@@ -533,7 +533,7 @@ func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content stri
 	defer store.WriteUnlock()
 	defer tx.Rollback()
 
-	msgID, titled, txErr = insertChatMessageTx(tx, projectID, backend, sessionID, role, content, files, streamingInt, fallbackTitle, agentID, false)
+	msgID, titled, txErr = insertChatMessageTx(tx, projectID, backend, sessionID, role, content, files, streamingInt, fallbackTitle, agentID, false, source...)
 	if txErr != nil {
 		return 0, txErr
 	}
@@ -557,6 +557,13 @@ func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content stri
 		slog.Bool("streaming", streaming))
 	return msgID, nil
 }
+
+// MessageSourceWorkflowPrompt marks a chat_history row that is a workflow
+// node's own prompt for this turn. The row stays an ordinary user message (the
+// model answers it, and the built-in backend replays it as history); the tag
+// only tells the UI to fold it into one system-style line whose click opens
+// the full prompt in a modal.
+const MessageSourceWorkflowPrompt = "workflow_prompt"
 
 // AddSystemMessage appends a role='system' timeline row to a session.
 //

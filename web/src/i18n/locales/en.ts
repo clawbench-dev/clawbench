@@ -1539,6 +1539,9 @@ export default {
       creditUsed: 'Credits used this turn: {value}',
       costUsed: 'Cost this turn: {value}',
       tokenUsed: 'Input {input} / Output {output}',
+      promptDetailRow: 'This step’s prompt · {count} chars',
+      promptDetailTitle: 'This step’s prompt',
+      promptDetailHint: 'Click to view the full prompt',
     },
     fileChanges: {
       title: 'View Changed Files',
