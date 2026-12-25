@@ -185,8 +185,6 @@ func TestRoutes_RunActions(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
 	require.Equal(t, http.StatusConflict, w.Code, "非等待确认态先报状态冲突")
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/retry", project, nil))
-	require.Equal(t, http.StatusNotFound, w.Code)
 	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project, map[string]any{"message": ""}))
@@ -254,18 +252,6 @@ func TestRoutes_RunActions(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	got, _ = getRun(abortRun.ID)
 	require.Equal(t, RunCancelled, got.Status)
-
-	// 单节点重试。
-	retryRun := &Run{
-		ID: "r_route_retry", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunSucceeded,
-		ProjectID: projectID, SessionID: "s_route_retry", TotalNodes: 1, DoneNodes: 1,
-	}
-	retryRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded}
-	require.NoError(t, insertRun(retryRun))
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+retryRun.ID+"/nodes/a/retry", project, nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	done = waitRunSettled(t, retryRun.ID)
-	require.Equal(t, RunSucceeded, done.Status)
 }
 
 func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
@@ -276,7 +262,6 @@ func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
 		chat bool
 	}{
 		{"nodes/a/chat", "a", true, true},
-		{"nodes/a/retry", "a", true, false},
 		{"nodes//chat", "", false, false},
 		{"nodes/a/other", "", false, false},
 		{"other", "", false, false},
@@ -285,11 +270,6 @@ func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
 		require.Equal(t, tc.ok && tc.chat, okChat, "chat %q", tc.sub)
 		if okChat {
 			require.Equal(t, tc.id, gotChat)
-		}
-		gotRetry, okRetry := retryNodeID(tc.sub)
-		require.Equal(t, tc.ok && !tc.chat, okRetry, "retry %q", tc.sub)
-		if okRetry {
-			require.Equal(t, tc.id, gotRetry)
 		}
 	}
 

@@ -76,7 +76,6 @@
         v-if="run"
         class="wf-run-structure"
         :run="run"
-        @refresh="reload"
         @open-node="onOpenNode"
         @open-snapshot="(p) => emit('open-snapshot', p)"
       />

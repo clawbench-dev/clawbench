@@ -222,7 +222,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 	iter := state.Rounds[nodeID]
 
 	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
-	// 提问 / 重启后继续 = 同一次；循环回边、手动重跑、自动重试 = 新的一次）。
+	// 提问 / 重启后继续 = 同一次；循环回边、自动重试 = 新的一次）。
 	d := e.decideLaunch(state, nodeID)
 
 	var row *RunNode
@@ -270,7 +270,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		return
 	}
 	// 人工补充是「喂给这一次启动」的一次性输入：拼进提示词后就没有了，下一次
-	// 执行（循环下一轮、重跑）不该再读到它。
+	// 执行（循环下一轮）不该再读到它。
 	delete(run.State.Manual, n.ID)
 	if err := updateRunNodePrompt(row.ID, row.ExecSeq, prompt); err != nil {
 		slog.Warn("workflow: write node prompt failed", "node_row", row.ID, "err", err)
@@ -900,7 +900,7 @@ func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 //
 // 一次节点执行 = 一条普通会话。只有两种情况是「同一次执行的延续」：用户回答
 // 了提问、服务重启后点了继续 —— 它们沿用那条记录上的会话，发的也是短提示
-// 词（任务书已经在模型上下文里）。其余（首次、循环回边、手动重跑、自动失败
+// 词（任务书已经在模型上下文里）。其余（首次、循环回边、自动失败
 // 重试）都是全新的一次执行、全新的一条会话，必须重拼完整任务书。
 type launchDecision struct {
 	// sessionID 这次要接回的节点会话（空 = 新开一条）。
@@ -918,8 +918,7 @@ type launchDecision struct {
 func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	reason := state.Resume[nodeID]
 	delete(state.Resume, nodeID)
-	if reason == "" || reason == "retry" {
-		// 没有标记，或手动重跑：重跑是「新的一次执行」，不复用上下文。
+	if reason == "" {
 		return launchDecision{}
 	}
 	row, err := latestNodeWithSession(e.runID, nodeID)

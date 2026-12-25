@@ -15903,14 +15903,6 @@ paths:
       responses:
         "200":
           description: 已发送
-  /api/workflow-runs/{id}/nodes/{nodeId}/retry:
-    post:
-      tags: [Workflows]
-      summary: 重跑单个节点
-      operationId: workflowRunsRetryNode
-      responses:
-        "200":
-          description: 已重跑
 
 components:
   securitySchemes:

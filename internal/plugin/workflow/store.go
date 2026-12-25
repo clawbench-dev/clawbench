@@ -150,7 +150,6 @@ type RunState struct {
 	// Resume 标记某个节点的下一次启动是「接着原会话说」（短提示词），值是原因：
 	//   "answer"  —— 用户回答了提问
 	//   "restart" —— 服务重启后点「继续」
-	//   "retry"   —— 手动「重跑这一步」
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
 	// Routes 是停在流转确认点时该节点本轮提交的路由值（workflow-route 块）。

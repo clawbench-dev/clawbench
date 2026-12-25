@@ -698,54 +698,6 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 	return run, nil
 }
 
-// RetryNode 重跑单个节点（规格 12.6「重跑这一步」）。
-//
-// 仅对成功/失败/跳过/中断的节点有效；节点及其下游回到 pending，然后继续运行。
-func RetryNode(runID, nodeID string) (*Run, error) {
-	run, err := getRun(runID)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil {
-		return nil, errNotFound
-	}
-	if run.Status.IsTerminal() && run.Status != RunSucceeded && run.Status != RunFailed {
-		return nil, &GraphError{Status: 409, Msg: "run is not runnable"}
-	}
-	idx := newNodeIndex(run.Snapshot)
-	if _, ok := idx.byID[nodeID]; !ok {
-		return nil, errRunError(404, "node not found", nodeID)
-	}
-	// 取消还在跑的旧执行。
-	for _, n := range mustNodesWithSession(run.ID) {
-		if n.NodeID == nodeID {
-			service.CancelSession(n.SessionID)
-		}
-	}
-	desc := descendants(idx, nodeID)
-	desc = append(desc, nodeID)
-	for _, id := range desc {
-		run.State.NodeStatuses[id] = NodePending
-		// 手动重跑是**新的一次执行**：新开一条节点会话 + 完整任务书（带着上一个
-		// 节点的产出与本次输入重新开始）。不置续跑标记，decideLaunch 自然不复用。
-		// 下游的入边判定要清掉，否则旧判定会让下游立刻「就绪」。
-		for _, edge := range idx.in[id] {
-			delete(run.State.Verdicts, edge.ID)
-		}
-	}
-	run.State.ensure()
-	run.Status = RunRunning
-	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
-		return nil, err
-	}
-	// 清掉终端态，让调度可以重新开始。
-	if _, err := writeExec(`UPDATE workflow_runs SET status = 'running', finished_at = '', error = '' WHERE id = ?`, run.ID); err != nil {
-		return nil, err
-	}
-	StartRun(run)
-	return run, nil
-}
-
 // descendants 返回 nodeID 的所有后代（不含自身）。
 func descendants(idx *graphIndex, nodeID string) []string {
 	seen := map[string]bool{nodeID: true}

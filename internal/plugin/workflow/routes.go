@@ -39,7 +39,6 @@ import (
 //	GET    /api/workflow-runs/{id}    详情（含节点记录）
 //	POST   /api/workflow-runs/{id}/cancel
 //	POST   /api/workflow-runs/{id}/resume
-//	POST   /api/workflow-runs/{id}/nodes/{nodeId}/retry
 //	POST   /api/workflow-runs/{id}/answer
 //	POST   /api/workflow-runs/{id}/confirm
 //
@@ -713,14 +712,6 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 	default:
-		// nodes/{nodeId}/retry
-		if nodeID, ok := retryNodeID(sub); ok {
-			if _, err := RetryNode(run.ID, nodeID); err != nil {
-				writeWorkflowError(w, r, err)
-				return
-			}
-			break
-		}
 		// nodes/{nodeId}/chat
 		if nodeID, ok := nodeChatID(sub); ok {
 			var in struct {
@@ -754,19 +745,6 @@ func nodeChatID(sub string) (string, bool) {
 	}
 	nodeID, tail, _ := strings.Cut(rest, "/")
 	if nodeID == "" || tail != "chat" {
-		return "", false
-	}
-	return nodeID, true
-}
-
-// retryNodeID 从 "nodes/{nodeId}/retry" 里取节点 id。
-func retryNodeID(sub string) (string, bool) {
-	rest, ok := strings.CutPrefix(sub, "nodes/")
-	if !ok {
-		return "", false
-	}
-	nodeID, tail, _ := strings.Cut(rest, "/")
-	if nodeID == "" || tail != "retry" {
 		return "", false
 	}
 	return nodeID, true

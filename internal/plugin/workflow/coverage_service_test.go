@@ -549,46 +549,6 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	require.Equal(t, RunSucceeded, done.Status)
 }
 
-func TestService_RetryNode_Paths(t *testing.T) {
-	useWorkflowRunDB(t)
-	quietStreamsAll(t)
-	useFakeAgents(t)
-	project := newProjectDir(t)
-	projectID, err := store.ProjectIDForPath(project)
-	require.NoError(t, err)
-
-	_, err = RetryNode("missing", "a")
-	require.ErrorIs(t, err, errNotFound)
-
-	cancelled := &Run{ID: "r_cancel", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
-	require.NoError(t, insertRun(cancelled))
-	_, err = RetryNode(cancelled.ID, "a")
-	var ge *GraphError
-	require.ErrorAs(t, err, &ge)
-	require.Equal(t, http.StatusConflict, ge.Status)
-
-	run := &Run{
-		ID: "r_retry", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunSucceeded,
-		ProjectID: projectID, SessionID: "sess_retry", TotalNodes: 2, DoneNodes: 2, Unattended: true,
-	}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
-	run.State.Verdicts = map[string]bool{"ea": true}
-	require.NoError(t, insertRun(run))
-	_, err = RetryNode(run.ID, "ghost")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "node not found")
-
-	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeSucceeded, SessionID: "node_a",
-	}))
-	got, err := RetryNode(run.ID, "a")
-	require.NoError(t, err)
-	require.Equal(t, NodePending, got.State.NodeStatuses["a"])
-	require.Equal(t, NodePending, got.State.NodeStatuses["b"], "下游节点也要回到 pending")
-	done := waitRunSettled(t, run.ID)
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
-}
-
 func TestService_AnswerQuestion_Paths(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)

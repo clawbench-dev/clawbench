@@ -15,7 +15,7 @@ import (
 //
 //	只有「回答提问后续跑」与「服务重启后继续」这两种**同一次执行的延续**
 //	才复用自己的节点会话、发短提示词（一句开头 + 人工补充 + 路由说明）。
-//	其余（首次、循环回边、手动重跑、自动失败重试）都是全新的一次执行：
+//	其余（首次、循环回边、自动失败重试）都是全新的一次执行：
 //	新开一条会话、重拼完整任务书。
 
 // resumeFixture 造一个带节点会话与后端会话 id 的运行。
@@ -80,21 +80,6 @@ func TestResumePrompt_RestartOpening(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, prompt, "请从刚才中断的位置继续执行")
 	require.NotContains(t, prompt, "人工补充：", "没有补充时不出现这一段")
-}
-
-// 手动重跑不是同一次执行：新开会话 + 完整任务书。
-func TestDecideLaunch_RetryStartsFresh(t *testing.T) {
-	run, e := resumeFixture(t, "a")
-	markResume(run, "a", "retry")
-
-	d := e.decideLaunch(&run.State, "a")
-	require.Empty(t, d.sessionID, "重跑要新开一条会话")
-	require.Empty(t, d.resumeReason, "重跑要重拼完整任务书")
-
-	prompt, err := e.nodePromptFor(run, e.nodeByID["a"], &run.State, d)
-	require.NoError(t, err)
-	require.Contains(t, prompt, "做一件事", "重跑发完整任务书")
-	require.Equal(t, "", run.State.Resume["a"], "标记仍要消费掉")
 }
 
 // 没有续跑标记（首次执行、循环回边）→ 新会话 + 完整任务书。

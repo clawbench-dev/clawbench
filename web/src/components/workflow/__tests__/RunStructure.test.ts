@@ -49,30 +49,6 @@ function mountStructure(nodeStatus: string) {
   })
 }
 
-describe('RunStructure retry hint', () => {
-  // 重跑的说明收进了按钮旁的问号里（气泡），不再在底部摊一行小字。
-  it('carries the retry explanation in a question mark next to the button', () => {
-    const wrapper = mountStructure('failed')
-    const retry = wrapper.find('[data-action="workflow-retry-node"]')
-    expect(retry.exists()).toBe(true)
-
-    const help = wrapper.find('.wf-structure-retry .field-help')
-    expect(help.exists()).toBe(true)
-    expect(help.attributes('data-tip')).toBe('workflow.run.retryHint')
-    // 旧的原生 title 与底部整行说明都删掉了
-    expect(retry.attributes('title')).toBeUndefined()
-    expect(wrapper.find('.wf-structure-hint').exists()).toBe(false)
-    expect(wrapper.findAll('p').map((p) => p.text())).not.toContain('workflow.run.retryHint')
-  })
-
-  // 不能重跑的行（还在排队 / 正在跑）不出现按钮，也就没有问号。
-  it('shows neither the button nor the question mark on a row that cannot retry', () => {
-    const wrapper = mountStructure('pending')
-    expect(wrapper.find('[data-action="workflow-retry-node"]').exists()).toBe(false)
-    expect(wrapper.find('.wf-structure-retry .field-help').exists()).toBe(false)
-  })
-})
-
 describe('RunStructure progress', () => {
   // 进度 / 分解 / 状态 / 操作统一收在面板顶部的吸顶状态条里，结构视图不再重复一份。
   it('renders no status head, progress count or breakdown of its own', () => {
@@ -116,7 +92,7 @@ describe('RunStructure row layout', () => {
     expect(rowRule).toContain('flex-direction: column')
   })
 
-  // 卡片之间要留出呼吸感，卡片内的「进入会话 / 重跑」按钮要抬到
+  // 卡片之间要留出呼吸感，卡片内的「进入会话」按钮要抬到
   // 28dp 高、12dp 字，不再是被挤扁的小碎块。
   it('gives the cards breathing room and the inline buttons a 28dp touch height', () => {
     const sfc = readWebFile('src/components/workflow/RunStructure.vue')
@@ -279,7 +255,7 @@ describe('RunStructure lists every execution in time order', () => {
   })
 
   // 左侧一条节点时间轴：每一步一个圆点，圆点之间由竖线连起来；相邻两步之间
-  // 那条链路上标出这次是怎么走过来的（通过 / 打回 / 循环 / 重跑）。
+  // 那条链路上标出这次是怎么走过来的（通过 / 打回 / 循环）。
   it('draws a node timeline on the left with the link between steps', () => {
     const run = loopRun()
     run.graph = {

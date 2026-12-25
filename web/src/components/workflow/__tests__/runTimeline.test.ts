@@ -114,13 +114,6 @@ describe('run timeline links', () => {
     expect(timeline[5].link).toMatchObject({ kind: 'edge', tone: 'ok', edgeId: 'e2' })
   })
 
-  // 同一节点再来一次（手动重跑 / 重试）→ 链路是「重跑同一步」。
-  it('marks a repeat of the same node as a retry', () => {
-    const prev = exec({ nodeId: 'n1', status: 'failed' })
-    const next = exec({ nodeId: 'n1', iteration: 1 })
-    expect(linkBetween(prev, next, loopGraph)).toMatchObject({ kind: 'retry', tone: 'muted' })
-  })
-
   // 失败出边：图上这条边是 when=failure → 链路标成失败。
   it('marks a failure edge as a failed transition', () => {
     const graph: WorkflowGraph = {

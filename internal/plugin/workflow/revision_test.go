@@ -128,7 +128,7 @@ func TestGraphJSON_RoundTripAutoApprove(t *testing.T) {
 
 // 一次执行 = 一条节点会话（docs/plans/2026-12-24-workflow-node-session-and-unattended-design.md）：
 // 同一次执行的延续（回答提问、重启后继续）在同一条记录上，所以 latestNodeWithSession
-// 拿到的就是它的会话；新的一次执行（循环下一轮、重跑）另起一条记录。
+// 拿到的就是它的会话；新的一次执行（循环下一轮）另起一条记录。
 func TestNodeSession_OnePerExecution(t *testing.T) {
 	useFixtureDB(t)
 	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, TotalNodes: 1}

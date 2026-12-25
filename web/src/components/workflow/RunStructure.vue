@@ -21,7 +21,7 @@
            这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
            顺序就是当时发生的顺序，不按图的结构折回去。
            左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
-           是怎么走过来的（成功 / 失败 / 打回 / 循环 / 重跑），轴的那一段跟标签同色。
+           是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
            点卡片本身只展开/收起它的产出；进该次执行的会话走右上角「进入会话」。 -->
       <div
         v-for="row in rows"
@@ -95,16 +95,6 @@
                 >
                   {{ t('workflow.run.openNode') }}
                 </button>
-                <span v-if="canRetry(row.status)" class="wf-structure-retry">
-                  <button
-                    class="wf-structure-btn wf-structure-btn-small"
-                    data-action="workflow-retry-node"
-                    @click.stop="retry(row.nodeId)"
-                  >
-                    {{ t('workflow.run.retry') }}
-                  </button>
-                  <FieldHelp :text="t('workflow.run.retryHint')" />
-                </span>
               </div>
             </div>
             <div class="wf-structure-row-main">
@@ -140,21 +130,18 @@
  * 结构视图（辅助）：时间线，每个节点一行。
  *
  * 数据来自 `workflow_runs` 的节点记录，由 useRunPolling 静默刷新——这里不
- * 参与消息流，只看结构。重跑按钮旁必带一句「会重新执行这一步；已写入的文件
- * 不回滚」（spec 12.7 吸收 #8：说明放按钮旁，不弹窗）。
+ * 参与消息流，只看结构。
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
 import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
-import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import FieldHelp from './FieldHelp.vue'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
-  retryNode as apiRetryNode,
   runStatusKey,
   runStatusTone,
   type NodeStatus,
@@ -166,7 +153,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  refresh: []
   /** 进某一次执行的会话（execId 空 = 老数据没有执行记录，退回按节点进）。 */
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 打开这次运行冻结的工作流快照（只读画布页）。 */
@@ -174,7 +160,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const TAG = 'RunStructure'
 
 interface Row {
   /** 这一行的 key：一次执行一行，用执行记录的 id（没有记录时退回节点 id）。 */
@@ -213,8 +198,8 @@ const runsPerNode = computed(() => {
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
  * 排好序，这里再用 orderExecutions 兜一次底），不按节点分组、不按图的结构
- * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环 /
- * 重跑），在左侧时间轴上显示出来。
+ * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环），
+ * 在左侧时间轴上显示出来。
  *
  * 还没开始过的节点（图里有、一条记录都没有）不在这里列——详情列表只列实际
  * 发生过的执行；没跑到的节点在只读快照页的整张图里能看到。
@@ -247,7 +232,6 @@ const rows = computed<Row[]>(() => {
 function linkText(link: TimelineLink): string {
   if (link.label) return link.label
   if (link.kind === 'reject') return t('workflow.run.linkReject')
-  if (link.kind === 'retry') return t('workflow.run.linkRetry')
   if (link.kind === 'loop') return t('workflow.run.linkLoop')
   if (link.kind === 'next') {
     return link.tone === 'bad'
@@ -263,10 +247,6 @@ function linkText(link: TimelineLink): string {
 function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
   if (n.sessionId === '') return
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: n.execId || '' })
-}
-
-function canRetry(status: NodeStatus): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'stale'
 }
 
 function truncate(text: string, max = 200): string {
@@ -324,15 +304,6 @@ function onOutputClick(event: MouseEvent) {
   const target = event.target as Element | null
   if (target?.closest('a, .md-external-link, button')) event.stopPropagation()
 }
-
-async function retry(nodeId: string) {
-  try {
-    await apiRetryNode(props.run.id, nodeId)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'retry node failed', err)
-  }
-}
 </script>
 
 <style scoped>
@@ -363,7 +334,7 @@ async function retry(nodeId: string) {
 }
 
 .wf-structure-btn-small {
-  /* 节点卡片里的行内按钮（进入会话 / 重跑）：24dp 只是底部基准，但 11dp 字号
+  /* 节点卡片里的行内按钮（进入会话）：24dp 只是底部基准，但 11dp 字号
      + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
      和卡片里正文的字号保持同一视觉重量的层级。 */
   min-height: calc(28 * var(--dp));
@@ -773,11 +744,5 @@ async function retry(nodeId: string) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.wf-structure-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 </style>

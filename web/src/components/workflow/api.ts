@@ -432,10 +432,6 @@ export async function setRunUnattended(runId: string, enabled: boolean): Promise
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/unattended`, { enabled })
 }
 
-export async function retryNode(runId: string, nodeId: string): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/retry`, {})
-}
-
 export async function answerQuestion(runId: string, nodeId: string, answer: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
 }

@@ -1,13 +1,13 @@
 /**
  * 运行总览的时间轴：只按**真实执行发生的先后**排，再算出相邻两次执行之间
- * 走的是哪条链路（成功 / 失败 / 打回 / 循环 / 重跑）。
+ * 走的是哪条链路（成功 / 失败 / 打回 / 循环）。
  *
  * 这里不按图的结构排，也不按节点分组：同一节点循环跑几遍就出现几次，位置
  * 永远是当时发生的位置。图只用来给「相邻两步」查那条连线叫什么、是不是回边。
  */
 import type { NodeStatus, RunNode, WorkflowGraph } from './api'
 
-export type TimelineLinkKind = 'edge' | 'loop' | 'reject' | 'retry' | 'next'
+export type TimelineLinkKind = 'edge' | 'loop' | 'reject' | 'next'
 export type TimelineLinkTone = 'ok' | 'bad' | 'warning' | 'muted'
 
 export interface TimelineLink {
@@ -87,12 +87,11 @@ function edgeTone(status: string | undefined): TimelineLinkTone {
  * 相邻两次执行之间的链路。
  *
  * 判断顺序：
- *  1. 同一个节点又来一次 → 重跑；
- *  2. 上一步被作废（stale）、这一步又正常跑了 → 打回（打回把旧记录标作废，
+ *  1. 上一步被作废（stale）、这一步又正常跑了 → 打回（打回把旧记录标作废，
  *     从退回去的那一步重新往下跑）；
- *  3. 图上有 prev→next 这条边：这条边是画布上的回边、且这一步回到了前面跑过的
+ *  2. 图上有 prev→next 这条边：这条边是画布上的回边、且这一步回到了前面跑过的
  *     节点 → 循环；失败边 → 失败；其余 → 成功；
- *  4. 图上没有直接连线（中间跳过 / 并行 / 旧数据）→ 看上一步的结局。
+ *  3. 图上没有直接连线（中间跳过 / 并行 / 旧数据）→ 看上一步的结局。
  *
  * `revisit` 表示 next 这个节点在时间轴上**前面已经跑过**，由 `buildRunTimeline`
  * 按真实先后算好传进来。
@@ -103,9 +102,6 @@ export function linkBetween(
   graph: WorkflowGraph | undefined,
   revisit = false,
 ): TimelineLink {
-  if (next.nodeId === prev.nodeId) {
-    return { kind: 'retry', tone: 'muted', label: '', edgeId: '' }
-  }
   if (prev.status === 'stale' && next.status !== 'stale') {
     return { kind: 'reject', tone: 'warning', label: '', edgeId: '' }
   }
