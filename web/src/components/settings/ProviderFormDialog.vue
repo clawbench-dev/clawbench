@@ -727,14 +727,14 @@ function close() {
   gap: var(--space-6);
   padding: var(--space-5) var(--space-6) var(--space-6);
 }
-/* Header back arrow for the picker views. 28dp matches .modal-close-btn so the
+/* Header back arrow for the picker views. 24dp matches .modal-close-btn so the
    two ends of the header read as one row of controls. */
 .provider-back {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border: none;
   border-radius: var(--radius-full);
   background: transparent;
