@@ -31,7 +31,7 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readPanelState, writePanelState } from '@/utils/panelState'
 import { appLog } from '@/utils/appLog'
-import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
+import { getWideScreenState } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { hasOpenDrawer } from '@/utils/drawerStack'
@@ -109,8 +109,8 @@ const { fitView, addNodes, addEdges, removeNodes, removeEdges, screenToFlowCoord
 // the graph reports real dimensions, and only for the initial paint — a later
 // nodesInitialized (e.g. after adding a node) must not yank the view around.
 let pendingFit = false
-// 只在节点量到尺寸之后才 fit：fitView 对未测量的节点会静默不做事，而画布的
-// 宽度还会因为「自动最大化」再变一次，所以由 ResizeObserver 兜住最后那次尺寸。
+// 只在节点量到尺寸之后才 fit：fitView 对未测量的节点会静默不做事，所以由
+// ResizeObserver 兜住容器最后一次尺寸变化。
 function tryFit() {
   if (!pendingFit) return
   const measured = getNodes.value.length > 0 && getNodes.value.every((n) => (n.dimensions?.width ?? 0) > 0)
@@ -324,18 +324,12 @@ async function load() {
 }
 
 // 画布是「三栏编辑器」（节点面板 / 画布 / 属性面板），挤在默认宽度的左栏里
-// 只剩三百来像素，fitView 会把整张图缩到看不清。进入画布时如果太窄就自动把
-// 面板最大化（等同用户点标题栏的 □），返回列表时恢复。
+// 只剩三百来像素——这是用户自己选的面板宽度，不要替他自动最大化。
 const wide = getWideScreenState()
-let autoMaximized = false
 let fitTimer = 0
 let ro: ResizeObserver | null = null
 onMounted(() => {
   void load()
-  if (wide.isWideScreen.value && !wide.chatCollapsed.value && hostWidth() < 480) {
-    toggleChatPane()
-    autoMaximized = true
-  }
   if (hostEl.value) {
     ro = new ResizeObserver(() => {
       if (!pendingFit) return
@@ -611,7 +605,6 @@ onBeforeUnmount(() => {
   clearTimeout(fitTimer)
   clearTimeout(historyTimer)
   ro?.disconnect()
-  if (autoMaximized && wide.chatCollapsed.value) toggleChatPane()
 })
 
 // ── Validation ──
