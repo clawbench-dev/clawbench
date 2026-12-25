@@ -1106,6 +1106,8 @@ func needsFlowConfirm(run *Run) bool {
 //
 // 模型真的提了问（交互模式下才会被识别成 ask 卡）才停。无人值守时
 // Interactive=false，ask 卡根本不被识别成等待，所以这里不必再看触发来源。
+// 节点自己的「允许提问」关着时也不算等待（执行器已经不会把 Asked 置真，
+// 这里是一道保险）。
 func nodeAsked(n Node, _ *Run, out nodeOutcome) bool {
 	if !nodeAllowsQuestion(n) {
 		return false
