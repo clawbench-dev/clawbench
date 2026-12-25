@@ -34,4 +34,12 @@ describe('workflow canvas undo / redo shortcuts', () => {
     expect(canvas).toMatch(/history\.reset\(savedGraphSnapshot\)/)
     expect(canvas).toMatch(/applySnapshot/)
   })
+
+  it('keeps restored edges: the duplicate check ignores the edge being validated itself', () => {
+    // 整组替换连线时 Vue Flow 会拿新集合逐条回来校验；不排除自己，每条线
+    // 都会被当成「重复边」丢掉——表现就是撤销后线没了。
+    expect(canvas).toMatch(/function hasEdgeBetween\(source: string, target: string, ignoreId\?: string\)/)
+    expect(canvas).toMatch(/e\.id !== ignoreId && e\.source === source && e\.target === target/)
+    expect(canvas).toMatch(/hasEdgeBetween\(conn\.source, conn\.target, conn\.id\)/)
+  })
 })

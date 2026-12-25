@@ -38,9 +38,9 @@ describe('duplicate directed edges', () => {
   })
 
   it('wires the canvas to reject a second edge between the same pair', () => {
-    expect(canvas).toMatch(/function hasEdgeBetween\(source: string, target: string\)/)
+    expect(canvas).toMatch(/function hasEdgeBetween\(source: string, target: string, ignoreId\?: string\)/)
     expect(canvas).toMatch(/:is-valid-connection="isValidConnection"/)
-    expect(canvas).toMatch(/return !hasEdgeBetween\(conn\.source, conn\.target\)/)
+    expect(canvas).toMatch(/return !hasEdgeBetween\(conn\.source, conn\.target, conn\.id\)/)
     // onConnect 是第二道闸：不让程序化 addEdges 绕过。
     expect(canvas).toMatch(/if \(hasEdgeBetween\(conn\.source, conn\.target\)\) \{/)
     expect(canvas).toContain("toast.show(t('workflow.canvas.duplicateEdge')")

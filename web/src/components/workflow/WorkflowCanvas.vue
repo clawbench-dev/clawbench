@@ -470,15 +470,18 @@ function addNode() {
 /**
  * 同一对节点之间同方向只允许一条边（A→B 只能有一条；B→A 是另一条）。
  * 画线时挡住，免得反复拖出多条挤在一起的线——判定看 live 的 edges，连完就有。
+ *
+ * `ignoreId` 是「这条线自己」：Vue Flow 在整组替换连线（载入、撤销/重做）时
+ * 会拿新集合逐条回来校验，不排除自己就会把每条线都当成重复边丢掉。
  */
-function hasEdgeBetween(source: string, target: string): boolean {
-  return edges.value.some((e) => e.source === source && e.target === target)
+function hasEdgeBetween(source: string, target: string, ignoreId?: string): boolean {
+  return edges.value.some((e) => e.id !== ignoreId && e.source === source && e.target === target)
 }
 
 /** 传给 Vue Flow：拖线悬停时就不让落在已有同向边的节点上。 */
-function isValidConnection(conn: Connection): boolean {
+function isValidConnection(conn: Connection & { id?: string }): boolean {
   if (!conn.source || !conn.target) return false
-  return !hasEdgeBetween(conn.source, conn.target)
+  return !hasEdgeBetween(conn.source, conn.target, conn.id)
 }
 
 function onConnect(conn: Connection) {
