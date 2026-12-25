@@ -1,5 +1,5 @@
 <template>
-  <div class="wf-structure">
+  <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
     <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
 
     <!-- 运行快照入口：图本身不在运行详情里画（那张缩略图已删除），
@@ -139,6 +139,7 @@ import '@/assets/workflow-status.css'
 import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { useStickToBottom } from '@/composables/useStickToBottom'
 import FieldHelp from './FieldHelp.vue'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
@@ -226,6 +227,17 @@ const rows = computed<Row[]>(() => {
     link,
     nextTone: all[i + 1]?.link?.tone ?? null,
   }))
+})
+
+/**
+ * 运行中跟着往下滚：新的一步出现、当前步骤状态变了、正在输出的内容变长，
+ * 都算「有新内容」。只有读者本来就停在底部时才跟；往上翻看旧内容时不打扰，
+ * 滚回底部自动恢复（机制与转写页、直播聊天同一套）。
+ */
+const rootRef = ref<HTMLElement | null>(null)
+const { onScroll } = useStickToBottom(rootRef, () => {
+  const last = rows.value[rows.value.length - 1]
+  return `${rows.value.length}:${last?.key ?? ''}:${last?.status ?? ''}:${last?.output.length ?? 0}`
 })
 
 /** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */

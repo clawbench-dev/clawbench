@@ -108,6 +108,17 @@ describe('RunStructure row layout', () => {
   })
 })
 
+describe('RunStructure auto-scroll', () => {
+  // 运行中跟着往下滚：复用共享的 useStickToBottom（转写页、直播聊天同一套），
+  // 滚动容器就是根节点，scroll 事件接上它；只有读者停在底部时才跟。
+  it('follows the newest step with the shared stick-to-bottom composable', () => {
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
+    expect(sfc).toContain("import { useStickToBottom } from '@/composables/useStickToBottom'")
+    expect(sfc).toMatch(/<div ref="rootRef" class="wf-structure" @scroll\.passive="onScroll">/)
+    expect(sfc).toMatch(/useStickToBottom\(rootRef, \(\) => \{[\s\S]*?rows\.value\.length[\s\S]*?last\?\.status[\s\S]*?last\?\.output\.length/)
+  })
+})
+
 describe('RunStructure output rendering', () => {
   function runWithOutput(text: string) {
     const run = runWith('succeeded')
