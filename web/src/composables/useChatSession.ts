@@ -1034,16 +1034,20 @@ export function useChatSession(options: UseChatSessionOptions) {
   //    the list, and only a full rebuild also clears frontend-only state the DB
   //    does not know about (e.g. a stale thinking block).
   //
-  //    A browser tab / the Electron window is NOT frozen — its WS stays
+  //    A browser tab is NOT frozen — its WS stays
   //    connected (useGlobalEvents deliberately keeps it alive so background
   //    notifications still arrive), so nothing looks broken on return. But
   //    nothing kept the DOM current while it was hidden either: a reply that
   //    completed meanwhile is only in the DB until some later fetch happens to
-  //    land. So desktop rebuilds after a real hide/show too, EXCEPT while a
-  //    turn is running (its live bubble is already current) and on a resume
+  //    land. So a browser tab rebuilds after a real hide/show too, EXCEPT while
+  //    a turn is running (its live bubble is already current) and on a resume
   //    with nothing hidden behind it (a notification click on an open window),
   //    where the DOM is complete and a rebuild would only cost the reader's
   //    place (issue #580). The rebuild saves and restores that place.
+  //
+  //    The Electron window is NOT rebuilt: its WS also stays connected and the
+  //    process is never paused, so a window switch loses nothing — rebuilding
+  //    on every alt-tab is pure flash. It takes the light branch below.
   //
   // The host test must live HERE rather than being a source flag on the resume
   // signal: Android emits BOTH the native resume hook and a visibilitychange
@@ -1102,11 +1106,16 @@ export function useChatSession(options: UseChatSessionOptions) {
       // click on an open window): the DOM is already complete and a rebuild
       // would only throw away the reader's position (issue #580).
       //
+      // 桌面壳（Electron）不重建：窗口只是最小化或被别的窗口盖住，进程没停，
+      // WS 一直连着（useGlobalEvents 特意在后台保活），事件一条没丢，DOM 本来就是
+      // 最新的。切个窗口就整窗重拉是纯白刷（还会闪一下）。落到下面的轻量分支：
+      // 标记已读、刷会话列表、必要时重订流。
+      //
       // The rebuild is measured by what is left to HEAL, not by the reason for
       // returning: a turn in flight is already being written into the live
       // bubble, so a returning reader keeps their place; a finished session
       // shows the newest reply once, rebuilt, instead of filling in later.
-      if (afterHide && !wasRunning) {
+      if (afterHide && !wasRunning && !isDesktopApp.value) {
         // The reading position is saved by reopenCurrentSession itself (it also
         // arms the restore), so the rebuild returns the reader to where they
         // were instead of parking them at the top or the bottom (#580, #805).

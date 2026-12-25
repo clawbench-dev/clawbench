@@ -2191,11 +2191,13 @@ describe('foreground return marks current session read', () => {
     expect(session.currentSessionId.value).toBe('current-s1')
   })
 
-  it('rebuilds on an Electron resume after a background round trip', async () => {
-    // Electron reports isAppMode=true, but its window merely minimizes and
-    // keeps running; it is still a desktop host, and its WS is closed while
-    // hidden exactly like a browser tab's. Same predicate as App.vue's
-    // syncToNative gate.
+  it('does not rebuild on an Electron resume after a background round trip', async () => {
+    // Electron reports isAppMode=true, but its window merely minimizes or gets
+    // covered by another window: the process never pauses, the WS stays alive
+    // (useGlobalEvents keeps it on purpose) and events arrive live, so the DOM
+    // is already current. Rebuilding on every window switch was a pointless
+    // full refetch + flash. It takes the light desktop path: mark read +
+    // refresh the list, no history refetch.
     mockAppMode.isAppMode = true
     mockAppMode.isDesktopApp = true
     setHidden(true)
@@ -2206,14 +2208,30 @@ describe('foreground return marks current session read', () => {
     ])
     mockUtilsFns.buildMessageSnapshot.mockReturnValue('snap-electron')
     const options = lastSessionOptions!
+    const onBeforeRebuild = options.onBeforeRebuild as ReturnType<typeof vi.fn>
     options.messages.value = [{ role: 'user', id: 9, content: 'kept', blocks: [] }] as never
+    const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
     fireResume()
 
     await vi.waitFor(() => {
-      expect(options.messages.value).toHaveLength(1)
-      expect(options.messages.value[0].content).toBe('arrived while hidden')
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/ai/chat/read?session_id=current-s1'),
+        expect.objectContaining({ method: 'POST' })
+      )
     })
+    await vi.waitFor(() => {
+      const listFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+        .slice(fetchBefore)
+        .filter((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
+      expect(listFetches.length).toBeGreaterThan(0)
+    })
+    expect(onBeforeRebuild).not.toHaveBeenCalled()
+    expect(options.messages.value[0].content).toBe('kept')
+    const historyFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+      .slice(fetchBefore)
+      .filter((c: unknown[]) => String(c[0]).includes('/api/ai/chat?session_id=current-s1'))
+    expect(historyFetches).toHaveLength(0)
     expect(session.currentSessionId.value).toBe('current-s1')
   })
 
