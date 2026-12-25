@@ -5,7 +5,7 @@ import { mount } from '@vue/test-utils'
 import RunStructure from '@/components/workflow/RunStructure.vue'
 
 /**
- * 「已执行」节点（成功 / 失败 / 跳过）在全景图节点和结构视图列表行里
+ * 「已执行」节点（成功 / 失败 / 跳过）在画布节点和结构视图列表行里
  * 必须同形：淡色底 + 状态图标，和「待执行」拉开区别。
  * 两处共用 `assets/workflow-status.css` 的配方，组件不各写一份。
  */
@@ -67,7 +67,6 @@ function rowRun(status: string) {
 function mountRow(status: string) {
   return mount(RunStructure, {
     props: { run: rowRun(status) },
-    global: { stubs: { RunGraph: true } },
   })
 }
 

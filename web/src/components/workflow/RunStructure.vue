@@ -2,8 +2,19 @@
   <div class="wf-structure">
     <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
 
-    <!-- 运行全景图：节点图关系 + 当前状态（按节点取最近一次执行的状态）。 -->
-    <RunGraph v-if="hasGraph" :run="run" :rows="latestRows" @open-node="openNode" />
+    <!-- 运行快照入口：图本身不在运行详情里画（那张缩略图已删除），
+         想看当时冻结的整张图就跳去工作流页签的只读快照页。 -->
+    <div v-if="run.graph" class="wf-structure-snapshot-row">
+      <button
+        type="button"
+        class="wf-structure-btn wf-structure-btn-small"
+        data-action="workflow-view-snapshot"
+        @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
+      >
+        {{ t('workflow.run.viewSnapshot') }}
+      </button>
+      <FieldHelp :text="t('workflow.run.viewSnapshotHint')" />
+    </div>
 
     <div class="wf-structure-list">
       <!-- **一次执行一行，按实际发生的先后排**（服务端按 started_at 排好序）。
@@ -110,14 +121,12 @@ import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
-import RunGraph from './RunGraph.vue'
 import FieldHelp from './FieldHelp.vue'
 import {
   retryNode as apiRetryNode,
   runStatusKey,
   runStatusTone,
   type NodeStatus,
-  type RunNode,
   type WorkflowRun,
 } from './api'
 
@@ -129,6 +138,8 @@ const emit = defineEmits<{
   refresh: []
   /** 进某一次执行的会话（execId 空 = 老数据没有执行记录，退回按节点进）。 */
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
+  /** 打开这次运行冻结的工作流快照（只读画布页）。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
@@ -153,18 +164,6 @@ interface Row {
   showRound: boolean
 }
 
-/** 每个节点最近一次执行（全景图按节点上色只认这一条）。 */
-const latestByNode = computed(() => {
-  const latest = new Map<string, RunNode>()
-  for (const n of props.run.nodes ?? []) {
-    const prev = latest.get(n.nodeId)
-    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
-      latest.set(n.nodeId, n)
-    }
-  }
-  return latest
-})
-
 /** 每个节点一共跑了几次（决定行上要不要带轮次标记）。 */
 const runsPerNode = computed(() => {
   const counts = new Map<string, number>()
@@ -179,8 +178,8 @@ const runsPerNode = computed(() => {
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
  * 排好序，这里不重排、不按节点分组）。还没开始过的节点（图里有、一条记录都
- * 没有）不在这里列——没跑到的节点只有上面的全景图里有，详情列表只列实际
- * 发生过的执行。
+ * 没有）不在这里列——详情列表只列实际发生过的执行；没跑到的节点在只读快照页
+ * 的整张图里能看到。
  */
 const rows = computed<Row[]>(() => {
   const nodes = props.run.nodes ?? []
@@ -204,30 +203,6 @@ const rows = computed<Row[]>(() => {
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
   }))
 })
-
-/** 全景图用：每个节点一行（取最近一次执行的状态），图里的所有节点都在。 */
-const latestRows = computed<Row[]>(() =>
-  (props.run.graph?.nodes ?? []).map((gn) => {
-    const n = latestByNode.value.get(gn.id)
-    return {
-      key: gn.id,
-      nodeId: gn.id,
-      execId: n?.id || '',
-      name: n?.nodeName || gn.name || gn.id,
-      agentId: n?.agentId || gn.agentId || '',
-      status: (n?.status ?? props.run.nodeStatuses?.[gn.id] ?? 'pending') as NodeStatus,
-      iteration: n?.iteration ?? 0,
-      attempt: n?.attempt ?? 0,
-      durationMs: 0,
-      output: '',
-      error: n?.error || '',
-      sessionId: n?.sessionId || '',
-      showRound: false,
-    }
-  }),
-)
-
-const hasGraph = computed(() => !!props.run.graph?.nodes?.length)
 
 /** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
 function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
@@ -313,6 +288,13 @@ async function retry(nodeId: string) {
   padding: var(--space-3) var(--space-4);
   height: 100%;
   overflow-y: auto;
+}
+
+/* 快照入口：一排「按钮 + 问号」，贴在明细列表上面。 */
+.wf-structure-snapshot-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .wf-structure-btn {

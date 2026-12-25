@@ -120,6 +120,7 @@
         :run="run"
         @refresh="reload"
         @open-node="onOpenNode"
+        @open-snapshot="(p) => emit('open-snapshot', p)"
       />
       <div v-else class="wf-run-overview-empty">{{ resolveError ? t('workflow.run.loadFailed') : t('workflow.run.loading') }}</div>
     </template>
@@ -203,6 +204,8 @@ const emit = defineEmits<{
   'refresh-history': []
   'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
+  /** 查看这次运行冻结的工作流快照（只读画布页）。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
   'close-node': []
   /** 在节点视图顶部切到该节点的另一次执行。 */
   'pick-execution': [execId: string]

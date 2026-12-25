@@ -46,7 +46,6 @@ function runWith(nodeStatus: string) {
 function mountStructure(nodeStatus: string) {
   return mount(RunStructure, {
     props: { run: runWith(nodeStatus) },
-    global: { stubs: { RunGraph: true } },
   })
 }
 
@@ -70,7 +69,7 @@ describe('RunStructure retry hint', () => {
   it('shows neither the button nor the question mark on a row that cannot retry', () => {
     const wrapper = mountStructure('pending')
     expect(wrapper.find('[data-action="workflow-retry-node"]').exists()).toBe(false)
-    expect(wrapper.find('.field-help').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-retry .field-help').exists()).toBe(false)
   })
 })
 
@@ -99,8 +98,7 @@ describe('RunStructure row layout', () => {
   it('keeps the actions in the head row and the output outside it', () => {
     const wrapper = mount(RunStructure, {
       props: { run: runWithOutput('succeeded') },
-      global: { stubs: { RunGraph: true } },
-    })
+      })
     const row = wrapper.find('.wf-structure-row')
     const head = row.find('.wf-structure-row-head')
     const main = row.find('.wf-structure-row-main')
@@ -142,8 +140,7 @@ describe('RunStructure output rendering', () => {
   function mountOutput(text: string) {
     return mount(RunStructure, {
       props: { run: runWithOutput(text) },
-      global: { stubs: { RunGraph: true } },
-    })
+      })
   }
 
   // 节点产出按 Markdown 渲染，不是整段纯文本：列表、粗体、代码块都要成形。
@@ -241,8 +238,7 @@ describe('RunStructure lists every execution in time order', () => {
   it('renders one row per execution instead of one row per node', () => {
     const wrapper = mount(RunStructure, {
       props: { run: loopRun() },
-      global: { stubs: { RunGraph: true } },
-    })
+      })
     const rows = wrapper.findAll('.wf-structure-row')
     expect(rows.length).toBe(3)
     expect(rows.map((r) => r.attributes('data-node-id'))).toEqual(['a', 'b', 'a'])
@@ -257,8 +253,7 @@ describe('RunStructure lists every execution in time order', () => {
   it('passes the execution id when entering that execution’s session', async () => {
     const wrapper = mount(RunStructure, {
       props: { run: loopRun() },
-      global: { stubs: { RunGraph: true } },
-    })
+      })
     await wrapper.findAll('[data-action="workflow-open-node"]')[2].trigger('click')
     expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '甲', execId: 'e3' }]])
   })
@@ -275,8 +270,7 @@ describe('RunStructure lists every execution in time order', () => {
     } as unknown as typeof run.graph
     const wrapper = mount(RunStructure, {
       props: { run },
-      global: { stubs: { RunGraph: true } },
-    })
+      })
     const rows = wrapper.findAll('.wf-structure-row')
     expect(rows.length).toBe(3)
     expect(rows.map((r) => r.attributes('data-node-id'))).toEqual(['a', 'b', 'a'])

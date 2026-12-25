@@ -154,7 +154,7 @@ export interface WorkflowRun {
   counts?: RunCounts
   /** 详情接口才有：节点执行记录。 */
   nodes?: RunNode[]
-  /** 详情接口才有：运行快照图（全景图用）。 */
+  /** 详情接口才有：运行快照图（只读快照页与运行头像栈用）。 */
   graph?: WorkflowGraph
   /** 详情接口才有：快照里每个节点当前状态（含跳过的节点）。 */
   nodeStatuses?: Record<string, NodeStatus>
@@ -212,6 +212,35 @@ export interface CheckIssue {
   message: string
   /** `structure`（保存时拦）或 `config`（运行前拦）。 */
   kind?: 'structure' | 'config'
+}
+
+/** 快照下面挂的一条运行（快照列表里展开后看到的行）。 */
+export interface SnapshotRun {
+  id: string
+  status: RunStatus | string
+  trigger: string
+  sessionId: string
+  startedAt: string
+  finishedAt: string
+}
+
+/** 一份按内容去重的运行快照（`GET /api/workflows/{id}/snapshots`）。 */
+export interface WorkflowSnapshot {
+  /** 内容指纹：同一份图永远同一个 key。 */
+  key: string
+  graph: WorkflowGraph
+  nodeCount: number
+  edgeCount: number
+  agents: string[]
+  runCount: number
+  firstUsedAt: string
+  lastUsedAt: string
+  runs: SnapshotRun[]
+}
+
+export async function listWorkflowSnapshots(workflowId: string): Promise<WorkflowSnapshot[]> {
+  const data = await apiGet<Record<string, unknown>>(`/api/workflows/${encodeURIComponent(workflowId)}/snapshots`)
+  return asArray<WorkflowSnapshot>(data, 'snapshots')
 }
 
 /**

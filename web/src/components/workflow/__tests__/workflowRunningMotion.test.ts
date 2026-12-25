@@ -44,7 +44,6 @@ function runWith(status: string) {
 function mountStructure(status: string) {
   return mount(RunStructure, {
     props: { run: runWith(status) },
-    global: { stubs: { RunGraph: true } },
   })
 }
 

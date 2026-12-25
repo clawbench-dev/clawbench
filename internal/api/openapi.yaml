@@ -15745,6 +15745,18 @@ paths:
       responses:
         "200":
           description: 问题清单
+  /api/workflows/{id}/snapshots:
+    get:
+      tags: [Workflows]
+      summary: 运行快照列表（按图内容去重，最近用过的在前）
+      operationId: workflowsSnapshots
+      description: |
+        每次运行都会把当时的工作流冻结进 workflow_runs.snapshot_json。这里把内容
+        完全相同的运行归为一组（key = 规范化图 JSON 的 sha256），每组带整张图、
+        节点/连线数、用到的智能体、首次/最近使用时间与关联的运行列表。
+      responses:
+        "200":
+          description: 快照列表（snapshots）
   /api/workflows/{id}/run:
     post:
       tags: [Workflows]

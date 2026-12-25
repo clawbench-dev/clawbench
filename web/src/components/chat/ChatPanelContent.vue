@@ -20,6 +20,7 @@
       @refresh-history="onWorkflowRunStatusChanged"
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
+      @open-snapshot="onOpenSnapshot"
       @open-session-list="identity.openSessionTab()"
       @pick-execution="pickWorkflowExecution"
       @close-node="closeWorkflowNode"
@@ -605,7 +606,7 @@ const props = defineProps({
      *  toggle is emitted back up so App owns the PATCH + roster refresh. */
     groupParallelDefault: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
+const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-snapshot', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
 
 // ── Singletons ──
 const identity = useSessionIdentity()
@@ -891,6 +892,12 @@ function selectWorkflowExecution(nodeId, name, execId) {
 function openWorkflowNode(payload) {
   if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return
   void nextTick(() => scrollBottom(true))
+}
+
+/** 查看这次运行冻结的工作流快照：交给宿主切到工作流页签的只读快照页。 */
+function onOpenSnapshot(payload) {
+  if (!payload?.runId) return
+  emit('open-snapshot', payload)
 }
 
 /** 在节点视图顶部切到该节点的另一次执行（一次执行一条会话）。 */

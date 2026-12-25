@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, Bot, Folder, Globe, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
+import { ArrowLeft, Bot, Folder, Globe, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -36,6 +36,7 @@ import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenL
 import { useDialog } from '@/composables/useDialog'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { hasOpenDrawer } from '@/utils/drawerStack'
+import { formatRelativeTime } from '@/utils/format'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
@@ -46,9 +47,11 @@ import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import IssuePanel from './IssuePanel.vue'
+import WorkflowSnapshotPanel from './WorkflowSnapshotPanel.vue'
 import {
   checkWorkflow,
   generateWorkflowName,
+  getRun,
   getWorkflow,
   issuesFromError,
   saveWorkflow,
@@ -71,12 +74,18 @@ import {
   type FlowNodeData,
 } from './graphAdapter'
 
-const props = defineProps<{ workflowId: string }>()
+const props = defineProps<{
+  workflowId: string
+  /** 快照模式：按这次运行冻结的图渲染（只读页），数据来自 GET /api/workflow-runs/{id}。 */
+  snapshotRunId?: string
+}>()
 
 const emit = defineEmits<{
   back: []
   'run-started': [sessionId: string]
   deleted: []
+  /** 快照面板里点了某条快照 / 某次运行：宿主打开只读快照页。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
@@ -155,8 +164,14 @@ const autoApprove = ref(false)
 const scope = ref<WorkflowScope>('project')
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
-/** 编辑相关的锁定：仅来自应用的工作流。 */
-const locked = computed(() => appOwned.value)
+/** 快照模式（只读页）：按某次运行冻结的图渲染，任何东西都不能改。 */
+const snapshotMode = computed(() => !!props.snapshotRunId)
+/** 快照页顶部的说明：快照时间（那次运行的开始时间）。 */
+const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null)
+/** 编辑相关的锁定：来自应用的流程、以及快照页，都只读。 */
+const locked = computed(() => appOwned.value || snapshotMode.value)
+/** 「历史快照」侧边面板（只在编辑页有）。 */
+const showSnapshots = ref(false)
 /** True while the in-place edits are programmatic (load / discard), so the
  *  deep watcher does not mark a freshly loaded graph as unsaved. */
 let suppressDirty = false
@@ -267,13 +282,25 @@ async function load() {
   loading.value = true
   loadError.value = false
   try {
-    const detail = await getWorkflow(props.workflowId)
-    name.value = detail.name
-    description.value = detail.description
-    autoApprove.value = !!detail.graph?.autoApprove
-    scope.value = detail.scope === 'global' ? 'global' : 'project'
-    appOwned.value = !!detail.sourceApp
-    const flow = graphToFlow(detail.graph)
+    let graph: WorkflowGraph
+    if (snapshotMode.value) {
+      // 快照页：图的来源就是那次运行冻结的快照（流程后来删了也还能看）。
+      const run = await getRun(props.snapshotRunId || '')
+      graph = run.graph ?? { version: 1, nodes: [], edges: [] }
+      name.value = run.workflowName || t('workflow.snapshot.title')
+      snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
+      autoApprove.value = !!graph.autoApprove
+      appOwned.value = false
+    } else {
+      const detail = await getWorkflow(props.workflowId)
+      name.value = detail.name
+      description.value = detail.description
+      graph = detail.graph
+      autoApprove.value = !!detail.graph?.autoApprove
+      scope.value = detail.scope === 'global' ? 'global' : 'project'
+      appOwned.value = !!detail.sourceApp
+    }
+    const flow = graphToFlow(graph)
     suppressDirty = true
     nodes.value = flow.nodes
     edges.value = flow.edges
@@ -284,7 +311,8 @@ async function load() {
     selectedEdgeId.value = null
     nodeErrors.value = {}
     edgeErrors.value = {}
-    await refreshIssues()
+    // 快照页只读：不拉检查清单，也不在图上画错误标记。
+    if (!snapshotMode.value) await refreshIssues()
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
     pendingFit = true
@@ -727,11 +755,14 @@ async function refreshCanvas() {
 // `extraText` slot (the second destructive action behind a two-step click) —
 // the same shape the file editors use, instead of a ModalDialog with a header
 // and footer for one line of text.
-async function requestBack() {
-  if (!dirty.value || locked.value) {
-    emit('back')
-    return
-  }
+/**
+ * 「能不能离开这个画布」的三选一守卫：有未保存修改时弹「保存 / 放弃 / 取消」。
+ * 返回 true = 可以走（没改过、已保存、或用户选了放弃），false = 用户取消。
+ * 离开（返回列表）与去快照页（画布会被卸载）共用同一个框、同一个判断。
+ */
+async function confirmLeave(): Promise<boolean> {
+  // 快照页永远没有未保存修改（只读），直接放行。
+  if (snapshotMode.value || !dirty.value || locked.value) return true
   const choice = await dialog.confirm(t('workflow.canvas.unsavedDesc'), {
     title: t('workflow.canvas.unsavedTitle'),
     confirmText: t('common.save'),
@@ -743,11 +774,12 @@ async function requestBack() {
       dirty.value = false
     },
   })
-  if (choice === true) {
-    if (await save()) emit('back')
-    return
-  }
-  if (choice === null) emit('back')
+  if (choice === true) return await save()
+  return choice === null
+}
+
+async function requestBack() {
+  if (await confirmLeave()) emit('back')
 }
 
 // ── Drag & drop from the palette (future-proof; the rail today is click-only) ──
@@ -758,7 +790,7 @@ function onDrop(e: DragEvent) {
 
 // 返回箭头的动作交给宿主（WorkflowTab）的返回处理复用：内滑返回和点箭头走同一套
 // 「有未保存修改先问保存/放弃」的离开守卫。
-defineExpose({ requestBack })
+defineExpose({ requestBack, confirmLeave })
 </script>
 
 <template>
@@ -774,6 +806,7 @@ defineExpose({ requestBack })
            flow's graph uses, recomputed live as nodes are added/removed. -->
       <WorkflowAvatarStack :agentIds="graphAgentIds" size="md" />
       <button
+        v-if="!snapshotMode"
         class="wf-name-btn"
         :disabled="locked"
         :title="t('workflow.list.renamePrompt')"
@@ -782,9 +815,13 @@ defineExpose({ requestBack })
         <span class="wf-name-text">{{ name || t('workflow.list.namePlaceholder') }}</span>
         <Pencil v-if="!locked" :size="12" />
       </button>
+      <span v-else class="wf-snapshot-name" :title="name">{{ name }}</span>
+      <span v-if="snapshotMode && snapshotRun" class="wf-snapshot-badge" data-role="workflow-snapshot-badge">
+        {{ t('workflow.snapshot.badge', { time: formatRelativeTime(snapshotRun.startedAt) }) }}
+      </span>
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
       <button
-        v-if="!appOwned"
+        v-if="!appOwned && !snapshotMode"
         type="button"
         class="wf-scope-pill"
         :class="{ 'is-global': scope === 'global' }"
@@ -801,8 +838,10 @@ defineExpose({ requestBack })
 
       <div class="wf-header-toolbar">
         <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+        <span v-if="snapshotMode" class="wf-run-banner" :title="t('workflow.snapshot.readonlyHint')">{{ t('workflow.snapshot.readonly') }}</span>
         <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
           <button
+            v-if="!snapshotMode"
             type="button"
             class="header-btn"
             data-action="workflow-refresh"
@@ -813,7 +852,20 @@ defineExpose({ requestBack })
             <RefreshCw :size="14" />
           </button>
           <button
-            v-if="!appOwned"
+            v-if="!snapshotMode"
+            type="button"
+            class="header-btn"
+            :class="{ active: showSnapshots }"
+            data-action="workflow-snapshots"
+            :aria-pressed="showSnapshots"
+            :title="t('workflow.snapshot.title')"
+            :aria-label="t('workflow.snapshot.title')"
+            @click="showSnapshots = !showSnapshots"
+          >
+            <History :size="14" />
+          </button>
+          <button
+            v-if="!appOwned && !snapshotMode"
             type="button"
             class="header-btn"
             :class="{ active: autoApprove }"
@@ -827,7 +879,7 @@ defineExpose({ requestBack })
             <ShieldCheck v-if="autoApprove" :size="14" />
             <ShieldOff v-else :size="14" />
           </button>
-          <template v-if="!appOwned">
+          <template v-if="!appOwned && !snapshotMode">
             <button
               ref="checkBtn"
               type="button"
@@ -875,6 +927,12 @@ defineExpose({ requestBack })
     </div>
 
     <div v-else class="wf-canvas-body" ref="bodyEl">
+      <WorkflowSnapshotPanel
+        v-if="showSnapshots && !snapshotMode"
+        :workflow-id="workflowId"
+        @close="showSnapshots = false"
+        @open-snapshot="(p) => { showSnapshots = false; emit('open-snapshot', p) }"
+      />
       <!-- 创建节点：画布左上角的圆形加号悬浮按钮。两种节点，点开先选是哪一种。 -->
       <button
         ref="addBtn"
@@ -1111,6 +1169,29 @@ defineExpose({ requestBack })
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 快照页头部：流程名只读文本 + 「快照 · 时间」小徽标（与只读横幅同一组位置）。 */
+.wf-snapshot-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.wf-snapshot-badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  font-size: calc(10 * var(--dp));
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
   white-space: nowrap;
 }
 

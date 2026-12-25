@@ -14,11 +14,11 @@ describe('workflow drill-down back navigation', () => {
 
   it('canvas back handler is registered only while the canvas (drill-down) is open', () => {
     expect(tab).toMatch(/useFeatureBackHandler\(/)
-    expect(tab).toMatch(/useFeatureBackHandler\(\s*'workflow',\s*\(\) => props\.active && !!editing\.value,/)
+    expect(tab).toMatch(/useFeatureBackHandler\(\s*'workflow',\s*\(\) => props\.active && \(!!editing\.value \|\| !!snapshotRunId\.value\),/)
   })
 
   it('canvas back reuses requestBack (the unsaved-changes guard), not a second leave path', () => {
-    expect(canvas).toMatch(/defineExpose\(\{ requestBack \}\)/)
+    expect(canvas).toMatch(/defineExpose\(\{ requestBack, confirmLeave \}\)/)
     expect(tab).toMatch(/canvasRef\.value\?\.requestBack\?\.\(\)/)
     // 画布只暴露已有的离开守卫，不新写一套 save / discard 逻辑。
     expect(canvas.match(/async function requestBack\(/g)?.length ?? 0).toBe(1)

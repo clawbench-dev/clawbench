@@ -2,7 +2,7 @@
    Workflow 运行中动效 — 「这个节点正在执行」的唯一一套动效语言。
 
    两个消费方必须一致：
-   1. 运行全景图里的节点卡片（WorkflowNode.vue，由 RunGraph.vue 传 runStatus）
+   1. 画布里的节点卡片（WorkflowNode.vue，由状态 runStatus 决定）
    2. 结构视图的节点行（RunStructure.vue）
 
    所以宿主类与扫光带的几何、keyframes 只在这里声明一次（design-guide 红线
@@ -10,9 +10,11 @@
 
    - .wf-running-surface：宿主。脉动一圈警示色光晕（box-shadow 只变光晕，
      不改尺寸，不会让相邻节点或列表行跳动）+ 为扫光提供 position 包含块与
-     裁剪。同时承载「正在跑」的状态文字/状态点仍在，动效是第二通道而不是
-     唯一通道 —— 所以它尊重 prefers-reduced-motion（见文件末尾）。
+     裁剪。
    - .wf-running-sheen：扫光带。纯装饰，aria-hidden，不接指针事件。
+
+   刻意不做 prefers-reduced-motion opt-out（见文件末尾）：这是「正在跑」唯一的
+   动感通道，与 BusyBar / 会话行底边彗星 / 加载环同一口径。
    ========================================================================== */
 
 .wf-running-surface {
@@ -58,12 +60,6 @@
     }
 }
 
-/* 状态点/状态文字已经表达了「正在跑」，冻结动效不会丢信息。 */
-@media (prefers-reduced-motion: reduce) {
-    .wf-running-surface {
-        animation: none;
-    }
-    .wf-running-sheen {
-        animation: none;
-    }
-}
+/* 状态点/状态文字已经表达了「正在跑」，但「正在执行」的动效是唯一区分
+   「在跑」与「卡住」的动感通道：与 BusyBar、会话行底边彗星、加载环同一口径，
+   刻意不响应 prefers-reduced-motion（Windows「减少动画」打开时它也必须照常动）。 */

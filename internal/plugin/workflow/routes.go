@@ -1,6 +1,9 @@
 package workflow
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -23,6 +26,7 @@ import (
 //	PATCH  /api/workflows/{id}        只改名字
 //	DELETE /api/workflows/{id}
 //	GET    /api/workflows/{id}/check  结构 + 配置缺失清单
+//	GET    /api/workflows/{id}/snapshots  运行快照列表（按内容去重）
 //	POST   /api/workflows/{id}/run    建运行并异步启动
 //	GET    /api/workflow-runs         workflowId / sessionId 过滤
 //	GET    /api/workflow-runs/{id}    详情（含节点记录）
@@ -328,6 +332,22 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 		}
 		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+	case "snapshots":
+		if r.Method != http.MethodGet {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		projectID, err := store.ProjectIDForPath(project)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		snaps, err := listWorkflowSnapshots(projectID, wf.ID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
 	case "run":
 		if r.Method != http.MethodPost {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -462,6 +482,88 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 		Scope:     wf.Scope(),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
+}
+
+// snapshotRunBrief 是快照下面挂的一条运行。
+type snapshotRunBrief struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	Trigger    string `json:"trigger"`
+	SessionID  string `json:"sessionId"`
+	StartedAt  string `json:"startedAt"`
+	FinishedAt string `json:"finishedAt"`
+}
+
+// workflowSnapshot 是一份按内容去重后的运行快照：每次运行都会把当时的工作流
+// 冻结进 workflow_runs.snapshot_json；这里把内容完全相同的运行归到一组，
+// 列表里一条 = 一张图，下面列出跑过它的那几次运行。
+type workflowSnapshot struct {
+	// Key 是内容指纹（图的规范化 JSON 的 sha256），同一份内容永远同一个 key。
+	Key         string             `json:"key"`
+	Graph       Graph              `json:"graph"`
+	NodeCount   int                `json:"nodeCount"`
+	EdgeCount   int                `json:"edgeCount"`
+	Agents      []string           `json:"agents"`
+	RunCount    int                `json:"runCount"`
+	FirstUsedAt string             `json:"firstUsedAt"`
+	LastUsedAt  string             `json:"lastUsedAt"`
+	Runs        []snapshotRunBrief `json:"runs"`
+}
+
+// snapshotKey 给一张图算内容指纹。先 normalized 补齐缺省值，再 json.Marshal
+// （结构体字段顺序固定，输出确定），所以同一份内容永远得到同一个 key。
+func snapshotKey(g Graph) string {
+	b, err := json.Marshal(g.normalized())
+	if err != nil {
+		// Graph 里只有字符串/数字/切片，marshal 不会失败；兜底返回空串让每个
+		// 快照各自成组，而不是把请求打挂。
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// listWorkflowSnapshots 列出某流程的运行快照（按内容去重），最近用过的在前。
+func listWorkflowSnapshots(projectID int64, workflowID string) ([]workflowSnapshot, error) {
+	runs, err := listRuns(runFilter{ProjectID: &projectID, WorkflowID: workflowID})
+	if err != nil {
+		return nil, err
+	}
+	// listRuns 按 started_at DESC 排好；第一条出现的顺序就是「最近用过」的顺序。
+	byKey := map[string]*workflowSnapshot{}
+	order := make([]string, 0, len(runs))
+	for _, run := range runs {
+		key := snapshotKey(run.Snapshot)
+		g, ok := byKey[key]
+		if !ok {
+			g = &workflowSnapshot{
+				Key:       key,
+				Graph:     run.Snapshot,
+				NodeCount: len(run.Snapshot.Nodes),
+				EdgeCount: len(run.Snapshot.Edges),
+				Agents:    graphAgents(run.Snapshot),
+				Runs:      make([]snapshotRunBrief, 0, 1),
+			}
+			byKey[key] = g
+			order = append(order, key)
+		}
+		g.Runs = append(g.Runs, snapshotRunBrief{
+			ID: run.ID, Status: string(run.Status), Trigger: run.Trigger,
+			SessionID: run.SessionID, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+		})
+		g.RunCount = len(g.Runs)
+		if g.LastUsedAt == "" || run.StartedAt > g.LastUsedAt {
+			g.LastUsedAt = run.StartedAt
+		}
+		if g.FirstUsedAt == "" || run.StartedAt < g.FirstUsedAt {
+			g.FirstUsedAt = run.StartedAt
+		}
+	}
+	out := make([]workflowSnapshot, 0, len(order))
+	for _, key := range order {
+		out = append(out, *byKey[key])
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

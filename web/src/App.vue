@@ -525,6 +525,7 @@
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
                       @open-app="onOpenApp"
+                      @open-snapshot="onOpenWorkflowSnapshot"
                       @open-session-search="sessionSearchDrawer.open()"
                       @open-group-settings="openGroupSettings"
                       @refresh-group-members="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
@@ -1613,6 +1614,18 @@ function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | 
   requestOpenWorkflow(wf.workflowId)
 }
 
+/**
+ * 运行详情里点了「查看快照」：切到工作流页签并打开这次运行的只读快照页。
+ *
+ * 与「应用页面打开流程」同一个入口（showDockTab + 请求队列），页签是懒挂载的，
+ * 请求可能先于组件挂载到达。
+ */
+function onOpenWorkflowSnapshot(payload: { runId: string; workflowId: string } | null): void {
+  if (!payload?.runId) return
+  showDockTab('workflow')
+  requestOpenSnapshot(payload.runId, payload.workflowId || '')
+}
+
 function onHostAppOpenFile(payload: { path?: string } | null): void {
   const path = typeof payload?.path === 'string' ? payload.path : ''
   if (!path.trim()) return
@@ -2182,7 +2195,7 @@ const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgen
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
 import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
 import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
-import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
+import { requestNewWorkflow, requestOpenSnapshot, requestOpenWorkflow } from '@/components/workflow/newRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it

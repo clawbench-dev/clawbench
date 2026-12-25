@@ -5,7 +5,7 @@ import { join } from 'node:path'
 /**
  * 工作流「正在执行」的动效守卫。
  *
- * 用户要求：运行全景图里的节点和结构视图的节点行，正在执行时都要有动效，
+ * 用户要求：画布里的节点和结构视图的节点行，正在执行时都要有动效，
  * 且两处一致。所以两处必须挂同一个全局宿主类 `.wf-running-surface` 和
  * 同一份扫光带 `.wf-running-sheen`（声明在 `assets/workflow-running.css`），
  * 不许各写一份 scoped 动画——那样迟早漂移成两套视觉。
@@ -52,8 +52,15 @@ describe('workflow running motion', () => {
     expect(structureSfc).not.toMatch(/@keyframes[\s\S]*?wf-running/)
   })
 
-  it('freezes the motion for prefers-reduced-motion (status text already says running)', () => {
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.wf-running-surface\s*\{\s*animation:\s*none/)
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.wf-running-sheen\s*\{\s*animation:\s*none/)
+  it('has NO prefers-reduced-motion opt-out (the motion is the only running cue)', () => {
+    // 用户明确要求：系统开了「减少动画」时，正在执行的节点与详情卡片照常动。
+    // 这条动效是「在跑」唯一的动感通道（与 BusyBar / 会话行底边彗星同一口径），
+    // 冻结它会把「在跑」和「卡住」看成一样。断言前先去掉注释（说明文字里写着
+    // prefers-reduced-motion，见 BusyBar.test.ts 的同一处理）。
+    const decls = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(decls).not.toMatch(/prefers-reduced-motion/)
+    // 同时钉住动画还在——只断言「没有 opt-out」在动画被整个删掉时也会过。
+    expect(decls).toMatch(/animation:\s*wf-running-glow/)
+    expect(decls).toMatch(/animation:\s*wf-running-sheen/)
   })
 })
