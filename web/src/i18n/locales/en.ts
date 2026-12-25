@@ -8416,12 +8416,10 @@ export default {
       chatPlaceholder: 'Message this step’s agent…',
       noNodeToChat: 'No node to chat with yet — run the flow once first',
       answerNoAttachments: 'Answers cannot carry attachments — remove them and send again',
-      promptRound: 'Round {round} · attempt {seq}',
       unattended: 'Unattended',
       interactive: 'Interactive',
       switchToUnattendedHint: 'Turn on unattended: approvals auto-pass, no questions, no flow confirmation (this run only)',
       switchToInteractiveHint: 'Turn off unattended: stop before each transition and wait for you (this run only)',
-      pickExecution: 'Pick an execution',
     },
   },
 } as const

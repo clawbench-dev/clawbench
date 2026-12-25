@@ -8430,12 +8430,10 @@ export default {
       chatPlaceholder: '和这一步的专家说点什么…',
       noNodeToChat: '还没有可对话的节点，先运行一次流程',
       answerNoAttachments: '回答提问时不支持附件，请去掉附件后再发送',
-      promptRound: '第 {round} 轮 · 第 {seq} 次',
       unattended: '无人值守',
       interactive: '交互式',
       switchToUnattendedHint: '打开无人值守：审批自动通过、不再提问、流转不确认（只管这一次运行）',
       switchToInteractiveHint: '关掉无人值守：每次流转前会停下来等你确认（只管这一次运行）',
-      pickExecution: '选一次执行',
     },
   },
 } as const

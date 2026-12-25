@@ -22,7 +22,6 @@
       @open-node="openWorkflowNode"
       @open-snapshot="onOpenSnapshot"
       @open-session-list="identity.openSessionTab()"
-      @pick-execution="pickWorkflowExecution"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
     >
@@ -1123,14 +1122,6 @@ function openWorkflowNode(payload) {
 function onOpenSnapshot(payload) {
   if (!payload?.runId) return
   emit('open-snapshot', payload)
-}
-
-/** 在节点视图顶部切到该节点的另一次执行（一次执行一条会话）。 */
-function pickWorkflowExecution(execId) {
-  const cur = workflowNode.value
-  if (!cur) return
-  if (!selectWorkflowExecution(cur.nodeId, cur.name, execId)) return
-  void nextTick(() => scrollBottom(true))
 }
 
 function closeWorkflowNode() {

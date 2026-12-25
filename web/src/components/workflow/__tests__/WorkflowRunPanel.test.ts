@@ -78,7 +78,8 @@ describe('WorkflowRunPanel', () => {
     })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(true)
-    // 节点视图没有轮次下拉：一个节点就一条对话。
+    // 节点视图没有轮次下拉：点进哪次执行就只看哪次执行。
+    expect(wrapper.find('[data-role="workflow-node-exec"]').exists()).toBe(false)
     expect(wrapper.find('[data-role="workflow-node-round"]').exists()).toBe(false)
   })
 

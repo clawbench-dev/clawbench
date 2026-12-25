@@ -11,18 +11,6 @@
           <span>{{ t('workflow.run.backToOverview') }}</span>
         </button>
         <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
-        <!-- 这个节点跑过多次：一次执行一条会话，这里能切到别的几次执行去。 -->
-        <MenuSelect
-          v-if="execOptions.length > 1"
-          class="wf-run-exec-select"
-          data-role="workflow-node-exec"
-          :model-value="nodeChat.execId || ''"
-          :options="execOptions"
-          :match-trigger-width="false"
-          :placeholder="t('workflow.run.pickExecution')"
-          @update:model-value="(v: unknown) => $emit('pick-execution', String(v))"
-        />
-        <span v-else-if="currentExec" class="wf-run-exec-meta">{{ executionLabel(currentExec) }}</span>
       </template>
       <template v-else>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
@@ -121,7 +109,6 @@ import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
-import MenuSelect from '@/components/common/MenuSelect.vue'
 import RunStructure from './RunStructure.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
@@ -176,8 +163,6 @@ const emit = defineEmits<{
   /** 查看这次运行冻结的工作流快照（只读画布页）。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
   'close-node': []
-  /** 在节点视图顶部切到该节点的另一次执行。 */
-  'pick-execution': [execId: string]
   'run-change': [run: WorkflowRun | null]
 }>()
 
@@ -212,39 +197,6 @@ watch(
 // 轮询只在「面板可见 + 拿到 runId」时跑；结构视图也要它，所以不按视图切换 gate。
 const pollEnabled = computed(() => props.active !== false && !!runId.value)
 const { run, loading, reload } = useRunPolling(runId, pollEnabled)
-
-/** 该节点在本运行里的全部执行记录（按实际发生的先后，服务端已排好序）。 */
-const promptRows = computed(() => {
-  const nodeId = props.nodeChat?.nodeId
-  const nodes = run.value?.nodes ?? []
-  if (!nodeId) return []
-  return nodes
-    .filter((n) => n.nodeId === nodeId)
-    .map((n) => ({ ...n, key: n.id || `${n.iteration}-${n.execSeq}` }))
-})
-
-/** 节点视图顶部那个「第几次执行」下拉的选项：一份节点跑过多次时才有。 */
-const execOptions = computed(() =>
-  promptRows.value.map((n) => ({ value: n.id, label: executionLabel(n) })),
-)
-
-/** 当前正在看的那次执行（按 execId 找；没有就退回最近一次）。 */
-const currentExec = computed(() => {
-  const rows = promptRows.value
-  if (!rows.length) return null
-  const want = props.nodeChat?.execId
-  if (want) {
-    const hit = rows.find((r) => r.id === want)
-    if (hit) return hit
-  }
-  return rows[rows.length - 1] ?? null
-})
-
-/** 一次执行的小标题：「第 2 轮 · 第 2 次」/ 重试 / 状态。 */
-function executionLabel(n: { iteration: number; execSeq: number; attempt: number; status?: string }): string {
-  const round = t('workflow.run.promptRound', { round: n.iteration + 1, seq: n.execSeq + 1 })
-  return n.attempt > 0 ? `${round} · ${t('workflow.run.attempt', { n: n.attempt })}` : round
-}
 
 /** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
 const waitingInput = computed(() => run.value?.status === 'waiting_input')
