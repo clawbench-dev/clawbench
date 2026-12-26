@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待办模块 · 交互原型</title>
+<style>
+  :root {
+    --dp: 1px;
+    --radius: 10px;
+    --dur: .15s;
+  }
+  [data-theme="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-hover: #1f2630;
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent-color: #58a6ff;
+    --accent-soft: rgba(88,166,255,.14);
+    --border-color: #30363d;
+    --danger: #f85149;
+    --success: #3fb950;
+  }
+  [data-theme="light"] {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f6f8fa;
+    --bg-tertiary: #eaeef2;
+    --bg-hover: #f0f3f6;
+    --text-primary: #1f2328;
+    --text-secondary: #59636e;
+    --text-muted: #818b98;
+    --accent-color: #0969da;
+    --accent-soft: rgba(9,105,218,.10);
+    --border-color: #d0d7de;
+    --danger: #cf222e;
+    --success: #1a7f37;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #484f58; border-radius: 5px; }
+
+  /* ---------- 顶部说明条 ---------- */
+  .demo-bar {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 10px 16px; border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary); font-size: 12.5px; color: var(--text-secondary);
+  }
+  .demo-bar strong { color: var(--text-primary); }
+  .demo-bar .spacer { flex: 1; }
+  .demo-bar button {
+    border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .demo-bar button:hover { background: var(--bg-hover); }
+
+  /* ---------- 外壳：左栏 + 主区 ---------- */
+  .shell { display: flex; height: calc(100vh - 42px); }
+  .dock {
+    width: 62px; flex: 0 0 62px; background: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0;
+  }
+  .dock-item {
+    position: relative; width: 44px; height: 44px; border-radius: 10px;
+    display: grid; place-items: center; color: var(--text-secondary); cursor: default;
+  }
+  .dock-item:hover { background: var(--bg-hover); }
+  .dock-item.active { background: var(--accent-soft); color: var(--accent-color); }
+  .dock-item .tip {
+    position: absolute; left: 52px; top: 50%; transform: translateY(-50%);
+    background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color);
+    padding: 2px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity var(--dur);
+  }
+  .dock-item:hover .tip { opacity: 1; }
+  .dock-item .badge {
+    position: absolute; top: 3px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 999px; background: var(--accent-color); color: #fff;
+    font-size: 10.5px; line-height: 16px; text-align: center; font-weight: 600;
+  }
+  .dock-item svg { width: 19px; height: 19px; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-primary); }
+
+  /* ---------- 右侧对话区（拖拽 / 引用 的落点；宽屏才有） ---------- */
+  .chat-col {
+    flex: 0 0 320px; width: 320px; display: flex; flex-direction: column;
+    border-left: 1px solid var(--border-color); background: var(--bg-primary);
+  }
+  .chat-col.drag-over { background: var(--accent-soft); outline: 2px dashed var(--accent-color); outline-offset: -8px; }
+  @media (max-width: 1000px) { .chat-col { display: none; } }
+  .chat-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--border-color);
+    font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px;
+  }
+  .chat-head svg { width: 15px; height: 15px; color: var(--text-secondary); }
+  .chat-msgs { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .chat-msg {
+    align-self: flex-end; max-width: 90%; background: var(--bg-tertiary);
+    border-radius: 12px 12px 2px 12px; padding: 7px 10px; font-size: 12.5px; color: var(--text-primary);
+  }
+  .chat-drop-hint {
+    margin: 10px 14px; padding: 10px; border: 1px dashed var(--border-color); border-radius: 10px;
+    color: var(--text-muted); font-size: 12px; text-align: center;
+  }
+  .chat-composer { border-top: 1px solid var(--border-color); padding: 10px 12px 12px; }
+  .quote-chip {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin-bottom: 8px;
+    border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-secondary);
+    font-size: 12.5px;
+  }
+  .quote-chip .q-icon { flex: 0 0 18px; width: 18px; height: 18px; display: grid; place-items: center; color: var(--accent-color); }
+  .quote-chip .q-icon svg { width: 14px; height: 14px; }
+  .quote-chip .q-type {
+    font-size: 11px; font-weight: 600; color: var(--accent-color); background: var(--accent-soft);
+    border-radius: 999px; padding: 0 6px; margin-right: 6px;
+  }
+  .quote-chip .q-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .quote-chip .q-x {
+    border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+    width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; padding: 0;
+  }
+  .quote-chip .q-x:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .quote-chip .q-x svg { width: 11px; height: 11px; }
+  .chat-composer textarea {
+    width: 100%; background: var(--bg-secondary); color: var(--text-primary);
+    border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 10px;
+    font: inherit; font-size: 13px; resize: vertical; min-height: 54px; outline: none;
+  }
+  .chat-composer textarea:focus { border-color: var(--accent-color); }
+  .chat-composer .send-row { display: flex; justify-content: flex-end; margin-top: 6px; }
+  .chat-composer .send-row button {
+    border: 0; background: var(--accent-color); color: #fff; border-radius: 8px;
+    padding: 5px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  .todo { cursor: grab; }
+  .todo:active { cursor: grabbing; }
+
+  /* ---------- 面板头部 ---------- */
+  .list-header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border-color);
+  }
+  .list-header .crumb { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+  .list-header .crumb svg { width: 16px; height: 16px; color: var(--accent-color); }
+  .list-header .spacer { flex: 1; }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--text-secondary); display: grid; place-items: center; cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--accent-color); color: #fff; border: 0; border-radius: 8px;
+    padding: 6px 12px; font-size: 13px; cursor: pointer;
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-primary svg { width: 14px; height: 14px; }
+
+  /* ---------- 筛选行 ---------- */
+  .filters {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border-color); background: var(--bg-secondary);
+    color: var(--text-primary); border-radius: 999px; padding: 5px 12px;
+    font-size: 12.5px; cursor: pointer;
+  }
+  .pill:hover { background: var(--bg-hover); }
+  .pill svg { width: 13px; height: 13px; color: var(--text-secondary); }
+  .seg {
+    display: inline-flex; border: 1px solid var(--border-color); border-radius: 999px; overflow: hidden;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--text-secondary);
+    padding: 5px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  .seg button + button { border-left: 1px solid var(--border-color); }
+  .seg button.on { background: var(--accent-soft); color: var(--accent-color); font-weight: 600; }
+
+  /* ---------- 列表 ---------- */
+  .list { flex: 1; overflow-y: auto; padding: 6px 14px 20px; }
+  .group-label {
+    font-size: 12px; color: var(--text-muted); margin: 14px 2px 6px;
+  }
+  .group-label:first-child { margin-top: 6px; }
+
+  .todo {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius);
+    background: var(--bg-secondary); margin-bottom: 8px;
+  }
+  .todo:hover { background: var(--bg-hover); }
+  .check {
+    flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px;
+    border: 1.5px solid var(--text-muted); border-radius: 50%;
+    display: grid; place-items: center; cursor: pointer; color: transparent;
+    background: transparent; padding: 0;
+  }
+  .check:hover { border-color: var(--accent-color); }
+  .check svg { width: 11px; height: 11px; }
+  .todo.done .check { background: var(--success); border-color: var(--success); color: #fff; }
+  .todo .body { flex: 1; min-width: 0; }
+  .todo .title { font-size: 13.5px; word-break: break-word; }
+  .todo.done .title { color: var(--text-muted); text-decoration: line-through; }
+  .todo .detail {
+    color: var(--text-secondary); font-size: 12.5px; margin-top: 3px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .todo.expanded .detail { display: block; -webkit-line-clamp: unset; }
+  .todo .meta {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-top: 6px; font-size: 12px; color: var(--text-muted);
+  }
+  .todo .meta .proj { display: inline-flex; align-items: center; gap: 4px; }
+  .todo .meta svg { width: 12px; height: 12px; }
+  .todo .meta a { color: var(--accent-color); text-decoration: none; cursor: pointer; }
+  .todo .meta a:hover { text-decoration: underline; }
+  .todo .actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--dur); }
+  .todo:hover .actions, .todo:focus-within .actions { opacity: 1; }
+  .todo .actions .icon-btn { width: 26px; height: 26px; }
+  .todo .actions .icon-btn.danger:hover { color: var(--danger); }
+
+  .empty {
+    text-align: center; color: var(--text-muted); padding: 60px 20px; font-size: 13px;
+  }
+  .empty svg { width: 34px; height: 34px; opacity: .5; display: block; margin: 0 auto 10px; }
+
+  /* ---------- 新建/编辑：BottomSheet（窄屏底部抽屉，宽屏自动居中模态框） ---------- */
+  .todo-sheet-overlay {
+    align-items: end; justify-items: center;
+  }
+  .todo-sheet {
+    width: min(460px, 100vw); background: var(--bg-secondary);
+    border: 1px solid var(--border-color); border-bottom: 0;
+    border-radius: 16px 16px 0 0; padding: 0 20px 18px;
+    box-shadow: 0 -12px 40px rgba(0,0,0,.45);
+    animation: sheet-up .18s ease-out;
+  }
+  @keyframes sheet-up { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+  .todo-sheet .sheet-handle {
+    width: 38px; height: 4px; border-radius: 2px; background: var(--border-color);
+    margin: 8px auto 10px;
+  }
+  .todo-sheet .sheet-close {
+    display: none; position: absolute; top: 12px; right: 12px;
+    border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+    width: 26px; height: 26px; border-radius: 7px; place-items: center;
+  }
+  .todo-sheet .sheet-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .todo-sheet .sheet-close svg { width: 14px; height: 14px; }
+  /* 宽屏（≥ 768px）：BottomSheet 自动变成居中模态框，没有把手、右上角有 × */
+  @media (min-width: 768px) {
+    .todo-sheet-overlay { align-items: center; }
+    .todo-sheet {
+      width: min(460px, 92vw); border-bottom: 1px solid var(--border-color);
+      border-radius: 12px; padding: 18px 20px; box-shadow: 0 18px 50px rgba(0,0,0,.45);
+      position: relative; animation: none;
+    }
+    .todo-sheet .sheet-handle { display: none; }
+    .todo-sheet .sheet-close { display: grid; }
+    .todo-sheet h3 { margin-top: 0; }
+  }
+  .todo-sheet h3 { margin: 0 0 12px; font-size: 14.5px; }
+  .todo-sheet .field { margin-bottom: 10px; }
+  .todo-sheet label { display: block; font-size: 12.5px; color: var(--text-secondary); margin-bottom: 5px; }
+  .todo-sheet input[type="text"], .todo-sheet textarea, .todo-sheet input[type="date"] {
+    width: 100%; background: var(--bg-primary); color: var(--text-primary);
+    border: 1px solid var(--border-color); border-radius: 8px; padding: 7px 10px;
+    font: inherit; font-size: 13px; outline: none;
+  }
+  .todo-sheet input:focus, .todo-sheet textarea:focus { border-color: var(--accent-color); }
+  .todo-sheet textarea { resize: vertical; min-height: 80px; }
+  .todo-sheet .due-row { display: flex; align-items: center; gap: 8px; }
+  .todo-sheet .due-row input[type="date"] { width: auto; color-scheme: dark; }
+  [data-theme="light"] .todo-sheet .due-row input[type="date"] { color-scheme: light; }
+  .todo-sheet .clear-due {
+    border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary);
+    border-radius: 7px; padding: 3px 9px; font-size: 12px; cursor: pointer;
+  }
+  .todo-sheet .clear-due:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .todo-sheet .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .todo-sheet .row button { border-radius: 8px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  .todo-sheet .row .cancel { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); }
+  .todo-sheet .row .ok { border: 0; background: var(--accent-color); color: #fff; }
+
+  /* 截止日期徽标：过期红、今天黄、普通灰 */
+  .due { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  .due svg { width: 12px; height: 12px; }
+  .due.overdue { color: var(--danger); font-weight: 600; }
+  .due.today { color: #d29922; font-weight: 600; }
+  .due.normal { color: var(--text-muted); }
+
+  /* ---------- 搜索框 ---------- */
+  .search-box {
+    position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px;
+  }
+  .search-box > svg {
+    position: absolute; left: 9px; width: 14px; height: 14px; color: var(--text-muted); pointer-events: none;
+  }
+  .search-box input {
+    width: 100%; background: var(--bg-secondary); color: var(--text-primary);
+    border: 1px solid var(--border-color); border-radius: 999px;
+    padding: 5px 28px 5px 28px; font: inherit; font-size: 12.5px; outline: none;
+  }
+  .search-box input:focus { border-color: var(--accent-color); }
+  .search-box input::placeholder { color: var(--text-muted); }
+  .search-box #searchClear {
+    position: absolute; right: 6px; width: 18px; height: 18px; padding: 0;
+    border: 0; border-radius: 50%; background: transparent; color: var(--text-muted);
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .search-box #searchClear:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .search-box #searchClear svg { width: 11px; height: 11px; }
+  .search-hint { font-size: 12px; color: var(--text-muted); }
+  .todo mark { background: var(--accent-soft); color: var(--accent-color); border-radius: 3px; padding: 0 2px; }
+
+  /* ---------- 项目下拉 ---------- */
+  .menu {
+    position: absolute; z-index: 20; margin-top: 6px; min-width: 260px;
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 10px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,.35);
+  }
+  .menu[hidden] { display: none; }
+  .menu button {
+    width: 100%; display: flex; align-items: center; gap: 8px;
+    border: 0; background: transparent; color: var(--text-primary);
+    padding: 7px 9px; border-radius: 7px; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .menu button:hover { background: var(--bg-hover); }
+  .menu button.active { background: var(--accent-soft); color: var(--accent-color); }
+  .menu button svg { width: 14px; height: 14px; flex: 0 0 14px; color: var(--text-secondary); }
+  .menu .stack { display: flex; flex-direction: column; min-width: 0; }
+  .menu .stack .name { font-size: 13px; }
+  .menu .stack .path { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu .divider { height: 1px; background: var(--border-color); margin: 5px 4px; }
+  .menu-wrap { position: relative; display: inline-block; }
+
+  /* ---------- 弹窗 ---------- */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.45);
+    display: none; place-items: center; z-index: 50;
+  }
+  .overlay.open { display: grid; }
+  .dialog {
+    width: min(380px, 90vw); background: var(--bg-secondary);
+    border: 1px solid var(--border-color); border-radius: 12px; padding: 18px 20px;
+  }
+  .dialog h3 { margin: 0 0 6px; font-size: 14.5px; }
+  .dialog p { margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; }
+  .dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .dialog .row button { border-radius: 8px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  .dialog .row .cancel { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); }
+  .dialog .row .danger { border: 0; background: var(--danger); color: #fff; }
+
+  /* ---------- 完成卡片（应用内弹窗通知） ---------- */
+  .popover-stack {
+    position: fixed; top: 54px; right: 18px; z-index: 70;
+    display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 36px));
+  }
+  .pop-card {
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 12px; padding: 12px 14px; cursor: pointer;
+    box-shadow: 0 14px 36px rgba(0,0,0,.4);
+    display: flex; gap: 10px; align-items: flex-start;
+    animation: pop-in .18s ease-out;
+  }
+  .pop-card:hover { background: var(--bg-hover); }
+  @keyframes pop-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+  .pop-card .glyph {
+    flex: 0 0 30px; width: 30px; height: 30px; border-radius: 8px;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-color);
+  }
+  .pop-card .glyph svg { width: 16px; height: 16px; }
+  .pop-card .main { flex: 1; min-width: 0; }
+  .pop-card .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 3px; }
+  .pop-card .kind-badge {
+    font-size: 11px; font-weight: 600; color: var(--accent-color);
+    background: var(--accent-soft); border-radius: 999px; padding: 1px 8px;
+  }
+  .pop-card .chip {
+    font-size: 11px; font-weight: 600; color: #d29922;
+    background: rgba(210,153,34,.14); border-radius: 999px; padding: 1px 8px;
+  }
+  .pop-card .title { font-size: 13.5px; font-weight: 600; word-break: break-word; }
+  .pop-card .body { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pop-card .close {
+    border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+    width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: 0 0 22px;
+  }
+  .pop-card .close:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .pop-card .close svg { width: 12px; height: 12px; }
+
+  /* ---------- 通知中心（示意） ---------- */
+  .notif-panel {
+    position: fixed; top: 54px; right: 18px; z-index: 75;
+    width: min(420px, calc(100vw - 36px)); max-height: 70vh; overflow-y: auto;
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 12px; box-shadow: 0 18px 44px rgba(0,0,0,.45);
+  }
+  .notif-panel[hidden] { display: none; }
+  .notif-panel .np-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--border-color);
+    font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px;
+  }
+  .notif-panel .np-head svg { width: 15px; height: 15px; color: var(--accent-color); }
+  .notif-row {
+    display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border-color);
+    cursor: pointer; align-items: flex-start;
+  }
+  .notif-row:last-child { border-bottom: 0; }
+  .notif-row:hover { background: var(--bg-hover); }
+  .notif-row .glyph {
+    flex: 0 0 26px; width: 26px; height: 26px; border-radius: 7px;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-color);
+  }
+  .notif-row .glyph svg { width: 14px; height: 14px; }
+  .notif-row .n-title { font-size: 13px; font-weight: 600; }
+  .notif-row .n-body { font-size: 12.5px; color: var(--text-secondary); }
+  .notif-row .n-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; }
+  .notif-row .chip { font-size: 11px; font-weight: 600; color: #d29922; background: rgba(210,153,34,.14); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+
+  /* ---------- toast ---------- */
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+    background: var(--bg-tertiary); border: 1px solid var(--border-color);
+    color: var(--text-primary); padding: 8px 14px; border-radius: 10px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: all var(--dur); z-index: 80;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <strong>待办模块 · 交互原型</strong>
+  <span>假数据，点一下试试：勾选完成 / 新建 / 删除 / 切项目 / 搜索</span>
+  <span class="spacer"></span>
+  <button id="simDueBtn">模拟到期提醒</button>
+  <button id="notifBtn">通知中心 <span id="notifDot" style="color:#d29922">●</span></button>
+  <button id="themeBtn">切换明暗</button>
+</div>
+
+<!-- 应用内弹窗（完成卡片）：到期提醒 -->
+<div class="popover-stack" id="popStack"></div>
+
+<!-- 通知中心（示意，只画跟待办有关的行） -->
+<div class="notif-panel" id="notifPanel" hidden>
+  <div class="np-head">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg>
+    通知中心
+    <span style="font-weight:400;color:var(--text-muted);font-size:12px">（复用 kind：app，eventType：todo_due）</span>
+  </div>
+  <div id="notifRows"></div>
+</div>
+
+<div class="shell">
+  <!-- 左栏（只画待办周围几项，示意位置） -->
+  <nav class="dock">
+    <div class="dock-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="tip">文件管理</span></div>
+    <div class="dock-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="tip">自动化任务</span></div>
+    <div class="dock-item active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>
+      <span class="badge" id="dockBadge">3</span>
+      <span class="tip">待办</span>
+    </div>
+    <div class="dock-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></svg><span class="tip">工作流</span></div>
+    <div class="dock-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m5 7 7-4 7 4v10l-7 4-7-4z"/><path d="m5 7 7 4 7-4M12 11v10"/></svg><span class="tip">知识库</span></div>
+  </nav>
+
+  <main class="main">
+    <header class="list-header">
+      <div class="crumb">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>
+        <span>待办</span>
+      </div>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="refreshBtn" title="刷新">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+      </button>
+      <button class="btn-primary" id="newBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        新建待办
+      </button>
+    </header>
+
+    <div class="filters">
+      <div class="menu-wrap">
+        <button class="pill" id="projBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span id="projLabel">clawbench</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="menu" id="projMenu" hidden>
+          <button data-proj="__all__">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>
+            <span>全部项目</span>
+          </button>
+          <div class="divider"></div>
+          <button data-proj="/home/x/clawbench" class="active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="stack"><span class="name">clawbench</span><span class="path">/home/x/clawbench</span></span>
+          </button>
+          <button data-proj="/home/x/notes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="stack"><span class="name">notes</span><span class="path">/home/x/notes</span></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input type="text" id="searchInput" placeholder="搜索标题或说明…" autocomplete="off">
+        <button type="button" id="searchClear" title="清除搜索" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="seg" id="statusSeg">
+        <button data-status="open" class="on">未完成 <span id="openCnt">3</span></button>
+        <button data-status="done">已完成 <span id="doneCnt">2</span></button>
+      </div>
+      <span class="search-hint" id="searchHint" hidden>搜索时显示全部状态</span>
+    </div>
+
+    <div class="list" id="list"></div>
+  </main>
+
+  <!-- 右侧对话区：拖拽待办进来 / 点引用按钮，都会在输入框上方落一张引用卡 -->
+  <aside class="chat-col" id="chatCol">
+    <div class="chat-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H8l-4 3z"/></svg>
+      对话
+    </div>
+    <div class="chat-msgs" id="chatMsgs">
+      <div class="chat-drop-hint" id="chatDropHint">把待办拖到这里，或点条目上的引用按钮</div>
+    </div>
+    <div class="chat-composer">
+      <div id="quoteStaged"></div>
+      <textarea id="chatInput" placeholder="输入你的问题..."></textarea>
+      <div class="send-row"><button id="chatSend">发送</button></div>
+    </div>
+  </aside>
+</div>
+
+<!-- 新建 / 编辑：BottomSheet（窄屏底部抽屉，宽屏自动是居中模态框） -->
+<div class="overlay todo-sheet-overlay" id="composer">
+  <div class="todo-sheet" role="dialog" aria-modal="true" aria-labelledby="composerTitle">
+    <div class="sheet-handle"></div>
+    <button class="sheet-close" id="sheetClose" title="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    <h3 id="composerTitle">新建待办</h3>
+    <div class="field">
+      <label for="newTitle">要做的事（必填）</label>
+      <input type="text" id="newTitle" placeholder="一句话说清要做什么" maxlength="200">
+    </div>
+    <div class="field">
+      <label for="newDetail">补充说明（可选）</label>
+      <textarea id="newDetail" placeholder="补充细节、相关文件、背景…" maxlength="4000"></textarea>
+    </div>
+    <div class="field">
+      <label for="newDue">截止日期（可选）</label>
+      <div class="due-row">
+        <input type="date" id="newDue">
+        <button type="button" class="clear-due" id="clearDue" hidden>清除</button>
+      </div>
+    </div>
+    <div class="row">
+      <button class="cancel" id="cancelNew">取消</button>
+      <button class="ok" id="okNew">添加</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除确认 -->
+<div class="overlay" id="delOverlay">
+  <div class="dialog">
+    <h3>删除待办</h3>
+    <p id="delText"></p>
+    <div class="row">
+      <button class="cancel" id="delCancel">取消</button>
+      <button class="danger" id="delOk">删除</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const PROJECTS = {
+    '/home/x/clawbench': 'clawbench',
+    '/home/x/notes': 'notes',
+  };
+
+  // 原型里把「今天」固定住，过期/今天到期的样式才看得见
+  const TODAY = '2026-12-25';
+
+  let todos = [
+    { id: 1, project: '/home/x/clawbench', title: '把构建脚本的旧产物清掉', detail: 'build.sh 里 Vite 的 emptyOutDir 是 false，旧 chunk 会留在 .clawbench-web/assets 里。需要先确认哪些 chunk 还在被引用，再决定直接清空重建还是加清理步骤。', status: 'open', due: '2026-12-24', sourceSession: 's_abc', createdAt: '12-25 10:02' },
+    { id: 2, project: '/home/x/clawbench', title: '记忆装不下时改记待办：在 memory_write 的说明里加一句', detail: '内容多、要分步、以后才处理的，用 add_todo 记，不要压成 80 字的一句话。', status: 'open', due: '2026-12-25', sourceSession: 's_abc', createdAt: '12-25 09:40' },
+    { id: 3, project: '/home/x/notes', title: '下周把读书笔记的旧链接检查一遍', detail: '', status: 'open', due: '2026-12-30', sourceSession: '', createdAt: '12-24 18:11' },
+    { id: 4, project: '/home/x/clawbench', title: '把 cron 表达式统一成 5 段式', detail: '', status: 'done', due: '2026-12-23', sourceSession: '', createdAt: '12-23 15:20', doneAt: '12-24 11:05' },
+    { id: 5, project: '/home/x/notes', title: '删掉过期的草稿目录', detail: '', status: 'done', due: '', sourceSession: '', createdAt: '12-22 08:30', doneAt: '12-22 09:00' },
+  ];
+  let nextId = 6;
+  let curProject = '/home/x/clawbench';
+  let curStatus = 'open';
+  let curQuery = '';
+  let pendingDelete = null;
+  let expanded = new Set();
+  let editingId = null; // null = 新建，数字 = 正在编辑哪一条
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // 搜索匹配标题与说明，不区分大小写。搜索时忽略「未完成/已完成」筛选，
+  // 两个状态一起搜（已完成的条目照样带删除线，一眼能分出来）。
+  function matchesQuery(t, q) {
+    if (!q) return true;
+    const needle = q.toLowerCase();
+    return t.title.toLowerCase().includes(needle) || t.detail.toLowerCase().includes(needle);
+  }
+  function visible() {
+    const q = curQuery.trim();
+    return todos.filter((t) => (curProject === '__all__' || t.project === curProject)
+      && (q ? matchesQuery(t, q) : t.status === curStatus));
+  }
+  // 把命中的字眼包进 <mark>；先把原文转义再替换，避免把标签当 HTML 拼进去。
+  function highlight(text, q) {
+    const safe = esc(text);
+    if (!q) return safe;
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    return safe.replace(re, (m) => `<mark>${m}</mark>`);
+  }
+  function openCountOf(project) {
+    return todos.filter((t) => t.status === 'open' && (project === '__all__' || t.project === project)).length;
+  }
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
+  const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12.5 4.5 4.5L19 7"/></svg>';
+  const EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+  const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>';
+  const FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  const CAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3.5v3M16 3.5v3"/></svg>';
+  const CHECKBOX = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>';
+  const X_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+  const QUOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H8l-4 3z"/></svg>';
+  const TODO_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>';
+
+  // ---- 引用到对话（拖拽 + 引用按钮）----
+  // 与定时任务同一套：拖拽写 QUOTE_DRAG_MIME（application/x-clawbench-quote）的
+  // QuoteData，落点是右侧对话区；引用按钮走同一条 payload、同一张卡。
+  // locators 里放 todo 定位键，点卡片能跳回这条待办。
+  const QUOTE_DRAG_MIME = 'application/x-clawbench-quote';
+  let stagedQuote = null;
+
+  function todoQuotePayload(t) {
+    return {
+      text: '',
+      filePath: t.title,
+      language: 'todo',
+      startLine: 0, endLine: 0,
+      sourceKind: 'selection',
+      locators: { todo: String(t.id) },
+    };
+  }
+  function renderStaged() {
+    const box = $('quoteStaged');
+    if (!stagedQuote) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="quote-chip">
+      <span class="q-icon">${TODO_ICON}</span>
+      <span><span class="q-type">待办</span><span class="q-label">${esc(stagedQuote.filePath)}</span></span>
+      <button class="q-x" title="移除" id="quoteChipX">${X_ICON}</button>
+    </div>`;
+    $('quoteChipX').addEventListener('click', () => { stagedQuote = null; renderStaged(); });
+  }
+  function stageQuote(t) {
+    stagedQuote = todoQuotePayload(t);
+    renderStaged();
+    $('chatInput').focus();
+  }
+  $('list').addEventListener('dragstart', (e) => {
+    const row = e.target.closest('.todo');
+    if (!row) return;
+    const t = todos.find((x) => x.id === Number(row.dataset.id));
+    if (!t || !e.dataTransfer) return;
+    e.dataTransfer.setData(QUOTE_DRAG_MIME, JSON.stringify(todoQuotePayload(t)));
+    e.dataTransfer.setData('text/plain', t.title);
+    e.dataTransfer.effectAllowed = 'copy';
+  });
+  const chatCol = $('chatCol');
+  chatCol.addEventListener('dragover', (e) => {
+    if (![...(e.dataTransfer?.types || [])].includes(QUOTE_DRAG_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    chatCol.classList.add('drag-over');
+  });
+  chatCol.addEventListener('dragleave', (e) => {
+    if (!chatCol.contains(e.relatedTarget)) chatCol.classList.remove('drag-over');
+  });
+  chatCol.addEventListener('drop', (e) => {
+    chatCol.classList.remove('drag-over');
+    const raw = e.dataTransfer?.getData(QUOTE_DRAG_MIME);
+    if (!raw) return;
+    e.preventDefault();
+    let payload;
+    try { payload = JSON.parse(raw); } catch { return; }
+    stagedQuote = payload;
+    renderStaged();
+    $('chatInput').focus();
+    toast('已把待办引用到对话');
+  });
+  $('chatSend').addEventListener('click', () => {
+    const text = $('chatInput').value.trim();
+    if (!text && !stagedQuote) return;
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-msg';
+    bubble.textContent = (stagedQuote ? `[引用待办：${stagedQuote.filePath}] ` : '') + text;
+    $('chatMsgs').appendChild(bubble);
+    $('chatMsgs').scrollTop = $('chatMsgs').scrollHeight;
+    $('chatInput').value = '';
+    stagedQuote = null;
+    renderStaged();
+  });
+
+  // 截止日期：只到日。过期 / 今天 / 普通三种样式；已完成的条目一律用普通灰。
+  function dueBadge(t) {
+    if (!t.due) return '';
+    const short = t.due.slice(5).replace('-', '-'); // MM-DD
+    const label = t.due.slice(0, 4) === TODAY.slice(0, 4) ? short : t.due;
+    let cls = 'normal';
+    if (t.status === 'open') {
+      if (t.due < TODAY) cls = 'overdue';
+      else if (t.due === TODAY) cls = 'today';
+    }
+    const extra = cls === 'overdue' ? '（已过期）' : cls === 'today' ? '（今天到期）' : '';
+    return `<span class="due ${cls}" title="截止日期 ${t.due}${extra}">${CAL}截止 ${label}${extra}</span>`;
+  }
+
+  function render() {
+    // 角标：当前项目未完成数（项目筛选为全部时显示合计）
+    const badge = openCountOf(curProject === '__all__' ? '__all__' : curProject);
+    $('dockBadge').textContent = badge;
+    $('dockBadge').style.display = badge ? '' : 'none';
+    $('projLabel').textContent = curProject === '__all__' ? '全部项目' : PROJECTS[curProject];
+    $('openCnt').textContent = openCountOf(curProject === '__all__' ? '__all__' : curProject);
+    $('doneCnt').textContent = todos.filter((t) => t.status === 'done' && (curProject === '__all__' || t.project === curProject)).length;
+
+    const rows = visible();
+    const list = $('list');
+    const q = curQuery.trim();
+    if (!rows.length) {
+      list.innerHTML = `<div class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12.2 2.3 2.3 4.7-5"/></svg>
+        ${q ? `没有找到包含「${esc(q)}」的待办。` : curStatus === 'open' ? '这里没有未完成的待办。在对话里让 AI 记一条，或点右上角「新建待办」。' : '还没有已完成的待办。'}
+      </div>`;
+      return;
+    }
+    list.innerHTML = rows.map((t) => {
+      const isOpen = t.status === 'open';
+      const exp = expanded.has(t.id);
+      const showProj = curProject === '__all__';
+      return `<div class="todo ${isOpen ? '' : 'done'} ${exp ? 'expanded' : ''}" data-id="${t.id}" draggable="true">
+        <button class="check" data-act="toggle" title="${isOpen ? '标记完成' : '恢复未完成'}">${CHECK}</button>
+        <div class="body">
+          <div class="title" data-act="expand">${highlight(t.title, q)}</div>
+          ${t.detail ? `<div class="detail">${highlight(t.detail, q)}</div>` : ''}
+          <div class="meta">
+            ${showProj ? `<span class="proj">${FOLDER}${esc(PROJECTS[t.project] || t.project)}</span>` : ''}
+            ${dueBadge(t)}
+            ${t.sourceSession ? `<a data-act="source" title="打开来源会话">来源：会话 ›</a>` : ''}
+            <span>${t.createdAt}${isOpen ? '' : ` · 完成于 ${t.doneAt}`}</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="icon-btn" data-act="quote" title="引用到对话">${QUOTE}</button>
+          <button class="icon-btn" data-act="edit" title="编辑">${EDIT}</button>
+          <button class="icon-btn danger" data-act="delete" title="删除">${TRASH}</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderProjMenu() {
+    const menu = $('projMenu');
+    menu.querySelectorAll('button[data-proj]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.proj === curProject);
+    });
+  }
+
+  // ---- 事件 ----
+  $('list').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const row = el.closest('.todo');
+    const id = Number(row.dataset.id);
+    const t = todos.find((x) => x.id === id);
+    if (!t) return;
+    const act = el.dataset.act;
+    if (act === 'toggle') {
+      if (t.status === 'open') {
+        t.status = 'done';
+        t.doneAt = '刚刚';
+        toast('已完成：' + t.title);
+      } else {
+        t.status = 'open';
+        t.doneAt = '';
+        toast('恢复未完成');
+      }
+      render();
+    } else if (act === 'expand') {
+      expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+      render();
+    } else if (act === 'quote') {
+      stageQuote(t);
+      toast('已引用到对话：' + t.title);
+    } else if (act === 'edit') {
+      editingId = id;
+      $('composerTitle').textContent = '编辑待办';
+      $('okNew').textContent = '保存';
+      $('newTitle').value = t.title;
+      $('newDetail').value = t.detail;
+      $('newDue').value = t.due || '';
+      $('clearDue').hidden = !t.due;
+      $('composer').classList.add('open');
+      $('newTitle').focus();
+    } else if (act === 'delete') {
+      pendingDelete = t;
+      $('delText').textContent = `「${t.title}」删掉后不可恢复。`;
+      $('delOverlay').classList.add('open');
+    } else if (act === 'source') {
+      toast('（原型）跳转到来源会话 ' + t.sourceSession);
+    }
+  });
+
+  function openComposerForNew() {
+    editingId = null;
+    $('composerTitle').textContent = '新建待办';
+    $('okNew').textContent = '添加';
+    $('newTitle').value = '';
+    $('newDetail').value = '';
+    $('newDue').value = '';
+    $('clearDue').hidden = true;
+    $('composer').classList.add('open');
+    $('newTitle').focus();
+  }
+  function closeComposer() {
+    editingId = null;
+    $('composer').classList.remove('open');
+    $('newTitle').value = '';
+    $('newDetail').value = '';
+    $('newDue').value = '';
+    $('clearDue').hidden = true;
+  }
+  $('newBtn').addEventListener('click', openComposerForNew);
+  $('cancelNew').addEventListener('click', closeComposer);
+  $('sheetClose').addEventListener('click', closeComposer);
+  $('clearDue').addEventListener('click', () => { $('newDue').value = ''; $('clearDue').hidden = true; });
+  $('newDue').addEventListener('change', () => { $('clearDue').hidden = !$('newDue').value; });
+  $('okNew').addEventListener('click', () => {
+    const title = $('newTitle').value.trim();
+    if (!title) { $('newTitle').focus(); return; }
+    const detail = $('newDetail').value.trim();
+    const due = $('newDue').value;
+    if (editingId !== null) {
+      const t = todos.find((x) => x.id === editingId);
+      if (t) { t.title = title; t.detail = detail; t.due = due; }
+      closeComposer();
+      render();
+      toast('已保存');
+      return;
+    }
+    const project = curProject === '__all__' ? '/home/x/clawbench' : curProject;
+    todos.unshift({
+      id: nextId++, project, title, detail, due,
+      status: 'open', sourceSession: '', createdAt: '刚刚',
+    });
+    closeComposer();
+    curStatus = 'open';
+    syncSeg();
+    render();
+    toast('已添加');
+  });
+  $('newTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('okNew').click(); });
+  // 点遮罩或按 Esc 关闭模态框
+  $('composer').addEventListener('click', (e) => { if (e.target === $('composer')) closeComposer(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('composer').classList.contains('open')) closeComposer();
+  });
+
+  $('delCancel').addEventListener('click', () => { $('delOverlay').classList.remove('open'); pendingDelete = null; });
+  $('delOk').addEventListener('click', () => {
+    if (pendingDelete) {
+      todos = todos.filter((t) => t.id !== pendingDelete.id);
+      toast('已删除');
+    }
+    pendingDelete = null;
+    $('delOverlay').classList.remove('open');
+    render();
+  });
+
+  $('projBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('projMenu').hidden = !$('projMenu').hidden;
+  });
+  $('projMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-proj]');
+    if (!b) return;
+    curProject = b.dataset.proj;
+    $('projMenu').hidden = true;
+    renderProjMenu();
+    render();
+  });
+  document.addEventListener('click', () => { $('projMenu').hidden = true; });
+
+  // ---- 搜索 ----
+  function syncSearch() {
+    $('searchClear').hidden = !$('searchInput').value;
+    $('searchHint').hidden = !$('searchInput').value.trim();
+    document.querySelectorAll('#statusSeg button').forEach((b) => { b.disabled = !!$('searchInput').value.trim(); });
+    document.getElementById('statusSeg').style.opacity = $('searchInput').value.trim() ? '.45' : '1';
+  }
+  $('searchInput').addEventListener('input', () => {
+    curQuery = $('searchInput').value;
+    syncSearch();
+    render();
+  });
+  $('searchClear').addEventListener('click', () => {
+    $('searchInput').value = '';
+    curQuery = '';
+    syncSearch();
+    render();
+    $('searchInput').focus();
+  });
+
+  function syncSeg() {
+    document.querySelectorAll('#statusSeg button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.status === curStatus);
+    });
+  }
+  $('statusSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-status]');
+    if (!b) return;
+    curStatus = b.dataset.status;
+    syncSeg();
+    render();
+  });
+
+  $('refreshBtn').addEventListener('click', () => {
+    toast('（原型）已刷新');
+    render();
+  });
+
+  $('themeBtn').addEventListener('click', () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+
+  renderProjMenu();
+  syncSearch();
+  render();
+
+  // ---- 到期提醒：复用现有 app_notification 通知机制 ----
+  // 对应文档 §5.3：服务端 worker 到期写一条 notifications（kind=app, event_type=todo_due），
+  // StoreNotification 里已有的 broadcastAppNotification 推 app_notification 事件 →
+  // App.vue 现有分支弹完成卡片、useGlobalEvents 失焦时出浏览器通知。不新增 kind、不新增事件。
+  const dueNotifs = [];   // 通知中心里跟待办有关的行（新→旧）
+
+  function pushDueNotification(t, dueDate) {
+    const notif = {
+      eventId: `todo_due:${t.id}:${dueDate}`,
+      title: '待办到期：' + t.title,
+      body: t.detail || '',
+      dueDate,
+      todoId: t.id,
+      at: '刚刚',
+    };
+    dueNotifs.unshift(notif);
+    $('notifDot').style.display = '';
+    renderNotifRows();
+    showDuePopover(notif);
+    return notif;
+  }
+
+  function showDuePopover(notif) {
+    const card = document.createElement('div');
+    card.className = 'pop-card';
+    card.innerHTML = `
+      <div class="glyph">${CHECKBOX}</div>
+      <div class="main">
+        <div class="head"><span class="kind-badge">应用</span><span class="chip">待办到期</span></div>
+        <div class="title">${esc(notif.title)}</div>
+        ${notif.body ? `<div class="body">${esc(notif.body)}</div>` : ''}
+      </div>
+      <button class="close" title="关闭">${X_ICON}</button>`;
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.close')) { card.remove(); return; }
+      card.remove();
+      // app kind 的完成卡片点了就是切到通知中心（跟现有 app_notification 一样）
+      $('notifPanel').hidden = false;
+      toast('（原型）打开通知中心');
+    });
+    $('popStack').appendChild(card);
+    // 5 秒自动消失，跟完成卡片一致
+    setTimeout(() => card.remove(), 5000);
+  }
+
+  function renderNotifRows() {
+    const rows = $('notifRows');
+    if (!dueNotifs.length) {
+      rows.innerHTML = '<div style="padding:22px;text-align:center;color:var(--text-muted);font-size:12.5px">还没有待办到期通知。</div>';
+      return;
+    }
+    rows.innerHTML = dueNotifs.map((n) => `<div class="notif-row" data-id="${n.todoId}">
+      <div class="glyph">${CHECKBOX}</div>
+      <div style="flex:1;min-width:0">
+        <div class="n-title">${esc(n.title)}<span class="chip">待办到期</span></div>
+        ${n.body ? `<div class="n-body">${esc(n.body)}</div>` : ''}
+        <div class="n-meta">应用 · 截止 ${n.dueDate} · ${n.at}</div>
+      </div>
+    </div>`).join('');
+  }
+  $('notifRows').addEventListener('click', (e) => {
+    const row = e.target.closest('.notif-row');
+    if (!row) return;
+    // app kind 的行没有可跳的目标：点了就收起面板（跟现有行为一致）
+    $('notifPanel').hidden = true;
+    toast('（原型）app kind 行没有跳转目标');
+  });
+
+  $('notifBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('notifPanel').hidden = !$('notifPanel').hidden;
+  });
+  $('notifPanel').addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => { $('notifPanel').hidden = true; });
+
+  // 原型里的「今天」是 12-25：id 2（今天到期）与 id 1（已过期）该提醒，
+  // id 4 已完成不提醒，id 3 还没到。演示里只挑未完成且 due <= 今天的。
+  function simulateDue() {
+    const due = todos.filter((t) => t.status === 'open' && t.due && t.due <= TODAY);
+    if (!due.length) { toast('没有到期的待办'); return; }
+    let fired = 0;
+    for (const t of due) {
+      const eventId = `todo_due:${t.id}:${t.due}`;
+      if (dueNotifs.some((n) => n.eventId === eventId)) continue; // event_id UNIQUE：同一截止日期只提醒一次
+      pushDueNotification(t, t.due);
+      fired++;
+    }
+    toast(fired ? `已提醒 ${fired} 条（同一截止日期不重复弹）` : '今天到期的都已经提醒过了');
+  }
+  $('simDueBtn').addEventListener('click', simulateDue);
+  // 进页面时自动演示一次：相当于服务端启动后立刻先查一遍
+  setTimeout(simulateDue, 400);
+</script>
+</body>
+</html>

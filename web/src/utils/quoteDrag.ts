@@ -128,6 +128,27 @@ export function taskDragPayload(task: { id: number; name?: string }): QuoteDragP
 }
 
 /**
+ * Build the payload for a todo item.
+ *
+ * `todo` is the locator (opens the todo tab and expands the row). The label is
+ * the todo title, which is what the user recognises in the list.
+ */
+export function todoDragPayload(todo: { id: number; title?: string }): QuoteDragPayload | null {
+  const id = Number(todo?.id)
+  if (!id) return null
+  const title = (todo?.title || '').trim()
+  return {
+    text: '',
+    filePath: title || `#${id}`,
+    language: 'todo',
+    startLine: 0,
+    endLine: 0,
+    sourceKind: 'selection',
+    locators: { todo: String(id) },
+  }
+}
+
+/**
  * Build the payload for an issue / pull request.
  *
  * `url` is the locator and also the drawer's jump target (the forge object lives

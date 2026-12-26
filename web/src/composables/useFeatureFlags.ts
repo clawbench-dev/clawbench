@@ -173,6 +173,7 @@ export function useFeatureFlags() {
     terminalEnabled: useFeatureFlag('terminal.enabled'),
     kbEnabled: useFeatureFlag('kb.enabled'),
     tasksEnabled: useFeatureFlag('tasks.enabled'),
+    todosEnabled: useFeatureFlag('todo.enabled'),
     shareEnabled: useFeatureFlag('share.enabled'),
     shareAllowFiles: useFeatureFlag('share.allow_files'),
     shareAllowSessions: useFeatureFlag('share.allow_sessions'),

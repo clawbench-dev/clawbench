@@ -1,5 +1,6 @@
 import {
   Clock,
+  ListTodo,
   GitCommit,
   GitPullRequest,
   Link as LinkIcon,
@@ -32,6 +33,7 @@ import type { QuoteDisplayType } from '@/utils/quoteItem'
  */
 export const QUOTE_TYPE_ICON: Record<QuoteDisplayType, unknown> = {
   task: Clock,
+  todo: ListTodo,
   exec: ListChecks,
   diff: GitCommit,
   pipeline: PlayCircle,
@@ -55,6 +57,7 @@ export const QUOTE_TYPE_ICON: Record<QuoteDisplayType, unknown> = {
  */
 export const QUOTE_TYPE_LABEL_KEY: Record<QuoteDisplayType, string> = {
   task: 'quoteBar.typeTask',
+  todo: 'quoteBar.typeTodo',
   exec: 'quoteBar.typeExec',
   diff: 'quoteBar.typeDiff',
   pipeline: 'quoteBar.typePipeline',

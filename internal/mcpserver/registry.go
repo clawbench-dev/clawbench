@@ -192,6 +192,7 @@ const (
 	GroupKB       = "kb"       // 知识库：检索 + 写入
 	GroupUsage    = "usage"    // 用量与花费
 	GroupTask     = "task"     // 定时任务（含事件任务要先查的仓库绑定）
+	GroupTodo     = "todo"     // 待办：列出 / 新建 / 修改 / 删除
 	GroupWorkflow = "workflow" // 工作流：流程的读写与检查
 	GroupAgent    = "agent"    // 专家（含模型提供商清单）
 	GroupSkill    = "skill"    // 技能：来源、同步与写入
@@ -207,7 +208,7 @@ const (
 // Groups 返回分组顺序，也是设置页弹窗里的展示顺序。
 func Groups() []string {
 	return []string{
-		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupWorkflow, GroupAgent, GroupSkill,
+		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupTodo, GroupWorkflow, GroupAgent, GroupSkill,
 		GroupMemory, GroupMCP, GroupProfile, GroupSecret, GroupDevice, GroupProxy,
 		GroupBrowser,
 	}
@@ -253,6 +254,12 @@ var toolMetas = map[string]toolMeta{
 	"create_task":       {Label: "新建定时任务", Group: GroupTask},
 	"update_task":       {Label: "修改定时任务", Group: GroupTask},
 	"delete_task":       {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
+
+	// ---- 待办（独立插件 todo）：记「以后要处理的事」，记忆装不下的长内容 ----
+	"list_todos":  {Label: "列出待办", Group: GroupTodo, ReadOnly: true},
+	"add_todo":    {Label: "新建待办", Group: GroupTodo},
+	"update_todo": {Label: "修改待办", Group: GroupTodo},
+	"delete_todo": {Label: "删除待办", Group: GroupTodo, NeedsConfirm: true},
 
 	// ---- 专家：含模型提供商清单（唯一用途是给 update_agent 的 provider_id 查 id） ----
 	// ---- 工作流：流程的读写与检查 ----

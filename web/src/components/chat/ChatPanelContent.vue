@@ -1244,7 +1244,7 @@ const toast = useToast()
 // 任务 / 分享 master switches. A quoted task and a finished conversation stay
 // readable history; only the jump / publish entries they gate are refused while
 // the feature is off.
-const { tasksEnabled, forgeEnabled } = useFeatureFlags()
+const { tasksEnabled, todosEnabled, forgeEnabled } = useFeatureFlags()
 // Conversation links only: the per-kind share switches for files/meetings must
 // not block sharing a session.
 const sessionShareAllowed = useShareKindAllowed('sessions')
@@ -1610,6 +1610,7 @@ async function jumpToQuoteSource(q) {
         openUrl: (url) => openExternalUrl(url),
         forgeEnabled: () => forgeEnabled.value,
         tasksEnabled: () => tasksEnabled.value,
+        todosEnabled: () => todosEnabled.value,
         notifyDisabled: () => notifyFeatureDisabled(),
         openSession: (sessionId, messageId) => {
             // Parked in module state because the session may still have to load,

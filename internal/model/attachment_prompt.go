@@ -211,6 +211,7 @@ const ItemImagesPrefix = "[Images: "
 var locatorKeyOrder = []string{
 	"commit",
 	"task",
+	"todo",
 	"session",
 	"message",
 	"execution",

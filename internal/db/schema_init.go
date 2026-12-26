@@ -1446,6 +1446,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.NotificationsDDL); err != nil {
 		return fmt.Errorf("failed to create notifications table: %w", err)
 	}
+	if _, err := store.WriteExec(dbschema.TodosDDL); err != nil {
+		return fmt.Errorf("failed to create todos table: %w", err)
+	}
 	// notifications.subject_id: the ONE subject identity column. The per-kind
 	// columns this replaced (session_id / task_id / forge_item_key /
 	// meeting_token / mail_message_id) are migrated into it and dropped here;

@@ -56,6 +56,7 @@ import (
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
+	plugtodo "clawbench/internal/plugin/todo"
 	"clawbench/internal/plugins"
 	"clawbench/internal/portregistry"
 	"clawbench/internal/push/common"
@@ -1969,6 +1970,27 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 待办到期提醒走现有的应用通知路径：写入 notifications（kind=app、
+	// event_type=todo_due），广播与 IM 推送由 StoreNotification 自己完成。
+	plugtodo.SetNotifier(func(n plugtodo.DueNotice) bool {
+		return service.StoreNotification(service.NotificationRecord{
+			EventID:   n.EventID,
+			Kind:      service.NotificationKindApp,
+			EventType: n.EventType,
+			Title:     n.Title,
+			Body:      n.Body,
+			ProjectID: n.ProjectID,
+			SubjectID: n.SubjectID,
+		})
+	})
+	// 确认弹窗里要写清删的是哪条待办（「待办「xxx」」）。
+	confirm.SetTodoTitleLookup(func(id int64) (string, error) {
+		t, err := plugtodo.GetTodoTitle(id)
+		if err != nil {
+			return "", err
+		}
+		return t, nil
+	})
 	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。
 	confirm.SetKBCollectionLookup(func(id int64) (string, bool) {
 		c, err := kb.GetCollection(id)

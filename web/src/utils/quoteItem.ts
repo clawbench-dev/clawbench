@@ -110,6 +110,8 @@ export const QUOTE_LOCATOR_KEYS = {
   commit: 'commit',
   /** Scheduled task id a task quote came from. */
   task: 'task',
+  /** Todo id a todo quote came from (待办模块). */
+  todo: 'todo',
   /** Chat session id a message/session quote came from. */
   session: 'session',
   /** DB chat-message id the quote was taken from (scroll-to-message). */
@@ -359,6 +361,7 @@ export function toFileEntry(q: QuoteItem): FileEntry {
  */
 export type QuoteDisplayType =
   | 'task'      // scheduled task
+  | 'todo'      // 待办（todo 模块）
   | 'exec'      // one task execution/run
   | 'diff'      // git commit diff
   | 'pipeline'  // CI pipeline run
@@ -385,6 +388,7 @@ const TYPE_MARKER_LANGUAGE: Record<string, QuoteDisplayType> = {
   'pipeline': 'pipeline',
   'task-exec': 'exec',
   'task': 'task',
+  'todo': 'todo',
   'diff': 'diff',
   'pr': 'pr',
   'issue': 'issue',
@@ -410,6 +414,7 @@ export function resolveQuoteType(q: Pick<QuoteItem,
   if (locatorOf(q, 'meeting')) return 'meeting'
   if (locatorOf(q, 'mail')) return 'mail'
   if (locatorOf(q, 'execution')) return 'exec'
+  if (locatorOf(q, 'todo')) return 'todo'
   if (locatorOf(q, 'task')) return 'task'
   // A CI run carries both its address and the commit it built; a git diff only
   // has the commit. That is what separates the two.

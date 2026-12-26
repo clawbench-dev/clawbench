@@ -266,7 +266,7 @@ export const NOTIFICATION_SPECS = {
     // own domain, and the row is only the log line it asked us to keep.
     // Returning false makes the panel say so instead of opening a dead target.
     // The live popup for this kind opens the log itself (see CompletionPopover).
-    eventLabels: {},
+    eventLabels: { todo_due: 'notifications.event.todoDue' },
     tone: 'info',
     eventIcon: Boxes,
     open: () => false,

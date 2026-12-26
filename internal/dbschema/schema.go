@@ -430,6 +430,25 @@ CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at
 CREATE INDEX IF NOT EXISTS idx_notifications_filter ON notifications(project_id, kind, created_at);
 `
 
+const TodosDDL = `
+CREATE TABLE IF NOT EXISTS todos (
+	id                INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id        INTEGER NOT NULL DEFAULT 0,
+	title             TEXT NOT NULL,
+	detail            TEXT NOT NULL DEFAULT '',
+	status            TEXT NOT NULL DEFAULT 'open',
+	due_date          TEXT NOT NULL DEFAULT '',
+	source_session_id TEXT NOT NULL DEFAULT '',
+	source_message_id INTEGER NOT NULL DEFAULT 0,
+	source_agent_id   TEXT NOT NULL DEFAULT '',
+	created_at        TEXT NOT NULL,
+	updated_at        TEXT NOT NULL,
+	done_at           TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_todos_project_status
+	ON todos(project_id, status, created_at DESC, id DESC);
+`
+
 const ProjectForgesDDL = `
 CREATE TABLE IF NOT EXISTS project_forges (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,

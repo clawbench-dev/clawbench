@@ -1,0 +1,36 @@
+# 待办（Todo）
+
+平台自带的待办模块：左侧栏一个页签，按项目分开；有独立的总开关 `todo.enabled`、四个内置 MCP 工具，到期有通知提醒。设计文档见 [`docs/plans/2026-12-25-todo-module-design.md`](../../plans/2026-12-25-todo-module-design.md)。
+
+## 为什么单独做
+
+记忆只装一句话（80 字硬上限，且每轮提示词都要注入），装不下的待办写进这里；定时任务是「到点自动跑 AI」，跟「记一条以后要处理的事」不是一回事。`hosted-apps-dev/todo-app` 是应用中心的示例应用，不是平台自带功能。
+
+## 数据与接口
+
+表 `todos`（见 [数据库表结构](../database.md#todos待办)）；HTTP 接口 `/api/todos`（GET 列表 / POST 新建）与 `/api/todos/{id}`（GET / PATCH / DELETE），规格在 `internal/api/openapi.yaml`。
+
+- 按项目分开（`project_id`）；`GET /api/todos?project=` 传项目路径，缺省 = 全部项目，未知项目返回空列表。
+- `status`：`open` / `done`；`q`：搜索标题或说明（不区分大小写，`%`/`_`/`\` 转义），传了 `q` 就忽略 `status`。
+- `dueDate` 可选，只到日（`YYYY-MM-DD`，服务器本地时区）；`PATCH` 传空串表示清掉截止日期。
+- 响应带 `openCount`（页签角标用）。
+
+## 总开关
+
+`todo.enabled`（默认 `true`）：关掉 → 页签消失、`/api/todos*` 返回 409 `TodoDisabled`、到期提醒 worker 停下；已存数据保留。
+
+## 到期提醒
+
+后台 worker（`internal/plugin/todo/reminder.go`）每 60 秒扫一次 `status='open' AND due_date <= 今天` 的待办，往已有的 `notifications` 表写一条（`kind=app`、`event_type=todo_due`、`event_id=todo_due:<id>:<due_date>`）。**复用现有 app_notification 通知机制**：不新增 kind、不新增 WS 事件；应用内完成卡片、浏览器/系统通知、IM 推送、通知中心列表都是现成的。`event_id` UNIQUE 保证同一截止日期只提醒一次；改了截止日期会重新提醒；已完成的不提醒。
+
+## 内置 MCP 工具
+
+分组 `todo`：`list_todos`（只读）、`add_todo`、`update_todo`、`delete_todo`（需确认，弹窗显示待办标题）。工具只转发到 `/api/todos`，规则留在服务端一处。`memory_write` 的说明与夜间整理提示词都写明：内容多、要分步、以后才处理的用待办记，不要压进记忆。
+
+## 前端
+
+- 左栏页签 `web/src/plugins/todo/`（`order: 52`，图标 `ListTodo`，角标是当前项目未完成数）。
+- 面板 `web/src/components/todo/TodoPanel.vue`：项目筛选（含「全部项目」）、搜索框（命中高亮）、未完成/已完成分段；每条可勾完成、展开说明（**Markdown 渲染**）、编辑、删除、引用到对话。
+- 新建/编辑走现成的 `BottomSheet`（窄屏底部抽屉、宽屏自动居中模态框）。
+- 拖进右侧对话区或点引用按钮都能引用到对话：payload 与定时任务同一套（`language: 'todo'`、`locators: { todo: <id> }`），引用卡「跳转到来源」回待办页签并展开该条。
+- 通知中心里 kind 仍是 `app`，`event_type=todo_due` 显示为「待办到期」。

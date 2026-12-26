@@ -584,6 +584,9 @@ WebDAVListingParent: Parent directory
 WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
+TodoDisabled: the todo list is disabled
+TodoNotFound: Todo not found
+TodoIdInvalid: invalid todo id
 ShareDisabled: sharing is disabled
 SelfImproveDisabled: the self-improvement feature is disabled
 SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes

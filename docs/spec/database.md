@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **67 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **68 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -876,6 +876,27 @@ UNIQUE：`idx_project_forges_path(project_id)`、索引 `idx_project_forges_repo
 索引：`idx_notifications_created(created_at DESC, id DESC)`、`idx_notifications_event UNIQUE(event_id)`、`idx_notifications_filter(project_id, kind, created_at)`
 
 > 早期版本按类型分列（`session_id` / `task_id` / `forge_item_key` / `meeting_token` / `mail_message_id`）。启动迁移会把这些值写进 `subject_id` 并删除旧列；新库直接只有 `subject_id`。
+
+### todos（待办）
+
+待办模块的表，按项目分开（`project_id`）。`due_date` 是 `YYYY-MM-DD` 日期（服务器本地时区解释），空串 = 没设截止日期。到期提醒靠后台 worker 写 `notifications`（`kind=app`、`event_type=todo_due`），不另存提醒状态。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| project_id | INTEGER | NOT NULL | `0` | 项目 id（0 = 全局哨兵） |
+| title | TEXT | NOT NULL | — | 标题（≤ 200 字） |
+| detail | TEXT | NOT NULL | `''` | 说明（Markdown，≤ 4000 字） |
+| status | TEXT | NOT NULL | `'open'` | `open` / `done` |
+| due_date | TEXT | NOT NULL | `''` | 截止日期 `YYYY-MM-DD`，空 = 没设 |
+| source_session_id | TEXT | NOT NULL | `''` | 来源会话 id（可空） |
+| source_message_id | INTEGER | NOT NULL | `0` | 来源消息 id |
+| source_agent_id | TEXT | NOT NULL | `''` | 记下它的专家 id |
+| created_at | TEXT | NOT NULL | — | 创建时间（RFC3339） |
+| updated_at | TEXT | NOT NULL | — | 更新时间 |
+| done_at | TEXT | NOT NULL | `''` | 完成时间（未完成时为空） |
+
+索引：`idx_todos_project_status(project_id, status, created_at DESC, id DESC)`
 
 ### pending_events（待推送事件）
 

@@ -44,6 +44,8 @@ var confirmRules = []Rule{
 	{Method: http.MethodPost, Path: "/api/file/delete", Title: "删除文件"},
 	// 待办是托管应用，删除走应用代理路径；不加这条，delete_todo 就能不弹窗删掉。
 	{Method: http.MethodDelete, Path: "/api/apps/todo-app/api/todos/", Title: "删除待办"},
+	// 待办模块（平台自带插件，不是托管应用）：删除要弹。
+	{Method: http.MethodDelete, Path: "/api/todos/", Title: "删除待办"},
 
 	// —— 发邮件：往外部世界送东西，判断错收不回来 ——
 	{Method: http.MethodPost, Path: "/api/mail/send", Title: "发送邮件"},

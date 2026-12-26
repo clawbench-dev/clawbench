@@ -266,6 +266,7 @@ terminal.max_buffer_mb
 terminal.max_line_bytes
 terminal.max_sessions
 tls.cert_dir
+todo.enabled
 tts.alibaba.api_key
 tts.alibaba.base_url
 tts.alibaba.model

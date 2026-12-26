@@ -568,6 +568,9 @@ WebDAVListingParent: 上一级
 WebDAVListingEmpty: 这个目录是空的
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
+TodoDisabled: 待办功能已关闭
+TodoNotFound: 待办未找到
+TodoIdInvalid: 待办 id 无效
 ShareDisabled: 分享功能已关闭
 SelfImproveDisabled: 自我提升功能已关闭
 SelfImproveBusy: 正在整理中，等这一轮结束再来总结这一段

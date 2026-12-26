@@ -836,7 +836,7 @@ password: 你想要的密码
 
 ### 功能开关关掉之后会发生什么
 
-六个总开关——代码托管 `forge.enabled`、邮件 `mail.enabled`、终端 `terminal.enabled`、知识库 `kb.enabled`、任务 `tasks.enabled`、分享 `share.enabled`——界面入口都在 **设置 → 功能编排**。它们是**服务端**配置：改一次，连这台服务器的所有设备一起变，不是本机偏好。
+七个总开关——代码托管 `forge.enabled`、邮件 `mail.enabled`、终端 `terminal.enabled`、知识库 `kb.enabled`、任务 `tasks.enabled`、分享 `share.enabled`、待办 `todo.enabled`——界面入口都在 **设置 → 功能编排**。它们是**服务端**配置：改一次，连这台服务器的所有设备一起变，不是本机偏好。
 
 关掉之后**不只是隐藏入口**，四件事同时发生：
 

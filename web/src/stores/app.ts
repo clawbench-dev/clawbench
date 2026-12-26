@@ -180,6 +180,9 @@ interface AppState {
     // Task unread count (for dock badge)
     taskUnreadCount: number
 
+    // 待办未完成条数（dock 角标）
+    todoOpenCount: number
+
     // Task running indicator (task is executing)
     taskRunning: boolean
 
@@ -236,6 +239,7 @@ const state = reactive<AppState>({
     recentProjectsMaxCount: 10,
     chatUnreadCount: 0,
     taskUnreadCount: 0,
+    todoOpenCount: 0,
     taskRunning: false,
     taskJustCompleted: false,
     terminalSessionCount: 0,
@@ -382,6 +386,7 @@ function resetProjectState(): void {
     // Chat/task badges
     state.chatUnreadCount = 0
     state.taskUnreadCount = 0
+    state.todoOpenCount = 0
     state.taskRunning = false
     state.taskJustCompleted = false
     state.terminalSessionCount = 0

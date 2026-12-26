@@ -332,7 +332,9 @@ type Config struct {
 	PdfTrans PdfTransConfig `yaml:"pdftrans"`
 	// Browser 是客户端内嵌浏览器页签的总开关（AI 通过内置 MCP 的
 	// browser_* 工具驱动它）。默认开，见 internal/plugin/config/browser.go。
-	Browser  BrowserConfig  `yaml:"browser"`
+	Browser BrowserConfig `yaml:"browser"`
+	// Todo 是待办模块的总开关（独立插件 internal/plugin/todo）。默认开。
+	Todo     TodoConfig     `yaml:"todo"`
 	Workflow WorkflowConfig `yaml:"workflow"` // Workflow engine limits (concurrency, run timeout, cron wait timeout)
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
@@ -1214,6 +1216,15 @@ type RAGConfig struct {
 	BatchSize      int    `yaml:"batch_size"`       // Messages per indexer batch (default: 50)
 	SearchLimit    int    `yaml:"search_limit"`     // Default search result limit (default: 100)
 	SearchPoolSize int    `yaml:"search_pool_size"` // Candidates per search source before RRF fusion (default: 20)
+}
+
+// TodoConfig is the todo-module master switch.
+//
+// Off means: the dock tab is hidden, every /api/todos request is refused with
+// 409 TodoDisabled, and the due-date reminder worker stops. Existing todos are
+// kept — turning the switch back on shows them again.
+type TodoConfig struct {
+	Enabled bool `yaml:"enabled"` // Master switch (default: true)
 }
 
 // KBConfig holds configuration for the knowledge base.

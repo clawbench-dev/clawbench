@@ -117,7 +117,9 @@ func toolsMemory(srv *mcp.Server, gw *Gateway) {
 			"Self-improve > Memory). Use memory_list to see what is already stored. One sentence, at most 80 characters — " +
 			"a memory is injected into every prompt. Scope is always the current project; the user can promote an entry " +
 			"to global. A memory marked pinned=true was locked by the user: do not archive it and do not replace its " +
-			"content. Never store secrets, keys, passwords or long numbers — they are refused.",
+			"content. Never store secrets, keys, passwords or long numbers — they are refused. " +
+			"If the thing to remember is long, has several steps, or is something to handle later, use add_todo instead — " +
+			"a memory is only a one-line statement.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args MemoryWriteArgs) (*mcp.CallToolResult, any, error) {
 		action := strings.ToLower(strings.TrimSpace(args.Action))
 		if action == "" {

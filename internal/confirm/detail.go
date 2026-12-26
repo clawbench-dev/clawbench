@@ -28,6 +28,15 @@ func SetTaskLookup(fn func(id int64) (*model.ScheduledTask, error)) {
 	taskLookup = fn
 }
 
+// todoTitleLookup 由 main 注入，按 id 查待办标题。与 taskLookup 同理：
+// 查不到只是描述不够好，绝不能挡住弹窗。
+var todoTitleLookup func(id int64) (string, error)
+
+// SetTodoTitleLookup 由 main 在启动时调用，注入待办标题查询。
+func SetTodoTitleLookup(fn func(id int64) (string, error)) {
+	todoTitleLookup = fn
+}
+
 // mcpServerNamesLookup 由 main 注入，返回当前配置里的 MCP 服务名。
 // 与 taskLookup 同理：查不到只是描述不够好，绝不能挡住弹窗。
 var mcpServerNamesLookup func() []string
@@ -113,6 +122,11 @@ func Describe(rule Rule, r *http.Request) string { //nolint:gocyclo // many inde
 		if d := describeConnectionScan(r); d != "" {
 			parts = append(parts, d)
 		}
+	case strings.HasPrefix(r.URL.Path, "/api/todos/"):
+		id := shortID(r.URL.Path)
+		if id != "" {
+			parts = append(parts, describeTodo(parseInt64(id), id))
+		}
 	case strings.HasPrefix(r.URL.Path, "/api/self-improve/memory"):
 		if d := describeMemoryWrite(r); d != "" {
 			parts = append(parts, d)
@@ -190,6 +204,16 @@ func kbDocumentLabel(id int64) string {
 		}
 	}
 	return "文档 #" + strconv.FormatInt(id, 10)
+}
+
+// describeTodo 查待办标题；查不到时退回 id。
+func describeTodo(id int64, raw string) string {
+	if todoTitleLookup != nil && id > 0 {
+		if title, err := todoTitleLookup(id); err == nil && title != "" {
+			return "待办「" + title + "」"
+		}
+	}
+	return "待办 #" + raw
 }
 
 // describeTask 查任务名与触发条件；查不到时退回 id。

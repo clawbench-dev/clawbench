@@ -58,6 +58,7 @@
 | `mail` | 邮件 | ✅ | `mail.enabled` |
 | `kb` | 知识库 | ✅ | `kb.enabled` |
 | `tasks` | 定时任务 | ✅ | `tasks.enabled` |
+| `todo` | 待办 | ✅ | `todo.enabled` |
 | `share` | 分享中心 | ✅ | `share.enabled` |
 | `live` | 会议纪要 | ✅ | —（恒开） |
 | `notifications` | 通知中心 | ✅ | —（恒开） |
