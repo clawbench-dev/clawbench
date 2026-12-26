@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -175,4 +177,128 @@ func TestScheduleAutoRenameAfterFirstRun_Gates(t *testing.T) {
 	}
 	ScheduleAutoRenameAfterFirstRun(nil, "做周报")
 	ScheduleAutoRenameAfterFirstRun(&Workflow{ID: "wf_a", NameSource: WorkflowNameSourcePlaceholder}, "   ")
+}
+
+// 手动运行先停在 pending，初始输入是在 /start（StartRunWithInput）时才拿到的：
+// 自动改名必须在这条主路径上触发。
+func TestStartRunWithInput_AutoRenamesPlaceholderWorkflow(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"周报整理"}}]}`))
+	}))
+	defer srv.Close()
+
+	oldCfg := model.ConfigInstance
+	oldEnabled := model.ChatAutoRenameEnabled
+	t.Cleanup(func() {
+		model.ConfigInstance = oldCfg
+		model.ChatAutoRenameEnabled = oldEnabled
+		model.ReplaceProviders(nil)
+	})
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	model.ChatAutoRenameEnabled = true
+
+	require.NoError(t, insertWorkflow(&Workflow{
+		ID: "wf_pending_auto", ProjectID: projectID, Name: "流程 1",
+		Graph: agentGraph("a"), NameSource: WorkflowNameSourcePlaceholder,
+	}))
+
+	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_pending_auto"})
+	require.NoError(t, err)
+	require.Equal(t, RunPending, run.Status)
+	require.NoError(t, StartRunWithInput(run.ID, "帮我把这周的周报整理成三条要点"))
+	waitRunSettled(t, run.ID)
+
+	// 自动改名在后台协程里：轮询等它写回。
+	deadline := time.Now().Add(5 * time.Second)
+	var got *Workflow
+	for time.Now().Before(deadline) {
+		got, err = getWorkflow("wf_pending_auto")
+		require.NoError(t, err)
+		if got != nil && got.Name == "周报整理" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	require.Equal(t, "周报整理", got.Name)
+	require.Equal(t, WorkflowNameSourceAuto, got.NameSource)
+
+	// 运行会话（「流程名 · 第 N 次」）与节点会话（「流程名 · 节点名」）的标题
+	// 一起换成新流程名——否则会话列表里看到的还是旧名，像没改名。
+	// 名字先落库、会话标题紧随其后（同一后台协程），轮询等它跟上。
+	var runTitle, nodeTitle string
+	for time.Now().Before(deadline) {
+		require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, run.SessionID).Scan(&runTitle))
+		_ = store.ReadDB().QueryRow(
+			`SELECT s.title FROM chat_sessions s JOIN workflow_run_nodes n ON n.session_id = s.id WHERE n.run_id = ? LIMIT 1`, run.ID,
+		).Scan(&nodeTitle)
+		if runTitle == "周报整理 · 第 1 次" && nodeTitle == "周报整理 · a" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	require.Equal(t, "周报整理 · 第 1 次", runTitle)
+	require.Equal(t, "周报整理 · a", nodeTitle)
+
+	// 第二次带输入的运行不再改名。
+	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_pending_auto"})
+	require.NoError(t, err)
+	require.NoError(t, StartRunWithInput(run2.ID, "另一个需求"))
+	waitRunSettled(t, run2.ID)
+	got, err = getWorkflow("wf_pending_auto")
+	require.NoError(t, err)
+	require.Equal(t, "周报整理", got.Name)
+}
+
+// 流程改名只动「以旧流程名 · 开头」的会话标题：用户手动改过的会话标题不碰。
+func TestRenameWorkflowSessions_OnlyWorkflowPrefix(t *testing.T) {
+	useWorkflowRunDB(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	run := &Run{ID: "r_t", WorkflowID: "wf_t", ProjectID: projectID, Snapshot: lineGraph("a").normalized(),
+		Status: RunSucceeded, SessionID: "sess_t", StartedAt: now()}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{ID: "n_t", RunID: "r_t", NodeID: "a", NodeName: "澄清", NodeType: "agent", Status: NodeSucceeded, SessionID: "sess_n", ExecSeq: 0}))
+
+	insert := func(id, title string) {
+		_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, 'workflow', ?, 'workflow')`,
+			id, projectID, title)
+		require.NoError(t, err)
+	}
+	insert("sess_t", "流程 1 · 第 2 次")
+	insert("sess_n", "流程 1 · 澄清")
+	insert("sess_custom", "我自己起的名字") // 不在运行/节点会话里，不碰
+
+	renameWorkflowSessions("wf_t", "流程 1", "周报整理")
+
+	title := func(id string) string {
+		var s string
+		require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, id).Scan(&s))
+		return s
+	}
+	require.Equal(t, "周报整理 · 第 2 次", title("sess_t"))
+	require.Equal(t, "周报整理 · 澄清", title("sess_n"))
+	require.Equal(t, "我自己起的名字", title("sess_custom"))
+
+	// 手动改过的运行会话标题（不再以旧流程名开头）不被覆盖。
+	_, err = writeExec(`UPDATE chat_sessions SET title = '手改的标题' WHERE id = 'sess_t'`)
+	require.NoError(t, err)
+	renameWorkflowSessions("wf_t", "周报整理", "第三个名字")
+	require.Equal(t, "手改的标题", title("sess_t"))
+	require.Equal(t, "第三个名字 · 澄清", title("sess_n"))
 }

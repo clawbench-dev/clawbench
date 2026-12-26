@@ -38,6 +38,9 @@ type nodeStart struct {
 	RunSessionID string
 	// WorkflowName 是快照里的流程名（节点会话标题用）。
 	WorkflowName string
+	// WorkflowID 是这条流程的 id：建节点会话时用它读「此刻的」流程名（第一次
+	// 带输入的运行会自动改名，冻结的 WorkflowName 会停在旧名上）。
+	WorkflowID string
 	// ProjectPath 是项目目录（智能体的工作目录）。
 	ProjectPath string
 
@@ -91,10 +94,16 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	nodeSess := st.NodeSessionID
 	created := false
 	if nodeSess == "" {
+		// 标题里的流程名取「此刻的」流程名：第一次带输入的运行会在开跑前自动改名，
+		// 而 st.WorkflowName 是运行创建时冻结的旧名，直接用会让节点会话标题停在旧名上。
+		workflowName := st.WorkflowName
+		if wf, werr := getWorkflow(st.WorkflowID); werr == nil && wf != nil && wf.Name != "" {
+			workflowName = wf.Name
+		}
 		var err error
 		nodeSess, err = service.CreateSessionWithLockedTitle(
 			st.ProjectPath, backend,
-			fmt.Sprintf("%s · %s", st.WorkflowName, st.Node.Name),
+			fmt.Sprintf("%s · %s", workflowName, st.Node.Name),
 			agentID, st.Node.Model, "workflow", store.SessionTypeWorkflowNode,
 		)
 		if err != nil {
