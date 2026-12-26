@@ -1335,7 +1335,8 @@ const forkHostAgentId = ref('')
 /** Pre-selected agent ids for the picker's multi-select buffer. */
 const forkMemberAgentIds = ref([])
 /** modelValue handed to the picker: an array in group mode (the multi-select
- *  buffer) and the current agent id in single mode. */
+ *  buffer) and the current agent id in single mode. 节点视图里默认高亮的是那条
+ *  节点会话的智能体（运行会话自己没有智能体）。 */
 const forkModelValue = computed(() => (forkCreatingGroup.value
   ? forkMemberAgentIds.value
   : (nodeViewActive.value ? nodeSessionState.value.agentId : identity.currentAgentId.value)))
