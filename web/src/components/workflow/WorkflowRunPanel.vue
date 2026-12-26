@@ -1,9 +1,10 @@
 <template>
   <div class="wf-run-panel">
     <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
-         运行级的东西都在这里：状态、进度、无人值守开关、暂停 / 继续 / 取消。
-         进节点视图后只剩「返回全景 + 正在与谁对话」——整条运行的
-         控制不进节点会话。 -->
+         只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+ 两个
+         小东西：最左边的会话列表入口（概览页没有输入栏）、最右端的模式 chip
+         （交互式 / 无人值守，状态位）。查看快照在时间轴顶部，命令在底部
+         WorkflowRunFooter，待开始的输入在时间轴顶部的卡片里。 -->
     <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
       <template v-if="nodeChat">
         <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
@@ -13,6 +14,20 @@
         <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
       </template>
       <template v-else>
+        <!-- 概览页没有输入栏（会话列表胶囊在输入栏里），这里补一个入口：点开
+             会话抽屉，能看列表、切会话、新建。节点视图有自己的输入栏胶囊。 -->
+        <button
+          v-if="!sessionListPinned"
+          type="button"
+          class="wf-run-session-btn"
+          data-action="workflow-session-list"
+          :title="t('chat.actions.actionSession')"
+          :aria-label="t('chat.actions.actionSession')"
+          v-tip
+          @click="$emit('open-session-list')"
+        >
+          <List :size="13" />
+        </button>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
         <span class="wf-run-status-text">{{ statusLabel }}</span>
         <template v-if="run">
@@ -21,65 +36,36 @@
           <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
         </template>
         <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
-        <!-- 等待 / 暂停 / 中断的说明：卡在哪一步、要怎么办。原来在底部操作栏里的
-             那一句，搬到这里（底部整条删掉）。 -->
+        <!-- 等待 / 暂停 / 中断的说明：卡在哪一步、要怎么办。 -->
         <span v-if="waitingHint" class="wf-run-meta wf-run-hint" data-role="workflow-run-hint">{{ waitingHint }}</span>
-        <!-- 无人值守 / 交互式：只管这一次运行。交互模式下每次流转前会停下来等
-             用户确认；打开无人值守后审批自动通过、不再提问、流转不确认。 -->
+        <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
+             同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
         <button
           v-if="run"
           type="button"
-          class="wf-run-mode-toggle"
+          class="wf-run-mode-chip"
           :class="{ 'is-on': unattended }"
           data-action="workflow-unattended"
           :aria-pressed="unattended"
           :disabled="modeBusy || !canToggleMode"
-          :title="unattended ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')"
+          :title="modeTitle"
           :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
           @click="toggleUnattended"
         >
+          <Bot :size="11" />
           {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
         </button>
-        <!-- 暂停 / 继续 / 取消：整条运行的控制。三颗都在这里，底部不再有操作栏。 -->
-        <span v-if="run" class="wf-run-controls">
-          <button
-            v-if="showStart"
-            type="button"
-            class="wf-run-ctl-btn is-primary"
-            data-action="workflow-run-start"
-            :disabled="ctlBusy"
-            @click="doStart"
-          >{{ t('workflow.run.startWithoutInput') }}</button>
-          <button
-            v-if="showResume"
-            type="button"
-            class="wf-run-ctl-btn is-primary"
-            data-action="workflow-run-resume"
-            :disabled="ctlBusy"
-            @click="doResume"
-          >{{ t('workflow.run.resume') }}</button>
-          <button
-            v-if="showPause"
-            type="button"
-            class="wf-run-ctl-btn"
-            data-action="workflow-run-pause"
-            :disabled="ctlBusy"
-            @click="doPause"
-          >{{ t('workflow.run.pause') }}</button>
-          <button
-            v-if="showCancel"
-            type="button"
-            class="wf-run-ctl-btn is-danger"
-            data-action="workflow-run-cancel"
-            :disabled="ctlBusy"
-            @click="doCancel"
-          >{{ t('workflow.run.cancel') }}</button>
-        </span>
       </template>
     </div>
 
     <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
     <template v-if="enabled && !nodeChat">
+      <!-- 待开始：初始输入卡片在时间轴最上方（概览页不再挂聊天输入栏）。 -->
+      <WorkflowRunStartCard
+        v-if="run && run.status === 'pending'"
+        :run="run"
+        @refresh="reload(true)"
+      />
       <RunStructure
         v-if="run"
         class="wf-run-structure"
@@ -104,31 +90,31 @@
  * 列表，并通过默认插槽把现有的消息区放进来。节点发言靠 speaker（节点会话
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
- * 本组件只负责两件事：
- *  - 吸顶状态条：状态、进度、轮次、当前节点与成功/跳过/失败/待执行明细的唯一出处
- *  - 结构视图（RunStructure，静默轮询）
+ * 本组件负责：
+ *  - 吸顶状态条：只读的运行信息 + 模式 chip（交互式 / 无人值守）+ 会话列表入口
+ *  - 结构视图（RunStructure，静默轮询；查看快照在它顶部）
+ *  - 待开始时的初始输入卡片（WorkflowRunStartCard）
  *
- * 底部操作栏（会话列表入口、等待/暂停提示、停止 / 继续 / 取消运行按钮）是
- * 独立的 WorkflowRunFooter，由宿主挂在输入框下面。
+ * 底部命令栏是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
+ * （整块面板的最底部），运行详情经 `run-change` 交过去。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft } from 'lucide-vue-next'
+import { ArrowLeft, Bot, List } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import RunStructure from './RunStructure.vue'
+import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
 import {
-  cancelRun,
   computeProgress,
   getRunBySession,
-  pauseRun,
-  resumeRun,
   runStatusKey,
   runStatusTone,
   setRunUnattended,
-  startPendingRun,
   type WorkflowRun,
 } from './api'
 
@@ -170,12 +156,20 @@ const emit = defineEmits<{
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 查看这次运行冻结的工作流快照（只读画布页）。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
+  /** 打开会话抽屉（概览页没有输入栏，会话列表入口在这里）。 */
+  'open-session-list': []
   'close-node': []
   'run-change': [run: WorkflowRun | null]
 }>()
 
 const { t } = useI18n()
 const TAG = 'WorkflowRunPanel'
+
+// 宽屏且会话侧栏已展开时，列表已经在屏幕上，入口按钮藏起来（与输入栏的
+// 会话列表胶囊同一口径：同一个 useSessionSidebar，两边不会打架）。
+const { isWideScreen } = useWideScreenLayout()
+const sessionSidebar = useSessionSidebar()
+const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
 
 const runId = ref<string | null>(null)
 const resolveError = ref(false)
@@ -210,70 +204,21 @@ const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 const waitingInput = computed(() => run.value?.status === 'waiting_input')
 watch(waitingInput, (v) => emit('waiting-change', v), { immediate: true })
 
-// ── 运行级控制：无人值守开关 + 暂停 / 继续 / 取消 ──
-//
-// 全部放在状态条上（运行级的归属地），进节点视图后不显示。无人值守只管
-// 这一次运行：下一次手动运行回到交互式，定时触发默认就是无人值守。
+// ── 状态位：交互式 / 无人值守（只管这一次运行，在状态条右端） ──
 const unattended = computed(() => run.value?.unattended === true)
 /** 已结束的运行不能再切模式。 */
 const canToggleMode = computed(() => !!run.value && !isTerminalStatus(run.value.status))
 const modeBusy = ref(false)
-const ctlBusy = ref(false)
-
-/** 还没开始跑（等用户填初始输入）：状态条上给一个「不填，直接开始」。 */
-const showStart = computed(() => run.value?.status === 'pending')
-
-async function doStart() {
-  const r = run.value
-  if (!r || ctlBusy.value) return
-  ctlBusy.value = true
-  try {
-    await startPendingRun(r.id, '')
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'start run failed', err)
-  } finally {
-    ctlBusy.value = false
-  }
-}
-
-/** 停/继/取消的可显示性：与服务端状态机一致（终态不再有动作）。 */
-const showPause = computed(() => {
-  const s = run.value?.status
-  // 暂停态下「暂停」是打断节点追问，那归节点视图自己的停止按钮；这里只负责整条运行。
-  // 待开始（等用户填初始输入）时没有可暂停的调度：状态条上给的是「不填，直接开始」。
-  return s === 'running' || s === 'waiting_input' || s === 'interrupted'
+const modeTitle = computed(() => {
+  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
+  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
 })
-const showResume = computed(() => {
-  const s = run.value?.status
-  return s === 'paused' || s === 'interrupted'
-})
-const showCancel = computed(() => !!run.value && !isTerminalStatus(run.value.status))
-/** 运行状态的说明条：卡在哪一步、要怎么办（原来在底部操作栏，现在并进状态条）。 */
-const waitingHint = computed(() => {
-  const r = run.value
-  if (!r) return ''
-  if (r.status === 'waiting_input') {
-    if (props.nodeChat) {
-      return r.currentNode ? t('workflow.run.waitingInputAt', { node: r.currentNode }) : t('workflow.run.waitingInput')
-    }
-    return r.currentNode
-      ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
-      : t('workflow.run.waitingInputOverviewNoNode')
-  }
-  if (r.status === 'pending') return t('workflow.run.pendingHint')
-  if (r.status === 'paused') return t('workflow.run.pausedHint')
-  if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
-  return ''
-})
-
 function isTerminalStatus(s: string | undefined): boolean {
   return s === 'succeeded' || s === 'failed' || s === 'cancelled'
 }
-
 async function toggleUnattended() {
   const r = run.value
-  if (!r || modeBusy.value) return
+  if (!r || modeBusy.value || !canToggleMode.value) return
   modeBusy.value = true
   try {
     await setRunUnattended(r.id, !unattended.value)
@@ -282,48 +227,6 @@ async function toggleUnattended() {
     appLog.w(TAG, 'toggle unattended failed', err)
   } finally {
     modeBusy.value = false
-  }
-}
-
-async function doResume() {
-  const r = run.value
-  if (!r || ctlBusy.value) return
-  ctlBusy.value = true
-  try {
-    await resumeRun(r.id)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'resume run failed', err)
-  } finally {
-    ctlBusy.value = false
-  }
-}
-
-async function doPause() {
-  const r = run.value
-  if (!r || ctlBusy.value) return
-  ctlBusy.value = true
-  try {
-    await pauseRun(r.id)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'pause run failed', err)
-  } finally {
-    ctlBusy.value = false
-  }
-}
-
-async function doCancel() {
-  const r = run.value
-  if (!r || ctlBusy.value) return
-  ctlBusy.value = true
-  try {
-    await cancelRun(r.id)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'cancel run failed', err)
-  } finally {
-    ctlBusy.value = false
   }
 }
 
@@ -353,6 +256,24 @@ watch(
     emit('refresh-history')
   },
 )
+
+/** 运行状态的说明条：卡在哪一步、要怎么办（跟状态、进度一起在吸顶状态条上）。 */
+const waitingHint = computed(() => {
+  const r = run.value
+  if (!r) return ''
+  if (r.status === 'waiting_input') {
+    if (props.nodeChat) {
+      return r.currentNode ? t('workflow.run.waitingInputAt', { node: r.currentNode }) : t('workflow.run.waitingInput')
+    }
+    return r.currentNode
+      ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
+      : t('workflow.run.waitingInputOverviewNoNode')
+  }
+  if (r.status === 'pending') return t('workflow.run.pendingHint')
+  if (r.status === 'paused') return t('workflow.run.pausedHint')
+  if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
+  return ''
+})
 
 const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
@@ -527,59 +448,48 @@ defineExpose({ run, reload, waitingAnswerTarget })
   flex: none;
 }
 
-/* 运行级控制：无人值守开关 + 暂停 / 继续 / 取消。都排在状态条右侧，窄屏会
-   自动换行（状态条本身是 flex-wrap）。 */
-.wf-run-mode-toggle {
+/* 概览页的会话列表入口：纯图标按钮，文字在 v-tip 与 aria-label 里。 */
+.wf-run-session-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: none;
+}
+
+.wf-run-session-btn:hover {
+  color: var(--text-primary);
+}
+
+/* 状态位 chip：交互式 / 无人值守（跟群聊的无人值守 chip 同一套语言）。 */
+.wf-run-mode-chip {
   margin-left: auto;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid var(--border-color);
   background: var(--bg-primary);
   color: var(--text-secondary);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   font-size: var(--font-size-xs);
-  padding: 1px var(--space-2);
+  padding: 1px var(--space-3);
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.wf-run-mode-toggle.is-on {
+.wf-run-mode-chip.is-on {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
 }
 
-.wf-run-mode-toggle:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.wf-run-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-}
-
-.wf-run-ctl-btn {
-  flex: none;
-  border: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-  padding: 1px var(--space-2);
-  cursor: pointer;
-}
-
-.wf-run-ctl-btn.is-primary {
-  border-color: var(--color-primary, #458588);
-  color: var(--color-primary, #458588);
-}
-
-.wf-run-ctl-btn.is-danger {
-  border-color: var(--color-danger, #d33);
-  color: var(--color-danger, #d33);
-}
-
-.wf-run-ctl-btn:disabled {
+.wf-run-mode-chip:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }

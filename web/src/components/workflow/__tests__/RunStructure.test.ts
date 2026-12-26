@@ -50,7 +50,8 @@ function mountStructure(nodeStatus: string) {
 }
 
 describe('RunStructure progress', () => {
-  // 进度 / 分解 / 状态 / 操作统一收在面板顶部的吸顶状态条里，结构视图不再重复一份。
+  // 进度 / 分解 / 状态只在面板顶部的吸顶状态条里，结构视图不再重复一份；
+  // 命令（暂停/继续/取消）在底部命令栏上，也不在这里。
   it('renders no status head, progress count or breakdown of its own', () => {
     const wrapper = mountStructure('running')
     expect(wrapper.find('.wf-structure-head').exists()).toBe(false)
@@ -59,6 +60,26 @@ describe('RunStructure progress', () => {
     expect(wrapper.find('.wf-structure-breakdown').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+  })
+
+  // 查看快照看的是内容，放在时间轴顶部一行工具行（不占底部命令栏）。
+  it('puts the "view snapshot" entry in a tool row above the timeline', () => {
+    const wrapper = mountStructure('running')
+    const btn = wrapper.find('[data-action="workflow-view-snapshot"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('workflow.run.viewSnapshot')
+    expect(wrapper.find('.wf-structure-tools').exists()).toBe(true)
+    expect(wrapper.find('.wf-structure-tools .wf-structure-tool-btn').exists()).toBe(true)
+    // 工具行在时间轴列表前面
+    const tools = wrapper.find('.wf-structure-tools').element
+    const list = wrapper.find('.wf-structure-list').element
+    expect(tools.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('emits open-snapshot with the run and workflow ids', async () => {
+    const wrapper = mountStructure('running')
+    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
+    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'r1', workflowId: 'wf' }]])
   })
 })
 
@@ -106,8 +127,9 @@ describe('RunStructure row layout', () => {
     expect(openBtnRule).toContain('height: calc(28 * var(--dp))')
     expect(openBtnRule).toContain('border: none')
     expect(openBtnRule).toContain('background: none')
-    // 进入会话按钮不再走旧的文字按钮类
-    expect(sfc).not.toContain('class="wf-structure-btn wf-structure-btn-small"\n                  data-action="workflow-open-node"')
+    // 文字按钮那套样式已删干净
+    expect(sfc).not.toContain('.wf-structure-btn-small')
+    expect(sfc).not.toContain('.wf-structure-btn {')
   })
 
   it('renders the open-node button as an icon only, with the label in v-tip and aria-label', () => {
@@ -119,6 +141,9 @@ describe('RunStructure row layout', () => {
     expect(btn.find('svg').exists()).toBe(true)
     expect(btn.attributes('aria-label')).toBe('workflow.run.openNode')
     expect(btn.attributes('title')).toBe('workflow.run.openNode')
+    // 图标是「跳转」那个箭头（与交接卡下一步标签里的图标同款），不再是聊天气泡。
+    expect(btn.find('svg').classes().join(' ')).toContain('lucide-arrow-up-right')
+    expect(btn.find('svg').classes().join(' ')).not.toContain('message-square')
   })
 })
 
@@ -167,25 +192,32 @@ describe('RunStructure output rendering', () => {
     expect(wrapper.find('.wf-output-box').classes()).not.toContain('is-collapsed')
   })
 
-  // 长产出默认折叠，点「展开」看全文、再点「收起」折回去。
-  it('collapses a long output by default and toggles it open and closed', async () => {
+  // 长产出默认折叠，点展开图标看全文、再点收起图标折回去。
+  it('collapses a long output by default and toggles it with a maximize/minimize icon', async () => {
     const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
     const wrapper = mountOutput(long)
     const box = () => wrapper.find('.wf-output-box')
     expect(box().classes()).toContain('is-collapsed')
     const toggle = () => wrapper.find('[data-action="workflow-toggle-output"]')
     expect(toggle().exists()).toBe(true)
-    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    // 纯图标：没有文字，说明在 aria-label / title（v-tip 取 title）。
+    expect(toggle().text()).toBe('')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle().attributes('title')).toBe('workflow.run.expandOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
 
     await toggle().trigger('click')
     expect(box().classes()).not.toContain('is-collapsed')
-    expect(toggle().text()).toBe('workflow.run.collapseOutput')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.collapseOutput')
+    expect(toggle().attributes('title')).toBe('workflow.run.collapseOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-minimize-2')
     // 展开/收起不触发「进入节点会话」
     expect(wrapper.emitted('open-node')).toBeUndefined()
 
     await toggle().trigger('click')
     expect(box().classes()).toContain('is-collapsed')
-    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
   })
 
   // 点卡片本身 = 展开/收起产出，不再直接跳进节点会话；只有「进入会话」按钮才发 open-node。
@@ -264,8 +296,13 @@ describe('RunStructure initial prompt card', () => {
     expect(body().classes()).toContain('is-collapsed')
     const toggle = wrapper.find('[data-action="workflow-toggle-input"]')
     expect(toggle.exists()).toBe(true)
+    // 同样是纯图标（最大化 / 最小化），文字在 aria-label / title 里。
+    expect(toggle.text()).toBe('')
+    expect(toggle.attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-maximize-2')
     await toggle.trigger('click')
     expect(body().classes()).not.toContain('is-collapsed')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-minimize-2')
     await toggle.trigger('click')
     expect(body().classes()).toContain('is-collapsed')
   })

@@ -108,6 +108,8 @@ export interface RunNode {
   error: string
   startedAt: string
   finishedAt: string
+  /** 这一行的来历：空 = 引擎正常执行；'rerun' = 用户点交接卡「从节点重跑」补的那一行。 */
+  origin?: string
 }
 
 export interface WorkflowProgress {

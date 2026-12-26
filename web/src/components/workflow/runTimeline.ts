@@ -7,8 +7,8 @@
  */
 import type { NodeStatus, RunNode, WorkflowGraph } from './api'
 
-export type TimelineLinkKind = 'edge' | 'loop' | 'reject' | 'next'
-export type TimelineLinkTone = 'ok' | 'bad' | 'warning' | 'muted'
+export type TimelineLinkKind = 'edge' | 'loop' | 'reject' | 'rerun' | 'next'
+export type TimelineLinkTone = 'ok' | 'bad' | 'warning' | 'accent' | 'muted'
 
 export interface TimelineLink {
   kind: TimelineLinkKind
@@ -17,6 +17,8 @@ export interface TimelineLink {
   label: string
   /** 走的哪条边；图上没有直接连线时为空。 */
   edgeId: string
+  /** 从节点重跑时的起点节点名（kind='rerun' 用）。 */
+  nodeName?: string
 }
 
 /** 一次执行在时间轴上的位置：记录本身 + 它和上一步之间的链路（第一步为空）。 */
@@ -104,6 +106,13 @@ export function linkBetween(
 ): TimelineLink {
   if (prev.status === 'stale' && next.status !== 'stale') {
     return { kind: 'reject', tone: 'warning', label: '', edgeId: '' }
+  }
+  // 从节点重跑：这一行是引擎手工补的「重跑起点」（origin='rerun'）。不靠图结构猜——
+  // 重跑起点可能恰好和上一行有回边连线（从评审那步回起草改），也可能与并行的
+  // 兄弟节点没有连线，按图判会两头都错。
+  if (next.origin === 'rerun') {
+    const name = graph?.nodes.find((n) => n.id === next.nodeId)?.name || next.nodeName || next.nodeId
+    return { kind: 'rerun', tone: 'accent', label: '', edgeId: '', nodeName: name }
   }
   const edge = (graph?.edges ?? []).find((e) => e.from === prev.nodeId && e.to === next.nodeId)
   if (edge) {

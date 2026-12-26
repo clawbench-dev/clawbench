@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>失败卡片配色：现状 vs 建议（示意）</title>
+<style>
+  :root {
+    --bg: #1d2021;
+    --bg-secondary: #282828;
+    --bg-primary: #32302f;
+    --border: #3c3836;
+    --border-strong: #504945;
+    --text: #ebdbb2;
+    --text-secondary: #d5c4a1;
+    --text-muted: #a89984;
+    --danger: #fb4934;
+    --danger-soft: rgba(251, 73, 52, 0.12);
+    --accent: #83a598;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 40px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  h2 { font-size: 13.5px; color: var(--text-muted); font-weight: 600; margin: 0 0 10px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 820px) { .pair { grid-template-columns: 1fr; } }
+  .col-title { font-size: 12px; margin-bottom: 8px; }
+  .col-title.now { color: var(--danger); }
+  .col-title.next { color: var(--accent); }
+
+  /* 共用：时间轴行 */
+  .tl-row { display: flex; gap: 10px; }
+  .axis { width: 14px; flex: none; display: flex; flex-direction: column; align-items: center; }
+  .line { flex: 1; width: 2px; background: var(--border-strong); }
+  .line.bad { background: var(--danger); }
+  .line.empty { background: transparent; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); flex: none; }
+  .card {
+    flex: 1; min-width: 0; padding: 10px 12px; border-radius: var(--radius);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .name { font-weight: 600; font-size: 13px; }
+  .st { font-size: 11px; display: inline-flex; align-items: center; gap: 3px; }
+  .meta { font-size: 10px; color: var(--text-muted); }
+  .body-text { font-size: 12px; line-height: 1.5; }
+  .open { margin-left: auto; color: var(--accent); font-size: 12px; }
+
+  /* 现状：整块红 */
+  .card.now {
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
+  }
+  .card.now .st, .card.now .body-text { color: var(--danger); }
+
+  /* 建议：中性卡片 + 一条红竖条 + 红色只留在图标/状态字/细边 */
+  .card.next {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+  }
+  .card.next .st { color: var(--danger); }
+  .card.next .body-text { color: var(--text-secondary); }
+
+  /* 顶部 run.error 横幅：现状 vs 建议 */
+  .banner { border-radius: var(--radius); padding: 8px 10px; font-size: 12px; margin-bottom: 12px; }
+  .banner.now { color: var(--danger); border: 1px solid var(--danger); background: var(--bg-secondary); }
+  .banner.next {
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--danger);
+    background: var(--bg-secondary);
+  }
+  .banner.next .lead { color: var(--danger); font-weight: 600; }
+  .note { color: var(--text-muted); font-size: 12px; margin-top: 18px; }
+  .note b { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>失败卡片配色：现状 vs 建议</h1>
+  <p class="sub">暗色主题示意（颜色取项目现有主题变量）。只改「失败」这一种状态，成功 / 跳过 / 运行中不动。</p>
+
+  <div class="pair">
+    <section>
+      <div class="col-title now">现状：整张卡片红底 + 红边 + 红字</div>
+      <div class="banner now">「甲」失败且没有可走的失败分支：内置专家还没配模型提供商，这条消息没有可以发送的地址。请「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 专家 → 这个专家 → 模型提供商」里选它，也可以直接点这条消息顶部的专家头像，一步打开它的配置界面；「甲」没有命中任何出边</div>
+      <div class="tl-row">
+        <div class="axis"><span class="line bad"></span><span class="dot"></span><span class="line empty"></span></div>
+        <div class="card now">
+          <div class="head">
+            <span class="name">甲</span>
+            <span class="st">✕ Failed</span>
+            <span class="open">↗</span>
+          </div>
+          <div class="meta">builtin</div>
+          <div class="body-text">内置专家还没配模型提供商，这条消息没有可以发送的地址。请「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 专家 → 这个专家 → 模型提供商」里选它，也可以直接点这条消息顶部的专家头像，一步打开它的配置界面；「甲」没有命中任何出边</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="col-title next">建议：中性卡片 + 左侧一条红竖条，红色只留在小标记上</div>
+      <div class="banner next"><span class="lead">✕ </span>「甲」失败且没有可走的失败分支：内置专家还没配模型提供商，这条消息没有可以发送的地址。请「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 专家 → 这个专家 → 模型提供商」里选它，也可以直接点这条消息顶部的专家头像，一步打开它的配置界面；「甲」没有命中任何出边</div>
+      <div class="tl-row">
+        <div class="axis"><span class="line bad"></span><span class="dot"></span><span class="line empty"></span></div>
+        <div class="card next">
+          <div class="head">
+            <span class="name">甲</span>
+            <span class="st">✕ Failed</span>
+            <span class="open">↗</span>
+          </div>
+          <div class="meta">builtin</div>
+          <div class="body-text">内置专家还没配模型提供商，这条消息没有可以发送的地址。请「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 专家 → 这个专家 → 模型提供商」里选它，也可以直接点这条消息顶部的专家头像，一步打开它的配置界面；「甲」没有命中任何出边</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <p class="note"><b>改法（3 条 CSS，不动结构）：</b>
+    ① <code>.wf-structure-row[data-status='failed']</code> 去掉 12% 红底，底色回到 <code>--bg-secondary</code>，改左侧 3px 红竖条；边框回到 <code>--border-color</code>。
+    ② <code>.wf-structure-row-error</code> 文字从 <code>--color-danger</code> 改成 <code>--text-secondary</code>（靠上面的 ✕ Failed 和红竖条表达失败，不靠整段红字）。
+    ③ <code>.wf-structure-error</code> 顶部横幅：红边改中性边 + 左红竖条，文字改 <code>--text-secondary</code>，只在开头留一个红 ✕。
+    画布节点（<code>.wf-node.is-failed</code>）是否同步：建议同步，两处同形是这个项目的既定口径（<code>workflow-status.css</code> 注释里写着）。</p>
+</main>
+</body>
+</html>

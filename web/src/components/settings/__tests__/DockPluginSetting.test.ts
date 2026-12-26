@@ -171,7 +171,7 @@ describe('DockPluginSetting', () => {
     // PDF 译文 is a switch on the PDF preview, not a page, so it has no tab
     // either — but it still owns a server master switch.
     expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'pdftrans', 'appcenter'])
-    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(20)
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(21)
   })
 
   // A settings-search hit hands over the plugin ids to narrow to (issue #691:

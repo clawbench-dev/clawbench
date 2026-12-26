@@ -32,9 +32,11 @@
  * "back from the canvas" and "a template was just created" both land on the
  * same, single piece of state; neither child needs to know the other exists.
  */
-import { ref, watch } from 'vue'
+import { inject, ref, watch } from 'vue'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { useNavigationContext } from '@/composables/useNavigationContext'
+import type { BackReason } from '@/composables/useNavigationStateMachine'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 import { openSnapshotRequest, openWorkflowRequest } from './newRequest'
@@ -42,6 +44,9 @@ import { openSnapshotRequest, openWorkflowRequest } from './newRequest'
 const props = defineProps<{ active: boolean }>()
 
 const sessionIdentity = useSessionIdentity()
+// 从运行会话点「查看快照」进来时记着跳转来源；返回先回那一栏（不是画布）。
+const navigation = useNavigationContext()
+const navigateBack = inject<(reason: BackReason) => Promise<boolean>>('navigateBack', async () => false)
 
 const emit = defineEmits<{
   /** A manual run was created: the host should open its session. */
@@ -59,7 +64,7 @@ useFeatureBackHandler(
   'workflow',
   () => props.active && (!!editing.value || !!snapshotRunId.value),
   () => {
-    if (snapshotRunId.value) closeSnapshot()
+    if (snapshotRunId.value) void closeSnapshot()
     else void canvasRef.value?.requestBack?.()
   },
   PRIORITY_PAGE,
@@ -87,15 +92,28 @@ async function openSnapshot(payload: { runId: string; workflowId: string }) {
   }
   snapshotWorkflowId.value = payload.workflowId || editing.value || ''
   snapshotRunId.value = payload.runId
-  // 从快照面板进来时还留着 editing：返回时回到那张流程的画布。
-  if (!editing.value && payload.workflowId) editing.value = payload.workflowId
+  // 只有本来就在这张流程的画布上（历史快照面板）才留着 editing：返回时回到画布。
+  // 从运行会话进来时 editing 留空——返回是回会话（跳转来源），不是回画布。
 }
 
-/** 快照页返回：回到流程画布（有流程 id 时），否则回列表。 */
-function closeSnapshot() {
+/** 快照页返回：有跳转来源（从运行会话的「查看快照」进来）就交给统一的返回
+ *  状态机回那一栏，跟内滑 / 安卓返回键同一条路；没有来源（从画布的历史快照
+ *  面板进来）就回流程画布，没流程 id 时回列表。 */
+async function closeSnapshot() {
   snapshotRunId.value = null
+  if (navigation.hasOrigin.value && await navigateBack('header')) return
   if (!snapshotWorkflowId.value) editing.value = null
 }
+
+// 内滑 / 安卓返回键走的是状态机的「回跳转来源」那一步，不经过 closeSnapshot：
+// 来源被消费掉时把快照页一起收掉，否则窄屏切回会话后再点工作流页签，还会停在
+// 刚才那张只读快照上（宽屏左栏同理）。
+watch(
+  () => navigation.hasOrigin.value,
+  (has, had) => {
+    if (had && !has && snapshotRunId.value) snapshotRunId.value = null
+  },
+)
 
 function onCreated(id: string) {
   editing.value = id

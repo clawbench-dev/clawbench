@@ -217,6 +217,8 @@ type nodeJob struct {
 func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID string) {
 	n := e.nodeByID[nodeID]
 	iter := state.Rounds[nodeID]
+	// 从节点重跑重置过的节点：这次启动把它消费掉（就绪判定回到常规口径）。
+	delete(state.Rerun, nodeID)
 
 	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
 	// 提问 / 重启后继续 = 同一次；循环回边、自动重试 = 新的一次）。
@@ -242,6 +244,13 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		e.streamStepStart(run, n)
 		var err error
 		row, err = e.startNodeRow(n, iter, state)
+		if err == nil && d.sessionID != "" {
+			// 从节点重跑的下游：新记录挂上原来的会话（沿用原会话说）。
+			if uerr := setRunNodeSession(row.ID, row.ExecSeq, d.sessionID, 0); uerr != nil {
+				slog.Warn("workflow: attach previous session to rerun row failed", "node_row", row.ID, "err", uerr)
+			}
+			row.SessionID = d.sessionID
+		}
 		if err != nil {
 			// 连节点记录都写不进去：这一步算失败，按失败出边处理。
 			slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
@@ -591,6 +600,26 @@ func (e *engine) markSkippable(state *runState) bool {
 //   - 有 skipped 上游 → 跳过；
 //   - 只有环边还没判定（轮次 0 的循环入口）→ 先不跳，等回边判定。
 func (e *engine) shouldSkip(state *runState, view map[string]nodeView, id string) bool {
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
+		anyTaken := false
+		for _, edge := range e.idx.in[id] {
+			if e.idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+				continue
+			}
+			src := view[edge.From]
+			if src.status == NodeSkipped {
+				return true
+			}
+			if !src.status.IsSettled() {
+				continue
+			}
+			if state.Verdicts[edge.ID] {
+				anyTaken = true
+			}
+		}
+		return !anyTaken
+	}
 	for _, edge := range e.idx.in[id] {
 		src := view[edge.From]
 		if src.status == NodeSkipped {
@@ -645,6 +674,12 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 		return true
 	}
 	round := state.Rounds[id]
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：这一轮沿前行边重新激活，而且只看**这一波重跑**
+		// 的上游（RerunWave）——别的上游是上一轮的结果，不能让它在重跑的上游
+		// 跑完之前就提前就绪。
+		return e.rerunReady(id, view, state)
+	}
 	for _, edge := range e.idx.in[id] {
 		isBack := e.idx.isBackEdge(edge)
 		// 第 0 轮的回边属于未来的循环（validateGraph 保证至少一个无入边的
@@ -669,6 +704,29 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 	return false
 }
 
+// rerunReady 是 Rerun 节点（被「从节点重跑」重置、还没启动）的就绪判定：
+// 只等来自 RerunWave（这波重跑的起点 + 被重置的下游）的前行入边，全部结束且
+// 至少走通一条才就绪。不在这一波里的上游已经成功、判定还在，不参与等待。
+func (e *engine) rerunReady(id string, view map[string]nodeView, state *runState) bool {
+	anyTaken := false
+	for _, edge := range e.idx.in[id] {
+		if e.idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+			continue
+		}
+		src := view[edge.From]
+		if src.status == NodeSkipped {
+			return false
+		}
+		if !src.status.IsSettled() {
+			return false
+		}
+		if state.Verdicts[edge.ID] {
+			anyTaken = true
+		}
+	}
+	return anyTaken
+}
+
 // canActivateIn 报告节点是否还有机会被激活（决定它会不会被跳过）。
 //
 //   - 入口节点恒可；
@@ -691,6 +749,19 @@ func canActivateIn(idx *graphIndex, id string, state *runState) bool {
 		return true
 	}
 	round := state.Rounds[id]
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
+		for _, edge := range idx.in[id] {
+			if idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+				continue
+			}
+			taken, judged := state.Verdicts[edge.ID]
+			if taken || !judged {
+				return true
+			}
+		}
+		return false
+	}
 	for _, edge := range idx.in[id] {
 		if round == 0 && idx.isBackEdge(edge) {
 			continue
@@ -716,9 +787,16 @@ func (e *engine) streamSkippedNode(id string) {
 }
 
 // skipNode 把节点标 skipped（跳过仍可被后续回边重新激活）。
+//
+// 一并清掉这个节点的「重跑 / 续跑 / 人工补充」标记：它们描述的是**这一次**
+// 待启动的上下文，节点既然被跳过（这一轮不跑），留着会让它之后被回边重新
+// 激活时仍按重跑口径判就绪（永远不就绪、被当成落选），或错用重跑的短提示词。
 func (e *engine) skipNode(state *runState, id string) {
 	state.NodeStatuses[id] = NodeSkipped
 	e.countNode(state, id)
+	delete(state.Rerun, id)
+	delete(state.Resume, id)
+	delete(state.Manual, id)
 	for _, edge := range e.idx.out[id] {
 		if _, ok := state.Verdicts[edge.ID]; !ok {
 			state.Verdicts[edge.ID] = false
@@ -903,6 +981,8 @@ func resumeOpening(reason string) string {
 		return "继续这一步。用户已回答你的提问，回答如下："
 	case "chat":
 		return "继续这一步。用户看了你的产出后接着说（按它改，改完再交出一张交接卡）："
+	case "rerun":
+		return "上游的交接内容变了（见下面的「人工补充」），请在原有成果基础上更新这一步，改完交出一张新的交接卡："
 	default:
 		return "请从刚才中断的位置继续执行。"
 	}
@@ -954,6 +1034,11 @@ func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	if store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID) {
 		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
 		return launchDecision{}
+	}
+	if reason == "rerun" {
+		// 从节点重跑的下游：这是新的一轮（新记录行），但沿用原来的会话。
+		// 原记录已经成功，不能复用（resumeRunNode 只认未结束的行）。
+		return launchDecision{sessionID: row.SessionID, resumeReason: reason}
 	}
 	return launchDecision{sessionID: row.SessionID, resumeReason: reason, row: row}
 }
@@ -1008,6 +1093,7 @@ func (e *engine) startNodeRow(n Node, iter int, state *runState) (*RunNode, erro
 		return nil, err
 	}
 	state.NodeStatuses[n.ID] = NodeRunning
+	runUpdateBroadcaster(e.runID)
 	return row, nil
 }
 

@@ -2875,11 +2875,12 @@ func SetWorkflowCardAnswerHook(fn func(sessionID, content string) bool) {
 
 // WorkflowHandoffHook 把节点会话里交接卡（handoff）的「提交到下一步」交给
 // 工作流引擎：那一步的产出就是卡里的交接内容、走向就是卡里的 routes，节点
-// 随之收尾并判定出边。返回 true 表示已由工作流引擎接管。
-var WorkflowHandoffHook func(sessionID, cardID string) bool
+// 随之收尾并判定出边（或从这一步重跑）。返回空串表示已接受；非空串是拒绝
+// 原因（给用户看，调用方回 409 且不落结算行）。
+var WorkflowHandoffHook func(sessionID, cardID string) string
 
 // SetWorkflowHandoffHook installs the hook from the workflow plugin's init().
-func SetWorkflowHandoffHook(fn func(sessionID, cardID string) bool) {
+func SetWorkflowHandoffHook(fn func(sessionID, cardID string) string) {
 	WorkflowHandoffHook = fn
 }
 

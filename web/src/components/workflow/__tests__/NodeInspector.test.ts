@@ -108,23 +108,27 @@ describe('NodeInspector', () => {
     const wrapper = mountInspector()
     const tabs = wrapper.findAll('.segmented-tab')
     expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
-    // 基础页：名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问 / 交接前问我。
+    // 基础页：名称 / 专家 / 提示词 / 允许提问 / 交接前问我。
     // 两个开关都是节点级配置（「允许提问」缺省开、「交接前问我」缺省关）。
     const basic = wrapper.html()
-    expect(basic).toContain('workflow.node.thinkingEffort')
-    expect(basic).toContain('workflow.node.mode')
     expect(basic).toContain('workflow.node.allowQuestion')
     expect(basic).toContain('workflow.node.allowQuestionHint')
     expect(basic).toContain('workflow.node.confirmBeforeHandoff')
     expect(basic).toContain('workflow.node.confirmBeforeHandoffHint')
-    // 能力与执行设置不在基础页
+    // 能力、模型 / 思考深度 / 模式与执行设置不在基础页
     expect(basic).not.toContain('workflow.node.capabilities')
     expect(basic).not.toContain('workflow.node.execSection')
+    expect(basic).not.toContain('workflow.node.model')
+    expect(basic).not.toContain('workflow.node.thinkingEffort')
+    expect(basic).not.toContain('workflow.node.mode')
 
     await tabs[1].trigger('click')
     const advanced = wrapper.html()
     expect(advanced).toContain('workflow.node.capabilities')
     expect(advanced).toContain('workflow.node.execSection')
+    expect(advanced).toContain('workflow.node.model')
+    expect(advanced).toContain('workflow.node.thinkingEffort')
+    expect(advanced).toContain('workflow.node.mode')
     expect(advanced).not.toContain('workflow.node.allowQuestion')
     expect(advanced).not.toContain('workflow.node.confirmBeforeHandoff')
   })

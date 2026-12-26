@@ -61,8 +61,8 @@ function edge(id: string, from: string, to: string, extra: Record<string, unknow
 }
 
 /**
- * 点「运行」→ 进入运行会话（待开始）→ 点状态条上的「不填，直接开始」。
- * 初始输入现在填在运行会话的输入框里；不填就点这颗按钮开跑。
+ * 点「运行」→ 进入运行会话（待开始）→ 在时间轴顶部的输入卡片里点「开始运行」
+ * （输入框留空 = 不填直接开始）。
  */
 async function clickRun(page: { locator: (sel: string) => any }) {
   await page.locator('[data-action="workflow-run"]').click()
@@ -324,6 +324,37 @@ test.describe('Workflow P3 — handoff card', () => {
     await card.locator('[data-action="workflow-handoff-submit"]').click()
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
     await expect(page.getByText('收尾', { exact: true }).first()).toBeVisible({ timeout: 10000 })
+  })
+
+  test('the handoff card names the next step and the footer link opens that step', async ({ page }) => {
+    const name = `E2E 交接查看下一步 ${Date.now()}`
+    await createFlow(name, HANDOFF_GRAPH)
+    await startFlow(page, name)
+
+    // 先让下一步（收尾）真的跑一遍，它才有自己的会话可跳。
+    const card = page.locator('[data-role="workflow-handoff-card"]').first()
+    await expect(card).toBeVisible({ timeout: 40000 })
+    await card.locator('[data-action="workflow-handoff-submit"]').click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
+
+    // 回到「执行」那一步的会话里看这张交接卡：卡片写的是下一步的名字（收尾），不是边 id。
+    await page.locator('[data-action="workflow-open-node"]').first().click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「执行」对话/, { timeout: 15000 })
+    await expect(card.locator('.handoff-next-link')).toContainText('收尾')
+    await expect(card.locator('.handoff-next-link')).not.toContainText('e1')
+
+    // 跳转入口在底部条的「下一步」文字链接里（带小跳转箭头），没有独立的箭头按钮。
+    expect(await card.locator('.handoff-next-btn').count()).toBe(0)
+    await expect(card.locator('.handoff-foot .handoff-next-label')).toHaveText(/下一步|Next step/)
+    const link = card.locator('.handoff-next-link')
+    await expect(link).toBeVisible()
+    await expect(link.locator('.handoff-next-jump')).toBeVisible()
+    await expect(link).toHaveAttribute('title', /查看下一步|View next step/)
+    await expect(link).toHaveAttribute('aria-label', /查看下一步|View next step/)
+
+    // 点链接跳到下一步（收尾）的会话。
+    await link.click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「收尾」对话/, { timeout: 15000 })
   })
 
   test('a node without the switch submits its handoff card automatically', async ({ page }) => {

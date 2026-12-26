@@ -61,6 +61,7 @@
       @load-more="handleLoadMore"
       @task-card-click="(taskId) => $emit('task-card-click', taskId)"
       @open-app="(appId) => $emit('open-app', appId)"
+      @open-session="openWorkflowNodeSession"
       @send-message="handleToolSendMessage"
       @render-flush="handleRenderFlush"
       @resume-session="handleResumeSession"
@@ -245,7 +246,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode || workflowAwaitingInput)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="nodeViewActive ? nodeSessionRunning : loading"
@@ -330,8 +331,16 @@
       @node-session-config="patchNodeSessionSettings"
     />
 
-    <!-- 运行会话没有底部操作栏了：会话列表入口在 ActionBar，暂停 / 继续 / 取消
-         与无人值守开关都在顶部吸顶状态条（WorkflowRunPanel）。 -->
+    <!-- 工作流运行概览的底部命令栏：整块面板的最底部（节点会话的输入栏在上面）。
+         只放命令——暂停 / 继续 / 取消运行；终态没有命令时整条不显示。查看快照在
+         时间轴顶部，交互式 / 无人值守在顶部状态条，待开始的输入在时间轴顶部卡片。 -->
+    <WorkflowRunFooter
+      v-if="isWorkflowSession"
+      :run="workflowRun"
+      :node-chat="workflowNode"
+      @open-snapshot="onOpenSnapshot"
+      @refresh="onWorkflowFooterRefresh"
+    />
 
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
@@ -523,11 +532,17 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
-import { answerQuestion, chatWithNode, startPendingRun } from '@/components/workflow/api'
+import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
+import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
+// 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
+const WorkflowRunFooter = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -894,7 +909,7 @@ let nodeSessionSeq = 0
  *
  * 看的是运行详情里那次执行的状态，不是 runningSessions：节点轮不走
  * session_update 的 completed 广播，runningSessions 里会一直留着「运行中」。
- * 运行详情每 3 秒轮询一次，状态是准的。
+ * 运行详情跟着后端的 workflow_run_update 事件刷新，状态是准的。
  */
 /** 节点视图里一次追问请求正在进行中（ChatWithNode 同步等回复）。 */
 const nodeChatBusy = ref(false)
@@ -1093,11 +1108,7 @@ const viewingWorkflowWaitingNode = computed(() => {
   return !node || (node.nodeId === row.nodeId && (!node.execId || node.execId === row.id))
 })
 
-/** 运行刚建好、还没填初始输入（手动运行停在 pending）：输入框就是「这次要做什么」。 */
-const workflowAwaitingInput = computed(() => isWorkflowSession.value && !workflowNode.value && workflowRun.value?.status === 'pending')
-
 const workflowInputPlaceholder = computed(() => {
-  if (workflowAwaitingInput.value) return t('workflow.run.inputPlaceholder')
   if (viewingWorkflowWaitingNode.value) return t('workflow.run.clarifyPlaceholder')
   return t('workflow.run.chatPlaceholder')
 })
@@ -1105,7 +1116,9 @@ const workflowInputPlaceholder = computed(() => {
 /** 把某节点的一次执行变成节点视图的目标（execId 空 = 取它最近一次执行）。 */
 function selectWorkflowExecution(nodeId, name, execId) {
   const execs = nodeExecutions(workflowRun.value, nodeId)
-  const pick = execId ? execs.find((e) => e.execId === execId) : execs[execs.length - 1]
+  // execId 找不到时退回该节点最近一次执行：列表子行点进来的那次执行可能已经
+  // 被重跑替换（详情还没跟上），静默什么都不发生比落到最近一次更糟。
+  const pick = (execId && execs.find((e) => e.execId === execId)) || execs[execs.length - 1]
   if (!pick || !pick.sessionId) return false
   workflowNode.value = {
     nodeId,
@@ -1119,6 +1132,77 @@ function selectWorkflowExecution(nodeId, name, execId) {
 function openWorkflowNode(payload) {
   if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return
   void nextTick(() => scrollBottom(true))
+}
+
+/**
+ * 会话列表里的工作流行点了一个「正在执行的节点」子行：切到那条运行会话并
+ * 直接打开该节点那一次执行的会话页（跟结构视图的「进入会话」同一条路）。
+ *
+ * 切会话后运行详情是异步拉回来的，所以这里先把请求挂起来，等 workflowRun
+ * 落到对应那条运行上再执行（见下面的 watch）。
+ */
+const pendingOpenWorkflowNode = ref(null)
+
+function tryConsumePendingWorkflowNode() {
+  const req = pendingOpenWorkflowNode.value
+  if (!req) return
+  const run = workflowRun.value
+  if (!run || run.sessionId !== req.sessionId) return
+  pendingOpenWorkflowNode.value = null
+  openWorkflowNode({ nodeId: req.nodeId, name: req.name, execId: req.execId })
+}
+
+function handleOpenWorkflowNodeRequest(req) {
+  if (!req?.sessionId || !req?.nodeId) return
+  pendingOpenWorkflowNode.value = req
+  if (identity.currentSessionId.value !== req.sessionId) {
+    // 切会话失败（网络等）：请求作废，否则用户之后手动点进那条运行会话时
+    // 会意外自动打开节点视图。
+    void Promise.resolve(identity.switchSession(req.sessionId)).catch(() => {
+      if (pendingOpenWorkflowNode.value === req) pendingOpenWorkflowNode.value = null
+    })
+    return
+  }
+  tryConsumePendingWorkflowNode()
+}
+
+watch(
+  openWorkflowNodeRequest,
+  (req) => {
+    if (!req) return
+    openWorkflowNodeRequest.value = null
+    handleOpenWorkflowNodeRequest(req)
+  },
+  { immediate: true },
+)
+
+// 挂着待打开的节点请求：运行详情一到（且是那条运行的）就打开它。
+watch(
+  () => workflowRun.value?.sessionId,
+  () => tryConsumePendingWorkflowNode(),
+)
+
+// 切到别的会话：挂着的节点请求作废。
+watch(
+  () => identity.currentSessionId.value,
+  (sid) => {
+    if (pendingOpenWorkflowNode.value && pendingOpenWorkflowNode.value.sessionId !== sid) {
+      pendingOpenWorkflowNode.value = null
+    }
+  },
+)
+
+/**
+ * 交接卡上的「进入会话」：按会话 id 找到这一步的那次执行，切到它的会话视图。
+ * 走的还是运行总览那行「进入会话」的同一条路（openWorkflowNode）。
+ */
+function openWorkflowNodeSession(sessionId) {
+  if (!sessionId) return
+  const run = workflowRun.value
+  const row = (run?.nodes ?? []).find((n) => n.sessionId === sessionId)
+  if (!row) return
+  const graphName = (run?.graph?.nodes ?? []).find((gn) => gn.id === row.nodeId)?.name
+  openWorkflowNode({ nodeId: row.nodeId, name: row.nodeName || graphName || row.nodeId, execId: row.id })
 }
 
 /** 查看这次运行冻结的工作流快照：交给宿主切到工作流页签的只读快照页。 */
@@ -2537,17 +2621,14 @@ provide('chatRender', {
   hasImagesInContent: render.hasImagesInContent,
 })
 provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => composerSessionId.value })
-// 交接卡里的「走这几条线」：边 id → 边上的显示名（label，没有就用 id）。按当前
-// 运行快照现算，取不到就是空表（卡片退回显示边 id）。
-const workflowEdgeLabels = computed(() => {
-  const out = {}
-  const edges = workflowRun.value?.graph?.edges ?? []
-  for (const e of edges) {
-    if (e?.id && e.label) out[e.id] = e.label
-  }
-  return out
-})
-provide('workflowEdgeLabels', workflowEdgeLabels)
+// 交接卡底部「下一步」链接与「查看下一步」：按节点会话 id 查它后面接哪几步。
+// 卡片是内置卡、由 CardHost 用 render() 单独挂载，宿主的 provide 它拿不到，
+// 所以走模块级表（与 speakers.ts 同一套路），运行详情一变就灌进去。
+watch(
+  workflowRun,
+  (run) => setWorkflowHandoffTargets(run),
+  { immediate: true },
+)
 // openFilePath (via open-file-overlay / open-file-manager events) already routes to
 // the correct tab (file → view, dir → browse), so this is a no-op to avoid overriding.
 provide('chatUI', { navigateToFileViewer: () => {} })
@@ -3383,35 +3464,10 @@ function restoreComposerState(rawText, captured) {
  */
 function onComposerSend(text) {
   if (isWorkflowSession.value) {
-    if (workflowAwaitingInput.value) {
-      void sendWorkflowInput(text)
-      return
-    }
     void sendWorkflowAnswer(text)
     return
   }
   void sendMessage(text)
-}
-
-/**
- * 运行还在「待开始」：把输入框里的话当作这次运行的初始输入（节点里 {{input}}
- * 的来源），填完就开始跑。空文本不发（想不填就用状态条上的「不填，直接开始」）。
- */
-async function sendWorkflowInput(text) {
-  const raw = String(text ?? '').trim()
-  const run = workflowRun.value
-  if (!run || !raw) return
-  const captured = snapshotStagedCards()
-  clearComposerState()
-  try {
-    await startPendingRun(run.id, raw)
-    await runPanelRef.value?.reload(true)
-    scrollBottom(true)
-  } catch (err) {
-    appLog.w('ChatPanel', 'workflow start with input failed', err)
-    restoreComposerState(raw, captured)
-    toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
-  }
 }
 
 /**
@@ -3774,6 +3830,12 @@ async function sendMessageNow(text, filePaths, files) {
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
     if (nodeViewActive.value) void loadNodeHistory()
+}
+
+/** 底部命令栏点了暂停/继续/取消：让运行面板立刻重拉一次（不等轮询）。 */
+function onWorkflowFooterRefresh() {
+    void runPanelRef.value?.reload?.(true)
+    onWorkflowRunStatusChanged()
 }
 
 const runPanelRef = ref(null)

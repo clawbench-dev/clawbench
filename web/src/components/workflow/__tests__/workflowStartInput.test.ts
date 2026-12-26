@@ -11,6 +11,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
 const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
 const CANVAS = readWebFile('src/components/workflow/WorkflowCanvas.vue')
 const PANEL_RUN = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+const START_CARD = readWebFile('src/components/workflow/WorkflowRunStartCard.vue')
 const API = readWebFile('src/components/workflow/api.ts')
 
 describe('workflow initial input lives in the run session', () => {
@@ -21,20 +22,23 @@ describe('workflow initial input lives in the run session', () => {
     expect(CANVAS).toMatch(/data-action="workflow-run"[\s\S]{0,400}@click="startRunNow"/)
   })
 
-  it('the run session composer is shown while the run is pending and posts the input to /start', () => {
-    expect(PANEL).toMatch(/const workflowAwaitingInput = computed\(\(\) => isWorkflowSession\.value && !workflowNode\.value && workflowRun\.value\?\.status === 'pending'\)/)
-    expect(PANEL).toMatch(/v-if="agentsList\.length > 0 && \(!isWorkflowSession \|\| workflowNode \|\| workflowAwaitingInput\)"/)
-    expect(PANEL).toMatch(/if \(workflowAwaitingInput\.value\) \{\s*void sendWorkflowInput\(text\)/)
-    expect(PANEL).toMatch(/async function sendWorkflowInput[\s\S]{0,400}startPendingRun\(run\.id, raw\)/)
+  // 概览页不再挂聊天输入栏：待开始时的初始输入是时间轴最上方的一张内联卡片。
+  it('the overview never mounts the chat composer; the start card posts the input to /start', () => {
+    expect(PANEL).not.toContain('workflowAwaitingInput')
+    expect(PANEL).not.toContain('sendWorkflowInput')
+    expect(PANEL).toMatch(/v-if="agentsList\.length > 0 && \(!isWorkflowSession \|\| workflowNode\)"/)
+    expect(START_CARD).toContain("data-action=\"workflow-run-start\"")
+    expect(START_CARD).toMatch(/async function start\(input = text\.value\.trim\(\)\)/)
+    expect(START_CARD).toMatch(/await startPendingRun\(props\.run\.id, input\)/)
+    expect(START_CARD).toContain('data-action="workflow-run-start-empty"')
+    expect(START_CARD).toMatch(/function startEmpty\(\) \{\s*void start\(''\)/)
     expect(API).toMatch(/\/api\/workflow-runs\/\$\{encodeURIComponent\(runId\)\}\/start/)
   })
 
-  it('the status bar offers "start without input" while the run is pending', () => {
-    expect(PANEL_RUN).toMatch(/const showStart = computed\(\(\) => run\.value\?\.status === 'pending'\)/)
-    expect(PANEL_RUN).toMatch(/v-if="showStart"[\s\S]{0,300}data-action="workflow-run-start"/)
-    expect(PANEL_RUN).toMatch(/await startPendingRun\(r\.id, ''\)/)
-    // 待开始没有可暂停的调度。
-    expect(PANEL_RUN).toMatch(/return s === 'running' \|\| s === 'waiting_input' \|\| s === 'interrupted'/)
+  it('the start card sits at the top of the timeline while the run is pending', () => {
+    expect(PANEL_RUN).toMatch(/<WorkflowRunStartCard[\s\S]{0,200}run\.status === 'pending'/)
+    // 状态条和底部命令栏上都不再有开始按钮。
+    expect(PANEL_RUN).not.toContain('data-action="workflow-run-start"')
   })
 
   it('the session drawer no longer starts a run with an empty input silently', () => {

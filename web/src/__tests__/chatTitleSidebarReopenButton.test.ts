@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
@@ -93,20 +91,16 @@ describe('chat title bar session-sidebar re-open button', () => {
   })
 })
 
-/** 文件在 web/ 下是否还在（cwd 可能是仓库根或 web/，两种都试）。 */
-function componentExists(relPath: string): boolean {
-  return [process.cwd(), resolve(process.cwd(), 'web'), resolve(process.cwd(), '../web')]
-    .some((base) => existsSync(resolve(base, relPath)))
-}
-
-describe('workflow run controls live on the status bar, not a bottom footer', () => {
+describe('workflow run overview: controls split by kind (state / view / command / input)', () => {
   // 运行会话把输入栏整块藏掉之后，会话列表入口在 ActionBar 上（那个胶囊按钮）。
-  // 原来另外挂在底部的 WorkflowRunFooter 已整条删除：暂停 / 继续 / 取消与无人值守
-  // 开关都搬到顶部吸顶状态条（WorkflowRunPanel）。
+  // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）+ 会话列表入口；
+  // 查看快照在时间轴顶部工具行；命令（暂停/继续/取消运行）在底部命令栏，
+  // 排在 ChatInputBar 之后（整块面板最底部）；待开始的输入在时间轴顶部卡片。
   it('opens the session drawer from the shared ActionBar entry', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
     expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
-    expect(panel).not.toContain('<WorkflowRunFooter')
+    // 底栏挂在输入框之后：按钮栏是整块面板的最底部。
+    expect(panel.indexOf('<WorkflowRunFooter')).toBeGreaterThan(panel.indexOf('<ChatInputBar'))
 
     // 标题栏右边那个临时入口已经删掉，也不再引入只为它用的图标。
     const app = readWebFile('src/App.vue')
@@ -114,20 +108,40 @@ describe('workflow run controls live on the status bar, not a bottom footer', ()
     expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('puts the pause / resume / cancel buttons on the run status bar', () => {
-    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+  it('keeps only run commands in the bottom command bar', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    expect(src).toContain('data-role="workflow-run-footer"')
     expect(src).toContain('data-action="workflow-run-resume"')
     expect(src).toContain('data-action="workflow-run-pause"')
     expect(src).toContain('data-action="workflow-run-cancel"')
-    // 状态条上还带无人值守开关。
-    expect(src).toContain('data-action="workflow-unattended"')
+    // 查看快照、模式 chip、待开始输入都不在底栏。
+    expect(src).not.toContain('data-action="workflow-view-snapshot"')
+    expect(src).not.toContain('data-action="workflow-unattended"')
+    expect(src).not.toContain('data-action="workflow-run-start"')
+    // 运行面板自己不再渲染这条底栏（它包着消息区，排不到输入框下面）。
+    const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(panel).not.toContain('data-role="workflow-run-footer"')
+    expect(panel).not.toContain('wf-run-footer')
   })
 
-  it('has no bottom operation bar left', () => {
-    // 底栏组件已删除，也不再从面板里挂载它。
-    expect(componentExists('src/components/workflow/WorkflowRunFooter.vue')).toBe(false)
-    const runPanel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(runPanel).not.toContain('data-role="workflow-run-footer"')
-    expect(runPanel).not.toContain('wf-run-footer')
+  it('puts the mode chip and the session-list entry on the overview status bar, not commands', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    const barStart = src.indexOf('data-role="workflow-statusbar"')
+    // 状态条模板内部还有 <template v-if=…>，按「默认视图」注释切出整块状态条。
+    const barEnd = src.indexOf('<!-- 默认视图', barStart)
+    expect(barStart).toBeGreaterThan(-1)
+    expect(barEnd).toBeGreaterThan(barStart)
+    const bar = src.slice(barStart, barEnd)
+    // 模式 chip 是状态位（不是动作按钮）。
+    expect(bar).toContain('data-action="workflow-unattended"')
+    // 概览页没有输入栏，会话列表入口补在状态条最左边。
+    expect(bar).toContain('data-action="workflow-session-list"')
+    // 命令不在状态条上。
+    expect(bar).not.toContain('data-action="workflow-run-start"')
+    expect(bar).not.toContain('data-action="workflow-run-resume"')
+    expect(bar).not.toContain('data-action="workflow-run-pause"')
+    expect(bar).not.toContain('data-action="workflow-run-cancel"')
+    // 查看快照不在状态条上（在时间轴顶部工具行）。
+    expect(bar).not.toContain('data-action="workflow-view-snapshot"')
   })
 })

@@ -16,24 +16,41 @@
       <!-- 交接内容按 Markdown 渲染（与结构视图 / 聊天同一个渲染管线）。 -->
       <!-- eslint-disable-next-line vue/no-v-html -->
       <div class="handoff-content markdown-body" v-html="contentHtml"></div>
-
-      <div v-if="routeLabels.length" class="handoff-routes" data-role="workflow-handoff-routes">
-        <span class="handoff-routes-label">{{ t('workflow.handoff.routesLabel') }}</span>
-        <span v-for="r in routeLabels" :key="r" class="handoff-route-chip">{{ r }}</span>
-      </div>
-
-      <div class="handoff-actions">
-        <span v-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
-        <button
-          v-else
-          type="button"
-          class="handoff-submit fbtn fbtn-primary"
-          data-action="workflow-handoff-submit"
-          :disabled="readOnly || submitting"
-          @click="submit"
-        >{{ submitting ? t('workflow.handoff.sending') : t('workflow.handoff.submit') }}</button>
-      </div>
       <div v-if="error" class="handoff-error">{{ error }}</div>
+    </div>
+
+    <!-- 底部条：左边是「下一步」文字链接（写的是下一步的节点名，不是边 id），
+         右边是「提交到下一步」/ 状态字。下一步故意做成下划线文字链接，不是
+         胶囊按钮——跟右边的圆角主按钮一眼分得开。 -->
+    <div class="handoff-foot">
+      <div v-if="nextSteps.length" class="handoff-next" data-role="workflow-handoff-routes">
+        <span class="handoff-next-label">{{ t('workflow.handoff.nextStep') }}</span>
+        <template v-for="s in nextSteps" :key="s.edgeId">
+          <button
+            v-if="s.sessionId && canOpen"
+            type="button"
+            class="handoff-next-link"
+            data-action="workflow-handoff-open-session"
+            :title="t('workflow.handoff.openNext')"
+            :aria-label="t('workflow.handoff.openNext')"
+            v-tip
+            @click="openStep(s.sessionId)"
+          >
+            <span class="handoff-next-name">{{ s.name }}</span>
+            <ArrowUpRight :size="13" class="handoff-next-jump" />
+          </button>
+          <span v-else class="handoff-next-link is-static">{{ s.name }}</span>
+        </template>
+      </div>
+      <span v-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
+      <button
+        v-else
+        type="button"
+        class="handoff-submit fbtn fbtn-primary"
+        data-action="workflow-handoff-submit"
+        :disabled="readOnly || submitting"
+        @click="submit"
+      >{{ submitting ? t('workflow.handoff.sending') : t('workflow.handoff.submit') }}</button>
     </div>
   </div>
 </template>
@@ -50,38 +67,45 @@
  * 节点开着「交接前问我」才需要点；关着时引擎自动把它结算成已提交（状态来自
  * card_update 事件或历史里的 state），卡片只显示「已提交」。
  */
-import { computed, inject, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, CheckCircle2 } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, CheckCircle2 } from 'lucide-vue-next'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { handoffNextFor } from '@/components/workflow/handoffTargets'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   handoff?: string
   routes?: string[]
-  /** 走向的显示名（边名；取不到就用边 id）。 */
-  routeLabels?: string[]
   state?: string
   readOnly?: boolean
+  /** 这条卡片所在消息属于哪条会话（节点会话 id）：按它查「下一步」。 */
+  sessionId?: string
+  /** 点了下一步标签里的小跳转图标：跳到那一步的会话。 */
+  onOpenSession?: (sessionId: string) => void
   onAnswer?: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
 }>()
 
 const { t } = useI18n()
 
+/**
+ * 这一步接下来走哪几步（模块级表，见 `workflow/handoffTargets.ts`）。
+ *
+ * 不能靠 inject：卡片由 CardHost 用 render() 单独挂载，宿主的 provide 拿不到。
+ */
+const nextSteps = computed(() => handoffNextFor(props.sessionId, props.routes))
+
+/** 下一步标签能不能点：没接回调（分享页等）就只显示名字。 */
+const canOpen = computed(() => typeof props.onOpenSession === 'function')
+
+function openStep(sessionId: string): void {
+  if (!sessionId || !canOpen.value) return
+  props.onOpenSession?.(sessionId)
+}
+
 const contentHtml = computed(() =>
   renderMarkdownHtml(String(props.handoff || ''), { skipEnhancements: true }),
 )
-
-/** 边 id → 显示名（宿主按运行快照提供；取不到就退回边 id）。 */
-const edgeLabels = inject<Record<string, string>>('workflowEdgeLabels', {})
-
-const routeLabels = computed<string[]>(() => {
-  const list = Array.isArray(props.routeLabels) ? props.routeLabels : Array.isArray(props.routes) ? props.routes : []
-  return list
-    .map((x) => String(x || ''))
-    .filter((x) => x !== '')
-    .map((id) => edgeLabels[id] || id)
-})
 
 const submitted = ref(false)
 const submitting = ref(false)
@@ -106,12 +130,15 @@ async function submit(): Promise<void> {
     submitted.value = true
   } catch (err) {
     const status = (err as { status?: number })?.status
-    if (status === 409) {
-      // 已经结算 / 已经作废 / 流程已不在等这一步：卡片到此为止。
+    const reason = (err as { reason?: string })?.reason || ''
+    const code = (err as { code?: string })?.code || ''
+    if (status === 409 && code !== 'refused') {
+      // 已经结算 / 已经作废 / 过期：这张卡结束了，卡片到此为止（收起按钮）。
       submitted.value = true
     } else {
-      // 其它失败（网络等）允许再点一次重试。
-      error.value = t('workflow.handoff.failed')
+      // 被拒绝（code=refused：运行还在跑、停在别的节点、走向判不出来…）或网络失败：
+      // 显示原因、卡片保持可点（用户处理完还能再点一次）。
+      error.value = reason || t('workflow.handoff.failed')
     }
   } finally {
     submitting.value = false
@@ -179,31 +206,77 @@ async function submit(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
-.handoff-routes {
+/* 底部条：浅底色 + 上边线，左侧下一步链接、右侧提交按钮。 */
+.handoff-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  background: color-mix(in srgb, var(--handoff-accent) 10%, var(--bg-primary, #fff));
+  border-top: 1px solid color-mix(in srgb, var(--handoff-accent) 22%, var(--border-color, #dee2e6));
+}
+
+.handoff-next {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  margin-right: auto;
 }
 
-.handoff-routes-label {
+.handoff-next-label {
   font-size: var(--font-size-xs);
-  color: var(--text-secondary, inherit);
+  font-weight: var(--font-weight-semibold);
+  color: color-mix(in srgb, var(--handoff-accent) 70%, var(--text-muted, #999));
+  white-space: nowrap;
 }
 
-.handoff-route-chip {
-  padding: 1px var(--space-3);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--handoff-accent) 12%, transparent);
-  color: var(--handoff-accent-text);
-  font-size: var(--font-size-xs);
-}
-
-.handoff-actions {
-  display: flex;
+/* 下一步：下划线文字链接（不是胶囊按钮），带一颗小跳转箭头。 */
+.handoff-next-link {
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  gap: calc(2 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--handoff-accent-text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight, 1.4);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--handoff-accent) 45%, transparent);
+  cursor: pointer;
+  transition: color var(--duration-base) ease, text-decoration-color var(--duration-base) ease;
+}
+
+@media (hover: hover) {
+  .handoff-next-link:hover {
+    color: color-mix(in srgb, var(--handoff-accent) 75%, #000);
+    text-decoration-color: currentColor;
+  }
+}
+
+.handoff-next-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--handoff-accent) 50%, transparent);
+  outline-offset: 2px;
+}
+
+/* 不能点（下一步还没跑过 / 没接回调 / 分享页）：灰字、无下划线、不带箭头。 */
+.handoff-next-link.is-static {
+  color: var(--text-muted, #999);
+  text-decoration: none;
+  cursor: default;
+}
+
+.handoff-next-jump {
+  flex: none;
+  opacity: 0.75;
 }
 
 .handoff-state {

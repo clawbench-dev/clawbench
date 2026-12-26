@@ -808,61 +808,185 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	return run, nil
 }
 
-// SubmitHandoff 处理交接卡上的「提交到下一步」：这一步的产出就是卡里的交接
-// 内容、走向就是卡里的 routes，节点随之收尾并判定出边。
+// SubmitHandoff 处理交接卡上的「提交到下一步」。
+//
+// 两种情形：
+//   - 这条运行正停在这一步（节点与运行都是 waiting_input）→ 这一步成功，产出 = 卡里
+//     的交接内容、走向 = 卡里的 routes，按出边往下走（原有行为）；
+//   - 没停在这一步（这一步早已成功，运行已往下走 / 跑完 / 失败）→ **从这一步重跑**：
+//     这一步记成新的一轮（旧记录原样保留），被新走向走通的下游全部回成待执行、
+//     轮次 +1，重跑沿用它们各自原来的会话（发一句「上游的交接内容变了」的短提示词）。
+//     运行状态拉回运行中（已跑完的也复活），跑完再落终态。
 //
 // 旧交接卡仍可点（用户口径）：同一条节点会话里的任意一张 handoff 卡都能提交，
-// 点哪张取哪张；先提交的那张生效（节点离开等待态后其余的提交会被拒绝）。
+// 点哪张取哪张；先提交的那张生效。
 //
-// 返回 false 表示这次提交不被接受（没有在等交接的执行、卡不是交接卡、或别人
-// 先提交了）——调用方应当回 409，不要落结算行。
-func SubmitHandoff(sessionID, cardID string) bool {
-	runID, nodeID, ok := findWaitingNodeForSession(sessionID)
+// 顺序是**先抢运行、再结算卡片**：抢不到（别人先提交、运行还在跑、正停在别的
+// 节点）就回拒绝原因、卡片保持可点；抢到之后结算与账本改完，任何一步失败都
+// 不会再留下「卡已提交、运行没动」的半成品（见 handoffMu）。
+//
+// 返回空串表示接受；非空串是拒绝原因（给用户看，调用方回 409 且不落结算行）。
+func SubmitHandoff(sessionID, cardID string) string {
+	// 串行化：同一个进程里两次提交（两个标签页 / 双击 / 两个节点会话）不能同时
+	// 读同一份 run.State 再各自写回去——后写的会把先写的那次重跑重置覆盖掉。
+	handoffMu.Lock()
+	defer handoffMu.Unlock()
+
+	loc, ok := findRunNodeForSession(sessionID)
 	if !ok {
-		return false
+		return "这张交接卡已经不对应任何运行了"
 	}
-	run, err := getRun(runID)
+	run, err := getRun(loc.runID)
 	if err != nil || run == nil {
-		return false
-	}
-	if run.Status != RunWaitingInput || run.State.NodeStatuses[nodeID] != NodeWaitingInput {
-		return false
+		return "这张交接卡已经不对应任何运行了"
 	}
 	block, ok := cardsettle.FindCardBlock(sessionID, cardID)
 	if !ok || block.Name != cardkit.TagHandoff {
-		return false
+		return "这张卡不是交接卡"
 	}
 	content := strings.TrimSpace(strInput(block.Input, "handoff"))
 	if content == "" {
-		return false
+		return "这张交接卡里没有交接内容"
 	}
 	routes := stringList(block.Input["routes"])
-
-	state := &run.State
-	state.ensure()
-	idx := newNodeIndex(run.Snapshot)
-	n, ok := idx.byID[nodeID]
-	if !ok {
-		return false
+	if _, has := cardsettle.GetCardSettlement(sessionID, cardID); has {
+		return "这张交接卡已经提交过了"
 	}
 
-	// 先写者闸门：把运行从 waiting_input 抢成 running 的那一个才继续（并发双击 /
-	// 两个标签页提交只有一次生效）。
-	ok, err = setRunStatusIf(run.ID, []RunStatus{RunWaitingInput}, RunRunning, runUpdate{WaitReason: strPtr("")})
+	idx := newNodeIndex(run.Snapshot)
+	n, ok := idx.byID[loc.nodeID]
+	if !ok {
+		return "这张交接卡已经不对应任何运行了"
+	}
+
+	// 运行还在跑（调度协程活着）：不能抢同一份账本。
+	if engineRegistryHas(run.ID) || run.Status == RunRunning {
+		return "运行还在跑，等它跑完再提交"
+	}
+	// 运行里有节点停在「等你回答」：只有那一步自己的卡能提交；停在别的节点、
+	// 或暂停/中断时留下的等待节点，都等它跑完再说，别把两条线搅在一起。
+	if waitingNode := waitingNodeID(run); waitingNode != "" && !(waitingNode == loc.nodeID && run.Status == RunWaitingInput) {
+		return "运行正停在别的节点，等它跑完再提交"
+	}
+	if run.Status == RunPaused {
+		return "运行已暂停，先点「继续」再提交"
+	}
+
+	waiting := run.Status == RunWaitingInput && run.State.NodeStatuses[loc.nodeID] == NodeWaitingInput
+	if waiting {
+		return submitHandoffWhileWaiting(run, loc.nodeID, *n, content, routes, sessionID, cardID)
+	}
+	// 从这一步重跑：先判清楚走向（一条都没命中就拒绝，别把运行拉到一半又失败）。
+	taken, gerr := evaluateEdges(idx, loc.nodeID, edgeSignal{
+		success: true,
+		routes:  filterHandoffRoutes(routeLabelsFor(idx, loc.nodeID), routes),
+	})
+	if gerr != nil {
+		return gerr.Msg
+	}
+	// 走通的边里有回边且已经到上限：这一步重跑会立刻把运行判失败，拒绝更稳。
+	for _, edge := range taken {
+		if idx.isBackEdge(edge) && run.State.EdgeCounts[edge.ID] >= edge.MaxLoops {
+			return fmt.Sprintf("这条线（%s）的循环次数已到上限，改不了走向了", edgeLabel(edge))
+		}
+	}
+	return submitHandoffRerun(run, loc.nodeID, *n, content, taken, sessionID, cardID)
+}
+
+// handoffMu 串行化 SubmitHandoff（先抢运行、再结算卡片的那一段）。
+var handoffMu sync.Mutex
+
+// waitingNodeID 返回运行里停在「等你回答」的节点 id（没有就空串）。
+func waitingNodeID(run *Run) string {
+	for _, id := range newNodeIndex(run.Snapshot).nodeID {
+		if run.State.NodeStatuses[id] == NodeWaitingInput {
+			return id
+		}
+	}
+	return ""
+}
+
+// edgeLabel 是一条边给人看的名字：边上写的 label，没有就用边 id。
+func edgeLabel(edge *Edge) string {
+	if edge.Label != "" {
+		return edge.Label
+	}
+	return edge.ID
+}
+
+// engineRegistryHas 报告这条运行有没有活着的调度协程。
+//
+// 两个方向都有瞬时窗口：StartRun 先登记再改状态（刚点开始时状态还没变），
+// executeRun 先落终态、defer 才删登记（刚跑完的瞬间）。都是可重试的拒绝。
+func engineRegistryHas(runID string) bool {
+	engineRegistry.Lock()
+	_, live := engineRegistry.runs[runID]
+	engineRegistry.Unlock()
+	return live
+}
+
+// sessionLoc 是一条节点会话对应的「哪条运行的哪一步」。
+type sessionLoc struct {
+	runID  string
+	nodeID string
+}
+
+// findRunNodeForSession 找这条节点会话最近一次执行所属的运行与节点。
+//
+// 节点会话是一次执行的延续（回答提问、接着聊、重启后继续都落在同一条会话），
+// 所以按它找得到最近那条记录就找到了这次运行。
+func findRunNodeForSession(sessionID string) (sessionLoc, bool) {
+	if sessionID == "" || !dbReady() {
+		return sessionLoc{}, false
+	}
+	var loc sessionLoc
+	err := readDB().QueryRow(
+		`SELECT n.run_id, n.node_id
+		   FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE n.session_id = ?
+		  ORDER BY n.started_at DESC, n.iteration DESC, n.exec_seq DESC, n.rowid DESC LIMIT 1`,
+		sessionID,
+	).Scan(&loc.runID, &loc.nodeID)
+	if err != nil {
+		return sessionLoc{}, false
+	}
+	return loc, true
+}
+
+// settleSubmittedCard 把用户点的这张交接卡记成已提交并广播。调用方必须已经
+// 抢到运行（waiting_input→running 的 setRunStatusIf 成功，或 rerun 的串行化闸门）。
+func settleSubmittedCard(sessionID, cardID string) {
+	answers := []model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}
+	if _, err := cardsettle.SettleCardAnswer(sessionID, cardID, cardkit.TagHandoff, "交接", answers, "settled"); err != nil {
+		slog.Warn("workflow: settle handoff card failed", "session", sessionID, "card", cardID, "err", err)
+		return
+	}
+	cardsettle.BroadcastCardUpdate(sessionID, cardID, cardkit.TagHandoff, "交接", "settled", answers)
+}
+
+// submitHandoffWhileWaiting 是「运行正停在这一步」的提交：这一步成功、判定出边。
+//
+// 先写者闸门是 setRunStatusIf(waiting_input → running)：抢到的那一次才继续。
+func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string {
+	// 先写者闸门：把运行从 waiting_input 抢成 running 的那一个才继续。
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput}, RunRunning, runUpdate{WaitReason: strPtr("")})
 	if err != nil {
 		slog.Warn("workflow: claim handoff failed", "run", run.ID, "err", err)
-		return false
+		return "提交失败，请重试"
 	}
 	if !ok {
-		return false
+		return "这张交接卡已经提交过了"
 	}
 	run.Status = RunRunning
 	run.WaitReason = ""
 	stopWaitTimeout(run.ID)
 	resumeClock(run)
-	// 用户点的是这张卡：把它记成已提交（刷新后仍是「已提交」）。
-	settleHandoffCard(&handoffInfo{SessionID: sessionID, CardID: cardID})
+	settleSubmittedCard(sessionID, cardID)
 
+	state := &run.State
+	state.ensure()
+	idx := newNodeIndex(run.Snapshot)
 	e := newEngine(run, runProjectPath(run), run.SessionID)
 	e.mu.Lock()
 	e.state = state
@@ -888,7 +1012,7 @@ func SubmitHandoff(sessionID, cardID string) bool {
 	// 内部把节点改判失败，之后再看整条运行是否该结束。
 	end, res := false, runResult{}
 	if hasOutbound(idx, nodeID) {
-		end, res = e.takeEdges(run, state, *n, row, out)
+		end, res = e.takeEdges(run, state, n, row, out)
 	}
 	// 之后与调度循环的空转一拍同口径：级联跳过 → 判结束 → 报卡住（上游失败后
 	// 剩下 pending 的节点永远就绪不了）。
@@ -927,12 +1051,159 @@ func SubmitHandoff(sessionID, cardID string) bool {
 		stopWaitTimeout(run.ID)
 		finishEngineRun(run, res)
 		notifyTaskSettled(run, res)
-		return true
+		return ""
 	}
 	e.persistProgress(run, state)
 	StartRun(run)
-	return true
+	return ""
 }
+
+// submitHandoffRerun 是「从这一步重跑」的提交（运行已不在等这一步）。
+//
+// 调用方已持有 handoffMu（同进程内串行）并确认运行不在跑、不在别的节点等待；
+// 这里先把运行改回 running 当作闸门，抢不到（状态已被别人改走）就拒绝，抢到才
+// 结算卡片、写节点行与账本。
+func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken []*Edge, sessionID, cardID string) string {
+	// 运行状态拉回运行中（已跑完 / 失败 / 取消的也能复活）。源状态把 running
+	// 排除在外：同时有别人启动了调度，这次就抢不到。
+	ok, err := setRunStatusIf(run.ID,
+		[]RunStatus{RunSucceeded, RunFailed, RunCancelled, RunInterrupted},
+		RunRunning, runUpdate{Error: strPtr(""), FinishedAt: strPtr(""), WaitReason: strPtr("")})
+	if err != nil {
+		slog.Warn("workflow: revive run for rerun failed", "run", run.ID, "err", err)
+		return "提交失败，请重试"
+	}
+	if !ok {
+		return "运行状态变了，请刷新后再试"
+	}
+	run.Status = RunRunning
+	run.Error = ""
+	run.FinishedAt = ""
+	run.WaitReason = ""
+	stopWaitTimeout(run.ID)
+	resumeClock(run)
+	settleSubmittedCard(sessionID, cardID)
+
+	state := &run.State
+	state.ensure()
+	idx := newNodeIndex(run.Snapshot)
+	e := newEngine(run, runProjectPath(run), run.SessionID)
+	e.mu.Lock()
+	e.state = state
+	e.mu.Unlock()
+
+	// 这一步记成新的一轮：旧记录原样保留，新插入一条（轮次 +1，产出 = 新交接内容，
+	// origin = "rerun" 让时间线认出这是重跑的起点）。
+	newIter := state.Rounds[nodeID] + 1
+	state.Rounds[nodeID] = newIter
+	state.NodeStatuses[nodeID] = NodeSucceeded
+	row := &RunNode{
+		RunID:      run.ID,
+		NodeID:     nodeID,
+		NodeName:   n.Name,
+		NodeType:   string(n.Type),
+		AgentID:    n.AgentID,
+		Model:      n.Model,
+		Iteration:  newIter,
+		Status:     NodeSucceeded,
+		Output:     content,
+		StartedAt:  now(),
+		FinishedAt: now(),
+		Origin:     nodeOriginRerun,
+	}
+	if prev, perr := latestNodeWithSession(run.ID, nodeID); perr == nil && prev != nil {
+		row.SessionID = prev.SessionID
+		row.Attempt = prev.Attempt
+		// MessageID 留 0：新一轮的交接内容来自用户刚点的这张卡，不是上一轮那条
+		// 助手消息（AnswerQuestion 靠 MessageID 认「这一步交出过交接卡」）。
+	}
+	if err := insertRunNode(row); err != nil {
+		// 已经结算了卡片、也把运行拉回了 running：这一步失败只能把运行落回失败，
+		// 别留一条没人驱动的僵尸 running（否则只能手动取消）。
+		slog.Warn("workflow: insert rerun node row failed", "run", run.ID, "node", nodeID, "err", err)
+		res := runResult{status: RunFailed, errMsg: "从这一步重跑失败：写节点记录失败"}
+		finishEngineRun(run, res)
+		notifyTaskSettled(run, res)
+		return ""
+	}
+	e.countNode(state, nodeID)
+	e.sys(run, fmt.Sprintf("从「%s」重新往下跑", n.Name))
+
+	// 走通的边：这一步上一轮的出边判定先全清掉（没走到的不能留着 true），再记
+	// 这一次走通的（回边按循环机制处理；超限已在调用方拦下）。
+	for _, edge := range idx.out[nodeID] {
+		delete(state.Verdicts, edge.ID)
+	}
+	for _, edge := range taken {
+		if err := e.takeEdge(run, state, n, edge); err != nil {
+			slog.Warn("workflow: rerun take edge failed", "run", run.ID, "edge", edge.ID, "err", err)
+		}
+	}
+	// 走通的前行边的下游（递归到终点）全部回成待执行、轮次 +1；沿用原来的会话。
+	seen := map[string]bool{}
+	var frontier []string
+	for _, edge := range taken {
+		if !idx.isBackEdge(edge) {
+			frontier = append(frontier, edge.To)
+		}
+	}
+	var downstream []string
+	for len(frontier) > 0 {
+		id := frontier[0]
+		frontier = frontier[1:]
+		if seen[id] || id == nodeID {
+			continue
+		}
+		seen[id] = true
+		downstream = append(downstream, id)
+		for _, edge := range idx.out[id] {
+			if idx.isBackEdge(edge) {
+				continue
+			}
+			frontier = append(frontier, edge.To)
+		}
+	}
+	// 这一波重跑涉及的全部节点：起点 + 被重置的下游。Rerun 节点的就绪判定只看
+	// 来自这一波的入边（见 rerunReady）。
+	state.RerunWave = map[string]bool{nodeID: true}
+	for _, id := range downstream {
+		state.RerunWave[id] = true
+		state.Rounds[id]++
+		state.NodeStatuses[id] = NodePending
+		// 这一轮重新判：它的出边判定清掉。
+		for _, edge := range idx.out[id] {
+			delete(state.Verdicts, edge.ID)
+		}
+		// 轮次 > 0 时引擎只等回边，重跑走的是前行边：打上重跑标记。
+		state.Rerun[id] = true
+		// 下游沿用原来的会话：短提示词「上游的交接内容变了」。
+		appendManual(run, id, rerunNote(n.Name, content))
+		markResume(run, id, "rerun")
+	}
+
+	if err := updateRun(run.ID, runUpdate{State: state}); err != nil {
+		slog.Warn("workflow: persist rerun state failed", "run", run.ID, "err", err)
+		res := runResult{status: RunFailed, errMsg: "从这一步重跑失败：保存运行状态失败"}
+		finishEngineRun(run, res)
+		notifyTaskSettled(run, res)
+		return ""
+	}
+	e.persistProgress(run, state)
+	StartRun(run)
+	return ""
+}
+
+// nodeOriginRerun 是 workflow_run_nodes.origin 的取值：用户点交接卡「从节点
+// 重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点）。
+const nodeOriginRerun = "rerun"
+
+// rerunNote 是重跑下游时附进它短提示词的「上游变了」说明。
+func rerunNote(upstreamName, content string) string {
+	return fmt.Sprintf("上游「%s」的交接内容（最新）：\n%s", upstreamName, clipText(content, maxRerunNoteChars))
+}
+
+// maxRerunNoteChars 是重跑说明里上游交接内容的字数上限。
+const maxRerunNoteChars = 4000
 
 // nodeByName 返回节点名（缺省用 id）。
 func nodeByName(g Graph, nodeID string) string {

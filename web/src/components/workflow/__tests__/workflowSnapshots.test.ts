@@ -107,15 +107,18 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   const app = readWebFile('src/App.vue')
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
-  it('RunStructure no longer renders the overview graph, only a "view snapshot" entry', () => {
+  it('the timeline tool row carries the "view snapshot" entry (RunStructure no longer draws the overview graph)', () => {
     expect(structure).not.toContain('RunGraph')
     expect(structure).toContain('data-action="workflow-view-snapshot"')
     expect(structure).toContain("emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })")
+    // 底部命令栏只管命令：不再有查看快照。
+    const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    expect(footer).not.toContain('workflow-view-snapshot')
   })
 
-  it('the run snapshot entry is forwarded from the run panel through chat to App', () => {
+  it('the run snapshot entry is forwarded from the timeline through the run panel and chat to App', () => {
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).toContain('@open-snapshot')
+    expect(panel).toContain('@open-snapshot="(p) => emit(\'open-snapshot\', p)"')
     expect(panel).toContain("'open-snapshot': [payload: { runId: string; workflowId: string }]")
     expect(chat).toContain('@open-snapshot="onOpenSnapshot"')
     expect(chat).toContain("emit('open-snapshot', payload)")
@@ -127,7 +130,23 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     expect(tab).toContain(':snapshot-run-id="snapshotRunId"')
     expect(tab).toContain('watch(\n  openSnapshotRequest,')
     expect(tab).toMatch(/openSnapshotRequest[\s\S]*?openSnapshot\(req\)/)
-    expect(tab).toContain('function closeSnapshot()')
+    expect(tab).toContain('async function closeSnapshot()')
+  })
+
+  it('opening a snapshot from the run session joins the navigation stack (back returns to the conversation)', () => {
+    // 从运行会话点「查看快照」是一次跨界面跳转：先记下会话为跳转来源（与聊天里
+    // 的任务卡、应用跳转同一套），返回（返回箭头 / 内滑 / 安卓返回键）回会话。
+    expect(app).toMatch(/function onOpenWorkflowSnapshot[\s\S]*?beginExternalJump\('chat', surfaceLabel\('chat'\), \{ tab: 'chat' \}\)[\s\S]*?showDockTab\('workflow'\)/)
+    // 统一的返回入口注入给下钻页，返回按钮与手势/返回键走同一条状态机。
+    expect(app).toContain("provide('navigateBack', navigateBack)")
+    expect(tab).toContain("inject<(reason: BackReason) => Promise<boolean>>('navigateBack'")
+    // 快照页返回先看有没有跳转来源：有就走 navigateBack 回来源。
+    expect(tab).toMatch(/async function closeSnapshot\(\) \{[\s\S]*?navigation\.hasOrigin\.value && await navigateBack\('header'\)/)
+    // 从运行会话进来时不偷偷把 editing 设上——否则返回后工作流页签停在画布上。
+    expect(tab).not.toMatch(/if \(!editing\.value && payload\.workflowId\) editing\.value = payload\.workflowId/)
+    // 内滑 / 安卓返回键走的是状态机的「回跳转来源」那一步，不经过 closeSnapshot：
+    // 来源被消费掉时把快照页一起收掉，再切回工作流页签不该还停在快照上。
+    expect(tab).toMatch(/watch\(\s*\(\) => navigation\.hasOrigin\.value,[\s\S]*?snapshotRunId\.value = null/)
   })
 
   it('the canvas in snapshot mode reads the run snapshot and locks every edit path', () => {
@@ -187,11 +206,15 @@ describe('snapshot page paints the state of the run that was opened (source cont
     expect(canvas).toMatch(/if \(!snapshotMode\.value \|\| props\.snapshotRunId !== run\.id\) return/)
   })
 
-  it('keeps polling the opened run only while it is still active', () => {
-    expect(canvas).toMatch(/snapshotActive = isActiveRun\(run\.status\)/)
-    expect(canvas).toMatch(/if \(snapshotMode\.value && snapshotActive\) scheduleSnapshotPoll\(\)/)
-    expect(canvas).toMatch(/if \(isActiveRun\(run\.status\)\) scheduleSnapshotPoll\(\)/)
-    expect(canvas).toContain('stopSnapshotPoll()')
+  it('refreshes the opened snapshot run from the workflow_run_update event (no timer)', () => {
+    // 节点状态跟着后端广播的状态事件刷新；快照页只认自己那条运行。
+    expect(canvas).toMatch(/useWorkflowRunUpdates\(\(update\) => \{[\s\S]{0,300}update\.run_id !== props\.snapshotRunId/)
+    expect(canvas).toMatch(/async function refreshSnapshotRun\(\)/)
+    expect(canvas).toContain('offRunUpdates()')
+    // 旧的定时轮询已删除。
+    expect(canvas).not.toContain('SNAPSHOT_POLL_MS')
+    expect(canvas).not.toContain('scheduleSnapshotPoll')
+    expect(canvas).not.toContain('stopSnapshotPoll')
   })
 
   it('the snapshot canvas node uses the shared waiting motion class', () => {

@@ -1,19 +1,22 @@
 <template>
   <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
-    <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
+    <div v-if="run.error" class="wf-structure-error">
+      <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
+      <span>{{ run.error }}</span>
+    </div>
 
-    <!-- 运行快照入口：图本身不在运行详情里画（那张缩略图已删除），
-         想看当时冻结的整张图就跳去工作流页签的只读快照页。 -->
-    <div v-if="run.graph" class="wf-structure-snapshot-row">
+    <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
+         同一个语境，所以放在时间轴顶部这一行，不占底部命令栏。 -->
+    <div v-if="run.graph" class="wf-structure-tools">
       <button
         type="button"
-        class="wf-structure-btn wf-structure-btn-small"
+        class="wf-structure-tool-btn"
         data-action="workflow-view-snapshot"
         @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
       >
+        <Eye :size="12" />
         {{ t('workflow.run.viewSnapshot') }}
       </button>
-      <FieldHelp :text="t('workflow.run.viewSnapshotHint')" />
     </div>
 
     <div class="wf-structure-list">
@@ -34,11 +37,16 @@
             <div class="wf-input-card-body" :class="{ 'is-collapsed': isInputCollapsed }">{{ run.input }}</div>
             <button
               v-if="isLongOutput(run.input)"
+              type="button"
               class="wf-output-toggle"
               data-action="workflow-toggle-input"
+              :title="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              :aria-label="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              v-tip
               @click="inputExpanded = !inputExpanded"
             >
-              {{ inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+              <Minimize2 v-if="inputExpanded" :size="13" />
+              <Maximize2 v-else :size="13" />
             </button>
           </div>
         </div>
@@ -131,7 +139,7 @@
                   v-tip
                   @click.stop="openNode(row)"
                 >
-                  <MessageSquareText :size="14" />
+                  <ArrowUpRight :size="14" />
                 </button>
               </div>
             </div>
@@ -147,11 +155,16 @@
                 </div>
                 <button
                   v-if="isLongOutput(row.output)"
+                  type="button"
                   class="wf-output-toggle"
                   data-action="workflow-toggle-output"
+                  :title="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  :aria-label="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  v-tip
                   @click.stop="toggleOutput(row.key)"
                 >
-                  {{ expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+                  <Minimize2 v-if="expandedOutputs.has(row.key)" :size="13" />
+                  <Maximize2 v-else :size="13" />
                 </button>
               </div>
               <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
@@ -174,11 +187,10 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { CheckCircle2, CircleMinus, MessageSquareText, XCircle } from 'lucide-vue-next'
+import { ArrowUpRight, CheckCircle2, CircleMinus, Eye, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
-import FieldHelp from './FieldHelp.vue'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
   runStatusKey,
@@ -288,6 +300,7 @@ function linkText(link: TimelineLink): string {
   if (link.label) return link.label
   if (link.kind === 'reject') return t('workflow.run.linkReject')
   if (link.kind === 'loop') return t('workflow.run.linkLoop')
+  if (link.kind === 'rerun') return t('workflow.run.linkRerun', { name: link.nodeName || '' })
   if (link.kind === 'next') {
     return link.tone === 'bad'
       ? t('workflow.run.linkAfterFail')
@@ -376,31 +389,31 @@ function onOutputClick(event: MouseEvent) {
   overflow-y: auto;
 }
 
-/* 快照入口：一排「按钮 + 问号」，贴在明细列表上面。 */
-.wf-structure-snapshot-row {
+/* 时间轴顶部一行工具行：查看快照。轻量小按钮，不抢时间轴的视觉。 */
+.wf-structure-tools {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.wf-structure-btn {
+.wf-structure-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--bg-secondary);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  padding: 2px var(--space-3);
   cursor: pointer;
+  flex: none;
 }
 
-.wf-structure-btn-small {
-  /* 节点卡片里的行内按钮：24dp 只是底部基准，但 11dp 字号
-     + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
-     和卡片里正文的字号保持同一视觉重量的层级。 */
-  min-height: calc(28 * var(--dp));
-  font-size: var(--font-size-sm);
-  padding: 0 var(--space-5);
-  line-height: 1.2;
+.wf-structure-tool-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
 }
 
 .wf-open-node-btn {
@@ -456,12 +469,23 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-structure-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--text-secondary);
   background: var(--bg-secondary);
-  border: 1px solid var(--color-danger, #d33);
+  border: 1px solid var(--border-color);
+  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
+}
+
+/* 顶部错误横幅：红色只留在这个小 ✕ 上，正文用普通文字色。 */
+.wf-structure-error-mark {
+  flex: none;
+  color: var(--color-danger, #d33);
+  font-weight: var(--font-weight-bold);
 }
 
 .wf-overview {
@@ -613,6 +637,11 @@ function onOutputClick(event: MouseEvent) {
   background: var(--color-warning, #e08a00);
 }
 
+/* 从节点重跑：强调色（蓝），跟「通过 / 失败 / 循环」区分开。 */
+.wf-timeline-gap-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
+}
+
 /* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
    底色盖住穿过来的竖线，看起来就是线从圆环上下两端接上。 */
 .wf-timeline-gap-dot {
@@ -633,6 +662,10 @@ function onOutputClick(event: MouseEvent) {
 
 .wf-timeline-gap-dot[data-tone='bad'] {
   border-color: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-dot[data-tone='accent'] {
+  border-color: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-gap-dot[data-tone='warning'] {
@@ -669,6 +702,10 @@ function onOutputClick(event: MouseEvent) {
 
 .wf-timeline-line[data-tone='bad'] {
   background: var(--color-danger, #d33);
+}
+
+.wf-timeline-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-line[data-tone='warning'] {
@@ -741,6 +778,11 @@ function onOutputClick(event: MouseEvent) {
 .wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
+}
+
+.wf-timeline-link[data-tone='accent'] .wf-timeline-link-tag {
+  border-color: var(--accent-color, #2563eb);
+  color: var(--accent-color, #2563eb);
 }
 
 .wf-structure-row {
@@ -850,25 +892,37 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-output-toggle {
+  /* 展开 / 收起：纯图标按钮（最大化 / 最小化），文字只在悬停提示（v-tip）与 aria-label 里。 */
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
   margin-top: var(--space-1);
   padding: 0;
   border: none;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--accent-color);
-  font-size: var(--font-size-xs);
   cursor: pointer;
 }
 
-.wf-output-toggle:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .wf-output-toggle:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  }
+}
+
+.wf-output-toggle:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  outline: none;
 }
 
 .wf-structure-row-error {
   margin-top: 3px;
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  /* 失败卡片里的错误正文用普通文字色：失败由上面的 ✕ 状态与左侧红竖条表达。 */
+  color: var(--text-secondary);
 }
 
 .wf-structure-row-actions {

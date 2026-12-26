@@ -20,13 +20,15 @@ func (e *engine) enterAskCard(run *Run, state *runState, n Node, row *RunNode, o
 	state.NodeStatuses[n.ID] = NodeWaitingInput
 	enterWait(state, clockNow())
 	run.Status = RunWaitingInput
-	e.persistProgress(run, state)
 	if err := writeExec1(
 		`UPDATE workflow_run_nodes SET status = 'waiting_input', message_id = ? WHERE id = ? AND exec_seq = ?`,
 		out.MsgID, row.ID, row.ExecSeq,
 	); err != nil {
 		slog.Warn("workflow: mark node waiting_input failed", "node_row", row.ID, "err", err)
 	}
+	// 先把节点行写成 waiting_input 再广播（persistProgress 里会广播）：
+	// 反过来的话前端收到事件立刻重拉，拿到的还是 running 的旧快照。
+	e.persistProgress(run, state)
 	return runResult{status: RunWaitingInput}
 }
 
@@ -38,13 +40,13 @@ func (e *engine) enterHandoffWait(run *Run, state *runState, n Node, row *RunNod
 	state.NodeStatuses[n.ID] = NodeWaitingInput
 	enterWait(state, clockNow())
 	run.Status = RunWaitingInput
-	e.persistProgress(run, state)
 	if err := writeExec1(
 		`UPDATE workflow_run_nodes SET status = 'waiting_input', message_id = ? WHERE id = ? AND exec_seq = ?`,
 		out.MsgID, row.ID, row.ExecSeq,
 	); err != nil {
 		slog.Warn("workflow: mark node waiting_input failed", "node_row", row.ID, "err", err)
 	}
+	e.persistProgress(run, state)
 	return runResult{status: RunWaitingInput}
 }
 

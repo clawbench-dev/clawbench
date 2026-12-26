@@ -7,7 +7,7 @@
  * 查不到它——前端不能从节点 id 反查，只能按 run 的节点记录建映射。
  *
  * 缓存策略：按会话 id 缓存，`WorkflowRunPanel` 经 setWorkflowSpeakerRuns()
- * 把轮询拿到的 run 详情灌进来（它已经每 3 秒拉一次，不需要第二次请求）。
+ * 把状态事件触发的 run 详情灌进来（它已经拉过了，不需要第二次请求）。
  * 没有 run 详情时退回一次 `getRunBySession`，失败就返回 null（气泡不带
  * 名字也不编一个）。
  */

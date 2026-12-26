@@ -117,6 +117,9 @@ type RunNode struct {
 	Error       string     `json:"error"`
 	StartedAt   string     `json:"startedAt"`
 	FinishedAt  string     `json:"finishedAt"`
+	// Origin 是这一行的来历：空 = 引擎正常执行；"rerun" = 用户点交接卡「从节点
+	// 重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点）。
+	Origin string `json:"origin,omitempty"`
 }
 
 // State 是 state_json 的引擎账本（规格 7.2：边计数、返工计数、已计数节点、
@@ -150,8 +153,17 @@ type RunState struct {
 	// Resume 标记某个节点的下一次启动是「接着原会话说」（短提示词），值是原因：
 	//   "answer"  —— 用户回答了提问 / 接着聊
 	//   "restart" —— 服务重启后点「继续」
+	//   "rerun"   —— 从上游节点重跑（下游沿用原来的会话）
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
+	// Rerun 是「从节点重跑」重置过、还在等下一次启动的下游节点：轮次 > 0 时引擎
+	// 只等回边，重跑走的是前行边，所以这些节点就绪判定只看「本次重跑的上游」
+	// （RerunRoot + Rerun），见 readyThisRound。启动（或跳过）时清掉。
+	Rerun map[string]bool `json:"rerun,omitempty"`
+	// RerunWave 是最近一次「从节点重跑」涉及的全部节点：起点（用户点交接卡的
+	// 那一步，已成功、不再跑）+ 被重置的下游。Rerun 节点的就绪/跳过判定只看
+	// 来自这波节点的前行入边（别的上游是上一轮的结果，不能让它提前就绪）。
+	RerunWave map[string]bool `json:"rerunWave,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -178,6 +190,12 @@ func (s *RunState) ensure() {
 	}
 	if s.Resume == nil {
 		s.Resume = map[string]string{}
+	}
+	if s.Rerun == nil {
+		s.Rerun = map[string]bool{}
+	}
+	if s.RerunWave == nil {
+		s.RerunWave = map[string]bool{}
 	}
 }
 
@@ -482,8 +500,11 @@ func updateRun(id string, u runUpdate) error {
 		args = append(args, *u.Unattended)
 	}
 	args = append(args, id)
-	_, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
-	return err
+	if _, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(id)
+	return nil
 }
 
 // setRunStatusIf 是带前置状态的条件更新（状态机守卫）。
@@ -532,6 +553,9 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runID)
+	}
 	return n > 0, err
 }
 
@@ -600,7 +624,7 @@ func scanRun(s sqlScanner) (*Run, error) {
 // ---------------------------------------------------------------------------
 
 const runNodeCols = `id, run_id, node_id, node_name, node_type, agent_id, model, iteration, attempt,
-	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at`
+	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at, origin`
 
 // insertRunNode 写一条节点记录。
 func insertRunNode(n *RunNode) error {
@@ -608,10 +632,10 @@ func insertRunNode(n *RunNode) error {
 		n.ID = newID("wfn")
 	}
 	_, err := writeExec(
-		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(18)+`)`,
+		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(19)+`)`,
 		n.ID, n.RunID, n.NodeID, n.NodeName, n.NodeType, n.AgentID, n.Model, n.Iteration, n.Attempt,
 		n.ExecSeq, string(n.Status), n.SessionID, n.MessageID, n.InputPrompt, n.Output, n.Error,
-		n.StartedAt, n.FinishedAt,
+		n.StartedAt, n.FinishedAt, n.Origin,
 	)
 	return err
 }
@@ -682,6 +706,9 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
 	return n > 0, err
 }
 
@@ -698,7 +725,22 @@ func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
 	return n > 0, err
+}
+
+// runIDOfNodeRow 查一条节点记录属于哪条运行（广播用；查不到返回空）。
+func runIDOfNodeRow(nodeRowID string) string {
+	if !dbReady() {
+		return ""
+	}
+	var runID string
+	if err := readDB().QueryRow(`SELECT run_id FROM workflow_run_nodes WHERE id = ?`, nodeRowID).Scan(&runID); err != nil {
+		return ""
+	}
+	return runID
 }
 
 // updateRunNodePrompt 在节点开始前写入替换后的提示词（追溯用）。
@@ -712,11 +754,20 @@ func updateRunNodePrompt(nodeRowID string, execSeq int, prompt string) error {
 
 // setRunNodeSession 记录节点会话 id 与运行会话里那条消息 id。
 func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageID int64) error {
-	_, err := writeExec(
+	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET session_id = ?, message_id = ? WHERE id = ? AND exec_seq = ?`,
 		sessionID, messageID, nodeRowID, execSeq,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	// 节点会话 id 落库后广播一次：前端靠它建「节点 → 会话」映射（结构视图的
+	// 「进入会话」按钮、发言人名字、交接卡的目标），而 startNodeRow 那次广播
+	// 发生时这个 id 还是空的。
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
+	return nil
 }
 
 // markNodesStale 把某些节点的当前轮记录标 stale（打回时用，规格 8.5）。
@@ -730,8 +781,11 @@ func markNodesStale(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	_, err := writeExec(q, args...)
-	return err
+	if _, err := writeExec(q, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(runID)
+	return nil
 }
 
 // resetNodesPending 把某些节点回 pending（打回/继续时用）。
@@ -745,8 +799,11 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	_, err := writeExec(q, args...)
-	return err
+	if _, err := writeExec(q, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(runID)
+	return nil
 }
 
 // latestNodeRow 取某节点在本运行里的最新一条执行记录（拿它的会话 id）。
@@ -805,7 +862,9 @@ func markRunningNodesFailed(runID string) {
 		now(), runID,
 	); err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
+		return
 	}
+	runUpdateBroadcaster(runID)
 }
 
 // resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。
@@ -815,7 +874,9 @@ func resetRunningNodesPending(runID string) {
 		runID,
 	); err != nil {
 		slog.Warn("workflow: reset running nodes failed", "run", runID, "err", err)
+		return
 	}
+	runUpdateBroadcaster(runID)
 }
 
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
@@ -885,7 +946,7 @@ func scanRunNode(s sqlScanner) (*RunNode, error) {
 	var n RunNode
 	var status string
 	err := s.Scan(&n.ID, &n.RunID, &n.NodeID, &n.NodeName, &n.NodeType, &n.AgentID, &n.Model, &n.Iteration, &n.Attempt,
-		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt)
+		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt, &n.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

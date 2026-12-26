@@ -87,6 +87,13 @@ export interface BuiltinCardContext {
    */
   answer?: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
   /**
+   * 这条卡片所在消息属于哪条会话（工作流聚合视图里是节点会话 id）。
+   * 交接卡的「进入会话」入口靠它知道自己该跳去哪条会话。
+   */
+  sessionId?: string
+  /** 用户点了卡片里的「进入会话」：宿主按会话 id 跳过去。 */
+  openSession?: (sessionId: string) => void
+  /**
    * The host component's app context. A component rendered by `render()` gets
    * an empty one, and `useI18n()` inside it would then throw (there is no app
    * to read the symbol from), so the host lends its own.
@@ -204,6 +211,8 @@ const BUILTIN_CARDS = new Map<string, BuiltinCardSpec>([
           routes,
           state: ctx.state || '',
           readOnly: !!ctx.readOnly,
+          sessionId: ctx.sessionId || '',
+          onOpenSession: ctx.openSession,
           onAnswer: (answers: Array<{ id: string; selected: string[]; custom?: string }>) =>
             ctx.answer ? ctx.answer(answers) : Promise.reject(new Error('answer not available')),
         })

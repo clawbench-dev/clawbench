@@ -1613,9 +1613,14 @@ function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | 
  *
  * 与「应用页面打开流程」同一个入口（showDockTab + 请求队列），页签是懒挂载的，
  * 请求可能先于组件挂载到达。
+ *
+ * 这是一次跨界面跳转（和聊天里的任务卡、应用卡片同一套）：先把会话记成跳转
+ * 来源，返回（快照页的返回箭头 / 内滑 / 安卓返回键）才能回到那条会话，而不是
+ * 掉进工作流画布。
  */
 function onOpenWorkflowSnapshot(payload: { runId: string; workflowId: string } | null): void {
   if (!payload?.runId) return
+  beginExternalJump('chat', surfaceLabel('chat'), { tab: 'chat' })
   showDockTab('workflow')
   requestOpenSnapshot(payload.runId, payload.workflowId || '')
 }
@@ -5264,6 +5269,9 @@ function dismissSplash() {
 provide('theme', theme)
 provide('activeTab', activeTab)
 provide('switchTab', switchTab)
+// 统一的返回入口（与内滑 / 安卓返回键同一条状态机）：下钻页自己的返回按钮要走
+// 「回跳转来源」时用它，不另写一套离开路径（工作流快照页的返回箭头）。
+provide('navigateBack', navigateBack)
 // The auth_required banner offers "run in terminal"; both the action and the
 // availability gate come from here because only App knows the dock's visible
 // tab set (runtime support + preset hiding).
