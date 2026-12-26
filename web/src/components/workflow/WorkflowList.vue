@@ -9,6 +9,15 @@
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
       <ActionBar class="wf-list-actions" mode="menu" align="end" size="header" v-tip>
+        <RefreshButton
+          class="header-btn"
+          data-action="workflow-list-refresh"
+          :size="14"
+          :loading="refreshing"
+          :disabled="loading"
+          :title="t('common.refresh')"
+          @click="refresh"
+        />
         <button
           class="header-btn is-primary"
           type="button"
@@ -187,6 +196,7 @@ import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } 
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
+import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -225,6 +235,7 @@ const emit = defineEmits<{
 
 const items = ref<WorkflowSummary[]>([])
 const loading = ref(true)
+const refreshing = ref(false)
 const creating = ref(false)
 const busy = ref(false)
 
@@ -261,8 +272,8 @@ const templateCards = computed(() =>
   }),
 )
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     items.value = await listWorkflows()
   } catch (err) {
@@ -270,7 +281,15 @@ async function load() {
     items.value = []
   } finally {
     loading.value = false
+    refreshing.value = false
   }
+}
+
+/** 头部刷新按钮：重新拉列表，但不把卡片换成骨架屏（避免整页闪一下）。 */
+async function refresh() {
+  if (refreshing.value || loading.value) return
+  refreshing.value = true
+  await load(true)
 }
 
 onMounted(() => {

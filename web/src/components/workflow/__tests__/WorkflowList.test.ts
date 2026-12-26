@@ -174,6 +174,23 @@ describe('WorkflowList', () => {
     expect(wrapper.emitted('created')).toEqual([['wf-new']])
   })
 
+  it('refreshes the list from the header button without swapping in the skeleton', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-2', name: 'Fresh' })])
+    const btn = wrapper.find('[data-action="workflow-list-refresh"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('title')).toBe('common.refresh')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockListWorkflows).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
+  })
+
   it('falls back to the empty state when loading fails', async () => {
     mockListWorkflows.mockRejectedValue(new Error('boom'))
     const wrapper = mountList()
