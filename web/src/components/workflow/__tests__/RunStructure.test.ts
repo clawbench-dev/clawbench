@@ -50,7 +50,8 @@ function mountStructure(nodeStatus: string) {
 }
 
 describe('RunStructure progress', () => {
-  // 进度 / 分解 / 状态 / 操作统一收在面板顶部的吸顶状态条里，结构视图不再重复一份。
+  // 进度 / 分解 / 状态只在面板顶部的吸顶状态条里，结构视图不再重复一份；
+  // 命令（暂停/继续/取消）在底部命令栏上，也不在这里。
   it('renders no status head, progress count or breakdown of its own', () => {
     const wrapper = mountStructure('running')
     expect(wrapper.find('.wf-structure-head').exists()).toBe(false)
@@ -59,6 +60,26 @@ describe('RunStructure progress', () => {
     expect(wrapper.find('.wf-structure-breakdown').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+  })
+
+  // 查看快照看的是内容，放在时间轴顶部一行工具行（不占底部命令栏）。
+  it('puts the "view snapshot" entry in a tool row above the timeline', () => {
+    const wrapper = mountStructure('running')
+    const btn = wrapper.find('[data-action="workflow-view-snapshot"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('workflow.run.viewSnapshot')
+    expect(wrapper.find('.wf-structure-tools').exists()).toBe(true)
+    expect(wrapper.find('.wf-structure-tools .wf-structure-tool-btn').exists()).toBe(true)
+    // 工具行在时间轴列表前面
+    const tools = wrapper.find('.wf-structure-tools').element
+    const list = wrapper.find('.wf-structure-list').element
+    expect(tools.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('emits open-snapshot with the run and workflow ids', async () => {
+    const wrapper = mountStructure('running')
+    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
+    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'r1', workflowId: 'wf' }]])
   })
 })
 
@@ -106,8 +127,9 @@ describe('RunStructure row layout', () => {
     expect(openBtnRule).toContain('height: calc(28 * var(--dp))')
     expect(openBtnRule).toContain('border: none')
     expect(openBtnRule).toContain('background: none')
-    // 进入会话按钮不再走旧的文字按钮类
-    expect(sfc).not.toContain('class="wf-structure-btn wf-structure-btn-small"\n                  data-action="workflow-open-node"')
+    // 文字按钮那套样式已删干净
+    expect(sfc).not.toContain('.wf-structure-btn-small')
+    expect(sfc).not.toContain('.wf-structure-btn {')
   })
 
   it('renders the open-node button as an icon only, with the label in v-tip and aria-label', () => {

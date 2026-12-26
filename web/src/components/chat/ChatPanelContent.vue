@@ -246,7 +246,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode || workflowAwaitingInput)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="nodeViewActive ? nodeSessionRunning : loading"
@@ -331,8 +331,16 @@
       @node-session-config="patchNodeSessionSettings"
     />
 
-    <!-- 运行会话没有底部操作栏了：会话列表入口在 ActionBar，暂停 / 继续 / 取消
-         与无人值守开关都在顶部吸顶状态条（WorkflowRunPanel）。 -->
+    <!-- 工作流运行概览的底部命令栏：整块面板的最底部（节点会话的输入栏在上面）。
+         只放命令——暂停 / 继续 / 取消运行；终态没有命令时整条不显示。查看快照在
+         时间轴顶部，交互式 / 无人值守在顶部状态条，待开始的输入在时间轴顶部卡片。 -->
+    <WorkflowRunFooter
+      v-if="isWorkflowSession"
+      :run="workflowRun"
+      :node-chat="workflowNode"
+      @open-snapshot="onOpenSnapshot"
+      @refresh="onWorkflowFooterRefresh"
+    />
 
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
@@ -525,12 +533,16 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
-import { answerQuestion, chatWithNode, startPendingRun } from '@/components/workflow/api'
+import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
+// 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
+const WorkflowRunFooter = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -1096,11 +1108,7 @@ const viewingWorkflowWaitingNode = computed(() => {
   return !node || (node.nodeId === row.nodeId && (!node.execId || node.execId === row.id))
 })
 
-/** 运行刚建好、还没填初始输入（手动运行停在 pending）：输入框就是「这次要做什么」。 */
-const workflowAwaitingInput = computed(() => isWorkflowSession.value && !workflowNode.value && workflowRun.value?.status === 'pending')
-
 const workflowInputPlaceholder = computed(() => {
-  if (workflowAwaitingInput.value) return t('workflow.run.inputPlaceholder')
   if (viewingWorkflowWaitingNode.value) return t('workflow.run.clarifyPlaceholder')
   return t('workflow.run.chatPlaceholder')
 })
@@ -3455,35 +3463,10 @@ function restoreComposerState(rawText, captured) {
  */
 function onComposerSend(text) {
   if (isWorkflowSession.value) {
-    if (workflowAwaitingInput.value) {
-      void sendWorkflowInput(text)
-      return
-    }
     void sendWorkflowAnswer(text)
     return
   }
   void sendMessage(text)
-}
-
-/**
- * 运行还在「待开始」：把输入框里的话当作这次运行的初始输入（节点里 {{input}}
- * 的来源），填完就开始跑。空文本不发（想不填就用状态条上的「不填，直接开始」）。
- */
-async function sendWorkflowInput(text) {
-  const raw = String(text ?? '').trim()
-  const run = workflowRun.value
-  if (!run || !raw) return
-  const captured = snapshotStagedCards()
-  clearComposerState()
-  try {
-    await startPendingRun(run.id, raw)
-    await runPanelRef.value?.reload(true)
-    scrollBottom(true)
-  } catch (err) {
-    appLog.w('ChatPanel', 'workflow start with input failed', err)
-    restoreComposerState(raw, captured)
-    toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
-  }
 }
 
 /**
@@ -3846,6 +3829,12 @@ async function sendMessageNow(text, filePaths, files) {
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
     if (nodeViewActive.value) void loadNodeHistory()
+}
+
+/** 底部命令栏点了暂停/继续/取消：让运行面板立刻重拉一次（不等轮询）。 */
+function onWorkflowFooterRefresh() {
+    void runPanelRef.value?.reload?.(true)
+    onWorkflowRunStatusChanged()
 }
 
 const runPanelRef = ref(null)

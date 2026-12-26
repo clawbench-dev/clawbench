@@ -61,8 +61,8 @@ function edge(id: string, from: string, to: string, extra: Record<string, unknow
 }
 
 /**
- * 点「运行」→ 进入运行会话（待开始）→ 点状态条上的「不填，直接开始」。
- * 初始输入现在填在运行会话的输入框里；不填就点这颗按钮开跑。
+ * 点「运行」→ 进入运行会话（待开始）→ 在时间轴顶部的输入卡片里点「开始运行」
+ * （输入框留空 = 不填直接开始）。
  */
 async function clickRun(page: { locator: (sel: string) => any }) {
   await page.locator('[data-action="workflow-run"]').click()

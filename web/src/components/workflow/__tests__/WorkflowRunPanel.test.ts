@@ -13,12 +13,10 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockGetRunBySession, mockGetRun, mockPauseRun, mockResumeRun, mockStartPendingRun } = vi.hoisted(() => ({
+const { mockGetRunBySession, mockGetRun, mockSetRunUnattended } = vi.hoisted(() => ({
   mockGetRunBySession: vi.fn(),
   mockGetRun: vi.fn(),
-  mockPauseRun: vi.fn(),
-  mockResumeRun: vi.fn(),
-  mockStartPendingRun: vi.fn(),
+  mockSetRunUnattended: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
@@ -26,9 +24,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     ...actual,
     getRunBySession: mockGetRunBySession,
     getRun: mockGetRun,
-    pauseRun: mockPauseRun,
-    resumeRun: mockResumeRun,
-    startPendingRun: mockStartPendingRun,
+    setRunUnattended: mockSetRunUnattended,
   }
 })
 
@@ -44,28 +40,92 @@ describe('WorkflowRunPanel', () => {
     vi.clearAllMocks()
     mockGetRunBySession.mockResolvedValue(null)
     mockGetRun.mockResolvedValue(null)
-    mockPauseRun.mockResolvedValue(undefined)
-    mockResumeRun.mockResolvedValue(undefined)
-    mockStartPendingRun.mockResolvedValue(undefined)
+    mockSetRunUnattended.mockResolvedValue(undefined)
   })
 
   it('renders the message slot without any run chrome when disabled', () => {
     const wrapper = mountPanel({ enabled: false })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
-    // 底部操作栏已经拆到 WorkflowRunFooter（挂在 ChatPanelContent 的输入框下面），
-    // 面板自己不再渲染它。
+    // 底部命令栏拆到 WorkflowRunFooter（挂在面板最底部），面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     // 非运行会话不该去查运行详情。
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the status bar for a run session (the footer lives in WorkflowRunFooter)', () => {
+  it('shows the status bar for a run session (the command bar is its own component)', () => {
     const wrapper = mountPanel({ enabled: true })
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
-    // 底栏从面板里拆出去了：输入框得在它上面，面板是输入框之上的那一块。
+    // 底部命令栏拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
+    // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
+  })
+
+  // 概览页的会话列表入口：没有输入栏，入口补在状态条最左边。
+  it('offers a session-list entry on the overview status bar', async () => {
+    const wrapper = mountPanel({ enabled: true })
+    const btn = wrapper.find('[data-action="workflow-session-list"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    expect(wrapper.emitted('open-session-list')).toHaveLength(1)
+    // 进节点会话后有自己的输入栏胶囊，状态条上不再重复。
+    const node = mountPanel({
+      enabled: true,
+      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1' },
+    })
+    expect(node.find('[data-action="workflow-session-list"]').exists()).toBe(false)
+    wrapper.unmount()
+    node.unmount()
+  })
+
+  // 状态位：交互式 / 无人值守的 chip 在状态条最右端（不是动作按钮）。
+  it('shows the interactive / unattended mode chip on the status bar and toggles it', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'running',
+      unattended: false,
+      totalNodes: 1,
+      doneNodes: 0,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const chip = wrapper.find('[data-action="workflow-unattended"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toBe('workflow.run.interactive')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    await chip.trigger('click')
+    await flushPromises()
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', true)
+    wrapper.unmount()
+  })
+
+  it('disables the mode chip once the run is finished', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'succeeded',
+      unattended: false,
+      totalNodes: 1,
+      doneNodes: 1,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const chip = wrapper.find('[data-action="workflow-unattended"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
   })
 
   it('opens on the node-graph overview, not the chat timeline', () => {
@@ -114,8 +174,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次（底部操作栏在
-  // WorkflowRunFooter，那里不再有结论句，见 WorkflowRunFooter.test.ts）。
+  // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次，只读；整条运行级的
+  // 操作都在概览页底部 Footer 上（WorkflowRunPanel）。
   it('keeps the progress breakdown in the sticky status bar only', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
@@ -141,9 +201,9 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 手动运行建出来先停在「待开始」：状态条上说清在下面填「这次要做什么」，并给
-  // 一颗「不填，直接开始」；点它走 POST /api/workflow-runs/{id}/start。
-  it('offers "start without input" for a run that has not started yet', async () => {
+  // 手动运行建出来先停在「待开始」：状态条说清怎么开始，初始输入卡片在时间轴
+  // 最上方（概览页不再挂聊天输入栏），命令在底部命令栏。
+  it('shows the start card at the top of the timeline while pending', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -160,15 +220,32 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-role="workflow-run-hint"]').text()).toBe('workflow.run.pendingHint')
-    const start = wrapper.find('[data-action="workflow-run-start"]')
-    expect(start.exists()).toBe(true)
-    expect(start.text()).toBe('workflow.run.startWithoutInput')
-    // 待开始没有可暂停的调度：不给暂停按钮。
-    expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    const card = wrapper.find('[data-role="workflow-start-card"]')
+    expect(card.exists()).toBe(true)
+    expect(card.find('[data-action="workflow-run-start"]').exists()).toBe(true)
+    // 状态条上不再有动作按钮。
+    const bar = wrapper.find('[data-role="workflow-statusbar"]')
+    expect(bar.find('[data-action="workflow-run-start"]').exists()).toBe(false)
+    expect(bar.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 
-    await start.trigger('click')
+  it('drops the start card once the run has left pending', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'running',
+      totalNodes: 2,
+      doneNodes: 0,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [],
+    })
+    const wrapper = mountPanel({ enabled: true })
     await flushPromises()
-    expect(mockStartPendingRun).toHaveBeenCalledWith('run-1', '')
+    await flushPromises()
+    expect(wrapper.find('[data-role="workflow-start-card"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

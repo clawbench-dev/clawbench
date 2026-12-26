@@ -1,19 +1,22 @@
 <template>
   <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
-    <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
+    <div v-if="run.error" class="wf-structure-error">
+      <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
+      <span>{{ run.error }}</span>
+    </div>
 
-    <!-- 运行快照入口：图本身不在运行详情里画（那张缩略图已删除），
-         想看当时冻结的整张图就跳去工作流页签的只读快照页。 -->
-    <div v-if="run.graph" class="wf-structure-snapshot-row">
+    <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
+         同一个语境，所以放在时间轴顶部这一行，不占底部命令栏。 -->
+    <div v-if="run.graph" class="wf-structure-tools">
       <button
         type="button"
-        class="wf-structure-btn wf-structure-btn-small"
+        class="wf-structure-tool-btn"
         data-action="workflow-view-snapshot"
         @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
       >
+        <Eye :size="12" />
         {{ t('workflow.run.viewSnapshot') }}
       </button>
-      <FieldHelp :text="t('workflow.run.viewSnapshotHint')" />
     </div>
 
     <div class="wf-structure-list">
@@ -184,7 +187,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { ArrowUpRight, CheckCircle2, CircleMinus, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
+import { ArrowUpRight, CheckCircle2, CircleMinus, Eye, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
@@ -465,12 +468,23 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-structure-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--text-secondary);
   background: var(--bg-secondary);
-  border: 1px solid var(--color-danger, #d33);
+  border: 1px solid var(--border-color);
+  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
+}
+
+/* 顶部错误横幅：红色只留在这个小 ✕ 上，正文用普通文字色。 */
+.wf-structure-error-mark {
+  flex: none;
+  color: var(--color-danger, #d33);
+  font-weight: var(--font-weight-bold);
 }
 
 .wf-overview {
@@ -888,7 +902,8 @@ function onOutputClick(event: MouseEvent) {
 .wf-structure-row-error {
   margin-top: 3px;
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  /* 失败卡片里的错误正文用普通文字色：失败由上面的 ✕ 状态与左侧红竖条表达。 */
+  color: var(--text-secondary);
 }
 
 .wf-structure-row-actions {

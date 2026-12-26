@@ -73,10 +73,25 @@ function mountRow(status: string) {
 describe('executed node status styling', () => {
   it('declares the tinted background recipe once, globally, for both hosts', () => {
     expect(css).toMatch(/\.wf-node\.is-succeeded\.is-succeeded,\s*\.wf-structure-row\.wf-structure-row\[data-status='succeeded'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-success/)
-    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger/)
     // 不透明混合进 --bg-secondary，不是铺半透明色
     expect(css).toMatch(/var\(--color-success[^)]*\)\s*\d+%,\s*var\(--bg-secondary\)\)/)
     expect(css).not.toMatch(/background:\s*color-mix\(in srgb, var\(--color-success[^;]*transparent/)
+  })
+
+  // 失败态不再铺红底：中性卡片 + 左侧一条红竖条（整张红底 / 整段红字太刺眼）。
+  it('marks a failed node with a left danger bar instead of a red fill', () => {
+    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?border-left:\s*calc\(3 \* var\(--dp\)\) solid var\(--color-danger/)
+    // 失败不再有红色背景
+    expect(css).not.toMatch(/var\(--color-danger[^;]*\d+%,\s*var\(--bg-secondary\)/)
+  })
+
+  it('keeps the failure error text in the ordinary text colour', () => {
+    const style = structureSfc.match(/<style[^>]*>[\s\S]*<\/style>/)?.[0] ?? ''
+    const rowError = style.match(/\.wf-structure-row-error\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(rowError).toContain('color: var(--text-secondary)')
+    const banner = style.match(/\.wf-structure-error\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(banner).toContain('border-left: calc(3 * var(--dp)) solid var(--color-danger')
+    expect(banner).toContain('color: var(--text-secondary)')
   })
 
   it('imports the shared sheet in both components and never re-declares the tint', () => {
