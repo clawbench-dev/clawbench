@@ -62,21 +62,13 @@ describe('WorkflowRunPanel', () => {
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
   })
 
-  // 概览页的会话列表入口：没有输入栏，入口补在状态条最左边。
-  it('offers a session-list entry on the overview status bar', async () => {
+  // 概览页的会话列表入口已经搬到底部命令栏（WorkflowRunFooter），跟聊天输入栏
+  // 同一个 SessionListPill 组件；状态条上不再有它。
+  it('no longer carries the session-list entry on the status bar (it moved to the footer)', () => {
     const wrapper = mountPanel({ enabled: true })
-    const btn = wrapper.find('[data-action="workflow-session-list"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    expect(wrapper.emitted('open-session-list')).toHaveLength(1)
-    // 进节点会话后有自己的输入栏胶囊，状态条上不再重复。
-    const node = mountPanel({
-      enabled: true,
-      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1' },
-    })
-    expect(node.find('[data-action="workflow-session-list"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-statusbar"] [data-action="session"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-session-list"]').exists()).toBe(false)
     wrapper.unmount()
-    node.unmount()
   })
 
   // 状态位：交互式 / 无人值守的 chip 在状态条最右端（不是动作按钮）。

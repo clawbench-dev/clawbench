@@ -1,10 +1,10 @@
 <template>
   <div class="wf-run-panel">
     <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
-         只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+ 两个
-         小东西：最左边的会话列表入口（概览页没有输入栏）、最右端的模式 chip
-         （交互式 / 无人值守，状态位）。查看快照在时间轴顶部，命令在底部
-         WorkflowRunFooter，待开始的输入在时间轴顶部的卡片里。 -->
+         只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+ 最右端的
+         模式 chip（交互式 / 无人值守，状态位）。查看快照在时间轴顶部，命令和会话
+         列表入口（概览页没有输入栏）在底部 WorkflowRunFooter，待开始的输入在时间轴
+         顶部的卡片里。 -->
     <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
       <template v-if="nodeChat">
         <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
@@ -14,20 +14,6 @@
         <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
       </template>
       <template v-else>
-        <!-- 概览页没有输入栏（会话列表胶囊在输入栏里），这里补一个入口：点开
-             会话抽屉，能看列表、切会话、新建。节点视图有自己的输入栏胶囊。 -->
-        <button
-          v-if="!sessionListPinned"
-          type="button"
-          class="wf-run-session-btn"
-          data-action="workflow-session-list"
-          :title="t('chat.actions.actionSession')"
-          :aria-label="t('chat.actions.actionSession')"
-          v-tip
-          @click="$emit('open-session-list')"
-        >
-          <List :size="13" />
-        </button>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
         <span class="wf-run-status-text">{{ statusLabel }}</span>
         <template v-if="run">
@@ -91,20 +77,19 @@
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
  * 本组件负责：
- *  - 吸顶状态条：只读的运行信息 + 模式 chip（交互式 / 无人值守）+ 会话列表入口
+ *  - 吸顶状态条：只读的运行信息 + 模式 chip（交互式 / 无人值守）
  *  - 结构视图（RunStructure，静默轮询；查看快照在它顶部）
  *  - 待开始时的初始输入卡片（WorkflowRunStartCard）
  *
  * 底部命令栏是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
- * （整块面板的最底部），运行详情经 `run-change` 交过去。
+ * （整块面板的最底部），运行详情经 `run-change` 交过去；概览页的会话列表
+ * 入口也在那里（跟输入栏同一个 SessionListPill 组件）。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Bot, List } from 'lucide-vue-next'
+import { ArrowLeft, Bot } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
-import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
@@ -156,20 +141,12 @@ const emit = defineEmits<{
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 查看这次运行冻结的工作流快照（只读画布页）。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
-  /** 打开会话抽屉（概览页没有输入栏，会话列表入口在这里）。 */
-  'open-session-list': []
   'close-node': []
   'run-change': [run: WorkflowRun | null]
 }>()
 
 const { t } = useI18n()
 const TAG = 'WorkflowRunPanel'
-
-// 宽屏且会话侧栏已展开时，列表已经在屏幕上，入口按钮藏起来（与输入栏的
-// 会话列表胶囊同一口径：同一个 useSessionSidebar，两边不会打架）。
-const { isWideScreen } = useWideScreenLayout()
-const sessionSidebar = useSessionSidebar()
-const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
 
 const runId = ref<string | null>(null)
 const resolveError = ref(false)
@@ -446,25 +423,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   padding: 1px var(--space-2);
   cursor: pointer;
   flex: none;
-}
-
-/* 概览页的会话列表入口：纯图标按钮，文字在 v-tip 与 aria-label 里。 */
-.wf-run-session-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex: none;
-}
-
-.wf-run-session-btn:hover {
-  color: var(--text-primary);
 }
 
 /* 状态位 chip：交互式 / 无人值守（跟群聊的无人值守 chip 同一套语言）。 */

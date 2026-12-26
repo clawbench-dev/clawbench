@@ -29,6 +29,12 @@ describe('composer primary pills: session list + create session', () => {
   const scoped = BAR.slice(0, BAR.lastIndexOf('<style>'))
   const css = scoped.slice(scoped.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, '')
   const template = scoped.slice(0, scoped.indexOf('<script'))
+  // The session-list pill is the shared SessionListPill component (the workflow
+  // run footer mounts the same one), so its markup and its neutral fill /
+  // unread dot / running sweep live there.
+  const PILL = readWebFile('src/components/chat/SessionListPill.vue')
+  const pillCss = PILL.slice(PILL.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, '')
+  const pillTemplate = PILL.slice(0, PILL.indexOf('<script'))
 
   /** The `<ActionBar …>…</ActionBar>` block (the icon row). */
   function actionBarBlock(src: string): string {
@@ -67,12 +73,17 @@ describe('composer primary pills: session list + create session', () => {
     expect(wrapper, 'the pills and the bar share one row container').toBeGreaterThan(-1)
     expect(wrapper, 'the pill group must precede the icon row').toBeLessThan(template.indexOf('<ActionBar'))
     expect(template).toContain('class="chat-primary-actions"')
+    // The session pill is the shared component, mounted in that pill group.
+    const group = template.slice(template.indexOf('class="chat-primary-actions"'), template.indexOf('<ActionBar'))
+    expect(group).toContain('<SessionListPill')
+    expect(group).toContain(":chat-unread-count=\"chatUnreadCount\"")
+    expect(group).toContain(":chat-running=\"chatRunning\"")
   })
 
   it('gives the create pill the accent fill and the session pill the neutral one', () => {
     expect(pillTag(template, 'data-action="create-session"')).toContain('chat-primary-pill--create')
-    expect(pillTag(template, 'data-action="session"')).not.toContain('chat-primary-pill--create')
-    expect(pillTag(template, 'data-action="session"')).toContain('chat-primary-pill')
+    expect(pillTag(pillTemplate, 'data-action="session"')).not.toContain('chat-primary-pill--create')
+    expect(pillTag(pillTemplate, 'data-action="session"')).toContain('chat-primary-pill')
 
     // The accent recipe: accent text on a 12% accent tint (the same one
     // `.ab button.is-primary` uses for every other header's create entry).
@@ -81,19 +92,19 @@ describe('composer primary pills: session list + create session', () => {
     expect(create![1]).toMatch(/background:\s*color-mix\(in srgb,\s*var\(--accent-color\)\s*12%/)
     expect(create![1]).toMatch(/color:\s*var\(--accent-color\)/)
 
-    // The neutral one mixes --text-primary into the surface (red line 4: a fixed
-    // background step is invisible in 15 of 36 themes).
-    const neutral = css.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
+    // The neutral one (the shared SessionListPill) mixes --text-primary into the
+    // surface (red line 4: a fixed background step is invisible in 15 of 36 themes).
+    const neutral = pillCss.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
     expect(neutral, '.chat-primary-pill must be declared').not.toBeNull()
     expect(neutral![1]).toMatch(/background:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*8%/)
   })
 
   it('hides the session-list pill while the pinned sidebar is on screen', () => {
-    expect(pillTag(template, 'data-action="session"')).toContain('v-if="!sessionListPinned"')
+    expect(pillTag(pillTemplate, 'data-action="session"')).toContain('v-if="!sessionListPinned"')
 
     // The predicate: wide layout AND the sidebar open. Narrow screens have no
     // pinned sidebar (they use the drawer), so the pill stays there.
-    const src = BAR.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    const src = PILL.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
     expect(src).toContain('const sessionSidebar = useSessionSidebar()')
     expect(src).toMatch(
       /const sessionListPinned = computed\(\(\) => isWideScreen\.value && sessionSidebar\.open\.value\)/,
@@ -101,7 +112,7 @@ describe('composer primary pills: session list + create session', () => {
   })
 
   it('shows the label on desktop and drops it on a coarse pointer', () => {
-    expect(pillBlock(template, 'data-action="session"')).toContain('chat-primary-pill-label')
+    expect(pillBlock(pillTemplate, 'data-action="session"')).toContain('chat-primary-pill-label')
     expect(pillBlock(template, 'data-action="create-session"')).toContain('chat-primary-pill-label')
 
     const coarse = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
@@ -115,23 +126,32 @@ describe('composer primary pills: session list + create session', () => {
     expect(css, 'the pill must not add a pseudo-element hit area').not.toMatch(
       /\.chat-primary-pill::(?:before|after)/,
     )
+    // The shared session pill follows the same coarse-pointer contract.
+    const pillCoarse = pillCss.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
+    expect(pillCoarse, 'the shared pill needs its coarse-pointer block').not.toBeNull()
+    expect(pillCoarse![1]).toMatch(/\.chat-primary-pill-label\s*\{\s*display:\s*none;?\s*\}/)
+    expect(pillCss, 'the shared pill must not add a pseudo-element hit area').not.toMatch(
+      /\.chat-primary-pill::(?:before|after)/,
+    )
   })
 
   it('draws both pills as rounded rectangles on desktop and phone alike', () => {
     // Same shape on both input types: the pills sit right beside the ActionBar's
     // square icon buttons, and a capsule read as a different control family.
-    const base = css.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
-    expect(base, '.chat-primary-pill must be declared').not.toBeNull()
-    expect(base![1]).toMatch(/border-radius:\s*var\(--radius-sm\)/)
-    expect(css, 'the pill must not be a capsule').not.toMatch(
-      /\.chat-primary-pill[^{]*\{[^}]*border-radius:\s*var\(--radius-full\)/,
-    )
+    for (const sheet of [css, pillCss]) {
+      const base = sheet.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
+      expect(base, '.chat-primary-pill must be declared').not.toBeNull()
+      expect(base![1]).toMatch(/border-radius:\s*var\(--radius-sm\)/)
+      expect(sheet, 'the pill must not be a capsule').not.toMatch(
+        /\.chat-primary-pill[^{]*\{[^}]*border-radius:\s*var\(--radius-full\)/,
+      )
 
-    // The coarse-pointer block must NOT re-declare a different radius: one
-    // declaration on the base rule is what keeps desktop and phone identical.
-    const coarse = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
-    expect(coarse).not.toBeNull()
-    expect(coarse![1]).not.toMatch(/border-radius:/)
+      // The coarse-pointer block must NOT re-declare a different radius: one
+      // declaration on the base rule is what keeps desktop and phone identical.
+      const coarse = sheet.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
+      expect(coarse).not.toBeNull()
+      expect(coarse![1]).not.toMatch(/border-radius:/)
+    }
   })
 
   it('declares the pill fill AFTER the base .chat-action-btn rule', () => {
@@ -146,10 +166,13 @@ describe('composer primary pills: session list + create session', () => {
   })
 
   it('keeps an accessible name and the original actions on both pills', () => {
-    const session = pillBlock(template, 'data-action="session"')
+    const session = pillBlock(pillTemplate, 'data-action="session"')
     expect(session).toContain(":title=\"t('chat.actions.actionSession')\"")
     expect(session).toContain(":aria-label=\"t('chat.actions.actionSession')\"")
-    expect(session).toContain('@click="$emit(\'open-session-tab\', \'sessions\')"')
+    // The shared component emits `open`; the composer wires it to the same
+    // event it emitted before.
+    expect(session).toContain('@click="emit(\'open\')"')
+    expect(template).toContain('@open="$emit(\'open-session-tab\', \'sessions\')"')
     // The unread dot / running sweep states ride the same button.
     expect(session).toContain("'has-unread': chatUnreadCount > 0, 'has-running': chatRunning")
 

@@ -13,23 +13,16 @@
          a session, which one lists them). On a coarse pointer the labels drop
          and the pills become squares — a phone row has no room for words.
 
-         The session-list pill disappears while the pinned sidebar is open on a
-         wide screen: the list is already on screen, so a button that opens it
-         would be pointing at itself. Narrow screens have no sidebar (they use
-         the drawer), so the pill always stays there. -->
+         The session-list pill is the shared `SessionListPill` (the same component
+         the workflow run overview's bottom command bar mounts), so its look,
+         unread dot and running sweep have a single source. It hides itself while
+         the pinned sidebar is open on a wide screen. -->
     <div class="chat-primary-actions">
-      <button
-        v-if="!sessionListPinned"
-        class="chat-action-btn chat-primary-pill"
-        data-action="session"
-        :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning }"
-        @click="$emit('open-session-tab', 'sessions')"
-        :title="t('chat.actions.actionSession')"
-        :aria-label="t('chat.actions.actionSession')"
-      >
-        <List :size="14" />
-        <span class="chat-primary-pill-label">{{ t('chat.actions.actionSession') }}</span>
-      </button>
+      <SessionListPill
+        :chat-unread-count="chatUnreadCount"
+        :chat-running="chatRunning"
+        @open="$emit('open-session-tab', 'sessions')"
+      />
       <button
         class="chat-action-btn chat-primary-pill chat-primary-pill--create"
         data-action="create-session"
@@ -496,7 +489,7 @@ import { scrollElementIntoView } from '@/composables/useListNav'
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Bot, ShieldAlert, Brain, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
+import { Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Bot, ShieldAlert, Brain, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -538,7 +531,6 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { useChatRecommendation } from '@/composables/useChatRecommendation'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
@@ -558,6 +550,7 @@ import { formatSpanDuration } from '@/utils/format'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
 import ActionBar from '@/components/common/ActionBar.vue'
+import SessionListPill from '@/components/chat/SessionListPill.vue'
 
 const { t } = useI18n()
 const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise, availableThinkingEfforts, currentThinkingEffort, contextUsed, contextSize, contextInputTokens, contextOutputTokens, contextTotalTokens, contextCachedReadTokens, contextCachedWriteTokens, contextThoughtTokens, contextCost, contextCurrency, contextCacheCreationTokens, contextCacheHitTokens, contextCacheMissTokens, contextCredit, contextUsageByCategory } = useSessionIdentity()
@@ -1401,12 +1394,6 @@ const showQuickMenu = ref(false)
 // 所以这里加大不会溢出屏幕）。门槛直接复用 useWideScreenLayout 的 isWideScreen
 // （760 设计像素，含 UI 缩放折算），不另造断点。
 const { isWideScreen } = useWideScreenLayout()
-// The pinned session sidebar's open state: while it is on screen (wide layout
-// only — narrow screens use the drawer) the session-list pill is redundant and
-// hides itself. Read from the same composable the sidebar owns, so the two can
-// never disagree about whether the list is visible.
-const sessionSidebar = useSessionSidebar()
-const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
 const quickMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const sendBtnRef = ref(null)
 // Schedule-send: the picker is anchored to the clock button and hands the
@@ -3324,23 +3311,21 @@ defineExpose({
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
-/* ── Primary session pills (fill) ────────────────────────────────────────
-   Declared after `.chat-action-btn` on purpose: these buttons carry that class
+/* ── Create-session pill (fill) ──────────────────────────────────────────
+   Declared after `.chat-action-btn` on purpose: this button carries that class
    for the row's geometry (padding, radius, font size, transitions), so an
    equally-specific rule placed earlier would lose on source order.
 
    Colour: the create pill is the accent one (accent text on a 12% accent tint)
    — the same recipe `.ab button.is-primary` uses for the create entry in every
-   other header. The accent is unusable as body text in 15 of 36 themes, but
-   this is an icon + a short label on a tinted surface, and it is the ONE
-   accented control on the row. The session-list pill stays neutral (text colour
-   on a text-primary tint) so the pair reads as "one primary, one secondary".
+   other header. The session-list pill beside it is the shared
+   `SessionListPill.vue` component (neutral fill, unread dot, running sweep),
+   whose styles live there because the workflow run footer mounts the same one.
 
    Coarse pointers (phones/tablets): the label drops — a phone row has neither
    hover nor room for words. The tap target grows by growing the button itself
-   (padding), NOT with a pseudo-element: `.has-unread::after` (dot) and
-   `.has-running::before` (sweep) already own both pseudo-elements on the
-   session pill. The shape is the same rounded rectangle as desktop. */
+   (padding), NOT with a pseudo-element. The shape is the same rounded rectangle
+   as desktop. */
 .chat-primary-pill {
   font-weight: var(--font-weight-semibold);
   /* Rounded rectangle on both input types (same shape on desktop and phone);
@@ -3355,17 +3340,11 @@ defineExpose({
   color: var(--accent-color);
 }
 @media (hover: hover) {
-  /* Neutral pill: one step stronger than rest, still neutral. */
-  .chat-action-btn.chat-primary-pill:hover {
-    background: color-mix(in srgb, var(--text-primary) 14%, transparent);
-    color: var(--text-primary);
-  }
   .chat-action-btn.chat-primary-pill--create:hover {
     background: color-mix(in srgb, var(--accent-color) 20%, transparent);
     color: var(--accent-color);
   }
 }
-.chat-action-btn.chat-primary-pill:active,
 .chat-action-btn.chat-primary-pill--create:active {
   background: color-mix(in srgb, var(--accent-color) 22%, transparent);
 }
@@ -3416,81 +3395,6 @@ defineExpose({
 .acp-sync-btn.disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
-}
-
-/* Unread session indicator — static accent dot only (no background tint, no flash animation).
- * The user is already on the chat tab, so flashing is unnecessary and distracting.
- * A small dot is enough to indicate other sessions have unread messages.
- * Can stack with .has-running sweep light: unread = dot, running = sweep. */
-.chat-action-btn.has-unread {
-    position: relative;
-}
-
-.chat-action-btn.has-unread::after {
-    content: '';
-    position: absolute;
-    top: calc(2 * var(--dp));
-    right: calc(2 * var(--dp));
-    width: calc(6 * var(--dp));
-    height: calc(6 * var(--dp));
-    border-radius: 50%;
-    background: var(--accent-color, #0066cc);
-    z-index: 1;
-}
-
-/* Running session indicator — a sweep of light travelling across the button,
- * over a faint accent tint.
- *
- * The tint is what makes the rounded box work. At rest the button paints no
- * fill, so a radius only ever showed on hover/active; the sweep, however, is a
- * straight-edged band clipped by `overflow: hidden`, and in a rounded box its
- * leading and trailing corners get cut — it read as a truncated stripe. Giving
- * the running state a 10% accent fill (the same recipe .active already uses)
- * supplies a surface for the band to travel across, so the clipped corners now
- * read as "the light is entering/leaving the chip" instead of as damage.
- *
- * Deliberately not the session list's bottom band: this is a chip on the input
- * bar rather than a full-width list row, so a sweep reads well here without
- * the flooding problem that ruled it out for the rows (see --running-sweep in
- * variables.css).
- * Stacks with .has-unread: sweep (::before) + unread dot (::after) coexist. */
-.chat-action-btn.has-running {
-    position: relative;
-    overflow: hidden;
-    color: var(--accent-color, #0066cc);
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
-}
-
-.chat-action-btn.has-running:active {
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 25%, transparent);
-}
-
-/* The running tint above outranks the generic `.chat-action-btn:hover` rule
-   (same specificity, later in the sheet), so without this the button would
-   stop responding to the pointer while a session is running — the one state
-   where the user is most likely to reach for it. Deepen the tint on hover. */
-@media (hover: hover) {
-  .chat-action-btn.has-running:hover {
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent);
-  }
-}
-
-.chat-action-btn.has-running::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -60%;
-    width: 60%;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, var(--running-sweep), transparent);
-    animation: sweep-light 2s ease-in-out infinite;
-    pointer-events: none;
-    z-index: 0;
-}
-
-@keyframes sweep-light {
-    0% { left: -60%; }
-    100% { left: 100%; }
 }
 
 .chat-action-btn svg {

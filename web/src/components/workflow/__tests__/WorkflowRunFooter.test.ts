@@ -48,10 +48,37 @@ describe('WorkflowRunFooter (command bar)', () => {
     mockCancelRun.mockResolvedValue(undefined)
   })
 
-  it('renders nothing without a run, or once a node session is open', () => {
-    expect(mountFooter({ run: null }).find('[data-role="workflow-run-footer"]').exists()).toBe(false)
+  it('renders nothing once a node session is open (the node view has its own composer)', () => {
     const node = mountFooter({ run: runningRun, nodeChat: { nodeId: 'n1', name: '步骤一' } })
     expect(node.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
+  })
+
+  it('renders the session-list entry on the left even with no run / no commands', () => {
+    const empty = mountFooter({ run: null })
+    expect(empty.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
+    expect(empty.find('[data-action="session"]').exists()).toBe(true)
+    empty.unmount()
+  })
+
+  it('puts the session-list pill before the command buttons and emits open-session-list', async () => {
+    const wrapper = mountFooter({ run: runningRun })
+    const root = wrapper.find('[data-role="workflow-run-footer"]')
+    const pill = root.find('[data-action="session"]')
+    expect(pill.exists()).toBe(true)
+    // 最左侧：DOM 里排在命令按钮之前。
+    const html = root.html()
+    expect(html.indexOf('data-action="session"')).toBeLessThan(html.indexOf('data-action="workflow-run-cancel"'))
+    await pill.trigger('click')
+    expect(wrapper.emitted('open-session-list')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('forwards the unread / running state to the session-list pill (same as the composer)', async () => {
+    const wrapper = mountFooter({ run: runningRun, chatUnreadCount: 3, chatRunning: true })
+    const pill = wrapper.find('[data-action="session"]')
+    expect(pill.classes()).toContain('has-unread')
+    expect(pill.classes()).toContain('has-running')
+    wrapper.unmount()
   })
 
   it('keeps a pause button while running and asks the host to refresh after pausing', async () => {
@@ -104,10 +131,14 @@ describe('WorkflowRunFooter (command bar)', () => {
     pending.unmount()
   })
 
-  it('hides the whole bar once the run is terminal', () => {
+  it('keeps only the session-list entry once the run is terminal (no commands left)', () => {
     for (const status of ['succeeded', 'failed', 'cancelled']) {
       const wrapper = mountFooter({ run: { ...runningRun, status } })
-      expect(wrapper.find('[data-role="workflow-run-footer"]').exists(), status).toBe(false)
+      expect(wrapper.find('[data-role="workflow-run-footer"]').exists(), status).toBe(true)
+      expect(wrapper.find('[data-action="session"]').exists(), status).toBe(true)
+      expect(wrapper.find('[data-action="workflow-run-pause"]').exists(), status).toBe(false)
+      expect(wrapper.find('[data-action="workflow-run-resume"]').exists(), status).toBe(false)
+      expect(wrapper.find('[data-action="workflow-run-cancel"]').exists(), status).toBe(false)
       wrapper.unmount()
     }
   })

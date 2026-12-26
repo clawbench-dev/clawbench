@@ -21,7 +21,6 @@
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
       @open-snapshot="onOpenSnapshot"
-      @open-session-list="identity.openSessionTab()"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
     >
@@ -332,13 +331,16 @@
     />
 
     <!-- 工作流运行概览的底部命令栏：整块面板的最底部（节点会话的输入栏在上面）。
-         只放命令——暂停 / 继续 / 取消运行；终态没有命令时整条不显示。查看快照在
-         时间轴顶部，交互式 / 无人值守在顶部状态条，待开始的输入在时间轴顶部卡片。 -->
+         最左侧是会话列表入口（跟输入栏同一个胶囊组件），右侧是命令——暂停 /
+         继续 / 取消运行。查看快照在时间轴顶部，交互式 / 无人值守在顶部状态条，
+         待开始的输入在时间轴顶部卡片。 -->
     <WorkflowRunFooter
       v-if="isWorkflowSession"
       :run="workflowRun"
       :node-chat="workflowNode"
-      @open-snapshot="onOpenSnapshot"
+      :chat-unread-count="store.state.chatUnreadCount"
+      :chat-running="identity.runningSessions.value.size > 0"
+      @open-session-list="identity.openSessionTab()"
       @refresh="onWorkflowFooterRefresh"
     />
 

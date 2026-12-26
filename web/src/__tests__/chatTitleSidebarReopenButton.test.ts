@@ -92,10 +92,11 @@ describe('chat title bar session-sidebar re-open button', () => {
 })
 
 describe('workflow run overview: controls split by kind (state / view / command / input)', () => {
-  // 运行会话把输入栏整块藏掉之后，会话列表入口在 ActionBar 上（那个胶囊按钮）。
-  // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）+ 会话列表入口；
-  // 查看快照在时间轴顶部工具行；命令（暂停/继续/取消运行）在底部命令栏，
-  // 排在 ChatInputBar 之后（整块面板最底部）；待开始的输入在时间轴顶部卡片。
+  // 运行会话把输入栏整块藏掉之后，会话列表入口在聊天输入栏的 ActionBar 上（胶囊）。
+  // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）；查看快照在时间轴
+  // 顶部工具行；底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是
+  // 会话列表入口（跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/
+  // 取消运行）；待开始的输入在时间轴顶部卡片。
   it('opens the session drawer from the shared ActionBar entry', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
     expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
@@ -111,6 +112,9 @@ describe('workflow run overview: controls split by kind (state / view / command 
   it('keeps only run commands in the bottom command bar', () => {
     const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     expect(src).toContain('data-role="workflow-run-footer"')
+    // 最左侧是会话列表入口：跟聊天输入栏同一个 SessionListPill 组件。
+    expect(src).toContain('<SessionListPill')
+    expect(src).toContain('@open="emit(\'open-session-list\')"')
     expect(src).toContain('data-action="workflow-run-resume"')
     expect(src).toContain('data-action="workflow-run-pause"')
     expect(src).toContain('data-action="workflow-run-cancel"')
@@ -124,7 +128,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-footer')
   })
 
-  it('puts the mode chip and the session-list entry on the overview status bar, not commands', () => {
+  it('puts only the mode chip on the overview status bar, not commands or the session-list entry', () => {
     const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
     const barStart = src.indexOf('data-role="workflow-statusbar"')
     // 状态条模板内部还有 <template v-if=…>，按「默认视图」注释切出整块状态条。
@@ -134,8 +138,9 @@ describe('workflow run overview: controls split by kind (state / view / command 
     const bar = src.slice(barStart, barEnd)
     // 模式 chip 是状态位（不是动作按钮）。
     expect(bar).toContain('data-action="workflow-unattended"')
-    // 概览页没有输入栏，会话列表入口补在状态条最左边。
-    expect(bar).toContain('data-action="workflow-session-list"')
+    // 概览页没有输入栏，会话列表入口在底部命令栏最左侧（不在状态条上）。
+    expect(bar).not.toContain('data-action="session"')
+    expect(bar).not.toContain('workflow-session-list')
     // 命令不在状态条上。
     expect(bar).not.toContain('data-action="workflow-run-start"')
     expect(bar).not.toContain('data-action="workflow-run-resume"')

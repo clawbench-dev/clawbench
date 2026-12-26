@@ -1,36 +1,46 @@
 <template>
-  <!-- 运行概览的底部命令栏：只放对整条运行下达的命令——暂停 / 继续 / 取消运行。
-       查看快照在时间轴顶部，交互式 / 无人值守在顶部状态条，待开始的输入在时间轴
-       顶部卡片里（四类东西各在各家）。没有可下的命令（终态）时整条不渲染。 -->
+  <!-- 运行概览的底部命令栏：最左侧是会话列表入口（概览页没有输入栏，入口补在这里，
+       跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效一致）；右侧放对整条
+       运行下达的命令——暂停 / 继续 / 取消运行。查看快照在时间轴顶部，交互式 / 无人
+       值守在顶部状态条，待开始的输入在时间轴顶部卡片里（四类东西各在各家）。
+       进节点会话后整条不渲染（节点视图有自己的输入栏）；终态没有命令时只留左边的
+       会话列表入口（宽屏侧栏已展开时入口自身隐藏，这时整条也不渲染）。 -->
   <div
-    v-if="!nodeChat && (showPause || showResume || showCancel)"
+    v-if="showFooter"
     class="wf-run-footer"
     data-role="workflow-run-footer"
   >
-    <button
-      v-if="showResume"
-      type="button"
-      class="fbtn fbtn-primary"
-      data-action="workflow-run-resume"
-      :disabled="ctlBusy"
-      @click="doResume"
-    >{{ t('workflow.run.resume') }}</button>
-    <button
-      v-if="showPause"
-      type="button"
-      class="fbtn fbtn-warn"
-      data-action="workflow-run-pause"
-      :disabled="ctlBusy"
-      @click="doPause"
-    >{{ t('workflow.run.pause') }}</button>
-    <button
-      v-if="showCancel"
-      type="button"
-      class="fbtn fbtn-danger"
-      data-action="workflow-run-cancel"
-      :disabled="ctlBusy"
-      @click="doCancel"
-    >{{ t('workflow.run.cancel') }}</button>
+    <SessionListPill
+      :chat-unread-count="chatUnreadCount"
+      :chat-running="chatRunning"
+      @open="emit('open-session-list')"
+    />
+    <div class="wf-run-footer-actions">
+      <button
+        v-if="showResume"
+        type="button"
+        class="fbtn fbtn-primary"
+        data-action="workflow-run-resume"
+        :disabled="ctlBusy"
+        @click="doResume"
+      >{{ t('workflow.run.resume') }}</button>
+      <button
+        v-if="showPause"
+        type="button"
+        class="fbtn fbtn-warn"
+        data-action="workflow-run-pause"
+        :disabled="ctlBusy"
+        @click="doPause"
+      >{{ t('workflow.run.pause') }}</button>
+      <button
+        v-if="showCancel"
+        type="button"
+        class="fbtn fbtn-danger"
+        data-action="workflow-run-cancel"
+        :disabled="ctlBusy"
+        @click="doCancel"
+      >{{ t('workflow.run.cancel') }}</button>
+    </div>
   </div>
 </template>
 
@@ -46,6 +56,9 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/modal-footer-btn.css'
 import { appLog } from '@/utils/appLog'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { useSessionSidebar } from '@/composables/useSessionSidebar'
+import SessionListPill from '@/components/chat/SessionListPill.vue'
 import { cancelRun, pauseRun, resumeRun, type WorkflowRun } from './api'
 
 const props = defineProps<{
@@ -53,11 +66,17 @@ const props = defineProps<{
   run?: WorkflowRun | null
   /** 当前选中的节点会话（有值 = 进了节点视图，整条运行级的命令不显示）。 */
   nodeChat?: { nodeId: string; name: string } | null
+  /** 未读会话数（会话列表胶囊的未读小圆点，与聊天输入栏同一份数据）。 */
+  chatUnreadCount?: number
+  /** 有没有会话正在跑（会话列表胶囊的运行中扫光，与聊天输入栏同一份数据）。 */
+  chatRunning?: boolean
 }>()
 
 const emit = defineEmits<{
   /** 操作成功：宿主让运行面板立刻重拉一次（不等下一次轮询）。 */
   refresh: []
+  /** 点了最左侧的会话列表胶囊：宿主打开会话抽屉。 */
+  'open-session-list': []
 }>()
 
 const { t } = useI18n()
@@ -80,6 +99,15 @@ const showResume = computed(() => {
   return s === 'paused' || s === 'interrupted'
 })
 const showCancel = computed(() => !!props.run && !isTerminalStatus(props.run.status))
+
+// 宽屏且会话侧栏已展开时，会话列表胶囊自己会隐藏（列表已在屏幕上）；这时
+// 若也没有命令可下，整条底栏就没有东西了，干脆不渲染。
+const { isWideScreen } = useWideScreenLayout()
+const sessionSidebar = useSessionSidebar()
+const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
+const hasCommands = computed(() => showPause.value || showResume.value || showCancel.value)
+/** 概览视图才渲染底栏：节点视图有自己的输入栏；终态只剩左边的会话列表入口。 */
+const showFooter = computed(() => !props.nodeChat && (hasCommands.value || !sessionListPinned.value))
 
 async function doResume() {
   const r = props.run
@@ -125,13 +153,13 @@ async function doCancel() {
 </script>
 
 <style scoped>
-/* 底部命令栏：一排 .fbtn 胶囊（靠右），样式照任务详情页的 .detail-actions。
-   窄屏横向滚动而不是换行。 */
+/* 底部命令栏：左边会话列表胶囊，右边一排 .fbtn 命令胶囊（靠右），样式照任务
+   详情页的 .detail-actions。窄屏横向滚动而不是换行。 */
 .wf-run-footer {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: var(--space-3);
   flex: none;
   padding: var(--space-3) var(--space-4);
@@ -144,6 +172,15 @@ async function doCancel() {
 
 .wf-run-footer::-webkit-scrollbar {
   display: none;
+}
+
+/* 命令按钮组靠右；会话列表胶囊靠左（space-between 把它顶到最左侧）。 */
+.wf-run-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+  flex: none;
 }
 
 </style>
