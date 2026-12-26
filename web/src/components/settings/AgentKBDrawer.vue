@@ -9,6 +9,7 @@
     :title="t('settings.items.kbAgentSection')"
     :subtitle="t('settings.items.kbAgentDrawerDesc')"
     :count-text="countText"
+    :readonly="readonly"
     @close="emit('close')"
   >
     <template #toolbar>

@@ -13,6 +13,7 @@
     :title="t('settings.items.mcpAgentSection')"
     :subtitle="subtitle"
     :count-text="countText"
+    :readonly="readonly"
     @close="emit('close')"
   >
     <template #toolbar>

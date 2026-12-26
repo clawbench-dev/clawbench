@@ -20,7 +20,7 @@ const messages = {
       capFilterAll: '全部',
     },
   },
-  common: { done: '完成' },
+  common: { done: '完成', close: '关闭' },
 }
 
 function makeI18n() {
@@ -111,5 +111,8 @@ describe('AgentKBDrawer', () => {
     await w.find('[data-action="select-visible"]').trigger('click')
     expect(w.emitted('bulk')).toBeFalsy()
     expect(w.emitted('toggle')).toBeFalsy()
+    const done = w.find('[data-action="capability-done"]')
+    expect(done.text()).toBe('关闭')
+    expect(done.classes()).not.toContain('fbtn-primary')
   })
 })

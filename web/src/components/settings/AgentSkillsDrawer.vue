@@ -18,6 +18,7 @@
     :title="t('settings.items.skillsAgentSection')"
     :subtitle="t('settings.items.skillsAgentDrawerDesc')"
     :count-text="countText"
+    :readonly="readonly"
     @close="emit('close')"
   >
     <template #toolbar>

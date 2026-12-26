@@ -13,7 +13,7 @@ const i18n = createI18n({
   locale: 'en',
   messages: {
     en: {
-      common: { done: 'Done' },
+      common: { done: 'Done', close: 'Close' },
       settings: {
         items: {
           skillsAgentSection: 'Skills',
@@ -260,5 +260,8 @@ describe('AgentSkillsDrawer', () => {
     await wrapper.find('[data-action="select-visible"]').trigger('click')
     expect(wrapper.emitted('bulk')).toBeFalsy()
     expect(wrapper.emitted('toggle')).toBeFalsy()
+    const done = wrapper.find('[data-action="capability-done"]')
+    expect(done.text()).toBe('Close')
+    expect(done.classes()).not.toContain('fbtn-primary')
   })
 })
