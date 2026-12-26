@@ -231,3 +231,46 @@ func TestMemoryToolStore_ConfirmSameMessageTwiceIsOneConfirmation(t *testing.T) 
 		t.Fatalf("the same message twice must count once: got %d", entries[0].ConfirmedCount)
 	}
 }
+
+// TestMemoryToolStore_PinnedIsLocked pins the 图钉 lock on the AI's path: the
+// agent can neither archive a pinned memory nor revise it through a
+// same-subject add, and the listing marks it so the model knows to skip it.
+func TestMemoryToolStore_PinnedIsLocked(t *testing.T) {
+	useTempDataDir(t)
+	store := NewMemoryToolStore()
+
+	id, err := store.Add(tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 .clawbench-web/。",
+		SessionID: "s1", MessageID: 1, Quote: ".clawbench-web",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := SetMemoryPinned(ScopeProject, 7, id, true, nowFixture()); err != nil {
+		t.Fatalf("SetMemoryPinned: %v", err)
+	}
+
+	// archive 被拒，错误里说清是钉住了。
+	if err := store.Archive(string(ScopeProject), 7, id, "过时了"); err == nil || !strings.Contains(err.Error(), "钉住") {
+		t.Fatalf("archiving a pinned memory must be refused with the pin reason, got %v", err)
+	}
+	// 同主题替换被 Check 拦下。
+	fact := tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 dist/。",
+		SessionID: "s1", MessageID: 2, Quote: "dist",
+	}
+	if err := store.Check(fact); err == nil || !strings.Contains(err.Error(), "钉住") {
+		t.Fatalf("a same-subject rewrite of a pinned memory must be refused, got %v", err)
+	}
+	// 列表里带标记，内容没变。
+	lines, _ := store.List(string(ScopeProject), 7)
+	if len(lines) != 1 || !strings.Contains(lines[0], "已钉住") {
+		t.Fatalf("the listing must mark the pinned entry: %v", lines)
+	}
+	entries, _ := ListMemory(ScopeProject, 7)
+	if entries[0].Content != "构建产物输出到 .clawbench-web/。" {
+		t.Fatalf("a pinned memory's content must not change: %q", entries[0].Content)
+	}
+}

@@ -15154,7 +15154,7 @@ paths:
     delete:
       tags: [SelfImprove]
       summary: 删除一条记忆（移出注入，可恢复）
-      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by，默认 user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
+      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by，默认 user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。被钉住（pinned）的记忆只挡 AI 删除（deleted_by=ai 返回 409），用户自己删除仍然允许。
       operationId: selfImproveDeleteMemory
       parameters:
         - name: id
@@ -15182,6 +15182,8 @@ paths:
           description: 已删除
         "404":
           description: 这条记忆不存在
+        "409":
+          description: 这条记忆已被钉住，AI（deleted_by=ai）不能删除它
   /api/self-improve/memory/{id}/restore:
     post:
       tags: [SelfImprove]
@@ -15241,6 +15243,43 @@ paths:
           description: 这条记忆不存在，或不属于当前可见的作用域
         "409":
           description: 目标作用域里已有同主题的记忆
+  /api/self-improve/memory/{id}/pin:
+    post:
+      tags: [SelfImprove]
+      summary: 钉住 / 取消钉住一条记忆
+      description: |
+        钉住（图钉）= 不让 AI 动它：AI 整理删不掉这条记忆，也不能改它的内容（同主题替换也会被拒）。
+        用户自己仍然可以改内容、删除或取消钉住。
+        只能钉住生效中的记忆，回收站里的返回 409。
+      operationId: selfImproveMemoryPin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pinned]
+              properties:
+                pinned:
+                  type: boolean
+                  description: true 钉住，false 取消钉住
+      responses:
+        "200":
+          description: 修改后的记忆条目（pinned 已更新）
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 这条记忆不在生效列表里（已删除 / 已合并）
   /api/self-improve/memory/{id}/purge:
     post:
       tags: [SelfImprove]

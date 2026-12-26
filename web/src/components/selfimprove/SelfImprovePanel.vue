@@ -150,6 +150,15 @@
                   <div class="si-card__head is-static">
                     <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
                     <span class="si-card__skill">{{ m.subject }}</span>
+                    <span
+                      v-if="m.pinned"
+                      class="si-badge si-badge--pinned"
+                      data-memory-pinned
+                      :title="t('selfImprove.memory.pinnedHint')"
+                    >
+                      <Pin :size="11" />
+                      {{ t('selfImprove.memory.pinned') }}
+                    </span>
                     <span v-if="isStale(m)" class="si-badge is-warn" :title="t('selfImprove.memory.staleHint')">
                       {{ t('selfImprove.memory.stale') }}
                     </span>
@@ -217,6 +226,19 @@
                         @click.stop="startEditMemory(m)"
                       >
                         <Pencil :size="14" />
+                      </button>
+                      <button
+                        class="fbtn fbtn-icon si-memory__pin"
+                        :class="{ 'is-on': m.pinned }"
+                        type="button"
+                        :disabled="savingMemory"
+                        :title="m.pinned ? t('selfImprove.memory.unpin') : t('selfImprove.memory.pin')"
+                        :aria-label="m.pinned ? t('selfImprove.memory.unpin') : t('selfImprove.memory.pin')"
+                        :aria-pressed="!!m.pinned"
+                        data-action="pin-memory"
+                        @click.stop="toggleMemoryPinned(m)"
+                      >
+                        <component :is="m.pinned ? PinOff : Pin" :size="14" />
                       </button>
                       <button
                         class="fbtn fbtn-icon fbtn-danger"
@@ -604,7 +626,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
   Folder, Globe, AlertCircle,
-  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square, FileText,
+  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square, FileText, Pin, PinOff,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -635,6 +657,7 @@ import {
   restoreDeletedSkill,
   restoreMemory,
   moveMemoryScope,
+  setMemoryPinned,
   moveSkillScope,
   fetchStatusStrict,
   runNow,
@@ -1340,6 +1363,26 @@ async function saveMemory(m: MemoryEntry): Promise<void> {
   }
 }
 
+/**
+ * 钉住 / 取消钉住一条记忆。钉住后 AI 整理不能删它、不能改它的内容；
+ * 用户自己仍然可以改内容、删除或取消钉住。
+ */
+async function toggleMemoryPinned(m: MemoryEntry): Promise<void> {
+  savingMemory.value = true
+  try {
+    await setMemoryPinned(m.id, !m.pinned)
+    toast.show(m.pinned ? t('selfImprove.memory.unpinned') : t('selfImprove.memory.pinnedToast'), {
+      icon: 'success', type: 'success',
+    })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'toggle memory pin failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
+
 /** Delete is an archive and the confirmation says so (design 8.6). */
 async function removeMemory(m: MemoryEntry): Promise<void> {
   const ok = await dialog.confirm(t('selfImprove.memory.deleteConfirm', { subject: m.subject }), {
@@ -1684,6 +1727,18 @@ onBeforeUnmount(stopTicker)
 .si-badge--action {
   background: color-mix(in srgb, var(--accent-color) 16%, transparent);
   color: var(--text-secondary);
+}
+
+/* 「已钉住」徽标：和类型徽标同一个形状，用主题色淡底 + 主题色文字区分出来。 */
+.si-badge--pinned {
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  color: var(--accent-color);
+}
+
+/* 图钉按钮：钉住时点亮成主题色，一眼看出这条被 AI 钉住保护了。 */
+.si-memory__pin.is-on {
+  color: var(--accent-color);
+  border-color: color-mix(in srgb, var(--accent-color) 45%, transparent);
 }
 
 .si-note {

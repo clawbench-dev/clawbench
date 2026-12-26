@@ -19,7 +19,7 @@ vi.mock('lucide-vue-next', () => {
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
     'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X', 'Square',
-    'Stethoscope', 'FileText',
+    'Stethoscope', 'FileText', 'Pin', 'PinOff',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -42,6 +42,7 @@ const injectSize = ref({ chars: 0, tokens: 0 })
 const runNow = vi.fn()
 const stopRun = vi.fn().mockResolvedValue({ stopped: true })
 const moveMemoryScope = vi.fn()
+const setMemoryPinned = vi.fn()
 const moveSkillScope = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
@@ -112,6 +113,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     runNow: (...args: unknown[]) => runNow(...args),
     stopRun: (...args: unknown[]) => stopRun(...args),
     moveMemoryScope: (...args: unknown[]) => moveMemoryScope(...args),
+    setMemoryPinned: (...args: unknown[]) => setMemoryPinned(...args),
     moveSkillScope: (...args: unknown[]) => moveSkillScope(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
@@ -526,6 +528,44 @@ describe('SelfImprovePanel', () => {
     confirm.mockResolvedValueOnce(true)
     await w.find('[data-memory-id="m1"] [data-action="delete-memory"]').trigger('click')
     await flushPromises()
+    expect(deleteMemory).toHaveBeenCalledWith('m1')
+  })
+
+  it('图钉按钮钉住 / 取消钉住', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    setMemoryPinned.mockResolvedValue(mem({ id: 'm1', pinned: true }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    await w.find('[data-memory-id="m1"] [data-action="pin-memory"]').trigger('click')
+    await flushPromises()
+    expect(setMemoryPinned).toHaveBeenCalledWith('m1', true)
+
+    memories.value = [mem({ id: 'm1', pinned: true })]
+    setMemoryPinned.mockResolvedValue(mem({ id: 'm1', pinned: false }))
+    const w2 = mountPanel()
+    await flushPromises()
+    await tabNext(w2, 0)
+    expect(w2.find('[data-memory-id="m1"] [data-memory-pinned]').exists()).toBe(true)
+    await w2.find('[data-memory-id="m1"] [data-action="pin-memory"]').trigger('click')
+    await flushPromises()
+    expect(setMemoryPinned).toHaveBeenLastCalledWith('m1', false)
+  })
+
+  it('钉住的记忆：显示徽标，用户仍可删除', async () => {
+    memories.value = [mem({ id: 'm1', pinned: true })]
+    confirm.mockResolvedValueOnce(true)
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    expect(w.find('[data-memory-id="m1"] [data-memory-pinned]').exists()).toBe(true)
+    const del = w.find('[data-memory-id="m1"] [data-action="delete-memory"]')
+    expect(del.attributes('disabled')).toBeUndefined()
+    await del.trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
     expect(deleteMemory).toHaveBeenCalledWith('m1')
   })
 

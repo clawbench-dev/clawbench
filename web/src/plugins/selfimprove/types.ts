@@ -73,6 +73,8 @@ export interface MemoryEntry {
   deleted_by?: 'user' | 'ai' | ''
   /** Why it was deleted — set when the review agent deleted it. */
   deleted_reason?: string
+  /** 用户钉住的记忆：不能删除（用户和 AI 都不行），AI 也不能改内容。 */
+  pinned?: boolean
   created_at: string
   updated_at: string
   applied_at?: string | null

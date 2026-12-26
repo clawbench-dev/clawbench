@@ -108,10 +108,14 @@ type MemoryEntry struct {
 	// DeletedReason is the note on why the entry left injection: what the
 	// review agent saw wrong with it, empty when the user deleted it. The
 	// record stays on the entry so the deletion is visible, not silent.
-	DeletedReason string     `json:"deleted_reason,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	AppliedAt     *time.Time `json:"applied_at,omitempty"`
+	DeletedReason string `json:"deleted_reason,omitempty"`
+	// Pinned is the user's 图钉: the review agent may not delete a pinned
+	// memory nor replace its content. The user can still edit or delete it
+	// (and unpin it) at will.
+	Pinned    bool       `json:"pinned"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	AppliedAt *time.Time `json:"applied_at,omitempty"`
 }
 
 // Archived reports whether the entry has left injection.
@@ -150,6 +154,11 @@ var ErrMemoryNotLive = errors.New("selfimprove: only live memories can change sc
 // that is not in the trash. Deleting a live entry outright would skip the
 // recoverable archive step the whole design rests on.
 var ErrMemoryNotDeleted = errors.New("selfimprove: only deleted memories can be purged")
+
+// ErrMemoryPinned is returned when the review agent (memory_write / the
+// nightly pass) tries to delete or replace a memory the user pinned (图钉).
+// The user's own delete and edit are still allowed.
+var ErrMemoryPinned = errors.New("selfimprove: this memory is pinned")
 
 // saveMemoryScope is the write step of a scope move. It is a package var so
 // tests can inject a write failure and prove the move's ordering rule (target
@@ -395,6 +404,11 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 	}
 	if i, ok := findLiveBySubject(list, entry.Subject); ok {
 		old := list[i]
+		if old.Pinned {
+			// A pinned memory is locked: the review agent / MCP tool may not
+			// revise it (nor smuggle a change in through a same-subject add).
+			return MemoryEntry{}, nil, ErrMemoryPinned
+		}
 		prev := old
 		entry.ID = old.ID
 		entry.CreatedAt = old.CreatedAt
@@ -475,7 +489,39 @@ func checkMemoryCapacity(list []MemoryEntry) error {
 	if w, ok := WeakestMemory(list); ok {
 		return fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再继续", limit, w.Subject)
 	}
-	return fmt.Errorf("记忆已满（%d 条）：请先归档一条再继续", limit)
+	return fmt.Errorf("记忆已满（%d 条）：生效的记忆都被钉住了，取消钉住或归档一条再继续", limit)
+}
+
+// SetMemoryPinned toggles the user's 图钉 on one entry. Pinning is only
+// meaningful on a live entry (a trashed entry is already gone); the user's own
+// edit and delete stay allowed, the pin blocks the review agent from deleting
+// or rewriting it.
+func SetMemoryPinned(scope Scope, projectID int64, id string, pinned bool, now time.Time) (MemoryEntry, error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return MemoryEntry{}, err
+	}
+	idx := -1
+	for i := range list {
+		if list[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return MemoryEntry{}, ErrMemoryNotFound
+	}
+	if pinned && !list[idx].Live() {
+		return MemoryEntry{}, ErrMemoryNotLive
+	}
+	list[idx].Pinned = pinned
+	list[idx].UpdatedAt = now
+	if err := saveMemoryLocked(scope, projectID, list); err != nil {
+		return MemoryEntry{}, err
+	}
+	return list[idx], nil
 }
 
 // RedactMemoryText drops a candidate whose text carries a secret or personal
@@ -509,6 +555,10 @@ func DeleteMemory(scope Scope, projectID int64, id string, by DeletedBy, reason 
 	}
 	if idx < 0 {
 		return ErrMemoryNotFound
+	}
+	if list[idx].Pinned && by == DeletedByAI {
+		// 钉住只挡 AI 整理时的删除；用户自己点删除仍然允许。
+		return ErrMemoryPinned
 	}
 	at := now
 	list[idx].ArchivedAt = &at

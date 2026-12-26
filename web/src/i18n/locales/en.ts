@@ -2260,6 +2260,13 @@ export default {
       sources: '{n} sources',
       stale: 'Stale',
       staleHint: 'Not confirmed again for over 90 days. Shown only — nothing is changed or deleted automatically.',
+      // 图钉：钉住的记忆不许删（你和 AI 都不行），AI 整理时也不能改它的内容。
+      pin: 'Pin',
+      unpin: 'Unpin',
+      pinned: 'Pinned',
+      pinnedHint: 'Pinned: the review agent may not delete this memory or change its content; you can still edit or delete it yourself.',
+      pinnedToast: 'Pinned: the review agent will not delete or change this memory',
+      unpinned: 'Unpinned',
       injectNote: 'Once accepted and applied, this sentence goes straight into the system prompt of later conversations.',
       privacy: 'Memories are sent to the model provider with the prompt; content matching secrets (API keys, passwords, private keys) is dropped by the server before it is stored.',
       promote: 'Make global',

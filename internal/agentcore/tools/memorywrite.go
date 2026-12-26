@@ -115,6 +115,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Every memory needs a quote: the user's own words from the message it came from. Without one it is refused.",
 		"One sentence, 80 characters at most: a memory is repeated in every prompt.",
 		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice, and anything there that no longer holds gets deleted (action=archive).",
+		"A memory marked pinned was locked by the user: do not archive it and do not replace its content — skip it.",
 		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
 	}
 }

@@ -334,6 +334,17 @@ export async function moveMemoryScope(id: string, scope: 'global' | 'project'): 
 }
 
 /**
+ * 钉住 / 取消钉住一条记忆（卡片上的图钉按钮）。钉住 = 锁定：用户和 AI 都删不掉，
+ * AI 也不能改它的内容；只有用户自己能改内容或取消钉住。
+ */
+export async function setMemoryPinned(id: string, pinned: boolean): Promise<MemoryEntry> {
+  return apiPost<MemoryEntry>(
+    withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/pin`),
+    { pinned },
+  )
+}
+
+/**
  * Empty the 回收站 memory section: every deleted entry is thrown away at once,
  * without waiting for the retention window.
  */

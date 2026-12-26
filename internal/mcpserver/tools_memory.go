@@ -39,6 +39,7 @@ type MemoryEntryView struct {
 	Subject        string `json:"subject" jsonschema:"主题"`
 	Content        string `json:"content" jsonschema:"内容（一句话）"`
 	ConfirmedCount int    `json:"confirmed_count" jsonschema:"被确认过的次数"`
+	Pinned         bool   `json:"pinned,omitempty" jsonschema:"用户钉住的记忆：AI 不能删除也不能改内容（用户自己仍可删改）"`
 }
 
 // MemoryListResult 是 memory_list 的返回值。
@@ -78,6 +79,7 @@ type memoryWire struct {
 		Status         string `json:"status"`
 		ArchivedAt     string `json:"archived_at"`
 		MergedInto     string `json:"merged_into"`
+		Pinned         bool   `json:"pinned"`
 	} `json:"global"`
 	Project []struct {
 		ID             string `json:"id"`
@@ -88,6 +90,7 @@ type memoryWire struct {
 		Status         string `json:"status"`
 		ArchivedAt     string `json:"archived_at"`
 		MergedInto     string `json:"merged_into"`
+		Pinned         bool   `json:"pinned"`
 	} `json:"project"`
 }
 
@@ -113,7 +116,8 @@ func toolsMemory(srv *mcp.Server, gw *Gateway) {
 			"the old entry); action=archive removes one entry (it goes to the recycle bin and can be restored in " +
 			"Self-improve > Memory). Use memory_list to see what is already stored. One sentence, at most 80 characters — " +
 			"a memory is injected into every prompt. Scope is always the current project; the user can promote an entry " +
-			"to global. Never store secrets, keys, passwords or long numbers — they are refused.",
+			"to global. A memory marked pinned=true was locked by the user: do not archive it and do not replace its " +
+			"content. Never store secrets, keys, passwords or long numbers — they are refused.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args MemoryWriteArgs) (*mcp.CallToolResult, any, error) {
 		action := strings.ToLower(strings.TrimSpace(args.Action))
 		if action == "" {
@@ -150,14 +154,14 @@ func fetchMemories(ctx context.Context, gw *Gateway) (MemoryListResult, error) {
 	for _, e := range wire.Global {
 		if liveMemory(e.Status, e.ArchivedAt, e.MergedInto) {
 			out.Global = append(out.Global, MemoryEntryView{
-				ID: e.ID, Kind: e.Kind, Subject: e.Subject, Content: e.Content, ConfirmedCount: e.ConfirmedCount,
+				ID: e.ID, Kind: e.Kind, Subject: e.Subject, Content: e.Content, ConfirmedCount: e.ConfirmedCount, Pinned: e.Pinned,
 			})
 		}
 	}
 	for _, e := range wire.Project {
 		if liveMemory(e.Status, e.ArchivedAt, e.MergedInto) {
 			out.Project = append(out.Project, MemoryEntryView{
-				ID: e.ID, Kind: e.Kind, Subject: e.Subject, Content: e.Content, ConfirmedCount: e.ConfirmedCount,
+				ID: e.ID, Kind: e.Kind, Subject: e.Subject, Content: e.Content, ConfirmedCount: e.ConfirmedCount, Pinned: e.Pinned,
 			})
 		}
 	}

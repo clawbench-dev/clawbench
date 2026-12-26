@@ -159,6 +159,7 @@ func learnerSystemPrompt(cfg model.SelfImproveConfig) string {
   用 memory_write action=archive 删掉，id 是那条，reason 写清楚为什么删
   （比如「跟已有的这条冲突」「这条已经过时」）。
 - 同一个 subject 是替换，不是新增。
+- memory_list 里标了「已钉住、不可删改」的条目是用户锁住的：不要 archive 它，也不要用同 subject 的 add 去改它，直接跳过。
 - 这些删除和你的写入一样会留记录（删的是谁、为什么、还剩几天能反悔），不会悄悄丢。
 - 没有要删的就一条都别动，别为了清理而清理。
 
