@@ -75,6 +75,7 @@ const TAB_HEADER_GLYPHS: Record<string, string[]> = {
   ],
   browser: ['src/components/browser/BrowserPanel.vue'],
   tasks: ['src/components/task/TaskBreadcrumb.vue'],
+  todo: ['src/components/todo/TodoPanel.vue'],
   terminal: ['src/components/terminal/TerminalPanelContent.vue'],
   // The stats tab's header row is the shared PanelTabBar (it renders the glyph
   // wrapper itself); StatsTabHost only supplies the glyph through the slot.

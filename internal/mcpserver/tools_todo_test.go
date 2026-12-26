@@ -60,7 +60,7 @@ func TestListTodosAllProjectsAndQuery(t *testing.T) {
 	require.Equal(t, "构建", q.Get("q"))
 }
 
-func TestAddTodoForwardsFieldsAndSource(t *testing.T) {
+func TestAddTodoForwardsFields(t *testing.T) {
 	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
 		return 0, `{"ok":true,"todo":{"id":5,"title":"做件事","status":"open"}}`
 	}}
@@ -78,6 +78,7 @@ func TestAddTodoForwardsFieldsAndSource(t *testing.T) {
 	require.Equal(t, "说明", req.Body["detail"])
 	require.Equal(t, "2026-12-28", req.Body["dueDate"])
 	require.EqualValues(t, 42, req.Body["sourceMessageId"])
+	require.NotContains(t, req.Body, "sourceSessionId", "会话来源走 MCP 身份头，不由模型/工具填")
 	require.Contains(t, text, `"id":5`)
 }
 

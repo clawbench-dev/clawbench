@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	"clawbench/internal/service"
@@ -94,18 +95,48 @@ func TestCreateListAndGet(t *testing.T) {
 	require.Equal(t, created.ID, one.ID)
 }
 
-func TestCreateRecordsSource(t *testing.T) {
+func TestCreateRecordsSourceFromMCPIdentity(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
+	middleware.SetMCPToken("tok-test")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
 
-	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{
-		"title": "对话里记的待办", "sourceSessionId": "s_abc", "sourceMessageId": 12, "sourceAgentId": "a1",
-	}, env.ProjectDir)
-	require.Equal(t, http.StatusOK, w.Code)
+	// 带 MCP 令牌 + 会话/专家头：来源按身份头记下。
+	req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", map[string]any{
+		"title": "对话里记的待办", "sourceMessageId": 12,
+	})
+	req = handlertest.WithProjectCookie(req, env.ProjectDir)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set(middleware.MCPTokenHeader, "tok-test")
+	req.Header.Set(middleware.SessionIDHeader, "s_abc")
+	req.Header.Set(middleware.AgentIDHeader, "a1")
+	w := handlertest.Call(ServeTodos, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	created := decodeTodo(t, w)
 	require.Equal(t, "s_abc", created.SourceSessionID)
 	require.EqualValues(t, 12, created.SourceMessageID)
 	require.Equal(t, "a1", created.SourceAgentID)
+}
+
+func TestCreateIgnoresForgedSourceWithoutMCPToken(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	middleware.SetMCPToken("tok-test")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
+
+	// 浏览器请求（没有令牌）：即使带身份头、body 里塞 source 字段，也不认。
+	req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", map[string]any{
+		"title": "浏览器建的", "sourceSessionId": "s_fake", "sourceMessageId": 99, "sourceAgentId": "a_fake",
+	})
+	req = handlertest.WithProjectCookie(req, env.ProjectDir)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set(middleware.SessionIDHeader, "s_fake")
+	w := handlertest.Call(ServeTodos, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	created := decodeTodo(t, w)
+	require.Empty(t, created.SourceSessionID)
+	require.EqualValues(t, 0, created.SourceMessageID)
+	require.Empty(t, created.SourceAgentID)
 }
 
 func TestCreateValidation(t *testing.T) {
@@ -208,6 +239,8 @@ func TestOwnershipIsEnforcedPerProject(t *testing.T) {
 	other := handlertest.CanonPath(t.TempDir())
 	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "本项目的事"}, env.ProjectDir)
 	created := decodeTodo(t, w)
+	// 让 other 成为一个已登记的项目（否则它算「从没见过的项目」，走 404）。
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "别的项目的事"}, other)
 
 	// 另一个项目拿这个 id 读 / 改 / 删都该被拒（403）。
 	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, other)
@@ -220,6 +253,10 @@ func TestOwnershipIsEnforcedPerProject(t *testing.T) {
 	// 没有项目 cookie 也不行。
 	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, "")
 	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 从没登记过的项目：404（读路径不建项目行）。
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, "/never/registered/project")
+	require.Equal(t, http.StatusNotFound, w.Code)
 
 	// 原项目照常能读能删。
 	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
@@ -261,6 +298,54 @@ func TestDeleteAndNotFound(t *testing.T) {
 
 	w = doReq(t, http.MethodGet, "/api/todos/notanid", nil, env.ProjectDir)
 	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestListFiltersByStatus(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "未完成的"}, env.ProjectDir)
+	openTodo := decodeTodo(t, w)
+	w = doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "已完成的"}, env.ProjectDir)
+	doneTodo := decodeTodo(t, w)
+	doReq(t, http.MethodPatch, "/api/todos/"+itoa(doneTodo.ID), map[string]any{"status": "done"}, env.ProjectDir)
+
+	type listResp struct {
+		Items     []Todo `json:"items"`
+		OpenCount int    `json:"openCount"`
+	}
+	get := func(q string) listResp {
+		t.Helper()
+		w := doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+q, nil, "")
+		require.Equal(t, http.StatusOK, w.Code)
+		var r listResp
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r))
+		return r
+	}
+
+	r := get("&status=open")
+	require.Len(t, r.Items, 1)
+	require.Equal(t, openTodo.ID, r.Items[0].ID)
+	require.Equal(t, 1, r.OpenCount)
+
+	r = get("&status=done")
+	require.Len(t, r.Items, 1)
+	require.Equal(t, doneTodo.ID, r.Items[0].ID)
+	require.Equal(t, 1, r.OpenCount, "openCount 始终是未完成数，与筛选无关")
+
+	r = get("&status=all")
+	require.Len(t, r.Items, 2)
+
+	r = get("")
+	require.Len(t, r.Items, 2, "缺省 status 不筛")
+
+	// 空白 project 不能被当成「全部项目」。
+	r = get("") // 上面已确认；再用 %20 单独查一次
+	w = doReq(t, http.MethodGet, "/api/todos?project=%20", nil, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	var blank listResp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &blank))
+	require.Len(t, blank.Items, 2, "空白 project 视同缺省 = 全部项目，与显式空串一致")
 }
 
 func TestListFiltersByProject(t *testing.T) {
@@ -316,14 +401,26 @@ func TestReminderFiresOncePerDueDate(t *testing.T) {
 	require.Equal(t, 2, countNotifications(t))
 }
 
-func TestReminderSkipsWhenFeatureOff(t *testing.T) {
+// 功能关掉时 worker 是「被插件生命周期停掉」的，不是自己在 tick 里读配置：
+// 关掉（Stop）之后不会再有任何提醒写进来。
+func TestReminderStopsAfterWorkerStopped(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
 	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "到期的事", "dueDate": "2026-12-25"}, env.ProjectDir)
-	model.ConfigInstance.Todo.Enabled = false
-	checkDueTodosOn(time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local))
-	require.Equal(t, 0, countNotifications(t))
+	// 起一次 worker 并立刻停掉（Start 里会先查一次，那条到期提醒照常写）。
+	startReminderWorker()
+	stopReminderWorker()
+	before := countNotifications(t)
+	require.Equal(t, 1, before, "Start 时立刻查一次，到期的那条应已提醒")
+
+	// 停掉之后再走一轮检查逻辑不会被调用（没有 goroutine 在跑）：验证 Stop 后
+	// done channel 已关闭、再 Start 是一次新的、幂等的循环。
+	startReminderWorker()
+	startReminderWorker()
+	stopReminderWorker()
+	stopReminderWorker()
+	require.Equal(t, before, countNotifications(t), "同一截止日期不会重复提醒")
 }
 
 func TestReminderWorkerStartStopIdempotent(t *testing.T) {

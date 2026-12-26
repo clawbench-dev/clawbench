@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { ListTodo } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import { useTodos, parkTodoFocus } from '@/composables/useTodos'
@@ -31,14 +32,8 @@ export default {
   // 切项目时重拉。功能关掉/页签被藏时 useDockLifecycle 会停掉它。
   startBackground: () => {
     void loadOpenCount()
-    let lastRoot = store.state.projectRoot
-    const timer = setInterval(() => {
-      if (store.state.projectRoot !== lastRoot) {
-        lastRoot = store.state.projectRoot
-        void loadOpenCount()
-      }
-    }, 1000)
-    return () => clearInterval(timer)
+    const stop = watch(() => store.state.projectRoot, () => { void loadOpenCount() })
+    return () => stop()
   },
   panel: {
     load: () => import('@/components/todo/TodoPanel.vue'),

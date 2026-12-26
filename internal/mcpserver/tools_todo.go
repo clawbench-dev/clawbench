@@ -135,14 +135,9 @@ func registerAddTodo(srv *mcp.Server, gw *Gateway) {
 		if args.DueDate != "" {
 			body["dueDate"] = args.DueDate
 		}
-		// 来源：内置专家调用时当前对话 id 在 context 里（见 callerctx.go），
-		// 记下来，面板上才有「来源：会话」的入口（照 memory_write 的做法）。
-		if caller := callerFromContext(ctx); caller.sessionID != "" {
-			body["sourceSessionId"] = caller.sessionID
-			if caller.agentID != "" {
-				body["sourceAgentId"] = caller.agentID
-			}
-		}
+		// 来源会话 / 专家由网关放进 MCP 身份头（内置专家的 clawbench_session_id
+		// 与外部 CLI 的 --session-id 都会转成 X-ClawBench-Session-ID），主进程按
+		// 令牌校验后自己取，模型不能伪造。这里只转来源消息 id。
 		if args.MessageID > 0 {
 			body["sourceMessageId"] = args.MessageID
 		}

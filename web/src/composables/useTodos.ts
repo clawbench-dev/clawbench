@@ -48,10 +48,21 @@ interface TodosResponse {
 
 // 深链（引用卡「跳转到来源」/ 通知）要展开的待办 id。页签是懒挂载的，冷跳时
 // 面板还没挂上监听，所以先停在这里等 onMounted 取走（照 useMailOpen 的做法）。
+// 面板已经在挂着时走事件路径，不再 park——否则那个 id 会留到下次重建时
+// 被当成新的跳转请求消费掉。
 let pendingFocusId: number | null = null
+let mountedPanels = 0
+
+export function todoPanelMounted(): void {
+  mountedPanels++
+}
+
+export function todoPanelUnmounted(): void {
+  if (mountedPanels > 0) mountedPanels--
+}
 
 export function parkTodoFocus(todoId: number): void {
-  if (todoId > 0) pendingFocusId = todoId
+  if (todoId > 0 && mountedPanels === 0) pendingFocusId = todoId
 }
 
 export function takeTodoFocus(): number | null {
@@ -73,6 +84,7 @@ export function _resetTodosForTest(): void {
   projectsLoaded = false
   loadSeq = 0
   pendingFocusId = null
+  mountedPanels = 0
   projectPickedByUser = false
 }
 
@@ -96,7 +108,7 @@ export function useTodos() {
       items.value = data.items ?? []
       // 角标口径是「当前项目的未完成数」：只有当前列表正是「当前项目 + 未完成」
       // 时响应里的 openCount 才是那个数；其它筛选下另外去拉一次（见 loadOpenCount）。
-      if (filterProject.value === store.state.projectRoot && !q && filterStatus.value === 'open') {
+      if (store.state.projectRoot && filterProject.value === store.state.projectRoot && !q && filterStatus.value === 'open') {
         openCount.value = data.openCount ?? 0
         store.state.todoOpenCount = openCount.value
       }

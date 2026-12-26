@@ -40,6 +40,8 @@ vi.mock('@/composables/useTodos', () => ({
     deleteTodo: mockDelete, setProject: mockSetProject, followProjectRoot: () => false, setStatus: mockSetStatus, setSearch: mockSetSearch,
   }),
   takeTodoFocus: () => null,
+  todoPanelMounted: () => {},
+  todoPanelUnmounted: () => {},
 }))
 
 vi.mock('@/composables/useWideScreenLayout', () => ({
@@ -160,6 +162,30 @@ describe('TodoPanel', () => {
     const segButtons = w.findAll('.todo-seg button')
     expect(segButtons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
     expect(w.find('.todo-search-hint').exists()).toBe(true)
+  })
+
+  it('highlights an escaped entity without breaking it', async () => {
+    items.value = [todo({ title: 'a & b' })]
+    searchQuery.value = '&'
+    const w = mountPanel()
+    await flushPromises()
+    const html = w.find('.todo-title').html()
+    expect(html).toContain('&amp;')
+    expect(html).toContain('<mark>&amp;</mark>')
+  })
+
+  it('a deep link found only under the other status retries and expands', async () => {
+    // 当前分段是「已完成」，目标待办是未完成：放宽筛选后应该再查一次另一个状态。
+    items.value = []
+    filterStatus.value = 'done'
+    const w = mountPanel()
+    await flushPromises()
+    mockLoadTodos.mockClear()
+    window.dispatchEvent(new CustomEvent('clawbench-todo-focus', { detail: { todoId: 7 } }))
+    await flushPromises()
+    expect(filterStatus.value).toBe('open')
+    expect(mockLoadTodos).toHaveBeenCalled()
+    void w
   })
 
   it('toggling the checkbox patches status', async () => {

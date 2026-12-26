@@ -14,9 +14,9 @@
 - `status`：`open` / `done`；`q`：搜索标题或说明（不区分大小写，`%`/`_`/`\` 转义），传了 `q` 就忽略 `status`。
 - `dueDate` 可选，只到日（`YYYY-MM-DD`，服务器本地时区）；`PATCH` 传空串表示清掉截止日期。
 - `status` 只接受 `open` / `done`，其它值 400（不静默改成 `open`）。
-- 单条读写（`GET` / `PATCH` / `DELETE /api/todos/{id}`）必须带项目 cookie 且待办属于该项目，否则 403 `AccessDenied`；不存在 404 `TodoNotFound`。
+- 单条读写（`GET` / `PATCH` / `DELETE /api/todos/{id}`）必须带项目 cookie（缺 cookie 403 `NoProjectSelected`），且待办属于该项目（否则 403 `AccessDenied`）；从没登记过的项目或不存在 404 `TodoNotFound`（读路径不建项目行）。
 - 响应带 `openCount`（未完成条数；`project` 缺省时是全部项目合计，页签角标另按当前项目查一次）。
-- 新建可带来源 `sourceSessionId` / `sourceMessageId` / `sourceAgentId`（`add_todo` 从调用方 context 取，面板上显示「来源：会话」入口）。
+- 来源会话 / 专家取自 MCP 身份头（`X-ClawBench-Session-ID` / `X-ClawBench-Agent-ID`，令牌校验通过才算；内置专家的 `clawbench_session_id` 与外部 CLI 的 `--session-id` 都由网关转成这个头）；`sourceMessageId` 只在带 MCP 身份的请求里认。浏览器请求填不了来源，面板上据此显示「来源：会话」入口。
 
 ## 总开关
 

@@ -4443,6 +4443,7 @@ export default {
       share: 'Share Center',
       webdav: 'WebDAV Share',
       pdftrans: 'PDF translation',
+      todo: 'Todos',
       workflow: 'Workflow',
 
       forgeIntegration: 'Software Forge',

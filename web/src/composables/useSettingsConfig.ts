@@ -857,6 +857,7 @@ const serverDefaults: Record<string, unknown> = {
   // ON by default so nothing flickers off before the config lands, and so a
   // config written before these keys existed keeps the feature enabled.
   'tasks.enabled': true,
+  'todo.enabled': true,
   'share.enabled': true,
   'kb.enabled': true,
   // Knowledge-base index tuning. Mirrors model.ApplyDefaults — the rows used to

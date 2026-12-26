@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -30,7 +31,7 @@ func ServeTodos(w http.ResponseWriter, r *http.Request) {
 func serveList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var projectID int64
-	if projectPath := q.Get("project"); projectPath != "" {
+	if projectPath := strings.TrimSpace(q.Get("project")); projectPath != "" {
 		id, ok, err := store.ProjectIDByPath(projectPath)
 		if err != nil {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -70,23 +71,30 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 		Title   string `json:"title"`
 		Detail  string `json:"detail"`
 		DueDate string `json:"dueDate"`
-		// 来源（哪条会话记下来的）：MCP 的 add_todo 从调用方 context 取
-		// session id 传上来；网页新建时留空。
-		SourceSessionID string `json:"sourceSessionId"`
-		SourceMessageID int64  `json:"sourceMessageId"`
-		SourceAgentID   string `json:"sourceAgentId"`
+		// 来源消息 id：只有带 MCP 身份的请求（add_todo 的 message_id）才认。
+		SourceMessageID int64 `json:"sourceMessageId"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
+	}
+	// 来源会话 / 专家只认 MCP 身份头（令牌校验通过时才算数，见
+	// middleware.MCPSessionID）：内置专家的 clawbench_session_id 与外部 CLI 的
+	// --session-id 都由网关转成这个头。浏览器请求（没有令牌）填不了来源，
+	// 也就不存在伪造。
+	srcSession, _ := middleware.MCPSessionID(r)
+	srcAgent, _ := middleware.MCPAgentID(r)
+	srcMsg := int64(0)
+	if srcSession != "" {
+		srcMsg = req.SourceMessageID
 	}
 	t, err := createTodo(todoCreate{
 		ProjectID:       projectID,
 		Title:           req.Title,
 		Detail:          req.Detail,
 		DueDate:         req.DueDate,
-		SourceSessionID: req.SourceSessionID,
-		SourceMessageID: req.SourceMessageID,
-		SourceAgentID:   req.SourceAgentID,
+		SourceSessionID: srcSession,
+		SourceMessageID: srcMsg,
+		SourceAgentID:   srcAgent,
 	})
 	if err != nil {
 		writeTodoErr(w, r, err)
@@ -103,9 +111,14 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	projectID, err := store.ProjectIDForPath(projectPath)
+	// 读路径不建项目行（跟通知中心同口径）：从没登记过的项目不可能有待办。
+	projectID, known, err := store.ProjectIDByPath(projectPath)
 	if err != nil {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	if !known {
+		httpx.WriteLocalizedError(w, r, model.NotFound(nil, "TodoNotFound"))
 		return
 	}
 	idStr := strings.TrimPrefix(r.URL.Path, "/api/todos/")

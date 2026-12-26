@@ -16,7 +16,7 @@ vi.mock('@/stores/app', () => ({
   store: { state: { projectRoot: '/proj', todoOpenCount: 0 } },
 }))
 
-import { useTodos, _resetTodosForTest, parkTodoFocus, takeTodoFocus, ALL_PROJECTS } from '@/composables/useTodos'
+import { useTodos, _resetTodosForTest, parkTodoFocus, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, ALL_PROJECTS } from '@/composables/useTodos'
 import { store } from '@/stores/app'
 
 const todo = (id: number, over: Record<string, unknown> = {}) => ({
@@ -156,5 +156,14 @@ describe('parkTodoFocus', () => {
     parkTodoFocus(9)
     expect(takeTodoFocus()).toBe(9)
     expect(takeTodoFocus()).toBeNull()
+  })
+
+  it('does not park while a panel is mounted (the event path handles it)', () => {
+    todoPanelMounted()
+    parkTodoFocus(9)
+    expect(takeTodoFocus()).toBeNull()
+    todoPanelUnmounted()
+    parkTodoFocus(9)
+    expect(takeTodoFocus()).toBe(9)
   })
 })

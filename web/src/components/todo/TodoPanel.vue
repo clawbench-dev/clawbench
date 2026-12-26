@@ -152,7 +152,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import MenuSelect, { type MenuSelectValue } from '@/components/common/MenuSelect.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import { useTodos, ALL_PROJECTS, takeTodoFocus, type TodoItem } from '@/composables/useTodos'
+import { useTodos, ALL_PROJECTS, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
 import { useDialog } from '@/composables/useDialog'
@@ -218,17 +218,21 @@ function toggleExpand(id: number) {
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
 }
+function highlightRe(q: string): RegExp | null {
+  const escaped = escapeHtml(q)
+  if (!escaped) return null
+  return new RegExp(escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+}
 function highlightText(text: string): string {
   const safe = escapeHtml(text)
-  const q = query.value
-  if (!q) return safe
-  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const re = highlightRe(query.value)
+  if (!re) return safe
   return safe.replace(re, (m) => `<mark>${m}</mark>`)
 }
 function highlightHtml(html: string): string {
-  const q = query.value
-  if (!q) return html
-  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const re = highlightRe(query.value)
+  if (!re) return html
+  // 只替换标签之外的文本节点（标签属性里的文字不能动）。
   return html.split(/(<[^>]+>)/g).map((part) => (part.startsWith('<') ? part : part.replace(re, (m) => `<mark>${m}</mark>`))).join('')
 }
 function renderedDetail(detail: string): string {
@@ -358,17 +362,12 @@ async function focusTodo(id: number) {
   expanded.value = new Set([...expanded.value, id])
   if (items.value.some((x) => x.id === id)) return
   if (searchInput.value) clearSearch()
-  if (filterStatus.value !== 'done' && filterStatus.value !== 'open') return
-  // 依次尝试：全部项目 + 未完成 → 全部项目 + 已完成。
-  if (filterProject.value !== ALL_PROJECTS) {
-    filterProject.value = ALL_PROJECTS
-  }
+  // 依次尝试：当前状态 → 另一个状态；项目不够宽就放宽到全部项目再试。
+  if (filterProject.value !== ALL_PROJECTS) filterProject.value = ALL_PROJECTS
   await loadTodos()
   if (items.value.some((x) => x.id === id)) return
-  if (filterStatus.value === 'open') {
-    filterStatus.value = 'done'
-    await loadTodos()
-  }
+  filterStatus.value = filterStatus.value === 'open' ? 'done' : 'open'
+  await loadTodos()
 }
 function onFocusEvent(e: Event) {
   const id = Number((e as CustomEvent<{ todoId?: unknown }>).detail?.todoId)
@@ -381,6 +380,7 @@ watch(() => store.state.projectRoot, (root) => {
 })
 
 onMounted(() => {
+  todoPanelMounted()
   window.addEventListener('clawbench-todo-focus', onFocusEvent)
   void loadProjects()
   // 模块第一次被 import 时 projectRoot 可能还是空的：挂载时补一次跟随。
@@ -390,6 +390,7 @@ onMounted(() => {
   if (pending) void focusTodo(pending)
 })
 onUnmounted(() => {
+  todoPanelUnmounted()
   window.removeEventListener('clawbench-todo-focus', onFocusEvent)
   if (searchTimer) clearTimeout(searchTimer)
 })
@@ -413,7 +414,7 @@ onUnmounted(() => {
 .todo-search-input {
   width: 100%; background: var(--bg-secondary); color: var(--text-primary);
   border: 1px solid var(--border-color); border-radius: var(--radius-full);
-  padding: 5px 28px 5px 28px; font-size: 12.5px; outline: none;
+  padding: 5px 28px 5px 28px; font-size: var(--font-size-sm); outline: none;
 }
 .todo-search-input:focus { border-color: var(--accent-color); }
 .todo-search-clear {
@@ -422,16 +423,16 @@ onUnmounted(() => {
   display: grid; place-items: center; cursor: pointer;
 }
 .todo-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
-.todo-search-hint { font-size: 12px; color: var(--text-muted); }
+.todo-search-hint { font-size: var(--font-size-sm); color: var(--text-muted); }
 .todo-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: var(--radius-full); overflow: hidden; }
-.todo-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+.todo-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; font-size: var(--font-size-sm); cursor: pointer; }
 .todo-seg button + button { border-left: 1px solid var(--border-color); }
 .todo-seg button.on { background: color-mix(in srgb, var(--accent-color) 14%, transparent); color: var(--accent-color); font-weight: 600; }
 .todo-seg.disabled { opacity: .45; }
 .todo-seg button:disabled { cursor: default; }
 
 .todo-list { flex: 1; overflow-y: auto; padding: 6px 14px 20px; }
-.todo-empty { text-align: center; color: var(--text-muted); padding: 60px 20px; font-size: 13px; }
+.todo-empty { text-align: center; color: var(--text-muted); padding: 60px 20px; font-size: var(--font-size-md); }
 .todo-error { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .todo-row {
   display: flex; gap: 10px; align-items: flex-start;
@@ -450,10 +451,10 @@ onUnmounted(() => {
 .todo-check:hover { border-color: var(--accent-color); }
 .todo-row.done .todo-check { background: var(--color-success); border-color: var(--color-success); color: var(--bg-primary); }
 .todo-body { flex: 1; min-width: 0; }
-.todo-title { font-size: 13.5px; overflow-wrap: anywhere; cursor: pointer; }
+.todo-title { font-size: calc(13.5 * var(--dp)); overflow-wrap: anywhere; cursor: pointer; }
 .todo-row.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
 .todo-detail {
-  color: var(--text-secondary); font-size: 12.5px; margin-top: 3px;
+  color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px;
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
 }
 .todo-row.expanded .todo-detail { display: block; -webkit-line-clamp: unset; }
@@ -461,11 +462,11 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--accent-color) 20%, transparent);
   color: var(--accent-color); border-radius: 3px; padding: 0 2px;
 }
-.todo-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: var(--text-muted); }
+.todo-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: var(--font-size-sm); color: var(--text-muted); }
 .todo-proj { display: inline-flex; align-items: center; gap: 4px; }
 .todo-due.overdue { color: var(--color-danger); font-weight: 600; }
 .todo-due.today { color: var(--color-warning); font-weight: 600; }
-.todo-link { border: 0; background: transparent; color: var(--accent-color); cursor: pointer; padding: 0; font-size: 12px; }
+.todo-link { border: 0; background: transparent; color: var(--accent-color); cursor: pointer; padding: 0; font-size: var(--font-size-sm); }
 .todo-link:hover { text-decoration: underline; }
 .todo-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--duration-base); }
 .todo-row:hover .todo-actions, .todo-row:focus-within .todo-actions { opacity: 1; }
@@ -475,17 +476,17 @@ onUnmounted(() => {
 .todo-actions .icon-btn.danger:hover { color: var(--color-danger); }
 
 .todo-editor { padding: 0 16px 16px; }
-.todo-field-label { display: block; font-size: 12.5px; color: var(--text-secondary); margin: 10px 0 5px; }
+.todo-field-label { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); margin: 10px 0 5px; }
 .todo-field-input, .todo-field-textarea, .todo-field-date {
   width: 100%; background: var(--bg-primary); color: var(--text-primary);
-  border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: 13px; outline: none;
+  border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--font-size-md); outline: none;
 }
 .todo-field-textarea { resize: vertical; min-height: 80px; }
 .todo-due-row { display: flex; align-items: center; gap: 8px; }
 .todo-field-date { width: auto; }
-.todo-due-clear { border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); padding: 3px 9px; font-size: 12px; cursor: pointer; }
+.todo-due-clear { border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); padding: 3px 9px; font-size: var(--font-size-sm); cursor: pointer; }
 .todo-editor-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
-.todo-btn { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); border-radius: var(--radius-sm); padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.todo-btn { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); border-radius: var(--radius-sm); padding: 6px 14px; font-size: var(--font-size-md); cursor: pointer; }
 .todo-btn.primary { border: 0; background: var(--accent-color); color: var(--bg-primary); }
 .todo-btn:disabled { opacity: .5; cursor: not-allowed; }
 </style>

@@ -11611,7 +11611,8 @@ paths:
       summary: 新建待办
       description: |
         新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
-        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。
+        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。来源会话 / 专家取自 MCP 身份头
+        （`X-ClawBench-Session-ID` / `X-ClawBench-Agent-ID`，令牌校验通过才算），浏览器请求填不了。
       operationId: todosCreate
       requestBody:
         required: true
@@ -11627,6 +11628,9 @@ paths:
                   type: string
                 dueDate:
                   type: string
+                sourceMessageId:
+                  type: integer
+                  description: 来源消息 id（`add_todo` 的 `message_id`；只在带 MCP 身份头的请求里认）
       responses:
         "200":
           description: 新建成功
@@ -11647,8 +11651,12 @@ paths:
           description: 待办详情
         "400":
           description: 待办 id 无效（`TodoIdInvalid`）
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
         "404":
           description: 待办不存在（`TodoNotFound`）
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
     patch:
       tags: [Todo]
       summary: 修改待办
@@ -11679,10 +11687,12 @@ paths:
           description: 修改成功
         "400":
           description: 待办 id 无效（`TodoIdInvalid`）、标题/说明超长，或 status / dueDate 不合法
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
         "404":
           description: 待办不存在（`TodoNotFound`）
-        "403":
-          description: 该待办不属于请求的项目（`AccessDenied`）
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
     delete:
       tags: [Todo]
       summary: 删除待办
@@ -11696,7 +11706,7 @@ paths:
         "400":
           description: 待办 id 无效（`TodoIdInvalid`）
         "403":
-          description: 该待办不属于请求的项目（`AccessDenied`）
+          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
         "404":
           description: 待办不存在（`TodoNotFound`）
         "409":

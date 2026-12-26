@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
 
@@ -112,11 +111,10 @@ func checkDueTodos() {
 	checkDueTodosOn(time.Now())
 }
 
+// 开关由插件生命周期负责：todo.enabled 关掉时 syncPluginLifecycle 会调 Stop
+// 停掉 goroutine（Start 也只在开着时被调）。这里不再自己读配置——那是并发
+// 读 model.ConfigInstance 与热更新写它之间的数据竞争。
 func checkDueTodosOn(now time.Time) {
-	// 第二道防线：插件 Stop 之外再自己看一次开关（测试里 Start 不经过注册表）。
-	if !model.ConfigInstance.Todo.Enabled {
-		return
-	}
 	if !store.ReadDBReady() {
 		return
 	}

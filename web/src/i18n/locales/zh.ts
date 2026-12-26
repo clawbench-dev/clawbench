@@ -4453,6 +4453,7 @@ export default {
       share: '分享中心',
       webdav: 'WebDAV 共享',
       pdftrans: 'PDF 译文',
+      todo: '待办',
       workflow: '工作流',
 
       // 统一口径：功能名是「代码托管集成」，具体平台（GitHub / GitLab / Gitea）
