@@ -2854,9 +2854,6 @@ var retiredColumns = []retiredColumn{
 	// (the default agent created for each harness removes the need to keep
 	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
-	// workflows.name_source: 曾经用来让「第一次带输入的运行」自动改流程名，
-	// 后来这个行为整个撤掉了（用户要的是改运行会话名，不是流程名）。
-	{"workflows", "name_source"},
 }
 
 func dropRetiredColumns() error {
