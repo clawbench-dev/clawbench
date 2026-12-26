@@ -5,8 +5,8 @@
          补全、附件、定时、语音、总结、分享、ACP 同步）；仍在整条运行全景时
          （nodeView=false）没有可对话的目标，整块动作区隐藏。
          节点视图里继续屏蔽的只有：归档 / 彻底删除（会结束运行）、巡航开关
-         （节点轮用的是工作流自己的交互式/无人值守）、分叉/回退（消息级，见
-         hideSessionActions）。 -->
+         （节点轮用的是工作流自己的交互式/无人值守）、消息气泡上的回退（消息级
+         hideSessionActions；引用与分叉分别由 allowQuote / allowFork 放行）。 -->
     <div v-if="showComposerChrome" class="chat-composer-actions">
     <!-- Primary session actions: the two most-used buttons, lifted out of the
          icon row into labelled pills so they read at a glance (which one creates
@@ -989,7 +989,8 @@ const props = defineProps({
    *    补全、附件、定时、语音、总结、分享、ACP 同步全部可用，全部指向节点
    *    会话自己。
    * 节点视图里继续屏蔽的：归档 / 彻底删除（会结束运行）、巡航开关（节点轮
-   * 用工作流自己的交互式/无人值守）、分叉/回退（消息级 hideSessionActions）。
+   * 用工作流自己的交互式/无人值守）、消息气泡上的回退（消息级
+   * hideSessionActions；引用与分叉分别由 allowQuote / allowFork 放行）。
    */
   isWorkflowSession: { type: Boolean, default: false },
   /** 节点视图里正在看的那条节点会话 id（空 = 不在节点视图）。 */

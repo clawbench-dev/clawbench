@@ -139,6 +139,7 @@
         :isGroupSession="isGroupSession"
         :hideSessionActions="hideSessionActions"
         :allowQuote="allowQuote"
+        :allowFork="allowFork"
         :userNickname="userNickname"
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
@@ -340,8 +341,10 @@ const props = defineProps({
    *  aggregation of node sessions — branching or truncating it would break the
    *  run's node bookkeeping. */
   hideSessionActions: { type: Boolean, default: false },
-  /** 工作流节点视图：引用消息放行（分叉/回退仍按 hideSessionActions 隐藏）。 */
+  /** 工作流节点视图：引用消息放行（回退仍按 hideSessionActions 隐藏）。 */
   allowQuote: { type: Boolean, default: false },
+  /** 工作流节点视图：分叉单独放行（回退仍隐藏）。 */
+  allowFork: { type: Boolean, default: false },
   /** Group-chat roster (active members, host flagged). Drives the empty-state
    *  avatar stack; empty for non-group sessions. */
   groupMembers: { type: Array, default: () => [] },

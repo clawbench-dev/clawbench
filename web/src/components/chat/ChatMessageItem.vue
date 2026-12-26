@@ -345,8 +345,9 @@
                carried as injected background rather than copied rows, so the
                member-row ids on the group timeline never reach the new session.
                Rewind stays hidden — truncating a group timeline would leave every
-               member's seen_cursor pointing past deleted rows. -->
-          <button v-if="!readOnly && !msg.streaming && !hideSessionActions" class="chat-action-btn" :class="{ 'is-forking': isForking }" :disabled="isForking" @click="$emit('fork-from-message', msg)" :title="isForking ? t('chat.busy.forking') : t('chat.actions.forkSession')">
+               member's seen_cursor pointing past deleted rows.
+               allowFork 单独放行分叉（工作流节点视图就是一条普通单聊，回退仍藏）。 -->
+          <button v-if="!readOnly && !msg.streaming && (!hideSessionActions || allowFork)" class="chat-action-btn" :class="{ 'is-forking': isForking }" :disabled="isForking" @click="$emit('fork-from-message', msg)" :title="isForking ? t('chat.busy.forking') : t('chat.actions.forkSession')">
             <LoadingIndicator v-if="isForking" size="sm" inline />
             <Split v-else :size="14" />
           </button>
@@ -484,9 +485,11 @@ const props = defineProps({
    *  execution record does not have. The rest of the bar (summary toggle,
    *  speak, copy, details) stays useful there. */
   hideSessionActions: { type: Boolean, default: false },
-  /** 工作流节点视图：分叉/回退仍隐藏，但「引用消息」要放行（节点会话就是
-   *  一条普通单聊，引用它的消息和单聊里一样有用）。 */
+  /** 工作流节点视图：引用消息放行（回退仍按 hideSessionActions 隐藏）。 */
   allowQuote: { type: Boolean, default: false },
+  /** 工作流节点视图：分叉单独放行（基于某个节点的会话接着干别的），回退仍按
+   *  hideSessionActions 隐藏。 */
+  allowFork: { type: Boolean, default: false },
   /** Group-chat session. Fork IS offered here (the source history is injected
    *  as background instead of copied rows); rewind is not, because truncating a
    *  shared timeline would leave every member's seen_cursor pointing past

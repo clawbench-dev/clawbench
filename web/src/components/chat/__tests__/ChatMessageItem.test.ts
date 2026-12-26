@@ -1131,6 +1131,12 @@ describe('ChatMessageItem', () => {
       const def = createWrapper({ msg: assistantMsg })
       expect(def.find('[data-action="quote-message"]').exists()).toBe(true)
     })
+
+    it('offers fork but keeps rewind hidden when allowFork is set (workflow node view)', () => {
+      const wrapper = createWrapper({ msg: assistantMsg, hideSessionActions: true, allowFork: true })
+      expect(wrapper.find('button[title="chat.actions.forkSession"]').exists()).toBe(true)
+      expect(wrapper.find('button[title="chat.actions.rewindSession"]').exists()).toBe(false)
+    })
   })
 
   // In-flight fork: the POST can take seconds (it copies the whole history), so

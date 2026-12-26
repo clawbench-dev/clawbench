@@ -15,6 +15,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/cardkit"
 	"clawbench/internal/model"
 )
 
@@ -716,7 +717,11 @@ func checkSessionLimitByProjectID(projectID int64) error {
 // database assign CURRENT_TIMESTAMP guarantees format consistency; message
 // ordering relies on the auto-increment id, not created_at.
 func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID int64) (map[int64]int64, error) {
-	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0"
+	// 从工作流节点会话分叉出来的是一条普通单聊：节点会话里消息的 agent_id 是
+	// 那条隐藏节点会话的 id（发言人归属用），原样搬进单聊会被当成群成员发言人
+	// 去解析、也指向一条看不见的会话，所以这一类来源复制时清空 agent_id。
+	clearSpeaker := GetSessionType(sourceSessionID) == store.SessionTypeWorkflowNode
+	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id, source FROM chat_history WHERE session_id = ? AND streaming = 0"
 	args := []any{sourceSessionID}
 	if beforeMessageID > 0 {
 		query += " AND id <= ?"
@@ -738,12 +743,16 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 		files     sql.NullString
 		backend   string
 		agentID   string
+		source    string
 	}
 	var messages []sourceMsg
 	for rows.Next() {
 		var m sourceMsg
-		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID); err != nil {
+		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID, &m.source); err != nil {
 			return nil, fmt.Errorf("failed to scan source message: %w", err)
+		}
+		if clearSpeaker {
+			m.agentID = ""
 		}
 		messages = append(messages, m)
 	}
@@ -751,8 +760,8 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 	idMap := make(map[int64]int64)
 	for _, m := range messages {
 		result, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
-			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID,
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID, m.source,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to copy message %d: %w", m.id, err)
@@ -932,26 +941,67 @@ func copySessionCardSettlements(idMap map[int64]int64, sourceSessionID, newSessi
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	copied := make(map[string]bool, len(kept))
 	for _, r := range list {
-		if !kept[r.cardID] {
+		if _, inBranch := kept[r.cardID]; !inBranch {
 			continue
+		}
+		copied[r.cardID] = true
+		// 交接卡（tag=handoff）是工作流引擎的调度信号：分叉出来的会话不属于
+		// 任何运行，点它只会得到「这张交接卡已经不对应任何运行了」。已提交的
+		// 保留 settled（它确实被提交过、下一步也真的走了），其余的标成已过期
+		// ——卡片就不再给「提交到下一步」按钮。
+		state := r.state
+		if r.tag == cardkit.TagHandoff && state != "settled" {
+			state = "expired"
 		}
 		if _, err := store.WriteExec(
 			`INSERT OR IGNORE INTO card_settlements
 			   (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			newSessionID, r.cardID, r.tag, r.kind, r.state, r.verb, r.answers, r.title, r.data,
+			newSessionID, r.cardID, r.tag, r.kind, state, r.verb, r.answers, r.title, r.data,
 		); err != nil {
 			return fmt.Errorf("failed to copy card settlement %s: %w", r.cardID, err)
+		}
+	}
+	// 没有结算行的交接卡：节点开着「交接前问我」停在等用户点、或运行中途取消/
+	// 失败时，源会话里根本没有 card_settlements 行，上面那圈扫不到。这类卡复制
+	// 过去也照样可点、点了同样报「已经不对应任何运行了」，所以按卡块补一行
+	// expired。
+	for _, cardID := range handoffCardIDs(kept) {
+		if copied[cardID] {
+			continue
+		}
+		if _, err := store.WriteExec(
+			`INSERT OR IGNORE INTO card_settlements
+			   (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
+			 VALUES (?, ?, ?, 'answer', 'expired', 'answer', '', '', '', NULL)`,
+			newSessionID, cardID, cardkit.TagHandoff,
+		); err != nil {
+			return fmt.Errorf("failed to expire handoff card %s: %w", cardID, err)
 		}
 	}
 	return nil
 }
 
-// copiedCardIDs returns the ids of the card blocks that made it into the copied
-// messages, read from the source rows idMap maps. A card block without an id
-// cannot be settled (card_settlements is keyed by it) and is skipped.
-func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bool, error) {
+// handoffCardIDs returns the ids of the handoff card blocks in the branch
+// (sorted for deterministic writes in tests).
+func handoffCardIDs(kept map[string]string) []string {
+	var out []string
+	for id, name := range kept {
+		if name == cardkit.TagHandoff && id != "" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// copiedCardIDs returns the id → card name of the card blocks that made it into
+// the copied messages, read from the source rows idMap maps. A card block
+// without an id cannot be settled (card_settlements is keyed by it) and is
+// skipped.
+func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) {
 	ids := make([]int64, 0, len(idMap))
 	for old := range idMap {
 		ids = append(ids, old)
@@ -972,7 +1022,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 		return nil, fmt.Errorf("failed to query copied messages: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]bool)
+	out := make(map[string]string)
 	for rows.Next() {
 		var content string
 		if err := rows.Scan(&content); err != nil {
@@ -985,6 +1035,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 			Blocks []struct {
 				Type string `json:"type"`
 				ID   string `json:"id"`
+				Name string `json:"name"`
 			} `json:"blocks"`
 		}
 		if err := json.Unmarshal([]byte(content), &doc); err != nil {
@@ -992,7 +1043,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 		}
 		for _, b := range doc.Blocks {
 			if b.Type == blockTypeCard && b.ID != "" {
-				out[b.ID] = true
+				out[b.ID] = b.Name
 			}
 		}
 	}

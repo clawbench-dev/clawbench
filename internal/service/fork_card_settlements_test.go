@@ -179,3 +179,75 @@ func TestContinueFromExecution_CopiesCardSettlementAnswers(t *testing.T) {
 	require.Len(t, got["card-ask-1"].Answers, 1)
 	assert.Equal(t, []string{"A"}, got["card-ask-1"].Answers[0].Selected)
 }
+
+// ---------- fork: a handoff card copied into a plain chat is not clickable ----------
+
+// 交接卡是工作流引擎的调度信号。分叉出来的会话不属于任何运行，卡还留在
+// 「可提交」状态的话，点下去只会得到「这张交接卡已经不对应任何运行了」。
+const openHandoffCardBlock = `{"blocks":[{"type":"card","id":"card-handoff-1","name":"handoff","done":true,"channel":"handoff","input":{"handoff":"交给下一步的内容","routes":["e1"]}}]}`
+
+// 已提交的交接卡（settled）在分叉里保留 settled —— 它确实被提交过、下一步
+// 也真的走了，改成 expired 反而让人以为这步没走通。卡片同样不可点。
+func TestForkSession_SettledHandoffCardStaysSettled(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openHandoffCardBlock, nil, false, "")
+	require.NoError(t, err)
+	_, err = cardsettle.SettleCardAnswer(sessID, "card-handoff-1", "handoff", "交接",
+		[]model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}, "settled")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	got, err := cardsettle.GetCardSettlements(newSessID)
+	require.NoError(t, err)
+	require.Contains(t, got, "card-handoff-1")
+	assert.Equal(t, "settled", got["card-handoff-1"].State,
+		"a handoff card that was really submitted keeps its settled state")
+}
+
+// 未提交的交接卡（源里有非 settled 的结算行）：复制过去必须变成 expired，
+// 否则在分叉会话里仍显示「提交到下一步」按钮。
+func TestForkSession_HandoffCardExpiresWhenCopied(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openHandoffCardBlock, nil, false, "")
+	require.NoError(t, err)
+	// 源会话里这张卡被记成 cancelled（运行取消时留下的卡）。
+	_, err = store.UnsafeDBForTest().Exec(
+		`INSERT INTO card_settlements (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
+		 VALUES (?, ?, 'handoff', 'answer', 'cancelled', 'answer', '', '交接', '', NULL)`,
+		sessID, "card-handoff-1")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	got, err := cardsettle.GetCardSettlements(newSessID)
+	require.NoError(t, err)
+	require.Contains(t, got, "card-handoff-1")
+	assert.Equal(t, "expired", got["card-handoff-1"].State,
+		"an unsubmitted handoff card copied into a plain chat must not stay clickable")
+}
+
+// 没有结算行的交接卡（停在等用户点、或运行取消/失败）：源会话里根本没有
+// card_settlements 行，分叉也必须补一行 expired。
+func TestForkSession_HandoffCardWithoutSettlementStillExpires(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openHandoffCardBlock, nil, false, "")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	got, err := cardsettle.GetCardSettlements(newSessID)
+	require.NoError(t, err)
+	require.Contains(t, got, "card-handoff-1", "a handoff card without a source settlement must still be expired")
+	assert.Equal(t, "expired", got["card-handoff-1"].State)
+	assert.Equal(t, "handoff", got["card-handoff-1"].Tag)
+}

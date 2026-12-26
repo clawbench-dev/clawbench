@@ -904,3 +904,61 @@ func TestForkContextEntryPoints_RenderTheSameHistory(t *testing.T) {
 	assert.Contains(t, forkBody, "User: Hello AI")
 	assert.Contains(t, forkBody, "Assistant: Hi there!")
 }
+
+// ---------- ForkSession: from a workflow NODE session ----------
+
+// 工作流节点会话（隐藏行）可以被分叉出来接着干别的：新会话是一条普通单聊，
+// 复制过来的消息里 agent_id 是那条隐藏节点会话的 id（发言人归属用），必须
+// 清空——否则在单聊里会被当成群成员发言人解析，还指向一条看不见的会话。
+func TestForkSession_FromWorkflowNodeSessionClearsSpeakerAgent(t *testing.T) {
+	setupDB(t)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		"/project", "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "user", "这一步的提示词", nil, false, "", nodeSess, service.MessageSourceWorkflowPrompt)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "assistant", "这一步的产出", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	// 前置断言：源消息确实带着隐藏节点会话的发言人 id（否则下面那条清空断言
+	// 就变成空测试）。
+	src, err := service.GetChatHistory("/project", "claude", nodeSess)
+	require.NoError(t, err)
+	require.Len(t, src, 2)
+	for _, m := range src {
+		assert.Equal(t, nodeSess, m.AgentID, "the node session's messages must carry the hidden speaker id")
+	}
+
+	newSessID, err := service.ForkSession(nodeSess, "/project", "🔀 流程 · 步骤", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, "chat", service.GetSessionType(newSessID))
+
+	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for _, m := range msgs {
+		assert.Empty(t, m.AgentID, "copied rows must not carry the hidden node-session speaker id")
+	}
+	// source 标签跟着复制：分叉会话里这条仍折成「这一步的提示词 · N 字」细条，
+	// 不会摊成一整屏用户气泡。
+	assert.Equal(t, service.MessageSourceWorkflowPrompt, msgs[0].Source)
+}
+
+// 清空 agent_id 只对工作流节点会话来源生效：普通单聊分叉原样保留 agent_id。
+func TestForkSession_ChatSourceKeepsSpeakerAgent(t *testing.T) {
+	setupDB(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessageWithAgent("/project", "claude", sessID, "assistant", "发言", nil, false, "", "some-speaker")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "some-speaker", msgs[0].AgentID, "ordinary chat forks keep their agent_id")
+}

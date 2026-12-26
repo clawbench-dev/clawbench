@@ -35,6 +35,7 @@
       :isGroupSession="isGroupSession"
       :hideSessionActions="isWorkflowSession"
       :allowQuote="nodeViewActive"
+      :allowFork="nodeViewActive"
       :groupMembers="props.groupMembers"
       :groupMode="props.groupMode"
       :resolveSpeaker="resolveSpeakerForSession"
@@ -1335,7 +1336,9 @@ const forkHostAgentId = ref('')
 const forkMemberAgentIds = ref([])
 /** modelValue handed to the picker: an array in group mode (the multi-select
  *  buffer) and the current agent id in single mode. */
-const forkModelValue = computed(() => (forkCreatingGroup.value ? forkMemberAgentIds.value : identity.currentAgentId.value))
+const forkModelValue = computed(() => (forkCreatingGroup.value
+  ? forkMemberAgentIds.value
+  : (nodeViewActive.value ? nodeSessionState.value.agentId : identity.currentAgentId.value)))
 /** Message id whose fork button is mid-flight — drives its in-place spinner.
  *  Null when no fork is running. */
 const forkingMessageId = ref(null)
@@ -3100,7 +3103,9 @@ function handleOpenSessionShare() {
 }
 
 async function handleForkFromMessage(msg) {
-  const sid = identity.currentSessionId.value
+  // 节点视图里分叉的是那条节点会话（它是一条普通会话），不是运行会话——
+  // 运行会话是聚合视图，后端会拒绝；基于某个节点接着干别的就从这里分。
+  const sid = composerSessionId.value
   if (!sid) return
   const sourceIsGroup = isGroupSession.value
   if (await dialog.confirm(t(sourceIsGroup ? 'chat.session.forkFromGroupConfirm' : 'chat.session.forkFromMessageConfirm'))) {
