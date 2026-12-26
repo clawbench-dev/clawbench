@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -175,8 +176,9 @@ func autoRenameWorkflow(workflowID, input string) {
 }
 
 // workflowRenamed 是流程改名后的统一收尾（自动改名与手动改名共用一处）：
-// 把这条流程的运行会话（「流程名 · 第 N 次」）与节点会话（「流程名 · 节点名」）
-// 标题里的旧流程名前缀换成新名，并广播 workflow_title_update 让列表与画布跟上。
+// 把这条流程的运行会话（「流程名」，重名时「流程名 2」）与节点会话
+// （「流程名 · 节点名」）标题里的旧流程名前缀换成新名，并广播
+// workflow_title_update 让列表与画布跟上。
 // 改名本身（写 workflows.name）由各自调用方负责。
 func workflowRenamed(workflowID, oldName, newName string) {
 	if oldName == newName {
@@ -188,73 +190,122 @@ func workflowRenamed(workflowID, oldName, newName string) {
 
 // renameWorkflowSessions 把这条流程所有运行会话与节点会话标题里的旧流程名换成新名。
 //
-// 运行会话标题是「流程名 · 第 N 次」，节点会话是「流程名 · 节点名」，创建时
-// 写死（title_source=custom）。流程改名后它们不会自己变，会话列表就还显示旧名
-// ——用户看到的「没改名」多半就是这条。
+// 运行会话标题是「流程名」（同项目重名时「流程名 2」），节点会话是
+// 「流程名 · 节点名」，创建时写死（title_source=custom）。流程改名后它们不会
+// 自己变，会话列表就还显示旧名——用户看到的「没改名」多半就是这条。
 //
-// 只改「前缀正好是旧流程名」的标题（REPLACE 精确匹配开头），用户手动改过的
-// 会话标题不会被动到。改完逐条广播 session_title_update，开着聊天标题栏和
-// 会话列表立刻跟上。
+// 只改「前缀正好是旧流程名」的标题（后面是结尾、空格+数字、或「 · 节点名」），
+// 用户手动改过的会话标题不会被动到。运行会话改名后若和目标重名，按新名再排一次
+// 序号。改完逐条广播 session_title_update，开着聊天标题栏和会话列表立刻跟上。
 func renameWorkflowSessions(workflowID, oldName, newName string) {
-	if !dbReady() || workflowID == "" || newName == "" {
+	if !dbReady() || workflowID == "" || oldName == "" || newName == "" {
 		return
 	}
-	rows, err := readDB().Query(
-		`SELECT s.id, s.title, COALESCE(p.path, '') AS project_path
-		   FROM chat_sessions s
+	type row struct{ id, title string }
+	var runs, nodes []row
+	projectID := int64(0)
+	if rows, err := readDB().Query(
+		`SELECT s.id, s.title, s.project_id FROM chat_sessions s
 		   JOIN workflow_runs r ON r.session_id = s.id
-		   LEFT JOIN projects p ON p.id = s.project_id
 		  WHERE r.workflow_id = ?`,
 		workflowID,
-	)
-	type row struct{ id, title, projectPath string }
-	var sessions []row
-	if err == nil {
+	); err == nil {
 		for rows.Next() {
 			var r row
-			if rows.Scan(&r.id, &r.title, &r.projectPath) == nil {
-				sessions = append(sessions, r)
+			var pid int64
+			if rows.Scan(&r.id, &r.title, &pid) == nil {
+				runs = append(runs, r)
+				projectID = pid
 			}
 		}
 		_ = rows.Close()
 	}
-	// 节点会话（隐藏）标题同样带流程名前缀。
-	nodeRows, err := readDB().Query(
-		`SELECT s.id, s.title, COALESCE(p.path, '') AS project_path
-		   FROM chat_sessions s
+	if rows, err := readDB().Query(
+		`SELECT s.id, s.title FROM chat_sessions s
 		   JOIN workflow_run_nodes n ON n.session_id = s.id
 		   JOIN workflow_runs r ON r.id = n.run_id
-		   LEFT JOIN projects p ON p.id = s.project_id
 		  WHERE r.workflow_id = ?`,
 		workflowID,
-	)
-	if err == nil {
-		for nodeRows.Next() {
+	); err == nil {
+		for rows.Next() {
 			var r row
-			if nodeRows.Scan(&r.id, &r.title, &r.projectPath) == nil {
-				sessions = append(sessions, r)
+			if rows.Scan(&r.id, &r.title) == nil {
+				nodes = append(nodes, r)
 			}
 		}
-		_ = nodeRows.Close()
+		_ = rows.Close()
 	}
-	seen := map[string]bool{}
-	for _, s := range sessions {
-		if seen[s.id] {
-			continue
+	apply := func(id, next string) {
+		if _, err := writeExec(`UPDATE chat_sessions SET title = ? WHERE id = ?`, next, id); err != nil {
+			slog.Warn("workflow: rename session title failed", "session", id, "err", err)
+			return
 		}
-		seen[s.id] = true
-		// 标题形如「旧流程名 · 第 N 次」/「旧流程名 · 节点名」：只换正好以旧流程名
-		// 开头的，用户手动改过的会话标题不碰。
-		if oldName == "" || !strings.HasPrefix(s.title, oldName+" · ") {
-			continue
-		}
-		next := newName + s.title[len(oldName):]
-		if _, err := writeExec(`UPDATE chat_sessions SET title = ? WHERE id = ?`, next, s.id); err != nil {
-			slog.Warn("workflow: rename session title failed", "session", s.id, "err", err)
-			continue
-		}
-		service.BroadcastSessionTitleUpdate(s.id, next)
+		service.BroadcastSessionTitleUpdate(id, next)
 	}
+	// 运行会话：标题只有「旧流程名」或「旧流程名 N」两种形状；换名后若与同项目
+	// 其它运行会话重名，再按新名排一次序号。先把这批要改的会话 id 记下来，
+	// 判重时把它们排除掉（它们自己马上就不是旧标题了）。
+	changing := map[string]bool{}
+	for _, r := range runs {
+		changing[r.id] = true
+	}
+	taken := workflowSessionTitles(projectID, changing)
+	for _, r := range runs {
+		next, ok := renameWorkflowSessionTitle(r.title, oldName, newName)
+		if !ok {
+			continue
+		}
+		if taken[next] {
+			next = nextTitleIn(newName, taken)
+		}
+		taken[next] = true
+		apply(r.id, next)
+	}
+	for _, n := range nodes {
+		next, ok := renameWorkflowSessionTitle(n.title, oldName, newName)
+		if !ok {
+			continue
+		}
+		apply(n.id, next)
+	}
+}
+
+// renameWorkflowSessionTitle 把标题里的旧流程名前缀换成新名。不是流程生成的
+// 标题形状（「旧名」「旧名 2」「旧名 · 节点名」「旧名 · 第 N 次」）时返回
+// false，不动它。
+//
+// 「旧名 · 第 N 次」是老版本的运行会话标题（现在已经不带次数了）：遇到就还原
+// 成新流程名本身，由调用方按判重再排序号。
+func renameWorkflowSessionTitle(title, oldName, newName string) (string, bool) {
+	if title == oldName {
+		return newName, true
+	}
+	if strings.HasPrefix(title, oldName+" · ") {
+		if legacyRunNumberSuffix(title[len(oldName):]) {
+			return newName, true
+		}
+		return newName + title[len(oldName):], true
+	}
+	if rest := strings.TrimPrefix(title, oldName+" "); rest != title {
+		if n, err := strconv.Atoi(rest); err == nil && n > 0 {
+			return newName + " " + rest, true
+		}
+	}
+	return "", false
+}
+
+// legacyRunNumberSuffix 判断「 · xxx」是不是老版本运行会话的「· 第 N 次」尾巴。
+func legacyRunNumberSuffix(suffix string) bool {
+	s := strings.TrimPrefix(suffix, " · 第 ")
+	if s == suffix {
+		return false
+	}
+	s = strings.TrimSuffix(s, " 次")
+	if s == suffix {
+		return false
+	}
+	_, err := strconv.Atoi(s)
+	return err == nil
 }
 
 // setWorkflowNameAutoIfNotCustom 把自动起的名写回流程，只在名字还是占位时生效。

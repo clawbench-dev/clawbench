@@ -145,7 +145,7 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	require.Equal(t, RunPending, run.Status)
 	require.NotEmpty(t, run.SessionID)
 	require.Equal(t, 2, run.TotalNodes)
-	require.Equal(t, "专家流 · 第 1 次", titleForSession(t, run.SessionID))
+	require.Equal(t, "专家流", titleForSession(t, run.SessionID))
 
 	StartRun(run)
 	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
@@ -173,10 +173,11 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 		require.Equal(t, NodeSucceeded, n.Status)
 	}
 
-	// 标题序号递增（countRuns 走 COUNT(*)）：上面已经建了三条运行。
+	// 标题就是流程名；同项目里重名时才加序号（取已占用最大序号 + 1）——
+	// 上面已经建了三条同名运行会话，下一条是「专家流 3」。
 	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow"})
 	require.NoError(t, err)
-	require.Equal(t, "专家流 · 第 3 次", titleForSession(t, run2.SessionID))
+	require.Equal(t, "专家流 3", titleForSession(t, run2.SessionID))
 }
 
 func titleForSession(t *testing.T, sessionID string) string {

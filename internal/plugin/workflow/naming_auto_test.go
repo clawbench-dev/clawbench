@@ -236,8 +236,8 @@ func TestStartRunWithInput_AutoRenamesPlaceholderWorkflow(t *testing.T) {
 	require.Equal(t, "周报整理", got.Name)
 	require.Equal(t, WorkflowNameSourceAuto, got.NameSource)
 
-	// 运行会话（「流程名 · 第 N 次」）与节点会话（「流程名 · 节点名」）的标题
-	// 一起换成新流程名——否则会话列表里看到的还是旧名，像没改名。
+	// 运行会话（就是流程名，重名才加序号）与节点会话（「流程名 · 节点名」）的
+	// 标题一起换成新流程名——否则会话列表里看到的还是旧名，像没改名。
 	// 名字先落库、会话标题紧随其后（同一后台协程），轮询等它跟上。
 	var runTitle, nodeTitle string
 	for time.Now().Before(deadline) {
@@ -245,12 +245,12 @@ func TestStartRunWithInput_AutoRenamesPlaceholderWorkflow(t *testing.T) {
 		_ = store.ReadDB().QueryRow(
 			`SELECT s.title FROM chat_sessions s JOIN workflow_run_nodes n ON n.session_id = s.id WHERE n.run_id = ? LIMIT 1`, run.ID,
 		).Scan(&nodeTitle)
-		if runTitle == "周报整理 · 第 1 次" && nodeTitle == "周报整理 · a" {
+		if runTitle == "周报整理" && nodeTitle == "周报整理 · a" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	require.Equal(t, "周报整理 · 第 1 次", runTitle)
+	require.Equal(t, "周报整理", runTitle)
 	require.Equal(t, "周报整理 · a", nodeTitle)
 
 	// 第二次带输入的运行不再改名。
@@ -280,7 +280,7 @@ func TestRenameWorkflowSessions_OnlyWorkflowPrefix(t *testing.T) {
 			id, projectID, title)
 		require.NoError(t, err)
 	}
-	insert("sess_t", "流程 1 · 第 2 次")
+	insert("sess_t", "流程 1")
 	insert("sess_n", "流程 1 · 澄清")
 	insert("sess_custom", "我自己起的名字") // 不在运行/节点会话里，不碰
 
@@ -291,7 +291,7 @@ func TestRenameWorkflowSessions_OnlyWorkflowPrefix(t *testing.T) {
 		require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, id).Scan(&s))
 		return s
 	}
-	require.Equal(t, "周报整理 · 第 2 次", title("sess_t"))
+	require.Equal(t, "周报整理", title("sess_t"))
 	require.Equal(t, "周报整理 · 澄清", title("sess_n"))
 	require.Equal(t, "我自己起的名字", title("sess_custom"))
 
@@ -301,4 +301,71 @@ func TestRenameWorkflowSessions_OnlyWorkflowPrefix(t *testing.T) {
 	renameWorkflowSessions("wf_t", "周报整理", "第三个名字")
 	require.Equal(t, "手改的标题", title("sess_t"))
 	require.Equal(t, "第三个名字 · 澄清", title("sess_n"))
+}
+
+// 运行会话标题就是流程名；改名后若和目标重名，按新名再排一次序号。
+func TestRenameWorkflowSessions_DedupNumbering(t *testing.T) {
+	useWorkflowRunDB(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	insertSession := func(id, title string) {
+		_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, 'workflow', ?, 'workflow')`,
+			id, projectID, title)
+		require.NoError(t, err)
+	}
+	addRun := func(id, sessionID string) {
+		require.NoError(t, insertRun(&Run{ID: id, WorkflowID: "wf_dup", ProjectID: projectID,
+			Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, SessionID: sessionID, StartedAt: now()}))
+	}
+	// 这条流程有两条同名运行会话「流程 1」和「流程 1 2」；另一条流程已经占用了「周报整理」。
+	insertSession("s1", "流程 1")
+	insertSession("s2", "流程 1 2")
+	addRun("r1", "s1")
+	addRun("r2", "s2")
+	insertSession("other", "周报整理")
+	require.NoError(t, insertRun(&Run{ID: "ro", WorkflowID: "wf_other", ProjectID: projectID,
+		Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, SessionID: "other", StartedAt: now()}))
+
+	renameWorkflowSessions("wf_dup", "流程 1", "周报整理")
+
+	title := func(id string) string {
+		var s string
+		require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, id).Scan(&s))
+		return s
+	}
+	// 第一条撞上别的流程的「周报整理」→ 排成「周报整理 2」；第二条紧跟其后「周报整理 3」。
+	require.Equal(t, "周报整理 2", title("s1"))
+	require.Equal(t, "周报整理 3", title("s2"))
+	require.Equal(t, "周报整理", title("other"), "别的流程的会话不动")
+}
+
+// 老版本的「流程名 · 第 N 次」标题改名后不再带次数，撞名时按新名排序号。
+func TestRenameWorkflowSessions_LegacyRunNumberSuffix(t *testing.T) {
+	useWorkflowRunDB(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	insert := func(id, title string) {
+		_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, 'workflow', ?, 'workflow')`, id, projectID, title)
+		require.NoError(t, err)
+	}
+	insert("s1", "流程 1 · 第 1 次")
+	insert("s2", "流程 1 · 第 2 次")
+	require.NoError(t, insertRun(&Run{ID: "r1", WorkflowID: "wf_legacy", ProjectID: projectID,
+		Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, SessionID: "s1", StartedAt: now()}))
+	require.NoError(t, insertRun(&Run{ID: "r2", WorkflowID: "wf_legacy", ProjectID: projectID,
+		Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, SessionID: "s2", StartedAt: now()}))
+
+	renameWorkflowSessions("wf_legacy", "流程 1", "周报整理")
+
+	title := func(id string) string {
+		var s string
+		require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, id).Scan(&s))
+		return s
+	}
+	require.Equal(t, "周报整理", title("s1"), "老标题的次数后缀去掉")
+	require.Equal(t, "周报整理 2", title("s2"), "第二条撞名排成 2")
 }

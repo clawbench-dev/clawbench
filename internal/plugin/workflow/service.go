@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,8 +114,10 @@ func CreateRun(p StartParams) (*Run, error) {
 	run.State.ensure()
 	startRunClock(&run.State)
 
-	// 运行会话：可见的那条 timeline。
-	title := fmt.Sprintf("%s · 第 %d 次", wf.Name, countRuns(wf.ID)+1)
+	// 运行会话：可见的那条 timeline。标题就是流程名本身，同一条流程跑多次重名时
+	// 才加序号（「流程名 2」「流程名 3」…）——不带「第 N 次」这种固定序号，
+	// 流程改名后标题直接换成新流程名，不会留下旧的次数。
+	title := nextWorkflowRunTitle(projectID, wf.Name)
 	sessID, err := service.CreateSessionWithLockedTitle(p.ProjectPath, "workflow", title, "", "", "workflow", store.SessionTypeWorkflow)
 	if err != nil {
 		return nil, fmt.Errorf("create run session: %w", err)
@@ -127,13 +130,56 @@ func CreateRun(p StartParams) (*Run, error) {
 	return run, nil
 }
 
-// countRuns 返回某流程已有的运行次数（标题「第 N 次」用）。
-func countRuns(workflowID string) int {
-	var n int
-	if err := readDB().QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ?`, workflowID).Scan(&n); err != nil {
-		return 0
+// nextWorkflowRunTitle 返回一条新运行会话的标题：流程名本身；同项目里已经有同名
+// 的运行会话时按「名字 2」「名字 3」往后排（取当前用到的最大序号 + 1，删掉的
+// 序号不重用）。
+func nextWorkflowRunTitle(projectID int64, name string) string {
+	if !dbReady() || name == "" {
+		return name
 	}
-	return n
+	taken := workflowSessionTitles(projectID, nil)
+	return nextTitleIn(name, taken)
+}
+
+// workflowSessionTitles 读同项目里可见的运行会话标题（exclude 里的会话 id 不算），
+// 用来给新标题/改名后的标题判重。
+func workflowSessionTitles(projectID int64, exclude map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	rows, err := readDB().Query(
+		`SELECT id, title FROM chat_sessions
+		  WHERE project_id = ? AND archived = 0 AND session_type = 'workflow'`,
+		projectID,
+	)
+	if err != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, title string
+		if rows.Scan(&id, &title) == nil && !exclude[id] {
+			out[title] = true
+		}
+	}
+	return out
+}
+
+// nextTitleIn 在 taken 里给 base 找一个没被占用的标题：base 没被占就用 base，
+// 否则用「base 2」「base 3」…（取已占用的最大序号 + 1）。
+func nextTitleIn(base string, taken map[string]bool) string {
+	if base == "" || !taken[base] {
+		return base
+	}
+	prefix := base + " "
+	maxN := 1
+	for title := range taken {
+		if !strings.HasPrefix(title, prefix) {
+			continue
+		}
+		if n, err := strconv.Atoi(strings.TrimPrefix(title, prefix)); err == nil && n > maxN {
+			maxN = n
+		}
+	}
+	return base + " " + strconv.Itoa(maxN+1)
 }
 
 // firstRunInput 返回某流程第一次运行时用户填的输入（自动命名优先参考它）。
