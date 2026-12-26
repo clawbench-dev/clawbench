@@ -379,7 +379,8 @@ import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
 import { rowStatus, statusLabelKey } from '@/utils/sessionRowStatus'
 import OtherProjectCards from '@/components/session/OtherProjectCards.vue'
-import { toFixedCSS, getZoomedViewport, localConfig } from '@/composables/useSettingsConfig'
+import { toFixedCSS, localConfig } from '@/composables/useSettingsConfig'
+import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
@@ -1126,20 +1127,13 @@ function closeContextMenu() {
   contextMenu.visible = false
 }
 
-// Clamp menu position to stay within the viewport on all sides. Mirrors
-// FileManagerContent.clampCtxMenu: viewport dims and the stored coords are both
-// in getBoundingClientRect() space, so the comparison is zoom-consistent.
+// Clamp menu position to stay within the viewport on all sides. Shared with the
+// file manager and workflow list (utils/contextMenuClamp.ts) so a new menu
+// cannot forget the clamping again.
 function clampContextMenu() {
-  const menu = document.querySelector('.context-menu.visible')
-  if (!menu) return
-  const pad = 8
-  const vp = getZoomedViewport()
-  const vpW = toFixedCSS(vp.width)
-  const vpH = toFixedCSS(vp.height)
-  const maxX = vpW - menu.offsetWidth - pad
-  const maxY = vpH - menu.offsetHeight - pad
-  contextMenu.x = Math.max(pad, Math.min(contextMenu.x, maxX))
-  contextMenu.y = Math.max(pad, Math.min(contextMenu.y, maxY))
+  const pos = clampMenuToViewport(contextMenu, visibleContextMenu())
+  contextMenu.x = pos.x
+  contextMenu.y = pos.y
 }
 
 async function togglePin(sessionId, currentPinned) {

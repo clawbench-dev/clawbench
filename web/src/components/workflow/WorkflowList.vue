@@ -181,7 +181,7 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -194,6 +194,7 @@ import { filterWorkflows } from './filterWorkflows'
 import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import AvatarStack, { type StackMember } from '@/components/common/AvatarStack.vue'
 import { appLog } from '@/utils/appLog'
+import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { formatRelativeTime } from '@/utils/format'
 import {
   createWorkflow,
@@ -337,8 +338,23 @@ async function createFromTemplate(id: TemplateId) {
   }
 }
 
+/**
+ * Open the card menu anchored at the ⋮ button's bottom-RIGHT corner (same
+ * anchor as the session list) and clamp it into the viewport once it is laid
+ * out — the button sits at the card's right edge, so on a phone the raw
+ * coordinates pushed the menu half off the screen.
+ */
 function openMenu(e: MouseEvent, wf: WorkflowSummary) {
-  menu.value = { visible: true, x: e.clientX, y: e.clientY, target: wf }
+  const rect = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
+  const x = rect ? rect.right : e.clientX
+  const y = rect ? rect.bottom : e.clientY
+  menu.value = { visible: true, x, y, target: wf }
+  nextTick(() => {
+    if (!menu.value.visible) return
+    const pos = clampMenuToViewport(menu.value, visibleContextMenu())
+    menu.value.x = pos.x
+    menu.value.y = pos.y
+  })
 }
 
 function closeMenu() {

@@ -219,6 +219,45 @@ describe('WorkflowList', () => {
     expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
   })
 
+  it('clamps the card menu inside the viewport when the ⋮ sits at the right edge', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    const origW = window.innerWidth
+    const origH = window.innerHeight
+    const origOW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
+    const origOH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { value: 140, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { value: 120, configurable: true })
+    try {
+      const btn = wrapper.find('.workflow-card-more').element as HTMLElement
+      // The ⋮ button of a card on a 390px phone sits at the panel's right edge.
+      btn.getBoundingClientRect = () => ({
+        right: 380, bottom: 800, left: 360, top: 780, width: 20, height: 20, x: 360, y: 780, toJSON: () => ({}),
+      }) as DOMRect
+      await wrapper.find('.workflow-card-more').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const menu = document.body.querySelector('.context-menu.visible') as HTMLElement
+      expect(menu).toBeTruthy()
+      const left = parseFloat(menu.style.left)
+      const top = parseFloat(menu.style.top)
+      expect(left).toBeLessThanOrEqual(390 - 140 - 8)
+      expect(top).toBeLessThanOrEqual(844 - 120 - 8)
+      expect(left).toBeGreaterThanOrEqual(8)
+      expect(top).toBeGreaterThanOrEqual(8)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true })
+      if (origOW) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOW)
+      if (origOH) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOH)
+    }
+  })
+
   it('renames through the dialog prompt and reloads via exposed method', async () => {
     mockListWorkflows.mockResolvedValue([summary()])
     mockPrompt.mockResolvedValue('Renamed flow')

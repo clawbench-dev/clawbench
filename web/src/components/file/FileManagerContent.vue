@@ -891,6 +891,7 @@ import {
 import { store } from '@/stores/app.ts'
 import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation.ts'
 import { localConfig, setLocalConfig, getZoomedViewport, toFixedCSS } from '@/composables/useSettingsConfig'
+import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useTerminalStatus } from '@/composables/useTerminalStatus.ts'
 import { useFeatureFlags, useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
@@ -3491,29 +3492,12 @@ function treeMetaText(node) {
     return date ? `${formatFileSize(size)} · ${date}` : formatFileSize(size)
 }
 
-// Clamp menu position to stay within viewport on all sides.
-//
-// `offsetHeight` is read AFTER the menu is painted, and the CSS caps it at the
-// viewport height — so `h` here is already the capped (scrollable) height, and
-// fitting `y + h` inside the viewport is what keeps the LAST row reachable.
-// Without the cap this arithmetic broke on tall menus: `vpH - h - pad` went
-// negative, `Math.max(pad, …)` pinned `y` to 8, and the bottom of the menu
-// simply hung off the screen.
+// Clamp menu position to stay within viewport on all sides. Shared with the
+// session list and workflow list (utils/contextMenuClamp.ts).
 function clampCtxMenu() {
-    const menu = document.querySelector('.context-menu.visible')
-    if (!menu) return
-    const w = menu.offsetWidth
-    const h = menu.offsetHeight
-    const vp = getZoomedViewport()
-    // Add small padding from edges
-    const pad = 8
-    const vpW = toFixedCSS(vp.width)
-    const vpH = toFixedCSS(vp.height)
-    ctxMenu.x = Math.max(pad, Math.min(ctxMenu.x, vpW - w - pad))
-    // `vpH - h - pad` can still be < pad on a very short viewport where even the
-    // capped menu does not fit under the margin; Math.max keeps the menu's TOP
-    // on screen and the scrollable bottom absorbs the rest.
-    ctxMenu.y = Math.max(pad, Math.min(ctxMenu.y, vpH - h - pad))
+    const pos = clampMenuToViewport(ctxMenu, visibleContextMenu())
+    ctxMenu.x = pos.x
+    ctxMenu.y = pos.y
 }
 
 function doOpenAsProject() {
