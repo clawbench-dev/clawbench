@@ -482,8 +482,11 @@ func updateRun(id string, u runUpdate) error {
 		args = append(args, *u.Unattended)
 	}
 	args = append(args, id)
-	_, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
-	return err
+	if _, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(id)
+	return nil
 }
 
 // setRunStatusIf 是带前置状态的条件更新（状态机守卫）。
@@ -532,6 +535,9 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runID)
+	}
 	return n > 0, err
 }
 
@@ -682,6 +688,9 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
 	return n > 0, err
 }
 
@@ -698,7 +707,22 @@ func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
 	return n > 0, err
+}
+
+// runIDOfNodeRow 查一条节点记录属于哪条运行（广播用；查不到返回空）。
+func runIDOfNodeRow(nodeRowID string) string {
+	if !dbReady() {
+		return ""
+	}
+	var runID string
+	if err := readDB().QueryRow(`SELECT run_id FROM workflow_run_nodes WHERE id = ?`, nodeRowID).Scan(&runID); err != nil {
+		return ""
+	}
+	return runID
 }
 
 // updateRunNodePrompt 在节点开始前写入替换后的提示词（追溯用）。
@@ -712,11 +736,20 @@ func updateRunNodePrompt(nodeRowID string, execSeq int, prompt string) error {
 
 // setRunNodeSession 记录节点会话 id 与运行会话里那条消息 id。
 func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageID int64) error {
-	_, err := writeExec(
+	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET session_id = ?, message_id = ? WHERE id = ? AND exec_seq = ?`,
 		sessionID, messageID, nodeRowID, execSeq,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	// 节点会话 id 落库后广播一次：前端靠它建「节点 → 会话」映射（结构视图的
+	// 「进入会话」按钮、发言人名字、交接卡的目标），而 startNodeRow 那次广播
+	// 发生时这个 id 还是空的。
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+	}
+	return nil
 }
 
 // markNodesStale 把某些节点的当前轮记录标 stale（打回时用，规格 8.5）。
@@ -730,8 +763,11 @@ func markNodesStale(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	_, err := writeExec(q, args...)
-	return err
+	if _, err := writeExec(q, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(runID)
+	return nil
 }
 
 // resetNodesPending 把某些节点回 pending（打回/继续时用）。
@@ -745,8 +781,11 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	_, err := writeExec(q, args...)
-	return err
+	if _, err := writeExec(q, args...); err != nil {
+		return err
+	}
+	runUpdateBroadcaster(runID)
+	return nil
 }
 
 // latestNodeRow 取某节点在本运行里的最新一条执行记录（拿它的会话 id）。
@@ -805,7 +844,9 @@ func markRunningNodesFailed(runID string) {
 		now(), runID,
 	); err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
+		return
 	}
+	runUpdateBroadcaster(runID)
 }
 
 // resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。
@@ -815,7 +856,9 @@ func resetRunningNodesPending(runID string) {
 		runID,
 	); err != nil {
 		slog.Warn("workflow: reset running nodes failed", "run", runID, "err", err)
+		return
 	}
+	runUpdateBroadcaster(runID)
 }
 
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。

@@ -188,7 +188,6 @@ import { ArrowUpRight, CheckCircle2, CircleMinus, Maximize2, MessageSquareText, 
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
-import FieldHelp from './FieldHelp.vue'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
   runStatusKey,
@@ -386,31 +385,31 @@ function onOutputClick(event: MouseEvent) {
   overflow-y: auto;
 }
 
-/* 快照入口：一排「按钮 + 问号」，贴在明细列表上面。 */
-.wf-structure-snapshot-row {
+/* 时间轴顶部一行工具行：查看快照。轻量小按钮，不抢时间轴的视觉。 */
+.wf-structure-tools {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.wf-structure-btn {
+.wf-structure-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--bg-secondary);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  padding: 2px var(--space-3);
   cursor: pointer;
+  flex: none;
 }
 
-.wf-structure-btn-small {
-  /* 节点卡片里的行内按钮：24dp 只是底部基准，但 11dp 字号
-     + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
-     和卡片里正文的字号保持同一视觉重量的层级。 */
-  min-height: calc(28 * var(--dp));
-  font-size: var(--font-size-sm);
-  padding: 0 var(--space-5);
-  line-height: 1.2;
+.wf-structure-tool-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
 }
 
 .wf-open-node-btn {

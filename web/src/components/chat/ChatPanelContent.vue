@@ -526,6 +526,7 @@ import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workf
 import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode, startPendingRun } from '@/components/workflow/api'
+import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
 const WorkflowRunPanel = defineAsyncComponent(
@@ -896,7 +897,7 @@ let nodeSessionSeq = 0
  *
  * 看的是运行详情里那次执行的状态，不是 runningSessions：节点轮不走
  * session_update 的 completed 广播，runningSessions 里会一直留着「运行中」。
- * 运行详情每 3 秒轮询一次，状态是准的。
+ * 运行详情跟着后端的 workflow_run_update 事件刷新，状态是准的。
  */
 /** 节点视图里一次追问请求正在进行中（ChatWithNode 同步等回复）。 */
 const nodeChatBusy = ref(false)
@@ -1107,7 +1108,9 @@ const workflowInputPlaceholder = computed(() => {
 /** 把某节点的一次执行变成节点视图的目标（execId 空 = 取它最近一次执行）。 */
 function selectWorkflowExecution(nodeId, name, execId) {
   const execs = nodeExecutions(workflowRun.value, nodeId)
-  const pick = execId ? execs.find((e) => e.execId === execId) : execs[execs.length - 1]
+  // execId 找不到时退回该节点最近一次执行：列表子行点进来的那次执行可能已经
+  // 被重跑替换（详情还没跟上），静默什么都不发生比落到最近一次更糟。
+  const pick = (execId && execs.find((e) => e.execId === execId)) || execs[execs.length - 1]
   if (!pick || !pick.sessionId) return false
   workflowNode.value = {
     nodeId,
@@ -1124,7 +1127,65 @@ function openWorkflowNode(payload) {
 }
 
 /**
- * 交接卡上的「查看下一步」：按会话 id 找到那一步的那次执行，切到它的会话视图。
+ * 会话列表里的工作流行点了一个「正在执行的节点」子行：切到那条运行会话并
+ * 直接打开该节点那一次执行的会话页（跟结构视图的「进入会话」同一条路）。
+ *
+ * 切会话后运行详情是异步拉回来的，所以这里先把请求挂起来，等 workflowRun
+ * 落到对应那条运行上再执行（见下面的 watch）。
+ */
+const pendingOpenWorkflowNode = ref(null)
+
+function tryConsumePendingWorkflowNode() {
+  const req = pendingOpenWorkflowNode.value
+  if (!req) return
+  const run = workflowRun.value
+  if (!run || run.sessionId !== req.sessionId) return
+  pendingOpenWorkflowNode.value = null
+  openWorkflowNode({ nodeId: req.nodeId, name: req.name, execId: req.execId })
+}
+
+function handleOpenWorkflowNodeRequest(req) {
+  if (!req?.sessionId || !req?.nodeId) return
+  pendingOpenWorkflowNode.value = req
+  if (identity.currentSessionId.value !== req.sessionId) {
+    // 切会话失败（网络等）：请求作废，否则用户之后手动点进那条运行会话时
+    // 会意外自动打开节点视图。
+    void Promise.resolve(identity.switchSession(req.sessionId)).catch(() => {
+      if (pendingOpenWorkflowNode.value === req) pendingOpenWorkflowNode.value = null
+    })
+    return
+  }
+  tryConsumePendingWorkflowNode()
+}
+
+watch(
+  openWorkflowNodeRequest,
+  (req) => {
+    if (!req) return
+    openWorkflowNodeRequest.value = null
+    handleOpenWorkflowNodeRequest(req)
+  },
+  { immediate: true },
+)
+
+// 挂着待打开的节点请求：运行详情一到（且是那条运行的）就打开它。
+watch(
+  () => workflowRun.value?.sessionId,
+  () => tryConsumePendingWorkflowNode(),
+)
+
+// 切到别的会话：挂着的节点请求作废。
+watch(
+  () => identity.currentSessionId.value,
+  (sid) => {
+    if (pendingOpenWorkflowNode.value && pendingOpenWorkflowNode.value.sessionId !== sid) {
+      pendingOpenWorkflowNode.value = null
+    }
+  },
+)
+
+/**
+ * 交接卡上的「进入会话」：按会话 id 找到这一步的那次执行，切到它的会话视图。
  * 走的还是运行总览那行「进入会话」的同一条路（openWorkflowNode）。
  */
 function openWorkflowNodeSession(sessionId) {

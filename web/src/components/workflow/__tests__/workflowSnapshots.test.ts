@@ -187,11 +187,15 @@ describe('snapshot page paints the state of the run that was opened (source cont
     expect(canvas).toMatch(/if \(!snapshotMode\.value \|\| props\.snapshotRunId !== run\.id\) return/)
   })
 
-  it('keeps polling the opened run only while it is still active', () => {
-    expect(canvas).toMatch(/snapshotActive = isActiveRun\(run\.status\)/)
-    expect(canvas).toMatch(/if \(snapshotMode\.value && snapshotActive\) scheduleSnapshotPoll\(\)/)
-    expect(canvas).toMatch(/if \(isActiveRun\(run\.status\)\) scheduleSnapshotPoll\(\)/)
-    expect(canvas).toContain('stopSnapshotPoll()')
+  it('refreshes the opened snapshot run from the workflow_run_update event (no timer)', () => {
+    // 节点状态跟着后端广播的状态事件刷新；快照页只认自己那条运行。
+    expect(canvas).toMatch(/useWorkflowRunUpdates\(\(update\) => \{[\s\S]{0,300}update\.run_id !== props\.snapshotRunId/)
+    expect(canvas).toMatch(/async function refreshSnapshotRun\(\)/)
+    expect(canvas).toContain('offRunUpdates()')
+    // 旧的定时轮询已删除。
+    expect(canvas).not.toContain('SNAPSHOT_POLL_MS')
+    expect(canvas).not.toContain('scheduleSnapshotPoll')
+    expect(canvas).not.toContain('stopSnapshotPoll')
   })
 
   it('the snapshot canvas node uses the shared waiting motion class', () => {

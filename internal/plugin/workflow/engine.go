@@ -1008,6 +1008,7 @@ func (e *engine) startNodeRow(n Node, iter int, state *runState) (*RunNode, erro
 		return nil, err
 	}
 	state.NodeStatuses[n.ID] = NodeRunning
+	runUpdateBroadcaster(e.runID)
 	return row, nil
 }
 

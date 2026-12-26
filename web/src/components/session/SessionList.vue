@@ -175,23 +175,6 @@
                     <Split :size="11" />
                     <span>{{ t('session.forkCount', { n: row.childCount }) }}</span>
                   </button>
-                  <!-- 运行进度：一步一个点、点之间连线。状态文字在下一行已经
-                       写了「运行中 · 3/5 步」，所以这里纯装饰，不再重复朗读。 -->
-                  <div
-                    v-if="workflowTracks[row.session.id]?.length"
-                    class="session-wf-track"
-                    :data-tone="runStatusTone(workflowRows[row.session.id].status)"
-                    aria-hidden="true"
-                  >
-                    <template v-for="(step, i) in workflowTracks[row.session.id]" :key="i">
-                      <span
-                        v-if="i > 0"
-                        class="session-wf-link"
-                        :class="{ done: workflowTracks[row.session.id][i - 1].state === 'done' }"
-                      />
-                      <span class="session-wf-node" :data-state="step.state" />
-                    </template>
-                  </div>
                   <div v-if="row.session.tags && row.session.tags.length" class="session-item-tags">
                     <span
                       v-for="tag in row.session.tags"
@@ -227,6 +210,37 @@
               <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
                 <MoreVertical :size="15" />
               </button>
+              <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
+                   （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
+                   跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
+              <div
+                v-if="workflowActiveNodes(row.session.id).length"
+                class="session-wf-nodes"
+                data-role="workflow-active-nodes"
+              >
+                <button
+                  v-for="node in workflowActiveNodes(row.session.id)"
+                  :key="node.id"
+                  type="button"
+                  class="session-wf-child"
+                  :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
+                  :data-node-id="node.nodeId"
+                  @click.stop="openWorkflowNodeFromList(row.session, node)"
+                >
+                  <span class="session-wf-child-avatar">
+                    <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
+                  </span>
+                  <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
+                  <span class="session-wf-child-status">
+                    <span v-if="node.status === 'running'" class="session-wf-child-pulse"></span>
+                    {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
+                  </span>
+                  <span class="session-wf-child-edge" aria-hidden="true">
+                    <i v-if="node.status === 'waiting_input'" class="session-wf-child-band"></i>
+                    <i v-else v-running-sweep class="session-wf-child-band"></i>
+                  </span>
+                </button>
+              </div>
             </div>
           </template>
         </VueDraggable>
@@ -354,8 +368,8 @@ import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import AvatarStack from '@/components/common/AvatarStack.vue'
 import { Network } from 'lucide-vue-next'
-import { getRunBySession, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
-import { buildRunTrack } from '@/components/workflow/runTrack'
+import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
+import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { useAgents } from '@/composables/useAgents'
@@ -763,14 +777,47 @@ async function refreshWorkflowRows() {
   if (seq !== workflowFetchSeq) return
   const merged = {}
   results.forEach((run, i) => {
-    if (run) merged[ids[i]] = run
+    if (!run) return
+    // 列表接口返回的运行摘要**不带节点记录**（nodes 只有详情接口才有）。直接
+    // 换上它会让行下面的子行整段消失、等详情回来再长出来（刷一次闪一下）。
+    // 所以摘要没带 nodes 时先沿用上一轮已知的节点记录，等详情到了再整体替换。
+    // 但运行已经结束时不能沿用：那会把最后一次「运行中」的节点留成永远的子行。
+    const prev = workflowRows.value[ids[i]]
+    merged[ids[i]] = Array.isArray(run.nodes)
+      ? run
+      : { ...run, nodes: isActiveRun(run.status) ? (prev?.nodes || []) : [] }
   })
   workflowRows.value = merged
+  // 还在跑的运行：再拉一次详情，拿到节点记录，供行下面的「正在执行的节点」用。
+  const activeIds = Object.keys(merged).filter((id) => isActiveRun(merged[id].status))
+  if (activeIds.length > 0) {
+    const details = await Promise.all(activeIds.map((id) => getRun(merged[id].id).catch(() => null)))
+    if (seq !== workflowFetchSeq) return
+    const withNodes = { ...merged }
+    details.forEach((detail, i) => {
+      if (detail && Array.isArray(detail.nodes)) withNodes[activeIds[i]] = detail
+    })
+    workflowRows.value = withNodes
+  }
   const agentsByWorkflow = {}
   for (const s of summaries) {
     if (s.agents?.length) agentsByWorkflow[s.id] = s.agents
   }
   workflowAgents.value = agentsByWorkflow
+}
+
+/** 运行状态事件触发的防抖重拉（一次状态跃迁可能连发几条事件）。 */
+function scheduleWorkflowRefresh() {
+  if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
+  workflowRefreshTimer = setTimeout(() => {
+    workflowRefreshTimer = null
+    void refreshWorkflowRows()
+  }, 300)
+}
+
+/** WS 重连：断线期间漏掉的状态事件靠这一次重拉补齐。 */
+function onWorkflowReconnect() {
+  scheduleWorkflowRefresh()
 }
 
 /** Stack preview for a workflow run row: the agents the flow's graph uses. */
@@ -792,14 +839,22 @@ function workflowStatusLabel(sessionId) {
   return t(`workflow.status.${runStatusKey(run.status)}`)
 }
 
-/** 每个运行会话一条进度轨道（点的状态见 buildRunTrack）。 */
-const workflowTracks = computed(() => {
-  const out = {}
-  for (const [sessionId, run] of Object.entries(workflowRows.value)) {
-    out[sessionId] = buildRunTrack(run)
-  }
-  return out
-})
+/** 工作流运行行下面挂的「正在执行」节点：只认 running / waiting_input。 */
+function workflowActiveNodes(sessionId) {
+  const run = workflowRows.value[sessionId]
+  const nodes = run?.nodes || []
+  return nodes.filter((n) => n.status === 'running' || n.status === 'waiting_input')
+}
+/** 点工作流运行行下面的节点子行：切到那条运行会话并直接进这个节点的会话页。 */
+function openWorkflowNodeFromList(session, node) {
+  requestOpenWorkflowNode({
+    sessionId: session.id,
+    nodeId: node.nodeId,
+    name: node.nodeName || node.nodeId,
+    execId: node.id || '',
+  })
+  emit('select', session.id, session.backend)
+}
 
 const visibleRows = computed(() => {
   void runningSessionsVersion.value
@@ -1496,10 +1551,15 @@ onMounted(() => {
   const { onEvent } = useGlobalEvents()
   removeEventHandler = onEvent((event) => {
     if (event === 'session_update') scheduleReload()
+    // 工作流运行/节点状态变了（后端广播的轻量提示）：重拉这些运行的详情。
+    if (event === 'workflow_run_update') scheduleWorkflowRefresh()
   })
+  // WS 断线期间漏掉的事件靠重连补一次（事件不落库、不重放）。
+  window.addEventListener('clawbench-reconnect', onWorkflowReconnect)
 })
 onUnmounted(() => {
   if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
+  window.removeEventListener('clawbench-reconnect', onWorkflowReconnect)
   window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
   removeEventHandler?.()
   removeEventHandler = null
@@ -2104,6 +2164,7 @@ onUnmounted(() => {
 
 .session-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   position: relative;
   cursor: pointer;
@@ -2111,6 +2172,134 @@ onUnmounted(() => {
      spans the full row width. Drawn on the two cells it stopped short of the
      trailing button cell, leaving a gap. */
   border-top: 1px solid var(--border-color, #dee2e6);
+}
+
+/* 工作流运行行下面的「正在执行的节点」子行（只在有节点在跑 / 等你回答时出现）。
+   作为 .session-row 的换行第二层（flex-basis 100%）挂在行内，不新增排序项——
+   拖拽索引仍与 visibleRows 一一对应。 */
+.session-wf-nodes {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 缩进写在 padding 里（不是 margin）：flex-basis:100% 是内容盒宽，再叠
+     margin-left 会让外框超过容器宽。 */
+  padding: 0 var(--space-4) var(--space-3) calc(var(--space-5) + var(--space-6) + var(--space-4));
+  border-left: 2px solid var(--border-color, #dee2e6);
+  box-sizing: border-box;
+}
+
+.session-wf-child {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+@media (hover: hover) {
+  .session-wf-child:hover {
+    background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+}
+
+.session-wf-child-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.session-wf-child-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary, #1a1a1a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-wf-child-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+  white-space: nowrap;
+}
+
+.session-wf-child.is-running .session-wf-child-status,
+.session-wf-child.is-waiting .session-wf-child-status {
+  color: var(--color-warning, #e08a00);
+}
+
+.session-wf-child-pulse {
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
+  border-radius: 50%;
+  background: currentColor;
+  animation: session-wf-child-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes session-wf-child-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+/* 子行底边：运行中 = 流动扫光（v-running-sweep），等你回答 = 琥珀呼吸。 */
+.session-wf-child-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(2 * var(--dp));
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.session-wf-child-edge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--running-track);
+}
+
+.session-wf-child.is-waiting .session-wf-child-edge::before {
+  background: var(--pending-track);
+}
+
+.session-wf-child-band {
+  display: block;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, var(--running-comet) 72%, var(--running-head));
+  transform: translateX(-105.26%);
+}
+
+.session-wf-child.is-waiting .session-wf-child-band {
+  left: 0;
+  width: 100%;
+  background: var(--pending-comet);
+  transform: none;
+  animation: session-wf-child-hold 1.7s ease-in-out infinite;
+}
+
+@keyframes session-wf-child-hold {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 
 /* Quote drag hovering this row: it is a drop target that will park the card in
@@ -2237,62 +2426,6 @@ onUnmounted(() => {
   height: calc(6 * var(--dp));
   border-radius: 50%;
   background: currentColor;
-}
-
-/* 运行进度轨道：一个点代表一步，点之间用短线连起来。
-   不做动画——「在推进」已经由状态文字和行底部的光带表达，这里只画到哪一步了。 */
-.session-wf-track {
-  display: flex;
-  align-items: center;
-  margin-top: calc(4 * var(--dp));
-  max-width: 100%;
-  overflow: hidden;
-}
-
-.session-wf-node {
-  flex: none;
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
-  box-sizing: border-box;
-  border: calc(1.5 * var(--dp)) solid var(--border-color, #ccc);
-  border-radius: 50%;
-  background: transparent;
-}
-
-.session-wf-node[data-state='done'] {
-  border-color: var(--accent-color);
-  background: var(--accent-color);
-}
-
-.session-wf-node[data-state='active'] {
-  border-color: var(--accent-color);
-  /* 当前这一步：空心点外面加一圈淡光，和「已完成」区分开，又不需要动画。 */
-  box-shadow: 0 0 0 calc(2 * var(--dp)) color-mix(in srgb, var(--accent-color) 28%, transparent);
-}
-
-.session-wf-node[data-state='failed'] {
-  border-color: var(--color-danger, #d33);
-  background: var(--color-danger, #d33);
-}
-
-.session-wf-track[data-tone='ok'] .session-wf-node[data-state='done'] {
-  border-color: var(--color-success, #2f9e44);
-  background: var(--color-success, #2f9e44);
-}
-
-.session-wf-link {
-  flex: none;
-  width: calc(8 * var(--dp));
-  height: calc(1.5 * var(--dp));
-  background: var(--border-color, #ccc);
-}
-
-.session-wf-link.done {
-  background: var(--accent-color);
-}
-
-.session-wf-track[data-tone='ok'] .session-wf-link.done {
-  background: var(--color-success, #2f9e44);
 }
 
 .session-item-model {
