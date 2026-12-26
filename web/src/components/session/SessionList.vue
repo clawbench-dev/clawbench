@@ -92,8 +92,8 @@
                    restyled: the directive writes `transform` through the Web
                    Animations API, which outranks any plain CSS `transform`, so
                    a single element would keep travelling even when blocked. -->
-              <span v-if="row.running" class="session-running-line" :class="{ 'is-blocked': row.status === 'pending' }">
-                <i v-if="row.status === 'pending'" class="session-running-band"></i>
+              <span v-if="row.running" class="session-running-line" :class="{ 'is-blocked': row.blocked }">
+                <i v-if="row.blocked" class="session-running-band"></i>
                 <i v-else v-running-sweep class="session-running-band"></i>
               </span>
               <div
@@ -806,12 +806,15 @@ const visibleRows = computed(() => {
   for (const top of sessions.value) {
     const members = membersByAnchor.value.get(top.id)
     const isAnchor = !!members && members.length > 0
+    const wfState = workflowRowRunState(top.id)
+    const running = props.runningSessionIds.has(top.id) || wfState.running
     out.push({
       session: top,
       depth: 0,
       childCount: isAnchor ? members.length : 0,
       isAnchor,
-      running: props.runningSessionIds.has(top.id),
+      running,
+      blocked: blockedRow(top, wfState.waiting),
       status: rowStatus(top, props.runningSessionIds.has(top.id)),
     })
     if (!isAnchor || isForkCollapsed(top.id)) continue
@@ -824,12 +827,34 @@ const visibleRows = computed(() => {
         // child of its type.
         isLastInGroup: i === members.length - 1,
         running: props.runningSessionIds.has(member.session.id),
+        blocked: blockedRow(member.session, false),
         status: rowStatus(member.session),
       })
     })
   }
   return out
 })
+
+/**
+ * 工作流运行会话行的运行态，取自 run 本身（见 refreshWorkflowRows）。
+ *
+ * 运行会话这一行没有自己的回合——回合都记在它底下那些隐藏的节点会话上，
+ * 所以 runningSessionIds 里永远没有它。列表行要靠 run 的状态自己给出：
+ *   - running      → 扫光（正在推进）
+ *   - waiting_input → 扫光位换成琥珀呼吸条（在等你回答，没在推进）
+ * 其余（待开始 / 暂停 / 终态）一律按静止处理。
+ */
+function workflowRowRunState(sessionId) {
+  const status = workflowRows.value[sessionId]?.status
+  if (status === 'running') return { running: true, waiting: false }
+  if (status === 'waiting_input') return { running: true, waiting: true }
+  return { running: false, waiting: false }
+}
+
+/** 行底部那条「不推进」的琥珀条：等审批（普通会话）或等回答（工作流运行）。 */
+function blockedRow(session, wfWaiting) {
+  return !!session?.pendingCard || wfWaiting
+}
 
 /** Row modifiers, derived from the row plus the live running set. */
 function rowClasses(row) {

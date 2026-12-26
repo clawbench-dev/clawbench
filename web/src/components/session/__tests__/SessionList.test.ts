@@ -822,6 +822,85 @@ describe('SessionList', () => {
       expect(roundCall?.params).toEqual({ n: 2 })
       wrapper.unmount()
     })
+
+    it('shows the running comet on a running run row even though no runner is registered for it', async () => {
+      // 运行会话这一行没有自己的回合（回合都记在隐藏的节点会话上），所以
+      // runningSessionIds 里永远没有它；行底部的扫光要靠 run 自己的状态给出。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).toContain('running')
+      expect(row.find('.session-running-band').exists()).toBe(true)
+      expect(row.find('.session-running-line').classes()).not.toContain('is-blocked')
+      wrapper.unmount()
+    })
+
+    it('turns the edge into the amber breathing bar while the run waits for an answer', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'waiting_input', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).toContain('running')
+      expect(row.find('.session-running-line').classes()).toContain('is-blocked')
+      expect(row.find('.session-running-band').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('leaves the edge off once the run is finished', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'succeeded', totalNodes: 2, doneNodes: 2, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).not.toContain('running')
+      expect(row.find('.session-running-line').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 
   describe('group rows', () => {
