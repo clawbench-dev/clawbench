@@ -24,8 +24,9 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, Folder, Globe, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, X } from 'lucide-vue-next'
+import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -941,21 +942,15 @@ defineExpose({ requestBack, confirmLeave })
         {{ t('workflow.snapshot.badge', { time: formatRelativeTime(snapshotRun.startedAt) }) }}
       </span>
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
-      <button
+      <ScopeBadge
         v-if="!appOwned && !snapshotMode"
-        type="button"
-        class="wf-scope-pill"
-        :class="{ 'is-global': scope === 'global' }"
         data-role="workflow-scope-toggle"
+        :scope="scope"
+        :hint="scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
+        interactive
         :disabled="locked"
-        :title="scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
-        :aria-label="scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject')"
         @click="toggleScope"
-      >
-        <Globe v-if="scope === 'global'" :size="11" />
-        <Folder v-else :size="11" />
-        <span>{{ scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject') }}</span>
-      </button>
+      />
 
       <div class="wf-header-toolbar">
         <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
@@ -1291,39 +1286,6 @@ defineExpose({ requestBack, confirmLeave })
   border-radius: 50%;
   background: var(--accent-color);
   flex: none;
-}
-
-/* 作用域胶囊：项目（默认，低调）/ 全局（主题色，一眼看出共享给所有项目）。 */
-.wf-scope-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 6px 2px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-primary);
-  font-size: calc(10 * var(--dp));
-  line-height: 1;
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.wf-scope-pill:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
-  color: var(--text-primary);
-}
-
-.wf-scope-pill.is-global {
-  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
-
-.wf-scope-pill:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 /* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。

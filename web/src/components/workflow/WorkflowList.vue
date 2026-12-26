@@ -69,21 +69,15 @@
             <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
             <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
             <span v-if="wf.sourceApp" class="wf-app-badge" :title="t('workflow.list.fromAppHint')">{{ t('workflow.list.fromApp') }}</span>
-            <button
+            <ScopeBadge
               v-else
-              type="button"
-              class="wf-scope-badge"
-              :class="{ 'is-global': wf.scope === 'global' }"
               data-role="workflow-scope-toggle"
-              :title="wf.scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
-              :aria-label="wf.scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject')"
+              :scope="wf.scope === 'global' ? 'global' : 'project'"
+              :hint="wf.scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
+              interactive
               :disabled="busy"
               @click.stop="toggleScope(wf)"
-            >
-              <Globe v-if="wf.scope === 'global'" :size="11" />
-              <Folder v-else :size="11" />
-              <span>{{ wf.scope === 'global' ? t('workflow.list.scopeGlobal') : t('workflow.list.scopeProject') }}</span>
-            </button>
+            />
             <button
               class="workflow-card-more"
               :title="t('common.moreActions')"
@@ -189,8 +183,9 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, Folder, GitBranch, Globe, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
+import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
@@ -576,39 +571,6 @@ defineExpose({ reload: load })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 作用域胶囊：项目（默认，描边低调）/ 全局（主题色，一眼看出是共享的）。 */
-.wf-scope-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 6px 2px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-primary);
-  font-size: calc(10 * var(--dp));
-  line-height: 1;
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.wf-scope-badge:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
-  color: var(--text-primary);
-}
-
-.wf-scope-badge.is-global {
-  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
-
-.wf-scope-badge:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .workflow-card-more {

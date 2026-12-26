@@ -11,8 +11,6 @@ const messages = {
       kbAgentSearchPlaceholder: '搜索知识库名称…',
       kbAgentNoneMatch: '没有匹配「{query}」的知识库。',
       kbAgentCount: '已启用 {selected} / {total}',
-      kbAgentScopeGlobal: '全局库',
-      kbAgentScopeProject: '当前项目库',
       kbAgentDocCount: '{count} 个文件',
       kbAgentNewAutoHint: '以后新建的知识库会自动对所有专家生效',
       kbAgentNoProjectHint: '项目知识库需要先选项目',
@@ -20,7 +18,12 @@ const messages = {
       capFilterAll: '全部',
     },
   },
-  common: { done: '完成', close: '关闭' },
+  common: {
+    done: '完成',
+    close: '关闭',
+    scopeProject: '项目级',
+    scopeGlobal: '全局级',
+  },
 }
 
 function makeI18n() {
@@ -62,8 +65,8 @@ describe('AgentKBDrawer', () => {
     const w = mountDrawer()
     expect(w.text()).toContain('产品手册')
     expect(w.text()).toContain('项目资料')
-    expect(w.text()).toContain('全局库')
-    expect(w.text()).toContain('当前项目库')
+    expect(w.text()).toContain('全局级')
+    expect(w.text()).toContain('项目级')
   })
 
   it('reflects the server-computed selected state on the checkbox', () => {

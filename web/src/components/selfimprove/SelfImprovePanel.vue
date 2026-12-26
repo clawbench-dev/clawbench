@@ -203,19 +203,16 @@
                       <span>{{ t('selfImprove.memory.sources', { n: m.sources?.length ?? 0 }) }}</span>
                     </div>
                     <div class="si-card__actions">
-                      <button
-                        class="fbtn"
-                        type="button"
+                      <ScopeBadge
+                        class="si-scope-toggle"
+                        :scope="m.scope === 'global' ? 'global' : 'project'"
+                        :hint="m.scope === 'global' ? t('selfImprove.memory.demoteHint') : t('selfImprove.memory.promoteHint')"
+                        interactive
                         :disabled="savingMemory"
-                        :title="m.scope === 'global' ? t('selfImprove.memory.demoteHint') : t('selfImprove.memory.promoteHint')"
-                        :aria-label="m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote')"
                         data-action="move-memory-scope"
                         :data-target-scope="m.scope === 'global' ? 'project' : 'global'"
                         @click.stop="toggleMemoryScope(m)"
-                      >
-                        <component :is="m.scope === 'global' ? Folder : Globe" :size="14" />
-                        {{ m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote') }}
-                      </button>
+                      />
                       <button
                         class="fbtn fbtn-icon"
                         type="button"
@@ -403,19 +400,16 @@
                       <span v-if="s.updatedAt">{{ formatRelativeTime(s.updatedAt) }}</span>
                     </div>
                     <div class="si-card__actions">
-                      <button
-                        class="fbtn"
-                        type="button"
+                      <ScopeBadge
+                        class="si-scope-toggle"
+                        :scope="s.scope === 'global' ? 'global' : 'project'"
+                        :hint="s.scope === 'global' ? t('selfImprove.skill.demoteHint') : t('selfImprove.skill.promoteHint')"
+                        interactive
                         :disabled="savingSkill"
-                        :title="s.scope === 'global' ? t('selfImprove.skill.demoteHint') : t('selfImprove.skill.promoteHint')"
-                        :aria-label="s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote')"
                         data-action="move-skill-scope"
                         :data-target-scope="s.scope === 'global' ? 'project' : 'global'"
                         @click.stop="toggleSkillScope(s)"
-                      >
-                        <component :is="s.scope === 'global' ? Folder : Globe" :size="14" />
-                        {{ s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote') }}
-                      </button>
+                      />
                       <button
                         class="fbtn"
                         type="button"
@@ -631,6 +625,7 @@ import {
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 // 卡片行里的按钮用共享的 .fbtn 药丸（不只弹窗页脚用），样式表要自己导入。
@@ -922,9 +917,9 @@ function openSkill(s: ManagedSkill): void {
 }
 
 /**
- * 升级为全局 / 降级为项目（技能卡上的那个按钮，和记忆卡同一个规矩）。
+ * 切换作用域胶囊（技能卡上的那枚，和记忆卡同一个规矩）。
  *
- * 方向由技能现在的作用域决定：项目级 → 全局，全局级 → 项目。技能目录整个搬过去，
+ * 方向由技能现在的作用域决定：项目级 → 全局级，全局级 → 项目级。技能目录整个搬过去，
  * 目标作用域已有同名技能时服务端 409 拒绝，不覆盖。
  */
 async function toggleSkillScope(s: ManagedSkill): Promise<void> {
@@ -1096,9 +1091,9 @@ async function purgeMemoryRow(m: MemoryEntry): Promise<void> {
 }
 
 /**
- * 升级为全局 / 降级为项目（卡片上的那个按钮）。
+ * 切换作用域胶囊（卡片上的那枚）。
  *
- * 方向由条目现在的作用域决定：项目级 → 全局，全局级 → 项目。目标作用域里
+ * 方向由条目现在的作用域决定：项目级 → 全局级，全局级 → 项目级。目标作用域里
  * 已有同主题的记忆、或目标已满，服务端会 409 拒绝——那不是「失败」这种
  * 模糊说法，而是要说清楚为什么没动。
  */
@@ -1693,8 +1688,8 @@ onBeforeUnmount(stopTicker)
 /* ── 行内操作按钮 ───────────────────────────────────────────
    卡片行里的按钮和分享中心的动作行用同一套语言（设计指南 §按钮）：
    纯图标药丸 .fbtn .fbtn-icon（编辑、删除、恢复、清空），破坏性加
-   .fbtn-danger，行尾的保存/取消是普通 .fbtn 药丸；「升为全局 / 降为项目」
-   保留图标 + 文字（它改的是作用域，比编辑删除重一档），样式同样是 .fbtn。
+   .fbtn-danger，行尾的保存/取消是普通 .fbtn 药丸；作用域切换用共享的
+   ScopeBadge 胶囊（改的是作用域，比编辑删除重一档）。
    原来那份本地「轻量按钮」（.si-litebtn 无底无边框）已删除——同一屏里
    不能有两套按钮形状。
    间距也和分享中心动作行一致（--space-3，6dp）：按钮换成药丸后边框比

@@ -50,11 +50,13 @@
         :description="col.description"
         :checked="col.selected === true"
         :disabled="readonly || saving"
-        :badge="badgeOf(col)"
-        :badge-tone="col.scope === 'global' ? 'accent' : 'app'"
         :trailing="t('settings.items.kbAgentDocCount', { count: col.doc_count })"
         @toggle="emit('toggle', col.id, $event)"
-      />
+      >
+        <template #badge>
+          <ScopeBadge :scope="col.scope === 'global' ? 'global' : 'project'" />
+        </template>
+      </CapabilityRow>
 
       <div v-if="filteredCollections.length === 0" class="kb-drawer__empty">
         {{ t('settings.items.kbAgentNoneMatch', { query }) }}
@@ -68,6 +70,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BookOpen } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import CapabilityFilterBar from './CapabilityFilterBar.vue'
 import CapabilityRow from './CapabilityRow.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -127,12 +130,6 @@ const countText = computed(() =>
         total: props.rows.length,
       }),
 )
-
-function badgeOf(col: AgentKBRow): string {
-  return col.scope === 'global'
-    ? t('settings.items.kbAgentScopeGlobal')
-    : t('settings.items.kbAgentScopeProject')
-}
 
 /** 全选 / 取消全选：只对当前过滤出来的那批生效。 */
 function setVisible(on: boolean) {

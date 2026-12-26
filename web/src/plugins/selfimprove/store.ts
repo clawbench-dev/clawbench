@@ -217,7 +217,7 @@ export async function deleteSkill(name: string): Promise<void> {
 }
 
 /**
- * Move one managed skill between 项目 and 全局 — the card's 升为全局 / 降为项目
+ * Move one managed skill between 项目级 and 全局级 — the card's scope pill
  * button. Same shape as moveMemoryScope: a move, not a copy; `scope` is the
  * target, which also fixes the source.
  */
@@ -320,7 +320,7 @@ export async function restoreMemory(id: string): Promise<void> {
 }
 
 /**
- * Move one memory between 项目 and 全局 — the card's 升为全局 / 降为项目 button.
+ * Move one memory between 项目级 and 全局级 — the card's scope pill.
  *
  * It is a move, not a copy: the entry leaves the source scope's file. The scope
  * rides in the query (like every other memory call) so a project switch cannot

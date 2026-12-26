@@ -68,7 +68,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentPreferredModeDesc': 'Mode new sessions start in',
         'settings.items.agentAutoApprove': 'Auto-Approve by Default',
         'settings.items.agentAutoApproveDesc': 'New sessions use this',
-        'settings.items.agentProjectOnly': 'Only This Project',
+        'settings.items.agentProjectOnly': 'Project-level',
         'settings.items.agentProjectOnlyDesc': 'Visible only in the current project',
         'settings.items.agentCannotScopeDefault': 'The default agent cannot be limited to one project',
         'settings.items.agentSectionIdentity': 'Identity',
@@ -525,7 +525,7 @@ describe('SettingsAgentDetail', () => {
       expect(labels).toContain('Specialty')
       // The three preference switches no longer carry a card of their own.
       expect(labels).toContain('Auto-Approve by Default')
-      expect(labels).toContain('Only This Project')
+      expect(labels).toContain('Project-level')
     })
 
     // The system prompt is a drill-down row now: the page states whether
@@ -1169,18 +1169,18 @@ describe('SettingsAgentDetail', () => {
     })
   })
 
-  describe('project-scope (仅当前项目) toggle', () => {
+  describe('project-scope (项目级) toggle', () => {
     it('renders a project_scope switch reflecting whether the agent carries a projectId', () => {
       const scoped = mountDetail({ projectId: 42 })
       const scopedItem = scoped.findAllComponents({ name: 'SettingsItem' })
-        .find((it: any) => it.props('label') === 'Only This Project')
+        .find((it: any) => it.props('label') === 'Project-level')
       expect(scopedItem).toBeTruthy()
       expect(scopedItem?.props('type')).toBe('switch')
       expect(scopedItem?.props('modelValue')).toBe(true)
 
       const global = mountDetail({ projectId: undefined })
       const globalItem = global.findAllComponents({ name: 'SettingsItem' })
-        .find((it: any) => it.props('label') === 'Only This Project')
+        .find((it: any) => it.props('label') === 'Project-level')
       expect(globalItem?.props('modelValue')).toBe(false)
     })
 
@@ -1195,13 +1195,13 @@ describe('SettingsAgentDetail', () => {
       mockDefaultAgentId.value = 'test-agent'
       const asDefault = mountDetail()
       const disabledItem = asDefault.findAllComponents({ name: 'SettingsItem' })
-        .find((it: any) => it.props('label') === 'Only This Project')
+        .find((it: any) => it.props('label') === 'Project-level')
       expect(disabledItem?.props('disabled')).toBe(true)
 
       mockDefaultAgentId.value = 'other-agent'
       const notDefault = mountDetail()
       const enabledItem = notDefault.findAllComponents({ name: 'SettingsItem' })
-        .find((it: any) => it.props('label') === 'Only This Project')
+        .find((it: any) => it.props('label') === 'Project-level')
       expect(enabledItem?.props('disabled')).toBeFalsy()
     })
   })

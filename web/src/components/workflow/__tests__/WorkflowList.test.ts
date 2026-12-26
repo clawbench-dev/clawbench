@@ -247,13 +247,13 @@ describe('WorkflowList', () => {
 
     const badge = wrapper.find('[data-role="workflow-scope-toggle"]')
     expect(badge.exists()).toBe(true)
-    expect(badge.text()).toContain('workflow.list.scopeProject')
+    expect(badge.text()).toContain('common.scopeProject')
     expect(badge.classes()).not.toContain('is-global')
 
     await badge.trigger('click')
     await flushPromises()
     expect(mockSetWorkflowScope).toHaveBeenCalledWith('wf-1', 'global')
-    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('workflow.list.scopeGlobal')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('common.scopeGlobal')
     expect(wrapper.find('[data-role="workflow-scope-toggle"]').classes()).toContain('is-global')
     // 点胶囊不能打开画布。
     expect(wrapper.emitted('open')).toBeUndefined()
@@ -262,7 +262,7 @@ describe('WorkflowList', () => {
     await wrapper.find('[data-role="workflow-scope-toggle"]').trigger('click')
     await flushPromises()
     expect(mockSetWorkflowScope).toHaveBeenLastCalledWith('wf-1', 'project')
-    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('workflow.list.scopeProject')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('common.scopeProject')
   })
 
   it('keeps the app badge instead of a scope toggle for app-provided flows', async () => {

@@ -225,9 +225,7 @@
                   <div class="kb-main-title-text">
                     <div class="kb-main-name">
                       <span class="kb-main-name-text">{{ selected.name }}</span>
-                      <span class="kb-scope" :class="`kb-scope--${selected.scope}`">
-                        {{ selected.scope === 'global' ? t('kb.scopeGlobal') : t('kb.scopeProject') }}
-                      </span>
+                      <ScopeBadge :scope="selected.scope === 'global' ? 'global' : 'project'" />
                       <span v-if="selectMode" class="kb-select-count">
                         {{ t('kb.selectedCount', { count: selectedDocIds.length }) }}
                       </span>
@@ -497,34 +495,18 @@
         </label>
         <div v-if="formMode === 'create'" class="kb-field">
           <span class="kb-label">{{ t('kb.scopeLabel') }}</span>
-          <!-- Segmented control, same shape as the provider form: two choices
-               belong on one line, and only the CURRENT one's explanation is
-               shown. The old radio cards printed both hints at once and were
-               the heaviest thing in the dialog. -->
-          <div class="kb-seg" role="radiogroup" :aria-label="t('kb.scopeLabel')">
-            <button
-              type="button"
-              class="kb-seg-btn"
-              :class="{ 'is-on': formScope === 'project' }"
-              :disabled="!hasProject"
-              role="radio"
-              :aria-checked="formScope === 'project'"
-              data-role="kb-scope-project"
-              @click="formScope = 'project'"
-            >{{ t('kb.scopeProject') }}</button>
-            <button
-              type="button"
-              class="kb-seg-btn"
-              :class="{ 'is-on': formScope === 'global' }"
-              role="radio"
-              :aria-checked="formScope === 'global'"
-              data-role="kb-scope-global"
-              @click="formScope = 'global'"
-            >{{ t('kb.scopeGlobal') }}</button>
+          <!-- 作用域胶囊：和工作流同一枚（ScopeBadge），点一下在项目级 /
+               全局级之间切换，说明放在悬停提示里。 -->
+          <div class="kb-scope-row">
+            <ScopeBadge
+              data-role="kb-scope-toggle"
+              :scope="formScope"
+              :hint="formScope === 'global' ? t('kb.scopeGlobalHint') : t('kb.scopeProjectHint')"
+              interactive
+              :disabled="formScope === 'project' && !hasProject"
+              @click="formScope = formScope === 'global' ? 'project' : 'global'"
+            />
           </div>
-          <span class="kb-hint-text">
-            {{ formScope === 'global' ? t('kb.scopeGlobalHint') : t('kb.scopeProjectHint') }}
-          </span>
         </div>
         <div v-if="formError" class="kb-form-error" role="alert">{{ formError }}</div>
       </div>
@@ -651,6 +633,7 @@ import SplitView from '@/components/common/SplitView.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import DropOverlay from '@/components/common/DropOverlay.vue'
@@ -2085,24 +2068,6 @@ defineExpose({
   line-height: 1.45;
 }
 
-.kb-scope {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: calc(17 * var(--dp));
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-full);
-  color: var(--text-muted);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-medium);
-}
-
-.kb-scope--global {
-  color: var(--accent-color);
-  border-color: color-mix(in srgb, var(--accent-color) 40%, transparent);
-}
-
 .kb-main-actions {
   width: 100%;
   padding: var(--space-3) var(--space-4) var(--space-4);
@@ -2722,44 +2687,9 @@ defineExpose({
   resize: vertical;
 }
 
-.kb-seg {
+.kb-scope-row {
   display: flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-}
-
-.kb-seg-btn {
-  flex: 1;
-  min-width: 0;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: calc(var(--radius-sm) - 1px);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.kb-seg-btn.is-on {
-  background: var(--accent-color);
-  color: var(--bg-primary);
-  font-weight: var(--font-weight-medium);
-}
-
-.kb-seg-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.kb-hint-text {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
+  align-items: center;
 }
 
 .kb-form-error {
