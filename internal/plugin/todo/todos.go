@@ -12,20 +12,17 @@ import (
 
 // Todo is one todo row, in the shape the API returns.
 type Todo struct {
-	ID              int64  `json:"id"`
-	ProjectID       int64  `json:"projectId"`
-	ProjectPath     string `json:"projectPath"`
-	ProjectName     string `json:"projectName"`
-	Title           string `json:"title"`
-	Detail          string `json:"detail"`
-	Status          string `json:"status"`
-	DueDate         string `json:"dueDate"`
-	SourceSessionID string `json:"sourceSessionId"`
-	SourceMessageID int64  `json:"sourceMessageId"`
-	SourceAgentID   string `json:"sourceAgentId"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
-	DoneAt          string `json:"doneAt"`
+	ID          int64  `json:"id"`
+	ProjectID   int64  `json:"projectId"`
+	ProjectPath string `json:"projectPath"`
+	ProjectName string `json:"projectName"`
+	Title       string `json:"title"`
+	Detail      string `json:"detail"`
+	Status      string `json:"status"`
+	DueDate     string `json:"dueDate"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	DoneAt      string `json:"doneAt"`
 }
 
 const (
@@ -87,8 +84,7 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 		args = append(args, s)
 	}
 	query := `SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
-			t.due_date, t.source_session_id, t.source_message_id, t.source_agent_id,
-			t.created_at, t.updated_at, t.done_at
+			t.due_date, t.created_at, t.updated_at, t.done_at
 		FROM todos t
 		LEFT JOIN projects p ON p.id = t.project_id`
 	if len(conds) > 0 {
@@ -104,8 +100,7 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 	for rows.Next() {
 		var t Todo
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.ProjectPath, &t.Title, &t.Detail, &t.Status,
-			&t.DueDate, &t.SourceSessionID, &t.SourceMessageID, &t.SourceAgentID,
-			&t.CreatedAt, &t.UpdatedAt, &t.DoneAt); err != nil {
+			&t.DueDate, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt); err != nil {
 			return nil, fmt.Errorf("scan todo: %w", err)
 		}
 		t.ProjectName = projectBaseName(t.ProjectPath)
@@ -145,15 +140,13 @@ func getTodo(id int64) (*Todo, error) {
 		return nil, errTodoNotFound
 	}
 	row := store.ReadDB().QueryRow(`SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
-			t.due_date, t.source_session_id, t.source_message_id, t.source_agent_id,
-			t.created_at, t.updated_at, t.done_at
+			t.due_date, t.created_at, t.updated_at, t.done_at
 		FROM todos t
 		LEFT JOIN projects p ON p.id = t.project_id
 		WHERE t.id = ?`, id)
 	var t Todo
 	err := row.Scan(&t.ID, &t.ProjectID, &t.ProjectPath, &t.Title, &t.Detail, &t.Status,
-		&t.DueDate, &t.SourceSessionID, &t.SourceMessageID, &t.SourceAgentID,
-		&t.CreatedAt, &t.UpdatedAt, &t.DoneAt)
+		&t.DueDate, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errTodoNotFound
 	}
@@ -165,13 +158,10 @@ func getTodo(id int64) (*Todo, error) {
 }
 
 type todoCreate struct {
-	ProjectID       int64
-	Title           string
-	Detail          string
-	DueDate         string
-	SourceSessionID string
-	SourceMessageID int64
-	SourceAgentID   string
+	ProjectID int64
+	Title     string
+	Detail    string
+	DueDate   string
 }
 
 func createTodo(c todoCreate) (*Todo, error) {
@@ -189,9 +179,9 @@ func createTodo(c todoCreate) (*Todo, error) {
 	}
 	now := todoTimestamp(time.Now())
 	res, err := store.WriteExec(`INSERT INTO todos
-			(project_id, title, detail, status, due_date, source_session_id, source_message_id, source_agent_id, created_at, updated_at, done_at)
-		VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, '')`,
-		c.ProjectID, title, detail, due, c.SourceSessionID, c.SourceMessageID, c.SourceAgentID, now, now)
+			(project_id, title, detail, status, due_date, created_at, updated_at, done_at)
+		VALUES (?, ?, ?, 'open', ?, ?, ?, '')`,
+		c.ProjectID, title, detail, due, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("create todo: %w", err)
 	}

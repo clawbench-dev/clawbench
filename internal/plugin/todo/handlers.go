@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"clawbench/internal/httpx"
-	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -71,30 +70,15 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 		Title   string `json:"title"`
 		Detail  string `json:"detail"`
 		DueDate string `json:"dueDate"`
-		// 来源消息 id：只有带 MCP 身份的请求（add_todo 的 message_id）才认。
-		SourceMessageID int64 `json:"sourceMessageId"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	// 来源会话 / 专家只认 MCP 身份头（令牌校验通过时才算数，见
-	// middleware.MCPSessionID）：内置专家的 clawbench_session_id 与外部 CLI 的
-	// --session-id 都由网关转成这个头。浏览器请求（没有令牌）填不了来源，
-	// 也就不存在伪造。
-	srcSession, _ := middleware.MCPSessionID(r)
-	srcAgent, _ := middleware.MCPAgentID(r)
-	srcMsg := int64(0)
-	if srcSession != "" {
-		srcMsg = req.SourceMessageID
-	}
 	t, err := createTodo(todoCreate{
-		ProjectID:       projectID,
-		Title:           req.Title,
-		Detail:          req.Detail,
-		DueDate:         req.DueDate,
-		SourceSessionID: srcSession,
-		SourceMessageID: srcMsg,
-		SourceAgentID:   srcAgent,
+		ProjectID: projectID,
+		Title:     req.Title,
+		Detail:    req.Detail,
+		DueDate:   req.DueDate,
 	})
 	if err != nil {
 		writeTodoErr(w, r, err)

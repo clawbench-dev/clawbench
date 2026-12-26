@@ -111,10 +111,9 @@ func registerListTodos(srv *mcp.Server, gw *Gateway) {
 // ---------- add_todo ----------
 
 type addTodoArgs struct {
-	Title     string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
-	Detail    string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
-	DueDate   string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
-	MessageID int64  `json:"message_id,omitempty" jsonschema:"这条待办是从哪条消息记下来的（可选）"`
+	Title   string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
+	Detail  string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
+	DueDate string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
 }
 
 type todoWriteResult struct {
@@ -134,12 +133,6 @@ func registerAddTodo(srv *mcp.Server, gw *Gateway) {
 		}
 		if args.DueDate != "" {
 			body["dueDate"] = args.DueDate
-		}
-		// 来源会话 / 专家由网关放进 MCP 身份头（内置专家的 clawbench_session_id
-		// 与外部 CLI 的 --session-id 都会转成 X-ClawBench-Session-ID），主进程按
-		// 令牌校验后自己取，模型不能伪造。这里只转来源消息 id。
-		if args.MessageID > 0 {
-			body["sourceMessageId"] = args.MessageID
 		}
 		var resp struct {
 			OK   bool    `json:"ok"`

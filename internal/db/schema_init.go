@@ -2869,6 +2869,13 @@ var retiredColumns = []retiredColumn{
 	// (the default agent created for each harness removes the need to keep
 	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
+	// todos: the "which conversation recorded this" columns were never used
+	// (the feature shipped without a reader) and are gone from the DDL. Dropped
+	// unconditionally — no data migration, the values were only ever a link to
+	// the source session and the feature is not released.
+	{"todos", "source_session_id"},
+	{"todos", "source_message_id"},
+	{"todos", "source_agent_id"},
 }
 
 func dropRetiredColumns() error {

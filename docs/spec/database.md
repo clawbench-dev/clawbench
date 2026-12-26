@@ -890,9 +890,6 @@ UNIQUE：`idx_project_forges_path(project_id)`、索引 `idx_project_forges_repo
 | detail | TEXT | NOT NULL | `''` | 说明（Markdown，≤ 4000 字） |
 | status | TEXT | NOT NULL | `'open'` | `open` / `done` |
 | due_date | TEXT | NOT NULL | `''` | 截止日期 `YYYY-MM-DD`，空 = 没设 |
-| source_session_id | TEXT | NOT NULL | `''` | 来源会话 id（可空） |
-| source_message_id | INTEGER | NOT NULL | `0` | 来源消息 id |
-| source_agent_id | TEXT | NOT NULL | `''` | 记下它的专家 id |
 | created_at | TEXT | NOT NULL | — | 创建时间（RFC3339） |
 | updated_at | TEXT | NOT NULL | — | 更新时间 |
 | done_at | TEXT | NOT NULL | `''` | 完成时间（未完成时为空） |

@@ -2464,7 +2464,6 @@ export default {
     markDone: '标记完成',
     markOpen: '恢复未完成',
     due: '截止 {date}',
-    sourceSession: '来源：会话',
     quote: '引用到对话',
     fieldTitle: '要做的事（必填）',
     titlePlaceholder: '一句话说清要做什么',

@@ -10,7 +10,6 @@ import (
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
-	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	"clawbench/internal/service"
@@ -93,50 +92,6 @@ func TestCreateListAndGet(t *testing.T) {
 	var one Todo
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &one))
 	require.Equal(t, created.ID, one.ID)
-}
-
-func TestCreateRecordsSourceFromMCPIdentity(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-	middleware.SetMCPToken("tok-test")
-	t.Cleanup(func() { middleware.SetMCPToken("") })
-
-	// 带 MCP 令牌 + 会话/专家头：来源按身份头记下。
-	req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", map[string]any{
-		"title": "对话里记的待办", "sourceMessageId": 12,
-	})
-	req = handlertest.WithProjectCookie(req, env.ProjectDir)
-	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set(middleware.MCPTokenHeader, "tok-test")
-	req.Header.Set(middleware.SessionIDHeader, "s_abc")
-	req.Header.Set(middleware.AgentIDHeader, "a1")
-	w := handlertest.Call(ServeTodos, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	created := decodeTodo(t, w)
-	require.Equal(t, "s_abc", created.SourceSessionID)
-	require.EqualValues(t, 12, created.SourceMessageID)
-	require.Equal(t, "a1", created.SourceAgentID)
-}
-
-func TestCreateIgnoresForgedSourceWithoutMCPToken(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-	middleware.SetMCPToken("tok-test")
-	t.Cleanup(func() { middleware.SetMCPToken("") })
-
-	// 浏览器请求（没有令牌）：即使带身份头、body 里塞 source 字段，也不认。
-	req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", map[string]any{
-		"title": "浏览器建的", "sourceSessionId": "s_fake", "sourceMessageId": 99, "sourceAgentId": "a_fake",
-	})
-	req = handlertest.WithProjectCookie(req, env.ProjectDir)
-	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set(middleware.SessionIDHeader, "s_fake")
-	w := handlertest.Call(ServeTodos, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	created := decodeTodo(t, w)
-	require.Empty(t, created.SourceSessionID)
-	require.EqualValues(t, 0, created.SourceMessageID)
-	require.Empty(t, created.SourceAgentID)
 }
 
 func TestCreateValidation(t *testing.T) {

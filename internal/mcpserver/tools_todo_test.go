@@ -67,7 +67,7 @@ func TestAddTodoForwardsFields(t *testing.T) {
 	cs := newTaskToolClient(t, main)
 
 	text, isErr := callTaskTool(t, cs, "add_todo", map[string]any{
-		"title": "做件事", "detail": "说明", "due_date": "2026-12-28", "message_id": 42,
+		"title": "做件事", "detail": "说明", "due_date": "2026-12-28",
 	})
 	require.False(t, isErr, text)
 
@@ -77,8 +77,6 @@ func TestAddTodoForwardsFields(t *testing.T) {
 	require.Equal(t, "做件事", req.Body["title"])
 	require.Equal(t, "说明", req.Body["detail"])
 	require.Equal(t, "2026-12-28", req.Body["dueDate"])
-	require.EqualValues(t, 42, req.Body["sourceMessageId"])
-	require.NotContains(t, req.Body, "sourceSessionId", "会话来源走 MCP 身份头，不由模型/工具填")
 	require.Contains(t, text, `"id":5`)
 }
 

@@ -14,9 +14,6 @@ export interface TodoItem {
   detail: string
   status: 'open' | 'done'
   dueDate: string
-  sourceSessionId: string
-  sourceMessageId: number
-  sourceAgentId: string
   createdAt: string
   updatedAt: string
   doneAt: string

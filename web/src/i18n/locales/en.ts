@@ -2442,7 +2442,6 @@ export default {
     markDone: 'Mark done',
     markOpen: 'Reopen',
     due: 'Due {date}',
-    sourceSession: 'From session',
     quote: 'Quote into chat',
     fieldTitle: 'What to do (required)',
     titlePlaceholder: 'One line saying what needs doing',

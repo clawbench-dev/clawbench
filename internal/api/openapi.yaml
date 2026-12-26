@@ -11611,8 +11611,7 @@ paths:
       summary: 新建待办
       description: |
         新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
-        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。来源会话 / 专家取自 MCP 身份头
-        （`X-ClawBench-Session-ID` / `X-ClawBench-Agent-ID`，令牌校验通过才算），浏览器请求填不了。
+        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。
       operationId: todosCreate
       requestBody:
         required: true
@@ -11628,9 +11627,6 @@ paths:
                   type: string
                 dueDate:
                   type: string
-                sourceMessageId:
-                  type: integer
-                  description: 来源消息 id（`add_todo` 的 `message_id`；只在带 MCP 身份头的请求里认）
       responses:
         "200":
           description: 新建成功

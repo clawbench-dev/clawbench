@@ -108,9 +108,6 @@
           <div class="todo-meta">
             <span v-if="filterProject === ALL_PROJECTS" class="todo-proj"><Folder :size="12" />{{ todo.projectName || todo.projectPath }}</span>
             <span v-if="todo.dueDate" class="todo-due" :class="dueClass(todo)">{{ t('todo.due', { date: dueLabel(todo.dueDate) }) }}</span>
-            <span v-if="todo.sourceSessionId" class="todo-source">
-              <button type="button" class="todo-link" @click.stop="openSource(todo)">{{ t('todo.sourceSession') }} ›</button>
-            </span>
             <span>{{ formatDateTime(todo.createdAt) }}</span>
           </div>
         </div>
@@ -332,13 +329,6 @@ async function onDelete(todo: TodoItem) {
   } catch (err) {
     toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
   }
-}
-
-function openSource(todo: TodoItem) {
-  if (!todo.sourceSessionId) return
-  window.dispatchEvent(new CustomEvent('clawbench-open-session', {
-    detail: { sessionId: todo.sourceSessionId, messageId: todo.sourceMessageId || undefined, projectPath: todo.projectPath },
-  }))
 }
 
 // ---- 拖进对话 / 引用到对话（照 TaskListPage） ----
