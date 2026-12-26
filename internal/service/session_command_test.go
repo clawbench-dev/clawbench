@@ -3310,13 +3310,11 @@ func TestSendMessageToSessionFromPush_CarriesQueueID(t *testing.T) {
 		if !ok || csd.EventType != "queue_added" {
 			continue
 		}
-		payload, ok := csd.Payload.(map[string]any)
+		payload, ok := csd.Payload.(*ai.QueueAddedData)
 		if !ok {
 			continue
 		}
-		if v, ok := payload["queueId"].(string); ok {
-			eventQueueID = v
-		}
+		eventQueueID = payload.QueueID
 	}
 	require.NotEmpty(t, eventQueueID, "queue_added must carry the queue id")
 	assert.Equal(t, rowQueueID, eventQueueID,

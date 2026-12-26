@@ -14,6 +14,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/ws"
@@ -1033,15 +1034,15 @@ func TestQueueHandler_Enqueue_EmitsQueueAdded(t *testing.T) {
 
 	require.NotNil(t, found, "expected a queue_added chat_stream event in the subscriber buffer")
 	data := found.Data.(ws.ChatStreamData)
-	payload, ok := data.Payload.(map[string]any)
+	payload, ok := data.Payload.(*ai.QueueAddedData)
 	require.True(t, ok)
-	assert.Equal(t, "sender-device-1", payload["senderClientId"])
-	assert.Equal(t, "queue emit me", payload["text"])
+	assert.Equal(t, "sender-device-1", payload.SenderClientID)
+	assert.Equal(t, "queue emit me", payload.Text)
 	// The request sent no queueId, so the backend minted one. It must be
 	// present — it is the entry's only identity (cancel/inject address it).
-	assert.NotEmpty(t, payload["queueId"], "queue_added must carry the entry's queueId")
-	_, hasMsgID := payload["messageId"]
-	assert.False(t, hasMsgID, "queue_added must not carry a messageId — no chat_history row exists yet")
+	assert.NotEmpty(t, payload.QueueID, "queue_added must carry the entry's queueId")
+	// queue_added carries no messageId: a queued message has no chat_history row
+	// yet (the struct has no such field at all).
 
 	// The message must NOT be announced as a real user message: it has no
 	// chat_history row, so a bubble would be a duplicate with no DB backing.
@@ -1392,15 +1393,16 @@ func TestQueueMergeHandler_MergesAndBroadcasts(t *testing.T) {
 			if !ok {
 				continue
 			}
-			payload, _ := data.Payload.(map[string]any)
 			switch data.EventType {
 			case "queue_cancel":
-				if ids, ok := payload["queueIds"].([]string); ok {
-					cancelIDs = ids
+				if payload, ok := data.Payload.(map[string]any); ok {
+					if ids, ok := payload["queueIds"].([]string); ok {
+						cancelIDs = ids
+					}
 				}
 			case "queue_added":
-				if qid, ok := payload["queueId"].(string); ok {
-					addedQueueID = qid
+				if payload, ok := data.Payload.(*ai.QueueAddedData); ok {
+					addedQueueID = payload.QueueID
 				}
 			}
 		}
@@ -1796,11 +1798,10 @@ func TestQueueUpdate_BroadcastsQueueAdded(t *testing.T) {
 			if !ok || data.EventType != "queue_added" {
 				continue
 			}
-			payload, _ := data.Payload.(map[string]any)
-			if qid, ok := payload["queueId"].(string); ok && qid == "q-1" {
-				addedText, _ = payload["text"].(string)
+			if payload, ok := data.Payload.(*ai.QueueAddedData); ok && payload.QueueID == "q-1" {
+				addedText = payload.Text
 				// The payload carries the Go slice, not a JSON-decoded one.
-				addedFiles, _ = payload["files"].([]model.FileEntry)
+				addedFiles = payload.Files
 			}
 		}
 		return addedText != ""

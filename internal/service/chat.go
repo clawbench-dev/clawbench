@@ -3492,9 +3492,9 @@ func GetStreamingMessageID(sessionID string) int64 {
 // turn, and without the speaker the placeholder it creates is speakerless —
 // the group speaker header then stays missing for the rest of the turn (the
 // frontend's db_load merge can heal it only because it also adopts agentId;
-// see rebuildFromDb). QuestionFiles is filled for the same reason: the
-// recovery user_message is the only payload a late subscriber gets for the
-// question bubble.
+// see rebuildFromDb). Question carries the whole question row (same
+// UserMessageData the live broadcast sends) for the same reason: the recovery
+// user_message is the only payload a late subscriber gets for the bubble.
 func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	states := queryLiveStreamRows(sessionID)
 
@@ -3520,25 +3520,34 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	for i := range states {
 		var qID int64
 		var qContent string
-		var qFilesJSON sql.NullString
-		// `files` is read here because the recovery user_message is the ONLY
-		// thing a late subscriber gets for the question bubble: a client that
-		// was on another session when the turn started never sees the live
-		// user_message (the hub drops it with reason=no_subscribers), so this
-		// payload is what builds the bubble. Without the attachments a queued
-		// image message rendered as text only.
+		var qFilesJSON, qSource, qAgentID sql.NullString
+		var qInjected int
+		var qSessionID string
+		// Read EVERY column the live broadcast carries: this recovery
+		// user_message is the ONLY thing a late subscriber gets for the
+		// question bubble (a client on another session never sees the live
+		// event — the hub drops it with reason=no_subscribers), so a field
+		// left out here makes the recovered bubble differ from the live one
+		// until a reload. It is the same UserMessageData struct either way.
 		// 问题也在同一个会话集合里找：工作流节点轮的提问落在节点会话里。
 		qArgs := append(liveStreamSessionArgs(sessionID), states[i].MessageID)
 		if qErr := store.ReadDB().QueryRow(
-			"SELECT id, content, files FROM chat_history WHERE session_id IN ("+liveStreamSessionInClause(sessionID)+
+			"SELECT id, content, files, injected, source, agent_id, session_id FROM chat_history WHERE session_id IN ("+liveStreamSessionInClause(sessionID)+
 				") AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
 			qArgs...,
-		).Scan(&qID, &qContent, &qFilesJSON); qErr == nil {
-			states[i].QuestionID = qID
-			states[i].QuestionContent = qContent
-			if qFilesJSON.Valid && qFilesJSON.String != "" {
-				states[i].QuestionFiles = unmarshalFilesJSON(qFilesJSON.String)
+		).Scan(&qID, &qContent, &qFilesJSON, &qInjected, &qSource, &qAgentID, &qSessionID); qErr == nil {
+			q := &ai.UserMessageData{
+				MessageID: qID,
+				Content:   qContent,
+				Injected:  qInjected != 0,
+				Source:    qSource.String,
+				SpeakerID: qAgentID.String,
+				SessionID: qSessionID,
 			}
+			if qFilesJSON.Valid && qFilesJSON.String != "" {
+				q.Files = unmarshalFilesJSON(qFilesJSON.String)
+			}
+			states[i].Question = q
 		}
 	}
 	return states

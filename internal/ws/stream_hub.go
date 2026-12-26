@@ -17,12 +17,13 @@ import (
 type ContextStateUsage = ai.UsageState
 
 // payloadKeyMessageID is the chat_stream payload field carrying a message's DB
-// row id, shared by the user_message / queue_drain / queue_inject payloads.
+// row id, shared by the system_message / queue_drain / queue_inject payloads
+// (the user_message payload is the UserMessageData struct itself).
 const payloadKeyMessageID = "messageId"
 
 // JSON payload keys reused across the stream payload builders (goconst):
 // "message_id" is the assistant row id on stream_start/split/finalize, and
-// "content" is the text field shared by content/user_message/system_message.
+// "content" is the text field shared by content / system_message.
 const (
 	payloadKeyMessageIDSnake = "message_id"
 	payloadKeyContent        = "content"
@@ -38,24 +39,18 @@ const eventTypeUserMessage = "user_message"
 type GetContextStateUsageFunc func(sessionID string) *ContextStateUsage
 
 // LiveStreamState is one in-flight stream's subscribe-time recovery state: the
-// streaming assistant row id, the question that run answers (id 0 and empty
-// content when the run has no question, e.g. a scheduled task), and the
-// streaming row's speaker (group-member row id; empty for ordinary turns).
+// streaming assistant row id, the question that run answers (nil when the run
+// has no question, e.g. a scheduled task), and the streaming row's speaker
+// (group-member row id; empty for ordinary turns).
+//
+// Question is the question row's FULL UserMessageData — the same struct the
+// live broadcast carries — rather than a few picked fields. A late subscriber
+// only ever sees this payload for the question bubble, so every field has to
+// travel or the recovered bubble differs from the live one until a reload.
 type LiveStreamState struct {
-	MessageID       int64
-	QuestionID      int64
-	QuestionContent string
-	// QuestionFiles are the question row's attachments, carried so the
-	// recovery user_message renders the same bubble the live broadcast would
-	// have. Omitting them left a late subscriber's bubble with NO attachment
-	// cards at all, and nothing ever repaired it: the frontend's
-	// rebuildFromDb keeps a _remote bubble as-is instead of adopting the DB
-	// row, so the loss was permanent until a full reload. Direct sends were
-	// immune only because their optimistic bubble already carried the files
-	// and won the id dedupe — which is why it showed up exclusively on
-	// messages that were QUEUED while a turn ran.
-	QuestionFiles []model.FileEntry
-	SpeakerID     string
+	MessageID int64
+	Question  *ai.UserMessageData
+	SpeakerID string
 }
 
 // StreamStateLookupFunc returns EVERY live run's state for a session, newest
@@ -643,34 +638,21 @@ func attachToolMeta(payload map[string]any, meta *ai.ToolCallMeta) {
 	}
 }
 
+// userMessagePayload returns the UserMessageData itself, so the wire shape is
+// the struct's JSON tags and nothing else.
+//
+// This used to hand-build a map field by field, and every field someone forgot
+// to list there vanished from the LIVE frame while the DB row kept it — the
+// message then rendered one way while it was streaming and another way after a
+// reload (a workflow step prompt lost its `source` tag and showed as a plain
+// user bubble until a session switch; the subscribe-time recovery lost
+// `files`). Returning the struct makes a new field travel automatically; the
+// reflection test in stream_hub_test.go keeps it that way.
 func userMessagePayload(event ai.StreamEvent) any {
 	if event.UserMessage == nil {
 		return nil
 	}
-	payload := map[string]any{
-		payloadKeyMessageID: event.UserMessage.MessageID,
-		payloadKeyContent:   event.UserMessage.Content,
-	}
-	if len(event.UserMessage.Files) > 0 {
-		payload["files"] = event.UserMessage.Files
-	}
-	if event.UserMessage.SenderClientID != "" {
-		payload["senderClientId"] = event.UserMessage.SenderClientID
-	}
-	if event.UserMessage.QueueID != "" {
-		payload["queueId"] = event.UserMessage.QueueID
-	}
-	// Merge-only mid-turn injection: carried so the LIVE bubble shows the
-	// "回复已并入上一轮" hint immediately, matching what a reload reads back from
-	// chat_history.injected. Without it the hint only appeared after switching
-	// away and back (the DB path), never while the reply was still streaming.
-	if event.UserMessage.Injected {
-		payload["injected"] = true
-	}
-	if event.UserMessage.SessionID != "" {
-		payload[payloadKeySessionID] = event.UserMessage.SessionID
-	}
-	return payload
+	return event.UserMessage
 }
 
 // systemMessagePayload carries a role='system' timeline row (a group membership
@@ -690,21 +672,16 @@ func systemMessagePayload(event ai.StreamEvent) any {
 // queueAddedPayload announces a message that was just enqueued (it has no
 // chat_history row yet, so no message id). Clients add it to the queue panel;
 // the sender skips its own echo via senderClientId.
+//
+// Returns the QueueAddedData struct itself so a new field travels automatically
+// (Source was silently dropped by the old field-by-field map, so a queued
+// scheduled-task message lost its 「来自定时任务」 marker until it was
+// materialized and a reload read the DB row).
 func queueAddedPayload(event ai.StreamEvent) any {
 	if event.QueueAdded == nil {
 		return nil
 	}
-	payload := map[string]any{
-		"queueId": event.QueueAdded.QueueID,
-		"text":    event.QueueAdded.Text,
-	}
-	if len(event.QueueAdded.Files) > 0 {
-		payload["files"] = event.QueueAdded.Files
-	}
-	if event.QueueAdded.SenderClientID != "" {
-		payload["senderClientId"] = event.QueueAdded.SenderClientID
-	}
-	return payload
+	return event.QueueAdded
 }
 
 // queueReorderedPayload carries the queue's full new order. It is deliberately
@@ -889,18 +866,14 @@ func (h *StreamHub) EmitStreamStartEvent(clientID, sessionID string, messageID i
 // the question its live stream_start refers to.
 //
 // The payload is built by the SAME builder as the live broadcast
-// (userMessagePayload) rather than by hand. Hand-building it is what dropped
-// `files`: the recovery copy carried only messageId+content, so a queued
-// message's bubble came out with no attachment cards while the live broadcast
-// of the very same row had them.
-func (h *StreamHub) EmitUserMessageEvent(clientID, sessionID string, messageID int64, content string, files []model.FileEntry) {
+// (userMessagePayload), from the question row's full UserMessageData — the
+// recovery copy must carry every field the live broadcast would have (files,
+// source, speakerId, sessionId, injected), or the recovered bubble renders
+// differently from the live one until a reload.
+func (h *StreamHub) EmitUserMessageEvent(clientID, sessionID string, question *ai.UserMessageData) {
 	payload := userMessagePayload(ai.StreamEvent{
-		Type: eventTypeUserMessage,
-		UserMessage: &ai.UserMessageData{
-			MessageID: messageID,
-			Content:   content,
-			Files:     files,
-		},
+		Type:        eventTypeUserMessage,
+		UserMessage: question,
 	})
 	h.emitStateEvent(clientID, sessionID, eventTypeUserMessage, payload)
 }
@@ -951,8 +924,8 @@ func (h *StreamHub) EmitLiveRunStateToClient(clientID, sessionID string) {
 		if st.MessageID <= 0 {
 			continue
 		}
-		if st.QuestionID > 0 {
-			h.EmitUserMessageEvent(clientID, sessionID, st.QuestionID, st.QuestionContent, st.QuestionFiles)
+		if st.Question != nil {
+			h.EmitUserMessageEvent(clientID, sessionID, st.Question)
 		}
 		h.EmitStreamStartEvent(clientID, sessionID, st.MessageID, st.SpeakerID)
 	}
