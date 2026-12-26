@@ -1531,6 +1531,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
 		return fmt.Errorf("failed to create workflows source index: %w", err)
 	}
+	// workflow_run_nodes.origin：这一行是怎么来的（空 = 引擎正常执行；"rerun" =
+	// 用户点交接卡「从节点重跑」时引擎手工补的那一行）。时间线靠它认出重跑的起点，
+	// 不再靠图结构去猜。老库没有这一列，补上。
+	{
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_run_nodes') WHERE name='origin'").Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflow_run_nodes ADD COLUMN origin TEXT NOT NULL DEFAULT ''"); err != nil {
+				return fmt.Errorf("failed to add workflow_run_nodes.origin column: %w", err)
+			}
+		}
+	}
 	// workflow_runs.unattended：运行级「无人值守」开关。老库没有这一列；老运行
 	// 一律按 0（交互式）处理，定时触发的那些在首次读取时按 trigger 兜底（见
 	// Run.Unattended 的注释）。

@@ -119,7 +119,8 @@ describe('HandoffCard', () => {
   })
 
   it('treats a 409 as already settled and reports other failures', async () => {
-    const conflict = vi.fn(() => Promise.reject(Object.assign(new Error('x'), { status: 409 })))
+    // 真实的「已结算」409：body 里带 code=settled。
+    const conflict = vi.fn(() => Promise.reject(Object.assign(new Error('x'), { status: 409, code: 'settled' })))
     const w1 = mountCard({ onAnswer: conflict })
     await w1.find('[data-action="workflow-handoff-submit"]').trigger('click')
     await w1.vm.$nextTick()
@@ -134,6 +135,17 @@ describe('HandoffCard', () => {
     const again = w2.find('[data-action="workflow-handoff-submit"]')
     expect(again.exists()).toBe(true)
     expect(again.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows the server refusal reason and stays clickable when a 409 carries one', async () => {
+    const refused = vi.fn(() => Promise.reject(Object.assign(new Error('409'), { status: 409, code: 'refused', reason: '运行还在跑，等它跑完再提交' })))
+    const w = mountCard({ onAnswer: refused })
+    await w.find('[data-action="workflow-handoff-submit"]').trigger('click')
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('运行还在跑，等它跑完再提交')
+    // 被拒绝的卡片不能变成「已提交」，用户处理完还能再点。
+    expect(w.text()).not.toContain('已提交')
+    expect(w.find('[data-action="workflow-handoff-submit"]').exists()).toBe(true)
   })
 
   it('treats expired / cancelled as closed (no button, state text)', () => {

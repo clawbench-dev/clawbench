@@ -300,6 +300,7 @@ function linkText(link: TimelineLink): string {
   if (link.label) return link.label
   if (link.kind === 'reject') return t('workflow.run.linkReject')
   if (link.kind === 'loop') return t('workflow.run.linkLoop')
+  if (link.kind === 'rerun') return t('workflow.run.linkRerun', { name: link.nodeName || '' })
   if (link.kind === 'next') {
     return link.tone === 'bad'
       ? t('workflow.run.linkAfterFail')
@@ -636,6 +637,11 @@ function onOutputClick(event: MouseEvent) {
   background: var(--color-warning, #e08a00);
 }
 
+/* 从节点重跑：强调色（蓝），跟「通过 / 失败 / 循环」区分开。 */
+.wf-timeline-gap-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
+}
+
 /* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
    底色盖住穿过来的竖线，看起来就是线从圆环上下两端接上。 */
 .wf-timeline-gap-dot {
@@ -656,6 +662,10 @@ function onOutputClick(event: MouseEvent) {
 
 .wf-timeline-gap-dot[data-tone='bad'] {
   border-color: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-dot[data-tone='accent'] {
+  border-color: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-gap-dot[data-tone='warning'] {
@@ -692,6 +702,10 @@ function onOutputClick(event: MouseEvent) {
 
 .wf-timeline-line[data-tone='bad'] {
   background: var(--color-danger, #d33);
+}
+
+.wf-timeline-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-line[data-tone='warning'] {
@@ -764,6 +778,11 @@ function onOutputClick(event: MouseEvent) {
 .wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
+}
+
+.wf-timeline-link[data-tone='accent'] .wf-timeline-link-tag {
+  border-color: var(--accent-color, #2563eb);
+  color: var(--accent-color, #2563eb);
 }
 
 .wf-structure-row {

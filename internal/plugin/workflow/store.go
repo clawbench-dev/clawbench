@@ -117,6 +117,9 @@ type RunNode struct {
 	Error       string     `json:"error"`
 	StartedAt   string     `json:"startedAt"`
 	FinishedAt  string     `json:"finishedAt"`
+	// Origin 是这一行的来历：空 = 引擎正常执行；"rerun" = 用户点交接卡「从节点
+	// 重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点）。
+	Origin string `json:"origin,omitempty"`
 }
 
 // State 是 state_json 的引擎账本（规格 7.2：边计数、返工计数、已计数节点、
@@ -150,8 +153,17 @@ type RunState struct {
 	// Resume 标记某个节点的下一次启动是「接着原会话说」（短提示词），值是原因：
 	//   "answer"  —— 用户回答了提问 / 接着聊
 	//   "restart" —— 服务重启后点「继续」
+	//   "rerun"   —— 从上游节点重跑（下游沿用原来的会话）
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
+	// Rerun 是「从节点重跑」重置过、还在等下一次启动的下游节点：轮次 > 0 时引擎
+	// 只等回边，重跑走的是前行边，所以这些节点就绪判定只看「本次重跑的上游」
+	// （RerunRoot + Rerun），见 readyThisRound。启动（或跳过）时清掉。
+	Rerun map[string]bool `json:"rerun,omitempty"`
+	// RerunWave 是最近一次「从节点重跑」涉及的全部节点：起点（用户点交接卡的
+	// 那一步，已成功、不再跑）+ 被重置的下游。Rerun 节点的就绪/跳过判定只看
+	// 来自这波节点的前行入边（别的上游是上一轮的结果，不能让它提前就绪）。
+	RerunWave map[string]bool `json:"rerunWave,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -178,6 +190,12 @@ func (s *RunState) ensure() {
 	}
 	if s.Resume == nil {
 		s.Resume = map[string]string{}
+	}
+	if s.Rerun == nil {
+		s.Rerun = map[string]bool{}
+	}
+	if s.RerunWave == nil {
+		s.RerunWave = map[string]bool{}
 	}
 }
 
@@ -606,7 +624,7 @@ func scanRun(s sqlScanner) (*Run, error) {
 // ---------------------------------------------------------------------------
 
 const runNodeCols = `id, run_id, node_id, node_name, node_type, agent_id, model, iteration, attempt,
-	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at`
+	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at, origin`
 
 // insertRunNode 写一条节点记录。
 func insertRunNode(n *RunNode) error {
@@ -614,10 +632,10 @@ func insertRunNode(n *RunNode) error {
 		n.ID = newID("wfn")
 	}
 	_, err := writeExec(
-		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(18)+`)`,
+		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(19)+`)`,
 		n.ID, n.RunID, n.NodeID, n.NodeName, n.NodeType, n.AgentID, n.Model, n.Iteration, n.Attempt,
 		n.ExecSeq, string(n.Status), n.SessionID, n.MessageID, n.InputPrompt, n.Output, n.Error,
-		n.StartedAt, n.FinishedAt,
+		n.StartedAt, n.FinishedAt, n.Origin,
 	)
 	return err
 }
@@ -928,7 +946,7 @@ func scanRunNode(s sqlScanner) (*RunNode, error) {
 	var n RunNode
 	var status string
 	err := s.Scan(&n.ID, &n.RunID, &n.NodeID, &n.NodeName, &n.NodeType, &n.AgentID, &n.Model, &n.Iteration, &n.Attempt,
-		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt)
+		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt, &n.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

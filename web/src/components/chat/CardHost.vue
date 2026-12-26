@@ -198,8 +198,21 @@ async function answerCard(answers: Array<{ id: string; selected: string[]; custo
     }),
   })
   if (!resp.ok) {
-    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number }
+    // 服务端会带上拒绝原因（{error: "运行还在跑，等它跑完再提交"}）：卡片把它显示出来，
+    // 用户才知道为什么没提交成功。
+    let reason = ''
+    let code = ''
+    try {
+      const body = (await resp.json()) as { error?: string; code?: string }
+      reason = typeof body?.error === 'string' ? body.error : ''
+      code = typeof body?.code === 'string' ? body.code : ''
+    } catch {
+      // 非 JSON 错误体：只有状态码。
+    }
+    const err = new Error(reason || `HTTP ${resp.status}`) as Error & { status?: number; reason?: string; code?: string }
     err.status = resp.status
+    err.reason = reason
+    err.code = code
     throw err
   }
 }

@@ -650,6 +650,7 @@ func TestService_AnswerQuestion_ReasonFollowsHandoff(t *testing.T) {
 
 func TestService_SubmitHandoff_Paths(t *testing.T) {
 	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
 	quietStreamsAll(t)
 	useFakeAgents(t)
 	project := newProjectDir(t)
@@ -657,8 +658,8 @@ func TestService_SubmitHandoff_Paths(t *testing.T) {
 	require.NoError(t, err)
 
 	// SubmitHandoff：没有对应的等待执行 → 拒绝。
-	require.False(t, SubmitHandoff("ghost_session", "card-x"))
-	require.False(t, SubmitHandoff("", ""))
+	require.NotEmpty(t, SubmitHandoff("ghost_session", "card-x"))
+	require.NotEmpty(t, SubmitHandoff("", ""))
 
 	// 等待态下提交一张不是交接卡的卡 → 拒绝。
 	run := &Run{
@@ -671,11 +672,11 @@ func TestService_SubmitHandoff_Paths(t *testing.T) {
 	require.NoError(t, insertRunNode(&RunNode{
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a",
 	}))
-	require.False(t, SubmitHandoff("node_a", "no-such-card"))
+	require.NotEmpty(t, SubmitHandoff("node_a", "no-such-card"))
 
 	// 正常提交：节点成功、出边走通、下游跑完。
 	insertNodeMessage(t, "node_a", handoffBlock("card-a", "a 的交接", "ea"))
-	require.True(t, SubmitHandoff("node_a", "card-a"))
+	require.Empty(t, SubmitHandoff("node_a", "card-a"))
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
@@ -683,7 +684,7 @@ func TestService_SubmitHandoff_Paths(t *testing.T) {
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
 	// 同一张卡再提交一次：节点已不在等待态 → 拒绝。
-	require.False(t, SubmitHandoff("node_a", "card-a"))
+	require.NotEmpty(t, SubmitHandoff("node_a", "card-a"))
 }
 
 func TestService_HelperFunctions(t *testing.T) {

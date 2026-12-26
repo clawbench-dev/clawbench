@@ -130,12 +130,15 @@ async function submit(): Promise<void> {
     submitted.value = true
   } catch (err) {
     const status = (err as { status?: number })?.status
-    if (status === 409) {
-      // 已经结算 / 已经作废 / 流程已不在等这一步：卡片到此为止。
+    const reason = (err as { reason?: string })?.reason || ''
+    const code = (err as { code?: string })?.code || ''
+    if (status === 409 && code !== 'refused') {
+      // 已经结算 / 已经作废 / 过期：这张卡结束了，卡片到此为止（收起按钮）。
       submitted.value = true
     } else {
-      // 其它失败（网络等）允许再点一次重试。
-      error.value = t('workflow.handoff.failed')
+      // 被拒绝（code=refused：运行还在跑、停在别的节点、走向判不出来…）或网络失败：
+      // 显示原因、卡片保持可点（用户处理完还能再点一次）。
+      error.value = reason || t('workflow.handoff.failed')
     }
   } finally {
     submitting.value = false

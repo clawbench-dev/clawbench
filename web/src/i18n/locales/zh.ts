@@ -8440,6 +8440,7 @@ export default {
       linkFail: '失败',
       linkReject: '打回',
       linkLoop: '循环回边',
+      linkRerun: '从「{name}」重新往下跑',
       linkNext: '下一步',
       linkAfterFail: '失败后继续',
       userInput: '用户输入',

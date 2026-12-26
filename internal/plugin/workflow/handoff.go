@@ -46,8 +46,14 @@ type routeSpec struct {
 
 // routeLabels 收集节点出边上的全部条件边（按出边顺序）。
 func (e *engine) routeLabels(nodeID string) routeSpec {
+	return routeLabelsFor(e.idx, nodeID)
+}
+
+// routeLabelsFor 与 routeLabels 同义，给只有图索引、没有引擎的调用方用
+// （SubmitHandoff 判走向时不值得为它建一个引擎）。
+func routeLabelsFor(idx *graphIndex, nodeID string) routeSpec {
 	var spec routeSpec
-	for _, edge := range e.idx.out[nodeID] {
+	for _, edge := range idx.out[nodeID] {
 		if edge.Condition.Type != ConditionPrompt {
 			continue
 		}

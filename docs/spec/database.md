@@ -308,6 +308,7 @@ UNIQUE：`(message_id)`
 | error | TEXT | NOT NULL | `''` | 失败原因 |
 | started_at | DATETIME | NOT NULL | `''` | |
 | finished_at | DATETIME | NOT NULL | `''` | |
+| origin | TEXT | NOT NULL | `''` | 这一行的来历：空 = 引擎正常执行；`rerun` = 用户点交接卡「从节点重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点，不靠图结构猜） |
 
 索引：`idx_wf_run_nodes_run(run_id, node_id, iteration)`、`idx_wf_run_nodes_session(session_id)`
 

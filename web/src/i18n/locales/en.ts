@@ -8425,6 +8425,7 @@ export default {
       linkFail: 'Failed',
       linkReject: 'Rejected',
       linkLoop: 'Loop back',
+      linkRerun: 'Rerun from “{name}”',
       linkNext: 'Next step',
       linkAfterFail: 'Continued after failure',
       userInput: 'User input',

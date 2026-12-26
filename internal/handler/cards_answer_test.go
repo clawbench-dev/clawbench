@@ -561,9 +561,9 @@ func TestServeCardAnswerHandoffGoesToWorkflowHook(t *testing.T) {
 	t.Cleanup(func() { service.WorkflowHandoffHook = oldHook })
 
 	var gotSession, gotCard string
-	service.WorkflowHandoffHook = func(s, c string) bool {
+	service.WorkflowHandoffHook = func(s, c string) string {
 		gotSession, gotCard = s, c
-		return false // 运行不在等交接：拒绝
+		return "运行不在等交接" // 拒绝
 	}
 	body := map[string]any{
 		"sessionId": sessionID,
@@ -578,10 +578,10 @@ func TestServeCardAnswerHandoffGoesToWorkflowHook(t *testing.T) {
 	assert.False(t, hasSettlement, "被拒绝的提交不能落结算行（否则这张卡永久报废）")
 
 	// 引擎接受：200，且结算由引擎写（这里用假 hook 模拟它写）。
-	service.WorkflowHandoffHook = func(s, c string) bool {
+	service.WorkflowHandoffHook = func(s, c string) string {
 		_, err := cardsettle.SettleCardAnswer(s, c, "handoff", "交接", []model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}, "settled")
 		require.NoError(t, err)
-		return true
+		return ""
 	}
 	ok := postCardAnswer(t, env.ProjectDir, body)
 	require.Equal(t, http.StatusOK, ok.StatusCode)
@@ -597,9 +597,9 @@ func TestServeCardAnswerHandoffGoesToWorkflowHook(t *testing.T) {
 	// 批次不对（不是 submit）→ 400，且不调 hook。用一张未结算的新卡来验，
 	// 已结算的卡会在校验批次之前就报 409。
 	seedCardMessageWith(t, env.ProjectDir, sessionID, strings.Replace(handoffCardContent, "card-handoff-1", "card-handoff-2", 1))
-	service.WorkflowHandoffHook = func(string, string) bool {
+	service.WorkflowHandoffHook = func(string, string) string {
 		t.Fatal("hook must not be called for an invalid batch")
-		return false
+		return ""
 	}
 	bad := postCardAnswer(t, env.ProjectDir, map[string]any{
 		"sessionId": sessionID,
