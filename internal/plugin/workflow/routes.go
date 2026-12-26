@@ -234,8 +234,8 @@ type workflowInput struct {
 	Graph       *Graph  `json:"graph"`
 	// Scope 缺省（或空）时：新建 = project（项目），更新 = 保持原作用域。
 	Scope *string `json:"scope"`
-	// NameSource 只在新建时有效：传 placeholder 表示这个名字是模板给的占位名，
-	// 第一次带输入的运行会自动改名；不传 = custom（有意选定的名字）。
+	// NameSource 只在新建时有效：不传 = placeholder（默认名，第一次带输入的运行
+	// 会自动改名）；传 custom 表示这个名字是用户有意选定的（如复制出来的副本）。
 	NameSource *string `json:"nameSource"`
 }
 
@@ -275,11 +275,13 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 		}
 	}
 	wf := &Workflow{ID: newID("wf"), ProjectID: scopeProjectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
-	// 名字来源：模板新建的占位名会随前端传 nameSource=placeholder；其余
-	// （AI / MCP 建流程时给的、用户自己填的）都算有意选定的，不让自动改名覆盖。
-	wf.NameSource = WorkflowNameSourceCustom
-	if in.NameSource != nil && *in.NameSource == WorkflowNameSourcePlaceholder {
-		wf.NameSource = WorkflowNameSourcePlaceholder
+	// 名字来源：新建的流程一律先当占位名——模板默认名、AI/MCP 建流程时给的名字
+	// 都只是「还没按用户输入起过名」，第一次带输入的运行会按输入自动改名。只有
+	// 调用方明确说这个名是用户有意选定的（nameSource=custom，如复制副本）才锁住。
+	// 用户手动改名走 updateWorkflowRoute，在那里记 custom。
+	wf.NameSource = WorkflowNameSourcePlaceholder
+	if in.NameSource != nil && *in.NameSource == WorkflowNameSourceCustom {
+		wf.NameSource = WorkflowNameSourceCustom
 	}
 	if err := insertWorkflow(wf); err != nil {
 		writeWorkflowError(w, r, err)

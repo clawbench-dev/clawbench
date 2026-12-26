@@ -20,9 +20,10 @@ func TestCreateWorkflow_NameSource(t *testing.T) {
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
-	// 模板新建传 placeholder：名字可被第一次运行的自动改名覆盖。
+	// 新建不传 nameSource（模板 / AI / MCP 建流程）：都只是占位名，第一次带输入
+	// 的运行可以按输入自动改名。
 	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
-		"name": "流程 1", "graph": workflowGraph(), "nameSource": "placeholder",
+		"name": "流程 1", "graph": workflowGraph(),
 	}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var tmpl workflowDetail
@@ -31,14 +32,25 @@ func TestCreateWorkflow_NameSource(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, WorkflowNameSourcePlaceholder, wf.NameSource)
 
-	// 不传（用户自己填的 / AI、MCP 带名建的）：custom，自动改名不碰。
+	// AI / MCP 建流程时带的名字也一样是占位（用户还没用输入说过要做什么）。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
-		"name": "评审流", "graph": workflowGraph(),
+		"name": "网文创作样例（并行）", "graph": workflowGraph(),
 	}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var custom workflowDetail
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &custom))
-	wf, err = getWorkflow(custom.ID)
+	var aiMade workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &aiMade))
+	wf, err = getWorkflow(aiMade.ID)
+	require.NoError(t, err)
+	require.Equal(t, WorkflowNameSourcePlaceholder, wf.NameSource)
+
+	// 明确说 custom（复制出来的副本）：锁定，自动改名不碰。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name": "我的流 副本", "graph": workflowGraph(), "nameSource": "custom",
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var copyWf workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &copyWf))
+	wf, err = getWorkflow(copyWf.ID)
 	require.NoError(t, err)
 	require.Equal(t, WorkflowNameSourceCustom, wf.NameSource)
 
@@ -54,7 +66,7 @@ func TestCreateWorkflow_NameSource(t *testing.T) {
 
 	// 只改描述、名字没变：来源等级保持不动。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
-		"name": "流程 2", "graph": workflowGraph(), "nameSource": "placeholder",
+		"name": "流程 2", "graph": workflowGraph(),
 	}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var keep workflowDetail
@@ -103,21 +115,6 @@ func TestSetWorkflowNameAutoIfNotCustom(t *testing.T) {
 	got, err = getWorkflow("wf_cu")
 	require.NoError(t, err)
 	require.Equal(t, "我的流", got.Name)
-}
-
-func TestHasInputRun(t *testing.T) {
-	useFixtureDB(t)
-
-	g := lineGraph("a").normalized()
-	require.NoError(t, insertRun(&Run{ID: "r1", WorkflowID: "wf", Snapshot: g, Input: "", Status: RunSucceeded}))
-	require.False(t, hasInputRun("wf", "r1"), "没有别的带输入运行")
-
-	require.NoError(t, insertRun(&Run{ID: "r2", WorkflowID: "wf", Snapshot: g, Input: "  ", Status: RunSucceeded}))
-	require.False(t, hasInputRun("wf", "r2"), "空白输入不算")
-
-	require.NoError(t, insertRun(&Run{ID: "r3", WorkflowID: "wf", Snapshot: g, Input: "做周报", Status: RunSucceeded}))
-	require.False(t, hasInputRun("wf", "r3"), "第一次带输入的运行本身不算「之前有过」")
-	require.True(t, hasInputRun("wf", "r4"), "之后再有带输入的运行：之前已经有过")
 }
 
 func TestAutoRenameWorkflow_AppliesTitleAndBroadcasts(t *testing.T) {

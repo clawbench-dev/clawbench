@@ -101,14 +101,14 @@ const workflowAutoRenameTimeout = 60 * time.Second
 // ScheduleAutoRenameAfterFirstRun 在流程第一次带输入的运行创建后，异步让
 // 辅助模型按这段输入给流程起名，并写回 workflows.name。
 //
-// 与普通会话的自动命名同一套逻辑：只有名字还是占位（模板新建的默认名，
-// name_source = '' 或 placeholder）才会被覆盖；用户手动改过名、AI/MCP 建流程
-// 时给了名字、应用自带的流程都记成 custom，不会被冲掉；AI 调用中途用户改了名，
-// 写回用原子 SQL 守卫兜底。开关复用 chat.auto_rename_enabled，模型复用
-// auto_rename 场景。任何失败（模型没配、调用失败、空结果）都保持原名，不报错。
+// 与普通会话的自动命名同一套逻辑：只有名字还是占位（name_source = '' 或
+// placeholder）才会被覆盖；用户亲手改过名、复制出来的副本、应用自带的流程
+// 才是 custom，不会被冲掉；AI 调用中途用户改了名，写回用原子 SQL 守卫兜底。
+// 开关复用 chat.auto_rename_enabled，模型复用 auto_rename 场景。任何失败
+// （模型没配、调用失败、空结果）都保持原名，不报错。
 //
-// 只在「这是该流程第一条带输入的运行」时调用（调用方判断），所以第 2、3 次
-// 运行不会再改名。
+// 每次带输入的运行开始都可以调用：名字还是占位才会改，改完变成 auto 之后
+// 后面第 2、3 次运行自己就跳过了（用户手动改名记 custom 同理）。
 func ScheduleAutoRenameAfterFirstRun(wf *Workflow, input string) {
 	if wf == nil || strings.TrimSpace(input) == "" {
 		return

@@ -289,7 +289,7 @@ describe('WorkflowList', () => {
     expect(wrapper.find('.workflow-card-name').text()).toBe('周报整理')
   })
 
-  it('creates a template workflow with nameSource=placeholder so the first run may rename it', async () => {
+  it('creates a template workflow without locking the name (first run may rename it)', async () => {
     mockListWorkflows.mockResolvedValue([])
     mockCreateWorkflow.mockResolvedValue(summary({ id: 'wf-new', name: 'New flow' }))
     const wrapper = mountList(document.body)
@@ -300,8 +300,7 @@ describe('WorkflowList', () => {
     const templateBtn = document.body.querySelector('[data-template="blank"]') as HTMLElement
     templateBtn.click()
     await flushPromises()
-    expect(mockCreateWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ nameSource: 'placeholder' }),
-    )
+    const input = mockCreateWorkflow.mock.calls[0][0] as Record<string, unknown>
+    expect(input.nameSource).toBeUndefined()
   })
 })

@@ -331,8 +331,6 @@ async function createFromTemplate(id: TemplateId) {
       // 用户在画布里随时可以改写。
       description: opt ? t(opt.descKey) : '',
       graph: buildTemplateGraph(id),
-      // 模板给的名字只是占位：第一次带输入的运行会按输入自动改名（用户改了名就不动）。
-      nameSource: 'placeholder',
     })
     pickerOpen.value = false
     items.value = [detail, ...items.value.filter((w) => w.id !== detail.id)]

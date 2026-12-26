@@ -56,9 +56,10 @@ type Workflow struct {
 	// 工作流 id）。应用自带的流程是全局的（project_id=0）、只读，卸载时收回。
 	SourceApp string
 	SourceKey string
-	// NameSource 是流程名的来源等级：placeholder（模板新建的默认名，第一次带输入的
-	// 运行会自动改名）< auto（AI 自动命名）< custom（用户手动改名、AI/MCP 带名
-	// 创建、应用自带）。空值按 placeholder 处理（与 title_source 同一口径）。
+	// NameSource 是流程名的来源等级：placeholder（默认名：模板 / AI / MCP 建流程
+	// 给的，第一次带输入的运行会自动改名）< auto（AI 自动命名）< custom（**只表示
+	// 用户亲手选的名**：手动改名、复制副本、应用自带）。空值按 placeholder 处理
+	// （与 title_source 同一口径）。
 	NameSource string
 	CreatedAt  string
 	UpdatedAt  string
@@ -223,8 +224,8 @@ func insertWorkflow(w *Workflow) error {
 	ts := now()
 	w.CreatedAt, w.UpdatedAt = ts, ts
 	if w.NameSource == "" {
-		// 没说明来源的名字一律当作有意选定的（用户 / AI 给的），不让自动改名覆盖。
-		w.NameSource = WorkflowNameSourceCustom
+		// 没说明来源的名字当作占位名：第一次带输入的运行可以按输入自动改名。
+		w.NameSource = WorkflowNameSourcePlaceholder
 	}
 	gj, err := marshalGraph(w.Graph)
 	if err != nil {

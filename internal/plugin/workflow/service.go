@@ -124,22 +124,14 @@ func CreateRun(p StartParams) (*Run, error) {
 	if err := insertRun(run); err != nil {
 		return nil, err
 	}
-	// 第一次带输入的运行：按用户这段输入自动给流程起名（模板占位名才改，
-	// 已改过名 / 带名创建 / 应用自带的流程跳过；模型没配或失败保持原名）。
-	if strings.TrimSpace(p.Input) != "" && !hasInputRun(wf.ID, run.ID) {
+	// 第一次带输入的运行：按用户这段输入自动给流程起名（名字还是占位才改，
+	// 用户手动改过名 / 复制副本 / 应用自带的流程跳过；模型没配或失败保持原名）。
+	// 不限「必须是第一次」：上一版错锁成 custom 的旧流程解锁后再跑一次也能改名，
+	// 名字一旦变成 auto/custom 就永远不会再改。
+	if strings.TrimSpace(p.Input) != "" {
 		ScheduleAutoRenameAfterFirstRun(wf, p.Input)
 	}
 	return run, nil
-}
-
-// hasInputRun 报告这条流程除 excludeRunID 之外是否还有过带输入的运行。
-func hasInputRun(workflowID, excludeRunID string) bool {
-	var n int
-	err := readDB().QueryRow(
-		`SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ? AND id != ? AND TRIM(input) != ''`,
-		workflowID, excludeRunID,
-	).Scan(&n)
-	return err == nil && n > 0
 }
 
 // countRuns 返回某流程已有的运行次数（标题「第 N 次」用）。
@@ -240,10 +232,10 @@ func StartRunWithInput(runID, input string) error {
 			return err
 		}
 		run.Input = in
-		// 第一次带输入的运行：按这段输入自动给流程起名（与 CreateRun 直接带输入
-		// 开始时同一口径）。手动运行现在都是先 pending、在这里才拿到输入，
-		// 所以这里是自动改名的主路径。
-		if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil && !hasInputRun(wf.ID, run.ID) {
+		// 按这段输入自动给流程起名（与 CreateRun 直接带输入开始时同一口径）。
+		// 手动运行现在都是先 pending、在这里才拿到输入，所以这里是自动改名的
+		// 主路径；名字已是 auto/custom 时 ScheduleAutoRenameAfterFirstRun 自己跳过。
+		if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil {
 			ScheduleAutoRenameAfterFirstRun(wf, in)
 		}
 	}
