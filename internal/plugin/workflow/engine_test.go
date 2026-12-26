@@ -25,7 +25,6 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS workflows (
 	id TEXT PRIMARY KEY, project_id INTEGER NOT NULL DEFAULT 0,
 	name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', graph_json TEXT NOT NULL,
-	name_source TEXT NOT NULL DEFAULT '',
 	source_app TEXT NOT NULL DEFAULT '', source_key TEXT NOT NULL DEFAULT '',
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -94,7 +93,7 @@ func TestStore_WorkflowCRUD(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, other, "按项目过滤")
 
-	require.NoError(t, updateWorkflow("wf_1", "改名", "d", lineGraph("x").normalized(), 7, WorkflowNameSourceCustom))
+	require.NoError(t, updateWorkflow("wf_1", "改名", "d", lineGraph("x").normalized(), 7))
 	got, _ = getWorkflow("wf_1")
 	require.Equal(t, "改名", got.Name)
 	require.Len(t, got.Graph.Nodes, 1)

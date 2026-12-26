@@ -181,7 +181,7 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -214,7 +214,6 @@ import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
-import { useGlobalEvents } from '@/composables/useGlobalEvents'
 
 const { t } = useI18n()
 const TAG = 'WorkflowList'
@@ -276,21 +275,6 @@ async function load() {
 
 onMounted(() => {
   void load()
-  // 第一次带输入的运行会按输入自动给流程改名（后端广播 workflow_title_update）：
-  // 列表里那一行直接换成新名字，不用刷新页面。
-  removeEventHandler = useGlobalEvents().onEvent((event, data) => {
-    if (event !== 'workflow_title_update') return
-    const d = (data || {}) as { workflow_id?: string; name?: string }
-    if (!d.workflow_id || !d.name) return
-    const row = items.value.find((w) => w.id === d.workflow_id)
-    if (row) row.name = d.name
-  })
-})
-
-let removeEventHandler: (() => void) | null = null
-onUnmounted(() => {
-  removeEventHandler?.()
-  removeEventHandler = null
 })
 
 // 从「新建会话 → 工作流 → 新建流程」过来：页签可能是刚挂载的，请求早就在

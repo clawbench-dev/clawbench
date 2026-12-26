@@ -1531,21 +1531,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
 		return fmt.Errorf("failed to create workflows source index: %w", err)
 	}
-	// workflows.name_source：流程名的来源等级（placeholder < auto < custom）。
-	// 老库没有这一列：已有流程都已经有名字（用户见过的），一律记为 custom，
-	// 不会被第一次运行的自动改名冲掉。
-	{
-		var exists int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name='name_source'").Scan(&exists)
-		if exists == 0 {
-			if _, err := store.WriteExec("ALTER TABLE workflows ADD COLUMN name_source TEXT NOT NULL DEFAULT ''"); err != nil {
-				return fmt.Errorf("failed to add workflows.name_source column: %w", err)
-			}
-			if _, err := store.WriteExec("UPDATE workflows SET name_source = 'custom' WHERE name_source = ''"); err != nil {
-				return fmt.Errorf("failed to backfill workflows.name_source: %w", err)
-			}
-		}
-	}
 	// workflow_runs.unattended：运行级「无人值守」开关。老库没有这一列；老运行
 	// 一律按 0（交互式）处理，定时触发的那些在首次读取时按 trigger 兜底（见
 	// Run.Unattended 的注释）。
@@ -2869,6 +2854,9 @@ var retiredColumns = []retiredColumn{
 	// (the default agent created for each harness removes the need to keep
 	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
+	// workflows.name_source: 曾经用来让「第一次带输入的运行」自动改流程名，
+	// 后来这个行为整个撤掉了（用户要的是改运行会话名，不是流程名）。
+	{"workflows", "name_source"},
 }
 
 func dropRetiredColumns() error {

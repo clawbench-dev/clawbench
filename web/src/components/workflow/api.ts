@@ -301,11 +301,6 @@ export interface CreateWorkflowInput {
   description?: string
   graph: WorkflowGraph
   scope?: WorkflowScope
-  /**
-   * 名字来源：不传 = 'placeholder'（默认名，第一次带输入的运行会自动改名）；
-   * 'custom' = 用户有意选定的名字（复制出来的副本），自动改名不碰。
-   */
-  nameSource?: 'placeholder' | 'custom'
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<WorkflowDetail> {
@@ -342,9 +337,8 @@ export async function generateWorkflowName(id: string): Promise<string> {
 
 export async function duplicateWorkflow(id: string, name: string): Promise<WorkflowDetail> {
   const src = await getWorkflow(id)
-  // 复制出来的是自己项目里的流程（不改到共享的全局流程）。副本名是用户动作
-  // 的结果，记 custom，不让第一次运行的自动改名换掉它。
-  return createWorkflow({ name, description: src.description, graph: src.graph, scope: 'project', nameSource: 'custom' })
+  // 复制出来的是自己项目里的流程（不改到共享的全局流程）。
+  return createWorkflow({ name, description: src.description, graph: src.graph, scope: 'project' })
 }
 
 /** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */

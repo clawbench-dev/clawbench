@@ -15733,8 +15733,7 @@ paths:
       operationId: workflowsCreate
       description: |
         可选 scope：project（项目，只属于当前项目，默认）或 global（全局，所有项目可见）。
-        缺省按项目创建。可选 nameSource：不传 = placeholder（默认名，第一次带输入的
-        运行会自动改名）；custom = 用户有意选定的名字（如复制出来的副本），不自动改。
+        缺省按项目创建。
       responses:
         "200":
           description: 新建成功

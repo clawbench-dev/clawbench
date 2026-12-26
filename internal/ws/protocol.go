@@ -87,15 +87,6 @@ type SessionTitleUpdateData struct {
 	ProjectPath string `json:"project_path,omitempty"`
 }
 
-// WorkflowTitleUpdateData is the data payload for "workflow_title_update"
-// events. Emitted when a workflow was renamed outside the rename flow — today
-// the automatic AI rename right after the first run with an input. Clients
-// showing the workflow list or an open canvas title adopt the new name.
-type WorkflowTitleUpdateData struct {
-	WorkflowID string `json:"workflow_id"`
-	Name       string `json:"name"`
-}
-
 // SessionRemovedData is the data payload for "session_removed" events.
 //
 // Emitted when a session leaves the visible list — archived or destroyed — so

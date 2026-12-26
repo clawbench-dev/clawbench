@@ -114,11 +114,11 @@ func CreateRun(p StartParams) (*Run, error) {
 	run.State.ensure()
 	startRunClock(&run.State)
 
-	// 运行会话：可见的那条 timeline。标题就是流程名本身，同一条流程跑多次重名时
-	// 才加序号（「流程名 2」「流程名 3」…）——不带「第 N 次」这种固定序号，
-	// 流程改名后标题直接换成新流程名，不会留下旧的次数。
+	// 运行会话：可见的那条 timeline。标题先给一个占位名（流程名，同项目重名加序号），
+	// 它是 placeholder 级——运行开始后用户填的第一段输入会像单聊会话那样自动起名
+	// （本地先按输入文字起，AI 改名再覆盖）。流程本身的名称不动。
 	title := nextWorkflowRunTitle(projectID, wf.Name)
-	sessID, err := service.CreateSessionWithLockedTitle(p.ProjectPath, "workflow", title, "", "", "workflow", store.SessionTypeWorkflow)
+	sessID, err := service.CreateSession(p.ProjectPath, "workflow", title, "", "", "workflow", store.SessionTypeWorkflow)
 	if err != nil {
 		return nil, fmt.Errorf("create run session: %w", err)
 	}
@@ -227,14 +227,6 @@ func StartRun(run *Run) {
 		} else {
 			emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("运行开始 · 输入「%s」", clipText(run.Input, 200)))
 			emitUser(runProjectPath(run), run.SessionID, run.Input)
-		}
-		// 带输入的运行开跑前按这段输入给流程起名——唯一的触发点（手动运行、
-		// 定时运行、直接带输入创建都走 StartRun）。名字还是占位才改，已是
-		// auto/custom 或应用自带的流程由 ScheduleAutoRenameAfterFirstRun 自己跳过。
-		if strings.TrimSpace(run.Input) != "" {
-			if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil {
-				ScheduleAutoRenameAfterFirstRun(wf, run.Input)
-			}
 		}
 	}
 	stopWaitTimeout(run.ID)

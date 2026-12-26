@@ -282,7 +282,6 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		Attempt:      row.Attempt,
 		RunSessionID: e.runSessionID,
 		WorkflowName: run.WorkflowName,
-		WorkflowID:   run.WorkflowID,
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
 		// 这次执行要接着用的节点会话（空 = 新开一条）。
