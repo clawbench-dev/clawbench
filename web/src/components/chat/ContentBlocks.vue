@@ -324,7 +324,7 @@
           <span v-if="cardPillSummary(block)" class="tool-summary">{{ cardPillSummary(block) }}</span>
           <CheckCircle2 :size="14" color="#22c55e" class="tool-check" />
         </div>
-        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" @open-session="$emit('open-session', $event)" />
       </template>
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
@@ -1126,7 +1126,7 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'open-session', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
 
 // A live tool turns done later (the component is already mounted, so onMounted
 // never fires again): re-run the inline-detail trigger whenever the set of

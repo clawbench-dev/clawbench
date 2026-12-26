@@ -34,11 +34,16 @@
             <div class="wf-input-card-body" :class="{ 'is-collapsed': isInputCollapsed }">{{ run.input }}</div>
             <button
               v-if="isLongOutput(run.input)"
+              type="button"
               class="wf-output-toggle"
               data-action="workflow-toggle-input"
+              :title="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              :aria-label="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              v-tip
               @click="inputExpanded = !inputExpanded"
             >
-              {{ inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+              <Minimize2 v-if="inputExpanded" :size="13" />
+              <Maximize2 v-else :size="13" />
             </button>
           </div>
         </div>
@@ -131,7 +136,7 @@
                   v-tip
                   @click.stop="openNode(row)"
                 >
-                  <MessageSquareText :size="14" />
+                  <ArrowUpRight :size="14" />
                 </button>
               </div>
             </div>
@@ -147,11 +152,16 @@
                 </div>
                 <button
                   v-if="isLongOutput(row.output)"
+                  type="button"
                   class="wf-output-toggle"
                   data-action="workflow-toggle-output"
+                  :title="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  :aria-label="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  v-tip
                   @click.stop="toggleOutput(row.key)"
                 >
-                  {{ expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+                  <Minimize2 v-if="expandedOutputs.has(row.key)" :size="13" />
+                  <Maximize2 v-else :size="13" />
                 </button>
               </div>
               <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
@@ -174,7 +184,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { CheckCircle2, CircleMinus, MessageSquareText, XCircle } from 'lucide-vue-next'
+import { ArrowUpRight, CheckCircle2, CircleMinus, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
@@ -850,19 +860,30 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-output-toggle {
+  /* 展开 / 收起：纯图标按钮（最大化 / 最小化），文字只在悬停提示（v-tip）与 aria-label 里。 */
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
   margin-top: var(--space-1);
   padding: 0;
   border: none;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--accent-color);
-  font-size: var(--font-size-xs);
   cursor: pointer;
 }
 
-.wf-output-toggle:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .wf-output-toggle:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  }
+}
+
+.wf-output-toggle:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  outline: none;
 }
 
 .wf-structure-row-error {

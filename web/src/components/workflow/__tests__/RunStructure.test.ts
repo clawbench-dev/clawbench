@@ -119,6 +119,9 @@ describe('RunStructure row layout', () => {
     expect(btn.find('svg').exists()).toBe(true)
     expect(btn.attributes('aria-label')).toBe('workflow.run.openNode')
     expect(btn.attributes('title')).toBe('workflow.run.openNode')
+    // 图标是「跳转」那个箭头（与交接卡下一步标签里的图标同款），不再是聊天气泡。
+    expect(btn.find('svg').classes().join(' ')).toContain('lucide-arrow-up-right')
+    expect(btn.find('svg').classes().join(' ')).not.toContain('message-square')
   })
 })
 
@@ -167,25 +170,32 @@ describe('RunStructure output rendering', () => {
     expect(wrapper.find('.wf-output-box').classes()).not.toContain('is-collapsed')
   })
 
-  // 长产出默认折叠，点「展开」看全文、再点「收起」折回去。
-  it('collapses a long output by default and toggles it open and closed', async () => {
+  // 长产出默认折叠，点展开图标看全文、再点收起图标折回去。
+  it('collapses a long output by default and toggles it with a maximize/minimize icon', async () => {
     const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
     const wrapper = mountOutput(long)
     const box = () => wrapper.find('.wf-output-box')
     expect(box().classes()).toContain('is-collapsed')
     const toggle = () => wrapper.find('[data-action="workflow-toggle-output"]')
     expect(toggle().exists()).toBe(true)
-    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    // 纯图标：没有文字，说明在 aria-label / title（v-tip 取 title）。
+    expect(toggle().text()).toBe('')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle().attributes('title')).toBe('workflow.run.expandOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
 
     await toggle().trigger('click')
     expect(box().classes()).not.toContain('is-collapsed')
-    expect(toggle().text()).toBe('workflow.run.collapseOutput')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.collapseOutput')
+    expect(toggle().attributes('title')).toBe('workflow.run.collapseOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-minimize-2')
     // 展开/收起不触发「进入节点会话」
     expect(wrapper.emitted('open-node')).toBeUndefined()
 
     await toggle().trigger('click')
     expect(box().classes()).toContain('is-collapsed')
-    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
   })
 
   // 点卡片本身 = 展开/收起产出，不再直接跳进节点会话；只有「进入会话」按钮才发 open-node。
@@ -264,8 +274,13 @@ describe('RunStructure initial prompt card', () => {
     expect(body().classes()).toContain('is-collapsed')
     const toggle = wrapper.find('[data-action="workflow-toggle-input"]')
     expect(toggle.exists()).toBe(true)
+    // 同样是纯图标（最大化 / 最小化），文字在 aria-label / title 里。
+    expect(toggle.text()).toBe('')
+    expect(toggle.attributes('aria-label')).toBe('workflow.run.expandOutput')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-maximize-2')
     await toggle.trigger('click')
     expect(body().classes()).not.toContain('is-collapsed')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-minimize-2')
     await toggle.trigger('click')
     expect(body().classes()).toContain('is-collapsed')
   })

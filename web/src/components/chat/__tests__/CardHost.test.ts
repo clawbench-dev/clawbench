@@ -31,6 +31,7 @@ vi.mock('@/composables/useUiScale', () => ({
 }))
 
 import CardHost from '@/components/chat/CardHost.vue'
+import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { appDataScope, dataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
 
 const i18n = createI18n({
@@ -364,5 +365,44 @@ describe('CardHost 内置卡片', () => {
     await flushPromises()
     expect(wrapper.find('.card-host-plain').text()).toBe('已创建定时任务 #42')
     expect(wrapper.find('.scheduled-task-card').exists()).toBe(false)
+  })
+
+  it('交接卡的「查看下一步」把下一步的会话 id 冒成 open-session', async () => {
+    // 这一步（节点会话 s-this）后面接一步：节点会话 s-next。
+    setWorkflowHandoffTargets({
+      id: 'r1', workflowId: 'wf', workflowName: '测试', projectId: 1, input: '', status: 'running',
+      waitReason: '', trigger: 'manual', sessionId: 'run-sess', totalNodes: 2, doneNodes: 1, skippedNodes: 0,
+      currentNode: 'n1', round: 0, error: '', startedAt: '', finishedAt: '',
+      graph: {
+        version: 1,
+        nodes: [
+          { id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 },
+          { id: 'n2', type: 'agent', name: '评审', x: 300, y: 0 },
+        ],
+        edges: [{ id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } }],
+      },
+      nodes: [
+        { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-this', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:01Z', finishedAt: '' },
+        { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-next', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:02Z', finishedAt: '' },
+      ],
+    })
+    const wrapper = mount(CardHost, {
+      props: {
+        block: { type: 'card', id: 'c1', name: 'handoff', input: { handoff: '给下一步' }, text: '已交接给下一步' },
+        sessionId: 's-this',
+      },
+      global: { plugins: [i18n], stubs: { ArrowRight: LucideStub, CheckCircle2: LucideStub } },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const btn = wrapper.find('[data-action="workflow-handoff-open-session"]')
+    expect(btn.exists()).toBe(true)
+    // 下一步的名字（节点名）显示在卡上，不是边 id。
+    expect(wrapper.text()).toContain('评审')
+    await btn.trigger('click')
+    expect(wrapper.emitted('open-session')?.[0]).toEqual(['s-next'])
+    wrapper.unmount()
+    setWorkflowHandoffTargets(null)
   })
 })

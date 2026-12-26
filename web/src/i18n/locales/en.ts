@@ -8149,6 +8149,7 @@ export default {
     handoff: {
       title: 'Handoff',
       submit: 'Submit to next step',
+      openNext: 'View next step',
       submitted: 'Submitted',
       sending: 'Submitting…',
       failed: 'Could not submit, please retry',

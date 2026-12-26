@@ -115,6 +115,7 @@
         @show-tool-detail="$emit('show-tool-detail', $event)"
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
+        @open-session="$emit('open-session', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
         @render-flush="$emit('render-flush')"
         @resume-session="$emit('resume-session', $event)"
@@ -537,7 +538,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'open-session', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config'])
 
 
 // Speaker for this message (null for user messages and headerless hosts).

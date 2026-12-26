@@ -8164,6 +8164,7 @@ export default {
     handoff: {
       title: '交接',
       submit: '提交到下一步',
+      openNext: '查看下一步',
       submitted: '已提交',
       sending: '提交中…',
       failed: '提交失败，请重试',

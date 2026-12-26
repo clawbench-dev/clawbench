@@ -17,9 +17,26 @@
       <!-- eslint-disable-next-line vue/no-v-html -->
       <div class="handoff-content markdown-body" v-html="contentHtml"></div>
 
-      <div v-if="routeLabels.length" class="handoff-routes" data-role="workflow-handoff-routes">
+      <!-- 「走这几条线」：写的是下一步的名字（节点名），不是边 id。每个标签自带一个
+           小跳转图标，点了进那一步的会话（并行的下一步各跳各的）。 -->
+      <div v-if="nextSteps.length" class="handoff-routes" data-role="workflow-handoff-routes">
         <span class="handoff-routes-label">{{ t('workflow.handoff.routesLabel') }}</span>
-        <span v-for="r in routeLabels" :key="r" class="handoff-route-chip">{{ r }}</span>
+        <template v-for="s in nextSteps" :key="s.edgeId">
+          <button
+            v-if="s.sessionId && canOpen"
+            type="button"
+            class="handoff-route-chip is-link"
+            data-action="workflow-handoff-open-session"
+            :title="t('workflow.handoff.openNext')"
+            :aria-label="t('workflow.handoff.openNext')"
+            v-tip
+            @click="openStep(s.sessionId)"
+          >
+            <span class="handoff-route-name">{{ s.name }}</span>
+            <ArrowUpRight :size="12" class="handoff-route-jump" />
+          </button>
+          <span v-else class="handoff-route-chip">{{ s.name }}</span>
+        </template>
       </div>
 
       <div class="handoff-actions">
@@ -50,38 +67,45 @@
  * 节点开着「交接前问我」才需要点；关着时引擎自动把它结算成已提交（状态来自
  * card_update 事件或历史里的 state），卡片只显示「已提交」。
  */
-import { computed, inject, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, CheckCircle2 } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, CheckCircle2 } from 'lucide-vue-next'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { handoffNextFor } from '@/components/workflow/handoffTargets'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   handoff?: string
   routes?: string[]
-  /** 走向的显示名（边名；取不到就用边 id）。 */
-  routeLabels?: string[]
   state?: string
   readOnly?: boolean
+  /** 这条卡片所在消息属于哪条会话（节点会话 id）：按它查「下一步」。 */
+  sessionId?: string
+  /** 点了下一步标签里的小跳转图标：跳到那一步的会话。 */
+  onOpenSession?: (sessionId: string) => void
   onAnswer?: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
 }>()
 
 const { t } = useI18n()
 
+/**
+ * 这一步接下来走哪几步（模块级表，见 `workflow/handoffTargets.ts`）。
+ *
+ * 不能靠 inject：卡片由 CardHost 用 render() 单独挂载，宿主的 provide 拿不到。
+ */
+const nextSteps = computed(() => handoffNextFor(props.sessionId, props.routes))
+
+/** 下一步标签能不能点：没接回调（分享页等）就只显示名字。 */
+const canOpen = computed(() => typeof props.onOpenSession === 'function')
+
+function openStep(sessionId: string): void {
+  if (!sessionId || !canOpen.value) return
+  props.onOpenSession?.(sessionId)
+}
+
 const contentHtml = computed(() =>
   renderMarkdownHtml(String(props.handoff || ''), { skipEnhancements: true }),
 )
-
-/** 边 id → 显示名（宿主按运行快照提供；取不到就退回边 id）。 */
-const edgeLabels = inject<Record<string, string>>('workflowEdgeLabels', {})
-
-const routeLabels = computed<string[]>(() => {
-  const list = Array.isArray(props.routeLabels) ? props.routeLabels : Array.isArray(props.routes) ? props.routes : []
-  return list
-    .map((x) => String(x || ''))
-    .filter((x) => x !== '')
-    .map((id) => edgeLabels[id] || id)
-})
 
 const submitted = ref(false)
 const submitting = ref(false)
@@ -197,6 +221,33 @@ async function submit(): Promise<void> {
   background: color-mix(in srgb, var(--handoff-accent) 12%, transparent);
   color: var(--handoff-accent-text);
   font-size: var(--font-size-xs);
+}
+
+/* 下一步标签可点（带小跳转图标）：同一颗胶囊，只多一个手型与悬停底色。 */
+.handoff-route-chip.is-link {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: inherit;
+}
+
+@media (hover: hover) {
+  .handoff-route-chip.is-link:hover {
+    background: color-mix(in srgb, var(--handoff-accent) 22%, transparent);
+  }
+}
+
+.handoff-route-chip.is-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--handoff-accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.handoff-route-jump {
+  flex: none;
+  opacity: 0.75;
 }
 
 .handoff-actions {

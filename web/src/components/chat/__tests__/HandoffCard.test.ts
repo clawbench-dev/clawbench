@@ -2,6 +2,47 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import HandoffCard from '@/components/chat/HandoffCard.vue'
+import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
+
+/**
+ * 交接卡后面的「下一步」来自模块级表（卡片由 CardHost 用 render() 挂载，
+ * 拿不到宿主 provide）。测试里灌一份最小运行：这一步 n1（会话 s1）接到 n2（会话 s2）。
+ */
+function seedNextStep() {
+  setWorkflowHandoffTargets({
+    id: 'r1',
+    workflowId: 'wf',
+    workflowName: '测试',
+    projectId: 1,
+    input: '',
+    status: 'running',
+    waitReason: '',
+    trigger: 'manual',
+    sessionId: 'run-sess',
+    totalNodes: 2,
+    doneNodes: 1,
+    skippedNodes: 0,
+    currentNode: 'n1',
+    round: 0,
+    error: '',
+    startedAt: '',
+    finishedAt: '',
+    graph: {
+      version: 1,
+      nodes: [
+        { id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 },
+        { id: 'n2', type: 'agent', name: '评审', x: 300, y: 0 },
+      ],
+      edges: [
+        { id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } },
+      ],
+    },
+    nodes: [
+      { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:01Z', finishedAt: '' },
+      { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'pending', sessionId: 's2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:02Z', finishedAt: '' },
+    ],
+  })
+}
 
 const i18n = createI18n({
   legacy: false,
@@ -12,6 +53,7 @@ const i18n = createI18n({
         handoff: {
           title: '交接',
           submit: '提交到下一步',
+          openNext: '查看下一步',
           submitted: '已提交',
           sending: '提交中…',
           failed: '提交失败，请重试',
@@ -32,14 +74,19 @@ function mountCard(props: Record<string, unknown> = {}) {
 }
 
 describe('HandoffCard', () => {
-  it('renders the handoff content as Markdown and the routes it matched', () => {
-    const w = mountCard({ routeLabels: ['通过线', '补测线'] })
+  it('renders the handoff content as Markdown', () => {
+    const w = mountCard()
     expect(w.find('.handoff-content').html()).toContain('<h2>结论</h2>')
     expect(w.text()).toContain('做完了')
-    expect(w.text()).toContain('走这几条线')
-    expect(w.text()).toContain('通过线')
-    expect(w.text()).toContain('补测线')
     expect(w.find('[data-action="workflow-handoff-submit"]').exists()).toBe(true)
+  })
+
+  it('names the next step by its node name, not by the edge id', () => {
+    seedNextStep()
+    const w = mountCard({ sessionId: 's1', routes: ['e1'] })
+    const chips = w.findAll('.handoff-route-chip').map((c) => c.text())
+    expect(chips).toEqual(['评审'])
+    expect(w.text()).not.toContain('e1')
   })
 
   it('submits the single "submit" answer and then shows 已提交', async () => {
@@ -85,13 +132,10 @@ describe('HandoffCard', () => {
     expect(cancelled.find('[data-action="workflow-handoff-submit"]').exists()).toBe(false)
   })
 
-  it('maps route ids to edge labels from the provided edge map', () => {
-    const w = mount(HandoffCard, {
-      props: { handoff: 'x', routes: ['e1', 'e2'] },
-      global: { plugins: [i18n], provide: { workflowEdgeLabels: { e1: '通过线' } } },
-    })
-    expect(w.text()).toContain('通过线')
-    expect(w.text()).toContain('e2')
+  it('shows no route chips for a terminal step (no outgoing edges)', () => {
+    seedNextStep()
+    const w = mountCard({ sessionId: 's2' })
+    expect(w.find('.handoff-route-chip').exists()).toBe(false)
   })
 
   it('never submits when read-only', async () => {
@@ -99,5 +143,85 @@ describe('HandoffCard', () => {
     const w = mountCard({ onAnswer, readOnly: true })
     await w.find('[data-action="workflow-handoff-submit"]').trigger('click')
     expect(onAnswer).not.toHaveBeenCalled()
+  })
+
+  it('puts a small jump icon inside each next-step chip and jumps to that step', async () => {
+    seedNextStep()
+    const onOpenSession = vi.fn()
+
+    // 没接回调 / 下一步还没有会话 id（还没跑过）→ 标签只显示名字，不可点。
+    expect(mountCard({ sessionId: 's1', routes: ['e1'] }).find('[data-action="workflow-handoff-open-session"]').exists()).toBe(false)
+
+    const w = mountCard({ sessionId: 's1', routes: ['e1'], onOpenSession })
+    // 底部没有独立的箭头按钮了。
+    expect(w.find('.handoff-next-btn').exists()).toBe(false)
+    expect(w.find('.handoff-actions [data-action="workflow-handoff-open-session"]').exists()).toBe(false)
+
+    const chip = w.find('.handoff-route-chip.is-link')
+    expect(chip.exists()).toBe(true)
+    expect(chip.attributes('data-action')).toBe('workflow-handoff-open-session')
+    expect(chip.text()).toBe('评审')
+    // 标签里带一颗跳转图标，说明文字在 aria-label / title（v-tip 取 title）。
+    expect(chip.find('.handoff-route-jump').exists()).toBe(true)
+    expect(chip.attributes('aria-label')).toBe('查看下一步')
+    expect(chip.attributes('title')).toBe('查看下一步')
+    // 在「走这几条线」那一排里。
+    expect(chip.element.parentElement?.classList.contains('handoff-routes')).toBe(true)
+    await chip.trigger('click')
+    expect(onOpenSession).toHaveBeenCalledWith('s2')
+
+    // 已经提交过的卡片上入口仍在。
+    const settled = mountCard({ sessionId: 's1', routes: ['e1'], onOpenSession, state: 'settled' })
+    expect(settled.find('.handoff-route-chip.is-link').exists()).toBe(true)
+  })
+
+  it('parallel next steps each get their own jump icon and jump to their own session', async () => {
+    setWorkflowHandoffTargets({
+      id: 'r1', workflowId: 'wf', workflowName: '测试', projectId: 1, input: '', status: 'running',
+      waitReason: '', trigger: 'manual', sessionId: 'run-sess', totalNodes: 4, doneNodes: 1, skippedNodes: 0,
+      currentNode: 'n1', round: 0, error: '', startedAt: '', finishedAt: '',
+      graph: {
+        version: 1,
+        nodes: [
+          { id: 'n1', type: 'agent', name: '选题', x: 0, y: 0 },
+          { id: 'n2', type: 'agent', name: '世界观', x: 300, y: 0 },
+          { id: 'n3', type: 'agent', name: '人物', x: 300, y: 100 },
+          { id: 'n4', type: 'agent', name: '大纲', x: 300, y: 200 },
+        ],
+        edges: [
+          { id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } },
+          { id: 'e2', from: 'n1', to: 'n3', condition: { type: 'none' } },
+          { id: 'e3', from: 'n1', to: 'n4', condition: { type: 'none' } },
+        ],
+      },
+      nodes: [
+        { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '选题', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:01Z', finishedAt: '' },
+        { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '世界观', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:02Z', finishedAt: '' },
+        { id: 'x3', runId: 'r1', nodeId: 'n3', nodeName: '人物', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's3', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:03Z', finishedAt: '' },
+        { id: 'x4', runId: 'r1', nodeId: 'n4', nodeName: '大纲', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's4', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:04Z', finishedAt: '' },
+      ],
+    })
+    const onOpenSession = vi.fn()
+    // 卡里没写 routes：三条无条件出边都会走（并行）。
+    const w = mountCard({ sessionId: 's1', routes: [], onOpenSession })
+    const chips = w.findAll('.handoff-route-chip.is-link')
+    expect(chips.map((c) => c.text())).toEqual(['世界观', '人物', '大纲'])
+    // 三个标签各有自己的跳转图标，点了各跳各的会话。
+    expect(w.findAll('.handoff-route-jump')).toHaveLength(3)
+    await chips[1].trigger('click')
+    expect(onOpenSession).toHaveBeenCalledWith('s3')
+    await chips[2].trigger('click')
+    expect(onOpenSession).toHaveBeenCalledWith('s4')
+    await chips[0].trigger('click')
+    expect(onOpenSession).toHaveBeenCalledWith('s2')
+  })
+
+  it('has no jump entry on a terminal step (no next step at all)', () => {
+    seedNextStep()
+    const onOpenSession = vi.fn()
+    // n2 没有出边：没有下一步，就没有标签，也没有跳转图标。
+    const w = mountCard({ sessionId: 's2', onOpenSession })
+    expect(w.find('.handoff-route-chip').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-handoff-open-session"]').exists()).toBe(false)
   })
 })

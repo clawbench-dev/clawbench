@@ -61,6 +61,7 @@
       @load-more="handleLoadMore"
       @task-card-click="(taskId) => $emit('task-card-click', taskId)"
       @open-app="(appId) => $emit('open-app', appId)"
+      @open-session="openWorkflowNodeSession"
       @send-message="handleToolSendMessage"
       @render-flush="handleRenderFlush"
       @resume-session="handleResumeSession"
@@ -523,6 +524,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
+import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode, startPendingRun } from '@/components/workflow/api'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 
@@ -1119,6 +1121,19 @@ function selectWorkflowExecution(nodeId, name, execId) {
 function openWorkflowNode(payload) {
   if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return
   void nextTick(() => scrollBottom(true))
+}
+
+/**
+ * 交接卡上的「查看下一步」：按会话 id 找到那一步的那次执行，切到它的会话视图。
+ * 走的还是运行总览那行「进入会话」的同一条路（openWorkflowNode）。
+ */
+function openWorkflowNodeSession(sessionId) {
+  if (!sessionId) return
+  const run = workflowRun.value
+  const row = (run?.nodes ?? []).find((n) => n.sessionId === sessionId)
+  if (!row) return
+  const graphName = (run?.graph?.nodes ?? []).find((gn) => gn.id === row.nodeId)?.name
+  openWorkflowNode({ nodeId: row.nodeId, name: row.nodeName || graphName || row.nodeId, execId: row.id })
 }
 
 /** 查看这次运行冻结的工作流快照：交给宿主切到工作流页签的只读快照页。 */
@@ -2536,17 +2551,14 @@ provide('chatRender', {
   hasImagesInContent: render.hasImagesInContent,
 })
 provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => composerSessionId.value })
-// 交接卡里的「走这几条线」：边 id → 边上的显示名（label，没有就用 id）。按当前
-// 运行快照现算，取不到就是空表（卡片退回显示边 id）。
-const workflowEdgeLabels = computed(() => {
-  const out = {}
-  const edges = workflowRun.value?.graph?.edges ?? []
-  for (const e of edges) {
-    if (e?.id && e.label) out[e.id] = e.label
-  }
-  return out
-})
-provide('workflowEdgeLabels', workflowEdgeLabels)
+// 交接卡上的「走这几条线」与「查看下一步」：按节点会话 id 查它后面接哪几步。
+// 卡片是内置卡、由 CardHost 用 render() 单独挂载，宿主的 provide 它拿不到，
+// 所以走模块级表（与 speakers.ts 同一套路），运行详情一变就灌进去。
+watch(
+  workflowRun,
+  (run) => setWorkflowHandoffTargets(run),
+  { immediate: true },
+)
 // openFilePath (via open-file-overlay / open-file-manager events) already routes to
 // the correct tab (file → view, dir → browse), so this is a no-op to avoid overriding.
 provide('chatUI', { navigateToFileViewer: () => {} })

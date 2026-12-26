@@ -326,6 +326,36 @@ test.describe('Workflow P3 — handoff card', () => {
     await expect(page.getByText('收尾', { exact: true }).first()).toBeVisible({ timeout: 10000 })
   })
 
+  test('the handoff card names the next step and the chip jump icon opens that step', async ({ page }) => {
+    const name = `E2E 交接查看下一步 ${Date.now()}`
+    await createFlow(name, HANDOFF_GRAPH)
+    await startFlow(page, name)
+
+    // 先让下一步（收尾）真的跑一遍，它才有自己的会话可跳。
+    const card = page.locator('[data-role="workflow-handoff-card"]').first()
+    await expect(card).toBeVisible({ timeout: 40000 })
+    await card.locator('[data-action="workflow-handoff-submit"]').click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
+
+    // 回到「执行」那一步的会话里看这张交接卡：卡片写的是下一步的名字（收尾），不是边 id。
+    await page.locator('[data-action="workflow-open-node"]').first().click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「执行」对话/, { timeout: 15000 })
+    await expect(card.locator('.handoff-route-chip')).toContainText('收尾')
+    await expect(card.locator('.handoff-route-chip')).not.toContainText('e1')
+
+    // 跳转入口在标签里（带小跳转图标），底部没有独立的箭头按钮。
+    expect(await card.locator('.handoff-next-btn').count()).toBe(0)
+    const chip = card.locator('.handoff-route-chip.is-link')
+    await expect(chip).toBeVisible()
+    await expect(chip.locator('.handoff-route-jump')).toBeVisible()
+    await expect(chip).toHaveAttribute('title', /查看下一步|View next step/)
+    await expect(chip).toHaveAttribute('aria-label', /查看下一步|View next step/)
+
+    // 点标签跳到下一步（收尾）的会话。
+    await chip.click()
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「收尾」对话/, { timeout: 15000 })
+  })
+
   test('a node without the switch submits its handoff card automatically', async ({ page }) => {
     const name = `E2E 自动交接 ${Date.now()}`
     const g: Graph = {

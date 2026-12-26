@@ -87,6 +87,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'task-card-click', id: number): void
   (e: 'open-app', appId: string): void
+  /** 卡片里点了「进入会话」（交接卡）：带目标会话 id。 */
+  (e: 'open-session', sessionId: string): void
 }>()
 
 const { t, locale } = useI18n()
@@ -169,6 +171,8 @@ function buildBuiltinContext(): BuiltinCardContext {
     channel: String(props.block.channel || ''),
     readOnly: !!props.readOnly,
     answer: answerCard,
+    sessionId: props.sessionId || '',
+    openSession: (sessionId: string) => emit('open-session', sessionId),
     // Lend our app context: a component tree mounted with `render()` gets an
     // empty one, so `useI18n()` inside the card would throw.
     appContext: hostInstance?.appContext,
