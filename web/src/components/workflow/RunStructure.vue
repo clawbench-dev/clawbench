@@ -55,7 +55,7 @@
            顺序就是当时发生的顺序，不按图的结构折回去。
            左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
            是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
-           点卡片本身只展开/收起它的产出；进该次执行的会话走右上角「进入会话」。 -->
+           点卡片本身只展开/收起它的产出；进该次执行的会话走右上角那个图标按钮。 -->
       <div
         v-for="row in rows"
         :key="row.key"
@@ -123,11 +123,15 @@
               <div class="wf-structure-row-actions">
                 <button
                   v-if="row.sessionId"
-                  class="wf-structure-btn wf-structure-btn-small"
+                  type="button"
+                  class="wf-open-node-btn"
                   data-action="workflow-open-node"
+                  :title="t('workflow.run.openNode')"
+                  :aria-label="t('workflow.run.openNode')"
+                  v-tip
                   @click.stop="openNode(row)"
                 >
-                  {{ t('workflow.run.openNode') }}
+                  <MessageSquareText :size="14" />
                 </button>
               </div>
             </div>
@@ -351,11 +355,11 @@ function toggleOutput(key: string) {
 }
 
 function onRowClick(row: Row) {
-  // 整张卡片点击 = 展开 / 收起产出；要进节点会话点右上角「进入会话」。
+  // 整张卡片点击 = 展开 / 收起产出；要进节点会话点右上角那个图标按钮。
   if (isLongOutput(row.output)) toggleOutput(row.key)
 }
 
-/** 点输出里的链接 / 按钮（如「展开」「进入会话」）不要再触发卡片自己的展开切换。 */
+/** 点输出里的链接 / 按钮（如「展开」）不要再触发卡片自己的展开切换。 */
 function onOutputClick(event: MouseEvent) {
   const target = event.target as Element | null
   if (target?.closest('a, .md-external-link, button')) event.stopPropagation()
@@ -390,13 +394,40 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-structure-btn-small {
-  /* 节点卡片里的行内按钮（进入会话）：24dp 只是底部基准，但 11dp 字号
+  /* 节点卡片里的行内按钮：24dp 只是底部基准，但 11dp 字号
      + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
      和卡片里正文的字号保持同一视觉重量的层级。 */
   min-height: calc(28 * var(--dp));
   font-size: var(--font-size-sm);
   padding: 0 var(--space-5);
   line-height: 1.2;
+}
+
+.wf-open-node-btn {
+  /* 节点卡片右上角的「进入会话」：纯图标按钮，28dp 方形、无边框无底色、
+     图标居中，文字只在悬停提示（v-tip）与 aria-label 里。 */
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  background: none;
+  color: var(--accent-color);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-base);
+}
+
+@media (hover: hover) {
+  .wf-open-node-btn:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  }
+}
+
+.wf-open-node-btn:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  outline: none;
 }
 
 .wf-status-dot {

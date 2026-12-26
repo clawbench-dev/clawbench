@@ -92,19 +92,33 @@ describe('RunStructure row layout', () => {
     expect(rowRule).toContain('flex-direction: column')
   })
 
-  // 卡片之间要留出呼吸感，卡片内的「进入会话」按钮要抬到
-  // 28dp 高、12dp 字，不再是被挤扁的小碎块。
-  it('gives the cards breathing room and the inline buttons a 28dp touch height', () => {
+  // 卡片之间要留出呼吸感，右上角「进入会话」是纯图标按钮（28dp 方形、无边框无底色），
+  // 文字只在悬停提示（v-tip）与 aria-label 里。
+  it('gives the cards breathing room and the open-node button is an icon-only 28dp button', () => {
     const sfc = readWebFile('src/components/workflow/RunStructure.vue')
     const gapRule = sfc.match(/\.wf-timeline-gap \{[\s\S]*?\}/)?.[0] ?? ''
-    const smallBtnRule = sfc.match(/\.wf-structure-btn-small \{[\s\S]*?\}/)?.[0] ?? ''
+    const openBtnRule = sfc.match(/\.wf-open-node-btn \{[\s\S]*?\}/)?.[0] ?? ''
 
     // 过渡链路那一行上下留白（不是贴在卡片边上），左边让出轴那一列
     expect(gapRule).toContain('padding: var(--space-5) 0 var(--space-5) calc(14 * var(--dp) + var(--space-3))')
     expect(sfc).toMatch(/\.wf-timeline-gap-axis \{[\s\S]*?position: absolute;[\s\S]*?top: 0;[\s\S]*?bottom: 0;/)
-    expect(smallBtnRule).toContain('min-height: calc(28 * var(--dp))')
-    expect(smallBtnRule).toContain('font-size: var(--font-size-sm)')
-    expect(smallBtnRule).toContain('padding: 0 var(--space-5)')
+    expect(openBtnRule).toContain('width: calc(28 * var(--dp))')
+    expect(openBtnRule).toContain('height: calc(28 * var(--dp))')
+    expect(openBtnRule).toContain('border: none')
+    expect(openBtnRule).toContain('background: none')
+    // 进入会话按钮不再走旧的文字按钮类
+    expect(sfc).not.toContain('class="wf-structure-btn wf-structure-btn-small"\n                  data-action="workflow-open-node"')
+  })
+
+  it('renders the open-node button as an icon only, with the label in v-tip and aria-label', () => {
+    const wrapper = mountStructure('succeeded')
+    const btn = wrapper.find('[data-action="workflow-open-node"]')
+    expect(btn.exists()).toBe(true)
+    // 按钮里只有图标，没有可见文字
+    expect(btn.text()).toBe('')
+    expect(btn.find('svg').exists()).toBe(true)
+    expect(btn.attributes('aria-label')).toBe('workflow.run.openNode')
+    expect(btn.attributes('title')).toBe('workflow.run.openNode')
   })
 })
 
