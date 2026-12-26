@@ -17,6 +17,39 @@
     </div>
 
     <div class="wf-structure-list">
+      <!-- 用户输入：用户这次运行时自己输入的那段话，单独一张卡片排在时间轴最前面。
+           样式与节点卡片区分（强调色淡底 + 强调色边框 + 图标标签），但同样落在轴上。 -->
+      <div v-if="hasInput" class="wf-timeline-item wf-input-item" data-role="workflow-input-card">
+        <div class="wf-timeline-row">
+          <div class="wf-timeline-axis" aria-hidden="true">
+            <span class="wf-timeline-line is-empty"></span>
+            <span class="wf-timeline-dot is-input"></span>
+            <span class="wf-timeline-line"></span>
+          </div>
+          <div class="wf-input-card">
+            <div class="wf-input-card-head">
+              <MessageSquareText :size="12" class="wf-input-card-icon" />
+              <span class="wf-input-card-label">{{ t('workflow.run.userInput') }}</span>
+            </div>
+            <div class="wf-input-card-body" :class="{ 'is-collapsed': isInputCollapsed }">{{ run.input }}</div>
+            <button
+              v-if="isLongOutput(run.input)"
+              class="wf-output-toggle"
+              data-action="workflow-toggle-input"
+              @click="inputExpanded = !inputExpanded"
+            >
+              {{ inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <!-- 用户输入卡片和第一步之间留出跟节点卡片之间一样的空隙，轴上的竖线从这段空隙
+           贯穿过去（没有圆环和链路标签，只是把两张卡片拉开、轴不断）。 -->
+      <div v-if="hasInput && rows.length" class="wf-timeline-gap wf-input-gap" aria-hidden="true">
+        <div class="wf-timeline-gap-axis">
+          <span class="wf-timeline-gap-line"></span>
+        </div>
+      </div>
       <!-- **一条直线的时间轴：只按真实执行发生的先后排**（服务端按 started_at 排好序，
            这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
            顺序就是当时发生的顺序，不按图的结构折回去。
@@ -45,6 +78,7 @@
           <!-- 左边的轴：圆点对着卡片垂直中央，上半段是来路、下半段是去路。 -->
           <div class="wf-timeline-axis" aria-hidden="true">
             <span v-if="row.link" class="wf-timeline-line" :data-tone="row.link.tone"></span>
+            <span v-else-if="hasInput" class="wf-timeline-line"></span>
             <span v-else class="wf-timeline-line is-empty"></span>
             <span class="wf-timeline-dot" :data-tone="runStatusTone(row.status)"></span>
             <span v-if="row.nextTone" class="wf-timeline-line" :data-tone="row.nextTone"></span>
@@ -136,7 +170,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
+import { CheckCircle2, CircleMinus, MessageSquareText, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
@@ -239,6 +273,11 @@ const { onScroll } = useStickToBottom(rootRef, () => {
   const last = rows.value[rows.value.length - 1]
   return `${rows.value.length}:${last?.key ?? ''}:${last?.status ?? ''}:${last?.output.length ?? 0}`
 })
+
+/** 用户这次运行自己输入的提示词（初始提示词卡片）。空串就不画那张卡。 */
+const hasInput = computed(() => (props.run.input ?? '').trim() !== '')
+const inputExpanded = ref(false)
+const isInputCollapsed = computed(() => isLongOutput(props.run.input ?? '') && !inputExpanded.value)
 
 /** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */
 function linkText(link: TimelineLink): string {
@@ -431,6 +470,52 @@ function onOutputClick(event: MouseEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 用户输入卡片：用户自己输入的那段话，排在时间轴最前面。
+   样式与节点卡片区分开——强调色淡底 + 强调色边框，左边轴上的圆点也用强调色。 */
+.wf-input-card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-secondary));
+}
+
+.wf-input-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--accent-color);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.wf-input-card-icon {
+  flex: none;
+}
+
+.wf-input-card-body {
+  font-size: var(--font-size-xs);
+  color: var(--text-primary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wf-input-card-body.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.wf-timeline-dot.is-input {
+  background: var(--accent-color);
 }
 
 .wf-structure-row.has-expandable-output {

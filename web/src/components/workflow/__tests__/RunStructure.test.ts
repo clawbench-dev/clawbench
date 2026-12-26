@@ -211,6 +211,52 @@ describe('RunStructure output rendering', () => {
   })
 })
 
+describe('RunStructure initial prompt card', () => {
+  // 用户这次运行自己输入的提示词：排在时间轴最前面的一张独立卡片，样式与节点卡片区分。
+  it('puts the run input as its own card at the head of the timeline', () => {
+    const run = runWith('succeeded')
+    run.input = '把这份周报整理成一页要点'
+    const wrapper = mount(RunStructure, { props: { run } })
+    const card = wrapper.find('[data-role="workflow-input-card"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('把这份周报整理成一页要点')
+    expect(card.find('.wf-input-card').exists()).toBe(true)
+    // 卡上有自己的标签与强调色圆点，跟节点卡片分得开
+    expect(card.find('.wf-input-card-label').text()).toBe('workflow.run.userInput')
+    expect(card.find('.wf-timeline-dot.is-input').exists()).toBe(true)
+    // 它是时间轴的第一项：后面才是节点卡片
+    const firstItem = wrapper.find('.wf-timeline-item')
+    expect(firstItem.attributes('data-role')).toBe('workflow-input-card')
+    expect(wrapper.findAll('.wf-structure-row').length).toBe(1)
+    // 卡片和第一步之间留出和节点卡片之间一样的空隙（复用 .wf-timeline-gap 的上下留白），
+    // 轴上的竖线从这段空隙里贯穿过去，不能两张卡片贴着。
+    const gap = wrapper.find('.wf-input-gap')
+    expect(gap.exists()).toBe(true)
+    expect(gap.find('.wf-timeline-gap-line').exists()).toBe(true)
+    expect(firstItem.element.nextElementSibling).toBe(gap.element)
+  })
+
+  it('omits the card when the run has no input', () => {
+    const wrapper = mountStructure('succeeded')
+    expect(wrapper.find('[data-role="workflow-input-card"]').exists()).toBe(false)
+  })
+
+  // 长提示词默认折叠 4 行，可展开/收起。
+  it('collapses a long input with an expand toggle', async () => {
+    const run = runWith('succeeded')
+    run.input = Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行要求`).join('\n')
+    const wrapper = mount(RunStructure, { props: { run } })
+    const body = () => wrapper.find('.wf-input-card-body')
+    expect(body().classes()).toContain('is-collapsed')
+    const toggle = wrapper.find('[data-action="workflow-toggle-input"]')
+    expect(toggle.exists()).toBe(true)
+    await toggle.trigger('click')
+    expect(body().classes()).not.toContain('is-collapsed')
+    await toggle.trigger('click')
+    expect(body().classes()).toContain('is-collapsed')
+  })
+})
+
 describe('RunStructure lists every execution in time order', () => {
   // 环路里同一个节点跑几遍就列几行，顺序就是当时发生的顺序（服务端已按
   // started_at 排好序，前端不重排、不按节点合并）。

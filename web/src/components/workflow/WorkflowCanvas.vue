@@ -682,8 +682,18 @@ async function collectIssues(): Promise<CheckIssue[]> {
   const out: CheckIssue[] = []
   const graph = currentGraph.value
   const hasIncoming = new Set(graph.edges.map((e) => e.to))
-  if (!graph.nodes.some((n) => !hasIncoming.has(n.id))) {
+  const entries = graph.nodes.filter((n) => !hasIncoming.has(n.id))
+  if (entries.length === 0) {
     out.push({ message: t('workflow.check.noEntry'), kind: 'structure' })
+  } else if (entries.length > 1) {
+    // 入口节点必须只有一个：多个入口会同时就绪、并行开跑，没有唯一的起点。
+    for (const n of entries) {
+      out.push({
+        nodeId: n.id,
+        message: t('workflow.check.multipleEntry', { name: n.name || n.id, count: entries.length }),
+        kind: 'structure',
+      })
+    }
   }
   // 同一对节点同方向只允许一条边：画布挡了拖线，但旧图/导入数据也可能带重复的，
   // 在本地检查里也报一次，别等到保存被服务端打回才知道。

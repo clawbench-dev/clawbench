@@ -92,6 +92,20 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
+			// 入口节点必须恰好一个：两个入口会同时就绪、并行开跑，没有唯一起点。
+			name: "多个入口节点",
+			g: Graph{
+				Version: 1,
+				Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+				Edges:   []Edge{edge("e1", "b", "c")},
+			},
+			check: func(t *testing.T, issues []Issue) {
+				require.NotEmpty(t, issues)
+				assert.Contains(t, msgs(issues), "只能有一个入口节点")
+				assert.Contains(t, msgs(issues), "a、b")
+			},
+		},
+		{
 			name: "节点不可达",
 			g: func() Graph {
 				// 一条与入口不相连的环：island1↔island2 互指，都有入边但走不到。

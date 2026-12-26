@@ -185,7 +185,8 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	issues := make([]Issue, 0, 2)
 	idx := newNodeIndex(g)
 
-	// 入口节点 = 没有入边。至少一个。
+	// 入口节点 = 没有入边。**必须恰好一个**：多个入口会同时就绪、并行开跑，
+	// 用户输入也会被多条线同时消费，流程没有唯一的起点。多入口直接拒绝。
 	var entries []string
 	for _, id := range idx.nodeID {
 		if len(idx.in[id]) == 0 {
@@ -195,6 +196,9 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	if len(entries) == 0 {
 		add("", "", "至少需要一个入口节点（没有入边的节点）")
 		return issues
+	}
+	if len(entries) > 1 {
+		add("", "", "只能有一个入口节点（没有入边的节点），现在有 %d 个：%s", len(entries), strings.Join(entries, "、"))
 	}
 
 	// 所有节点从入口可达。

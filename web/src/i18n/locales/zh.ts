@@ -8280,6 +8280,7 @@ export default {
       structure: '结构',
       config: '配置',
       noEntry: '至少需要一个入口节点（没有入边的节点）',
+      multipleEntry: '只能有一个入口节点，现在有 {count} 个（「{name}」也是入口）',
       duplicateEdge: '从「{from}」到「{to}」已经有连线了，同一对节点之间只能有一条同方向的线',
       missingAgent: '「{name}」还没选专家',
       missingPrompt: '「{name}」的提示词是空的',
@@ -8438,6 +8439,7 @@ export default {
       linkLoop: '循环回边',
       linkNext: '下一步',
       linkAfterFail: '失败后继续',
+      userInput: '用户输入',
     },
   },
 } as const

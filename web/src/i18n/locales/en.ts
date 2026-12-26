@@ -8265,6 +8265,7 @@ export default {
       structure: 'Structure',
       config: 'Config',
       noEntry: 'At least one entry node is required (a node with no incoming edge)',
+      multipleEntry: 'Only one entry node is allowed — found {count} (“{name}” is also an entry)',
       duplicateEdge: '“{from}” → “{to}” already has a connection — only one edge per direction is allowed',
       missingAgent: '"{name}" has no agent selected',
       missingPrompt: '"{name}" has an empty prompt',
@@ -8423,6 +8424,7 @@ export default {
       linkLoop: 'Loop back',
       linkNext: 'Next step',
       linkAfterFail: 'Continued after failure',
+      userInput: 'User input',
     },
   },
 } as const
