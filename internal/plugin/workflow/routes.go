@@ -429,12 +429,7 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 		writeWorkflowError(w, r, err)
 		return
 	}
-	if name != wf.Name {
-		// 流程改名了：这条流程的运行会话 / 节点会话标题里带着旧流程名，一起换掉
-		// （手动改名与自动改名同一口径，否则会话列表还显示旧名）。
-		renameWorkflowSessions(wf.ID, wf.Name, name)
-		broadcastWorkflowTitleUpdate(wf.ID, name)
-	}
+	workflowRenamed(wf.ID, wf.Name, name)
 	got, err := getWorkflow(wf.ID)
 	if err != nil || got == nil {
 		writeWorkflowError(w, r, err)

@@ -171,10 +171,19 @@ func autoRenameWorkflow(workflowID, input string) {
 		// 模型思考期间用户把名字改了：用户的选择优先。
 		return
 	}
-	broadcastWorkflowTitleUpdate(workflowID, name)
-	// 这条流程的运行会话、节点会话标题里都带着流程名（「旧流程名 · 第 N 次」/
-	// 「旧流程名 · 节点名」）：一起改掉，否则会话列表里看到的还是旧名。
-	renameWorkflowSessions(workflowID, oldName, name)
+	workflowRenamed(workflowID, oldName, name)
+}
+
+// workflowRenamed 是流程改名后的统一收尾（自动改名与手动改名共用一处）：
+// 把这条流程的运行会话（「流程名 · 第 N 次」）与节点会话（「流程名 · 节点名」）
+// 标题里的旧流程名前缀换成新名，并广播 workflow_title_update 让列表与画布跟上。
+// 改名本身（写 workflows.name）由各自调用方负责。
+func workflowRenamed(workflowID, oldName, newName string) {
+	if oldName == newName {
+		return
+	}
+	renameWorkflowSessions(workflowID, oldName, newName)
+	broadcastWorkflowTitleUpdate(workflowID, newName)
 }
 
 // renameWorkflowSessions 把这条流程所有运行会话与节点会话标题里的旧流程名换成新名。

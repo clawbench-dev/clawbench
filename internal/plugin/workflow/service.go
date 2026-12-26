@@ -124,13 +124,6 @@ func CreateRun(p StartParams) (*Run, error) {
 	if err := insertRun(run); err != nil {
 		return nil, err
 	}
-	// 第一次带输入的运行：按用户这段输入自动给流程起名（名字还是占位才改，
-	// 用户手动改过名 / 复制副本 / 应用自带的流程跳过；模型没配或失败保持原名）。
-	// 不限「必须是第一次」：上一版错锁成 custom 的旧流程解锁后再跑一次也能改名，
-	// 名字一旦变成 auto/custom 就永远不会再改。
-	if strings.TrimSpace(p.Input) != "" {
-		ScheduleAutoRenameAfterFirstRun(wf, p.Input)
-	}
 	return run, nil
 }
 
@@ -189,6 +182,14 @@ func StartRun(run *Run) {
 			emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("运行开始 · 输入「%s」", clipText(run.Input, 200)))
 			emitUser(runProjectPath(run), run.SessionID, run.Input)
 		}
+		// 带输入的运行开跑前按这段输入给流程起名——唯一的触发点（手动运行、
+		// 定时运行、直接带输入创建都走 StartRun）。名字还是占位才改，已是
+		// auto/custom 或应用自带的流程由 ScheduleAutoRenameAfterFirstRun 自己跳过。
+		if strings.TrimSpace(run.Input) != "" {
+			if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil {
+				ScheduleAutoRenameAfterFirstRun(wf, run.Input)
+			}
+		}
 	}
 	stopWaitTimeout(run.ID)
 	resumeClock(run)
@@ -232,12 +233,6 @@ func StartRunWithInput(runID, input string) error {
 			return err
 		}
 		run.Input = in
-		// 按这段输入自动给流程起名（与 CreateRun 直接带输入开始时同一口径）。
-		// 手动运行现在都是先 pending、在这里才拿到输入，所以这里是自动改名的
-		// 主路径；名字已是 auto/custom 时 ScheduleAutoRenameAfterFirstRun 自己跳过。
-		if wf, werr := getWorkflow(run.WorkflowID); werr == nil && wf != nil {
-			ScheduleAutoRenameAfterFirstRun(wf, in)
-		}
 	}
 	StartRun(run)
 	return nil
