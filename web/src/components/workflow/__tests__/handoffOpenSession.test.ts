@@ -20,20 +20,21 @@ const LIST = readWebFile('src/components/chat/ChatMessageList.vue')
 const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
 
 describe('handoff card → 查看下一步', () => {
-  it('HandoffCard puts a jump icon inside each next-step chip and jumps to THAT step', () => {
-    // 跳转入口就在「走这几条线」那排标签里，没有独立的箭头按钮。
-    expect(HANDOFF).toMatch(/class="handoff-route-chip is-link"[\s\S]{0,400}data-action="workflow-handoff-open-session"/)
-    expect(HANDOFF).toMatch(/data-action="workflow-handoff-open-session"[\s\S]{0,400}class="handoff-route-jump"/)
+  it('HandoffCard puts a next-step text link in the footer and jumps to THAT step', () => {
+    // 下一步是底部条里的文字链接（不是胶囊按钮、也没有独立的箭头按钮）。
+    expect(HANDOFF).toMatch(/class="handoff-next-link"[\s\S]{0,400}data-action="workflow-handoff-open-session"/)
+    expect(HANDOFF).toMatch(/data-action="workflow-handoff-open-session"[\s\S]{0,400}class="handoff-next-jump"/)
     expect(HANDOFF).not.toMatch(/handoff-next-btn/)
-    expect(HANDOFF).not.toMatch(/class="handoff-actions"[\s\S]{0,400}workflow-handoff-open-session/)
-    // 说明文字在 aria-label 与 title（v-tip 取 title）；标签里显示的是下一步名字。
+    expect(HANDOFF).not.toMatch(/handoff-route-chip/)
+    expect(HANDOFF).toMatch(/class="handoff-foot"/)
+    // 说明文字在 aria-label 与 title（v-tip 取 title）；链接里显示的是下一步名字。
     expect(HANDOFF).toMatch(/:title="t\('workflow\.handoff\.openNext'\)"/)
     expect(HANDOFF).toMatch(/:aria-label="t\('workflow\.handoff\.openNext'\)"/)
-    expect(HANDOFF).toMatch(/<span class="handoff-route-name">\{\{ s\.name \}\}<\/span>/)
-    // 每个标签点了跳它自己那一步的会话（并行时各跳各的）。
+    expect(HANDOFF).toMatch(/<span class="handoff-next-name">\{\{ s\.name \}\}<\/span>/)
+    // 每条链接点了跳它自己那一步的会话（并行时各跳各的）。
     expect(HANDOFF).toMatch(/@click="openStep\(s\.sessionId\)"/)
     expect(HANDOFF).toMatch(/props\.onOpenSession\?\.\(sessionId\)/)
-    // 下一步还没跑过（没有会话 id）/ 没接回调时标签只显示名字、不可点。
+    // 下一步还没跑过（没有会话 id）/ 没接回调时只显示名字、不可点（灰字无下划线）。
     expect(HANDOFF).toMatch(/v-if="s\.sessionId && canOpen"/)
     expect(HANDOFF).toMatch(/const nextSteps = computed\(\(\) => handoffNextFor\(props\.sessionId, props\.routes\)\)/)
   })

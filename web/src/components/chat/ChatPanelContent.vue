@@ -2620,7 +2620,7 @@ provide('chatRender', {
   hasImagesInContent: render.hasImagesInContent,
 })
 provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionId: () => composerSessionId.value })
-// 交接卡上的「走这几条线」与「查看下一步」：按节点会话 id 查它后面接哪几步。
+// 交接卡底部「下一步」链接与「查看下一步」：按节点会话 id 查它后面接哪几步。
 // 卡片是内置卡、由 CardHost 用 render() 单独挂载，宿主的 provide 它拿不到，
 // 所以走模块级表（与 speakers.ts 同一套路），运行详情一变就灌进去。
 watch(

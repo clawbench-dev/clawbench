@@ -8153,7 +8153,7 @@ export default {
       submitted: 'Submitted',
       sending: 'Submitting…',
       failed: 'Could not submit, please retry',
-      routesLabel: 'Goes to',
+      nextStep: 'Next step',
       expired: 'Expired',
       cancelled: 'Cancelled',
     },

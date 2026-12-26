@@ -8168,7 +8168,7 @@ export default {
       submitted: '已提交',
       sending: '提交中…',
       failed: '提交失败，请重试',
-      routesLabel: '走这几条线',
+      nextStep: '下一步',
       expired: '已过期',
       cancelled: '已作废',
     },

@@ -57,7 +57,7 @@ const i18n = createI18n({
           submitted: '已提交',
           sending: '提交中…',
           failed: '提交失败，请重试',
-          routesLabel: '走这几条线',
+          nextStep: '下一步',
           expired: '已过期',
           cancelled: '已作废',
         },
@@ -84,9 +84,22 @@ describe('HandoffCard', () => {
   it('names the next step by its node name, not by the edge id', () => {
     seedNextStep()
     const w = mountCard({ sessionId: 's1', routes: ['e1'] })
-    const chips = w.findAll('.handoff-route-chip').map((c) => c.text())
-    expect(chips).toEqual(['评审'])
+    const links = w.findAll('.handoff-next-link').map((c) => c.text())
+    expect(links).toEqual(['评审'])
     expect(w.text()).not.toContain('e1')
+    // 「走这几条线」改成「下一步」。
+    expect(w.find('.handoff-next-label').text()).toBe('下一步')
+    expect(w.text()).not.toContain('走这几条线')
+  })
+
+  it('puts the next-step link in the card footer, not in the body', () => {
+    seedNextStep()
+    const w = mountCard({ sessionId: 's1', routes: ['e1'], onOpenSession: vi.fn() })
+    // 下一步在底部条里，正文区只剩交接内容。
+    expect(w.find('.handoff-foot .handoff-next-link').exists()).toBe(true)
+    expect(w.find('.handoff-body .handoff-next-link').exists()).toBe(false)
+    // 提交按钮也在底部条里。
+    expect(w.find('.handoff-foot [data-action="workflow-handoff-submit"]').exists()).toBe(true)
   })
 
   it('submits the single "submit" answer and then shows 已提交', async () => {
@@ -135,7 +148,7 @@ describe('HandoffCard', () => {
   it('shows no route chips for a terminal step (no outgoing edges)', () => {
     seedNextStep()
     const w = mountCard({ sessionId: 's2' })
-    expect(w.find('.handoff-route-chip').exists()).toBe(false)
+    expect(w.find('.handoff-next-link').exists()).toBe(false)
   })
 
   it('never submits when read-only', async () => {
@@ -149,30 +162,31 @@ describe('HandoffCard', () => {
     seedNextStep()
     const onOpenSession = vi.fn()
 
-    // 没接回调 / 下一步还没有会话 id（还没跑过）→ 标签只显示名字，不可点。
+    // 没接回调 / 下一步还没有会话 id（还没跑过）→ 只显示名字（灰字），不可点。
     expect(mountCard({ sessionId: 's1', routes: ['e1'] }).find('[data-action="workflow-handoff-open-session"]').exists()).toBe(false)
 
     const w = mountCard({ sessionId: 's1', routes: ['e1'], onOpenSession })
-    // 底部没有独立的箭头按钮了。
+    // 下一步是底部条里的文字链接，不是独立的箭头按钮。
     expect(w.find('.handoff-next-btn').exists()).toBe(false)
-    expect(w.find('.handoff-actions [data-action="workflow-handoff-open-session"]').exists()).toBe(false)
+    expect(w.find('.handoff-foot [data-action="workflow-handoff-open-session"]').exists()).toBe(true)
 
-    const chip = w.find('.handoff-route-chip.is-link')
+    const chip = w.find('.handoff-next-link')
     expect(chip.exists()).toBe(true)
     expect(chip.attributes('data-action')).toBe('workflow-handoff-open-session')
     expect(chip.text()).toBe('评审')
-    // 标签里带一颗跳转图标，说明文字在 aria-label / title（v-tip 取 title）。
-    expect(chip.find('.handoff-route-jump').exists()).toBe(true)
+    // 链接里带一颗跳转箭头，说明文字在 aria-label / title（v-tip 取 title）。
+    expect(chip.find('.handoff-next-jump').exists()).toBe(true)
     expect(chip.attributes('aria-label')).toBe('查看下一步')
     expect(chip.attributes('title')).toBe('查看下一步')
-    // 在「走这几条线」那一排里。
-    expect(chip.element.parentElement?.classList.contains('handoff-routes')).toBe(true)
+    // 在底部条的「下一步」那一排里，左边还有「下一步」字样。
+    expect(chip.element.parentElement?.classList.contains('handoff-next')).toBe(true)
+    expect(w.find('.handoff-foot .handoff-next-label').text()).toBe('下一步')
     await chip.trigger('click')
     expect(onOpenSession).toHaveBeenCalledWith('s2')
 
     // 已经提交过的卡片上入口仍在。
     const settled = mountCard({ sessionId: 's1', routes: ['e1'], onOpenSession, state: 'settled' })
-    expect(settled.find('.handoff-route-chip.is-link').exists()).toBe(true)
+    expect(settled.find('.handoff-next-link').exists()).toBe(true)
   })
 
   it('parallel next steps each get their own jump icon and jump to their own session', async () => {
@@ -204,10 +218,10 @@ describe('HandoffCard', () => {
     const onOpenSession = vi.fn()
     // 卡里没写 routes：三条无条件出边都会走（并行）。
     const w = mountCard({ sessionId: 's1', routes: [], onOpenSession })
-    const chips = w.findAll('.handoff-route-chip.is-link')
+    const chips = w.findAll('.handoff-next-link')
     expect(chips.map((c) => c.text())).toEqual(['世界观', '人物', '大纲'])
-    // 三个标签各有自己的跳转图标，点了各跳各的会话。
-    expect(w.findAll('.handoff-route-jump')).toHaveLength(3)
+    // 三条链接各有自己的跳转箭头，点了各跳各的会话。
+    expect(w.findAll('.handoff-next-jump')).toHaveLength(3)
     await chips[1].trigger('click')
     expect(onOpenSession).toHaveBeenCalledWith('s3')
     await chips[2].trigger('click')
@@ -221,7 +235,7 @@ describe('HandoffCard', () => {
     const onOpenSession = vi.fn()
     // n2 没有出边：没有下一步，就没有标签，也没有跳转图标。
     const w = mountCard({ sessionId: 's2', onOpenSession })
-    expect(w.find('.handoff-route-chip').exists()).toBe(false)
+    expect(w.find('.handoff-next-link').exists()).toBe(false)
     expect(w.find('[data-action="workflow-handoff-open-session"]').exists()).toBe(false)
   })
 })

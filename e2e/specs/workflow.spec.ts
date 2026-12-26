@@ -326,7 +326,7 @@ test.describe('Workflow P3 — handoff card', () => {
     await expect(page.getByText('收尾', { exact: true }).first()).toBeVisible({ timeout: 10000 })
   })
 
-  test('the handoff card names the next step and the chip jump icon opens that step', async ({ page }) => {
+  test('the handoff card names the next step and the footer link opens that step', async ({ page }) => {
     const name = `E2E 交接查看下一步 ${Date.now()}`
     await createFlow(name, HANDOFF_GRAPH)
     await startFlow(page, name)
@@ -340,19 +340,20 @@ test.describe('Workflow P3 — handoff card', () => {
     // 回到「执行」那一步的会话里看这张交接卡：卡片写的是下一步的名字（收尾），不是边 id。
     await page.locator('[data-action="workflow-open-node"]').first().click()
     await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「执行」对话/, { timeout: 15000 })
-    await expect(card.locator('.handoff-route-chip')).toContainText('收尾')
-    await expect(card.locator('.handoff-route-chip')).not.toContainText('e1')
+    await expect(card.locator('.handoff-next-link')).toContainText('收尾')
+    await expect(card.locator('.handoff-next-link')).not.toContainText('e1')
 
-    // 跳转入口在标签里（带小跳转图标），底部没有独立的箭头按钮。
+    // 跳转入口在底部条的「下一步」文字链接里（带小跳转箭头），没有独立的箭头按钮。
     expect(await card.locator('.handoff-next-btn').count()).toBe(0)
-    const chip = card.locator('.handoff-route-chip.is-link')
-    await expect(chip).toBeVisible()
-    await expect(chip.locator('.handoff-route-jump')).toBeVisible()
-    await expect(chip).toHaveAttribute('title', /查看下一步|View next step/)
-    await expect(chip).toHaveAttribute('aria-label', /查看下一步|View next step/)
+    await expect(card.locator('.handoff-foot .handoff-next-label')).toHaveText(/下一步|Next step/)
+    const link = card.locator('.handoff-next-link')
+    await expect(link).toBeVisible()
+    await expect(link.locator('.handoff-next-jump')).toBeVisible()
+    await expect(link).toHaveAttribute('title', /查看下一步|View next step/)
+    await expect(link).toHaveAttribute('aria-label', /查看下一步|View next step/)
 
-    // 点标签跳到下一步（收尾）的会话。
-    await chip.click()
+    // 点链接跳到下一步（收尾）的会话。
+    await link.click()
     await expect(page.locator('.wf-run-status-text')).toHaveText(/正在与「收尾」对话/, { timeout: 15000 })
   })
 

@@ -16,41 +16,41 @@
       <!-- 交接内容按 Markdown 渲染（与结构视图 / 聊天同一个渲染管线）。 -->
       <!-- eslint-disable-next-line vue/no-v-html -->
       <div class="handoff-content markdown-body" v-html="contentHtml"></div>
+      <div v-if="error" class="handoff-error">{{ error }}</div>
+    </div>
 
-      <!-- 「走这几条线」：写的是下一步的名字（节点名），不是边 id。每个标签自带一个
-           小跳转图标，点了进那一步的会话（并行的下一步各跳各的）。 -->
-      <div v-if="nextSteps.length" class="handoff-routes" data-role="workflow-handoff-routes">
-        <span class="handoff-routes-label">{{ t('workflow.handoff.routesLabel') }}</span>
+    <!-- 底部条：左边是「下一步」文字链接（写的是下一步的节点名，不是边 id），
+         右边是「提交到下一步」/ 状态字。下一步故意做成下划线文字链接，不是
+         胶囊按钮——跟右边的圆角主按钮一眼分得开。 -->
+    <div class="handoff-foot">
+      <div v-if="nextSteps.length" class="handoff-next" data-role="workflow-handoff-routes">
+        <span class="handoff-next-label">{{ t('workflow.handoff.nextStep') }}</span>
         <template v-for="s in nextSteps" :key="s.edgeId">
           <button
             v-if="s.sessionId && canOpen"
             type="button"
-            class="handoff-route-chip is-link"
+            class="handoff-next-link"
             data-action="workflow-handoff-open-session"
             :title="t('workflow.handoff.openNext')"
             :aria-label="t('workflow.handoff.openNext')"
             v-tip
             @click="openStep(s.sessionId)"
           >
-            <span class="handoff-route-name">{{ s.name }}</span>
-            <ArrowUpRight :size="12" class="handoff-route-jump" />
+            <span class="handoff-next-name">{{ s.name }}</span>
+            <ArrowUpRight :size="13" class="handoff-next-jump" />
           </button>
-          <span v-else class="handoff-route-chip">{{ s.name }}</span>
+          <span v-else class="handoff-next-link is-static">{{ s.name }}</span>
         </template>
       </div>
-
-      <div class="handoff-actions">
-        <span v-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
-        <button
-          v-else
-          type="button"
-          class="handoff-submit fbtn fbtn-primary"
-          data-action="workflow-handoff-submit"
-          :disabled="readOnly || submitting"
-          @click="submit"
-        >{{ submitting ? t('workflow.handoff.sending') : t('workflow.handoff.submit') }}</button>
-      </div>
-      <div v-if="error" class="handoff-error">{{ error }}</div>
+      <span v-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
+      <button
+        v-else
+        type="button"
+        class="handoff-submit fbtn fbtn-primary"
+        data-action="workflow-handoff-submit"
+        :disabled="readOnly || submitting"
+        @click="submit"
+      >{{ submitting ? t('workflow.handoff.sending') : t('workflow.handoff.submit') }}</button>
     </div>
   </div>
 </template>
@@ -203,58 +203,77 @@ async function submit(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
-.handoff-routes {
+/* 底部条：浅底色 + 上边线，左侧下一步链接、右侧提交按钮。 */
+.handoff-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  background: color-mix(in srgb, var(--handoff-accent) 10%, var(--bg-primary, #fff));
+  border-top: 1px solid color-mix(in srgb, var(--handoff-accent) 22%, var(--border-color, #dee2e6));
+}
+
+.handoff-next {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  margin-right: auto;
 }
 
-.handoff-routes-label {
+.handoff-next-label {
   font-size: var(--font-size-xs);
-  color: var(--text-secondary, inherit);
+  font-weight: var(--font-weight-semibold);
+  color: color-mix(in srgb, var(--handoff-accent) 70%, var(--text-muted, #999));
+  white-space: nowrap;
 }
 
-.handoff-route-chip {
-  padding: 1px var(--space-3);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--handoff-accent) 12%, transparent);
-  color: var(--handoff-accent-text);
-  font-size: var(--font-size-xs);
-}
-
-/* 下一步标签可点（带小跳转图标）：同一颗胶囊，只多一个手型与悬停底色。 */
-.handoff-route-chip.is-link {
+/* 下一步：下划线文字链接（不是胶囊按钮），带一颗小跳转箭头。 */
+.handoff-next-link {
   display: inline-flex;
   align-items: center;
-  gap: calc(3 * var(--dp));
+  gap: calc(2 * var(--dp));
+  padding: 0;
   border: none;
-  cursor: pointer;
+  border-radius: 0;
+  background: transparent;
+  color: var(--handoff-accent-text);
   font-family: inherit;
-  line-height: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight, 1.4);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--handoff-accent) 45%, transparent);
+  cursor: pointer;
+  transition: color var(--duration-base) ease, text-decoration-color var(--duration-base) ease;
 }
 
 @media (hover: hover) {
-  .handoff-route-chip.is-link:hover {
-    background: color-mix(in srgb, var(--handoff-accent) 22%, transparent);
+  .handoff-next-link:hover {
+    color: color-mix(in srgb, var(--handoff-accent) 75%, #000);
+    text-decoration-color: currentColor;
   }
 }
 
-.handoff-route-chip.is-link:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--handoff-accent) 60%, transparent);
-  outline-offset: 1px;
+.handoff-next-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--handoff-accent) 50%, transparent);
+  outline-offset: 2px;
 }
 
-.handoff-route-jump {
+/* 不能点（下一步还没跑过 / 没接回调 / 分享页）：灰字、无下划线、不带箭头。 */
+.handoff-next-link.is-static {
+  color: var(--text-muted, #999);
+  text-decoration: none;
+  cursor: default;
+}
+
+.handoff-next-jump {
   flex: none;
   opacity: 0.75;
-}
-
-.handoff-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 
 .handoff-state {
