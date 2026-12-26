@@ -14,28 +14,22 @@ export interface TodoItem {
   detail: string
   status: 'open' | 'done'
   dueDate: string
+  /** 作用域：project（只属于当前项目）/ global（所有项目都能看到）。 */
+  scope: 'project' | 'global'
   createdAt: string
   updatedAt: string
   doneAt: string
 }
-
-/** 「全部项目」的哨兵值（跟通知中心一致）。 */
-export const ALL_PROJECTS = ''
 
 const items = ref<TodoItem[]>([])
 const openCount = ref(0)
 const loading = ref(false)
 const error = ref('')
 
-/** 当前筛选：项目路径（空 = 全部项目）、状态（open/done）、搜索词。 */
-const filterProject = ref<string>(store.state.projectRoot || ALL_PROJECTS)
-/** 用户手动选过项目筛选（含「全部项目」）后，就不再跟随当前项目自动切。 */
-let projectPickedByUser = false
+/** 状态筛选与搜索词（项目范围跟着当前项目走，没有项目筛选）。 */
 const filterStatus = ref<'open' | 'done'>('open')
 const searchQuery = ref('')
 
-const projectOptions = ref<{ id: number; path: string }[]>([])
-let projectsLoaded = false
 let loadSeq = 0
 
 interface TodosResponse {
@@ -74,15 +68,11 @@ export function _resetTodosForTest(): void {
   openCount.value = 0
   loading.value = false
   error.value = ''
-  filterProject.value = ALL_PROJECTS
   filterStatus.value = 'open'
   searchQuery.value = ''
-  projectOptions.value = []
-  projectsLoaded = false
   loadSeq = 0
   pendingFocusId = null
   mountedPanels = 0
-  projectPickedByUser = false
 }
 
 export function useTodos() {
@@ -92,7 +82,8 @@ export function useTodos() {
     error.value = ''
     try {
       const params = new URLSearchParams()
-      if (filterProject.value) params.set('project', filterProject.value)
+      const project = store.state.projectRoot
+      if (project) params.set('project', project)
       const q = searchQuery.value.trim()
       if (q) {
         params.set('q', q)
@@ -105,7 +96,7 @@ export function useTodos() {
       items.value = data.items ?? []
       // 角标口径是「当前项目的未完成数」：只有当前列表正是「当前项目 + 未完成」
       // 时响应里的 openCount 才是那个数；其它筛选下另外去拉一次（见 loadOpenCount）。
-      if (store.state.projectRoot && filterProject.value === store.state.projectRoot && !q && filterStatus.value === 'open') {
+      if (project && !q && filterStatus.value === 'open') {
         openCount.value = data.openCount ?? 0
         store.state.todoOpenCount = openCount.value
       }
@@ -118,7 +109,7 @@ export function useTodos() {
     }
   }
 
-  /** 只刷页签角标：当前项目的未完成条数。 */
+  /** 只刷页签角标：当前项目的未完成条数（含全局待办）。 */
   async function loadOpenCount() {
     try {
       const project = store.state.projectRoot
@@ -138,7 +129,7 @@ export function useTodos() {
     await Promise.all([load(), loadOpenCount()])
   }
 
-  async function patchTodo(id: number, patch: Partial<Pick<TodoItem, 'title' | 'detail' | 'status' | 'dueDate'>>) {
+  async function patchTodo(id: number, patch: Partial<Pick<TodoItem, 'title' | 'detail' | 'status' | 'dueDate' | 'scope'>>) {
     await apiPatch(`/api/todos/${id}`, patch)
     await Promise.all([load(), loadOpenCount()])
   }
@@ -146,34 +137,6 @@ export function useTodos() {
   async function deleteTodo(id: number) {
     await apiDelete(`/api/todos/${id}`)
     await Promise.all([load(), loadOpenCount()])
-  }
-
-  async function loadProjects() {
-    if (projectsLoaded) return
-    projectsLoaded = true
-    try {
-      const data = await apiGet<{ projects?: { id: number; path?: string }[] }>('/api/projects/list')
-      projectOptions.value = (data.projects ?? [])
-        .filter((p) => !!p.path)
-        .map((p) => ({ id: p.id, path: p.path as string }))
-    } catch (err) {
-      appLog.w(TAG, 'loadProjects failed', err)
-      projectsLoaded = false
-    }
-  }
-
-  function setProject(path: string) {
-    projectPickedByUser = true
-    filterProject.value = path
-    void load()
-  }
-
-  /** 当前项目变了：用户没手动挑过筛选时，列表跟着切到新项目。 */
-  function followProjectRoot(root: string): boolean {
-    if (projectPickedByUser) return false
-    if (filterProject.value === root) return false
-    filterProject.value = root
-    return true
   }
 
   function setStatus(status: 'open' | 'done') {
@@ -191,18 +154,13 @@ export function useTodos() {
     openCount,
     loading,
     error,
-    filterProject,
     filterStatus,
     searchQuery,
-    projectOptions,
-    loadProjects,
     loadTodos: load,
     loadOpenCount,
     createTodo,
     patchTodo,
     deleteTodo,
-    setProject,
-    followProjectRoot,
     setStatus,
     setSearch,
   }

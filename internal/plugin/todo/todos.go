@@ -20,14 +20,20 @@ type Todo struct {
 	Detail      string `json:"detail"`
 	Status      string `json:"status"`
 	DueDate     string `json:"dueDate"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
-	DoneAt      string `json:"doneAt"`
+	// Scope 是作用域：project（只属于当前项目）或 global（所有项目都能看到，
+	// 落库是 project_id = 0）。跟工作流 / 知识库同一套口径。
+	Scope     string `json:"scope"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+	DoneAt    string `json:"doneAt"`
 }
 
 const (
 	statusOpen = "open"
 	statusDone = "done"
+
+	scopeProject = "project"
+	scopeGlobal  = "global"
 
 	maxTitleRunes  = 200
 	maxDetailRunes = 4000
@@ -37,6 +43,14 @@ var (
 	errTodoNotFound = errors.New("todo not found")
 	errTodoInvalid  = errors.New("invalid todo")
 )
+
+// todoScope 把落库的 project_id 翻译成对外的 scope：0 是全局哨兵。
+func todoScope(projectID int64) string {
+	if projectID == 0 {
+		return scopeGlobal
+	}
+	return scopeProject
+}
 
 func todoTimestamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
@@ -71,7 +85,8 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 	var conds []string
 	var args []any
 	if projectID > 0 {
-		conds = append(conds, "t.project_id = ?")
+		// 当前项目的待办 + 全局待办（project_id = 0）：全局的那条哪个项目都看得到。
+		conds = append(conds, "(t.project_id = ? OR t.project_id = 0)")
 		args = append(args, projectID)
 	}
 	q = strings.TrimSpace(q)
@@ -104,6 +119,7 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 			return nil, fmt.Errorf("scan todo: %w", err)
 		}
 		t.ProjectName = projectBaseName(t.ProjectPath)
+		t.Scope = todoScope(t.ProjectID)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -125,7 +141,7 @@ func countOpen(projectID int64) (int, error) {
 	q := "SELECT COUNT(*) FROM todos WHERE status = 'open'"
 	var args []any
 	if projectID > 0 {
-		q += " AND project_id = ?"
+		q += " AND (project_id = ? OR project_id = 0)"
 		args = append(args, projectID)
 	}
 	var n int
@@ -154,6 +170,7 @@ func getTodo(id int64) (*Todo, error) {
 		return nil, fmt.Errorf("get todo: %w", err)
 	}
 	t.ProjectName = projectBaseName(t.ProjectPath)
+	t.Scope = todoScope(t.ProjectID)
 	return &t, nil
 }
 
@@ -197,6 +214,8 @@ type todoPatch struct {
 	Detail  *string
 	Status  *string
 	DueDate *string
+	// Scope 是作用域切换：project（改回当前项目）或 global（project_id = 0）。
+	Scope *string
 }
 
 // validateTitle 校验标题（必填、≤ 200 字），返回 trim 后的值。
@@ -220,6 +239,19 @@ func validateDetail(raw string) (string, error) {
 	return detail, nil
 }
 
+// scopeProjectID 把请求里的 scope 解析成落库的 project_id：global → 0，
+// project → 调用方项目 id；未知值报错（照工作流的 parseScope）。
+func scopeProjectID(raw string, callerProjectID int64) (int64, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case scopeProject:
+		return callerProjectID, nil
+	case scopeGlobal:
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("%w: scope must be project or global", errTodoInvalid)
+	}
+}
+
 // validateStatus 校验状态只能是 open / done（别把未知值静默改成 open）。
 func validateStatus(raw string) (string, error) {
 	st := strings.ToLower(strings.TrimSpace(raw))
@@ -229,62 +261,76 @@ func validateStatus(raw string) (string, error) {
 	return st, nil
 }
 
-func updateTodo(id int64, p todoPatch) (*Todo, error) {
+func updateTodo(id, callerProjectID int64, p todoPatch) (*Todo, error) {
 	t, err := getTodo(id)
 	if err != nil {
 		return nil, err
 	}
-	var sets []string
-	var args []any
-	now := todoTimestamp(time.Now())
-	if p.Title != nil {
-		title, err := validateTitle(*p.Title)
-		if err != nil {
-			return nil, err
-		}
-		sets = append(sets, "title = ?")
-		args = append(args, title)
-	}
-	if p.Detail != nil {
-		detail, err := validateDetail(*p.Detail)
-		if err != nil {
-			return nil, err
-		}
-		sets = append(sets, "detail = ?")
-		args = append(args, detail)
-	}
-	if p.DueDate != nil {
-		due := strings.TrimSpace(*p.DueDate)
-		if !validDueDate(due) {
-			return nil, fmt.Errorf("%w: dueDate must be YYYY-MM-DD or empty", errTodoInvalid)
-		}
-		sets = append(sets, "due_date = ?")
-		args = append(args, due)
-	}
-	if p.Status != nil {
-		st, err := validateStatus(*p.Status)
-		if err != nil {
-			return nil, err
-		}
-		sets = append(sets, "status = ?")
-		args = append(args, st)
-		if st == statusDone && t.Status != statusDone {
-			sets = append(sets, "done_at = ?")
-			args = append(args, now)
-		} else if st == statusOpen {
-			sets = append(sets, "done_at = ''")
-		}
+	sets, args, err := todoUpdateSets(t, callerProjectID, p)
+	if err != nil {
+		return nil, err
 	}
 	if len(sets) == 0 {
 		return t, nil
 	}
 	sets = append(sets, "updated_at = ?")
-	args = append(args, now)
+	args = append(args, todoTimestamp(time.Now()))
 	args = append(args, id)
 	if _, err := store.WriteExec("UPDATE todos SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 		return nil, fmt.Errorf("update todo: %w", err)
 	}
 	return getTodo(id)
+}
+
+// todoUpdateSets 把一次 PATCH 的字段校验成 SET 子句与参数（只处理真的传了的字段）。
+func todoUpdateSets(t *Todo, callerProjectID int64, p todoPatch) ([]string, []any, error) {
+	var sets []string
+	var args []any
+	add := func(col string, v any) {
+		sets = append(sets, col+" = ?")
+		args = append(args, v)
+	}
+	if p.Title != nil {
+		title, err := validateTitle(*p.Title)
+		if err != nil {
+			return nil, nil, err
+		}
+		add("title", title)
+	}
+	if p.Detail != nil {
+		detail, err := validateDetail(*p.Detail)
+		if err != nil {
+			return nil, nil, err
+		}
+		add("detail", detail)
+	}
+	if p.DueDate != nil {
+		due := strings.TrimSpace(*p.DueDate)
+		if !validDueDate(due) {
+			return nil, nil, fmt.Errorf("%w: dueDate must be YYYY-MM-DD or empty", errTodoInvalid)
+		}
+		add("due_date", due)
+	}
+	if p.Status != nil {
+		st, err := validateStatus(*p.Status)
+		if err != nil {
+			return nil, nil, err
+		}
+		add("status", st)
+		if st == statusDone && t.Status != statusDone {
+			add("done_at", todoTimestamp(time.Now()))
+		} else if st == statusOpen {
+			add("done_at", "")
+		}
+	}
+	if p.Scope != nil {
+		pid, err := scopeProjectID(*p.Scope, callerProjectID)
+		if err != nil {
+			return nil, nil, err
+		}
+		add("project_id", pid)
+	}
+	return sets, args, nil
 }
 
 func deleteTodo(id int64) error {

@@ -1,6 +1,6 @@
 # 待办（Todo）
 
-平台自带的待办模块：左侧栏一个页签，按项目分开；有独立的总开关 `todo.enabled`、四个内置 MCP 工具，到期有通知提醒。设计文档见 [`docs/plans/2026-12-25-todo-module-design.md`](../../plans/2026-12-25-todo-module-design.md)。
+平台自带的待办模块：左侧栏一个页签，列表只看当前项目（外加全局待办）；每条卡片上有作用域胶囊可在「项目级 / 全局级」之间切换；有独立的总开关 `todo.enabled`、四个内置 MCP 工具，到期有通知提醒。设计文档见 [`docs/plans/2026-12-25-todo-module-design.md`](../../plans/2026-12-25-todo-module-design.md)。
 
 ## 为什么单独做
 
@@ -10,12 +10,12 @@
 
 表 `todos`（见 [数据库表结构](../database.md#todos待办)）；HTTP 接口 `/api/todos`（GET 列表 / POST 新建）与 `/api/todos/{id}`（GET / PATCH / DELETE），规格在 `internal/api/openapi.yaml`。
 
-- 按项目分开（`project_id`）；`GET /api/todos?project=` 传项目路径，缺省 = 全部项目，未知项目返回空列表。
+- 作用域（`project_id`）：`project` = 只属于当前项目，`global` = 落库 `project_id = 0`，所有项目都看得到。`GET /api/todos?project=` 传项目路径时返回「该项目的 + 全局的」，缺省 = 全部项目，未知项目返回空列表。`PATCH {"scope":"global"}` / `{"scope":"project"}` 切换（`project` 归到当前请求的项目）；非法值 400。全局待办任何项目都能读、改、删。
 - `status`：`open` / `done`；`q`：搜索标题或说明（不区分大小写，`%`/`_`/`\` 转义），传了 `q` 就忽略 `status`。
 - `dueDate` 可选，只到日（`YYYY-MM-DD`，服务器本地时区）；`PATCH` 传空串表示清掉截止日期。
 - `status` 只接受 `open` / `done`，其它值 400（不静默改成 `open`）。
 - 单条读写（`GET` / `PATCH` / `DELETE /api/todos/{id}`）必须带项目 cookie（缺 cookie 403 `NoProjectSelected`），且待办属于该项目（否则 403 `AccessDenied`）；从没登记过的项目或不存在 404 `TodoNotFound`（读路径不建项目行）。
-- 响应带 `openCount`（未完成条数；`project` 缺省时是全部项目合计，页签角标另按当前项目查一次）。
+- 响应带 `openCount`（未完成条数，含全局待办；`project` 缺省时是全部项目合计，页签角标另按当前项目查一次）。
 
 ## 总开关
 
@@ -32,7 +32,7 @@
 ## 前端
 
 - 左栏页签 `web/src/plugins/todo/`（`order: 52`，图标 `ListTodo`，角标是当前项目未完成数）。
-- 面板 `web/src/components/todo/TodoPanel.vue`：项目筛选（含「全部项目」，默认当前项目并随项目切换）、搜索框（命中高亮，搜索时状态分段禁用）、未完成/已完成分段；每条可勾完成、展开说明（**Markdown 渲染**，默认收起一行）、编辑、删除、引用到对话；触屏上行内按钮常显。
+- 面板 `web/src/components/todo/TodoPanel.vue`：**没有项目筛选**（列表只按当前项目取，切项目自动重拉）、搜索框（命中高亮，搜索时状态分段禁用）、未完成/已完成分段；每条可勾完成、标题旁一个 `ScopeBadge` 作用域胶囊（项目级 / 全局级，点一下切换并立即保存，跟工作流卡片同款）、说明收起时一行省略号纯文本预览、点标题展开后按 **Markdown 渲染**、编辑、删除、引用到对话（三个按钮与作用域胶囊都在卡片底部 Footer：胶囊靠左、按钮靠右）。
 - 角标（当前项目未完成数）由插件的 `startBackground` 维护：启动拉一次、切项目重拉、功能关掉/页签被藏时由 `useDockLifecycle` 停掉。
 - 新建/编辑走现成的 `BottomSheet`（窄屏底部抽屉、宽屏自动居中模态框）。
 - 拖进右侧对话区或点引用按钮都能引用到对话：payload 与定时任务同一套（`language: 'todo'`、`locators: { todo: <id> }`），引用卡「跳转到来源」回待办页签并展开该条。

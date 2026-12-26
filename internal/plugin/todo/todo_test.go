@@ -94,6 +94,68 @@ func TestCreateListAndGet(t *testing.T) {
 	require.Equal(t, created.ID, one.ID)
 }
 
+// 全局待办（project_id = 0）：所有项目都看得到（列表 + openCount），都能改删；
+// 也可以点作用域胶囊在「项目 / 全局」之间来回切。
+func TestGlobalScopeTodosAreVisibleEverywhere(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	other := handlertest.CanonPath(t.TempDir())
+	// 让 other 成为已登记的项目（不然它算「从没见过的项目」，列表是空的）。
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "别的项目的事"}, other)
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "本项目的事"}, env.ProjectDir)
+	created := decodeTodo(t, w)
+	require.Equal(t, "project", created.Scope)
+
+	// 切到全局：project_id 变 0，scope 变 global。
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"scope": "global"}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	global := decodeTodo(t, w)
+	require.Equal(t, "global", global.Scope)
+	require.EqualValues(t, 0, global.ProjectID)
+
+	// 别的项目能看到、能改、能删，计数也算进去。
+	w = doReq(t, http.MethodGet, "/api/todos?project="+other+"&status=open", nil, "")
+	var list struct {
+		Items     []Todo `json:"items"`
+		OpenCount int    `json:"openCount"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Items, 2, "全局待办在别的项目也要列出来（外加它自己那条）")
+	var globalItem *Todo
+	for i := range list.Items {
+		if list.Items[i].ID == created.ID {
+			globalItem = &list.Items[i]
+		}
+	}
+	require.NotNil(t, globalItem)
+	require.Equal(t, "global", globalItem.Scope)
+	require.Equal(t, 2, list.OpenCount, "角标计数含全局待办")
+
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, other)
+	require.Equal(t, http.StatusOK, w.Code)
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"title": "改过"}, other)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 切回项目级：归到当前请求的项目（这里用 other），原项目就看不到了。
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"scope": "project"}, other)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	back := decodeTodo(t, w)
+	require.Equal(t, "project", back.Scope)
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
+	require.Equal(t, http.StatusForbidden, w.Code, "切回项目级后归 other 项目")
+
+	// 非法 scope 是 400。
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"scope": "team"}, other)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 全局的可以删。
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"scope": "global"}, other)
+	require.Equal(t, http.StatusOK, w.Code)
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code)
+}
+
 func TestCreateValidation(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

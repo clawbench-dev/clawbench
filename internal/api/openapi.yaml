@@ -11580,7 +11580,7 @@ paths:
       tags: [Todo]
       summary: 待办列表
       description: |
-        列出待办（按项目分开；`project` 缺省 = 全部项目）。`status` 筛状态（open / done / all）；
+        列出待办（`project` 给项目路径时返回「该项目的 + 全局的」，缺省 = 全部项目）。`status` 筛状态（open / done / all）；
         `q` 是搜索词，匹配标题或说明（不区分大小写，`%`/`_`/`\` 已转义），传了 `q` 就忽略 `status`。
         未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
       operationId: todosList
@@ -11659,6 +11659,8 @@ paths:
       description: |
         部分更新：只传要改的字段。`dueDate` 传空串表示清掉截止日期（要区分「没传」和「传了空串」）。
         `status` 改成 `done` 时记完成时间；改回 `open` 时清空完成时间。
+        `scope` 切换作用域：`global` → project_id 置 0（所有项目可见），`project` → 归到当前请求的项目。
+        全局待办（project_id=0）任何项目都能读、改、删；非全局的只能由所属项目访问。
       operationId: todoUpdate
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -11678,13 +11680,17 @@ paths:
                   enum: [open, done]
                 dueDate:
                   type: string
+                scope:
+                  type: string
+                  enum: [project, global]
+                  description: 作用域：project（只属于当前项目）/ global（所有项目可见，落库 project_id=0）
       responses:
         "200":
           description: 修改成功
         "400":
-          description: 待办 id 无效（`TodoIdInvalid`）、标题/说明超长，或 status / dueDate 不合法
+          description: 待办 id 无效（`TodoIdInvalid`）、标题/说明超长，或 status / dueDate / scope 不合法
         "403":
-          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
+          description: 该待办不属于请求的项目（`AccessDenied`，全局待办不拦），或没带项目 cookie（`NoProjectSelected`）
         "404":
           description: 待办不存在（`TodoNotFound`）
         "409":

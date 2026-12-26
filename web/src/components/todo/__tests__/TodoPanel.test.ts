@@ -7,24 +7,20 @@ import zh from '@/i18n/locales/zh'
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, render: () => h('span', { class: `icon-${name}` }) })
-  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Layers']
+  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Globe']
   return Object.fromEntries(names.map((n) => [n, stub(n)]))
 })
 
 const items = ref<unknown[]>([])
 const loading = ref(false)
 const error = ref('')
-const filterProject = ref('')
 const filterStatus = ref<'open' | 'done'>('open')
 const searchQuery = ref('')
-const projectOptions = ref<{ id: number; path: string }[]>([])
 const mockLoadTodos = vi.fn()
 const mockLoadOpenCount = vi.fn()
-const mockLoadProjects = vi.fn()
 const mockCreate = vi.fn().mockResolvedValue(undefined)
 const mockPatch = vi.fn().mockResolvedValue(undefined)
 const mockDelete = vi.fn().mockResolvedValue(undefined)
-const mockSetProject = vi.fn()
 const mockSetStatus = vi.fn()
 const mockSetSearch = vi.fn()
 const mockToastShow = vi.fn()
@@ -32,12 +28,11 @@ const mockConfirm = vi.fn().mockResolvedValue(true)
 const mockOpenComposer = vi.fn()
 
 vi.mock('@/composables/useTodos', () => ({
-  ALL_PROJECTS: '',
   useTodos: () => ({
-    items, loading, error, filterProject, filterStatus, searchQuery,
-    projectOptions, loadProjects: mockLoadProjects, loadTodos: mockLoadTodos,
+    items, loading, error, filterStatus, searchQuery,
+    loadTodos: mockLoadTodos,
     loadOpenCount: mockLoadOpenCount, createTodo: mockCreate, patchTodo: mockPatch,
-    deleteTodo: mockDelete, setProject: mockSetProject, followProjectRoot: () => false, setStatus: mockSetStatus, setSearch: mockSetSearch,
+    deleteTodo: mockDelete, setStatus: mockSetStatus, setSearch: mockSetSearch,
   }),
   takeTodoFocus: () => null,
   todoPanelMounted: () => {},
@@ -56,14 +51,6 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
   // 用可辨认的标记模拟 Markdown 渲染，测试只关心「渲染结果被放到 v-html 里」。
   renderMarkdownHtml: (s: string) => `<h2>md</h2><p>${s}</p>`,
 }))
-vi.mock('@/components/common/MenuSelect.vue', () => ({
-  default: {
-    name: 'MenuSelect',
-    template: '<div class="menu-select-stub"><slot name="options" /><slot /></div>',
-    props: ['modelValue', 'options', 'appSurface', 'menuTitle', 'menuWidth'],
-    emits: ['update:modelValue'],
-  },
-}))
 vi.mock('@/components/common/RefreshButton.vue', () => ({
   default: { name: 'RefreshButton', template: '<button class="refresh-stub" />', props: ['loading', 'disabled'] },
 }))
@@ -81,10 +68,17 @@ vi.mock('@/utils/quoteDrag', () => ({
   todoDragPayload: (t: { id: number; title?: string }) => ({ text: '', filePath: t.title || `#${t.id}`, language: 'todo', startLine: 0, endLine: 0, sourceKind: 'selection', locators: { todo: String(t.id) } }),
 }))
 vi.mock('@/utils/attachDrag', () => ({ cleanupDragGhost: vi.fn() }))
+vi.mock('@/components/common/ScopeBadge.vue', () => ({
+  default: {
+    name: 'ScopeBadge',
+    template: `<button class="scope-badge-stub" :data-scope="scope" :disabled="disabled" @click="$emit('click', $event)">{{ scope }}</button>`,
+    props: ['scope', 'hint', 'interactive', 'disabled'],
+    emits: ['click'],
+  },
+}))
 vi.mock('@/stores/app', () => ({ store: { state: { projectRoot: '/proj' } } }))
 
 import TodoPanel from '@/components/todo/TodoPanel.vue'
-import { ALL_PROJECTS } from '@/composables/useTodos'
 
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { en, zh } })
@@ -98,6 +92,7 @@ const todo = (over: Record<string, unknown> = {}) => ({
   detail: '## 步骤\n\n- 先确认引用',
   status: 'open',
   dueDate: '',
+  scope: 'project',
   createdAt: '2026-12-25T10:00:00Z',
   updatedAt: '2026-12-25T10:00:00Z',
   doneAt: '',
@@ -121,20 +116,53 @@ describe('TodoPanel', () => {
     items.value = []
     loading.value = false
     error.value = ''
-    filterProject.value = '/proj'
     filterStatus.value = 'open'
     searchQuery.value = ''
-    projectOptions.value = []
   })
 
-  it('renders the detail as Markdown through renderMarkdownHtml', async () => {
+  it('collapses the detail to a one-line ellipsis preview until the row is expanded', async () => {
     items.value = [todo()]
     const w = mountPanel()
     await flushPromises()
+    // 收起时只有纯文本预览（没有 Markdown 的 HTML），CSS 负责截成省略号。
+    expect(w.find('.todo-detail').exists()).toBe(false)
+    const preview = w.find('.todo-detail-preview')
+    expect(preview.exists()).toBe(true)
+    expect(preview.text()).not.toContain('##')
+    expect(preview.text()).toContain('先确认引用')
+
+    await w.find('.todo-title').trigger('click')
     const detail = w.find('.todo-detail')
     expect(detail.exists()).toBe(true)
     expect(detail.html()).toContain('<h2>md</h2>')
     expect(detail.html()).toContain('先确认引用')
+    expect(w.find('.todo-detail-preview').exists()).toBe(false)
+  })
+
+  it('toggles the scope badge and patches scope', async () => {
+    items.value = [todo()]
+    const w = mountPanel()
+    await flushPromises()
+    const badge = w.find('.scope-badge-stub')
+    expect(badge.attributes('data-scope')).toBe('project')
+    await badge.trigger('click')
+    await flushPromises()
+    expect(mockPatch).toHaveBeenCalledWith(1, { scope: 'global' })
+
+    items.value = [todo({ scope: 'global' })]
+    const w2 = mountPanel()
+    await flushPromises()
+    expect(w2.find('.scope-badge-stub').attributes('data-scope')).toBe('global')
+    await w2.find('.scope-badge-stub').trigger('click')
+    await flushPromises()
+    expect(mockPatch).toHaveBeenLastCalledWith(1, { scope: 'project' })
+  })
+
+  it('offers no project filter in the header', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('.menu-select-stub').exists()).toBe(false)
+    expect(w.find('.todo-filters').text()).not.toContain('全部项目')
   })
 
   it('shows the empty state when there are no todos', async () => {
@@ -172,7 +200,7 @@ describe('TodoPanel', () => {
   })
 
   it('a deep link found only under the other status retries and expands', async () => {
-    // 当前分段是「已完成」，目标待办是未完成：放宽筛选后应该再查一次另一个状态。
+    // 当前分段是「已完成」，目标待办是未完成：换成另一个状态再查一次。
     items.value = []
     filterStatus.value = 'done'
     const w = mountPanel()
@@ -218,18 +246,6 @@ describe('TodoPanel', () => {
       quote: expect.objectContaining({ language: 'todo', locators: { todo: '1' } }),
       label: '清掉旧产物',
     }))
-  })
-
-  it('shows the project name only in the all-projects view', async () => {
-    items.value = [todo()]
-    const w = mountPanel()
-    await flushPromises()
-    expect(w.find('.todo-proj').exists()).toBe(false)
-
-    filterProject.value = ALL_PROJECTS
-    const w2 = mountPanel()
-    await flushPromises()
-    expect(w2.find('.todo-proj').text()).toContain('proj')
   })
 
   it('submitting the editor creates a todo', async () => {

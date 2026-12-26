@@ -11,8 +11,8 @@ import (
 // 待办模块的工具：列出 / 新建 / 修改 / 删除。
 //
 // 只做参数转发到主进程的 /api/todos 接口，规则（校验、项目归属、确认）留在
-// 服务端一处。作用域固定为当前项目（网关自动带项目 cookie）；list_todos 可
-// 以用 all=true 看全部项目。
+// 服务端一处。列表是当前项目的待办 + 全局待办（网关自动带项目 cookie）；
+// list_todos 可以用 all=true 看全部项目。
 func init() {
 	register(toolsTodo)
 }
@@ -23,6 +23,7 @@ type todoView struct {
 	Detail    string `json:"detail,omitempty" jsonschema:"说明（Markdown）"`
 	Status    string `json:"status" jsonschema:"状态：open（未完成）/ done（已完成）"`
 	DueDate   string `json:"dueDate,omitempty" jsonschema:"截止日期 YYYY-MM-DD；空表示没设"`
+	Scope     string `json:"scope,omitempty" jsonschema:"作用域：project（当前项目）/ global（所有项目可见）"`
 	Project   string `json:"project,omitempty" jsonschema:"所属项目路径（all=true 时才填）"`
 	CreatedAt string `json:"createdAt,omitempty" jsonschema:"创建时间"`
 	DoneAt    string `json:"doneAt,omitempty" jsonschema:"完成时间"`
@@ -31,6 +32,7 @@ type todoView struct {
 type rawTodo struct {
 	ID          int64  `json:"id"`
 	ProjectPath string `json:"projectPath"`
+	Scope       string `json:"scope"`
 	Title       string `json:"title"`
 	Detail      string `json:"detail"`
 	Status      string `json:"status"`
@@ -42,7 +44,7 @@ type rawTodo struct {
 func toTodoView(t rawTodo, withProject bool) todoView {
 	v := todoView{
 		ID: t.ID, Title: t.Title, Detail: t.Detail, Status: t.Status,
-		DueDate: t.DueDate, CreatedAt: t.CreatedAt, DoneAt: t.DoneAt,
+		DueDate: t.DueDate, Scope: t.Scope, CreatedAt: t.CreatedAt, DoneAt: t.DoneAt,
 	}
 	if withProject {
 		v.Project = t.ProjectPath
@@ -154,18 +156,21 @@ type updateTodoArgs struct {
 	Detail  *string `json:"detail,omitempty" jsonschema:"新说明；传空串清空"`
 	Status  *string `json:"status,omitempty" jsonschema:"新状态：open（未完成）/ done（已完成）"`
 	DueDate *string `json:"due_date,omitempty" jsonschema:"新截止日期 YYYY-MM-DD；传空串清掉截止日期"`
+	Scope   *string `json:"scope,omitempty" jsonschema:"新作用域：project（只属于当前项目）/ global（所有项目可见）"`
 }
 
 func registerUpdateTodo(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
-		Name:        "update_todo",
-		Description: "修改一条待办（只传要改的字段）。标记完成用 status=done；恢复未完成用 status=open。",
+		Name: "update_todo",
+		Description: "修改一条待办（只传要改的字段）。标记完成用 status=done；恢复未完成用 status=open；" +
+			"改成全局级用 scope=global（所有项目可见），改回当前项目用 scope=project。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateTodoArgs) (*mcp.CallToolResult, any, error) {
 		body := map[string]any{}
 		putPtr(body, "title", args.Title)
 		putPtr(body, "detail", args.Detail)
 		putPtr(body, "status", args.Status)
 		putPtr(body, "dueDate", args.DueDate)
+		putPtr(body, "scope", args.Scope)
 		var resp struct {
 			OK   bool    `json:"ok"`
 			Todo rawTodo `json:"todo"`

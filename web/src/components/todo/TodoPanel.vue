@@ -12,44 +12,6 @@
     </ActionBar>
 
     <div class="todo-filters">
-      <MenuSelect
-        :model-value="projectValue"
-        :options="projectOptions"
-        :menu-width="300"
-        app-surface
-        :menu-title="t('todo.projectFilter')"
-        @update:model-value="onProjectChange"
-      >
-        <template #options>
-          <button
-            type="button"
-            class="app-menu-item"
-            :class="{ active: projectValue === ALL_PROJECTS }"
-            :title="t('todo.allProjects')"
-            @click="onProjectChange(ALL_PROJECTS)"
-          >
-            <Layers :size="14" class="item-icon" />
-            <span class="item-label">{{ t('todo.allProjects') }}</span>
-          </button>
-          <div class="menu-divider"></div>
-          <button
-            v-for="item in projectMenuItems"
-            :key="item.value"
-            type="button"
-            class="app-menu-item app-menu-item--stacked"
-            :class="{ active: projectValue === item.value }"
-            :title="item.path"
-            @click="onProjectChange(item.value)"
-          >
-            <Folder :size="14" class="item-icon" />
-            <span class="item-body">
-              <span class="item-name">{{ item.name }}</span>
-              <span class="item-path">{{ item.path }}</span>
-            </span>
-          </button>
-        </template>
-      </MenuSelect>
-
       <div class="todo-search">
         <Search :size="14" class="todo-search-icon" />
         <input
@@ -103,18 +65,31 @@
         </button>
         <div class="todo-body">
           <div class="todo-title" @click="toggleExpand(todo.id)" v-html="highlightText(todo.title)"></div>
-          <!-- 说明按 Markdown 渲染（跟 forge 正文同一套 renderMarkdownHtml），再叠搜索高亮。 -->
-          <div v-if="todo.detail" class="todo-detail markdown-body" v-html="renderedDetail(todo.detail)"></div>
+          <!-- 收起时一行省略号（纯文本预览）；展开后才按 Markdown 渲染（跟 forge 正文同一套 renderMarkdownHtml）。 -->
+          <template v-if="todo.detail">
+            <div v-if="expanded.has(todo.id)" class="todo-detail markdown-body" v-html="renderedDetail(todo.detail)"></div>
+            <div v-else class="todo-detail-preview" @click="toggleExpand(todo.id)" v-html="highlightText(previewDetail(todo.detail))"></div>
+          </template>
           <div class="todo-meta">
-            <span v-if="filterProject === ALL_PROJECTS" class="todo-proj"><Folder :size="12" />{{ todo.projectName || todo.projectPath }}</span>
             <span v-if="todo.dueDate" class="todo-due" :class="dueClass(todo)">{{ t('todo.due', { date: dueLabel(todo.dueDate) }) }}</span>
             <span>{{ formatDateTime(todo.createdAt) }}</span>
           </div>
-        </div>
-        <div class="todo-actions">
-          <button type="button" class="icon-btn" :title="t('todo.quote')" @click.stop="quoteTodo(todo)"><MessageSquare :size="14" /></button>
-          <button type="button" class="icon-btn" :title="t('todo.edit')" @click.stop="openEdit(todo)"><Pencil :size="14" /></button>
-          <button type="button" class="icon-btn danger" :title="t('todo.delete')" @click.stop="onDelete(todo)"><Trash2 :size="14" /></button>
+          <!-- 卡片底部 Footer：作用域胶囊靠左，行操作按钮靠右。 -->
+          <div class="todo-footer">
+            <ScopeBadge
+              data-role="todo-scope-toggle"
+              :scope="todo.scope === 'global' ? 'global' : 'project'"
+              :hint="todo.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
+              interactive
+              :disabled="scopeBusy === todo.id"
+              @click.stop="toggleScope(todo)"
+            />
+            <div class="todo-actions">
+              <button type="button" class="icon-btn" :title="t('todo.quote')" @click.stop="quoteTodo(todo)"><MessageSquare :size="14" /></button>
+              <button type="button" class="icon-btn" :title="t('todo.edit')" @click.stop="openEdit(todo)"><Pencil :size="14" /></button>
+              <button type="button" class="icon-btn danger" :title="t('todo.delete')" @click.stop="onDelete(todo)"><Trash2 :size="14" /></button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -143,13 +118,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ListTodo, Plus, Search, X, Check, MessageSquare, Pencil, Trash2, Folder, Layers } from 'lucide-vue-next'
+import { ListTodo, Plus, Search, X, Check, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
-import MenuSelect, { type MenuSelectValue } from '@/components/common/MenuSelect.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import { useTodos, ALL_PROJECTS, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
+import { useTodos, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
 import { useDialog } from '@/composables/useDialog'
@@ -157,7 +132,7 @@ import { useToast } from '@/composables/useToast'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { startQuoteDrag, todoDragPayload } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, stripMarkdownPreview } from '@/utils/format'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 
@@ -166,8 +141,8 @@ const toast = useToast()
 const dialog = useDialog()
 const { isWideScreen } = useWideScreenLayout()
 const {
-  items, loading, error, filterProject, filterStatus, searchQuery, projectOptions: projectList,
-  loadProjects, loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, setProject, followProjectRoot, setStatus, setSearch,
+  items, loading, error, filterStatus, searchQuery,
+  loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, setStatus, setSearch,
 } = useTodos()
 
 const expanded = ref(new Set<number>())
@@ -175,18 +150,6 @@ const searchInput = ref(searchQuery.value)
 /** 已生效的搜索词（防抖后），用于命中高亮。 */
 const query = computed(() => searchQuery.value.trim())
 
-const projectValue = computed(() => filterProject.value || ALL_PROJECTS)
-const projectMenuItems = computed(() =>
-  projectList.value.map((p) => ({ value: p.path, path: p.path, name: p.path.split(/[\\/]/).filter(Boolean).pop() || p.path })),
-)
-const projectOptions = computed(() => [
-  { value: ALL_PROJECTS, label: t('todo.allProjects') },
-  ...projectMenuItems.value.map((p) => ({ value: p.value, label: p.name })),
-])
-
-function onProjectChange(v: MenuSelectValue) {
-  setProject(String(v))
-}
 function onStatusChange(s: 'open' | 'done') {
   if (query.value) return
   setStatus(s)
@@ -232,6 +195,10 @@ function highlightHtml(html: string): string {
   // 只替换标签之外的文本节点（标签属性里的文字不能动）。
   return html.split(/(<[^>]+>)/g).map((part) => (part.startsWith('<') ? part : part.replace(re, (m) => `<mark>${m}</mark>`))).join('')
 }
+/** 收起时的一行预览：去掉 Markdown 标记的纯文本（CSS 再截成省略号）。 */
+function previewDetail(detail: string): string {
+  return stripMarkdownPreview(detail, 200)
+}
 function renderedDetail(detail: string): string {
   try {
     return highlightHtml(renderMarkdownHtml(detail))
@@ -255,6 +222,21 @@ function dueClass(todo: TodoItem): string {
   if (todo.dueDate < today) return 'overdue'
   if (todo.dueDate === today) return 'today'
   return ''
+}
+
+/** 卡片上的作用域胶囊：点一下在「项目 / 全局」之间切换并立即保存（照工作流卡片）。 */
+const scopeBusy = ref<number | null>(null)
+async function toggleScope(todo: TodoItem) {
+  if (scopeBusy.value !== null) return
+  const next = todo.scope === 'global' ? 'project' : 'global'
+  scopeBusy.value = todo.id
+  try {
+    await patchTodo(todo.id, { scope: next })
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+  } finally {
+    scopeBusy.value = null
+  }
 }
 
 async function toggleStatus(todo: TodoItem) {
@@ -352,10 +334,7 @@ async function focusTodo(id: number) {
   expanded.value = new Set([...expanded.value, id])
   if (items.value.some((x) => x.id === id)) return
   if (searchInput.value) clearSearch()
-  // 依次尝试：当前状态 → 另一个状态；项目不够宽就放宽到全部项目再试。
-  if (filterProject.value !== ALL_PROJECTS) filterProject.value = ALL_PROJECTS
-  await loadTodos()
-  if (items.value.some((x) => x.id === id)) return
+  // 依次尝试：当前状态 → 另一个状态。
   filterStatus.value = filterStatus.value === 'open' ? 'done' : 'open'
   await loadTodos()
 }
@@ -363,18 +342,14 @@ function onFocusEvent(e: Event) {
   const id = Number((e as CustomEvent<{ todoId?: unknown }>).detail?.todoId)
   void focusTodo(id)
 }
-// 项目切换：面板的项目筛选跟着当前项目走（用户手动选过筛选后就不动）。
+// 切项目：列表只看当前项目的待办（外加全局待办），跟着重拉一次。
 watch(() => store.state.projectRoot, (root) => {
-  if (!root) return
-  if (followProjectRoot(root)) void loadTodos()
+  if (root) void loadTodos()
 })
 
 onMounted(() => {
   todoPanelMounted()
   window.addEventListener('clawbench-todo-focus', onFocusEvent)
-  void loadProjects()
-  // 模块第一次被 import 时 projectRoot 可能还是空的：挂载时补一次跟随。
-  if (store.state.projectRoot) followProjectRoot(store.state.projectRoot)
   void loadTodos()
   const pending = takeTodoFocus()
   if (pending) void focusTodo(pending)
@@ -443,25 +418,25 @@ onUnmounted(() => {
 .todo-body { flex: 1; min-width: 0; }
 .todo-title { font-size: calc(13.5 * var(--dp)); overflow-wrap: anywhere; cursor: pointer; }
 .todo-row.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
-.todo-detail {
+.todo-detail { color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px; }
+.todo-detail-preview {
   color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px;
-  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
-.todo-row.expanded .todo-detail { display: block; -webkit-line-clamp: unset; }
 .todo-title :deep(mark), .todo-detail :deep(mark) {
   background: color-mix(in srgb, var(--accent-color) 20%, transparent);
   color: var(--accent-color); border-radius: 3px; padding: 0 2px;
 }
 .todo-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: var(--font-size-sm); color: var(--text-muted); }
-.todo-proj { display: inline-flex; align-items: center; gap: 4px; }
 .todo-due.overdue { color: var(--color-danger); font-weight: 600; }
 .todo-due.today { color: var(--color-warning); font-weight: 600; }
 .todo-link { border: 0; background: transparent; color: var(--accent-color); cursor: pointer; padding: 0; font-size: var(--font-size-sm); }
 .todo-link:hover { text-decoration: underline; }
-.todo-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--duration-base); }
-.todo-row:hover .todo-actions, .todo-row:focus-within .todo-actions { opacity: 1; }
-/* 触屏没有 hover：行上的按钮常显（窄屏没有拖拽，引用按钮是唯一入口）。 */
-@media (hover: none) { .todo-actions { opacity: 1; } }
+.todo-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px;
+}
+.todo-actions { display: flex; gap: 2px; margin-left: auto; }
 .todo-actions .icon-btn { width: 26px; height: 26px; }
 .todo-actions .icon-btn.danger:hover { color: var(--color-danger); }
 

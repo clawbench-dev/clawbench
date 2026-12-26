@@ -123,7 +123,7 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		httpx.WriteJSON(w, http.StatusOK, t)
 	case http.MethodPatch:
-		serveTodoPatch(w, r, id)
+		serveTodoPatch(w, r, id, projectID)
 	case http.MethodDelete:
 		if err := deleteTodo(id); err != nil {
 			writeTodoErr(w, r, err)
@@ -143,26 +143,29 @@ func loadOwnedTodo(w http.ResponseWriter, r *http.Request, id, projectID int64) 
 		writeTodoErr(w, r, err)
 		return nil, false
 	}
-	if t.ProjectID != projectID {
+	// 全局待办（project_id = 0）哪个项目都能看、能改（跟工作流的全局流程同口径）。
+	if t.ProjectID != projectID && t.ProjectID != 0 {
 		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 		return nil, false
 	}
 	return t, true
 }
 
-func serveTodoPatch(w http.ResponseWriter, r *http.Request, id int64) {
+func serveTodoPatch(w http.ResponseWriter, r *http.Request, id, projectID int64) {
 	// 用指针区分「没传」和「传了空串」（dueDate 传空串 = 清掉截止日期）。
 	var req struct {
 		Title   *string `json:"title"`
 		Detail  *string `json:"detail"`
 		Status  *string `json:"status"`
 		DueDate *string `json:"dueDate"`
+		Scope   *string `json:"scope"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	t, err := updateTodo(id, todoPatch{
+	t, err := updateTodo(id, projectID, todoPatch{
 		Title: req.Title, Detail: req.Detail, Status: req.Status, DueDate: req.DueDate,
+		Scope: req.Scope,
 	})
 	if err != nil {
 		writeTodoErr(w, r, err)

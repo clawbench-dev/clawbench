@@ -880,7 +880,7 @@ UNIQUE：`idx_project_forges_path(project_id)`、索引 `idx_project_forges_repo
 
 ### todos（待办）
 
-待办模块的表，按项目分开（`project_id`）。`due_date` 是 `YYYY-MM-DD` 日期（服务器本地时区解释），空串 = 没设截止日期。到期提醒靠后台 worker 写 `notifications`（`kind=app`、`event_type=todo_due`），不另存提醒状态。
+待办模块的表，按作用域分（`project_id`：`0` = 全局，所有项目可见；其它 = 只属于该项目）。`due_date` 是 `YYYY-MM-DD` 日期（服务器本地时区解释），空串 = 没设截止日期。到期提醒靠后台 worker 写 `notifications`（`kind=app`、`event_type=todo_due`），不另存提醒状态。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|

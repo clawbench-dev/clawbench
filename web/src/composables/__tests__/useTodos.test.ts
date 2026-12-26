@@ -16,7 +16,7 @@ vi.mock('@/stores/app', () => ({
   store: { state: { projectRoot: '/proj', todoOpenCount: 0 } },
 }))
 
-import { useTodos, _resetTodosForTest, parkTodoFocus, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, ALL_PROJECTS } from '@/composables/useTodos'
+import { useTodos, _resetTodosForTest, parkTodoFocus, takeTodoFocus, todoPanelMounted, todoPanelUnmounted } from '@/composables/useTodos'
 import { store } from '@/stores/app'
 
 const todo = (id: number, over: Record<string, unknown> = {}) => ({
@@ -28,6 +28,7 @@ const todo = (id: number, over: Record<string, unknown> = {}) => ({
   detail: '',
   status: 'open',
   dueDate: '',
+  scope: 'project',
   createdAt: '2026-12-25T10:00:00Z',
   updatedAt: '2026-12-25T10:00:00Z',
   doneAt: '',
@@ -42,10 +43,9 @@ describe('useTodos', () => {
     store.state.todoOpenCount = 0
   })
 
-  it('loads the current project by default and writes the badge', async () => {
+  it('loads the current project and writes the badge', async () => {
     mockGet.mockResolvedValue({ items: [todo(1)], openCount: 3 })
     const c = useTodos()
-    c.filterProject.value = '/proj'
     await c.loadTodos()
 
     expect(mockGet).toHaveBeenCalledWith('/api/todos?project=%2Fproj&status=open')
@@ -53,23 +53,31 @@ describe('useTodos', () => {
     expect(store.state.todoOpenCount).toBe(3)
   })
 
-  it('does not let a non-current-project view overwrite the badge', async () => {
+  it('does not overwrite the badge when the list is filtered by status or search', async () => {
     mockGet.mockResolvedValue({ items: [todo(1)], openCount: 99 })
     const c = useTodos()
-    c.filterProject.value = ALL_PROJECTS
+    c.filterStatus.value = 'done'
     await c.loadTodos()
     expect(store.state.todoOpenCount).toBe(0)
 
-    c.filterProject.value = '/proj'
-    c.filterStatus.value = 'done'
+    c.filterStatus.value = 'open'
+    c.searchQuery.value = '构建'
     await c.loadTodos()
+    expect(store.state.todoOpenCount).toBe(0)
+  })
+
+  it('does not write the badge while no project is selected', async () => {
+    store.state.projectRoot = ''
+    mockGet.mockResolvedValue({ items: [], openCount: 5 })
+    const c = useTodos()
+    await c.loadTodos()
+    expect(mockGet).toHaveBeenCalledWith('/api/todos?status=open')
     expect(store.state.todoOpenCount).toBe(0)
   })
 
   it('search sends q and drops status', async () => {
     mockGet.mockResolvedValue({ items: [], openCount: 0 })
     const c = useTodos()
-    c.filterProject.value = '/proj'
     c.setSearch('构建')
     await vi.waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/todos?project=%2Fproj&q=%E6%9E%84%E5%BB%BA'))
   })
@@ -80,7 +88,6 @@ describe('useTodos', () => {
       .mockReturnValueOnce(new Promise((r) => { resolveFirst = r }))
       .mockResolvedValueOnce({ items: [todo(2)], openCount: 1 })
     const c = useTodos()
-    c.filterProject.value = '/proj'
     const first = c.loadTodos()
     const second = c.loadTodos()
     await second
@@ -92,7 +99,6 @@ describe('useTodos', () => {
   it('keeps the previous list on error and exposes the message', async () => {
     mockGet.mockResolvedValueOnce({ items: [todo(1)], openCount: 1 })
     const c = useTodos()
-    c.filterProject.value = '/proj'
     await c.loadTodos()
     mockGet.mockRejectedValueOnce(new Error('the todo list is disabled'))
     await c.loadTodos()
@@ -114,35 +120,16 @@ describe('useTodos', () => {
     mockDelete.mockResolvedValue({ ok: true })
     mockGet.mockResolvedValue({ items: [], openCount: 0 })
     const c = useTodos()
-    c.filterProject.value = '/proj'
 
     await c.createTodo({ title: 'x' })
     expect(mockPost).toHaveBeenCalledWith('/api/todos', { title: 'x' })
     await c.patchTodo(5, { status: 'done' })
     expect(mockPatch).toHaveBeenCalledWith('/api/todos/5', { status: 'done' })
+    await c.patchTodo(5, { scope: 'global' })
+    expect(mockPatch).toHaveBeenCalledWith('/api/todos/5', { scope: 'global' })
     await c.deleteTodo(5)
     expect(mockDelete).toHaveBeenCalledWith('/api/todos/5')
-    expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(6)
-  })
-})
-
-describe('followProjectRoot', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    _resetTodosForTest()
-    store.state.projectRoot = '/proj'
-  })
-
-  it('follows the current project until the user picks a filter', () => {
-    const c = useTodos()
-    c.filterProject.value = '/proj'
-    expect(c.followProjectRoot('/other')).toBe(true)
-    expect(c.filterProject.value).toBe('/other')
-
-    // 用户手动选过之后就不再自动切。
-    c.setProject(ALL_PROJECTS)
-    expect(c.followProjectRoot('/third')).toBe(false)
-    expect(c.filterProject.value).toBe(ALL_PROJECTS)
+    expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(8)
   })
 })
 
