@@ -1344,6 +1344,7 @@ export default {
     cruise: {
       label: 'Unattended',
       active: 'Unattended',
+      interactive: 'Interactive',
       hint: 'When on, finishing a reply does not hand the floor back — the AI keeps confirming and pushing forward until it declares the task complete. Turns off automatically when this run ends',
       enabled: 'Unattended enabled (turns off when this run ends)',
       disabled: 'Unattended disabled',

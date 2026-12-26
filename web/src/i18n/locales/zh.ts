@@ -1359,6 +1359,7 @@ export default {
     cruise: {
       label: '无人值守',
       active: '无人值守中',
+      interactive: '交互式',
       hint: '开启后，这一轮回复结束不会停手，AI 会持续确认并推进，直到它确认任务已完成；本轮结束自动关闭',
       enabled: '无人值守已开启（本轮结束自动关闭）',
       disabled: '无人值守已关闭',

@@ -447,10 +447,12 @@
         <!-- Auto-cruise chip (single chat). Click toggles the session's cruise
              switch: the turn no longer hands the floor back when the reply
              finishes — the AI keeps confirming until it declares the goal met.
-             Highlighted + labelled "Cruising" while on. -->
+             A mode state, so it names the CURRENT mode: "Interactive" while
+             off, highlighted "Cruising" while on (same language as the
+             workflow run panel's mode chip). -->
         <template v-if="showCruiseChip">
           <span class="session-info-divider"></span>
-          <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Bot :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+          <span class="session-info-cruise" :class="{ 'session-info-cruise-on': cruise }" :title="t('chat.cruise.hint')" @click.stop="onCruiseClick"><Bot :size="11" />{{ cruise ? t('chat.cruise.active') : t('chat.cruise.interactive') }}</span>
         </template>
         <template v-if="showUsageInfo">
           <span class="session-info-divider"></span>
@@ -467,7 +469,7 @@
            the single-chat bar; toggling emits up (App owns the group PATCH +
            roster refresh) so the group settings sheet stays in sync. -->
       <template v-else>
-        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': groupCruise }" :title="groupCruiseHint" @click.stop="onGroupCruiseClick"><Bot :size="11" />{{ groupCruise ? t('chat.cruise.active') : t('chat.cruise.label') }}</span>
+        <span class="session-info-cruise" :class="{ 'session-info-cruise-on': groupCruise }" :title="groupCruiseHint" @click.stop="onGroupCruiseClick"><Bot :size="11" />{{ groupCruise ? t('chat.cruise.active') : t('chat.cruise.interactive') }}</span>
         <!-- Free-mode concurrency switch. Host mode has no owner for it (the
              host routes; the user never @-names speakers), so the chip is
              hidden there — same gate as the group settings sheet's row, which

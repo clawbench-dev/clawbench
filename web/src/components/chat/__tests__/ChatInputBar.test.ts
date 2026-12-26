@@ -158,6 +158,7 @@ const i18n = createI18n({
         cruise: {
           label: 'Auto-cruise',
           active: 'Cruising',
+          interactive: 'Interactive',
           hint: 'Cruise hint',
           enabled: 'Auto-cruise enabled',
           disabled: 'Auto-cruise disabled',
@@ -3777,7 +3778,11 @@ describe('ChatInputBar', () => {
     it('renders the cruise chip in the single-chat session info bar', () => {
       const wrapper = mountBar({ currentModelName: 'gpt-4' })
       expect(wrapper.find('.session-info-cruise').exists()).toBe(true)
-      expect(wrapper.find('.session-info-cruise').text()).toContain('Auto-cruise')
+      // OFF reads "Interactive", never "Unattended": the chip is a mode state, and
+      // showing the switch's name while it is off reads as "this session is
+      // unattended" (same wording as the workflow run panel's mode chip).
+      expect(wrapper.find('.session-info-cruise').text()).toContain('Interactive')
+      expect(wrapper.find('.session-info-cruise').text()).not.toContain('Auto-cruise')
       wrapper.unmount()
     })
 
@@ -3801,6 +3806,7 @@ describe('ChatInputBar', () => {
       const wrapper = mountBar({ currentModelName: 'gpt-4', isGroupSession: true, groupCruise: false })
       const chip = wrapper.find('.session-info-cruise')
       expect(chip.exists()).toBe(true)
+      expect(chip.text()).toContain('Interactive')
       await chip.trigger('click')
       // The group's cruise is owned by App (PATCH + roster refresh), so the
       // component emits the desired next value rather than calling toggleCruise.
