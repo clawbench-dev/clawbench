@@ -1,4 +1,3 @@
-//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -112,9 +111,10 @@ func registerListTodos(srv *mcp.Server, gw *Gateway) {
 // ---------- add_todo ----------
 
 type addTodoArgs struct {
-	Title   string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
-	Detail  string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
-	DueDate string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
+	Title     string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
+	Detail    string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
+	DueDate   string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
+	MessageID int64  `json:"message_id,omitempty" jsonschema:"这条待办是从哪条消息记下来的（可选）"`
 }
 
 type todoWriteResult struct {
@@ -134,6 +134,17 @@ func registerAddTodo(srv *mcp.Server, gw *Gateway) {
 		}
 		if args.DueDate != "" {
 			body["dueDate"] = args.DueDate
+		}
+		// 来源：内置专家调用时当前对话 id 在 context 里（见 callerctx.go），
+		// 记下来，面板上才有「来源：会话」的入口（照 memory_write 的做法）。
+		if caller := callerFromContext(ctx); caller.sessionID != "" {
+			body["sourceSessionId"] = caller.sessionID
+			if caller.agentID != "" {
+				body["sourceAgentId"] = caller.agentID
+			}
+		}
+		if args.MessageID > 0 {
+			body["sourceMessageId"] = args.MessageID
 		}
 		var resp struct {
 			OK   bool    `json:"ok"`

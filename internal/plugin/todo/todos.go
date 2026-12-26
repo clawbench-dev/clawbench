@@ -64,14 +64,6 @@ func validDueDate(d string) bool {
 	return err == nil
 }
 
-func normalizeStatus(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == statusDone {
-		return statusDone
-	}
-	return statusOpen
-}
-
 // listTodos reads the list. projectID = 0 means all projects; status "" or
 // "all" means every status; q matches title or detail (case-insensitive) and
 // ignores status when present.
@@ -107,7 +99,7 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list todos: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Todo{}
 	for rows.Next() {
 		var t Todo
@@ -183,18 +175,15 @@ type todoCreate struct {
 }
 
 func createTodo(c todoCreate) (*Todo, error) {
-	title := strings.TrimSpace(c.Title)
-	detail := strings.TrimSpace(c.Detail)
+	title, err := validateTitle(c.Title)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := validateDetail(c.Detail)
+	if err != nil {
+		return nil, err
+	}
 	due := strings.TrimSpace(c.DueDate)
-	if title == "" {
-		return nil, fmt.Errorf("%w: title is required", errTodoInvalid)
-	}
-	if n := len([]rune(title)); n > maxTitleRunes {
-		return nil, fmt.Errorf("%w: title is %d characters, over the %d-character limit", errTodoInvalid, n, maxTitleRunes)
-	}
-	if n := len([]rune(detail)); n > maxDetailRunes {
-		return nil, fmt.Errorf("%w: detail is %d characters, over the %d-character limit", errTodoInvalid, n, maxDetailRunes)
-	}
 	if !validDueDate(due) {
 		return nil, fmt.Errorf("%w: dueDate must be YYYY-MM-DD or empty", errTodoInvalid)
 	}
@@ -220,6 +209,36 @@ type todoPatch struct {
 	DueDate *string
 }
 
+// validateTitle 校验标题（必填、≤ 200 字），返回 trim 后的值。
+func validateTitle(raw string) (string, error) {
+	title := strings.TrimSpace(raw)
+	if title == "" {
+		return "", fmt.Errorf("%w: title is required", errTodoInvalid)
+	}
+	if n := len([]rune(title)); n > maxTitleRunes {
+		return "", fmt.Errorf("%w: title is %d characters, over the %d-character limit", errTodoInvalid, n, maxTitleRunes)
+	}
+	return title, nil
+}
+
+// validateDetail 校验说明（≤ 4000 字），返回 trim 后的值。
+func validateDetail(raw string) (string, error) {
+	detail := strings.TrimSpace(raw)
+	if n := len([]rune(detail)); n > maxDetailRunes {
+		return "", fmt.Errorf("%w: detail is %d characters, over the %d-character limit", errTodoInvalid, n, maxDetailRunes)
+	}
+	return detail, nil
+}
+
+// validateStatus 校验状态只能是 open / done（别把未知值静默改成 open）。
+func validateStatus(raw string) (string, error) {
+	st := strings.ToLower(strings.TrimSpace(raw))
+	if st != statusOpen && st != statusDone {
+		return "", fmt.Errorf("%w: status must be open or done", errTodoInvalid)
+	}
+	return st, nil
+}
+
 func updateTodo(id int64, p todoPatch) (*Todo, error) {
 	t, err := getTodo(id)
 	if err != nil {
@@ -229,20 +248,17 @@ func updateTodo(id int64, p todoPatch) (*Todo, error) {
 	var args []any
 	now := todoTimestamp(time.Now())
 	if p.Title != nil {
-		title := strings.TrimSpace(*p.Title)
-		if title == "" {
-			return nil, fmt.Errorf("%w: title is required", errTodoInvalid)
-		}
-		if n := len([]rune(title)); n > maxTitleRunes {
-			return nil, fmt.Errorf("%w: title is %d characters, over the %d-character limit", errTodoInvalid, n, maxTitleRunes)
+		title, err := validateTitle(*p.Title)
+		if err != nil {
+			return nil, err
 		}
 		sets = append(sets, "title = ?")
 		args = append(args, title)
 	}
 	if p.Detail != nil {
-		detail := strings.TrimSpace(*p.Detail)
-		if n := len([]rune(detail)); n > maxDetailRunes {
-			return nil, fmt.Errorf("%w: detail is %d characters, over the %d-character limit", errTodoInvalid, n, maxDetailRunes)
+		detail, err := validateDetail(*p.Detail)
+		if err != nil {
+			return nil, err
 		}
 		sets = append(sets, "detail = ?")
 		args = append(args, detail)
@@ -256,7 +272,10 @@ func updateTodo(id int64, p todoPatch) (*Todo, error) {
 		args = append(args, due)
 	}
 	if p.Status != nil {
-		st := normalizeStatus(*p.Status)
+		st, err := validateStatus(*p.Status)
+		if err != nil {
+			return nil, err
+		}
 		sets = append(sets, "status = ?")
 		args = append(args, st)
 		if st == statusDone && t.Status != statusDone {

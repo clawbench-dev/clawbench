@@ -2473,6 +2473,8 @@ export default {
     fieldDue: '截止日期（可选）',
     dueClear: '清除',
     add: '添加',
+    retry: '重试',
+    tabHidden: '待办已从左侧栏隐藏，可在「功能编排」里重新打开。',
   },
   task: {
     title: '任务',

@@ -1970,19 +1970,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
-	// 待办到期提醒走现有的应用通知路径：写入 notifications（kind=app、
-	// event_type=todo_due），广播与 IM 推送由 StoreNotification 自己完成。
-	plugtodo.SetNotifier(func(n plugtodo.DueNotice) bool {
-		return service.StoreNotification(service.NotificationRecord{
-			EventID:   n.EventID,
-			Kind:      service.NotificationKindApp,
-			EventType: n.EventType,
-			Title:     n.Title,
-			Body:      n.Body,
-			ProjectID: n.ProjectID,
-			SubjectID: n.SubjectID,
-		})
-	})
 	// 确认弹窗里要写清删的是哪条待办（「待办「xxx」」）。
 	confirm.SetTodoTitleLookup(func(id int64) (string, error) {
 		t, err := plugtodo.GetTodoTitle(id)
@@ -2477,6 +2464,21 @@ func registerPlugins(port int) {
 	// 具体有哪些功能、各自管哪些路由与配置，全在 internal/plugin/<id> 里。
 	// 加一个功能：建那个包，再在 internal/plugin/all 里加一行。
 	pluginall.RegisterAll(port)
+	// 待办到期提醒走现有的应用通知路径：写入 notifications（kind=app、
+	// event_type=todo_due），广播与 IM 推送由 StoreNotification 自己完成。
+	// 必须在这里注入——startPlugins 会立刻拉起 todo 的提醒 worker 并先查
+	// 一次，注入晚了那一次补提醒就丢了。
+	plugtodo.SetNotifier(func(n plugtodo.DueNotice) bool {
+		return service.StoreNotification(service.NotificationRecord{
+			EventID:   n.EventID,
+			Kind:      service.NotificationKindApp,
+			EventType: n.EventType,
+			Title:     n.Title,
+			Body:      n.Body,
+			ProjectID: n.ProjectID,
+			SubjectID: n.SubjectID,
+		})
+	})
 }
 
 // ── 插件生命周期 ──────────────────────────────────────────────────────────

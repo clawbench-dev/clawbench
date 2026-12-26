@@ -17,12 +17,12 @@ func TestMatch(t *testing.T) {
 		{http.MethodDelete, "/api/tasks/12/", true, "删除任务"},
 		{http.MethodDelete, "/api/tasks//12", true, "删除任务"},
 		{http.MethodDelete, "/api/tasks", false, ""},         // 列表/创建不是删除
-		{http.MethodDelete, "/api/tasks-extra/1", false, ""},
+		{http.MethodDelete, "/api/tasks-extra/1", false, ""}, // 段边界
 		{http.MethodDelete, "/api/todos/5", true, "删除待办"},
 		{http.MethodDelete, "/api/todos", false, ""},
 		{http.MethodDelete, "/api/todos-extra/5", false, ""},
-		{http.MethodPatch, "/api/todos/5", false, ""}, // 改/勾完成可逆，不弹
-		{http.MethodDelete, "/api/apps/todo-app/api/todos/5", true, "删除待办"}, // 托管应用的路径仍命中旧规则 // 段边界
+		{http.MethodPatch, "/api/todos/5", false, ""},                       // 改/勾完成可逆，不弹
+		{http.MethodDelete, "/api/apps/todo-app/api/todos/5", true, "删除待办"}, // 托管应用的路径仍命中旧规则
 		{http.MethodDelete, "/api/workflows/wf1", true, "删除工作流"},
 		{http.MethodDelete, "/api/workflows/wf1/", true, "删除工作流"},
 		{http.MethodPut, "/api/workflows/wf1", false, ""}, // 改图可逆，不弹

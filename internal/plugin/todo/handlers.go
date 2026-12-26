@@ -70,15 +70,23 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 		Title   string `json:"title"`
 		Detail  string `json:"detail"`
 		DueDate string `json:"dueDate"`
+		// 来源（哪条会话记下来的）：MCP 的 add_todo 从调用方 context 取
+		// session id 传上来；网页新建时留空。
+		SourceSessionID string `json:"sourceSessionId"`
+		SourceMessageID int64  `json:"sourceMessageId"`
+		SourceAgentID   string `json:"sourceAgentId"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
 	t, err := createTodo(todoCreate{
-		ProjectID: projectID,
-		Title:     req.Title,
-		Detail:    req.Detail,
-		DueDate:   req.DueDate,
+		ProjectID:       projectID,
+		Title:           req.Title,
+		Detail:          req.Detail,
+		DueDate:         req.DueDate,
+		SourceSessionID: req.SourceSessionID,
+		SourceMessageID: req.SourceMessageID,
+		SourceAgentID:   req.SourceAgentID,
 	})
 	if err != nil {
 		writeTodoErr(w, r, err)
@@ -89,6 +97,17 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 
 // ServeTodoByID 处理 /api/todos/{id}：GET 单条 / PATCH 改 / DELETE 删。
 func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
+	// 待办按项目分开：单条读写一律校验归属，拿不到项目或不是本项目的待办
+	// 一律拒绝（照 tasks/workflow 的写法）。
+	projectPath, ok := httpx.RequireProject(w, r)
+	if !ok {
+		return
+	}
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
 	idStr := strings.TrimPrefix(r.URL.Path, "/api/todos/")
 	if idStr == "" || strings.Contains(idStr, "/") {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
@@ -99,33 +118,15 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
 		return
 	}
+	t, ok := loadOwnedTodo(w, r, id, projectID)
+	if !ok {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		t, err := getTodo(id)
-		if err != nil {
-			writeTodoErr(w, r, err)
-			return
-		}
 		httpx.WriteJSON(w, http.StatusOK, t)
 	case http.MethodPatch:
-		// 用指针区分「没传」和「传了空串」（dueDate 传空串 = 清掉截止日期）。
-		var req struct {
-			Title   *string `json:"title"`
-			Detail  *string `json:"detail"`
-			Status  *string `json:"status"`
-			DueDate *string `json:"dueDate"`
-		}
-		if !httpx.DecodeJSON(w, r, &req) {
-			return
-		}
-		t, err := updateTodo(id, todoPatch{
-			Title: req.Title, Detail: req.Detail, Status: req.Status, DueDate: req.DueDate,
-		})
-		if err != nil {
-			writeTodoErr(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonOK: true, jsonTodo: t})
+		serveTodoPatch(w, r, id)
 	case http.MethodDelete:
 		if err := deleteTodo(id); err != nil {
 			writeTodoErr(w, r, err)
@@ -135,6 +136,42 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+// loadOwnedTodo 读一条待办并校验它属于请求的项目；不存在写 404、不属于本项目
+// 写 403，返回 false 表示已写过响应。
+func loadOwnedTodo(w http.ResponseWriter, r *http.Request, id, projectID int64) (*Todo, bool) {
+	t, err := getTodo(id)
+	if err != nil {
+		writeTodoErr(w, r, err)
+		return nil, false
+	}
+	if t.ProjectID != projectID {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return nil, false
+	}
+	return t, true
+}
+
+func serveTodoPatch(w http.ResponseWriter, r *http.Request, id int64) {
+	// 用指针区分「没传」和「传了空串」（dueDate 传空串 = 清掉截止日期）。
+	var req struct {
+		Title   *string `json:"title"`
+		Detail  *string `json:"detail"`
+		Status  *string `json:"status"`
+		DueDate *string `json:"dueDate"`
+	}
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	t, err := updateTodo(id, todoPatch{
+		Title: req.Title, Detail: req.Detail, Status: req.Status, DueDate: req.DueDate,
+	})
+	if err != nil {
+		writeTodoErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonOK: true, jsonTodo: t})
 }
 
 func writeTodoErr(w http.ResponseWriter, r *http.Request, err error) {

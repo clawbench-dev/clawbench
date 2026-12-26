@@ -13,7 +13,10 @@
 - 按项目分开（`project_id`）；`GET /api/todos?project=` 传项目路径，缺省 = 全部项目，未知项目返回空列表。
 - `status`：`open` / `done`；`q`：搜索标题或说明（不区分大小写，`%`/`_`/`\` 转义），传了 `q` 就忽略 `status`。
 - `dueDate` 可选，只到日（`YYYY-MM-DD`，服务器本地时区）；`PATCH` 传空串表示清掉截止日期。
-- 响应带 `openCount`（页签角标用）。
+- `status` 只接受 `open` / `done`，其它值 400（不静默改成 `open`）。
+- 单条读写（`GET` / `PATCH` / `DELETE /api/todos/{id}`）必须带项目 cookie 且待办属于该项目，否则 403 `AccessDenied`；不存在 404 `TodoNotFound`。
+- 响应带 `openCount`（未完成条数；`project` 缺省时是全部项目合计，页签角标另按当前项目查一次）。
+- 新建可带来源 `sourceSessionId` / `sourceMessageId` / `sourceAgentId`（`add_todo` 从调用方 context 取，面板上显示「来源：会话」入口）。
 
 ## 总开关
 
@@ -30,7 +33,8 @@
 ## 前端
 
 - 左栏页签 `web/src/plugins/todo/`（`order: 52`，图标 `ListTodo`，角标是当前项目未完成数）。
-- 面板 `web/src/components/todo/TodoPanel.vue`：项目筛选（含「全部项目」）、搜索框（命中高亮）、未完成/已完成分段；每条可勾完成、展开说明（**Markdown 渲染**）、编辑、删除、引用到对话。
+- 面板 `web/src/components/todo/TodoPanel.vue`：项目筛选（含「全部项目」，默认当前项目并随项目切换）、搜索框（命中高亮，搜索时状态分段禁用）、未完成/已完成分段；每条可勾完成、展开说明（**Markdown 渲染**，默认收起一行）、编辑、删除、引用到对话；触屏上行内按钮常显。
+- 角标（当前项目未完成数）由插件的 `startBackground` 维护：启动拉一次、切项目重拉、功能关掉/页签被藏时由 `useDockLifecycle` 停掉。
 - 新建/编辑走现成的 `BottomSheet`（窄屏底部抽屉、宽屏自动居中模态框）。
 - 拖进右侧对话区或点引用按钮都能引用到对话：payload 与定时任务同一套（`language: 'todo'`、`locators: { todo: <id> }`），引用卡「跳转到来源」回待办页签并展开该条。
 - 通知中心里 kind 仍是 `app`，`event_type=todo_due` 显示为「待办到期」。

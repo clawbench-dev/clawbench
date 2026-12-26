@@ -31,7 +31,9 @@ const loading = ref(false)
 const error = ref('')
 
 /** 当前筛选：项目路径（空 = 全部项目）、状态（open/done）、搜索词。 */
-const filterProject = ref<string>(ALL_PROJECTS)
+const filterProject = ref<string>(store.state.projectRoot || ALL_PROJECTS)
+/** 用户手动选过项目筛选（含「全部项目」）后，就不再跟随当前项目自动切。 */
+let projectPickedByUser = false
 const filterStatus = ref<'open' | 'done'>('open')
 const searchQuery = ref('')
 
@@ -42,6 +44,36 @@ let loadSeq = 0
 interface TodosResponse {
   items?: TodoItem[]
   openCount?: number
+}
+
+// 深链（引用卡「跳转到来源」/ 通知）要展开的待办 id。页签是懒挂载的，冷跳时
+// 面板还没挂上监听，所以先停在这里等 onMounted 取走（照 useMailOpen 的做法）。
+let pendingFocusId: number | null = null
+
+export function parkTodoFocus(todoId: number): void {
+  if (todoId > 0) pendingFocusId = todoId
+}
+
+export function takeTodoFocus(): number | null {
+  const id = pendingFocusId
+  pendingFocusId = null
+  return id
+}
+
+/** 测试用：清空模块状态。 */
+export function _resetTodosForTest(): void {
+  items.value = []
+  openCount.value = 0
+  loading.value = false
+  error.value = ''
+  filterProject.value = ALL_PROJECTS
+  filterStatus.value = 'open'
+  searchQuery.value = ''
+  projectOptions.value = []
+  projectsLoaded = false
+  loadSeq = 0
+  pendingFocusId = null
+  projectPickedByUser = false
 }
 
 export function useTodos() {
@@ -62,31 +94,49 @@ export function useTodos() {
       const data = await apiGet<TodosResponse>(`/api/todos${qs ? '?' + qs : ''}`)
       if (seq !== loadSeq) return
       items.value = data.items ?? []
-      openCount.value = data.openCount ?? 0
-      store.state.todoOpenCount = openCount.value
+      // 角标口径是「当前项目的未完成数」：只有当前列表正是「当前项目 + 未完成」
+      // 时响应里的 openCount 才是那个数；其它筛选下另外去拉一次（见 loadOpenCount）。
+      if (filterProject.value === store.state.projectRoot && !q && filterStatus.value === 'open') {
+        openCount.value = data.openCount ?? 0
+        store.state.todoOpenCount = openCount.value
+      }
     } catch (err) {
       if (seq !== loadSeq) return
       appLog.w(TAG, 'load failed', err)
       error.value = err instanceof Error ? err.message : String(err)
-      items.value = []
     } finally {
       if (seq === loadSeq) loading.value = false
     }
   }
 
+  /** 只刷页签角标：当前项目的未完成条数。 */
+  async function loadOpenCount() {
+    try {
+      const project = store.state.projectRoot
+      if (!project) {
+        store.state.todoOpenCount = 0
+        return
+      }
+      const data = await apiGet<TodosResponse>(`/api/todos?project=${encodeURIComponent(project)}&status=open`)
+      store.state.todoOpenCount = data.openCount ?? 0
+    } catch (err) {
+      appLog.w(TAG, 'loadOpenCount failed', err)
+    }
+  }
+
   async function createTodo(payload: { title: string; detail?: string; dueDate?: string }) {
     await apiPost('/api/todos', payload)
-    await load()
+    await Promise.all([load(), loadOpenCount()])
   }
 
   async function patchTodo(id: number, patch: Partial<Pick<TodoItem, 'title' | 'detail' | 'status' | 'dueDate'>>) {
     await apiPatch(`/api/todos/${id}`, patch)
-    await load()
+    await Promise.all([load(), loadOpenCount()])
   }
 
   async function deleteTodo(id: number) {
     await apiDelete(`/api/todos/${id}`)
-    await load()
+    await Promise.all([load(), loadOpenCount()])
   }
 
   async function loadProjects() {
@@ -104,8 +154,17 @@ export function useTodos() {
   }
 
   function setProject(path: string) {
+    projectPickedByUser = true
     filterProject.value = path
     void load()
+  }
+
+  /** 当前项目变了：用户没手动挑过筛选时，列表跟着切到新项目。 */
+  function followProjectRoot(root: string): boolean {
+    if (projectPickedByUser) return false
+    if (filterProject.value === root) return false
+    filterProject.value = root
+    return true
   }
 
   function setStatus(status: 'open' | 'done') {
@@ -129,10 +188,12 @@ export function useTodos() {
     projectOptions,
     loadProjects,
     loadTodos: load,
+    loadOpenCount,
     createTodo,
     patchTodo,
     deleteTodo,
     setProject,
+    followProjectRoot,
     setStatus,
     setSearch,
   }

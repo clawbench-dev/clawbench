@@ -2,7 +2,7 @@
 
 日期：2026-12-25
 状态：设计已定稿，待实现
-交互原型：`.clawbench/generated/todo-module-prototype.html`
+交互原型：`docs/plans/2026-12-25-todo-module-prototype.html`（原始文件在 `.clawbench/generated/todo-module-prototype.html`）
 
 ## 1. 一句话
 

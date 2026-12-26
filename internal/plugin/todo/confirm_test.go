@@ -22,10 +22,10 @@ func TestConfirmDescribeTodoDelete(t *testing.T) {
 
 	rule, ok := confirm.Match(http.MethodDelete, "/api/todos/"+itoa(created.ID))
 	require.True(t, ok)
-	req := httptest.NewRequest(http.MethodDelete, "/api/todos/"+itoa(created.ID), nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/todos/"+itoa(created.ID), http.NoBody)
 	got := confirm.Describe(rule, req)
 	require.Contains(t, got, "待办「要删的待办」")
 
-	missing := httptest.NewRequest(http.MethodDelete, "/api/todos/999999", nil)
+	missing := httptest.NewRequest(http.MethodDelete, "/api/todos/999999", http.NoBody)
 	require.Contains(t, confirm.Describe(rule, missing), "待办 #999999")
 }

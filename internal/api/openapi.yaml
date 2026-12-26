@@ -11574,7 +11574,7 @@ paths:
         "200":
           description: 结果
 
-  # ── Tasks ─────────────────────────────────────────────────────────────────
+  # ── Todo ──────────────────────────────────────────────────────────────────
   /api/todos:
     get:
       tags: [Todo]
@@ -11678,9 +11678,11 @@ paths:
         "200":
           description: 修改成功
         "400":
-          description: 标题/说明超长，或 dueDate 格式不对
+          description: 待办 id 无效（`TodoIdInvalid`）、标题/说明超长，或 status / dueDate 不合法
         "404":
           description: 待办不存在（`TodoNotFound`）
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`）
     delete:
       tags: [Todo]
       summary: 删除待办
@@ -11691,11 +11693,16 @@ paths:
       responses:
         "200":
           description: 删除成功
+        "400":
+          description: 待办 id 无效（`TodoIdInvalid`）
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`）
         "404":
           description: 待办不存在（`TodoNotFound`）
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 
+  # ── Tasks ─────────────────────────────────────────────────────────────────
   /api/tasks:
     get:
       tags: [Tasks]

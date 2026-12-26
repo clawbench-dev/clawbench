@@ -2451,6 +2451,8 @@ export default {
     fieldDue: 'Due date (optional)',
     dueClear: 'Clear',
     add: 'Add',
+    retry: 'Retry',
+    tabHidden: 'Todos are hidden from the dock. Turn them back on in Feature Layout.',
   },
   task: {
     title: 'Tasks',

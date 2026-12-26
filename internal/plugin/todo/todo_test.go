@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
+	"clawbench/internal/plugins"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 
@@ -26,7 +27,7 @@ func setupTestEnv(t *testing.T) (*handlertest.Env, func()) {
 	}
 	SetNotifier(func(n DueNotice) bool {
 		return service.StoreNotification(service.NotificationRecord{
-			EventID: n.EventID, Kind: n.Kind, EventType: n.EventType,
+			EventID: n.EventID, Kind: service.NotificationKindApp, EventType: n.EventType,
 			Title: n.Title, Body: n.Body, ProjectID: n.ProjectID, SubjectID: n.SubjectID,
 		})
 	})
@@ -86,11 +87,25 @@ func TestCreateListAndGet(t *testing.T) {
 	require.Equal(t, 1, list.OpenCount)
 	require.Equal(t, "把构建脚本的旧产物清掉", list.Items[0].Title)
 
-	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, "")
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
 	require.Equal(t, http.StatusOK, w.Code)
 	var one Todo
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &one))
 	require.Equal(t, created.ID, one.ID)
+}
+
+func TestCreateRecordsSource(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{
+		"title": "对话里记的待办", "sourceSessionId": "s_abc", "sourceMessageId": 12, "sourceAgentId": "a1",
+	}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code)
+	created := decodeTodo(t, w)
+	require.Equal(t, "s_abc", created.SourceSessionID)
+	require.EqualValues(t, 12, created.SourceMessageID)
+	require.Equal(t, "a1", created.SourceAgentID)
 }
 
 func TestCreateValidation(t *testing.T) {
@@ -114,25 +129,28 @@ func TestPatchStatusAndDueDate(t *testing.T) {
 	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "a"}, env.ProjectDir)
 	created := decodeTodo(t, w)
 
-	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "done"}, "")
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "done"}, env.ProjectDir)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done := decodeTodo(t, w)
 	require.Equal(t, "done", done.Status)
 	require.NotEmpty(t, done.DoneAt)
 
-	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "open"}, "")
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "open"}, env.ProjectDir)
 	reopened := decodeTodo(t, w)
 	require.Equal(t, "open", reopened.Status)
 	require.Empty(t, reopened.DoneAt)
 
-	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": "2026-12-30"}, "")
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": "2026-12-30"}, env.ProjectDir)
 	require.Equal(t, "2026-12-30", decodeTodo(t, w).DueDate)
 	// 空串清掉截止日期（区分「没传」和「传空串」）。
-	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": ""}, "")
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": ""}, env.ProjectDir)
 	require.Empty(t, decodeTodo(t, w).DueDate)
 	// 只传 title 不改截止日期
-	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"title": "b"}, "")
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"title": "b"}, env.ProjectDir)
 	require.Equal(t, "b", decodeTodo(t, w).Title)
+	// 非法状态是 400，不是静默改成 open。
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "dropped"}, env.ProjectDir)
+	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestSearchEscapesLikeWildcards(t *testing.T) {
@@ -155,11 +173,59 @@ func TestSearchEscapesLikeWildcards(t *testing.T) {
 	// 搜索时忽略状态：已完成的也要搜得到。
 	w = doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "已完成的搜索目标"}, env.ProjectDir)
 	done := decodeTodo(t, w)
-	doReq(t, http.MethodPatch, "/api/todos/"+itoa(done.ID), map[string]any{"status": "done"}, "")
+	doReq(t, http.MethodPatch, "/api/todos/"+itoa(done.ID), map[string]any{"status": "done"}, env.ProjectDir)
 	w = doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+"&status=open&q="+urlEncode("搜索目标"), nil, "")
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
 	require.Len(t, list.Items, 1)
 	require.Equal(t, done.ID, list.Items[0].ID)
+}
+
+func TestSearchEscapesUnderscoreAndBackslash(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "a_b"}, env.ProjectDir)
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "axb"}, env.ProjectDir)
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "路径 C:\\temp"}, env.ProjectDir)
+
+	w := doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+"&q="+urlEncode("a_b"), nil, "")
+	var list struct {
+		Items []Todo `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Items, 1, "_ 不能当通配符匹配到 axb")
+	require.Equal(t, "a_b", list.Items[0].Title)
+
+	w = doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+"&q="+urlEncode("C:\\temp"), nil, "")
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Items, 1, "反斜杠要按字面匹配")
+}
+
+func TestOwnershipIsEnforcedPerProject(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	other := handlertest.CanonPath(t.TempDir())
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "本项目的事"}, env.ProjectDir)
+	created := decodeTodo(t, w)
+
+	// 另一个项目拿这个 id 读 / 改 / 删都该被拒（403）。
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, other)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	w = doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"status": "done"}, other)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, other)
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 没有项目 cookie 也不行。
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, "")
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 原项目照常能读能删。
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code)
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code)
 }
 
 func TestUnknownProjectIsEmptyList(t *testing.T) {
@@ -184,16 +250,16 @@ func TestDeleteAndNotFound(t *testing.T) {
 	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "要删的"}, env.ProjectDir)
 	created := decodeTodo(t, w)
 
-	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, "")
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, "")
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
 	require.Equal(t, http.StatusNotFound, w.Code)
 
-	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, "")
+	w = doReq(t, http.MethodDelete, "/api/todos/"+itoa(created.ID), nil, env.ProjectDir)
 	require.Equal(t, http.StatusNotFound, w.Code)
 
-	w = doReq(t, http.MethodGet, "/api/todos/notanid", nil, "")
+	w = doReq(t, http.MethodGet, "/api/todos/notanid", nil, env.ProjectDir)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
@@ -240,12 +306,12 @@ func TestReminderFiresOncePerDueDate(t *testing.T) {
 	// 已完成的不提醒（新的一条，已完成）。
 	w = doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "已完成的事", "dueDate": "2026-12-25"}, env.ProjectDir)
 	done := decodeTodo(t, w)
-	doReq(t, http.MethodPatch, "/api/todos/"+itoa(done.ID), map[string]any{"status": "done"}, "")
+	doReq(t, http.MethodPatch, "/api/todos/"+itoa(done.ID), map[string]any{"status": "done"}, env.ProjectDir)
 	checkDueTodosOn(time.Date(2026, 12, 25, 11, 0, 0, 0, time.Local))
 	require.Equal(t, 1, countNotifications(t))
 
 	// 改了截止日期 → 新 event_id，重新提醒。
-	doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": "2026-12-26"}, "")
+	doReq(t, http.MethodPatch, "/api/todos/"+itoa(created.ID), map[string]any{"dueDate": "2026-12-26"}, env.ProjectDir)
 	checkDueTodosOn(time.Date(2026, 12, 26, 9, 0, 0, 0, time.Local))
 	require.Equal(t, 2, countNotifications(t))
 }
@@ -270,13 +336,26 @@ func TestReminderWorkerStartStopIdempotent(t *testing.T) {
 	stopReminderWorker() // 幂等
 }
 
-func TestRegister(t *testing.T) {
+// 插件声明的 Enabled 必须读实时配置：关掉开关后插件立刻算关着（路由门控据此
+// 返回 409 TodoDisabled）。
+func TestRegisterEnabledReadsLiveConfig(t *testing.T) {
 	orig := model.ConfigInstance.Todo.Enabled
-	model.ConfigInstance.Todo.Enabled = true
 	t.Cleanup(func() { model.ConfigInstance.Todo.Enabled = orig })
-	// 注册检查放在 plugins 包测试里（all_test 已有 id 清单）；这里只确认
-	// 开关函数读的是实时配置。
-	require.True(t, model.ConfigInstance.Todo.Enabled)
+	plugins.Reset()
+	t.Cleanup(plugins.Reset)
+	Register()
+	p := plugins.Lookup("todo")
+	require.NotNil(t, p)
+	require.Equal(t, "todo", p.Section)
+	require.Equal(t, "TodoDisabled", p.DisabledKey())
+	require.Equal(t, 409, p.DisabledHTTPStatus())
+	require.Contains(t, p.APIPrefixes, "/api/todos/")
+	require.True(t, p.ConfigFields["todo.enabled"])
+
+	model.ConfigInstance.Todo.Enabled = true
+	require.True(t, p.IsEnabled())
+	model.ConfigInstance.Todo.Enabled = false
+	require.False(t, p.IsEnabled())
 }
 
 func countNotifications(t *testing.T) int {

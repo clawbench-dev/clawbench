@@ -19,7 +19,6 @@ import (
 // 广播、IM 推送、通知中心全是现成的那一套。
 type DueNotice struct {
 	EventID   string
-	Kind      string
 	EventType string
 	Title     string
 	Body      string
@@ -27,12 +26,25 @@ type DueNotice struct {
 	SubjectID string
 }
 
-var storeNotice func(DueNotice) bool
+// storeNoticeMu 保护 storeNotice：main 在启动时注入，worker goroutine 并发读；
+// 热更新或测试里也可能重新注入。
+var (
+	storeNoticeMu sync.RWMutex
+	storeNotice   func(DueNotice) bool
+)
 
-// SetNotifier 由 main 注入通知写入函数。未注入时 worker 只查不发（测试里
-// 可以自己注入一个记录器）。
+// SetNotifier 由 main 注入通知写入函数（在 startPlugins 之前调用）。未注入时
+// worker 只查不发（测试里可以自己注入一个记录器）。
 func SetNotifier(fn func(DueNotice) bool) {
+	storeNoticeMu.Lock()
 	storeNotice = fn
+	storeNoticeMu.Unlock()
+}
+
+func notifier() func(DueNotice) bool {
+	storeNoticeMu.RLock()
+	defer storeNoticeMu.RUnlock()
+	return storeNotice
 }
 
 // 到期提醒 worker。
@@ -117,7 +129,7 @@ func checkDueTodosOn(now time.Time) {
 		slog.Warn("todo reminder: query due todos failed", "error", err)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	type due struct {
 		id        int64
 		projectID int64
@@ -134,14 +146,18 @@ func checkDueTodosOn(now time.Time) {
 		}
 		list = append(list, d)
 	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("todo reminder: iterate due todos failed", "error", err)
+		return
+	}
+	notify := notifier()
+	if notify == nil {
+		return
+	}
 	for _, d := range list {
-		if storeNotice == nil {
-			return
-		}
 		// event_id 的 UNIQUE 就是去重：同一截止日期写第二次会被忽略（返回 false）。
-		storeNotice(DueNotice{
+		notify(DueNotice{
 			EventID:   fmt.Sprintf("todo_due:%d:%s", d.id, d.dueDate),
-			Kind:      "app",
 			EventType: "todo_due",
 			Title:     "待办到期：" + d.title,
 			Body:      d.detail,
