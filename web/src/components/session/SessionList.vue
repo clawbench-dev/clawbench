@@ -96,8 +96,12 @@
                 <i v-if="row.blocked" class="session-running-band"></i>
                 <i v-else v-running-sweep class="session-running-band"></i>
               </span>
-              <div
-                class="session-item"
+              <!-- 主行（会话格 + ⋮）单独包一层：.session-row 是竖排（主行 + 子行），
+                   这一层负责把会话格与 ⋮ 横排。运行光带挂在整块 .session-row 的
+                   底边，跟普通会话行一致（子行只是行里的一部分，不另画光带）。 -->
+              <div class="session-row-main">
+                <div
+                  class="session-item"
                 :class="{ active: row.session.id === currentSessionId }"
                 @click="selectSession(row.session.id, row.session.backend)"
               >
@@ -126,11 +130,14 @@
                     <!-- Group rows swap the single-agent chip for a group glyph
                          plus a stacked member preview: a group's agentId is its
                          HOST, so the agent chip would read as a 1:1 chat. -->
-                    <span v-if="workflowRows[row.session.id]" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
-                      <span class="session-wf-dot"></span>
-                      {{ workflowStatusLabel(row.session.id) }}
+                    <span v-if="workflowRows[row.session.id] && workflowRowMetaVisible(row.session.id)" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
+                      <template v-if="workflowRowShowsStatus(row.session.id)">
+                        <span class="session-wf-dot"></span>
+                        {{ workflowStatusLabel(row.session.id) }}
+                      </template>
                       <template v-if="workflowRows[row.session.id].round > 0">
-                        · {{ t('workflow.run.round', { n: workflowRows[row.session.id].round + 1 }) }}
+                        <span v-if="workflowRowShowsStatus(row.session.id)" class="session-wf-meta-sep">·</span>
+                        {{ t('workflow.run.round', { n: workflowRows[row.session.id].round + 1 }) }}
                       </template>
                     </span>
                     <span v-if="row.session.sessionType === 'group'" class="session-item-group">
@@ -205,21 +212,22 @@
                   <ShieldAlert v-if="row.status === 'pending'" :size="14" />
                 </span>
               </div>
-              <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
-                   移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
-              <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
-                <MoreVertical :size="15" />
-              </button>
+                <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
+                     移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
+                <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
+                  <MoreVertical :size="15" />
+                </button>
+              </div>
               <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
                    （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
                    跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
               <div
-                v-if="workflowActiveNodes(row.session.id).length"
+                v-if="activeWorkflowNodes[row.session.id]?.length"
                 class="session-wf-nodes"
                 data-role="workflow-active-nodes"
               >
                 <button
-                  v-for="node in workflowActiveNodes(row.session.id)"
+                  v-for="node in activeWorkflowNodes[row.session.id]"
                   :key="node.id"
                   type="button"
                   class="session-wf-child"
@@ -232,12 +240,12 @@
                   </span>
                   <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
                   <span class="session-wf-child-status">
-                    <span v-if="node.status === 'running'" class="session-wf-child-pulse"></span>
+                    <span
+                      class="li-spinner session-wf-child-ring"
+                      :class="{ 'is-waiting': node.status === 'waiting_input' }"
+                      aria-hidden="true"
+                    ></span>
                     {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
-                  </span>
-                  <span class="session-wf-child-edge" aria-hidden="true">
-                    <i v-if="node.status === 'waiting_input'" class="session-wf-child-band"></i>
-                    <i v-else v-running-sweep class="session-wf-child-band"></i>
                   </span>
                 </button>
               </div>
@@ -758,6 +766,7 @@ function sessionModelLabel(session) {
 // and refreshed on the same debounced reload as the session list (runs only
 // change while the list is being refreshed anyway).
 async function refreshWorkflowRows() {
+  const seq = ++workflowFetchSeq
   const ids = sessions.value
     .filter((s) => s.sessionType === 'workflow')
     .map((s) => s.id)
@@ -767,8 +776,11 @@ async function refreshWorkflowRows() {
     if (workflowRows.value[id]) next[id] = workflowRows.value[id]
   }
   workflowRows.value = next
-  if (ids.length === 0) return
-  const seq = ++workflowFetchSeq
+  if (ids.length === 0) {
+    // 推进了 seq：之前还在飞的刷新回来看到 seq 不匹配，不会把旧数据写回来。
+    workflowAgents.value = {}
+    return
+  }
   const [results, summaries] = await Promise.all([
     Promise.all(ids.map((id) => getRunBySession(id).catch(() => null))),
     listWorkflows().catch(() => []),
@@ -839,12 +851,32 @@ function workflowStatusLabel(sessionId) {
   return t(`workflow.status.${runStatusKey(run.status)}`)
 }
 
-/** 工作流运行行下面挂的「正在执行」节点：只认 running / waiting_input。 */
-function workflowActiveNodes(sessionId) {
-  const run = workflowRows.value[sessionId]
-  const nodes = run?.nodes || []
-  return nodes.filter((n) => n.status === 'running' || n.status === 'waiting_input')
+/**
+ * 整体状态文字要不要显示：下面有节点子行时不重复写「运行中」（子行自己
+ * 写了），只留轮次；没有子行时（待开始 / 暂停 / 已完成 / 失败 / 取消 / 中断）
+ * 整体状态是唯一能说明这条运行怎么了的信息，照常显示。
+ */
+function workflowRowShowsStatus(sessionId) {
+  return !activeWorkflowNodes.value[sessionId]?.length
 }
+
+/** 行上的状态/轮次信息有没有东西可显示（隐藏状态又没轮次时整个不渲染）。 */
+function workflowRowMetaVisible(sessionId) {
+  const run = workflowRows.value[sessionId]
+  if (!run) return false
+  return workflowRowShowsStatus(sessionId) || run.round > 0
+}
+
+/** 工作流运行行下面挂的「正在执行」节点：只认 running / waiting_input。
+ *  按会话 id 预计算一次（模板 v-if 与 v-for 都读它，不每次渲染各 filter 一遍）。 */
+const activeWorkflowNodes = computed(() => {
+  const out = {}
+  for (const [sessionId, run] of Object.entries(workflowRows.value)) {
+    out[sessionId] = (run?.nodes || []).filter((n) => n.status === 'running' || n.status === 'waiting_input')
+  }
+  return out
+})
+
 /** 点工作流运行行下面的节点子行：切到那条运行会话并直接进这个节点的会话页。 */
 function openWorkflowNodeFromList(session, node) {
   requestOpenWorkflowNode({
@@ -2164,7 +2196,7 @@ onUnmounted(() => {
 
 .session-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: stretch;
   position: relative;
   cursor: pointer;
@@ -2174,16 +2206,21 @@ onUnmounted(() => {
   border-top: 1px solid var(--border-color, #dee2e6);
 }
 
+/* 主行（会话格 + ⋮）横排；工作流节点子行另起一层挂在它下面。 */
+.session-row-main {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
 /* 工作流运行行下面的「正在执行的节点」子行（只在有节点在跑 / 等你回答时出现）。
-   作为 .session-row 的换行第二层（flex-basis 100%）挂在行内，不新增排序项——
-   拖拽索引仍与 visibleRows 一一对应。 */
+   作为 .session-row 的第二层挂在行内，不新增排序项——拖拽索引仍与
+   visibleRows 一一对应。 */
 .session-wf-nodes {
-  flex-basis: 100%;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  /* 缩进写在 padding 里（不是 margin）：flex-basis:100% 是内容盒宽，再叠
-     margin-left 会让外框超过容器宽。 */
+  /* 缩进写在 padding 里（不是 margin）：外框要正好贴着行宽。 */
   padding: 0 var(--space-4) var(--space-3) calc(var(--space-5) + var(--space-6) + var(--space-4));
   border-left: 2px solid var(--border-color, #dee2e6);
   box-sizing: border-box;
@@ -2203,7 +2240,6 @@ onUnmounted(() => {
   text-align: left;
   cursor: pointer;
   border-radius: var(--radius-xs);
-  overflow: hidden;
 }
 
 @media (hover: hover) {
@@ -2243,63 +2279,16 @@ onUnmounted(() => {
   color: var(--color-warning, #e08a00);
 }
 
-.session-wf-child-pulse {
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
-  border-radius: 50%;
-  background: currentColor;
-  animation: session-wf-child-pulse 1.2s ease-in-out infinite;
+/* 子行的状态指示器用全局环形（.li-spinner，见 css/components.css）：运行中 =
+   转动的环，等你回答 = 停住的琥珀整环。 */
+.session-wf-child-ring {
+  --li-size: calc(12 * var(--dp));
+  --li-color: var(--color-warning, #e08a00);
 }
 
-@keyframes session-wf-child-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-
-/* 子行底边：运行中 = 流动扫光（v-running-sweep），等你回答 = 琥珀呼吸。 */
-.session-wf-child-edge {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(2 * var(--dp));
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.session-wf-child-edge::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--running-track);
-}
-
-.session-wf-child.is-waiting .session-wf-child-edge::before {
-  background: var(--pending-track);
-}
-
-.session-wf-child-band {
-  display: block;
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 38%;
-  background: linear-gradient(90deg, transparent, var(--running-comet) 72%, var(--running-head));
-  transform: translateX(-105.26%);
-}
-
-.session-wf-child.is-waiting .session-wf-child-band {
-  left: 0;
-  width: 100%;
-  background: var(--pending-comet);
-  transform: none;
-  animation: session-wf-child-hold 1.7s ease-in-out infinite;
-}
-
-@keyframes session-wf-child-hold {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
+.session-wf-child-ring.is-waiting {
+  animation: none;
+  border-color: var(--color-warning, #e08a00);
 }
 
 /* Quote drag hovering this row: it is a drop target that will park the card in
@@ -2426,6 +2415,11 @@ onUnmounted(() => {
   height: calc(6 * var(--dp));
   border-radius: 50%;
   background: currentColor;
+}
+
+/* 状态与轮次同时显示时两者之间的分隔点。 */
+.session-wf-meta-sep {
+  margin: 0 2px;
 }
 
 .session-item-model {

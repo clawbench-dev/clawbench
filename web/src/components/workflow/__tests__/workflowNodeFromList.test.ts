@@ -14,10 +14,11 @@ const REQUEST = readWebFile('src/components/workflow/nodeRequest.ts')
 describe('workflow active nodes in the session list', () => {
   it('renders a child row per running / waiting node and nothing else', () => {
     // 只认 running / waiting_input；已结束与未开始的不列。
-    expect(LIST).toMatch(/function workflowActiveNodes\(sessionId\)[\s\S]{0,400}n\.status === 'running' \|\| n\.status === 'waiting_input'/)
-    // 子行挂在运行行内部（flex-wrap 的第二层），不新增排序项。
-    expect(LIST).toMatch(/class="session-wf-nodes"[\s\S]{0,400}v-for="node in workflowActiveNodes\(row\.session\.id\)"/)
-    expect(LIST).toMatch(/@click\.stop="openWorkflowNodeFromList\(row\.session, node\)"/)
+    expect(LIST).toContain("n.status === 'running' || n.status === 'waiting_input'")
+    // 子行挂在运行行内部（主行之下），不新增排序项。
+    expect(LIST).toContain('class="session-wf-nodes"')
+    expect(LIST).toContain('v-for="node in activeWorkflowNodes[row.session.id]"')
+    expect(LIST).toContain('@click.stop="openWorkflowNodeFromList(row.session, node)"')
   })
 
   it('clicking a child row selects the run session and requests that node', () => {
@@ -45,10 +46,14 @@ describe('workflow active nodes in the session list', () => {
   })
 
   it('the chat panel consumes the request and opens the node view once the run lands', () => {
-    expect(REQUEST).toMatch(/export const openWorkflowNodeRequest = ref<OpenWorkflowNodeRequest \| null>\(null\)/)
-    expect(REQUEST).toMatch(/export function requestOpenWorkflowNode\(req: OpenWorkflowNodeRequest\)/)
+    expect(REQUEST).toContain('export const openWorkflowNodeRequest = ref<OpenWorkflowNodeRequest | null>(null)')
+    expect(REQUEST).toContain('export function requestOpenWorkflowNode(req: OpenWorkflowNodeRequest)')
     expect(PANEL).toMatch(/watch\(\s*openWorkflowNodeRequest,/)
     expect(PANEL).toMatch(/function tryConsumePendingWorkflowNode\(\)[\s\S]{0,500}openWorkflowNode\(\{ nodeId: req\.nodeId, name: req\.name, execId: req\.execId \}\)/)
-    expect(PANEL).toMatch(/identity\.switchSession\(req\.sessionId\)/)
+    // 切会话交给列表的 select 事件，不在聊天面板里再切一次。
+    expect(PANEL).not.toContain('identity.switchSession(req.sessionId)')
+    // 挂起的请求有上限：超时作废（切会话失败 / 详情一直没到时不留着误触发）。
+    expect(PANEL).toContain('PENDING_OPEN_NODE_TTL_MS')
+    expect(PANEL).toContain('clearPendingOpenWorkflowNode()')
   })
 })

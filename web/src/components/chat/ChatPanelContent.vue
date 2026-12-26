@@ -1130,8 +1130,9 @@ function selectWorkflowExecution(nodeId, name, execId) {
 }
 
 function openWorkflowNode(payload) {
-  if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return
+  if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return false
   void nextTick(() => scrollBottom(true))
+  return true
 }
 
 /**
@@ -1142,28 +1143,42 @@ function openWorkflowNode(payload) {
  * 落到对应那条运行上再执行（见下面的 watch）。
  */
 const pendingOpenWorkflowNode = ref(null)
+// 挂着的请求最多等这么久：切会话失败 / 详情一直没到就作废，免得用户之后
+// 手动点进那条运行会话时被自动打开节点视图。
+const PENDING_OPEN_NODE_TTL_MS = 10000
+let pendingOpenWorkflowNodeTimer = null
+
+function clearPendingOpenWorkflowNode() {
+  pendingOpenWorkflowNode.value = null
+  if (pendingOpenWorkflowNodeTimer) {
+    clearTimeout(pendingOpenWorkflowNodeTimer)
+    pendingOpenWorkflowNodeTimer = null
+  }
+}
 
 function tryConsumePendingWorkflowNode() {
   const req = pendingOpenWorkflowNode.value
   if (!req) return
   const run = workflowRun.value
   if (!run || run.sessionId !== req.sessionId) return
-  pendingOpenWorkflowNode.value = null
-  openWorkflowNode({ nodeId: req.nodeId, name: req.name, execId: req.execId })
+  // 节点会话 id 还没写回来（节点刚开跑）时打不开：留着请求，等下一次详情
+  // 刷新（watch workflowRun）再试，不静默吞掉。
+  if (!openWorkflowNode({ nodeId: req.nodeId, name: req.name, execId: req.execId })) return
+  clearPendingOpenWorkflowNode()
 }
 
 function handleOpenWorkflowNodeRequest(req) {
   if (!req?.sessionId || !req?.nodeId) return
+  clearPendingOpenWorkflowNode()
   pendingOpenWorkflowNode.value = req
-  if (identity.currentSessionId.value !== req.sessionId) {
-    // 切会话失败（网络等）：请求作废，否则用户之后手动点进那条运行会话时
-    // 会意外自动打开节点视图。
-    void Promise.resolve(identity.switchSession(req.sessionId)).catch(() => {
-      if (pendingOpenWorkflowNode.value === req) pendingOpenWorkflowNode.value = null
-    })
-    return
-  }
-  tryConsumePendingWorkflowNode()
+  pendingOpenWorkflowNodeTimer = setTimeout(() => {
+    pendingOpenWorkflowNodeTimer = null
+    pendingOpenWorkflowNode.value = null
+  }, PENDING_OPEN_NODE_TTL_MS)
+  // 切会话由会话列表的 select 事件（App.handleSessionSelect）负责；这里不再
+  // 调一次 switchSession（它会在首屏把 currentSessionId 同步设成目标，重复
+  // 调用会并发两次 loadHistory）。当前已经是这条会话就直接尝试打开。
+  if (identity.currentSessionId.value === req.sessionId) tryConsumePendingWorkflowNode()
 }
 
 watch(
@@ -1176,9 +1191,10 @@ watch(
   { immediate: true },
 )
 
-// 挂着待打开的节点请求：运行详情一到（且是那条运行的）就打开它。
+// 挂着待打开的节点请求：运行详情一到（且是那条运行的）就打开它。每次详情
+// 刷新都重试（节点会话 id 晚到的话下一次就能打开）。
 watch(
-  () => workflowRun.value?.sessionId,
+  workflowRun,
   () => tryConsumePendingWorkflowNode(),
 )
 
@@ -1187,10 +1203,12 @@ watch(
   () => identity.currentSessionId.value,
   (sid) => {
     if (pendingOpenWorkflowNode.value && pendingOpenWorkflowNode.value.sessionId !== sid) {
-      pendingOpenWorkflowNode.value = null
+      clearPendingOpenWorkflowNode()
     }
   },
 )
+
+onUnmounted(clearPendingOpenWorkflowNode)
 
 /**
  * 交接卡上的「进入会话」：按会话 id 找到这一步的那次执行，切到它的会话视图。

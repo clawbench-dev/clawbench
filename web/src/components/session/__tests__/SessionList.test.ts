@@ -240,6 +240,20 @@ describe('SessionList', () => {
     vi.restoreAllMocks()
   })
 
+  /**
+   * 等工作流行防抖刷新落地：轮询直到条件成立，而不是死等 350ms（CI 慢时假红）。
+   * 条件超时也返回，由调用方的断言报错。
+   */
+  async function waitForWorkflowRows(predicate: () => boolean, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await flushPromises()
+      if (predicate()) return
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    await flushPromises()
+  }
+
   async function mountList(props = {}) {
     const wrapper = mount(SessionList, {
       props: { currentSessionId: 's1', runningSessionIds: new Set(), ...props },
@@ -827,9 +841,7 @@ describe('SessionList', () => {
       })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length > 0)
 
       const rows = wrapper.findAll('[data-session-id="w1"] .session-wf-child')
       expect(rows.map((r) => r.find('.session-wf-child-name').text())).toEqual(['评审', '起草'])
@@ -839,6 +851,72 @@ describe('SessionList', () => {
       // 状态文字：运行中 / 等你回答。
       expect(rows[0].classes()).toContain('is-running')
       expect(rows[1].classes()).toContain('is-waiting')
+      // 下面已经有子行状态了：上面那行整体状态不重复写（这一轮还没开始过、
+      // 没有轮次，整条状态信息都不渲染）。
+      expect(wrapper.find('[data-session-id="w1"] .session-wf-dot').exists()).toBe(false)
+      expect(wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('keeps the overall run status on the row when there are no child rows', async () => {
+      // 跑完 / 失败 / 暂停 / 待开始没有子行：整体状态是唯一说明这条运行怎么了的信息。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'succeeded', totalNodes: 2, doneNodes: 2, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
+      expect(meta.find('.session-wf-dot').exists()).toBe(true)
+      expect(meta.text()).toContain('workflow.status.succeeded')
+      expect(meta.text()).not.toContain('·')
+      wrapper.unmount()
+    })
+
+    it('keeps only the round on the row while child rows are shown (no duplicated running label)', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
+
+      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
+      expect(meta.exists()).toBe(true)
+      expect(meta.find('.session-wf-dot').exists()).toBe(false)
+      expect(meta.text()).toContain('workflow.run.round')
+      expect(meta.text()).not.toContain('workflow.status.running')
+      expect(meta.text()).not.toContain('·')
       wrapper.unmount()
     })
 
@@ -868,9 +946,7 @@ describe('SessionList', () => {
       openWorkflowNodeRequest.value = null
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-wf-child').exists())
 
       await wrapper.find('[data-session-id="w1"] .session-wf-child').trigger('click')
       // 先选中那条运行会话，再把「打开哪个节点」交给聊天面板。
@@ -908,16 +984,14 @@ describe('SessionList', () => {
       })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
       expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
 
       detailFails = true
+      const callsBefore = mockFetch.mock.calls.length
       mockStore.state.sessionListVersion++
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      // 等这次刷新真的跑过（列表接口被再次请求）再看子行还在不在。
+      await waitForWorkflowRows(() => mockFetch.mock.calls.length > callsBefore + 1)
       expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
       wrapper.unmount()
     })
@@ -949,16 +1023,12 @@ describe('SessionList', () => {
       })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
       expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
 
       status = 'succeeded'
       mockStore.state.sessionListVersion++
-      await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 0)
       expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(0)
       wrapper.unmount()
     })

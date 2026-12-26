@@ -330,7 +330,13 @@ func insertRun(r *Run) error {
 		r.WaitReason, r.Unattended, r.Trigger, r.TriggerRef, r.SessionID, r.TotalNodes, r.DoneNodes, r.SkippedNodes,
 		r.CurrentNode, r.Round, r.Error, r.StartedAt, r.FinishedAt, r.UpdatedAt,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	// 新运行一建出来就广播：列表里那条运行行立刻能拿到状态/轮次/节点，
+	// 不用等别的刷新（pending 运行也有一条记录，别让列表空着）。
+	broadcastRunUpdate(r.ID)
+	return nil
 }
 
 // getRun 读一行运行。不存在返回 (nil, nil)。
@@ -500,10 +506,15 @@ func updateRun(id string, u runUpdate) error {
 		args = append(args, *u.Unattended)
 	}
 	args = append(args, id)
-	if _, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...); err != nil {
+	res, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
+	if err != nil {
 		return err
 	}
-	runUpdateBroadcaster(id)
+	// 一行都没改到（id 不存在）不广播：否则 broadcastRunUpdate 回查不到行，
+	// 语义上「没这行还通知」没意义。
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		broadcastRunUpdate(id)
+	}
 	return nil
 }
 
@@ -554,7 +565,7 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n > 0 {
-		runUpdateBroadcaster(runID)
+		broadcastRunUpdate(runID)
 	}
 	return n > 0, err
 }
@@ -707,7 +718,7 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n > 0 {
-		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+		broadcastRunUpdate(runIDOfNodeRow(nodeRowID))
 	}
 	return n > 0, err
 }
@@ -726,7 +737,7 @@ func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n > 0 {
-		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+		broadcastRunUpdate(runIDOfNodeRow(nodeRowID))
 	}
 	return n > 0, err
 }
@@ -738,6 +749,9 @@ func runIDOfNodeRow(nodeRowID string) string {
 	}
 	var runID string
 	if err := readDB().QueryRow(`SELECT run_id FROM workflow_run_nodes WHERE id = ?`, nodeRowID).Scan(&runID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("workflow: read node run_id failed", "node_row", nodeRowID, "err", err)
+		}
 		return ""
 	}
 	return runID
@@ -765,7 +779,7 @@ func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageI
 	// 「进入会话」按钮、发言人名字、交接卡的目标），而 startNodeRow 那次广播
 	// 发生时这个 id 还是空的。
 	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
-		runUpdateBroadcaster(runIDOfNodeRow(nodeRowID))
+		broadcastRunUpdate(runIDOfNodeRow(nodeRowID))
 	}
 	return nil
 }
@@ -781,10 +795,13 @@ func markNodesStale(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	if _, err := writeExec(q, args...); err != nil {
+	res, err := writeExec(q, args...)
+	if err != nil {
 		return err
 	}
-	runUpdateBroadcaster(runID)
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		broadcastRunUpdate(runID)
+	}
 	return nil
 }
 
@@ -799,10 +816,13 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 		args = append(args, id)
 	}
 	args = append(args, iteration)
-	if _, err := writeExec(q, args...); err != nil {
+	res, err := writeExec(q, args...)
+	if err != nil {
 		return err
 	}
-	runUpdateBroadcaster(runID)
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		broadcastRunUpdate(runID)
+	}
 	return nil
 }
 
@@ -857,26 +877,32 @@ func allNodeSessions(runID string) ([]string, error) {
 // 等待态（waiting_input）也要一起收掉：运行已经取消了，
 // 那条记录不可能再有人点确认，留着它结构视图里就挂一条永远点不完的「待你确认」。
 func markRunningNodesFailed(runID string) {
-	if _, err := writeExec(
+	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
 		now(), runID,
-	); err != nil {
+	)
+	if err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
 		return
 	}
-	runUpdateBroadcaster(runID)
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		broadcastRunUpdate(runID)
+	}
 }
 
 // resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。
 func resetRunningNodesPending(runID string) {
-	if _, err := writeExec(
+	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'pending', finished_at = '' WHERE run_id = ? AND status = 'running'`,
 		runID,
-	); err != nil {
+	)
+	if err != nil {
 		slog.Warn("workflow: reset running nodes failed", "run", runID, "err", err)
 		return
 	}
-	runUpdateBroadcaster(runID)
+	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
+		broadcastRunUpdate(runID)
+	}
 }
 
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。

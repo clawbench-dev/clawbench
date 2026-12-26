@@ -5,92 +5,59 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"clawbench/internal/ws"
 )
 
-// notify_test.go 验证「运行/节点状态落库后广播 workflow_run_update」这条链路
-// 的接缝：用 runUpdateBroadcaster 换一个记录器，断言哪些写入会广播。
+// notify_test.go 验证「运行/节点状态落库后广播 workflow_run_update」这条链路。
+//
+// 两层：
+//   - 写入接缝：broadcastRunUpdate 是唯一的广播出口，测试用 runUpdateSink
+//     截住发出去的帧（断言 Event/Type/载荷字段，以及「没写成功就不发」）；
+//   - 调用点：各写函数（updateRun / setRunStatusIf / writeBackNode / ...）是否
+//     在写成功后才调用 broadcastRunUpdate，用 sink 的帧数断言。
+//
+// 本包用例不许 t.Parallel()：runUpdateSink 是包级原子指针，并行用例会互相串。
 
-func captureRunUpdates(t *testing.T) *[]string {
+func captureRunFrames(t *testing.T) *[]ws.ServerMessage {
 	t.Helper()
-	var got []string
-	old := runUpdateBroadcaster
-	runUpdateBroadcaster = func(runID string) { got = append(got, runID) }
-	t.Cleanup(func() { runUpdateBroadcaster = old })
+	var got []ws.ServerMessage
+	fn := func(msg ws.ServerMessage) { got = append(got, msg) }
+	old := runUpdateSink.Load()
+	runUpdateSink.Store(&fn)
+	t.Cleanup(func() { runUpdateSink.Store(old) })
 	return &got
 }
 
-func TestNotify_UpdateRunBroadcasts(t *testing.T) {
-	useFixtureDB(t)
-	got := captureRunUpdates(t)
-
-	run := &Run{ID: "r_notify", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "s1"}
-	require.NoError(t, insertRun(run))
-
-	status := RunSucceeded
-	require.NoError(t, updateRun(run.ID, runUpdate{Status: &status}))
-	require.Contains(t, *got, run.ID)
-
-	// 条件状态迁移：真的更新了一行才广播。
-	*got = nil
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunFailed, runUpdate{})
-	require.NoError(t, err)
-	require.False(t, ok, "状态不匹配时不该更新")
-	require.Empty(t, *got)
-
-	ok, err = setRunStatusIf(run.ID, []RunStatus{RunSucceeded}, RunFailed, runUpdate{})
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, []string{run.ID}, *got)
+// runIDsOf 把截到的帧拆成 run_id 列表（顺序即广播顺序）。
+func runIDsOf(frames []ws.ServerMessage) []string {
+	out := make([]string, 0, len(frames))
+	for _, f := range frames {
+		if d, ok := f.Data.(*WorkflowRunUpdateData); ok {
+			out = append(out, d.RunID)
+		}
+	}
+	return out
 }
 
-func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
+func TestNotify_FrameShape(t *testing.T) {
+	// 帧长什么样：type=event、event=workflow_run_update、data 四个 snake_case
+	// 字段 —— 前端按事件名与 run_id 过滤（web/src/components/workflow/runUpdates.ts），
+	// 任何一处漂了前端就再也收不到。
 	useFixtureDB(t)
-	got := captureRunUpdates(t)
-
-	run := &Run{ID: "r_nodes", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "s1"}
+	frames := captureRunFrames(t)
+	run := &Run{ID: "r_shape", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "sess_x"}
 	require.NoError(t, insertRun(run))
-	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
-	require.NoError(t, insertRunNode(row))
+	*frames = nil
 
-	*got = nil
-	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", 1)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, []string{run.ID}, *got)
+	require.NoError(t, updateRun(run.ID, runUpdate{}))
+	require.Len(t, *frames, 1)
+	msg := (*frames)[0]
+	require.Equal(t, ws.MessageTypeEvent, msg.Type)
+	require.Equal(t, "workflow_run_update", msg.Event)
+	require.Equal(t, WorkflowRunUpdateEvent, msg.Event)
 
-	// 写回被条件拦住（旧执行晚到）时不广播。
-	*got = nil
-	ok, err = writeBackNode(row.ID, row.ExecSeq, NodeFailed, "", "late", 2)
-	require.NoError(t, err)
-	require.False(t, ok)
-	require.Empty(t, *got)
-
-	// 续跑、复位、取消收尾这几条节点写入同样广播。
-	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'waiting_input' WHERE id = ?`, row.ID)
-	require.NoError(t, err)
-	*got = nil
-	ok, err = resumeRunNode(row.ID, row.ExecSeq)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, []string{run.ID}, *got)
-
-	*got = nil
-	markRunningNodesFailed(run.ID)
-	resetRunningNodesPending(run.ID)
-	require.Equal(t, []string{run.ID, run.ID}, *got)
-
-	*got = nil
-	require.NoError(t, resetNodesPending(run.ID, []string{"a"}, 0))
-	require.Equal(t, []string{run.ID}, *got)
-}
-
-func TestNotify_PayloadShape(t *testing.T) {
-	// 载荷带 run_id / workflow_id / session_id / status —— 前端按事件名
-	// `workflow_run_update` 与 `run_id` 过滤（web/src/components/workflow/runUpdates.ts），
-	// 字段名或事件名漂了前端就再也收不到。
-	require.Equal(t, "workflow_run_update", WorkflowRunUpdateEvent)
-	data := runUpdatePayload("r_shape", "wf", "sess_x", "running")
-	b, err := json.Marshal(data)
+	b, err := json.Marshal(msg.Data)
 	require.NoError(t, err)
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(b, &m))
@@ -102,26 +69,101 @@ func TestNotify_PayloadShape(t *testing.T) {
 	}, m)
 }
 
-func TestNotify_BroadcastReadsRunRow(t *testing.T) {
-	// broadcastRunUpdate 用的是轻量查询（只取四个字段，不解析快照图）：验证它读
-	// 得到刚写入的运行行，并且不存在的运行 id 不会 panic。
+func TestNotify_MissingRunIsNotBroadcast(t *testing.T) {
+	// 查不到运行行：静默返回，不发帧、不 panic。
 	useFixtureDB(t)
-	run := &Run{ID: "r_read", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "sess_y"}
-	require.NoError(t, insertRun(run))
-
-	var workflowID, sessionID, status string
-	require.NoError(t, readDB().QueryRow(
-		`SELECT workflow_id, session_id, status FROM workflow_runs WHERE id = ?`, run.ID,
-	).Scan(&workflowID, &sessionID, &status))
-	require.Equal(t, "wf", workflowID)
-	require.Equal(t, "sess_y", sessionID)
-	require.Equal(t, "running", status)
-
-	// 不存在的 run id：查不到就返回，不 panic、不广播。
-	got := captureRunUpdates(t)
+	frames := captureRunFrames(t)
 	broadcastRunUpdate("missing-run")
-	require.Empty(t, *got)
-	// 空 id 直接返回。
 	broadcastRunUpdate("")
-	require.Empty(t, *got)
+	require.Empty(t, *frames)
+}
+
+func TestNotify_UpdateRunBroadcasts(t *testing.T) {
+	useFixtureDB(t)
+	frames := captureRunFrames(t)
+
+	run := &Run{ID: "r_notify", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "s1"}
+	require.NoError(t, insertRun(run))
+	// insertRun 本身就广播（新运行建出来列表就能看到）。
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	*frames = nil
+	status := RunSucceeded
+	require.NoError(t, updateRun(run.ID, runUpdate{Status: &status}))
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	// 不存在的 run：一行都没改到，不广播。
+	*frames = nil
+	require.NoError(t, updateRun("no-such-run", runUpdate{Status: &status}))
+	require.Empty(t, *frames)
+
+	// 条件状态迁移：真的更新了一行才广播。
+	*frames = nil
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunFailed, runUpdate{})
+	require.NoError(t, err)
+	require.False(t, ok, "状态不匹配时不该更新")
+	require.Empty(t, *frames)
+
+	ok, err = setRunStatusIf(run.ID, []RunStatus{RunSucceeded}, RunFailed, runUpdate{})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+}
+
+func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
+	useFixtureDB(t)
+	frames := captureRunFrames(t)
+
+	run := &Run{ID: "r_nodes", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "s1"}
+	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+
+	*frames = nil
+	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	// 写回被条件拦住（旧执行晚到）时不广播。
+	*frames = nil
+	ok, err = writeBackNode(row.ID, row.ExecSeq, NodeFailed, "", "late", 2)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Empty(t, *frames)
+
+	// 节点会话 id 落库后广播（前端靠它建「节点 → 会话」映射）。
+	*frames = nil
+	require.NoError(t, setRunNodeSession(row.ID, row.ExecSeq, "ns1", 0))
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	// 续跑：把记录改回 waiting_input 后 resumeRunNode 才算改了一行。
+	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'waiting_input' WHERE id = ?`, row.ID)
+	require.NoError(t, err)
+	*frames = nil
+	ok, err = resumeRunNode(row.ID, row.ExecSeq)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	// 复位 / 收尾：改到行才广播；一行都没改到（状态已经不在范围内）不广播。
+	*frames = nil
+	require.NoError(t, resetNodesPending(run.ID, []string{"a"}, 0))
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
+
+	*frames = nil
+	// 已不是 running / waiting_input：markRunningNodesFailed 改 0 行，不广播。
+	markRunningNodesFailed(run.ID)
+	require.Empty(t, *frames)
+
+	*frames = nil
+	resetRunningNodesPending(run.ID)
+	require.Empty(t, *frames)
+
+	// 真的改到了才广播。
+	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'running' WHERE id = ?`, row.ID)
+	require.NoError(t, err)
+	*frames = nil
+	markRunningNodesFailed(run.ID)
+	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 }

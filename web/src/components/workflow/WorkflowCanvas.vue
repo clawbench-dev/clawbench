@@ -320,6 +320,10 @@ const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.ca
 async function load() {
   loading.value = true
   loadError.value = false
+  // 重新载入图：作废还在飞的 refreshSnapshotRun，免得旧响应把旧状态盖到新图上。
+  snapshotRefreshSeq++
+  clearTimeout(snapshotRefreshTimer)
+  snapshotRefreshTimer = 0
   try {
     let graph: WorkflowGraph
     let runStatuses: Record<string, NodeStatus> | undefined

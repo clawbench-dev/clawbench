@@ -51,9 +51,10 @@ export function useRunPolling(
       error.value = ''
     } catch (err) {
       appLog.w(TAG, 'reload run failed', err)
-      if (!run.value) error.value = (err as Error)?.message || 'failed'
+      if (id === runId.value && !run.value) error.value = (err as Error)?.message || 'failed'
     } finally {
-      loading.value = false
+      // 过期响应的 finally 不能把「新运行正在 loading」的标志提前关掉。
+      if (id === runId.value) loading.value = false
     }
   }
 

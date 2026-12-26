@@ -180,7 +180,7 @@
 /**
  * 结构视图（辅助）：时间线，每个节点一行。
  *
- * 数据来自 `workflow_runs` 的节点记录，由 useRunPolling 静默刷新——这里不
+ * 数据来自 `workflow_runs` 的节点记录，由 useRunPolling 跟着状态事件静默刷新——这里不
  * 参与消息流，只看结构。
  */
 import { computed, ref } from 'vue'
@@ -331,7 +331,7 @@ function truncate(text: string, max = 200): string {
 //
 // 预览复用聊天/任务页那套渲染（renderMarkdownHtml），但跳过聊天增强
 // （文件路径 chip、媒体块）——这里只是结构视图里的摘要卡片，不需要验证
-// 路径、也不需要嵌播放器。渲染结果按原文缓存：运行中每 3 秒轮询一次，
+// 路径、也不需要嵌播放器。渲染结果按原文缓存：运行中状态一变就重渲染一次，
 // run 对象整个换新，不缓存就会反复重跑 marked。
 const RENDER_CACHE_LIMIT = 50
 const outputHtmlCache = new Map<string, string>()
