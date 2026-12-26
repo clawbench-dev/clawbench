@@ -239,3 +239,24 @@ func TestGroupRoutingReply_RoutingBudget(t *testing.T) {
 		t.Fatalf("a new session must get a fresh routing budget, got %q", got)
 	}
 }
+
+// TestStreamChunksKeepsWhitespace: the mock streams word by word, but the
+// whitespace (newlines in particular) must ride along — a cb-card fence is only
+// a fence when its backticks start a line. Re-joining Fields() with spaces
+// turned every handoff card the mock wrote into a one-line code span.
+func TestStreamChunksKeepsWhitespace(t *testing.T) {
+	reply := "Done.\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"Done.\"}}\n```\n"
+	chunks := streamChunks(reply)
+	if got := strings.Join(chunks, ""); got != reply {
+		t.Fatalf("chunks must reassemble the reply verbatim:\n got %q\nwant %q", got, reply)
+	}
+	for _, c := range chunks {
+		if c == "" {
+			t.Fatalf("streamChunks must not emit an empty chunk")
+		}
+	}
+	// The opening fence must be at the start of its own line.
+	if !strings.Contains(strings.Join(chunks, ""), "\n```cb-card\n") {
+		t.Fatalf("reply lost the fence line break")
+	}
+}

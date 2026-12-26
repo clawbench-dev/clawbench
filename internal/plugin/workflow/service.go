@@ -1014,22 +1014,26 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 	if hasOutbound(idx, nodeID) {
 		end, res = e.takeEdges(run, state, n, row, out)
 	}
-	// 之后与调度循环的空转一拍同口径：级联跳过 → 判结束 → 报卡住（上游失败后
-	// 剩下 pending 的节点永远就绪不了）。
-	if !end {
+	// 之后与调度循环的空转一拍同口径：没有就绪节点时才做级联跳过 → 判结束 →
+	// 报卡住（上游失败后剩下 pending 的节点永远就绪不了）。**就绪判定不能省**：
+	// stuckOnPending 会把所有 pending 节点无条件标成 skipped，漏了它的话，交接卡
+	// 提交后下游一步都不会跑、运行直接判成功——卡片上的「下一步」也因此永远没有
+	// 会话可点。有就绪节点时直接落库后交给 StartRun，跳过/收尾由调度自己按
+	// stepIdle 的顺序做。
+	if !end && len(e.pickReady(e.view(state), state)) == 0 {
 		for e.markSkippable(state) {
 			if r, done := e.tryEnd(state); done {
 				end, res = true, r
 				break
 			}
 		}
-	}
-	if !end {
-		if r, done := e.tryEnd(state); done {
-			end, res = true, r
-		} else {
-			status, msg := e.stuckOnPending(state)
-			end, res = true, runResult{status: status, errMsg: msg}
+		if !end {
+			if r, done := e.tryEnd(state); done {
+				end, res = true, r
+			} else {
+				status, msg := e.stuckOnPending(state)
+				end, res = true, runResult{status: status, errMsg: msg}
+			}
 		}
 	}
 	if end {

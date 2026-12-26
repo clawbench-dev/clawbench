@@ -201,6 +201,29 @@ func mockJSON(s string) string {
 	return string(raw)
 }
 
+// streamChunks splits a reply into the pieces the mock streams one by one:
+// a word with the whitespace that follows it, so every newline the reply
+// carries is sent as-is (a cb-card fence needs its backticks at a line start).
+func streamChunks(s string) []string {
+	var out []string
+	for i := 0; i < len(s); {
+		j := i
+		for j < len(s) && !isSpaceByte(s[j]) {
+			j++
+		}
+		for j < len(s) && isSpaceByte(s[j]) {
+			j++
+		}
+		out = append(out, s[i:j])
+		i = j
+	}
+	return out
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\n' || b == '\r' || b == '\t'
+}
+
 // routeTagValues returns the workflow route edge ids requested by the prompt
 // ("[mock:route:e1,e2]" → [e1 e2]; empty when the marker is absent).
 func routeTagValues(prompt string) []string {
@@ -872,20 +895,19 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		response = tag
 	}
 	fast := strings.Contains(userText, acpMockFastMarker)
-	words := strings.Fields(response)
-	for i, word := range words {
+	// Stream word by word, but keep the original whitespace (newlines in
+	// particular): a cb-card / cb-schedule fence is only a fence when its
+	// backticks start a line, so re-joining Fields() with spaces turned every
+	// card the mock wrote into a one-line code span that no parser accepts.
+	for _, chunk := range streamChunks(response) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
-		sep := " "
-		if i == 0 {
-			sep = ""
-		}
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
-			Update:    acp.UpdateAgentMessageText(sep + word),
+			Update:    acp.UpdateAgentMessageText(chunk),
 		}); err != nil {
 			return err
 		}

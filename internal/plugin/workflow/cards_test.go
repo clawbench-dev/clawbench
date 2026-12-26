@@ -219,6 +219,31 @@ func TestSubmitHandoff_SettlesNodeAndTakesEdges(t *testing.T) {
 	waitRunSettled(t, "r1")
 }
 
+// 提交交接卡后**下游那一步要被调度起来**：它保持 pending、运行回到 running，
+// 不能因为「空转一拍」的收尾把它当卡住直接标成 skipped（那样运行会立刻判成功，
+// 下一步一步没跑，交接卡上的「下一步」也就永远没有会话可点）。
+func TestSubmitHandoff_SchedulesDownstreamInsteadOfSkipping(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	g := handoffGraph() // s → a → b
+	run := &Run{ID: "r_go", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_go", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		SessionID: "node_a", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-go", "a 的交接"))
+
+	require.Empty(t, SubmitHandoff("node_a", "card-go"))
+	got, err := getRun("r_go")
+	require.NoError(t, err)
+	require.Equal(t, NodePending, got.State.NodeStatuses["b"], "下游 b 应待执行，不能被标成跳过")
+	require.NotEqual(t, RunSucceeded, got.Status, "运行不该直接判成功")
+	require.True(t, engineRegistryHas("r_go") || got.Status == RunRunning, "调度应被拉起来跑下游")
+	waitRunSettled(t, "r_go")
+}
+
 // 没停在等待态、或卡片不是交接卡、或卡里没有交接内容：一律拒绝（不 panic）。
 func TestSubmitHandoff_RejectsWhenNotWaiting(t *testing.T) {
 	useFixtureDB(t)
