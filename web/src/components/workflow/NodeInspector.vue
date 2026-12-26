@@ -68,38 +68,6 @@
         </MenuSelect>
       </div>
       <div class="wf-field">
-        <label class="wf-label">{{ t('workflow.node.model') }}</label>
-        <DefaultableSelect
-          :model-value="node.model || ''"
-          :options="modelOptions"
-          :default-label="defaultModelLabel"
-          :disabled="readonly || !node.agentId"
-          @update:model-value="(v: string) => (node.model = v)"
-        />
-      </div>
-
-      <div class="wf-field">
-        <label class="wf-label">{{ t('workflow.node.thinkingEffort') }}</label>
-        <DefaultableSelect
-          :model-value="node.thinkingEffort || ''"
-          :options="thinkingOptions"
-          :default-label="defaultEffortLabel"
-          :disabled="readonly || !node.agentId"
-          @update:model-value="(v: string) => (node.thinkingEffort = v)"
-        />
-      </div>
-      <div class="wf-field">
-        <label class="wf-label">{{ t('workflow.node.mode') }}</label>
-        <DefaultableSelect
-          :model-value="node.modeId || ''"
-          :options="modeOptions"
-          :default-label="defaultModeLabel"
-          :disabled="readonly || !node.agentId"
-          @update:model-value="(v: string) => (node.modeId = v)"
-        />
-      </div>
-
-      <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.prompt') }} <span class="wf-required">*</span></label>
         <!-- 默认渲染 Markdown；点它开抽屉编辑（CodeMirror 的 Markdown 语法高亮）。 -->
         <div
@@ -184,6 +152,36 @@
 
       <!-- 通用执行设置 -->
       <div class="wf-section-title">{{ t('workflow.node.execSection') }}</div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.model') }}</label>
+        <DefaultableSelect
+          :model-value="node.model || ''"
+          :options="modelOptions"
+          :default-label="defaultModelLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.model = v)"
+        />
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.thinkingEffort') }}</label>
+        <DefaultableSelect
+          :model-value="node.thinkingEffort || ''"
+          :options="thinkingOptions"
+          :default-label="defaultEffortLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.thinkingEffort = v)"
+        />
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.mode') }}</label>
+        <DefaultableSelect
+          :model-value="node.modeId || ''"
+          :options="modeOptions"
+          :default-label="defaultModeLabel"
+          :disabled="readonly || !node.agentId"
+          @update:model-value="(v: string) => (node.modeId = v)"
+        />
+      </div>
       <div class="wf-grid-2">
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.timeoutSec') }}</label>
@@ -314,7 +312,7 @@ const {
 } = useAgents()
 const { getServerValue } = useSettingsConfig()
 
-/** 两个页签：基础（名称 / 专家 / 模型 / 思考深度 / 模式 / 提示词 / 允许提问）与高级（能力 / 执行设置）。 */
+/** 两个页签：基础（名称 / 专家 / 提示词 / 允许提问 / 交接前问我）与高级（能力 / 模型 / 思考深度 / 模式 / 执行设置）。 */
 const tab = ref<'basic' | 'advanced'>('basic')
 
 const agentRef = computed(() => (props.node.agentId ? getAgent(props.node.agentId) ?? null : null))
