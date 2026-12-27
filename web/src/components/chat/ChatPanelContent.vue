@@ -3580,7 +3580,7 @@ async function sendWorkflowAnswer(text) {
       if (!n.sessionId) continue
       const prev = latest.get(n.nodeId)
       if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
-        latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration })
+        latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration, execId: n.id })
       }
     }
     targetNode = [...latest.values()].find((n) => ['running', 'waiting_input'].includes(n.status))
@@ -3594,7 +3594,7 @@ async function sendWorkflowAnswer(text) {
   nodeChatBusy.value = true
   clearComposerState()
   try {
-    await chatWithNode(run.id, targetNode.nodeId, raw, allFiles)
+    await chatWithNode(run.id, targetNode.nodeId, raw, allFiles, targetNode.execId || '')
     await session.loadHistory(false, false, true)
     if (nodeViewActive.value) void loadNodeHistory()
     if (nodeViewActive.value && targetNode.sessionId) void loadNodeSessionState(targetNode.sessionId)

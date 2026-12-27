@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -581,10 +582,45 @@ func activeRunsForTask(triggerRef string) (int, error) {
 }
 
 // markRunningRunsInterrupted 在启动时把 running 的运行标 interrupted（规格 9.6）。
+//
+// 只动被中断的那些运行：先查出要中断的 run id，节点记录与账本都按 run_id
+// 收口。以前那条 UPDATE 没有 run_id 条件，会把所有运行的节点行都改成
+// interrupted——包括仍在 waiting_input 的运行里那个正等用户回答的节点。
+//
+// 账本的 NodeStatuses 也要同步改成 interrupted：不然重启后点「继续」，账本里
+// 节点还写着 running，就绪判定（只认 pending）找不到任何就绪节点，整条运行
+// 被判成「调度卡住：没有任何节点可以推进」。
 func markRunningRunsInterrupted() (int64, error) {
+	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	_ = rows.Close()
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, now())
+	for _, id := range ids {
+		args = append(args, id)
+	}
 	res, err := writeExec(
-		`UPDATE workflow_runs SET status = 'interrupted', updated_at = ? WHERE status = 'running'`,
-		now(),
+		`UPDATE workflow_runs SET status = 'interrupted', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
+		args...,
 	)
 	if err != nil {
 		return 0, err
@@ -593,13 +629,40 @@ func markRunningRunsInterrupted() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if n > 0 {
-		// 正在跑的节点记录也标 interrupted。
-		if _, err := writeExec(
-			`UPDATE workflow_run_nodes SET status = 'interrupted', finished_at = ? WHERE status IN ('running','waiting_input')`,
-			now(),
-		); err != nil {
-			return n, err
+	if n == 0 {
+		return 0, nil
+	}
+	// 被中断的运行里还在跑 / 还在等人的节点记录也标 interrupted（按 run_id 收口）。
+	nodeArgs := make([]any, 0, len(ids)+1)
+	nodeArgs = append(nodeArgs, now())
+	for _, id := range ids {
+		nodeArgs = append(nodeArgs, id)
+	}
+	if _, err := writeExec(
+		`UPDATE workflow_run_nodes SET status = 'interrupted', finished_at = ? WHERE status IN ('running','waiting_input') AND run_id IN (`+placeholders(len(ids))+`)`,
+		nodeArgs...,
+	); err != nil {
+		return n, err
+	}
+	// 账本同步：把 running / waiting_input 改成 interrupted（「继续」时按
+	// interrupted 口径回 pending 重跑）。
+	for _, id := range ids {
+		run, rerr := getRun(id)
+		if rerr != nil || run == nil {
+			continue
+		}
+		changed := false
+		for nid, st := range run.State.NodeStatuses {
+			if st == NodeRunning || st == NodeWaitingInput {
+				run.State.NodeStatuses[nid] = NodeInterrupted
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		if uerr := updateRun(id, runUpdate{State: &run.State}); uerr != nil {
+			slog.Warn("workflow: persist interrupted state failed", "run", id, "err", uerr)
 		}
 	}
 	return n, nil
@@ -660,7 +723,7 @@ func latestRunNode(runID, nodeID string, iteration int) (*RunNode, error) {
 	return scanRunNode(row)
 }
 
-// latestNodeOutput 取某节点最新一条**非 stale** 且成功的产出（{{step:id}} 用，规格 8.6）。
+// latestNodeOutput 取某节点最新一条成功的产出（{{step:id}} 用，规格 8.6）。
 func latestNodeOutput(runID, nodeID string) (string, bool) {
 	var out string
 	err := readDB().QueryRow(
@@ -784,12 +847,17 @@ func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageI
 	return nil
 }
 
-// markNodesStale 把某些节点的当前轮记录标 stale（打回时用，规格 8.5）。
-func markNodesStale(runID string, nodeIDs []string, iteration int) error {
+// resetNodesPending 把某些节点回 pending（继续时用）。
+//
+// 只重置指定轮次的记录：各节点轮次不同（回边只把目标那一支 +1），所以按
+// (node, iteration) 成对重置，不能拿一个统一轮次盖全部。
+//
+// 批量重置（resumePending 用）——逐节点调会每个节点发一次 workflow_run_update。
+func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 	if len(nodeIDs) == 0 {
 		return nil
 	}
-	q := `UPDATE workflow_run_nodes SET status = 'stale' WHERE run_id = ? AND node_id IN (` + placeholders(len(nodeIDs)) + `) AND iteration = ? AND status != 'stale'`
+	q := `UPDATE workflow_run_nodes SET status = 'pending' WHERE run_id = ? AND node_id IN (` + placeholders(len(nodeIDs)) + `) AND iteration = ? AND status != 'succeeded'`
 	args := []any{runID}
 	for _, id := range nodeIDs {
 		args = append(args, id)
@@ -805,25 +873,40 @@ func markNodesStale(runID string, nodeIDs []string, iteration int) error {
 	return nil
 }
 
-// resetNodesPending 把某些节点回 pending（打回/继续时用）。
-func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
-	if len(nodeIDs) == 0 {
-		return nil
+// nodeIteration 是一次「按节点各自轮次重置」的目标。
+type nodeIteration struct {
+	nodeID    string
+	iteration int
+}
+
+// resetNodesPendingByIteration 按各节点自己的轮次把它们回 pending，返回是否真的
+// 改到了行（不广播：调用方随后的 updateRun / setRunStatusIf 落账本时一起广播
+// 一次，整批恢复只有一条 workflow_run_update）。
+//
+// ResumeRun 恢复一条多节点运行时要重置 N 个节点；逐节点调 resetNodesPending
+// 会发 N 条 workflow_run_update（前端每条都要重新拉一次运行详情）。这里把
+// 每个节点各自轮次的条件拼成一条 UPDATE（(node_id=? AND iteration=?) OR …）。
+func resetNodesPendingByIteration(runID string, targets []nodeIteration) (bool, error) {
+	if len(targets) == 0 {
+		return false, nil
 	}
-	q := `UPDATE workflow_run_nodes SET status = 'pending' WHERE run_id = ? AND node_id IN (` + placeholders(len(nodeIDs)) + `) AND iteration = ? AND status NOT IN ('stale','succeeded')`
+	conds := make([]string, 0, len(targets))
 	args := []any{runID}
-	for _, id := range nodeIDs {
-		args = append(args, id)
+	for _, t := range targets {
+		conds = append(conds, `(node_id = ? AND iteration = ?)`)
+		args = append(args, t.nodeID, t.iteration)
 	}
-	args = append(args, iteration)
+	q := `UPDATE workflow_run_nodes SET status = 'pending'
+	       WHERE run_id = ? AND status != 'succeeded' AND (` + strings.Join(conds, " OR ") + `)`
 	res, err := writeExec(q, args...)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
-		broadcastRunUpdate(runID)
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return false, nil
 	}
-	return nil
+	return n > 0, nil
 }
 
 // latestNodeRow 取某节点在本运行里的最新一条执行记录（拿它的会话 id）。
@@ -851,6 +934,17 @@ func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
 	return scanRunNode(row)
 }
 
+// nodeWithSessionByExec 按某一次执行的记录 id 取它的会话（追问定位到那一次
+// 执行用）。找不到返回 (nil, nil)。
+func nodeWithSessionByExec(runID, nodeID, execID string) (*RunNode, error) {
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE id = ? AND run_id = ? AND node_id = ? AND session_id != ''`,
+		execID, runID, nodeID,
+	)
+	return scanRunNode(row)
+}
+
 // allNodeSessions 返回某次运行用过的全部节点会话（去重；暂停/取消时全部尝试取消）。
 func allNodeSessions(runID string) ([]string, error) {
 	rows, err := readDB().Query(
@@ -872,14 +966,19 @@ func allNodeSessions(runID string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// markRunningNodesFailed 把还没结束的节点记录标失败（取消收尾用）。
+// markRunningNodesFailed 把还没结束的节点记录标失败（取消 / 等待超时收尾用）。
 //
 // 等待态（waiting_input）也要一起收掉：运行已经取消了，
 // 那条记录不可能再有人点确认，留着它结构视图里就挂一条永远点不完的「待你确认」。
-func markRunningNodesFailed(runID string) {
+//
+// reason 写进 error 列（「已取消」/「等待超时，无人应答」这类）。
+func markRunningNodesFailed(runID, reason string) {
+	if reason == "" {
+		reason = "已取消"
+	}
 	res, err := writeExec(
-		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
-		now(), runID,
+		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
+		reason, now(), runID,
 	)
 	if err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
@@ -888,6 +987,27 @@ func markRunningNodesFailed(runID string) {
 	if n, rerr := res.RowsAffected(); rerr == nil && n > 0 {
 		broadcastRunUpdate(runID)
 	}
+}
+
+// failOpenNodesInState 把账本里还没收尾的节点状态改成 failed（取消 / 等待超时
+// 收尾用），返回是否真的改了。
+//
+// 光改 workflow_run_nodes 行不够：SubmitHandoff 的 waitingNodeID 读的是账本
+// （run.State.NodeStatuses），账本里还留着 waiting_input 的话，取消 / 超时之后
+// 在这条运行的任意节点会话里点交接卡都会被拒「运行正停在别的节点，等它跑完
+// 再提交」，从节点重跑被永久堵死。
+func failOpenNodesInState(state *RunState) bool {
+	if state == nil {
+		return false
+	}
+	changed := false
+	for id, st := range state.NodeStatuses {
+		if st == NodeRunning || st == NodeWaitingInput {
+			state.NodeStatuses[id] = NodeFailed
+			changed = true
+		}
+	}
+	return changed
 }
 
 // resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。

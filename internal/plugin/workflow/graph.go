@@ -22,6 +22,10 @@ type graphIndex struct {
 	out    map[string][]*Edge
 	in     map[string][]*Edge
 	nodeID []string
+
+	// back 是「回边」集合（edge id → 是不是回边），建索引时按 DFS 一次算好，
+	// 见 computeBackEdges。
+	back map[string]bool
 }
 
 // newNodeIndex 为一张已经通过 runValidate 的图建索引。
@@ -42,25 +46,80 @@ func newNodeIndex(g Graph) *graphIndex {
 		idx.out[e.From] = append(idx.out[e.From], e)
 		idx.in[e.To] = append(idx.in[e.To], e)
 	}
+	idx.computeBackEdges()
 	return idx
+}
+
+// computeBackEdges 按 DFS 标出回边：一条边指向「当前递归路径上还在走」的
+// 节点（灰色）就是回边——它收口了一个环，把流程送回上游。
+//
+// 为什么不能用「目标能走回源」这种可达性判据：在一个简单环 a→b→c→a 里，
+// 三条边都满足「目标能走回源」（删掉任何一条，剩下的路仍能绕一圈），于是
+// 正向的 a→b 也被当成回边：它在第 0 轮被忽略（节点永远不就绪），走通它时
+// 还会把 b 的轮次 +1 并按它自己的 MaxLoops 计数（用户配在收口边 c→a 上的
+// 循环上限根本不生效，默认的 3 次先撞上限）。按 DFS 标只有收口的那一条
+// （c→a）是回边，与规格 8.4「回边指向上游、maxLoops 是这条边最多走几次」一致。
+//
+// 校验保证图只有一个入口节点；从入口开始 DFS 覆盖全图。没有入口的图（校验
+// 没过的测试图）按节点顺序把剩下的连通块也走一遍，结果同样确定。
+func (idx *graphIndex) computeBackEdges() {
+	const (
+		white = 0 // 还没走到
+		gray  = 1 // 在当前递归路径上
+		black = 2 // 已经走完
+	)
+	color := make(map[string]int, len(idx.nodeID))
+	idx.back = make(map[string]bool)
+	var visit func(u string)
+	visit = func(u string) {
+		color[u] = gray
+		for _, e := range idx.out[u] {
+			switch color[e.To] {
+			case gray:
+				idx.back[e.ID] = true
+			case white:
+				visit(e.To)
+			}
+		}
+		color[u] = black
+	}
+	for _, id := range idx.nodeID {
+		if color[id] == white {
+			visit(id)
+		}
+	}
 }
 
 // isBackEdge 报告一条边是不是「回边」——一条把流程送回上游、收口了一个环的边。
 //
-// 判据：**删掉这条边之后，目标仍能沿有向边走到源**。也就是「环成立靠的不是
-// 这条边本身，而是它旁边的路」。这比「两点互相可达」严格得多：
-//   - a→b→c→a 的环里，只有 c→a 满足（删掉它，a 走不到 c）；
-//   - a→b、b→a 的二元互指里，两条都满足（删掉任一条，另一点都走得到）；
-//   - 链 a→b 里，b 走不回 a，一条都不是。
+// 判据（见 computeBackEdges）：从入口做 DFS，指向当前递归路径上节点的边
+// （含自环）是回边。简单环 a→b→c→a 里只有收口的那条 c→a 算；二元互指
+// a→b、b→a 里只有后走到的 b→a 算；链 a→b 里一条都不是。
 //
-// 这正好对上规格 8.3 第 2 条要解决的问题：「只按源是不是目标的子孙判断会把
-// 环里的两条边都误判成回边」——按这里的判据，环里只有收口的那一条算。
+// 它决定 `maxLoops` 计在谁头上（规格 8.4：回边是「最多被走几次」的那条线）。
 func (idx *graphIndex) isBackEdge(e *Edge) bool {
+	if e == nil {
+		return false
+	}
 	if e.From == e.To {
 		return true // 自环
 	}
-	// 判据：目标能沿有向边**走回源**（目标在源的祖先集合里）。
-	// 前行边 a→b 在无环时 b 走不回 a，所以不会命中。
+	return idx.back[e.ID]
+}
+
+// isCycleEdge 报告一条边在不在环里——目标能沿有向边走回源（含自环）。
+//
+// 这比 isBackEdge 松：环 a→b→c→a 里三条边都算「环里的边」。就绪判定
+// （规格 8.3 第 2 条：环里的边不参与「等所有上游到齐」、走通时重新激活目标）
+// 用的正是这个松口径——沿着环每走一圈，环里的每个节点都要重新进入、轮次 +1，
+// 只认收口边的话下一圈就只有入口那个节点会重跑。
+func (idx *graphIndex) isCycleEdge(e *Edge) bool {
+	if e == nil {
+		return false
+	}
+	if e.From == e.To {
+		return true
+	}
 	return idx.canReach(e.To, e.From)
 }
 
@@ -364,11 +423,7 @@ func (idx *graphIndex) longestPath(from, to, skipEdge string) []string {
 // 规格 8.7：回边必须指向上游（目标能走回源），否则拒绝；两条回边覆盖的节点
 // 不能部分重叠（完全相同或包含可以，交叉不行）。
 //
-// 注意 idx.isBackEdge 本身就是「目标能走回源」的判据，所以「不是回边」的边
-// 不需要在这里再拦——它只是普通的前向边。但规格要求明确提示「这条线不是
-// 回边，是成环」，那是用户**配了 maxLoops** 的情况：配了循环上限却指向上游
-// 之外的节点。maxLoops 只对回边有意义，故这里检查「目标的祖先关系」：
-// 若这条边配了非默认的循环上限却目标不在源的祖先里，它就是一条普通环边。
+// 回边由 idx.isBackEdge（DFS 收口边）认定，它天然指向上游，所以这里只查区间。
 func validateBackEdgeRanges(idx *graphIndex) []Issue {
 	spans := idx.backEdgeSpans()
 	var issues []Issue

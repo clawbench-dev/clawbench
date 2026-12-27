@@ -32,6 +32,11 @@ type engine struct {
 	// cancel / execute 是接缝：生产走 service 的会话入口，测试可以换假实现。
 	execute func(ctx context.Context, st nodeStart) nodeOutcome
 
+	// unattended 是「这次运行此刻是不是无人值守」的现取值（运行中可随时切换，
+	// 见 service.SetRunUnattended）：不能把启动那一刻的值缓存进 engine，否则
+	// 运行中切了模式，调度循环后面几处判定还按旧值走。
+	unattended func() bool
+
 	// 并发上限（规格 9.7 默认 3）。测试可以直接改。
 	concurrency int
 
@@ -71,7 +76,29 @@ func newEngine(run *Run, projectPath, runSessionID string) *engine {
 		e.nodeByID[n.ID] = n
 	}
 	e.execute = e.runAgentNode
+	e.unattended = func() bool { return currentRunUnattended(run) }
 	return e
+}
+
+// unattendedNow 返回这次运行此刻是不是无人值守（运行中切换立即生效）。
+//
+// 测试可以直接换 e.unattended；生产走 currentRunUnattended（内存现取值）。
+func (e *engine) unattendedNow(run *Run) bool {
+	if e.unattended != nil {
+		return e.unattended()
+	}
+	return currentRunUnattended(run)
+}
+
+// modeRun 返回一份「模式取此刻值」的 *Run 副本（给 needsHandoffConfirm /
+// appendNoAskNote 这类只读 run.Unattended 的纯函数用）。
+func (e *engine) modeRun(run *Run) *Run {
+	if run == nil {
+		return nil
+	}
+	c := *run
+	c.Unattended = e.unattendedNow(run)
+	return &c
 }
 
 // runResult 是调度循环的结局（落库前的中间态）。
@@ -120,7 +147,7 @@ func (e *engine) bindState(run *Run) *runState {
 }
 
 // resetPending 补齐账本：全新运行时全部置 pending；继续时保留已有结论
-// （规格 9.6 只重跑 pending/interrupted/stale，已成功/已跳过的不能重跑）。
+// （规格 9.6 只重跑 pending/interrupted，已成功/已跳过的不能重跑）。
 func (e *engine) resetPending(state *runState) {
 	for _, id := range e.idx.nodeID {
 		if _, ok := state.NodeStatuses[id]; !ok || state.NodeStatuses[id] == "" {
@@ -186,10 +213,6 @@ func (e *engine) stopResult(state *runState) runResult {
 	}
 	if e.terminal != nil {
 		// 调度期间已定下的终态（循环超限等）：收尾不改它。
-		return *e.terminal
-	}
-	// 走到这里说明调度因为终态停了（例如循环超限），按账本重新判一次结局。
-	if e.terminal != nil {
 		return *e.terminal
 	}
 	if res, end := e.tryEnd(state); end {
@@ -296,13 +319,13 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		// 这次执行要接着用的节点会话（空 = 新开一条）。
 		NodeSessionID: d.sessionID,
 		// 交互模式下节点提问就会停下来等人；无人值守不问。
-		Interactive: !run.Unattended,
+		Interactive: !e.unattendedNow(run),
 		// AskAllowed 是「这个节点这一轮能不能提问」：运行级交互 AND 节点开关。
 		// 与 Interactive 分开：Interactive 决定执行模式（取消原因、错误本地化等），
 		// 节点开关只决定提问算不算等待。
-		AskAllowed:  !run.Unattended && nodeAllowsQuestion(n),
-		Unattended:  run.Unattended,
-		AutoApprove: run.Snapshot.AutoApprove || run.Unattended,
+		AskAllowed:  !e.unattendedNow(run) && nodeAllowsQuestion(n),
+		Unattended:  e.unattendedNow(run),
+		AutoApprove: run.Snapshot.AutoApprove || e.unattendedNow(run),
 	}
 	e.running[nodeID] = row
 	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
@@ -428,12 +451,12 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 					slog.Warn("workflow: write handoff output failed", "node_row", row.ID, "err", err)
 				}
 			}
-			if hasNext && needsHandoffConfirm(run, n) {
+			if hasNext && needsHandoffConfirm(e.modeRun(run), n) {
 				return true, e.enterHandoffWait(run, state, n, row, out), false
 			}
 			// 自动提交：卡片标成已提交，直接往下走。
 			settleHandoffCard(out.Handoff)
-		} else if !run.Unattended && hasNext {
+		} else if !e.unattendedNow(run) && hasNext {
 			// 交互式下模型没写交接卡：说明还没聊完，节点停在「等你回答」等用户继续说
 			// （不催、不判失败）。
 			return true, e.enterHandoffWait(run, state, n, row, out), false
@@ -508,14 +531,21 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 	state.Verdicts[edge.ID] = true
 	state.EdgeCounts[edge.ID]++
 
-	// 回边：超过 maxLoops → 运行失败。
+	// 回边（收口环的那条边）：超过 maxLoops → 运行失败。上限只认回边：环里的
+	// 前行边也计在 EdgeCounts 里，但用户配在回边上的循环上限不该被前行边的
+	// 默认 3 次抢先撞上。
 	if e.idx.isBackEdge(edge) {
 		if state.EdgeCounts[edge.ID] > edge.MaxLoops {
 			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, edge.MaxLoops)
 			e.sys(run, msg)
 			return &GraphError{Status: 0, Msg: msg, Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
 		}
-		// 回边激活：目标轮次 +1、状态回 pending。
+	}
+
+	// 环里的边（含回边）走通时激活目标：轮次 +1、状态回 pending。沿着环每走
+	// 一圈，环上的每个节点都要重新进入，不只是收口边指向的那一个（下一轮
+	// 的入口节点跑完才会把后面的节点重新激活）。
+	if e.idx.isCycleEdge(edge) {
 		state.Rounds[edge.To]++
 		state.NodeStatuses[edge.To] = NodePending
 	}
@@ -604,7 +634,7 @@ func (e *engine) shouldSkip(state *runState, view map[string]nodeView, id string
 		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
 		anyTaken := false
 		for _, edge := range e.idx.in[id] {
-			if e.idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+			if e.idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
 				continue
 			}
 			src := view[edge.From]
@@ -681,13 +711,13 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 		return e.rerunReady(id, view, state)
 	}
 	for _, edge := range e.idx.in[id] {
-		isBack := e.idx.isBackEdge(edge)
-		// 第 0 轮的回边属于未来的循环（validateGraph 保证至少一个无入边的
-		// 入口节点，所以这一轮不需要它）；第 N 轮只等把它送回来的回边。
-		if round == 0 && isBack {
+		isCycle := e.idx.isCycleEdge(edge)
+		// 第 0 轮不等的环边属于未来的循环（validateGraph 保证至少一个无入边的
+		// 入口节点，所以这一轮不需要它）；第 N 轮只等把它送回来的环边。
+		if round == 0 && isCycle {
 			continue
 		}
-		if round > 0 && !isBack {
+		if round > 0 && !isCycle {
 			continue
 		}
 		src := view[edge.From]
@@ -710,7 +740,7 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 func (e *engine) rerunReady(id string, view map[string]nodeView, state *runState) bool {
 	anyTaken := false
 	for _, edge := range e.idx.in[id] {
-		if e.idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+		if e.idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
 			continue
 		}
 		src := view[edge.From]
@@ -752,7 +782,7 @@ func canActivateIn(idx *graphIndex, id string, state *runState) bool {
 	if state.Rerun[id] {
 		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
 		for _, edge := range idx.in[id] {
-			if idx.isBackEdge(edge) || !state.RerunWave[edge.From] {
+			if idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
 				continue
 			}
 			taken, judged := state.Verdicts[edge.ID]
@@ -763,10 +793,10 @@ func canActivateIn(idx *graphIndex, id string, state *runState) bool {
 		return false
 	}
 	for _, edge := range idx.in[id] {
-		if round == 0 && idx.isBackEdge(edge) {
+		if round == 0 && idx.isCycleEdge(edge) {
 			continue
 		}
-		if round > 0 && !idx.isBackEdge(edge) {
+		if round > 0 && !idx.isCycleEdge(edge) {
 			continue
 		}
 		taken, judged := state.Verdicts[edge.ID]
@@ -932,7 +962,7 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 		return "", err
 	}
 	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
-	return appendNoAskNote(prompt, run, n), nil
+	return appendNoAskNote(prompt, e.modeRun(run), n), nil
 }
 
 // noAskNoteFor 返回这个节点这一轮该追加的「不要提问」说明（空 = 允许提问）。
@@ -999,7 +1029,7 @@ func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
 	}
 	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
-	return appendNoAskNote(prompt, run, n)
+	return appendNoAskNote(prompt, e.modeRun(run), n)
 }
 
 // launchDecision 描述这次启动的「会话归属」：接回哪条节点会话、发哪种提示词。

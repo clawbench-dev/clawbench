@@ -153,7 +153,7 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 
 	*frames = nil
 	// 已不是 running / waiting_input：markRunningNodesFailed 改 0 行，不广播。
-	markRunningNodesFailed(run.ID)
+	markRunningNodesFailed(run.ID, "已取消")
 	require.Empty(t, *frames)
 
 	*frames = nil
@@ -164,6 +164,6 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'running' WHERE id = ?`, row.ID)
 	require.NoError(t, err)
 	*frames = nil
-	markRunningNodesFailed(run.ID)
+	markRunningNodesFailed(run.ID, "已取消")
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 }

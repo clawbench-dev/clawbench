@@ -396,18 +396,36 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, withSession, 2, "只返回未结束状态的节点")
 
-	// markNodesStale / resetNodesPending 空切片与非空。
-	require.NoError(t, markNodesStale("r1", nil, 0))
+	// resetNodesPending 空切片与非空。
 	require.NoError(t, resetNodesPending("r1", nil, 0))
-	require.NoError(t, markNodesStale("r1", []string{"a"}, 0))
-	stale, _ := latestRunNode("r1", "a", 0)
-	require.Equal(t, NodeStale, stale.Status)
 	require.NoError(t, resetNodesPending("r1", []string{"a"}, 0))
-	pending, _ := latestRunNode("r1", "a", 0)
-	require.Equal(t, NodeStale, pending.Status, "stale 行不被回退成 pending")
+	// a 的第 0 轮最新一条是 succeeded：成功的记录不被打回 pending。
+	succeeded, _ := latestRunNode("r1", "a", 0)
+	require.Equal(t, NodeSucceeded, succeeded.Status, "已成功的记录不回 pending")
+	require.NoError(t, resetNodesPending("r1", []string{"b"}, 0))
+	pending, _ := latestRunNode("r1", "b", 0)
+	require.Equal(t, NodePending, pending.Status, "未结束的记录回 pending")
+
+	// 批量按各自轮次重置：只改到指定 (node, iteration)，且不广播（随后的
+	// updateRun / setRunStatusIf 才发一次）。
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 2, ExecSeq: 0, Status: NodeRunning}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 1, ExecSeq: 1, Status: NodeInterrupted}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 0, ExecSeq: 2, Status: NodeRunning}))
+	changed, err := resetNodesPendingByIteration("r1", []nodeIteration{{nodeID: "a", iteration: 2}, {nodeID: "b", iteration: 1}})
+	require.NoError(t, err)
+	require.True(t, changed)
+	rowA2, _ := latestRunNode("r1", "a", 2)
+	require.Equal(t, NodePending, rowA2.Status)
+	rowB1, _ := latestRunNode("r1", "b", 1)
+	require.Equal(t, NodePending, rowB1.Status)
+	rowB0, _ := latestRunNode("r1", "b", 0)
+	require.Equal(t, NodeRunning, rowB0.Status, "轮次不在清单里的记录不动")
+	changed, err = resetNodesPendingByIteration("r1", nil)
+	require.NoError(t, err)
+	require.False(t, changed)
 
 	// 取消/暂停收尾。
-	markRunningNodesFailed("r1")
+	markRunningNodesFailed("r1", "已取消")
 	rowB, _ := latestRunNode("r1", "b", 0)
 	require.Equal(t, NodeFailed, rowB.Status)
 	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "agent", Status: NodeRunning}))

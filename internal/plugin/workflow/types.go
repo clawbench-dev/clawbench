@@ -347,7 +347,6 @@ const (
 	NodeSucceeded    NodeStatus = "succeeded"
 	NodeFailed       NodeStatus = "failed"
 	NodeSkipped      NodeStatus = "skipped"
-	NodeStale        NodeStatus = "stale"
 	NodeInterrupted  NodeStatus = "interrupted"
 )
 

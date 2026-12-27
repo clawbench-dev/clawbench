@@ -431,15 +431,29 @@ func TestBackEdgeDetection(t *testing.T) {
 	idx := newNodeIndex(mid.normalized())
 	for _, e := range mid.Edges {
 		assert.False(t, idx.isBackEdge(&e), "无环图上的 %s→%s 不是环边", e.From, e.To)
+		assert.False(t, idx.isCycleEdge(&e), "无环图上的 %s→%s 不在环里", e.From, e.To)
 	}
 
-	// a→b→c→a 的简单环：三条边都在环里（规格 8.3 要判断的就是「这条边在不在环里」）。
+	// a→b→c→a 的简单环：只有收口的那一条（c→a）是回边（DFS 回溯到的边）。
+	// 三条边都在环里（isCycleEdge 为真）——那是就绪判定用的松口径。
 	cycle := Graph{Version: 1, Nodes: mid.Nodes}
 	cycle.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "c"), edge("e3", "c", "a")}
 	idx2 := newNodeIndex(cycle.normalized())
 	for _, e := range cycle.Edges {
-		assert.True(t, idx2.isBackEdge(&e), "环上的 %s→%s 是环边", e.From, e.To)
+		assert.True(t, idx2.isCycleEdge(&e), "环上的 %s→%s 在环里", e.From, e.To)
+		if e.ID == "e3" {
+			assert.True(t, idx2.isBackEdge(&e), "收口的那条 c→a 是回边")
+		} else {
+			assert.False(t, idx2.isBackEdge(&e), "环里的前行边 %s→%s 不是回边（否则它的 MaxLoops 会抢先撞上限）", e.From, e.To)
+		}
 	}
+
+	// 二元互指 a⇄b：后走到的 b→a 是回边，a→b 不是。
+	duo := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	duo.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
+	idx3 := newNodeIndex(duo.normalized())
+	assert.False(t, idx3.isBackEdge(&duo.Edges[0]), "a→b 是前行边")
+	assert.True(t, idx3.isBackEdge(&duo.Edges[1]), "b→a 是回边")
 }
 
 func TestBackEdgeSelfLoop(t *testing.T) {

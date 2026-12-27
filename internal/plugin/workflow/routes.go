@@ -718,6 +718,9 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			var in struct {
 				Message string            `json:"message"`
 				Files   []model.FileEntry `json:"files"`
+				// ExecID 是这一次执行的记录 id（workflow_run_nodes.id）：给了就
+				// 定位到那次执行的节点会话，不给回落该节点最新一次执行。
+				ExecID string `json:"execId"`
 			}
 			if !httpx.DecodeJSON(w, r, &in) {
 				return
@@ -726,7 +729,7 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			if !ok {
 				return
 			}
-			if err := ChatWithNode(run.ID, nodeID, in.Message, files); err != nil {
+			if err := ChatWithNode(run.ID, nodeID, in.Message, files, in.ExecID); err != nil {
 				writeWorkflowError(w, r, err)
 				return
 			}

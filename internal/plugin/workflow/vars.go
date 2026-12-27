@@ -12,7 +12,7 @@ import (
 //
 //	{{input}}        运行输入，上限 8000
 //	{{prev}}         所有「走了」的入边源节点最新产出，按节点 id 分段，每个 4000
-//	{{step:节点id}}  指定节点最新非 stale 产出，4000
+//	{{step:节点id}}  指定节点最新一次成功的产出，4000
 //	{{now}}          解析提示词时的本地时间（2006-01-02 15:04）
 //	{{round}}        这个节点当前是第几轮（1 起；回边重新激活 +1）
 //	{{trigger}}      这次运行怎么开始的（手动 / 定时触发）
@@ -36,7 +36,7 @@ var stepVarRe = regexp.MustCompile(`\{\{\s*step:([^\s{}]+)\s*\}\}`)
 type varResolver struct {
 	idx   *graphIndex
 	input string
-	// outputs 是各节点「最新非 stale 产出」。
+	// outputs 是各节点最新一次成功的产出。
 	outputs map[string]string
 	// incoming 是本节点走了的入边（{{prev}} 用）。
 	incoming []string

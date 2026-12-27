@@ -35,6 +35,58 @@ type runHandle struct {
 	done   chan struct{}
 }
 
+// runUnattended 是运行级「无人值守」模式的内存现取值（run id → 当前值）。
+//
+// 运行中随时可切换（SetRunUnattended 自己 getRun 拿到的是一份新的 *Run，
+// 而调度协程持有的是启动那一刻的 *Run 指针），所以「这一刻是不是无人值守」
+// 必须有一份内存里共享的值，引擎每次判断都现取（见 currentRunUnattended），
+// 不能把启动时的值缓存进 engine。
+var runUnattended = struct {
+	sync.Mutex
+	m map[string]bool
+}{m: map[string]bool{}}
+
+// rememberRunUnattended 登记一次运行的无人值守模式（已有内存值时以内存为准：
+// 别让启动前那次 getRun 拿到的旧值盖掉运行中刚切换的新值）。
+func rememberRunUnattended(runID string, on bool) {
+	runUnattended.Lock()
+	if _, ok := runUnattended.m[runID]; !ok {
+		runUnattended.m[runID] = on
+	}
+	runUnattended.Unlock()
+}
+
+// setRunUnattendedMemory 直接改写内存里的当前值（SetRunUnattended 用）。
+func setRunUnattendedMemory(runID string, on bool) {
+	runUnattended.Lock()
+	runUnattended.m[runID] = on
+	runUnattended.Unlock()
+}
+
+// forgetRunUnattended 在调度协程收尾后清掉内存值（运行已不在跑）。
+func forgetRunUnattended(runID string) {
+	runUnattended.Lock()
+	delete(runUnattended.m, runID)
+	runUnattended.Unlock()
+}
+
+// currentRunUnattended 返回这次运行此刻是不是无人值守。
+//
+// 内存里登记过就用它（运行中切换立即生效）；没登记过（引擎单测直接构造
+// *Run、进程刚重启还没起调度）就按这份 *Run 自己的值。
+func currentRunUnattended(run *Run) bool {
+	if run == nil {
+		return false
+	}
+	runUnattended.Lock()
+	v, ok := runUnattended.m[run.ID]
+	runUnattended.Unlock()
+	if ok {
+		return v
+	}
+	return run.Unattended
+}
+
 // startupOnce 让发布恢复只跑一次。
 var startupOnce sync.Once
 
@@ -205,7 +257,12 @@ func firstRunInput(workflowID string) string {
 }
 
 // StartRun 启动调度协程。同一运行重复调用是空操作（返回当前是否在跑）。
-func StartRun(run *Run) {
+func StartRun(run *Run) { startRun(run, false) }
+
+// startRun 是 StartRun 的实现。alreadyRunning 为 true 表示调用方已经把状态
+// 条件地抢成了 running（ResumeRun 用它把状态与账本一次写掉、只广播一条），
+// 这里不再写一次状态。
+func startRun(run *Run, alreadyRunning bool) {
 	if run == nil || run.SessionID == "" {
 		return
 	}
@@ -226,19 +283,25 @@ func StartRun(run *Run) {
 	// 会走「没有调度协程」那条分支把状态落成 cancelled / paused）。这里把状态
 	// 抢成 running 抢不到，就说明那条路已经走过了——不能再起调度，否则一条已
 	// 取消的运行又会被跑一遍。
+	//
+	// RunPaused 不在可启动源状态里：暂停的运行只能走 ResumeRun，它先自己把
+	// paused 抢成 running（那条路还要重置未完成节点），再由这里接手。
 	running := RunRunning
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunPaused, RunRunning}, running, runUpdate{})
-	if err != nil {
-		slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
-	} else if !ok {
-		slog.Info("workflow: run left its startable state, not starting it", "run", run.ID)
-		engineRegistry.Lock()
-		delete(engineRegistry.runs, run.ID)
-		engineRegistry.Unlock()
-		cancel()
-		return
+	if !alreadyRunning {
+		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunRunning}, running, runUpdate{})
+		if err != nil {
+			slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
+		} else if !ok {
+			slog.Info("workflow: run left its startable state, not starting it", "run", run.ID)
+			engineRegistry.Lock()
+			delete(engineRegistry.runs, run.ID)
+			engineRegistry.Unlock()
+			cancel()
+			return
+		}
 	}
 	run.Status = running
+	rememberRunUnattended(run.ID, run.Unattended)
 
 	if !emitInputOnce(run) {
 		if strings.TrimSpace(run.Input) == "" {
@@ -257,6 +320,7 @@ func StartRun(run *Run) {
 			engineRegistry.Lock()
 			delete(engineRegistry.runs, run.ID)
 			engineRegistry.Unlock()
+			forgetRunUnattended(run.ID)
 		}()
 		executeRun(ctx, run)
 	}()
@@ -351,7 +415,9 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 		for _, id := range e.abortedNodes {
 			run.State.NodeStatuses[id] = NodeFailed
 		}
-		markRunningNodesFailed(run.ID)
+		// 账本里还留着 waiting_input 的节点也要收尾（见 failOpenNodesInState）。
+		failOpenNodesInState(&run.State)
+		markRunningNodesFailed(run.ID, "已取消")
 	}
 
 	e.persistProgress(run, &run.State)
@@ -433,12 +499,16 @@ func CancelRun(runID string) error {
 		for _, sid := range mustAllNodeSessions(run.ID) {
 			service.CancelSession(sid)
 		}
-		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunInterrupted, RunPending, RunPaused}, RunCancelled, runUpdate{})
+		// 账本里还没收尾的节点一并标 failed：不然账本仍留着 waiting_input，
+		// SubmitHandoff 的 waitingNodeID 认它为「运行停在别的节点」，之后在这条
+		// 运行的任何节点会话点交接卡都会被永久拒绝。
+		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunInterrupted, RunPending, RunPaused}, RunCancelled,
+			runUpdate{State: stateWithOpenNodesFailed(&run.State)})
 		if setErr != nil {
 			return setErr
 		}
 		if ok {
-			markRunningNodesFailed(run.ID)
+			markRunningNodesFailed(run.ID, "已取消")
 			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -462,17 +532,38 @@ func CancelRun(runID string) error {
 	for _, n := range mustNodesWithSession(run.ID) {
 		service.CancelSession(n.SessionID)
 	}
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted, RunPaused}, RunCancelled, runUpdate{})
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted, RunPaused}, RunCancelled,
+		runUpdate{State: stateWithOpenNodesFailed(&run.State)})
 	if err != nil {
 		return err
 	}
 	if ok {
-		markRunningNodesFailed(run.ID)
+		markRunningNodesFailed(run.ID, "已取消")
 		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
 	}
 	return nil
+}
+
+// stateWithOpenNodesFailed 返回一份「还没收尾的节点标成 failed」的账本副本
+// （nil 输入返回 nil；不改调用方手里那份）。
+func stateWithOpenNodesFailed(state *RunState) *RunState {
+	if state == nil {
+		return nil
+	}
+	cp := *state
+	if state.NodeStatuses != nil {
+		statuses := make(map[string]NodeStatus, len(state.NodeStatuses))
+		for id, st := range state.NodeStatuses {
+			statuses[id] = st
+		}
+		cp.NodeStatuses = statuses
+	}
+	if !failOpenNodesInState(&cp) {
+		return state
+	}
+	return &cp
 }
 
 func mustNodesWithSession(runID string) []*RunNode {
@@ -514,12 +605,16 @@ func SetRunUnattended(runID string, on bool) error {
 		return &GraphError{Status: 409, Msg: "run already finished"}
 	}
 	if run.Unattended == on {
+		setRunUnattendedMemory(runID, on)
 		return nil
 	}
 	if err := updateRun(runID, runUpdate{Unattended: &on}); err != nil {
 		return err
 	}
 	run.Unattended = on
+	// 内存里的现取值同步改掉：正在跑的调度协程每次判断都现取它（见
+	// currentRunUnattended），「运行中切模式立即生效」靠的就是这一步。
+	setRunUnattendedMemory(runID, on)
 	if on {
 		emitSystem(runProjectPath(run), run.SessionID, "已切到无人值守：审批自动通过、不再提问、交接卡自动提交")
 	} else {
@@ -627,12 +722,13 @@ func cancelRunsForSession(sessionID string) {
 // **不暂停整条运行**：追问只在它自己那条节点会话里跑，跟别的节点互不干扰；
 // 要停整条运行由状态条上的「暂停」负责（docs/plans/
 // 2026-12-24-workflow-node-session-and-unattended-design.md 第 5.3 节）。
-// 取该节点最新一次执行的会话。
+// 取该节点某一次执行的会话：execID 非空就按那条执行记录（workflow_run_nodes.id）
+// 定位——点开较早那次执行发消息不能写进最新那条会话；空则回落该节点最新一次执行。
 //
 // 附件与单聊同一套：files 走模型可读的附件前缀（filePaths / 引用 / URL），
 // 与单聊一样写进用户消息并交给后端；`#skill` 引用也在这一侧展开，否则节点
 // 会话里选技能等于没选。
-func ChatWithNode(runID, nodeID, message string, files []model.FileEntry) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func ChatWithNode(runID, nodeID, message string, files []model.FileEntry, execID string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
 	if message == "" && len(files) == 0 {
 		return &GraphError{Status: 400, Msg: "message is empty"}
@@ -644,7 +740,12 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry) error 
 	if run == nil {
 		return errNotFound
 	}
-	row, err := latestNodeWithSession(runID, nodeID)
+	var row *RunNode
+	if strings.TrimSpace(execID) != "" {
+		row, err = nodeWithSessionByExec(runID, nodeID, strings.TrimSpace(execID))
+	} else {
+		row, err = latestNodeWithSession(runID, nodeID)
+	}
 	if err != nil {
 		return err
 	}
@@ -717,8 +818,8 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry) error 
 
 // ResumeRun 继续一次中断/等待中的运行（规格 9.6）。
 //
-// 只重跑 pending / interrupted / stale 的节点；已成功的复用产出；边计数与
-// 返工计数保留。
+// 只重跑还没有结论的节点（pending / interrupted / running）；已成功的复用产出；
+// 边计数与返工计数保留。
 func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	run, err := getRun(runID)
 	if err != nil {
@@ -751,26 +852,53 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 			return run, nil
 		}
 	}
-	// 把没跑完的节点回 pending（成功/跳过的保留）。这些节点续原会话，走短提示词。
+	// 把没跑完的节点回 pending（已成功 / 已跳过 / 已失败 / 正等用户回答的保留）。
+	// 这些节点续原会话，走短提示词。
+	//
+	// 判据是「还没有结论、也不在等人」：pending、重启中断的 interrupted、账本里
+	// 还写着 running（节点执行到一半进程被重启）以及空值都算。以前按白名单列举，
+	// 漏了 NodeRunning —— 重启后点「继续」时账本里节点仍是 running，就绪判定
+	// （只认 pending）找不到任何就绪节点，整条运行会被判成「调度卡住：没有任何
+	// 节点可以推进」。
 	var reset []string
 	for _, id := range newNodeIndex(run.Snapshot).nodeID {
 		switch run.State.NodeStatuses[id] {
-		case NodePending, NodeInterrupted, NodeStale, "":
+		case NodeSucceeded, NodeSkipped, NodeFailed, NodeWaitingInput:
+			// 已有结论（或正等用户回答）：不动它。
+		default:
 			reset = append(reset, id)
 			run.State.NodeStatuses[id] = NodePending
 			markResume(run, id, "restart")
 		}
 	}
 	// 每个节点按**自己的轮次**把记录回 pending：各节点轮次常常不同（回边只把
-	// 目标那一支的轮次 +1），拿一个统一的轮次会把轮次低的节点漏掉。
-	for _, id := range reset {
-		if it, ok := run.State.Rounds[id]; ok {
-			if err := resetNodesPending(run.ID, []string{id}, it); err != nil {
-				slog.Warn("workflow: reset nodes failed", "run", run.ID, "err", err)
-			}
-		}
-	}
+	// 目标那一支的轮次 +1），拿一个统一的轮次会把轮次低的节点漏掉。整批只广播
+	// 一次（逐节点调会发 N 条 workflow_run_update）。
 	run.State.ensure()
+	targets := make([]nodeIteration, 0, len(reset))
+	for _, id := range reset {
+		// Rounds 里没有这个节点时按第 0 轮（默认轮次）处理：漏掉它的话那一步的
+		// 记录永远不会被重置，账本写着 pending 而记录还停在 running。
+		targets = append(targets, nodeIteration{nodeID: id, iteration: run.State.Rounds[id]})
+	}
+	if _, err := resetNodesPendingByIteration(run.ID, targets); err != nil {
+		slog.Warn("workflow: reset nodes failed", "run", run.ID, "err", err)
+	}
+	// 暂停态先自己抢成 running 再交给 startRun：StartRun 的源状态闸门不再收
+	// RunPaused（「暂停中不该被普通启动拉起」），继续走的是这里这条显式路径。
+	// 状态与账本一次写掉：整批恢复只有一条 workflow_run_update。
+	if run.Status == RunPaused {
+		ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning, runUpdate{State: &run.State})
+		if serr != nil {
+			return nil, serr
+		}
+		if !ok {
+			return nil, &GraphError{Status: 409, Msg: "run status changed"}
+		}
+		run.Status = RunRunning
+		startRun(run, true)
+		return run, nil
+	}
 	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
 		return nil, err
 	}
@@ -1161,7 +1289,8 @@ func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken [
 	seen := map[string]bool{}
 	var frontier []string
 	for _, edge := range taken {
-		if !idx.isBackEdge(edge) {
+		// 环里的边不往下游展开（走一圈回来的是上游，不是「被重跑的下游」）。
+		if !idx.isCycleEdge(edge) {
 			frontier = append(frontier, edge.To)
 		}
 	}
@@ -1175,7 +1304,7 @@ func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken [
 		seen[id] = true
 		downstream = append(downstream, id)
 		for _, edge := range idx.out[id] {
-			if idx.isBackEdge(edge) {
+			if idx.isCycleEdge(edge) {
 				continue
 			}
 			frontier = append(frontier, edge.To)

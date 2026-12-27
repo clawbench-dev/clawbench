@@ -373,6 +373,40 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 	require.GreaterOrEqual(t, len(exec.called()), 4)
 }
 
+// 回边上配的 MaxLoops 要真的生效：环里只有收口的那条边算回边，前进边按它自己的
+// 默认上限不该抢先撞限。探针：s→a→b→c→a，只在收口边 c→a 上设 MaxLoops=10，
+// 应该跑到第 11 圈才因 c→a 超限失败，而不是「边 eab 超过循环上限 3 次」。
+func TestEngine_BackEdgeMaxLoopsAppliesToClosingEdgeOnly(t *testing.T) {
+	useFixtureDB(t)
+
+	g := Graph{Version: 1, Nodes: []Node{
+		node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
+	}}
+	g.Edges = []Edge{
+		edge("es", "s", "a"),
+		edge("eab", "a", "b"),
+		edge("ebc", "b", "c"),
+		{ID: "eca", From: "c", To: "a", MaxLoops: 10},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r_backloop", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "eca", "超限的是收口边 eca（MaxLoops=10），不是前进边")
+	require.NotContains(t, res.errMsg, "eab")
+	// 收口边被走了 11 次才撞上 MaxLoops=10（第 11 次超过上限）。
+	require.Equal(t, 11, run.State.EdgeCounts["eca"])
+	require.Equal(t, 1, run.State.EdgeCounts["es"])
+	// 环里的每个节点都被反复执行（每圈重新进入），不是只跑一次。
+	require.GreaterOrEqual(t, run.State.Rounds["b"], 10)
+	require.GreaterOrEqual(t, run.State.Rounds["c"], 10)
+	require.GreaterOrEqual(t, len(exec.called()), 20)
+}
+
 func TestEngine_ConvergeWaitsForAll(t *testing.T) {
 	useFixtureDB(t)
 

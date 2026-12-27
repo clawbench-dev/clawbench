@@ -420,8 +420,22 @@ export async function pauseRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
 }
 
-export async function chatWithNode(runId: string, nodeId: string, message: string, files: unknown[] = []): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message, files })
+/**
+ * 在某个节点上追问（发给它那次执行的会话）。
+ *
+ * `execId` 可选：给了就定位到那次具体执行的会话（同一个节点跑过多轮时，点开
+ * 较早那次执行发消息不能写进最新那条）；不给由服务端取该节点最近一次执行。
+ */
+export async function chatWithNode(
+  runId: string,
+  nodeId: string,
+  message: string,
+  files: unknown[] = [],
+  execId = '',
+): Promise<void> {
+  const body: Record<string, unknown> = { message, files }
+  if (execId) body.execId = execId
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
 }
 
 /** 给一条还停在「待开始」的手动运行填初始输入并开始跑（空串 = 不填，直接开始）。 */

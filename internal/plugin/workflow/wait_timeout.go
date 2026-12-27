@@ -63,10 +63,20 @@ func onWaitTimeout(runID string) {
 	msg := "定时运行等待超时（无人应答），已停止"
 	status := RunFailed
 	fin := now()
-	if _, err := setRunStatusIf(runID, []RunStatus{RunWaitingInput}, status, runUpdate{Error: &msg, FinishedAt: &fin}); err != nil {
+	// 账本里还停在 waiting_input / running 的节点要一起收尾：只改运行状态的话，
+	// 账本仍留 waiting_input，SubmitHandoff 的 waitingNodeID 认它为「运行停在
+	// 别的节点」，之后在这条运行的任意节点会话点交接卡都被永久拒绝。
+	ok, err := setRunStatusIf(runID, []RunStatus{RunWaitingInput}, status,
+		runUpdate{Error: &msg, FinishedAt: &fin, State: stateWithOpenNodesFailed(&run.State)})
+	if err != nil {
 		slog.Warn("workflow: wait timeout settle failed", "run", runID, "err", err)
 		return
 	}
+	if !ok {
+		// 期间状态已经变了（用户回答了 / 被取消了）：不做收尾。
+		return
+	}
+	markRunningNodesFailed(runID, "等待超时，无人应答")
 	emitSystem(runProjectPath(run), run.SessionID, msg)
 	emitRunDone(run.SessionID)
 	run.Status = status

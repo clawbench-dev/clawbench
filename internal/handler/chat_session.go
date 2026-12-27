@@ -526,6 +526,16 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 	// WorkflowRunCancelHook inside service.ArchiveSession ends its run, so the
 	// run never stays in a non-terminal state with no visible session.
 
+	// A workflow NODE session (a hidden `workflow_node` row) is one node
+	// execution's conversation: the run and the canvas still point at it, and
+	// archiving it makes the node view's history 404 while the run keeps
+	// listing the execution. The UI hides archive in the node view; this is the
+	// server-side half.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionNotAllowed")
+		return
+	}
+
 	backend := r.URL.Query().Get("backend")
 	if backend == "" {
 		backend = "codebuddy"
@@ -668,6 +678,14 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	// A workflow run session can be deleted like any other conversation: the
 	// WorkflowRunCancelHook inside service.DeleteSession ends its run, and the
 	// run records keep their own copy of the session id (no orphan rows).
+
+	// A workflow NODE session is owned by its run (see ArchiveSession): deleting
+	// it would leave the run's node records pointing at a row that no longer
+	// exists.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionNotAllowed")
+		return
+	}
 
 	// A conversation can be the execution target of scheduled tasks ("in-chat"
 	// mode). Deleting it is still allowed — the alternative is making the user
@@ -921,6 +939,17 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID, ok := resolveUpdateTargetSession(w, r, req.SessionID)
 	if !ok {
+		return
+	}
+	// A workflow NODE session (a hidden `workflow_node` row) is one node
+	// execution's own conversation, owned by the run. Its settings are edited
+	// through PATCH /api/ai/session/settings (the node view's path); this
+	// endpoint's fields — title / pin / tags / move / model / mode / effort /
+	// cruise — would rewrite state the run and the canvas read back, so a
+	// hand-written request must not reach them. The UI hides these actions in
+	// the node view.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionReadOnly")
 		return
 	}
 	// A workflow run session is a normal session row the user can rename, pin,

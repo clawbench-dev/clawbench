@@ -246,7 +246,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 	// 广播（settleSubmittedCard）；拒绝时回非空原因，这里回 409（code=refused）
 	// 且不落结算行，卡片保持可点。
 	if channel == cardkit.ChannelHandoff {
-		reason := "这张交接卡现在提交不了"
+		reason := T(r, "HandoffCardNotSubmittable")
 		if service.WorkflowHandoffHook != nil {
 			if r := service.WorkflowHandoffHook(body.SessionID, body.CardID); r != "" {
 				reason = r

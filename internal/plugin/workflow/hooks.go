@@ -60,16 +60,17 @@ func deliverScheduledToNodeSession(sessionID, content string, files []model.File
 	if err != nil {
 		return service.ScheduledReasonSessionMissing
 	}
-	// 那次执行已经结束（成功 / 失败 / 跳过 / 中断 / 过期）就不再复活它；
+	// 那次执行已经结束（成功 / 失败 / 跳过 / 中断）就不再复活它；
 	// 整条运行已终态时同理（节点行可能残留 running）。
-	if NodeStatus(status).IsFinished() || NodeStatus(status) == NodeInterrupted || NodeStatus(status) == NodeStale ||
+	if NodeStatus(status).IsFinished() || NodeStatus(status) == NodeInterrupted ||
 		RunStatus(runStatus).IsTerminal() {
 		return service.ScheduledReasonNodeExecutionEnded
 	}
 	// 真正跑那一轮 AI 是阻塞的（节点超时默认 1800s）：异步做，别卡住调度
-	// worker 的扫描循环。投递失败只能记日志（这条消息已经标成 sent）。
+	// worker 的扫描循环。判定（上面那次 DB 读）是同步的，所以调用方拿到的
+	// 返回值就是这条定时消息该落 sent 还是 cancelled + 原因。
 	go func() {
-		if err := ChatWithNode(runID, nodeID, content, files); err != nil {
+		if err := ChatWithNode(runID, nodeID, content, files, ""); err != nil {
 			slog.Warn("workflow: deliver scheduled message to node session failed",
 				"session", sessionID, "run", runID, "node", nodeID, "err", err)
 		}

@@ -457,22 +457,21 @@ func deliverScheduledMessage(row ScheduledMessageRow, now time.Time) {
 	// 节点会话（隐藏行）：走工作流插件，才知道那次执行还在不在——直接
 	// 投递会给它起一条脱离工作流的普通对话。
 	//
-	// 异步：插件的投递是同步跑完整轮 AI（节点超时默认 1800s），同步做会
-	// 卡死调度 worker 的 10 秒扫描，把所有其它到期定时消息一起堵住。
-	// 先记 sent（与普通路径「交给发送入口即算投递」同一语义），真正的
-	// 失败由插件记日志。
+	// hook 自己分成两段：廉价的判定（一次 DB 读，同步返回取消原因）与真正跑
+	// 那一轮 AI（hook 内部异步做，不卡调度 worker 的 10 秒扫描）。所以这里必须
+	// **同步调用** hook 拿判定结果：到点时那次执行已经结束的，要把这条定时消息
+	// 记成已取消并写明原因（node_execution_ended），不能一律记成已发送然后静默
+	// 丢掉（hooks.go 与 workflow.md 都是这个口径）。
 	if GetSessionType(row.SessionID) == store.SessionTypeWorkflowNode {
 		hook := WorkflowNodeSessionChatHook
 		if hook == nil {
 			finishScheduledMessage(row.ID, ScheduledStatusCancelled, ScheduledReasonSessionMissing)
 			return
 		}
-		go func() {
-			if reason := hook(row.SessionID, row.Content, row.Files); reason != "" {
-				slog.Warn("scheduled: node session delivery cancelled",
-					slog.Int64("id", row.ID), slog.String("session", row.SessionID), slog.String("reason", reason))
-			}
-		}()
+		if reason := hook(row.SessionID, row.Content, row.Files); reason != "" {
+			finishScheduledMessage(row.ID, ScheduledStatusCancelled, reason)
+			return
+		}
 		finishScheduledMessage(row.ID, ScheduledStatusSent, "")
 		return
 	}
