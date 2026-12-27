@@ -66,8 +66,9 @@ npm test                                # Vitest
 
 **前后端镜像对**（改一侧必须同步另一侧，否则同一段文本前后端解析不一致）：
 - `internal/grouprouting/` ↔ `web/src/utils/groupRouting.ts`
+- `internal/blockfence/` ↔ `web/src/utils/blockFence.ts`
 
-两侧由共享语料 `internal/grouprouting/testdata/parity_corpus.json` 双向固化，有测试钉住（`internal/grouprouting/parity_test.go` 与 `web/src/utils/__tests__/groupRoutingParity.test.ts`）。原有的 `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts` 这对已删除（提问现在是 `card` 块）。
+两侧由共享语料双向固化，有测试钉住：groupRouting 用 `internal/grouprouting/testdata/parity_corpus.json`（`internal/grouprouting/parity_test.go` 与 `web/src/utils/__tests__/groupRoutingParity.test.ts`）；blockfence 用 `internal/blockfence/testdata/parity_corpus.json`（`internal/blockfence/parity_test.go` 与 `web/src/utils/__tests__/blockFenceParity.test.ts`，语料里 `start`/`end` 是 Go 的字节偏移，TS 侧校验自己的 span 切片等于同一段 `raw`）。原有的 `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts` 这对已删除（提问现在是 `card` 块）。
 
 **浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
 
