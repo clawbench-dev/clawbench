@@ -186,6 +186,29 @@ describe('GitCommitList', () => {
       wrapper.unmount()
       expect(mockDisconnect).toHaveBeenCalled()
     })
+
+    it('re-arms after the list grows so a second page can load', async () => {
+      const wrapper = mountList()
+      await flushPromises()
+      await nextTick()
+
+      // First trigger: the sentinel disarms itself while the page is in flight.
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(1)
+
+      // Page arrives: more commits, loadingMore back to false.
+      mockObserve.mockClear()
+      await wrapper.setProps({ commits: createCommits(10), loadingMore: true })
+      await wrapper.setProps({ loadingMore: false })
+      await flushPromises()
+      await nextTick()
+
+      // Without a re-arm the observer would stay disconnected and scrolling to
+      // the bottom a second time would never request the next page.
+      expect(mockObserve).toHaveBeenCalled()
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(2)
+    })
   })
 
   describe('empty, loading and error states', () => {

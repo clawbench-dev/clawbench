@@ -913,6 +913,20 @@ onMounted(() => {
   nextTick(() => observeList())
 })
 
+// The sentinel disarms itself on every trigger (see useInfiniteScroll), so
+// without re-arming here the list only ever paginates ONCE — scrolling to the
+// bottom a second time did nothing, and it only worked again after leaving the
+// list (opening a commit's diff) and coming back, which remounts this
+// component. Re-arm whenever the list grows, hasMore flips, or a load-more
+// finishes: arm() rebuilds the observer, which immediately reports the sentinel
+// as intersecting when it is still in view, so a short list keeps filling.
+watch(
+  () => [props.commits.length, props.hasMore, props.loadingMore],
+  () => {
+    nextTick(() => observeList())
+  },
+)
+
 onUnmounted(() => {
   unobserveList()
   document.removeEventListener('click', onDocumentClick)
