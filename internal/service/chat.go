@@ -3171,6 +3171,27 @@ func GetSessionConfigOptionPicks(sessionID string) map[string]string {
 	return out
 }
 
+// PersistModePick records the mode a session is set to (a user pick or the mode
+// a turn is about to run with).
+//
+// Only currentModeId is written: the availableModes list belongs to whatever
+// the agent advertised, and mergeModePatchIntoDB keeps the stored list when the
+// incoming patch carries none (see patchContextStateMerge).
+//
+// Lives here next to PersistThinkingEffortPick — the two are written from the
+// same places (the session update endpoints and the workflow node's own
+// configuration) and splitting them across packages is how they drifted.
+func PersistModePick(sessionID, modeID string) {
+	if sessionID == "" {
+		return
+	}
+	// ModeStatePersist carries two strings, so the marshal cannot fail; the
+	// shape still goes through json.Marshal so the stored JSON matches the one
+	// buildContextStatePatch writes (mergeModePatchIntoDB reads both).
+	patchJSON, _ := json.Marshal(&ModeStatePersist{CurrentModeID: modeID})
+	PatchContextStateMerge(sessionID, map[string]string{"mode": string(patchJSON)})
+}
+
 // PersistThinkingEffortPick records an EXPLICIT user effort pick for a session.
 //
 // Only this path may mark the value as user-picked. Agent-reported values flow

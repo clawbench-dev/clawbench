@@ -292,6 +292,29 @@ func TestNodeTurnConfig_SessionPickBeatsNodeConfig(t *testing.T) {
 	require.Equal(t, "canvas-model", n.Model, "节点（画布）上的配置不被改写")
 }
 
+// 档位是在某个模型下选的：换了模型之后旧档位不再成立，回落画布配置。
+// 这条与单聊同一份规则（resolveTurnSelection 的绑定判断）；节点轮是显式
+// override 传下去的，那边的判断对显式值不生效，所以必须在取的时候就判掉。
+func TestNodeTurnConfig_EffortPickBoundToAnotherModelIsDropped(t *testing.T) {
+	useWorkflowRunDB(t)
+	n := Node{Model: "canvas-model", ThinkingEffort: "low", ModeID: "ask"}
+
+	_, err := writeExec(`INSERT INTO chat_sessions (id, session_type, model, context_state) VALUES (?, ?, ?, ?)`,
+		"sess_bound", "workflow_node", "model-b",
+		`{"thinkingEffort":{"currentId":"high","userPicked":true,"modelId":"model-a"}}`)
+	require.NoError(t, err)
+
+	_, effort, _ := nodeTurnConfig("sess_bound", n)
+	require.Equal(t, "low", effort, "在 model-a 下选的档位不能带到 model-b 上，回落画布配置")
+
+	// 同一模型下选的档位照旧生效。
+	_, err = writeExec(`UPDATE chat_sessions SET context_state = ? WHERE id = ?`,
+		`{"thinkingEffort":{"currentId":"high","userPicked":true,"modelId":"model-b"}}`, "sess_bound")
+	require.NoError(t, err)
+	_, effort, _ = nodeTurnConfig("sess_bound", n)
+	require.Equal(t, "high", effort)
+}
+
 // 运行总览的执行列表按实际发生的先后排序，不按轮次分组。
 func TestListRunNodes_OrdersByWhenItHappened(t *testing.T) {
 	useFixtureDB(t)

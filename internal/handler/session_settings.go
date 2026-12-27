@@ -96,6 +96,11 @@ func ServeSessionSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	st := sessionStateSnapshot(sessionID, agentID)
+	// Same rule as GET /api/ai/chat: an empty model column means "the turn runs
+	// the agent default", so that is what the drawer must show as current.
+	if modelID == "" {
+		modelID = st.TurnModel
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                  true,

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	external_session_id TEXT NOT NULL DEFAULT '',
 	auto_approve INTEGER NOT NULL DEFAULT 0,
 	agent_name TEXT NOT NULL DEFAULT '',
+	context_state TEXT NOT NULL DEFAULT '',
 	source_session_id TEXT NOT NULL DEFAULT '',
 	fork_context TEXT NOT NULL DEFAULT '',
 	seen_cursor INTEGER NOT NULL DEFAULT 0,

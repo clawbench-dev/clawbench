@@ -3489,6 +3489,14 @@ paths:
             `chat.group_max_speeches` 上限才结束；群聊开启后四类「交回用户」点改为
             确认回合。前端据此刻画会话信息栏的「巡航」开关。
 
+            `modelId` / `thinkingEffortState.currentId` / `modeState.currentModeId`
+            是**下一轮实际会用的值**，不是行里的裸列值：模型列为空（新建会话、群成员行、
+            工作流节点会话）时回落专家默认模型，档位为空时回落专家在设置里配置的默认档位，
+            模式为空时回落专家默认模式。与 `BuildChatRequest` 同一份解析
+            （`service.ResolveSessionTurnConfig`），所以界面上显示的就是这一轮真正会跑的。
+            回落的档位**不带** `userPicked`；快照原本没有档位/模式状态对象时（未上报过选项的
+            专家）会按专家的静态清单新建一份，使选择器仍有可选项。
+
             `thinkingEffortState.userPicked`：该档位是否是**用户显式选择**的
             （`true`）而非 agent 自己上报的当前值（字段缺席）。两者同形但语义相反：
             agent 会在切换模型后上报该模型自己的默认档（OpenCode 多为 `low`），把它
@@ -4197,10 +4205,16 @@ paths:
                 properties:
                   ok: {type: boolean}
                   sessionId: {type: string}
-                  sessionType: {type: string, enum: [chat, group, group_member]}
+                  sessionType: {type: string, enum: [chat, group, group_member, workflow_node]}
                   agentId: {type: string}
                   backend: {type: string}
-                  modelId: {type: string}
+                  modelId:
+                    type: string
+                    description: |
+                      **下一轮实际会用的模型**：会话行存了就用存的，存空则回落专家默认
+                      模型（与 `GET /api/ai/chat` 的 `modelId` 同源）。设置抽屉按它高亮
+                      「当前模型」那一行；为空字符串表示专家尚未上报模型、由 agent 自己决定
+                      （该字段是字符串，不会返回 `null`）。
                   transport: {type: string, enum: [acp-stdio, in-process]}
                   autoApprove: {type: boolean}
                   cruise: {type: boolean}
@@ -4211,7 +4225,9 @@ paths:
                   thinkingEffortState:
                     type: object
                     nullable: true
-                    description: 与 `GET /api/ai/chat` 的 `thinkingEffortState` 同形
+                    description: |
+                      与 `GET /api/ai/chat` 的 `thinkingEffortState` 同形；`currentId` 同样是
+                      「下一轮实际会用的档位」（存了用户的 pick 就用它，否则回落专家配置的默认档位）。
                   configOptions:
                     type: array
                     nullable: true

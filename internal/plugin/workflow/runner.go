@@ -107,6 +107,18 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		if serr := service.SetMemberAgentName(nodeSess, st.Node.Name); serr != nil {
 			slog.Warn("workflow: set node session name failed", "session", nodeSess, "err", serr)
 		}
+		// 画布上这一步配的思考深度 / 模式也记进这条会话：会话得自己说清自己
+		// 是什么配置，节点视图的信息条与设置抽屉读的就是它（模型已由
+		// CreateSessionWithLockedTitle 写进 model 列）。跑的时候本来就优先读
+		// 会话里的值（见 nodeTurnConfig），所以这里只是让读取侧看得见。
+		// 档位记下它是在哪个模型下选的（st.Node.Model）：切模型后旧档位不该
+		// 继续生效，这条绑定规则与单聊同一份（ResolveSessionTurnConfig）。
+		if st.Node.ThinkingEffort != "" {
+			service.PersistThinkingEffortPick(nodeSess, st.Node.ThinkingEffort, st.Node.Model)
+		}
+		if st.Node.ModeID != "" {
+			service.PersistModePick(nodeSess, st.Node.ModeID)
+		}
 		// 流程级「自动同意审批」：打开后该节点遇到的权限申请自动通过，不卡流程。
 		if st.AutoApprove {
 			if aerr := service.UpdateSessionAutoApprove(nodeSess, true); aerr != nil {
@@ -436,12 +448,16 @@ func (e *engine) recordNodeMessage(nodeRowID string, execSeq int, msgID int64) {
 // 顺序：**会话里用户改过的值**（chat_sessions.model 与 context_state 的
 // thinkingEffort / mode）优先，空则回落到画布上该节点的配置。用户改的是
 // 「这条会话」不是「这个节点」——不动工作流本身，下一次运行照旧读画布。
+//
+// 档位带着它是在哪个模型下选的：换过模型之后旧档位不成立（新模型未必提供这一档），
+// 这条规则与单聊同一份（见 resolveTurnSelection）。这里是显式 override 传下去，
+// 那边的绑定判断对显式值不生效，所以必须在取的时候就判掉。
 func nodeTurnConfig(nodeSess string, n Node) (model, effort, modeID string) {
 	model, effort, modeID = n.Model, n.ThinkingEffort, n.ModeID
 	if v := service.GetSessionModel(nodeSess); v != "" {
 		model = v
 	}
-	if v, _, ok := service.UserThinkingEffortPick(nodeSess); ok && v != "" {
+	if v, pickModel, ok := service.UserThinkingEffortPick(nodeSess); ok && v != "" && (pickModel == "" || pickModel == model) {
 		effort = v
 	}
 	if v := service.GetSessionModeID(nodeSess); v != "" {

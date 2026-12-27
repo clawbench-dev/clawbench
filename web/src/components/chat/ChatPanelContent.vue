@@ -926,7 +926,13 @@ const nodeSessionRunning = computed(() => {
   return row?.status === 'running'
 })
 
-/** 拉一次节点会话的状态快照（模型 / 模式 / 强度 / 用量 / 命令）。 */
+/** 拉一次节点会话的状态快照（模型 / 模式 / 强度 / 用量 / 命令）。
+ *
+ * 这里只做字段搬运，不决定「当前用的是哪个」：服务端已经把空值按
+ * 「下一轮实际会用的值」补齐了（`modelId` / `thinkingEffortState.currentId` /
+ * `modeState.currentModeId`，与 BuildChatRequest 同一份解析），所以单聊、节点
+ * 视图、设置抽屉看到的是同一个答案。以前服务端返回的是行里的裸列值，模型空就
+ * 显示「默认」、档位空就整个标签不渲染，跟真正跑的东西对不上。 */
 async function loadNodeSessionState(sessionId) {
   if (!sessionId) {
     nodeSessionSeq++

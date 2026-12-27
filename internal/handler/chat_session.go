@@ -3,7 +3,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1787,11 +1786,11 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 
 // persistContextStateModeChange updates the mode currentModeId in DB context_state
 // using atomic json_set() so it doesn't erase previously saved thinking/usage data.
+//
+// Thin alias over service.PersistModePick, which owns the write (the workflow
+// node session writes the same field from its own package).
 func persistContextStateModeChange(sessionID, modeID string) {
-	// Only update currentModeId; availableModes list stays as-is from ACP events.
-	patch := &service.ModeStatePersist{CurrentModeID: modeID}
-	patchJSON, _ := json.Marshal(patch)
-	service.PatchContextStateMerge(sessionID, map[string]string{"mode": string(patchJSON)})
+	service.PersistModePick(sessionID, modeID)
 }
 
 // persistContextStateThinkingEffortChange records an EXPLICIT user effort pick.

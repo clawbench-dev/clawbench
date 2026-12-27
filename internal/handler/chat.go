@@ -294,6 +294,12 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		planState, usageState := st.Plan, st.Usage
 		commands, replayPending := st.Commands, st.ReplayPending
 		teamState := st.Team
+		// The row's model column is empty for a session created without one
+		// (POST /api/ai/sessions, group member rows, workflow node sessions); the
+		// turn runs the agent default, so that is what the response must name.
+		if sessionModelID == "" {
+			sessionModelID = st.TurnModel
+		}
 
 		// The queue is returned separately from messages: a queued message has no
 		// chat_history row yet, so it cannot appear in `messages`. `queue` is the
@@ -951,6 +957,12 @@ type sessionState struct {
 	Team          any
 	Commands      []ai.AvailableCommandInfo
 	ReplayPending bool
+	// TurnModel is the model the session's NEXT turn will run (the resolved
+	// value: stored column, else the agent default). Empty when the turn leaves
+	// the choice to the agent — an ACP agent that has not reported its models
+	// yet. Callers put it in the response's `modelId`, which is what the info
+	// bar and the settings drawer name as "current".
+	TurnModel string
 }
 
 // isBuiltinAgent reports whether an agent runs on the in-process backend.
@@ -1132,7 +1144,137 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	if ctxState != nil {
 		st.Effort = restoreSessionViewEffort(sessionID, sessionAgentID, st.Effort, ctxState.ThinkingEffort)
 	}
+	fillResolvedTurnSelection(sessionAgentID, service.GetSessionModel(sessionID), ctxState, &st)
 	return st
+}
+
+// fillResolvedTurnSelection makes the snapshot describe what the session's NEXT
+// turn will actually run, not just what the row happens to store.
+//
+// A session created without a model (POST /api/ai/sessions, every group member
+// row, every workflow node session) stores an empty column and runs the agent's
+// default model; a session with no stored pick runs the agent's configured
+// default thinking level. Returning the bare column made the info bar say
+// "Default" and hid the thinking-effort chip entirely, while the turn was
+// running a concrete model and level — and the settings drawer highlighted no
+// model at all.
+//
+// The resolution is service.ResolveSessionTurnConfigFrom, the SAME rule
+// BuildChatRequest uses to decide the turn (both go through resolveTurnSelection),
+// so the chip and the turn cannot disagree. Values the snapshot already resolved
+// (a live agent report, a stored user pick) are kept as-is: this only fills
+// blanks.
+//
+// A state object the snapshot does not have at all is created when the turn
+// runs a concrete value: without that the chip had nothing to render for any
+// agent that has never reported its options (a CLI agent, or an ACP agent that
+// has not handshaken yet) even though the turn really does send that level.
+//
+// The effort filled in here is display-only and is NOT marked userPicked — that
+// flag means "the user chose this", and an agent default must never become the
+// session's stored choice (issue #552).
+func fillResolvedTurnSelection(agentID, storedModel string, ctxState *service.ContextState, st *sessionState) {
+	if agentID == "" {
+		return
+	}
+	turnModel, turnEffort, turnMode := service.ResolveSessionTurnConfigFrom(agentID, storedModel, ctxState)
+
+	// Model: the snapshot has no model field of its own — the caller reads the
+	// column. Carry the resolved id on the model list (whose CurrentModelID the
+	// clients already treat as "the model this session is on") so the drawer
+	// highlights it, and on TurnModel for the response's own `modelId` field.
+	// Nothing to do when the agent has no default (an ACP agent that has not
+	// reported its models yet): there the turn really does leave the choice to
+	// the agent, and "Default" is the honest label.
+	if turnModel != "" {
+		if ml, ok := st.ModelList.(*ai.ModelListState); ok && ml != nil && ml.CurrentModelID == "" {
+			copied := *ml
+			copied.CurrentModelID = turnModel
+			st.ModelList = &copied
+		}
+		st.TurnModel = turnModel
+	}
+
+	// Mode: keep whatever the live cache / registry / stored pick produced. Only
+	// an absent state or a list with NO selection takes the resolved default — a
+	// session that has never sent a message has no stored mode, and the agent
+	// default is what its first turn runs.
+	if turnMode != "" {
+		switch ms := st.Mode.(type) {
+		case nil:
+			st.Mode = resolvedModeState(agentID, turnMode)
+		case *ai.ModeState:
+			if ms != nil && ms.CurrentModeID == "" {
+				copied := *ms
+				copied.CurrentModeID = turnMode
+				st.Mode = &copied
+			}
+		case *service.ModeStatePersist:
+			if ms != nil && ms.CurrentModeID == "" {
+				copied := *ms
+				copied.CurrentModeID = turnMode
+				st.Mode = &copied
+			}
+		}
+	}
+
+	// Thinking effort: same rule, display-only.
+	if turnEffort != "" {
+		switch es := st.Effort.(type) {
+		case nil:
+			st.Effort = resolvedEffortState(agentID, turnEffort)
+		case *ai.ThinkingEffortState:
+			if es != nil && es.CurrentID == "" {
+				copied := *es
+				copied.CurrentID = turnEffort
+				// The filled value is the agent default, not a choice the user
+				// made — reporting it as userPicked would pin it as this
+				// session's pick and replay it forever (issue #552).
+				copied.UserPicked = false
+				st.Effort = &copied
+			}
+		case *service.ThinkingEffortPersist:
+			if es != nil && es.CurrentID == "" {
+				copied := *es
+				copied.CurrentID = turnEffort
+				copied.UserPicked = false
+				st.Effort = &copied
+			}
+		}
+	}
+}
+
+// resolvedModeState builds the mode state for a session whose snapshot has none
+// at all, so the drawer has something to select from (a chip with a value and
+// an empty picker is worse than no chip).
+//
+// The snapshot reaches this branch only when the agent-level registry knew no
+// modes either (that path already filled st.Mode), so the list here is the one
+// mode the turn runs plus its shared permission level — enough for the chip and
+// for the drawer to highlight the current row.
+func resolvedModeState(agentID, currentModeID string) any {
+	modes := []service.ModeDef{{ID: currentModeID}}
+	if a := model.GetAgent(agentID); a != nil {
+		modes[0].Level = model.ModeLevel(a.Backend, currentModeID, "")
+	}
+	return &service.ModeStatePersist{CurrentModeID: currentModeID, AvailableModes: modes}
+}
+
+// resolvedEffortState builds the thinking-effort state for a session whose
+// snapshot has none at all. The snapshot already tried the registry for the
+// model the turn runs, so what is left is the agent's static level list — and
+// failing that only the current level.
+func resolvedEffortState(agentID, currentID string) any {
+	levels := []service.ThinkingEffortDef{{ID: currentID}}
+	if a := model.GetAgent(agentID); a != nil && len(a.ThinkingEffortLevels) > 0 {
+		levels = levels[:0]
+		for _, id := range a.ThinkingEffortLevels {
+			levels = append(levels, service.ThinkingEffortDef{ID: id, Name: id, Level: model.EffortLevel(a.Backend, id)})
+		}
+	}
+	// UserPicked stays false: this is the level the turn will run, not a choice
+	// the user made (issue #552).
+	return &service.ThinkingEffortPersist{CurrentID: currentID, AvailableLevels: levels}
 }
 
 func restoreSessionViewEffort(sessionID, agentID string, cached any, stored *service.ThinkingEffortPersist) any {
