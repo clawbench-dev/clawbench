@@ -37,6 +37,7 @@ type ClawBenchACPClient struct {
 	backgroundWork       map[string]*promptBackgroundWork
 	backgroundTasks      map[string]struct{} // live AIR tasks, across prompts
 	finishedTasks        map[string]struct{} // their ids once over, so a repeated start cannot revive one
+	finishedTaskOrder    []string            // finishedTasks' insertion order, so the set can be trimmed to the newest N
 	backgroundTurnTail   chan struct{}       // consumed of the newest adopted turn not fully consumed yet
 	detachedSubagents    map[string]struct{} // detached subagent roots and their known child tools
 	subagentToolParents  map[string]string   // toolCallId to parentToolUseId, including before detach

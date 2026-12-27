@@ -18,6 +18,13 @@ var errBackgroundFollowup = errors.New("background follow-up")
 
 const backgroundEventKey = "clawbench/backgroundEvent"
 
+// finishedTaskCap bounds the finishedTasks set. The set exists for one purpose:
+// a repeated "started" announcement for an id that already finished must not
+// revive it. A connection sees hundreds of tasks, and the only other clear point
+// is teardown, so the set is trimmed to the newest N ids instead of growing for
+// the life of the connection.
+const finishedTaskCap = 256
+
 // The SDK drops extension fields. Carry these two lifecycle edges through its
 // ordered notification queue, so an end cannot overtake the final text chunk
 // and a spawn is processed before the response to session/prompt.
@@ -442,11 +449,31 @@ func (c *ClawBenchACPClient) onBackgroundEvent(sid string, value any) {
 		// Remember every finished id, not only live tasks: an autonomous turn
 		// (kind "turn") never enters backgroundTasks, and a repeated start
 		// announcement for it must not open a second empty turn.
+		//
+		// The set only has to answer "was THIS id already over?" for the window
+		// an agent could repeat a start announcement, so it is trimmed to the
+		// newest finishedTaskCap ids: a long-lived connection sees hundreds of
+		// tasks per session and nothing else ever cleared the map (the only
+		// other clear point is connection teardown).
 		if id != "" {
 			if c.finishedTasks == nil {
 				c.finishedTasks = make(map[string]struct{})
 			}
-			c.finishedTasks[id] = struct{}{}
+			if _, seen := c.finishedTasks[id]; !seen {
+				// A teardown clears finishedTasks without knowing about the order
+				// slice (clearBackgroundStateLocked), so drop the stale order
+				// alongside it instead of carrying ids the set no longer has.
+				if len(c.finishedTasks) == 0 {
+					c.finishedTaskOrder = c.finishedTaskOrder[:0]
+				}
+				c.finishedTasks[id] = struct{}{}
+				c.finishedTaskOrder = append(c.finishedTaskOrder, id)
+				if len(c.finishedTaskOrder) > finishedTaskCap {
+					drop := c.finishedTaskOrder[0]
+					c.finishedTaskOrder = c.finishedTaskOrder[1:]
+					delete(c.finishedTasks, drop)
+				}
+			}
 		}
 		delete(c.backgroundTasks, id)
 	}
