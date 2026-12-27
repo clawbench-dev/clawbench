@@ -11,95 +11,119 @@ import {
   stripGoalSatisfiedTag,
   stripTrailingSpecParentheses,
   matchSpeakerName,
+  mentionBlock,
   MENTION_CHIP_CLASS,
 } from '@/utils/groupRouting.ts'
 
+import { blk } from '@/utils/__tests__/testSignalBlocks'
+
+// 本文件的本地构造器：targets 在前（与共享 helper 的 gm(text, ...targets) 不同，
+// 所以不叫 gm，免得写下一个测试时参数传反还照样通过）。
+function mBlock(targets: string[], text?: string, extra?: Record<string, unknown>): string {
+  const data: Record<string, unknown> = { targets, ...(extra ?? {}) }
+  if (text !== undefined) data.text = text
+  return blk({ schedule: 'group-mention', data })
+}
+const gEnd = blk({ schedule: 'group-end' })
+const gGoal = blk({ schedule: 'goal-satisfied' })
+
 describe('parseGroupRouting before/after (prose around mentions)', () => {
   it('is empty when the mention leads the message', () => {
-    const r = parseGroupRouting('<clawbench-mention targets="A">请谈谈</clawbench-mention>')
+    const r = parseGroupRouting(mBlock(['A'], '请谈谈'))
     expect(r.found).toBe(true)
     expect(r.before).toBe('')
     expect(r.after).toBe('')
   })
 
   it('returns the text preceding the mention', () => {
-    const r = parseGroupRouting('A 的观点不错 <clawbench-mention targets="B">请回应</clawbench-mention>')
+    const r = parseGroupRouting('A 的观点不错\n' + mBlock(['B'], '请回应'))
     expect(r.found).toBe(true)
     expect(r.before).toBe('A 的观点不错')
   })
 
   it('returns the text following the mention', () => {
-    const r = parseGroupRouting('<clawbench-mention targets="B">请回应</clawbench-mention> 大家补充')
+    const r = parseGroupRouting(mBlock(['B'], '请回应') + '大家补充')
     expect(r.after).toBe('大家补充')
   })
 
   it('trims surrounding whitespace around the background', () => {
-    const r = parseGroupRouting('\n  背景上下文 \n <clawbench-mention targets="A">请表态</clawbench-mention>')
+    const r = parseGroupRouting('\n  背景上下文 \n \n' + mBlock(['A'], '请表态'))
     expect(r.before).toBe('背景上下文')
   })
 
-  it('is empty when no tag is present', () => {
+  it('is empty when no block is present', () => {
     const r = parseGroupRouting('普通发言，没有标签')
     expect(r.found).toBe(false)
     expect(r.before).toBe('')
   })
 
-  it('still slices the background ahead of a malformed tag (never strips)', () => {
-    const r = parseGroupRouting('背景在此 <clawbench-mention targets=""></clawbench-mention>')
+  it('still slices the background ahead of a malformed block (never strips)', () => {
+    const r = parseGroupRouting('背景在此\n' + mBlock([], '空'))
     expect(r.found).toBe(false)
     expect(r.before).toBe('背景在此')
+  })
+
+  it('ignores the legacy XML tags entirely', () => {
+    const legacy = '<clawbench-mention targets="B">请回应</clawbench-mention><clawbench-group-end/>'
+    const r = parseGroupRouting(legacy)
+    expect(r.found).toBe(false)
+    expect(r.end).toBe(false)
   })
 })
 
 describe('parseGroupRouting mentions', () => {
-  it('parses a public mention: targets + body', () => {
-    const r = parseGroupRouting('<clawbench-mention targets="A,B">请分别表态</clawbench-mention>')
+  it('parses a public mention: targets + text', () => {
+    const r = parseGroupRouting(mBlock(['A', 'B'], '请分别表态'))
     expect(r.found).toBe(true)
     expect(r.speakers).toEqual(['A', 'B'])
     expect(r.instruction).toBe('请分别表态')
   })
 
   it('de-duplicates targets across several public mentions', () => {
-    const r = parseGroupRouting(
-      '<clawbench-mention targets="A">先说</clawbench-mention><clawbench-mention targets="A,B">再说</clawbench-mention>',
-    )
+    const r = parseGroupRouting(mBlock(['A'], '先说') + mBlock(['A', 'B'], '再说'))
     expect(r.speakers).toEqual(['A', 'B'])
     expect(r.instruction).toBe('先说\n\n再说')
+  })
+
+  it('trims targets and drops blanks; absent text is empty', () => {
+    const r = parseGroupRouting(mBlock([' A ', '', '  ']))
+    expect(r.speakers).toEqual(['A'])
+    expect(r.instruction).toBe('')
+  })
+
+  it('treats an unknown or wrongly typed mode as sequential', () => {
+    const par = parseGroupRouting(mBlock(['A', 'B'], '同时', { mode: 'PARALLEL' }))
+    expect(par.groups[0].parallel).toBe(true)
+    const seq = parseGroupRouting(mBlock(['A'], '照常', { mode: 'turbo' }))
+    expect(seq.groups[0].parallel).toBe(false)
+    const num = parseGroupRouting(mBlock(['A'], '照常', { mode: 1 }))
+    expect(num.groups[0].parallel).toBe(false)
   })
 })
 
 describe('parseGroupRouting private notes', () => {
   it('extracts a note and removes it from the public instruction', () => {
     const r = parseGroupRouting(
-      '<clawbench-mention targets="A">请表态</clawbench-mention><clawbench-mention targets="A" private>你重点看性能</clawbench-mention>',
+      mBlock(['A'], '请表态') + mBlock(['A'], '你重点看性能', { private: true }),
     )
     expect(r.bcc).toEqual([{ targets: ['A'], content: '你重点看性能' }])
     expect(r.instruction).toBe('请表态')
     expect(r.instruction).not.toContain('性能')
   })
 
-  it('splits and trims multiple targets', () => {
-    const r = parseGroupRouting('<clawbench-mention targets="A, B ,C" private>都注意</clawbench-mention>')
-    expect(r.bcc[0].targets).toEqual(['A', 'B', 'C'])
+  it('trims targets of a private note', () => {
+    const r = parseGroupRouting(mBlock([' A ', 'B'], '都注意', { private: true }))
+    expect(r.bcc[0].targets).toEqual(['A', 'B'])
   })
 
-  // Mirror of TestParseTargetsCJKSeparatorsInsideParens in
-  // internal/grouprouting/grouprouting_test.go: same inputs, same targets.
-  it('keeps CJK separators inside balanced parentheses', () => {
-    const balanced = parseGroupRouting('<clawbench-mention targets="ZCode（写码、调试）、Q" private>x</clawbench-mention>')
-    expect(balanced.bcc[0].targets).toEqual(['ZCode（写码、调试）', 'Q'])
-
-    // Unbalanced input falls back to ASCII ',' only.
-    const unbalanced = parseGroupRouting('<clawbench-mention targets="ZCode（写码、调试" private>x</clawbench-mention>')
-    expect(unbalanced.bcc[0].targets).toEqual(['ZCode（写码、调试'])
-
-    const ascii = parseGroupRouting('<clawbench-mention targets="A,B（C" private>x</clawbench-mention>')
-    expect(ascii.bcc[0].targets).toEqual(['A', 'B（C'])
+  it('keeps CJK parenthesized names as a single target', () => {
+    const r = parseGroupRouting(mBlock(['ZCode（写码、调试）', 'Q'], 'x', { private: true }))
+    expect(r.bcc[0].targets).toEqual(['ZCode（写码、调试）', 'Q'])
   })
 
   it('does not leak a note placed before the public mention into before', () => {
     const r = parseGroupRouting(
-      '<clawbench-mention targets="A" private>私下话</clawbench-mention>背景在此 <clawbench-mention targets="A">请回应</clawbench-mention>',
+      mBlock(['A'], '私下话', { private: true }) + '背景在此\n' + mBlock(['A'], '请回应'),
     )
     expect(r.before).not.toContain('私下话')
     expect(r.before).toContain('背景在此')
@@ -108,132 +132,114 @@ describe('parseGroupRouting private notes', () => {
 
   it('keeps multiple notes in order', () => {
     const r = parseGroupRouting(
-      '<clawbench-mention targets="A,B">表态</clawbench-mention>' +
-        '<clawbench-mention targets="A" private>给A一</clawbench-mention>' +
-        '<clawbench-mention targets="B" private>给B二</clawbench-mention>',
+      mBlock(['A', 'B'], '表态') + mBlock(['A'], '给A一', { private: true }) + mBlock(['B'], '给B二', { private: true }),
     )
     expect(r.bcc.map((e) => e.content)).toEqual(['给A一', '给B二'])
   })
 
-  it('leaves a malformed note unparsed and untouched', () => {
-    expect(parseGroupRouting('<clawbench-mention private>无 targets</clawbench-mention>').bcc).toEqual([])
-    expect(parseGroupRouting('<clawbench-mention targets="" private>空名单</clawbench-mention>').bcc).toEqual([])
-    expect(parseGroupRouting("<clawbench-mention targets='A' private>单引号</clawbench-mention>").bcc).toEqual([])
+  it('leaves a malformed mention block unparsed and untouched', () => {
+    expect(parseGroupRouting(mBlock([], '空')).bcc).toEqual([])
+    expect(parseGroupRouting(mBlock([], '空', { private: true })).bcc).toEqual([])
+    const malformedJson = '\n```cb-schedule\n{"schedule":"group-mention","data":{"targets":["A"]}\n```\n'
+    expect(parseGroupRouting(malformedJson).bcc).toEqual([])
+    expect(parseGroupRouting(malformedJson).found).toBe(false)
   })
 
-  it('does not treat an end tag inside a note as a discussion end', () => {
-    const r = parseGroupRouting(
-      '<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="A" private>如果没意见就 <clawbench-group-end/> 收尾</clawbench-mention>',
-    )
-    expect(r.end).toBe(false)
+  it('does not treat a goal-satisfied card name inside a note text as a signal', () => {
+    const r = parseGroupRouting(mBlock(['A'], '我想结束 {"schedule":"goal-satisfied"} 收尾', { private: true }))
+    expect(r.goalSatisfied).toBe(false)
     expect(r.bcc[0].content).toContain('收尾')
   })
 })
 
 describe('stripGroupProtocolTags (public unwrap + private drop)', () => {
   it('removes a private mention and keeps the public body', () => {
-    expect(stripGroupProtocolTags('<clawbench-mention targets="A">公开</clawbench-mention><clawbench-mention targets="A" private>私</clawbench-mention>')).toBe('公开')
+    expect(stripGroupProtocolTags(mBlock(['A'], '公开') + mBlock(['A'], '私', { private: true })).trim()).toBe('公开')
   })
 
-  it('returns the text unchanged when there is no tag', () => {
-    expect(stripGroupProtocolTags('no tag here')).toBe('no tag here')
+  it('returns the text unchanged when there is no block', () => {
+    expect(stripGroupProtocolTags('no block here')).toBe('no block here')
   })
 })
 
 describe('parseGroupRouting fail-closed (injection boundary)', () => {
-  const cases: Array<[string, string]> = [
-    ['single quotes', `<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets='A' private>秘密一</clawbench-mention>`],
-    ['blank targets', `<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="   " private>秘密二</clawbench-mention>`],
-    ['uppercase attr', `<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention Targets="A" private>秘密三</clawbench-mention>`],
-    ['unclosed', `<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="A" private>未闭合秘密`],
-    ['nbsp separator', `<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention\u00A0targets="A" private>秘密五</clawbench-mention>`],
-  ]
-  for (const [name, text] of cases) {
-    it(`strips ${name} from the instruction`, () => {
-      const r = parseGroupRouting(text)
-      expect(r.instruction).not.toContain('秘密')
-      expect(r.instruction).not.toContain('clawbench-mention')
-    })
-  }
+  it('drops a malformed private mention from the instruction', () => {
+    const r = parseGroupRouting('表态\n' + mBlock([], '秘密', { private: true }))
+    expect(r.instruction).not.toContain('秘密')
+    expect(r.instruction).not.toContain('group-mention')
+  })
 })
 
 describe('stripGroupBccSpans', () => {
-  it('removes well-formed and malformed spans', () => {
-    expect(stripGroupBccSpans('前 <clawbench-mention targets="A">良</clawbench-mention> 后')).toBe('前  后')
-    expect(stripGroupBccSpans("前 <clawbench-mention targets='A'>畸</clawbench-mention> 后")).toBe('前  后')
+  it('removes well-formed and malformed mention blocks', () => {
+    expect(stripGroupBccSpans('前\n' + mBlock(['A'], '良') + '后').replace(/\s+/g, ' ')).toBe('前 后')
+    expect(stripGroupBccSpans('前\n' + mBlock([], '畸') + '后').replace(/\s+/g, ' ')).toBe('前 后')
   })
 
-  it('drops an unclosed tag and its tail', () => {
-    expect(stripGroupBccSpans('前 <clawbench-mention targets="A">未闭合')).toBe('前')
-  })
-
-  it('returns text unchanged when there is no tag', () => {
-    expect(stripGroupBccSpans('no tag here')).toBe('no tag here')
+  it('returns text unchanged when there is no block', () => {
+    expect(stripGroupBccSpans('no block here')).toBe('no block here')
   })
 })
 
 describe('stripGroupProtocolTags', () => {
   it('unwraps public mentions and drops private ones', () => {
     expect(
-      stripGroupProtocolTags('<clawbench-mention targets="A">公开</clawbench-mention><clawbench-mention targets="A" private>私</clawbench-mention>'),
+      stripGroupProtocolTags(mBlock(['A'], '公开') + mBlock(['A'], '私', { private: true })),
     ).toBe('公开')
   })
 
   it('drops the end signal', () => {
-    expect(stripGroupProtocolTags('收尾 <clawbench-group-end/>')).toBe('收尾')
+    expect(stripGroupProtocolTags('收尾\n' + gEnd)).toBe('收尾')
   })
 
-  // Fail-closed on an UNCLOSED mention: a truncated private note (turn
-  // cancelled/timed out mid-stream) must not survive as prose. This diverged
-  // from the Go side once and leaked the note into the quoted text, which is
-  // then inlined into every member's prompt.
-  it('drops an unclosed mention and its tail (fail-closed)', () => {
-    expect(stripGroupProtocolTags('前 <clawbench-mention targets="A" private>SECRET')).toBe('前')
-    expect(stripGroupProtocolTags('a PUB b <clawbench-mention targets="A" private>SECRET')).toBe('a PUB b')
+  it('drops a malformed mention block whole (fail-closed)', () => {
+    expect(stripGroupProtocolTags('前\n' + mBlock([], 'SECRET')).trim()).toBe('前')
+  })
+
+  it('keeps an unknown (non-engine) card block verbatim', () => {
+    const other = blk({ card: 'todo', data: { id: 1 } })
+    expect(stripGroupProtocolTags('前' + other + '后')).toBe(('前' + other + '后').trim())
   })
 })
 
 describe('renderMentionChips', () => {
   it('turns a public mention into an inline chip followed by its body', () => {
-    const html = renderMentionChips('<clawbench-mention targets="B">请回应</clawbench-mention>')
+    const html = renderMentionChips(mBlock(['B'], '请回应'))
     expect(html).toContain(`<span class="${MENTION_CHIP_CLASS}">@B</span>`)
     expect(html).toContain('请回应')
-    expect(html).not.toContain('clawbench-mention')
+    expect(html).not.toContain('cb-schedule')
   })
 
   it('renders one chip per target', () => {
-    const html = renderMentionChips('<clawbench-mention targets="A,B">表态</clawbench-mention>')
+    const html = renderMentionChips(mBlock(['A', 'B'], '表态'))
     expect(html).toContain('@A')
     expect(html).toContain('@B')
   })
 
   it('drops a private mention entirely', () => {
-    const html = renderMentionChips('<clawbench-mention targets="A">公开</clawbench-mention><clawbench-mention targets="A" private>秘密</clawbench-mention>')
+    const html = renderMentionChips(mBlock(['A'], '公开') + mBlock(['A'], '秘密', { private: true }))
     expect(html).toContain('公开')
     expect(html).not.toContain('秘密')
   })
 
   it('drops the end signal', () => {
-    expect(renderMentionChips('收尾 <clawbench-group-end/>')).toBe('收尾')
+    expect(renderMentionChips('收尾\n' + gEnd)).toBe('收尾')
   })
 
   it('escapes a target name so it cannot inject markup', () => {
-    const html = renderMentionChips('<clawbench-mention targets="a<b&c">x</clawbench-mention>')
+    const html = renderMentionChips(mBlock(['a<b&c'], 'x'))
     expect(html).not.toContain('<b')
     expect(html).toContain('&lt;b')
     expect(html).toContain('&amp;')
   })
 
-  it('leaves a malformed (unparseable) tag verbatim (never lose content)', () => {
-    const malformed = '<clawbench-mention targets="">空</clawbench-mention>'
-    expect(renderMentionChips(malformed)).toBe(malformed)
+  it('leaves a malformed (unparseable) block verbatim (never lose content)', () => {
+    const malformed = blk({ schedule: 'group-mention', data: { targets: [] } })
+    expect(renderMentionChips(malformed)).toBe(malformed.trim())
   })
 
   it('resolves a target id to a display name through the resolver', () => {
-    const html = renderMentionChips(
-      '<clawbench-mention targets="m-b"></clawbench-mention>',
-      (t) => (t === 'm-b' ? 'Bob' : t),
-    )
+    const html = renderMentionChips(mBlock(['m-b']), (t) => (t === 'm-b' ? 'Bob' : t))
     expect(html).toContain('@Bob')
     expect(html).not.toContain('m-b')
   })
@@ -367,12 +373,12 @@ describe('buildMemberCandidates', () => {
 })
 
 describe('buildMentionTag', () => {
-  it('writes the member row id as the target with an empty body', () => {
-    expect(buildMentionTag('m-a')).toBe('<clawbench-mention targets="m-a"></clawbench-mention> ')
+  it('writes the member row id as the sole target with no text', () => {
+    expect(buildMentionTag('m-a')).toBe(mentionBlock({ targets: ['m-a'] }) + '\n')
   })
 
   it('round-trips through parseGroupRouting', () => {
-    const tag = buildMentionTag('m-a') + '请你说说'
+    const tag = buildMentionTag('m-a') + '\n请你说说'
     const r = parseGroupRouting(tag)
     expect(r.speakers).toEqual(['m-a'])
     expect(r.instruction).toBe('')
@@ -380,26 +386,37 @@ describe('buildMentionTag', () => {
 })
 
 describe('serializeMentionCards', () => {
-  it('emits one empty-body public tag per card', () => {
+  it('emits one public block per card', () => {
     const out = serializeMentionCards([{ memberId: 'm-a' }, { memberId: 'm-b' }])
-    expect(out).toBe(
-      '<clawbench-mention targets="m-a"></clawbench-mention> ' +
-      '<clawbench-mention targets="m-b"></clawbench-mention>',
-    )
+    const parsed = parseGroupRouting(out)
+    expect(parsed.speakers).toEqual(['m-a', 'm-b'])
+    expect(parsed.groups.length).toBe(2)
+    expect(out.split('```cb-schedule').length - 1).toBe(2)
   })
 
-  it('emits an extra private tag after the public tags when a note is present', () => {
+  it('emits an extra private block after the public ones when a note is present', () => {
     const out = serializeMentionCards([{ memberId: 'm-b', note: '仅你可见' }])
-    expect(out).toBe(
-      '<clawbench-mention targets="m-b"></clawbench-mention> ' +
-      '<clawbench-mention targets="m-b" private>仅你可见</clawbench-mention>',
-    )
+    const parsed = parseGroupRouting(out)
+    expect(parsed.speakers).toEqual(['m-b'])
+    expect(parsed.bcc).toEqual([{ targets: ['m-b'], content: '仅你可见' }])
+    // The private block comes after the public one.
+    expect(out.indexOf('"private":true')).toBeGreaterThan(out.indexOf('"targets":["m-b"]'))
   })
 
-  it('trims the note and omits the private tag when it is blank', () => {
-    expect(serializeMentionCards([{ memberId: 'm-a', note: '   ' }])).toBe(
-      '<clawbench-mention targets="m-a"></clawbench-mention>',
-    )
+  it('trims the note and omits the private block when it is blank', () => {
+    expect(serializeMentionCards([{ memberId: 'm-a', note: '   ' }])).toBe(mentionBlock({ targets: ['m-a'] }))
+  })
+
+  // 发送时的真实拼接形态：用户正文在前，块另起新行（ChatPanelContent 用 '\n' 拼）。
+  // 用空格拼会把围栏挤到行中间 → 围栏不认 → 点名失效、块原文漏进气泡。
+  it('parses when appended to user prose with a newline', () => {
+    const cards = serializeMentionCards([{ memberId: 'm-b', note: '仅你可见' }])
+    const msg = '请你说说' + '\n' + cards
+    const r = parseGroupRouting(msg)
+    expect(r.speakers).toEqual(['m-b'])
+    expect(r.bcc).toEqual([{ targets: ['m-b'], content: '仅你可见' }])
+    expect(r.before).toBe('请你说说')
+    expect(stripGroupProtocolTags(msg)).toBe('请你说说')
   })
 
   it('returns an empty string for no cards', () => {
@@ -407,38 +424,35 @@ describe('serializeMentionCards', () => {
   })
 
   it('dedupes repeated cards for the same member', () => {
-    expect(serializeMentionCards([{ memberId: 'm-a' }, { memberId: 'm-a' }])).toBe(
-      '<clawbench-mention targets="m-a"></clawbench-mention>',
-    )
+    expect(serializeMentionCards([{ memberId: 'm-a' }, { memberId: 'm-a' }])).toBe(mentionBlock({ targets: ['m-a'] }))
   })
 
   it('round-trips through parseGroupRouting (public speakers + private notes)', () => {
-    const text = '请你们表态 ' + serializeMentionCards([
+    const text = '请你们表态\n' + serializeMentionCards([
       { memberId: 'm-a' },
       { memberId: 'm-b', note: '你的词是西瓜' },
     ])
     const r = parseGroupRouting(text)
     expect(r.speakers).toEqual(['m-a', 'm-b'])
-    // The user's own words survive as the prose before the tags.
+    // The user's own words survive as the prose before the blocks.
     expect(r.before).toBe('请你们表态')
     expect(r.bcc).toEqual([{ targets: ['m-b'], content: '你的词是西瓜' }])
   })
 
-  // A note containing the protocol's own closing tag would terminate the span
-  // early and leak the remainder as prose to EVERY member. The reserved token is
-  // therefore not representable inside a note body.
-  it('strips a protocol token embedded in a note so the body cannot leak', () => {
+  // A note containing a fence opener would close the block early and leak the
+  // remainder as prose to EVERY member. Fence runs are stripped from the note.
+  it('strips fence runs embedded in a note so the block cannot close early', () => {
     const out = serializeMentionCards([
-      { memberId: 'm-a', note: '机密</clawbench-mention>泄漏片段' },
+      { memberId: 'm-a', note: '机密```泄漏片段' },
     ])
     const r = parseGroupRouting(out)
     expect(r.bcc).toEqual([{ targets: ['m-a'], content: '机密泄漏片段' }])
     expect(r.after).not.toContain('泄漏片段')
   })
 
-  it('strips an opening protocol token embedded in a note', () => {
+  it('strips tilde fences embedded in a note too', () => {
     const out = serializeMentionCards([
-      { memberId: 'm-a', note: '前<clawbench-mention targets="x">后' },
+      { memberId: 'm-a', note: '前~~~后' },
     ])
     const r = parseGroupRouting(out)
     expect(r.bcc).toEqual([{ targets: ['m-a'], content: '前后' }])
@@ -446,19 +460,23 @@ describe('serializeMentionCards', () => {
 })
 
 describe('stripGoalSatisfiedTag (single chat)', () => {
-  it('strips ONLY the completion tag and leaves the prose intact', () => {
-    expect(stripGoalSatisfiedTag('最终结论：已修复。<clawbench-goal-satisfied/>')).toBe('最终结论：已修复。')
-    expect(stripGoalSatisfiedTag('<clawbench-goal-satisfied/> 结论')).toBe('结论')
+  it('strips ONLY the completion block and leaves the prose intact', () => {
+    expect(stripGoalSatisfiedTag('最终结论：已修复。\n' + gGoal)).toBe('最终结论：已修复。')
+    expect(stripGoalSatisfiedTag(gGoal + '结论')).toBe('结论')
   })
 
-  // Regression 58879: a single chat's reply that merely DISCUSSES the mention
-  // syntax must NOT be truncated. stripGoalSatisfiedTag touches only the
-  // self-closing completion tag, so an unclosed literal mention survives.
-  it('never truncates prose that discusses the mention tag syntax', () => {
-    const text = '你可以写 <clawbench-mention targets="A"> 来点名，但它不会被剥离'
+  // Regression 58879: a single chat's reply that merely DISCUSSES the block
+  // syntax must NOT be truncated.
+  it('never truncates prose that discusses the block syntax', () => {
+    const text = '你可以写 cb-schedule 块来点名，但它不会被剥离'
     expect(stripGoalSatisfiedTag(text)).toBe(text)
-    const withSignal = text + ' <clawbench-goal-satisfied/>'
+    const withSignal = text + '\n' + gGoal
     expect(stripGoalSatisfiedTag(withSignal)).toBe(text)
+  })
+
+  it('leaves mention blocks untouched (single chat does not parse mentions)', () => {
+    const m = mBlock(['A'], '点名')
+    expect(stripGoalSatisfiedTag(m)).toBe(m)
   })
 
   it('returns the input unchanged when no signal is present', () => {

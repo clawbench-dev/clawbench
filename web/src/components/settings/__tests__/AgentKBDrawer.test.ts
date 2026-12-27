@@ -11,8 +11,6 @@ const messages = {
       kbAgentSearchPlaceholder: '搜索知识库名称…',
       kbAgentNoneMatch: '没有匹配「{query}」的知识库。',
       kbAgentCount: '已启用 {selected} / {total}',
-      kbAgentScopeGlobal: '全局库',
-      kbAgentScopeProject: '当前项目库',
       kbAgentDocCount: '{count} 个文件',
       kbAgentNewAutoHint: '以后新建的知识库会自动对所有专家生效',
       kbAgentNoProjectHint: '项目知识库需要先选项目',
@@ -20,7 +18,12 @@ const messages = {
       capFilterAll: '全部',
     },
   },
-  common: { done: '完成' },
+  common: {
+    done: '完成',
+    close: '关闭',
+    scopeProject: '项目级',
+    scopeGlobal: '全局级',
+  },
 }
 
 function makeI18n() {
@@ -62,8 +65,8 @@ describe('AgentKBDrawer', () => {
     const w = mountDrawer()
     expect(w.text()).toContain('产品手册')
     expect(w.text()).toContain('项目资料')
-    expect(w.text()).toContain('全局库')
-    expect(w.text()).toContain('当前项目库')
+    expect(w.text()).toContain('全局级')
+    expect(w.text()).toContain('项目级')
   })
 
   it('reflects the server-computed selected state on the checkbox', () => {
@@ -99,5 +102,20 @@ describe('AgentKBDrawer', () => {
   it('shows the "new collections auto-apply" hint', () => {
     const w = mountDrawer()
     expect(w.text()).toContain('以后新建的知识库会自动对所有专家生效')
+  })
+
+  // 快照页里抽屉只读：能看清单，但勾不动、也不发 toggle/bulk。
+  it('readonly: boxes and bulk buttons are disabled, nothing is emitted', async () => {
+    const w = mountDrawer({ readonly: true })
+    const boxes = w.findAll('input[type="checkbox"]')
+    expect(boxes.length).toBe(2)
+    expect(boxes.every((b) => (b.element as HTMLInputElement).disabled)).toBe(true)
+    expect(w.find('[data-action="select-visible"]').attributes('disabled')).toBeDefined()
+    await w.find('[data-action="select-visible"]').trigger('click')
+    expect(w.emitted('bulk')).toBeFalsy()
+    expect(w.emitted('toggle')).toBeFalsy()
+    const done = w.find('[data-action="capability-done"]')
+    expect(done.text()).toBe('关闭')
+    expect(done.classes()).not.toContain('fbtn-primary')
   })
 })

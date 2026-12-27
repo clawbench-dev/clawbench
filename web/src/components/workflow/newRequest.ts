@@ -21,3 +21,14 @@ export const openWorkflowRequest = ref('')
 export function requestOpenWorkflow(id: string) {
   openWorkflowRequest.value = id
 }
+
+/**
+ * 「查看某次运行的快照」的外部请求（运行详情里的「查看快照」入口）。
+ * 快照页在工作流页签里打开，按运行 id 定位（图的来源就是这次运行的冻结快照，
+ * 流程后来被删了也照样能看）。消费方读到后清空。
+ */
+export const openSnapshotRequest = ref<{ runId: string; workflowId: string } | null>(null)
+
+export function requestOpenSnapshot(runId: string, workflowId: string) {
+  openSnapshotRequest.value = { runId, workflowId }
+}

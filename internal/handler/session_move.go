@@ -133,6 +133,11 @@ func ensureSessionIdle(sessionID string) error {
 	if service.IsSessionRunning(sessionID) {
 		return runningErr
 	}
+	// A workflow run session's turn is registered under its hidden NODE session
+	// ids, not the run timeline id, so the check above misses it.
+	if service.IsWorkflowRunSessionRunning(sessionID) {
+		return runningErr
+	}
 	if isGroup {
 		if service.GroupHasCompactingMember(sessionID) {
 			return runningErr

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -626,12 +625,7 @@ func ttsExtractConclusion(messageID int64) string {
 	// the frontend text with the DB content when a messageId is present, so the
 	// policy must be applied here too.
 	//
-	// The result is also taken with the card tags stripped: a tag-form card lives
-	// INSIDE a text block, so AssistantConclusion hands it back verbatim and the
-	// raw markup would be spoken before the readable version appended below.
-	// Stripping keeps an unparseable span's inner text, so nothing the parser
-	// could not read silently disappears from the audio.
-	conclusion := stripLegacyAskQuestionTags(service.AssistantConclusion(msg.SessionID, blocks))
+	conclusion := service.AssistantConclusion(msg.SessionID, blocks)
 
 	// Append the ask card (questions + options) so TTS reads them out. Reading
 	// and wording both live in push/common (backed by internal/cardtext): the
@@ -644,18 +638,6 @@ func ttsExtractConclusion(messageID int64) string {
 	}
 
 	return conclusion
-}
-
-// legacyAskQuestionSpanRE matches a retired <clawbench-ask-question> span that
-// old messages still carry as text. It is NOT read as a card any more — this
-// only keeps the raw tag from being spoken aloud; the inner text stays.
-var legacyAskQuestionSpanRE = regexp.MustCompile(`(?s)<clawbench-ask-question\b[^>]*>(.*?)</clawbench-ask-question\s*>`)
-
-func stripLegacyAskQuestionTags(text string) string {
-	if !strings.Contains(text, "<clawbench-ask-question") {
-		return text
-	}
-	return legacyAskQuestionSpanRE.ReplaceAllString(text, "$1")
 }
 
 // TTSStream handles GET /api/tts/stream/{jobId}.

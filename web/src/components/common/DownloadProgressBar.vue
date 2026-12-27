@@ -32,7 +32,7 @@ import { formatByteRate, formatFileSize } from '@/utils/fileType'
  *
  * All visuals come from `TransferProgressBar`, which uploads use too.
  *
- * `floating` is true for the app-level bar (pinned under the header). The
+ * `floating` is true for the app-level bar (pinned to the top of the screen). The
  * lightbox passes false and positions the bar itself: the app-level one lives
  * inside `.app-container`, which is a stacking context, so it can never paint
  * above the full-screen viewer.

@@ -19,7 +19,7 @@ vi.mock('lucide-vue-next', () => {
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
     'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X', 'Square',
-    'Stethoscope', 'FileText',
+    'Stethoscope', 'FileText', 'Pin', 'PinOff',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -42,6 +42,7 @@ const injectSize = ref({ chars: 0, tokens: 0 })
 const runNow = vi.fn()
 const stopRun = vi.fn().mockResolvedValue({ stopped: true })
 const moveMemoryScope = vi.fn()
+const setMemoryPinned = vi.fn()
 const moveSkillScope = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
@@ -112,6 +113,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     runNow: (...args: unknown[]) => runNow(...args),
     stopRun: (...args: unknown[]) => stopRun(...args),
     moveMemoryScope: (...args: unknown[]) => moveMemoryScope(...args),
+    setMemoryPinned: (...args: unknown[]) => setMemoryPinned(...args),
     moveSkillScope: (...args: unknown[]) => moveSkillScope(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
@@ -402,7 +404,7 @@ describe('SelfImprovePanel', () => {
     expect(openFilePath).toHaveBeenCalledTimes(1)
   })
 
-  it('项目级技能卡显示「升为全局」，点它调用 moveSkillScope(name, global)', async () => {
+  it('项目级技能卡显示作用域胶囊「项目级」，点它调用 moveSkillScope(name, global)', async () => {
     skills.value = [skill({ name: 'clawbench-dev', scope: 'project' })]
     moveSkillScope.mockResolvedValue(skill({ name: 'clawbench-dev', scope: 'global' }))
     const w = mountPanel()
@@ -410,13 +412,13 @@ describe('SelfImprovePanel', () => {
     await tabNext(w, 1)
     const btn = w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('升为全局')
+    expect(btn.text()).toContain('项目级')
     await btn.trigger('click')
     await flushPromises()
     expect(moveSkillScope).toHaveBeenCalledWith('clawbench-dev', 'global')
   })
 
-  it('全局级技能卡显示「降为项目」，点它调用 moveSkillScope(name, project)', async () => {
+  it('全局级技能卡显示作用域胶囊「全局级」，点它调用 moveSkillScope(name, project)', async () => {
     skills.value = [skill({ name: 'release', scope: 'global' })]
     moveSkillScope.mockResolvedValue(skill({ name: 'release', scope: 'project' }))
     const w = mountPanel()
@@ -424,7 +426,7 @@ describe('SelfImprovePanel', () => {
     await tabNext(w, 1)
     const btn = w.find('[data-skill="release"] [data-action="move-skill-scope"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('降为项目')
+    expect(btn.text()).toContain('全局级')
     await btn.trigger('click')
     await flushPromises()
     expect(moveSkillScope).toHaveBeenCalledWith('release', 'project')
@@ -438,7 +440,7 @@ describe('SelfImprovePanel', () => {
     await tabNext(w, 1)
     await w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]').trigger('click')
     await flushPromises()
-    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('升级失败'), expect.anything())
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('改为全局级失败'), expect.anything())
   })
 
   it('删除技能先二次确认', async () => {
@@ -526,6 +528,44 @@ describe('SelfImprovePanel', () => {
     confirm.mockResolvedValueOnce(true)
     await w.find('[data-memory-id="m1"] [data-action="delete-memory"]').trigger('click')
     await flushPromises()
+    expect(deleteMemory).toHaveBeenCalledWith('m1')
+  })
+
+  it('图钉按钮钉住 / 取消钉住', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    setMemoryPinned.mockResolvedValue(mem({ id: 'm1', pinned: true }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    await w.find('[data-memory-id="m1"] [data-action="pin-memory"]').trigger('click')
+    await flushPromises()
+    expect(setMemoryPinned).toHaveBeenCalledWith('m1', true)
+
+    memories.value = [mem({ id: 'm1', pinned: true })]
+    setMemoryPinned.mockResolvedValue(mem({ id: 'm1', pinned: false }))
+    const w2 = mountPanel()
+    await flushPromises()
+    await tabNext(w2, 0)
+    expect(w2.find('[data-memory-id="m1"] [data-memory-pinned]').exists()).toBe(true)
+    await w2.find('[data-memory-id="m1"] [data-action="pin-memory"]').trigger('click')
+    await flushPromises()
+    expect(setMemoryPinned).toHaveBeenLastCalledWith('m1', false)
+  })
+
+  it('钉住的记忆：显示徽标，用户仍可删除', async () => {
+    memories.value = [mem({ id: 'm1', pinned: true })]
+    confirm.mockResolvedValueOnce(true)
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    expect(w.find('[data-memory-id="m1"] [data-memory-pinned]').exists()).toBe(true)
+    const del = w.find('[data-memory-id="m1"] [data-action="delete-memory"]')
+    expect(del.attributes('disabled')).toBeUndefined()
+    await del.trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
     expect(deleteMemory).toHaveBeenCalledWith('m1')
   })
 
@@ -1072,8 +1112,8 @@ describe('SelfImprovePanel · 视觉契约', () => {
 })
 
 // ── 记忆升降作用域 & 回收站样式 ────────────────────────────────────────────
-describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
-  it('项目级卡片显示「升为全局」，点它调用 moveMemoryScope(id, global)', async () => {
+describe('SelfImprovePanel · 改为全局级 / 改为项目级', () => {
+  it('项目级卡片显示作用域胶囊「项目级」，点它调用 moveMemoryScope(id, global)', async () => {
     memories.value = [mem({ id: 'p1', scope: 'project' })]
     moveMemoryScope.mockResolvedValue(mem({ id: 'p1', scope: 'global' }))
     const w = mountPanel()
@@ -1081,13 +1121,13 @@ describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
     await tabNext(w, 0)
     const btn = w.find('[data-memory-id="p1"] [data-action="move-memory-scope"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('升为全局')
+    expect(btn.text()).toContain('项目级')
     await btn.trigger('click')
     await flushPromises()
     expect(moveMemoryScope).toHaveBeenCalledWith('p1', 'global')
   })
 
-  it('全局级卡片显示「降为项目」，点它调用 moveMemoryScope(id, project)', async () => {
+  it('全局级卡片显示作用域胶囊「全局级」，点它调用 moveMemoryScope(id, project)', async () => {
     memories.value = [mem({ id: 'g1', scope: 'global', project_id: 0, subject: '沟通偏好' })]
     moveMemoryScope.mockResolvedValue(mem({ id: 'g1', scope: 'project' }))
     const w = mountPanel()
@@ -1095,7 +1135,7 @@ describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
     await tabNext(w, 0)
     const btn = w.find('[data-memory-id="g1"] [data-action="move-memory-scope"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('降为项目')
+    expect(btn.text()).toContain('全局级')
     await btn.trigger('click')
     await flushPromises()
     expect(moveMemoryScope).toHaveBeenCalledWith('g1', 'project')
@@ -1109,10 +1149,10 @@ describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
     await tabNext(w, 0)
     await w.find('[data-memory-id="p1"] [data-action="move-memory-scope"]').trigger('click')
     await flushPromises()
-    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('升级失败'), expect.anything())
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('改为全局级失败'), expect.anything())
   })
 
-  it('数量拆分：有全局记忆时显示「全局 g 条 · 本项目 p 条」', async () => {
+  it('数量拆分：有全局记忆时显示「全局级 g 条 · 项目级 p 条」', async () => {
     memories.value = [
       mem({ id: 'g1', scope: 'global', project_id: 0, subject: '沟通偏好' }),
       mem({ id: 'p1', scope: 'project' }),
@@ -1120,7 +1160,7 @@ describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 0)
-    expect(w.text()).toContain('全局 1 条 · 本项目 1 条')
+    expect(w.text()).toContain('全局级 1 条 · 项目级 1 条')
   })
 })
 

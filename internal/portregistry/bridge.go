@@ -887,6 +887,18 @@ func (r *Registry) startBridgeLocked(localPort int, p *model.ForwardedPort) {
 	if !ok || !p.Enabled {
 		return
 	}
+	// A bridge mapping can only be served by a device that declares the bit its
+	// direction needs (tcp_stream for a reverse target, serial for a UART).
+	// Registration checks this too; re-checking here covers mappings restored
+	// from the database and devices whose reported capabilities changed.
+	if err := checkBridgePort(p); err != nil {
+		slog.Warn("bridge mapping listener skipped: device cannot serve it",
+			slog.Int("local_port", localPort),
+			slog.String("device_id", cfg.deviceID),
+			slog.String("err", err.Error()))
+		p.Active = false
+		return
+	}
 	if r.bridge == nil {
 		r.bridge = newBridgeManager()
 	}

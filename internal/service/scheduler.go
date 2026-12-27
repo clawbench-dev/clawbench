@@ -1461,20 +1461,19 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		slog.String("name", task.Name),
 	)
 
-	// ACP tasks have no user present to approve permission requests.
-	// Enable auto-approve so the ACP client automatically selects the first
-	// allow option, preventing indefinite blocking on permission dialogs.
+	// A scheduled run is unattended: no user is present to approve permission
+	// requests, so auto-approve is enabled for the DURATION of the execution
+	// and the session's previous setting is restored when it ends.
 	//
-	// NOT for in-chat runs: the conversation belongs to the user, and this
-	// setting is persistent — flipping it would silently auto-approve every
-	// later manual turn too. A scheduled turn that needs permission waits for
-	// the user, which is the honest behavior for a run inside their own chat.
-	if !inChat && agent.SupportsACP() {
-		if err := UpdateSessionAutoApprove(sessionID, true); err != nil {
-			slog.Error("failed to enable auto-approve for scheduled ACP session",
-				slog.String("session_id", sessionID),
-				slog.String("err", err.Error()))
-		}
+	// The restore matters for in-chat runs in particular: that conversation
+	// belongs to the user and the setting is persistent, so leaving it on
+	// would silently auto-approve every later manual turn. It matters for the
+	// standalone ⏰ session too — the user can continue chatting in it from the
+	// execution details.
+	prevAutoApprove := GetSessionAutoApprove(sessionID)
+	if !prevAutoApprove {
+		ApplySessionAutoApprove(sessionID, true)
+		defer ApplySessionAutoApprove(sessionID, false)
 	}
 
 	// Record execution linked to the session
@@ -1541,6 +1540,10 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	}
 
 	promptForAI := renderedPrompt
+	// A scheduled run is unattended: nobody can answer a question, so tell the
+	// model not to ask. Prepended to the prompt only (the persisted user row is
+	// renderedPrompt), same transient mechanism as the cruise addendum.
+	promptForAI = UnattendedNoAskNote + "\n\n" + promptForAI
 
 	// Build chat request — no session resume, standalone execution.
 	//
@@ -2843,6 +2846,57 @@ func SetWorkflowTaskRunner(fn func(ctx context.Context, req WorkflowTaskRequest)
 	WorkflowTaskRunner = fn
 }
 
+// WorkflowRunCancelHook 取消某条运行会话对应的未结束运行。
+//
+// 归档/删除一条运行会话后，那条运行再也收不到回答或取消操作，却仍是非终态
+// （例如 waiting_input）——工作流的「有未结束运行就只读」判断会一直成立，
+// 流程就再也编不了。会话离开可见列表时必须把运行结束掉，这件事在工作流
+// 插件里（引擎与运行表只在那边），service 只暴露这个窄钩子，与
+// SetWorkflowTaskRunner 同一套做法。
+var WorkflowRunCancelHook func(sessionID string)
+
+// SetWorkflowRunCancelHook installs the hook from the workflow plugin's init().
+func SetWorkflowRunCancelHook(fn func(sessionID string)) {
+	WorkflowRunCancelHook = fn
+}
+
+// WorkflowCardAnswerHook 把节点会话里提问卡的答案交给工作流引擎续跑。
+//
+// 普通会话的提问卡答案由 EnqueueCardAnswerMessage 作为一条用户消息发出、
+// 直接起一轮对话；工作流节点会话不同：阻塞方是 workflow 引擎里的那次节点
+// 执行，答案必须走 AnswerQuestion 才会把节点标回 pending 并重新调度。返回
+// true 表示已由工作流引擎接管，调用方不再按普通聊天消息发送。
+var WorkflowCardAnswerHook func(sessionID, content string) bool
+
+// SetWorkflowCardAnswerHook installs the hook from the workflow plugin's init().
+func SetWorkflowCardAnswerHook(fn func(sessionID, content string) bool) {
+	WorkflowCardAnswerHook = fn
+}
+
+// WorkflowHandoffHook 把节点会话里交接卡（handoff）的「提交到下一步」交给
+// 工作流引擎：那一步的产出就是卡里的交接内容、走向就是卡里的 routes，节点
+// 随之收尾并判定出边（或从这一步重跑）。返回空串表示已接受；非空串是拒绝
+// 原因（给用户看，调用方回 409 且不落结算行）。
+var WorkflowHandoffHook func(sessionID, cardID string) string
+
+// SetWorkflowHandoffHook installs the hook from the workflow plugin's init().
+func SetWorkflowHandoffHook(fn func(sessionID, cardID string) string) {
+	WorkflowHandoffHook = fn
+}
+
+// WorkflowNodeSessionChatHook 把一条「定时投给节点会话」的消息送进那次节点
+// 执行（插件侧才知道该执行还在不在）。返回非空 reason 表示这次投递被取消，
+// 调用方把它记到定时消息上（如到点时那次执行已经结束）。
+//
+// 普通会话的定时投递走 EnqueueAndMaybeStart；节点会话是隐藏行，直接投会给它
+// 起一条脱离工作流的普通对话，所以这里单独一条窄钩子。
+var WorkflowNodeSessionChatHook func(sessionID, content string, files []model.FileEntry) string
+
+// SetWorkflowNodeSessionChatHook installs the hook from the workflow plugin's init().
+func SetWorkflowNodeSessionChatHook(fn func(sessionID, content string, files []model.FileEntry) string) {
+	WorkflowNodeSessionChatHook = fn
+}
+
 // HasActiveWorkflowRun reports whether this task already has an unfinished
 // workflow run. taskRunning is an in-memory flag released when executeTask
 // returns, and a workflow trigger returns as soon as the run is created, so the
@@ -2851,7 +2905,7 @@ func HasActiveWorkflowRun(taskID int64) bool {
 	var n int
 	err := store.ReadDB().QueryRow(
 		`SELECT COUNT(*) FROM workflow_runs
-		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval')`,
+		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input')`,
 		fmt.Sprintf("%d", taskID),
 	).Scan(&n)
 	if err != nil {

@@ -106,6 +106,17 @@ func ExtractSymbols(filename string, content []byte) SymbolResult {
 
 	entry := grammars.DetectLanguage(filename)
 	if entry == nil {
+		lower := strings.ToLower(filename)
+		// .mdc / .mdx are Markdown dialects the grammar registry does not map;
+		// detect them through .md so they get the same heading extraction.
+		for _, ext := range []string{".mdc", ".mdx"} {
+			if strings.HasSuffix(lower, ext) {
+				entry = grammars.DetectLanguage(filename[:len(filename)-len(ext)] + ".md")
+				break
+			}
+		}
+	}
+	if entry == nil {
 		return SymbolResult{}
 	}
 

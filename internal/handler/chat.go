@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,8 +187,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Always update cookie with current session ID
-		setSessionID(w, r, sessionID)
+		// Always update cookie with current session ID — EXCEPT for a hidden
+		// workflow node session. Node-view history is fetched with the node
+		// session's own id; writing it into the cookie would make every later
+		// request that falls back to the cookie (send, mark-read, quote note)
+		// address a hidden session instead of the run the user is viewing.
+		if !service.IsWorkflowNodeSession(sessionID) {
+			setSessionID(w, r, sessionID)
+		}
 
 		// Note: loading message history must NOT mark the session as read.
 		// Automatic reloads (WS reconnect refresh, completion-event refresh,
@@ -222,11 +229,28 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 
 		totalCount := 0
-		messages, totalCount, err := service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		// 工作流运行会话是**跨会话聚合**的：一次节点执行 = 一条普通会话，它的
+		// 消息写在节点会话自己身上，运行会话只放跨节点的东西（系统行、确认卡、
+		// 运行级提问）。总览屏要看的是这一整轮发生过什么，所以这里合并读运行
+		// 会话 + 该运行下所有节点会话（排序仍按 id，见 workflow_run_history.go）。
+		var messages []model.ChatMessage
+		var err error
+		if service.IsWorkflowRunSessionWithHistory(sessionID) {
+			messages, totalCount, err = service.GetWorkflowRunHistoryPaged(projectPath, sessionID, limit, beforeID)
+		} else {
+			messages, totalCount, err = service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		}
 		if err == nil {
 			// Answerable card blocks carry no state in storage; the settlement
 			// table is the authority. Fill it into the response.
-			messages = cardsettle.AnnotateCardStates(sessionID, messages)
+			// 聚合视图里每条消息来自不同会话，结算状态要按它自己那条会话查。
+			if service.IsWorkflowRunSessionWithHistory(sessionID) {
+				for _, sid := range service.WorkflowRunAggregateSessionIDs(sessionID) {
+					messages = cardsettle.AnnotateCardStates(sid, messages)
+				}
+			} else {
+				messages = cardsettle.AnnotateCardStates(sessionID, messages)
+			}
 		}
 		// Use cached session info from earlier lookup, or fetch if not yet available
 		// (e.g. when session was found via GetLatestSessionID or newly created).
@@ -271,6 +295,12 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		planState, usageState := st.Plan, st.Usage
 		commands, replayPending := st.Commands, st.ReplayPending
 		teamState := st.Team
+		// The row's model column is empty for a session created without one
+		// (POST /api/ai/sessions, group member rows, workflow node sessions); the
+		// turn runs the agent default, so that is what the response must name.
+		if sessionModelID == "" {
+			sessionModelID = st.TurnModel
+		}
 
 		// The queue is returned separately from messages: a queued message has no
 		// chat_history row yet, so it cannot appear in `messages`. `queue` is the
@@ -334,6 +364,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if !requireSessionOwnership(w, r, sessionID, projectPath) {
+		return
+	}
+
+	// A workflow run session takes no direct chat messages: its timeline is
+	// written by the workflow engine (node outputs / cards), and answers to an
+	// ask card go through POST /api/workflow-runs/{id}/answer. A plain message
+	// here would start a turn on the run row, which has no agent of its own.
+	if rejectWorkflowRunSession(w, r, sessionID) {
 		return
 	}
 
@@ -509,8 +547,26 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// Persist user's model selection to session so that subsequent GET requests
 	// return the correct modelId. This ensures the frontend can restore the
 	// user's choice after stream completion instead of resetting to agent default.
+	//
+	// A model CHANGE also re-binds the session's thinking effort, exactly like
+	// the PATCH paths do (session_settings.go / chat_session.go): the levels are
+	// PER MODEL, so the previous model's pick must not survive — OpenCode rejects
+	// a level the new model does not offer ("effort not found"), and the session
+	// would keep reporting a level the agent never accepted. This send path used
+	// to only UPDATE the column, so a model change made by sending a message left
+	// the old pick in place.
+	//
+	// Only on an actual change: the client sends the CURRENT chip value on every
+	// send, and re-deriving the effort for an unchanged model would overwrite the
+	// user's explicit pick with the agent default. "Current" is the resolved
+	// model (the column, else the agent default), the same key the effort pick
+	// was stored under.
 	if req.ModelID != "" {
+		previousModel := currentEffortModelKey(sessionID)
 		service.UpdateSessionModel(sessionID, req.ModelID)
+		if previousModel != req.ModelID {
+			switchSessionEffortToModel(sessionID, req.ModelID, false)
+		}
 	}
 
 	// Persist the mode the turn is ABOUT to run with, for the same reason.
@@ -759,7 +815,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// By setting running=false first, loadHistory() always sees the
 		// correct terminal state.
 		markDoneAndSendFinal := func(event ai.StreamEvent) {
-			service.SetSessionRunning(sessionID, false, true) // skip event — we emit directly
+			defer service.ConcludeSessionRun(runCtx, sessionID)() // no event — we emit directly
 			// Emit terminal event to WS clients via StreamHub
 			ws.EmitToSession(sessionID, event)
 			// DingTalk/Feishu push — EmitSessionEvent is skipped above, so push
@@ -824,6 +880,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				if buildErr != nil {
 					return service.DrainResult{Err: buildErr.Error()}
 				}
+				nextChatReq.AwaitBackground = row.ExecutionID > 0
 				nextResult := executeStreamRun(ctx, r, projectPath, sessionID, backendName, effectiveAgentID, nextChatReq, fileDir)
 				return service.DrainResult{
 					CancelReason:   nextResult.cancelReason,
@@ -919,6 +976,12 @@ type sessionState struct {
 	Team          any
 	Commands      []ai.AvailableCommandInfo
 	ReplayPending bool
+	// TurnModel is the model the session's NEXT turn will run (the resolved
+	// value: stored column, else the agent default). Empty when the turn leaves
+	// the choice to the agent — an ACP agent that has not reported its models
+	// yet. Callers put it in the response's `modelId`, which is what the info
+	// bar and the settings drawer name as "current".
+	TurnModel string
 }
 
 // isBuiltinAgent reports whether an agent runs on the in-process backend.
@@ -1100,7 +1163,221 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	if ctxState != nil {
 		st.Effort = restoreSessionViewEffort(sessionID, sessionAgentID, st.Effort, ctxState.ThinkingEffort)
 	}
+	fillResolvedTurnSelection(sessionAgentID, service.GetSessionModel(sessionID), ctxState, &st)
 	return st
+}
+
+// fillResolvedTurnSelection makes the snapshot describe what the session's NEXT
+// turn will actually run, not just what the row happens to store.
+//
+// A session created without a model (POST /api/ai/sessions, every group member
+// row, every workflow node session) stores an empty column and runs the agent's
+// default model; a session with no stored pick runs the agent's configured
+// default thinking level. Returning the bare column made the info bar say
+// "Default" and hid the thinking-effort chip entirely, while the turn was
+// running a concrete model and level — and the settings drawer highlighted no
+// model at all.
+//
+// The resolution is service.ResolveSessionTurnConfigFrom, the SAME rule
+// BuildChatRequest uses to decide the turn (both go through resolveTurnSelection),
+// so the chip and the turn cannot disagree. Values the snapshot already resolved
+// (a live agent report, a stored user pick) are kept as-is: this only fills
+// blanks.
+//
+// A state object the snapshot does not have at all is created when the turn
+// runs a concrete value: without that the chip had nothing to render for any
+// agent that has never reported its options (a CLI agent, or an ACP agent that
+// has not handshaken yet) even though the turn really does send that level.
+//
+// The effort filled in here is display-only and is NOT marked userPicked — that
+// flag means "the user chose this", and an agent default must never become the
+// session's stored choice (issue #552).
+func fillResolvedTurnSelection(agentID, storedModel string, ctxState *service.ContextState, st *sessionState) {
+	if agentID == "" {
+		return
+	}
+	turnModel, turnEffort, turnMode := service.ResolveSessionTurnConfigFrom(agentID, storedModel, ctxState)
+
+	// Model: the snapshot has no model field of its own — the caller reads the
+	// column. Carry the resolved id on the model list (whose CurrentModelID the
+	// clients already treat as "the model this session is on") so the drawer
+	// highlights it, and on TurnModel for the response's own `modelId` field.
+	// Nothing to do when the agent has no default (an ACP agent that has not
+	// reported its models yet): there the turn really does leave the choice to
+	// the agent, and "Default" is the honest label.
+	if turnModel != "" {
+		if ml, ok := st.ModelList.(*ai.ModelListState); ok && ml != nil && ml.CurrentModelID == "" {
+			copied := *ml
+			copied.CurrentModelID = turnModel
+			st.ModelList = &copied
+		}
+		st.TurnModel = turnModel
+	}
+
+	// Mode: keep whatever the live cache / registry / stored pick produced. Only
+	// an absent state or a list with NO selection takes the resolved default — a
+	// session that has never sent a message has no stored mode, and the agent
+	// default is what its first turn runs.
+	if turnMode != "" {
+		switch ms := st.Mode.(type) {
+		case nil:
+			st.Mode = resolvedModeState(agentID, turnMode)
+		case *ai.ModeState:
+			if ms != nil && ms.CurrentModeID == "" {
+				copied := *ms
+				copied.CurrentModeID = turnMode
+				st.Mode = &copied
+			}
+		case *service.ModeStatePersist:
+			if ms != nil && ms.CurrentModeID == "" {
+				copied := *ms
+				copied.CurrentModeID = turnMode
+				st.Mode = &copied
+			}
+		}
+	}
+
+	// Thinking effort: same rule, display-only.
+	//
+	// A stored USER PICK belongs to the model it was made under. When the
+	// session's model has since changed, ResolveSessionTurnConfigFrom drops the
+	// pick (resolveTurnSelection compares the pick's ModelID with the model the
+	// turn runs) and falls back to the agent's default — so presenting the stale
+	// pick as the current level is what made the drawer show "low / user picked"
+	// while the next turn really ran "medium". Align with the resolution: the
+	// stale pick is not the current level and is not marked userPicked.
+	if turnModel != "" {
+		if es, ok := st.Effort.(*service.ThinkingEffortPersist); ok && es != nil && es.UserPicked &&
+			es.ModelID != "" && es.ModelID != turnModel {
+			st.Effort = resolvedEffortState(agentID, turnEffort)
+		}
+	}
+	if turnEffort != "" {
+		switch es := st.Effort.(type) {
+		case nil:
+			st.Effort = resolvedEffortState(agentID, turnEffort)
+		case *ai.ThinkingEffortState:
+			if es != nil && es.CurrentID == "" {
+				copied := *es
+				copied.CurrentID = turnEffort
+				// The filled value is the agent default, not a choice the user
+				// made — reporting it as userPicked would pin it as this
+				// session's pick and replay it forever (issue #552).
+				copied.UserPicked = false
+				st.Effort = &copied
+			}
+		case *service.ThinkingEffortPersist:
+			if es != nil && es.CurrentID == "" {
+				copied := *es
+				copied.CurrentID = turnEffort
+				copied.UserPicked = false
+				st.Effort = &copied
+			}
+		}
+	}
+}
+
+// resolvedModeState builds the mode state for a session whose snapshot has none
+// at all, so the drawer has something to select from (a chip with a value and
+// an empty picker is worse than no chip).
+//
+// The snapshot reaches this branch only when the agent-level registry knew no
+// modes either (that path already filled st.Mode), so the list here is what the
+// code itself declares for this backend (model.ModeIDsWithLevel) plus the shared
+// permission level of each row. A backend with no static table (an ACP agent
+// that has not reported its modes yet) falls back to the single mode the turn
+// runs — enough for the chip and for the drawer to highlight the current row.
+func resolvedModeState(agentID, currentModeID string) any {
+	var backend string
+	if a := model.GetAgent(agentID); a != nil {
+		backend = a.Backend
+	}
+	ids := model.ModeIDsWithLevel(backend)
+	if len(ids) == 0 {
+		modes := []service.ModeDef{{ID: currentModeID}}
+		if backend != "" {
+			modes[0].Level = model.ModeLevel(backend, currentModeID, "")
+		}
+		return &service.ModeStatePersist{CurrentModeID: currentModeID, AvailableModes: modes}
+	}
+	// ModeIDsWithLevel returns a map's keys (unordered), so sort them: the picker
+	// must list the rungs in permission order (readOnly → askFirst → autoEdit →
+	// fullAccess), and the off-scale modes after them, each group by id so two
+	// calls produce the same list.
+	ordered := append([]string(nil), ids...)
+	sort.Slice(ordered, func(i, j int) bool {
+		ri, rj := modeLevelRank(model.ModeLevel(backend, ordered[i], "")), modeLevelRank(model.ModeLevel(backend, ordered[j], ""))
+		if ri != rj {
+			return ri < rj
+		}
+		return ordered[i] < ordered[j]
+	})
+	modes := make([]service.ModeDef, 0, len(ordered)+1)
+	seenCurrent := false
+	for _, id := range ordered {
+		modes = append(modes, service.ModeDef{ID: id, Level: model.ModeLevel(backend, id, "")})
+		if id == currentModeID {
+			seenCurrent = true
+		}
+	}
+	if !seenCurrent && currentModeID != "" {
+		// The turn runs a mode this table does not declare (a newer agent mode):
+		// keep it selectable rather than showing a chip with nothing highlighted.
+		modes = append(modes, service.ModeDef{
+			ID: currentModeID, Level: model.ModeLevel(backend, currentModeID, ""),
+		})
+	}
+	return &service.ModeStatePersist{CurrentModeID: currentModeID, AvailableModes: modes}
+}
+
+// modeLevelRank orders the shared permission levels from the narrowest grant to
+// the widest, with the off-scale modes (which state what a mode does rather
+// than how wide it is) after them. Unknown levels go last.
+func modeLevelRank(level string) int {
+	switch level {
+	case model.ModeLevelReadOnly:
+		return 0
+	case model.ModeLevelAskFirst:
+		return 1
+	case model.ModeLevelAutoEdit:
+		return 2
+	case model.ModeLevelFullAccess:
+		return 3
+	case model.ModeLevelUnrestricted:
+		return 4
+	case model.ModeLevelAsk:
+		return 5
+	case model.ModeLevelDontAsk:
+		return 6
+	case model.ModeLevelAuto:
+		return 7
+	case model.ModeLevelAutoReview:
+		return 8
+	case model.ModeLevelGuarded:
+		return 9
+	case model.ModeLevelCompose:
+		return 10
+	case model.ModeLevelBypass:
+		return 11
+	}
+	return 12
+}
+
+// resolvedEffortState builds the thinking-effort state for a session whose
+// snapshot has none at all. The snapshot already tried the registry for the
+// model the turn runs, so what is left is the agent's static level list — and
+// failing that only the current level.
+func resolvedEffortState(agentID, currentID string) any {
+	levels := []service.ThinkingEffortDef{{ID: currentID}}
+	if a := model.GetAgent(agentID); a != nil && len(a.ThinkingEffortLevels) > 0 {
+		levels = levels[:0]
+		for _, id := range a.ThinkingEffortLevels {
+			levels = append(levels, service.ThinkingEffortDef{ID: id, Name: id, Level: model.EffortLevel(a.Backend, id)})
+		}
+	}
+	// UserPicked stays false: this is the level the turn will run, not a choice
+	// the user made (issue #552).
+	return &service.ThinkingEffortPersist{CurrentID: currentID, AvailableLevels: levels}
 }
 
 func restoreSessionViewEffort(sessionID, agentID string, cached any, stored *service.ThinkingEffortPersist) any {
@@ -1181,7 +1458,7 @@ type streamRunResult struct {
 	empty          bool   // true if AI returned no content
 	abnormalReason string // non-empty when the turn did NOT finish cleanly (may be a permanent, non-resumable failure)
 	msgID          int64  // finalized assistant row id (0 if none) — see DrainResult.MsgID
-	goalSatisfied  bool   // true when the reply declared <clawbench-goal-satisfied/>
+	goalSatisfied  bool   // true when the reply declared the goal-satisfied block
 }
 
 // executeStreamRun runs one AI backend execution from start to finish.

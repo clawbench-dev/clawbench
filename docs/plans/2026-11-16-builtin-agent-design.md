@@ -147,6 +147,14 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 | 能力限制 | 内核，请求构造时 | **硬约束**：不允许的工具不注册，模型看不见 |
 | 逐次审批 | 前端（本期未做） | 软约束，不是安全边界 |
 
+### 参数校验（2026-12-25）
+
+模型写错的参数在执行前被拒，依据就是发给它的那份 `Spec().Parameters`（`tools.ValidateArgs`）：必填缺失、类型不符、数组元素类型不对、enum 不在集合内、**声明了 properties 却出现了未声明的键**，都作为工具错误结果回给模型让它改。
+
+为什么必须有：`json.Unmarshal` 会静默忽略不认识的键。`write` 收到 `{"path":"a.txt","fileContent":"..."}` 时 `Content` 是空串，工具照样把文件覆盖成 0 字节还回一句成功——同类问题在 read/edit/bash 里表现为莫名其妙的空参数报错。
+
+只校验 schema 里真写了的那些关键字；`mcp__` 前缀的外部工具跳过（schema 归外部服务器，由它自己校验），凭据工具的 HTTP 入口同样走这一层。
+
 ## 多模态
 
 外部后端全部走「给路径，agent 自己 Read」——`buildPromptBlocks` 只发 text block，`ChatRequest` 里连图片字段都没有。
@@ -278,6 +286,19 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 - **文件清单**：`<read-files>` / `<modified-files>` 由代码从 read/write/edit 的记录里追加，跨多次压缩累积；不靠模型自己写，模型漏写也不会丢。
 - **摘要上限**：13107 token（pi 的 0.8 × 16384）；小窗口按窗口的 1/4 再降，避免摘要本身装不下。
 - **正常上下文里的工具结果不截断**：只在写摘要时截到 2000 字符（并注明截掉多少）。窗口未知的兜底路径仍按原来的每调用上限截断，因为那里没有别的机制兜底。
+
+### 再对齐 pi 一轮（2026-12-27）
+
+| 补的东西 | pi 的出处 | 我们的做法 |
+|---|---|---|
+| **摘要被输出上限截断不落库** | `getSummarizationFailure`（stopReason=length 直接报错） | `streamSummary` 看 `KindDone.Truncated`，截断就报错；`compactOnce` 不写坏摘要，保留旧摘要 |
+| **`/compact 后面的话`当摘要重点** | `customInstructions` → `Additional focus: …` | `ai.CompactCommandInstructions` 解析 `/compact` 后的文字，经 `ChatRequest.CompactInstructions` → `SummaryRequest.Focus` 进摘要提示 |
+| **压缩本身的 token 记进账本** | `CompactionResult.usage` | `Summarize` 返回 `SummaryResult{Text, Usage}`，`runner.summarize` 把它 `addUsage` 进本回合用量 |
+| **压缩参数可调** | `enabled` / `reserveTokens` / `keepRecentTokens` | `chat.compaction.{enabled,reserve_tokens,keep_recent_tokens}` 配置 + 设置页「上下文」卡片；`compaction.Settings` 决定阈值（窗口 75% 与 窗口-预留 取早）和保留预算 |
+| **轮内切分（split turn）** | `isSplitTurn` + `TURN_PREFIX_SUMMARIZATION_PROMPT` | `compaction.FindTurnSplit` 在最新一轮内部找消息边界切；前半段用 `TurnPrefixSummaryPrompt` 单独总结，拼在历史摘要后 |
+| **截断在输出上限以下 → 压缩再续** | `isRecoverableLength` | `runner.recoverTruncatedByCompacting`：`outputTokens < MaxOutputTokens` 的截断判为上下文压力，压一次再续写（每回合最多一次） |
+| **摘要请求断流重试** | `retryAssistantCall` | `llm.ErrIncomplete` 哨兵 + `streamSummary` 重试 3 次（只重试断流/瞬时 HTTP 错误，不重试取消） |
+| **工具声明算进估算** | `estimateTokens` 含 `toolsAdded` | `compaction.ToolSpecsTokens`，`runner.localEstimate` 加上声明开销 |
 
 ### 摘要本身不无限增长
 

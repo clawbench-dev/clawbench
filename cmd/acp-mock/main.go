@@ -155,27 +155,94 @@ const acpMockBlankThinkingMarker = "[mock:blank-thinking]"
 const acpMockAskMarker = "[mock:ask]"
 
 // acpMockClarifyMarker 模拟入口澄清：第一轮像 [mock:ask] 一样提问（不带结果），
-// 第二轮（提示词里已经带「人工补充：」）给出结论和结束标记，让工作流往下走。
+// 第二轮（提示词里已经带「人工补充：」）给出结论和一张 handoff 交接卡，让工作流往下走。
 const acpMockClarifyMarker = "[mock:clarify]"
 
-// acpMockRoutePrefix makes that turn end with a workflow route tag, e.g.
-// "[mock:route:pass]" replies `<clawbench-route value="pass"/>`. The workflow
-// engine reads the tag to pick a branch; without it the mock's fixed greeting
-// carries no tag and every route edge is a miss.
+// acpMockRoutePrefix makes that turn end with a handoff card naming one or more
+// conditional edge ids, e.g. "[mock:route:e1]" or "[mock:route:e1,e2]" replies
+// a handoff card whose routes are [e1, e2]. The workflow engine reads the card
+// to pick the branches and takes its handoff text as the step's output; without
+// it the mock's fixed greeting carries no card and every route edge is a miss.
 const acpMockRoutePrefix = "[mock:route:"
 
-// routeTagValue returns the workflow route label requested by the prompt.
-func routeTagValue(prompt string) string {
+// acpMockHandoffNoteSentinel 是引擎追加的交接卡说明的开头（见
+// internal/plugin/workflow/handoff.go 的 handoffNoteSentinel）：提示词里有它
+// 就回一张默认交接卡，让这一步交得出去。
+const acpMockHandoffNoteSentinel = "完成这一步后，在回复末尾写一张 handoff 交接卡"
+
+// mockHandoff renders a workflow handoff card (cb-card, tag "handoff") carrying
+// the given handoff text and route edge ids.
+func mockHandoff(content string, routes []string) string {
+	data := `"handoff":` + mockJSON(content)
+	if len(routes) > 0 {
+		parts := make([]string, 0, len(routes))
+		for _, r := range routes {
+			parts = append(parts, mockJSON(r))
+		}
+		data += `,"routes":[` + strings.Join(parts, ",") + `]`
+	}
+	return "\n```cb-card\n{\"card\":\"handoff\",\"data\":{" + data + `}}` + "\n```\n"
+}
+
+// mockHandoffDefault is the handoff card a node writes when its prompt asks
+// for none explicitly (the mock replies a plain "Done." plus this card).
+func mockHandoffDefault() string { return mockHandoff("Done.", nil) }
+
+// mockSchedule wraps one engine-signal JSON object in a cb-schedule fence (the
+// shape internal/blockfence reads), surrounded by newlines so the block stands
+// on its own lines.
+func mockSchedule(payload string) string {
+	return "\n```cb-schedule\n" + payload + "\n```\n"
+}
+
+// mockJSON quotes a string as JSON (mockJSON("a\"b") → `"a\"b"`).
+func mockJSON(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
+
+// streamChunks splits a reply into the pieces the mock streams one by one:
+// a word with the whitespace that follows it, so every newline the reply
+// carries is sent as-is (a cb-card fence needs its backticks at a line start).
+func streamChunks(s string) []string {
+	var out []string
+	for i := 0; i < len(s); {
+		j := i
+		for j < len(s) && !isSpaceByte(s[j]) {
+			j++
+		}
+		for j < len(s) && isSpaceByte(s[j]) {
+			j++
+		}
+		out = append(out, s[i:j])
+		i = j
+	}
+	return out
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\n' || b == '\r' || b == '\t'
+}
+
+// routeTagValues returns the workflow route edge ids requested by the prompt
+// ("[mock:route:e1,e2]" → [e1 e2]; empty when the marker is absent).
+func routeTagValues(prompt string) []string {
 	i := strings.Index(prompt, acpMockRoutePrefix)
 	if i < 0 {
-		return ""
+		return nil
 	}
 	rest := prompt[i+len(acpMockRoutePrefix):]
 	end := strings.IndexByte(rest, ']')
 	if end <= 0 {
-		return ""
+		return nil
 	}
-	return rest[:end]
+	var out []string
+	for _, part := range strings.Split(rest[:end], ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // slowReplyDelayMs reports the per-turn reply delay requested by the prompt.
@@ -743,17 +810,6 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	// Workflow answers are replayed as a fresh prompt carrying the user's text
 	// under 「人工补充：」. Asking again on that turn would park the node in a
 	// loop forever, so the marker only asks while that section is absent.
-	// 入口澄清第二轮：已经有用户回答，给结论 + 结束标记。
-	if strings.Contains(userText, acpMockClarifyMarker) && strings.Contains(userText, "人工补充：") {
-		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
-			SessionId: acp.SessionId(sid),
-			Update:    acp.UpdateAgentMessageText("好的，目标已确认：写一份报告。\n<clawbench-clarify-done/>"),
-		}); err != nil {
-			return err
-		}
-		return nil
-	}
-
 	if (strings.Contains(userText, acpMockAskMarker) || strings.Contains(userText, acpMockClarifyMarker)) && !strings.Contains(userText, "人工补充：") {
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
@@ -813,14 +869,21 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		}
 	}
 	response := "Hello! I am a mock ACP agent for E2E testing. I received your message and processed it successfully."
-	if v := routeTagValue(userText); v != "" {
-		response = "Done.\n\n<clawbench-route value=\"" + v + "\"/>"
+	if routes := routeTagValues(userText); len(routes) > 0 {
+		response = "Done.\n\n" + mockHandoff("Done.", routes)
+	} else if strings.Contains(userText, acpMockHandoffNoteSentinel) {
+		// A workflow node prompt teaches the handoff card (the engine appends its
+		// note, which starts with this sentence): reply with one so the step can
+		// hand over to the next. Matched by the note's wording rather than a bare
+		// "handoff" so an ordinary chat message that happens to mention the word
+		// does not get a card.
+		response = "Done.\n\n" + mockHandoffDefault()
 	}
 	if strings.Contains(userText, acpMockLongReplyMarker) {
 		response = strings.Repeat("The quick brown fox jumps over the lazy dog. ", 80)
 	}
 	// Auto-cruise confirmation round: the prompt carries the confirmation
-	// marker ("[自动巡航·完成确认]"). The mock always confirms so a cruising
+	// marker ("[无人值守·完成确认]"). The mock always confirms so a cruising
 	// turn terminates deterministically in the E2E. Checked FIRST because the
 	// host confirmation prompt also contains the host routing instruction
 	// ("可选的成员名："), which groupRoutingReply would otherwise match.
@@ -832,20 +895,19 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		response = tag
 	}
 	fast := strings.Contains(userText, acpMockFastMarker)
-	words := strings.Fields(response)
-	for i, word := range words {
+	// Stream word by word, but keep the original whitespace (newlines in
+	// particular): a cb-card / cb-schedule fence is only a fence when its
+	// backticks start a line, so re-joining Fields() with spaces turned every
+	// card the mock wrote into a one-line code span that no parser accepts.
+	for _, chunk := range streamChunks(response) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
-		sep := " "
-		if i == 0 {
-			sep = ""
-		}
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
-			Update:    acp.UpdateAgentMessageText(sep + word),
+			Update:    acp.UpdateAgentMessageText(chunk),
 		}); err != nil {
 			return err
 		}
@@ -1010,7 +1072,7 @@ func extractUserText(blocks []acp.ContentBlock) string {
 // instruction) are themselves ordinary turns and get the default reply, so this
 // only fires for the host. The end signal is emitted when no member remains.
 //
-// AUTO-CRUISE: the host prompt also carries the cruise addendum ("[自动巡航模式]"),
+// AUTO-CRUISE: the host prompt also carries the cruise addendum ("[无人值守模式]"),
 // where the end tag triggers a confirmation round rather than ending the turn.
 // To make the cruise E2E exercise that path deterministically, the mock host
 // emits the end tag on its SECOND turn (after routing once), instead of routing
@@ -1041,7 +1103,7 @@ func routingBudgetExceeded(sid, prompt string) bool {
 			limit = n
 		}
 	}
-	if strings.Contains(prompt, "[自动巡航模式]") {
+	if strings.Contains(prompt, "[无人值守模式]") {
 		limit = 1
 	}
 	relayTurnsMu.Lock()
@@ -1058,7 +1120,7 @@ func groupRoutingReply(sid, prompt string) string {
 		return ""
 	}
 	if routingBudgetExceeded(sid, prompt) {
-		return "讨论差不多了。<clawbench-group-end/>"
+		return "讨论差不多了。" + mockSchedule(`{"schedule":"group-end"}`)
 	}
 	rest := prompt[idx+len(marker):]
 	// The list ends at the first newline (BuildHostSystemPrompt appends "。\n").
@@ -1068,7 +1130,7 @@ func groupRoutingReply(sid, prompt string) string {
 	rest = strings.TrimSuffix(strings.TrimSpace(rest), "。")
 	if rest == "" || strings.HasPrefix(rest, "（") {
 		// No addressable member: end the discussion.
-		return "讨论结束。<clawbench-group-end/> 结论：群内暂无其他成员。"
+		return "讨论结束。" + mockSchedule(`{"schedule":"group-end"}`) + " 结论：群内暂无其他成员。"
 	}
 	// First name only. A roster entry is rendered as "Name（specialty）" and the
 	// entries are joined by "、", so the NAME ends at whichever comes first: the
@@ -1085,7 +1147,7 @@ func groupRoutingReply(sid, prompt string) string {
 	}
 	name := strings.TrimSpace(rest[:end])
 	if name == "" {
-		return "讨论结束。<clawbench-group-end/> 结论：无人可点。"
+		return "讨论结束。" + mockSchedule(`{"schedule":"group-end"}`) + " 结论：无人可点。"
 	}
 	// The host always attaches a private note (密送) to the named member: it
 	// makes the group-chat BCC path exercised by EVERY group e2e (the card must
@@ -1095,26 +1157,26 @@ func groupRoutingReply(sid, prompt string) string {
 	// When the group has no AI members the only name in the list is the user
 	// ("User"), so this routes to the user and notes them — which is exactly
 	// what the user-participation e2e relies on (no extra env needed).
-	reply := "<clawbench-mention targets=\"" + name + "\">请你发表看法。</clawbench-mention>"
+	reply := mockSchedule(`{"schedule":"group-mention","data":{"targets":[` + mockJSON(name) + `],"text":"请你发表看法。"}}`)
 	if os.Getenv("ACP_MOCK_NO_BCC") != "1" {
-		reply += " <clawbench-mention targets=\"" + name + "\" private>SECRET_BCC_FOR_" + name + "</clawbench-mention>"
+		reply += "\n" + mockSchedule(`{"schedule":"group-mention","data":{"targets":[`+mockJSON(name)+`],"private":true,"text":"SECRET_BCC_FOR_`+name+`"}}`)
 	}
 	return reply
 }
 
 // cruiseConfirmReply returns the auto-cruise confirmation reply when the prompt
-// carries the confirmation marker ("[自动巡航·完成确认]"), else "". The mock
+// carries the confirmation marker ("[无人值守·完成确认]"), else "". The mock
 // always declares the goal satisfied, so a cruising turn terminates
 // deterministically in the E2E. ACP_MOCK_NO_CRUISE_CONFIRM=1 suppresses it (to
 // exercise the non-confirming path).
 func cruiseConfirmReply(prompt string) string {
-	if !strings.Contains(prompt, "[自动巡航·完成确认]") {
+	if !strings.Contains(prompt, "[无人值守·完成确认]") {
 		return ""
 	}
 	if os.Getenv("ACP_MOCK_NO_CRUISE_CONFIRM") == "1" {
 		return "还没有完成，继续。"
 	}
-	return "任务已完成，验收通过。<clawbench-goal-satisfied/>"
+	return "任务已完成，验收通过。" + mockSchedule(`{"schedule":"goal-satisfied"}`)
 }
 
 // freeMemberReply returns a free-chat mode member's @-mention reply when the
@@ -1147,7 +1209,7 @@ func freeMemberReply(sid, prompt string) string {
 	if name == "" {
 		return "我没有别的要补充了。"
 	}
-	return "<clawbench-mention targets=\"" + name + "\">请你也说说看。</clawbench-mention>"
+	return mockSchedule(`{"schedule":"group-mention","data":{"targets":[` + mockJSON(name) + `],"text":"请你也说说看。"}}`)
 }
 
 // firstOtherMember extracts the first display name after "本群其他成员：" in a

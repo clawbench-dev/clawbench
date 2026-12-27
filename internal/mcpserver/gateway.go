@@ -365,18 +365,38 @@ func (e *GatewayError) Error() string {
 
 // businessError 从主进程的 JSON 错误体里取业务错误文本。
 // 取不到就返回空串；绝不把原始响应体整段交给模型。
+//
+// 有 details 清单时（工作流校验失败这类「一句话 + 逐条问题」的响应）把每条
+// 问题的 message 拼在后面：只回一句 "graph validation failed" 模型没法定位，
+// 只能再调一次 check 或靠猜。
 func businessError(raw []byte) string {
 	var payload struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`
+		Details []struct {
+			Message string `json:"message"`
+		} `json:"details"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return ""
 	}
-	if payload.Error != "" {
-		return payload.Error
+	base := payload.Error
+	if base == "" {
+		base = payload.Message
 	}
-	return payload.Message
+	var parts []string
+	for _, d := range payload.Details {
+		if msg := strings.TrimSpace(d.Message); msg != "" {
+			parts = append(parts, msg)
+		}
+	}
+	if len(parts) == 0 {
+		return base
+	}
+	if base == "" {
+		return strings.Join(parts, "；")
+	}
+	return base + "：" + strings.Join(parts, "；")
 }
 
 // sanitizeErr 把错误文本里的令牌抹掉。凭证永远不能出现在模型能看到的地方，

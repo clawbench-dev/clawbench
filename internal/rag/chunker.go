@@ -24,10 +24,10 @@ type TextChunk struct {
 // For assistant messages, content is JSON with ContentBlocks.
 //
 // sessionType is the owning session's session_type ("" when unknown). Only a
-// group timeline's speech can carry `<clawbench-mention>` tags, and a private
+// group timeline's speech can carry group-mention blocks, and a private
 // note must never be embedded into a searchable chunk — so the protocol strip
 // (fail-closed) is applied for group sessions only. A single chat's prose is
-// indexed verbatim, so a reply that merely DISCUSSES the tag syntax is not
+// indexed verbatim, so a reply that merely DISCUSSES the block syntax is not
 // truncated. (RAG cannot import internal/service, which owns the canonical
 // AssistantConclusion, without an import cycle — the store constant is the
 // shared source of truth.)
@@ -61,7 +61,7 @@ func ExtractTextFromContent(content, role, sessionType string) string {
 	} else {
 		// Single chat: drop ONLY the auto-cruise completion signal. A single
 		// chat is not parsed for mention tags (regression 58879), but
-		// single-chat cruise emits <clawbench-goal-satisfied/> and it must not
+		// single-chat cruise emits the goal-satisfied block and it must not
 		// become a searchable chunk. Mirrors service.AssistantConclusion.
 		text = grouprouting.StripGoalSatisfied(text)
 	}

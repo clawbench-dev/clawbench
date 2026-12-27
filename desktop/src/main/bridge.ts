@@ -11,7 +11,8 @@ import {
   getPassword, savePassword, savePasswordFor, getPasswordFor, removePasswordFor,
   migratePasswords, getServersForRenderer, saveServerName,
 } from './secrets'
-import { getEmbeddedServerInfo, isEmbeddedServerUrl, setEmbeddedServerActive, startEmbeddedServer, stopEmbeddedServer } from './localServer'
+import { getEmbeddedServerInfo, isEmbeddedServerUrl, restartEmbeddedServer, setEmbeddedServerActive, startEmbeddedServer, stopEmbeddedServer } from './localServer'
+import { probeServerOnline } from './serverProbe'
 import { embeddedServerLabels, resolveNativeLanguage } from './labels'
 import { sameServerUrl } from './localServerPolicy'
 import { addForwardedPort, removeForwardedPort as rmFwd, addReverseForwardedPort, removeReverseForwardedPort as rmReverseFwd,
@@ -41,11 +42,12 @@ import { registerFloatingIpc, updateFloatingColors } from './floating'
 import { getCloseAction, setCloseAction } from './closeFlow'
 import { registerAnnotateIpc } from './annotateOverlay'
 import {
-  consumePendingOriginState,
+  carryAcrossOrigin,
+  mirrorFor,
   originOf,
-  shouldTransferOriginState,
   stringEntries,
-} from './originState'
+  withMirrorEntry,
+} from './localStorageMirror'
 
 /**
  * Whether an IPC sender is allowed to read the system clipboard.
@@ -81,31 +83,54 @@ function isTrustedClipboardSender(frame: Electron.WebFrameMain | null): boolean 
 }
 
 /**
- * Snapshot the outgoing page's localStorage when the shell is about to move
- * the window to a different origin on the same host (http → https).
+ * Read the page's `clawbench*` localStorage keys into the mirror for its
+ * current origin.
  *
- * Chromium keys localStorage by origin, so without this the new address starts
- * empty and every per-device preference — theme, wallpaper, fonts, dock layout,
- * the dismissed welcome panel — looks reset. The preload claims the snapshot at
- * document start of the new origin (see `native:take-origin-state`).
- *
- * Best-effort: a page that is not ready, or a failed script, only means the new
- * origin starts empty, exactly as it did before.
+ * The preload runs in an isolated world, so its own write hooks never see the
+ * page's writes; the main process is the only place that can read the real
+ * thing. Best-effort: a page that is not ready, or a failed script, leaves the
+ * mirror as it was.
  */
-async function captureOriginState(win: Electron.BrowserWindow | null, target: string): Promise<void> {
+async function snapshotLocalStorage(wc: Electron.WebContents): Promise<void> {
+  const origin = originOf(wc.getURL())
+  if (!origin) return
+  const raw: unknown = await wc.executeJavaScript(
+    'JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith("clawbench"))))',
+  )
+  const data = stringEntries(typeof raw === 'string' ? JSON.parse(raw) : raw)
+  getStore().set('localStorageMirror', withMirrorEntry(getStore().get('localStorageMirror'), origin, data))
+}
+
+/** Snapshot the page's localStorage into the mirror (timer + quit + navigation). */
+async function syncLocalStorageMirror(win: Electron.BrowserWindow | null): Promise<void> {
   try {
     const wc = win && !win.isDestroyed() ? win.webContents : null
     if (!wc || wc.isDestroyed()) return
-    const from = wc.getURL()
-    if (!shouldTransferOriginState(from, target)) return
-    const raw: unknown = await wc.executeJavaScript(
-      'JSON.stringify(Object.fromEntries(Object.entries(localStorage)))',
-    )
-    const data = stringEntries(typeof raw === 'string' ? JSON.parse(raw) : raw)
-    if (Object.keys(data).length === 0) return
-    getStore().set('pendingOriginState', { origin: originOf(target), data })
+    await snapshotLocalStorage(wc)
+  } catch {
+    // page not ready / navigation in flight — try again next tick
+  }
+}
+
+/**
+ * Before the window moves to a different origin on the same host (http →
+ * https), carry the current origin's mirrored entries into the target origin's
+ * slot: Chromium keys localStorage by origin, so the new address would
+ * otherwise start empty.
+ *
+ * Best-effort: a page that is not ready or a failed script only means the new
+ * origin starts empty, exactly as it did before.
+ */
+async function carryLocalStorageToOrigin(win: Electron.BrowserWindow | null, target: string): Promise<void> {
+  try {
+    const wc = win && !win.isDestroyed() ? win.webContents : null
+    if (!wc || wc.isDestroyed()) return
+    await snapshotLocalStorage(wc)
+    const mirror = getStore().get('localStorageMirror')
+    const next = carryAcrossOrigin(mirror, wc.getURL(), target)
+    if (next !== mirror) getStore().set('localStorageMirror', next)
   } catch (err) {
-    record('W', 'OriginState', `capture failed: ${(err as Error).message}`)
+    record('W', 'OriginState', `carry failed: ${(err as Error).message}`)
   }
 }
 
@@ -130,6 +155,19 @@ export function registerBridge(): void {
   // Connection manager: open this desktop's automatic bridge channel (the
   // login session cookie registers it once the user is signed in).
   initDeviceChannel()
+
+  // Keep the settings-file mirror of the page's localStorage current. The
+  // preload's own hooks run in the isolated preload world and never see the
+  // page's writes, so the main process polls the real thing.
+  const mirrorTimer = setInterval(() => {
+    void syncLocalStorageMirror(getMainWindow())
+  }, 5000)
+  mirrorTimer.unref?.()
+  // Final push while the window is still alive: will-quit fires after the
+  // windows are closed, but before-quit still has them.
+  app.on('before-quit', () => {
+    void syncLocalStorageMirror(getMainWindow())
+  })
 
   ipcMain.on('native:get-language', (e) => {
     // Prefer the language the user picked in the web UI; fall back to the OS
@@ -160,6 +198,31 @@ export function registerBridge(): void {
     await stopEmbeddedServer()
     return JSON.stringify({ ok: true })
   })
+  // Start / restart for the in-app switcher's built-in server row. The login
+  // page only needed stop; the switcher can bring a stopped server back and
+  // restart a running one (e.g. after changing its config).
+  ipcMain.handle('native:start-embedded-server', async () => {
+    try {
+      const url = await startEmbeddedServer()
+      setEmbeddedServerActive(true)
+      return JSON.stringify({ ok: true, url })
+    } catch (err) {
+      recordError('LocalServer', err)
+      return JSON.stringify({ ok: false, error: embeddedServerLabels(resolveNativeLanguage()).startFailedMessage })
+    }
+  })
+  ipcMain.handle('native:restart-embedded-server', async () => {
+    try {
+      const url = await restartEmbeddedServer()
+      return JSON.stringify({ ok: true, url })
+    } catch (err) {
+      recordError('LocalServer', err)
+      return JSON.stringify({ ok: false, error: embeddedServerLabels(resolveNativeLanguage()).startFailedMessage })
+    }
+  })
+  // Online dot for the switcher: the renderer cannot probe other origins
+  // itself (CORS + self-signed certificates), so the main process does it.
+  ipcMain.handle('native:probe-server-online', (_e, url: string) => probeServerOnline(url))
   ipcMain.handle('native:get-saved-server-config', () => {
     const u = getStore().get('serverUrl')
     if (!u) return '{}'
@@ -202,19 +265,28 @@ export function registerBridge(): void {
   })
   ipcMain.handle('native:set-ssh-password', (_e, p: string) => savePassword(p))
 
-  // The preload claims the origin-state snapshot at document start: the shell
-  // captured localStorage from the old origin before a scheme change, and the
-  // new origin would otherwise look like a fresh install (theme, dock layout,
-  // the dismissed welcome panel all reset). See originState.ts.
-  ipcMain.on('native:take-origin-state', (e, originArg: unknown) => {
+  // The preload restores missing localStorage keys from the mirror at document
+  // start. The mirror is keyed by origin (the page passes the address being
+  // loaded; at document start the main process may not see it yet). See
+  // localStorageMirror.ts.
+  ipcMain.on('native:take-local-storage-mirror', (e, originArg: unknown) => {
     try {
-      const pending = getStore().get('pendingOriginState')
       const origin = typeof originArg === 'string' && originArg ? originArg : originOf(e.sender.getURL())
-      const { data, rest } = consumePendingOriginState(pending, origin)
-      if (rest !== pending) getStore().set('pendingOriginState', rest)
-      e.returnValue = JSON.stringify(data ?? {})
+      e.returnValue = JSON.stringify(mirrorFor(getStore().get('localStorageMirror'), origin))
     } catch {
       e.returnValue = '{}'
+    }
+  })
+  // A page that goes away pushes its final keys so the mirror is current even
+  // if the process dies before the periodic snapshot.
+  ipcMain.on('native:local-storage-mirror', (_e, originArg: unknown, dataArg: unknown) => {
+    try {
+      const origin = typeof originArg === 'string' && originArg ? originArg : ''
+      if (!origin) return
+      const data = stringEntries(dataArg)
+      getStore().set('localStorageMirror', withMirrorEntry(getStore().get('localStorageMirror'), origin, data))
+    } catch {
+      // best-effort mirror
     }
   })
 
@@ -264,10 +336,10 @@ export function registerBridge(): void {
     // UI. The URL is persisted above, so restarting now lands on this server
     // and the next process promotes it — at most once per server.
     if (needsSecureContextRelaunch(target)) {
-      // Capture before the relaunch: the page that is about to be replaced is
-      // the only place the old origin's localStorage can be read from, and the
-      // relaunched process must still find the snapshot waiting in the store.
-      await captureOriginState(getMainWindow(), target)
+      // Carry the old origin's mirrored entries to the new origin before the
+      // relaunch: the page that is about to be replaced is the only place the
+      // old origin's localStorage can still be read from.
+      await carryLocalStorageToOrigin(getMainWindow(), target)
       record('I', 'SecureContext', `relaunching for ${target}`)
       app.relaunch()
       app.exit(0)
@@ -275,7 +347,7 @@ export function registerBridge(): void {
     }
     const w = getMainWindow()
     if (w) {
-      await captureOriginState(w, target)
+      await carryLocalStorageToOrigin(w, target)
       // Raise the native loading overlay BEFORE navigating: the login page is
       // torn down by loadURL, and the server page renders nothing until its own
       // initialization resolves, so without this the window is blank for the
@@ -299,9 +371,9 @@ export function registerBridge(): void {
     if (typeof url !== 'string' || !url) return
     const previous = getStore().get('serverUrl')
     if (previous === url) return
-    // Capture BEFORE the navigation: the outgoing page is the only place the
-    // old origin's localStorage can still be read.
-    await captureOriginState(getMainWindow(), url)
+    // Carry the outgoing page's mirrored entries to the new origin BEFORE the
+    // navigation: the old origin's localStorage is only readable until then.
+    await carryLocalStorageToOrigin(getMainWindow(), url)
     getStore().set('serverUrl', url)
     onDeviceServerChanged(url)
 

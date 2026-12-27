@@ -568,7 +568,7 @@ func liveEntries(list []core.MemoryEntry) []core.MemoryEntry {
 // 内置 MCP 的 memory_write 工具走这里。它与夜间整理那条通道共用同一套存储
 // 规则（同主题替换、每个作用域的上限、敏感内容丢弃、必须带来源），所以工具
 // 写进来的条目在面板里和整理出来的长得一样、也受同样的保护。
-func serveMemoryCreate(w http.ResponseWriter, r *http.Request) {
+func serveMemoryCreate(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // 逐字段校验 + 落库 + 回包
 	var body struct {
 		Scope     string `json:"scope"`
 		Kind      string `json:"kind"`
@@ -655,6 +655,11 @@ func serveMemoryCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	stored, _, err := core.UpsertMemory(entry, now)
 	if err != nil {
+		if errors.Is(err, core.ErrMemoryPinned) {
+			// 同主题替换撞上了被钉住的条目：钉住 = AI 也不能改内容。
+			writeErr(w, http.StatusConflict, "这条记忆已被钉住，AI 不能修改它")
+			return
+		}
 		writeMemoryErr(w, err)
 		return
 	}
@@ -672,7 +677,7 @@ func serveMemoryCreate(w http.ResponseWriter, r *http.Request) {
 // and can be restored (POST .../restore). An id that exists in neither scope
 // answers 404.
 // serveMemorySubAction dispatches the POST-only per-entry sub-actions
-// (.../restore, .../scope, .../purge). It reports whether the path named one
+// (.../restore, .../scope, .../pin, .../purge). It reports whether the path named one
 // of them — an unknown action returns false so the caller falls through to the
 // PATCH/DELETE path and answers 405/404 as before.
 func serveMemorySubAction(w http.ResponseWriter, r *http.Request, id, action string) bool {
@@ -682,6 +687,9 @@ func serveMemorySubAction(w http.ResponseWriter, r *http.Request, id, action str
 		handle = serveMemoryRestore
 	case "scope":
 		handle = serveMemoryScope
+	// 图钉：钉住 = 不许删（用户与 AI 都不行），AI 也不能改它的内容。
+	case "pin":
+		handle = serveMemoryPin
 	// 回收站里单条的彻底删除（卡片上的那个图标按钮）：只删已经进回收站的条目。
 	case "purge":
 		handle = serveMemoryPurge
@@ -798,7 +806,46 @@ func writeMemoryErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "这条记忆不存在")
 		return
 	}
+	if errors.Is(err, core.ErrMemoryPinned) {
+		writeErr(w, http.StatusConflict, "这条记忆已被钉住，AI 不能删除或修改它")
+		return
+	}
 	writeErr(w, http.StatusConflict, err.Error())
+}
+
+// serveMemoryPin toggles the user's 图钉 on one memory entry.
+//
+//	POST /api/self-improve/memory/{id}/pin  {"pinned": true|false}
+//
+// A pinned entry is locked against the review agent: it cannot be deleted
+// (by the AI) and the review agent may not replace its content. The user can
+// still edit or delete it at will.
+func serveMemoryPin(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Pinned bool `json:"pinned"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	scope, projectIDForScope, _, ok, err := findMemory(id, projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		return
+	}
+	updated, err := core.SetMemoryPinned(scope, projectIDForScope, id, body.Pinned, time.Now())
+	if err != nil {
+		if errors.Is(err, core.ErrMemoryNotLive) {
+			writeErr(w, http.StatusConflict, "只有生效中的记忆才能钉住")
+			return
+		}
+		writeMemoryErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
 // serveMemoryRestore brings an archived entry back to the live list.

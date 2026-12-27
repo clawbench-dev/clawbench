@@ -8,7 +8,7 @@ import { pendingCardsOf, resetCardPendingForTesting } from '@/composables/useCar
 vi.mock('@/components/common/ModalDialog.vue', () => ({
   default: {
     props: ['open', 'title'],
-    template: '<div v-if="open" class="modal-stub" :data-title="title"><slot /><slot name="footer" /></div>',
+    template: '<div v-if="open" class="modal-stub" :data-title="title"><slot /><div class="modal-stub__footer"><slot name="footer" /></div></div>',
   },
 }))
 
@@ -184,6 +184,28 @@ describe('CardDialogOverlay', () => {
     // 点胶囊再打开，还是最早的那一张。
     await chip.trigger('click')
     expect(w.find('.modal-stub').attributes('data-title')).toBe('删除任务')
+  })
+
+  it('puts the allow/deny buttons in the dialog footer next to 稍后处理', async () => {
+    mockPending([confirmCard('card-req-1', '删除任务')])
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.modal-stub').exists()).toBe(true))
+
+    // 选项按钮不在正文里，而是弹窗底部栏（footer slot）的槽位里。
+    const footer = w.find('.modal-stub__footer')
+    expect(footer.find('.card-dialog__later').exists()).toBe(true)
+    expect(footer.findAll('.confirm-card__option').map((b) => b.text())).toEqual(['允许', '拒绝'])
+    expect(w.find('.card-dialog .confirm-card__option').exists()).toBe(false)
+  })
+
+  it('puts the secret card buttons in the dialog footer too', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')] })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+
+    const footer = w.find('.modal-stub__footer')
+    expect(footer.findAll('.secret-card__actions button').map((b) => b.text())).toEqual(['拒绝', '保存'])
+    expect(w.find('.secret-card .secret-card__actions').exists()).toBe(false)
   })
 
   it('answering posts the batch and takes the card off the waiting list', async () => {

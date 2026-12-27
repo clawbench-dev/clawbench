@@ -47,6 +47,9 @@ browser.enabled
 chat.auto_continue_enabled
 chat.auto_continue_max_retries
 chat.auto_rename_enabled
+chat.compaction.enabled
+chat.compaction.keep_recent_tokens
+chat.compaction.reserve_tokens
 chat.fork_context_budget
 chat.group_max_speeches
 chat.initial_messages
@@ -266,6 +269,7 @@ terminal.max_buffer_mb
 terminal.max_line_bytes
 terminal.max_sessions
 tls.cert_dir
+todo.enabled
 tts.alibaba.api_key
 tts.alibaba.base_url
 tts.alibaba.model

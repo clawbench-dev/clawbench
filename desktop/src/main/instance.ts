@@ -2,30 +2,44 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { installRoot } from './install'
+import {
+  findLegacyProfiles,
+  isMigrationDecided,
+  markMigrationDecided,
+  migrateLegacyProfile,
+  shouldAttemptMigration,
+} from './profileMigration'
 import { record } from './clientLog'
 import {
-  DEFAULT_INSTANCE,
   parseInstanceFlag,
+  parseInstanceRootFlag,
   resolveInstanceProfile,
   setActiveInstanceId,
+  setActiveRoot,
   type InstanceProfile,
 } from './instanceProfile'
 
 /**
  * Apply the instance profile before anything else runs.
  *
- * `app.setPath('userData')` must happen before `requestSingleInstanceLock`
- * (the lock is keyed by userData) and before `initStore` (the settings file
- * lives there), which is why `index.ts` calls this at module scope, above both.
+ * The desktop install keeps its own data next to itself (see instanceProfile.ts
+ * for why), so this is mostly `app.setPath`. Three things still need glue here:
  *
- * `sessionData` is set explicitly as well. Electron keeps the Chromium profile
- * (cookies, localStorage, the single-tab Web Lock) there, and leaving it on the
- * old path would let two windows fight over one `client_id` even though their
- * settings are separate.
+ *   - `app.setPath('userData')` must happen before `requestSingleInstanceLock`
+ *     (the lock is keyed by userData) and before `initStore` (the settings file
+ *     lives there), which is why `index.ts` calls this at module scope.
+ *   - `sessionData` is set explicitly as well: Electron keeps the Chromium
+ *     profile (cookies, localStorage, the single-tab Web Lock) there, and
+ *     leaving it on the shared path would let two installs fight over one
+ *     `client_id`.
+ *   - an install that cannot write next to itself (Program Files, a read-only
+ *     USB stick) falls back to the shared appData profile instead of failing to
+ *     start, and the log says why.
  *
- * Best-effort throughout: a copy that cannot read or write the primary marker
- * still starts — it just falls back to the default profile, which is exactly
- * what a single install does.
+ * A profile from before the portable layout is copied into the new folder on
+ * first launch, so an existing install keeps its layout, servers and login.
+ * The one-time decision is recorded BESIDE the profile (`profile.migrated`),
+ * so deleting the profile still means "start fresh" instead of re-copying.
  */
 
 const PRIMARY_FILE = 'primary-install.json'
@@ -59,87 +73,121 @@ function writePrimaryRoot(root: string): void {
 }
 
 /**
- * Display name for a copy, persisted in its own profile.
- *
- * The first launch names it after the folder the user copied (that is the name
- * they chose); later launches — including a self-upgrade handoff, which runs
- * from the shared version store — read it back instead of deriving a name from
- * a path that no longer identifies the copy.
+ * Display name for a second install, persisted in its own profile so a
+ * self-upgrade handoff (which runs from the shared version store) keeps it.
  */
 function profileLabel(profile: InstanceProfile): string {
-  if (!profile.isCopy) return ''
+  if (!profile.portable || !profile.label) return ''
   const file = path.join(profile.userData, PROFILE_FILE)
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { label?: unknown }
     if (typeof parsed.label === 'string' && parsed.label) return parsed.label
   } catch {
-    // First launch of this copy.
+    // first launch of this install
   }
-  const fallback = path.basename(profile.root).replace(/\.app$/i, '') || profile.id
   try {
     fs.mkdirSync(profile.userData, { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ id: profile.id, label: fallback }), 'utf8')
+    fs.writeFileSync(file, JSON.stringify({ label: profile.label }), 'utf8')
   } catch (err) {
     record('W', 'Instance', `cannot record the instance name: ${(err as Error).message}`)
   }
-  return fallback
+  return profile.label
 }
 
 /**
- * Point Electron at the profile's directories, or stay on the default one.
+ * Point Electron at the profile's directories, or stay on the shared one.
  *
  * `app.setPath` throws when the directory does not exist, so it is created
- * first. A copy whose directory cannot be created (a read-only home, a full
- * disk) degrades to the default profile instead of failing to start — the user
- * loses the second window, but the app still opens and the log says why.
+ * first. An install whose folder cannot be created or written (a read-only
+ * medium, a protected Program Files directory) degrades to the shared appData
+ * profile rather than refusing to start.
  */
-function useProfile(profile: InstanceProfile, defaultUserData: string): InstanceProfile {
-  if (profile.userData === defaultUserData) return profile
+function useProfile(
+  profile: InstanceProfile,
+  defaultUserData: string,
+  appDataDir: string,
+): InstanceProfile {
+  if (!profile.portable) return profile
   try {
     fs.mkdirSync(profile.userData, { recursive: true })
-    app.setPath('userData', profile.userData)
-    app.setPath('sessionData', profile.userData)
-    return profile
+    fs.accessSync(profile.userData, fs.constants.W_OK)
   } catch (err) {
-    record('E', 'Instance', `cannot use ${profile.userData}: ${(err as Error).message}; staying on the default profile`)
-    return { ...profile, id: DEFAULT_INSTANCE, userData: defaultUserData, isCopy: false, claimPrimaryRoot: '' }
+    record('E', 'Instance', `cannot use ${profile.userData}: ${(err as Error).message}; staying on the shared profile`)
+    return {
+      root: profile.root,
+      userData: defaultUserData,
+      portable: false,
+      label: '',
+      claimPrimaryRoot: '',
+      legacyUserData: '',
+    }
   }
+  if (shouldAttemptMigration(profile.userData)) {
+    // Newest old appData profile whose name mentions clawbench first (the old
+    // folder name varied by packaging scope and by copy/hash, so scan instead
+    // of guessing), then this directory's own pre-portable folder and the
+    // shared default one.
+    const candidates: string[] = []
+    for (const dir of [
+      ...findLegacyProfiles(appDataDir, profile.userData),
+      profile.legacyUserData,
+      defaultUserData,
+    ]) {
+      if (!dir) continue
+      const resolved = path.resolve(dir)
+      if (resolved === path.resolve(profile.userData)) continue
+      if (!candidates.includes(resolved)) candidates.push(resolved)
+    }
+    let migratedFrom = ''
+    for (const legacy of candidates) {
+      if (migrateLegacyProfile(profile.userData, legacy, { overwritePristine: true })) {
+        migratedFrom = legacy
+        record('I', 'Instance', `migrated the old profile ${legacy} into ${profile.userData}`)
+        break
+      }
+    }
+    markMigrationDecided(profile.userData, migratedFrom)
+  }
+  app.setPath('userData', profile.userData)
+  app.setPath('sessionData', profile.userData)
+  return profile
 }
 
 export function applyInstanceProfile(): InstanceProfile {
   const defaultUserData = app.getPath('userData')
   const primaryRoot = readPrimaryRoot()
-  const profile = useProfile(
-    resolveInstanceProfile({
-      flagId: parseInstanceFlag(process.argv),
-      isPackaged: app.isPackaged,
-      execPath: process.execPath,
-      platform: process.platform,
-      defaultUserData,
-      installRoot: installRoot(),
-      primaryRoot,
-      primaryRootExists: !!primaryRoot && fs.existsSync(primaryRoot),
-    }),
+  const legacyIdFlag = parseInstanceFlag(process.argv)
+  const resolved = resolveInstanceProfile({
+    rootFlag: parseInstanceRootFlag(process.argv),
+    legacyIdFlag,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    platform: process.platform,
     defaultUserData,
-  )
+    installRoot: installRoot(),
+    primaryRoot,
+    primaryRootExists: !!primaryRoot && fs.existsSync(primaryRoot),
+  })
+  const profile = useProfile(resolved, defaultUserData, app.getPath('appData'))
 
   if (profile.claimPrimaryRoot) writePrimaryRoot(profile.claimPrimaryRoot)
-  setActiveInstanceId(profile.id)
+  setActiveRoot(profile.portable ? profile.root : '')
+  setActiveInstanceId(legacyIdFlag)
   label = profileLabel(profile)
   record(
     'I',
     'Instance',
-    profile.isCopy
-      ? `running as copy "${label}" (${profile.id}) from ${profile.root}`
-      : `running as the default instance from ${profile.root}`,
+    profile.portable
+      ? `using ${profile.userData} for install ${profile.root}${label ? ` ("${label}")` : ''}`
+      : `running on the shared profile ${profile.userData}`,
   )
   return profile
 }
 
 /**
  * Name shown next to the tray counters and in the window title, or '' for the
- * default instance. Copies need this: two identical tray icons and two windows
- * with the same title are indistinguishable.
+ * main install. A second install needs this: two identical tray icons and two
+ * windows with the same title are indistinguishable.
  */
 export function instanceLabel(): string {
   return label

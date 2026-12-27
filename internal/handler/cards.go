@@ -136,7 +136,7 @@ func ServeCardPending(w http.ResponseWriter, r *http.Request) {
 // Returns 404 when the card does not belong to the session, 400 when the batch
 // does not fit the card, 409 when the card was already settled / expired /
 // cancelled.
-func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -178,7 +178,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		// The registry has already claimed the card and its settlement
 		// handlers are still writing the row: this answer lost the race, and
 		// the card is closed. A conflict, not "card not found".
-		writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
+		writeCardConflict(w, state, closedCardMessage(state))
 		return
 	} else if block, hasBlock := cardsettle.FindCardBlock(body.SessionID, body.CardID); hasBlock {
 		// A card block can carry a terminal state with no settlement row: the
@@ -189,7 +189,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		// already ended, and answering it would send a second user message and
 		// record a settlement the history never had.
 		if state := block.CardState; state != "" && state != cardStateOpen {
-			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
+			writeCardConflict(w, state, closedCardMessage(state))
 			return
 		}
 		// The stored block carries no state (card_settlements is the authority),
@@ -198,7 +198,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		// differently shaped batch against an answered card must read as "card
 		// is already settled", not as an answer-validation error (400).
 		if s, hasSettlement := cardsettle.GetCardSettlement(body.SessionID, body.CardID); hasSettlement {
-			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(s.State)})
+			writeCardConflict(w, s.State, closedCardMessage(s.State))
 			return
 		}
 		tag, data = block.Name, block.Input
@@ -210,7 +210,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 	} else if _, hasSettlement := cardsettle.GetCardSettlement(body.SessionID, body.CardID); hasSettlement {
 		// The card is gone from the pending registry and has a settlement on
 		// file: it was already answered, expired or cancelled.
-		writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
+		writeCardConflict(w, "", "card is no longer open")
 		return
 	} else {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "card not found"})
@@ -241,17 +241,38 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		channel = spec.Channel
 	}
 
+	// 交接卡（handoff 通道）：答案交给工作流引擎——它才知道这一步是「运行正停在
+	// 这里」还是「从这一步重跑」，以及能不能提交。引擎先抢运行、再自己写结算行并
+	// 广播（settleSubmittedCard）；拒绝时回非空原因，这里回 409（code=refused）
+	// 且不落结算行，卡片保持可点。
+	if channel == cardkit.ChannelHandoff {
+		reason := T(r, "HandoffCardNotSubmittable")
+		if service.WorkflowHandoffHook != nil {
+			if r := service.WorkflowHandoffHook(body.SessionID, body.CardID); r != "" {
+				reason = r
+			} else {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, jsonKeyState: "settled"})
+				return
+			}
+		}
+		// code=refused：这张卡本身还能点，只是这一次被拒了（运行还在跑 / 停在
+		// 别的节点 / 走向判不出来）。客户端据此显示原因、保持可点；而 settled /
+		// expired / cancelled 才是「这张卡已经结束了」。
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: reason, jsonKeyCode: "refused"})
+		return
+	}
+
 	if pending {
 		if err = cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
 			// The registry removed it: someone answered first, it expired, or
 			// its session was cancelled.
 			slog.Info("card answer: card is no longer open",
 				"session_id", body.SessionID, "card_id", body.CardID, "err", err.Error())
-			writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
+			writeCardConflict(w, "", "card is no longer open")
 			return
 		}
 		deliverCardAnswerMessage(body.SessionID, channel, data, settled)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": cardreq.StateSettled})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, jsonKeyState: cardreq.StateSettled})
 		return
 	}
 
@@ -261,12 +282,19 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo 
 		return
 	}
 	if !okInserted {
-		writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card already settled"})
+		writeCardConflict(w, "settled", "card already settled")
 		return
 	}
 	cardsettle.BroadcastCardUpdate(body.SessionID, body.CardID, tag, title, "settled", settled)
 	deliverCardAnswerMessage(body.SessionID, channel, data, settled)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, jsonKeyState: "settled"})
+}
+
+// writeCardConflict 回一张卡「已经结束」的 409：{error, code}。code 是卡片的状态
+// （settled / expired / cancelled；空串 = 已不在注册表里，按 closed 处理），客户端
+// 靠它区分「这张卡已经结束（收起按钮）」和「这一次被拒（显示原因、还能再点）」。
+func writeCardConflict(w http.ResponseWriter, state, message string) {
+	writeJSON(w, http.StatusConflict, map[string]string{strReqError: message, jsonKeyCode: state})
 }
 
 // cardStateOpen is the one non-terminal state a card block may carry. A stored

@@ -29,10 +29,15 @@ import { readWebFile } from '@/testUtils/readWebFile'
  * a source-contract check — the same pattern chatInputTypeScale.test.ts uses.
  */
 describe('chat Action Bar running signal: rounded box + accent tint + sweep', () => {
+  // The base button geometry lives in ChatInputBar's scoped block; the session
+  // pill (with the unread dot + running sweep) is the shared SessionListPill
+  // component, mounted by the composer and the workflow run footer alike.
   const source = readWebFile('src/components/chat/ChatInputBar.vue')
   // The scoped block. The second (non-scoped) <style> block holds only the
   // quick-send menu styles.
   const scoped = source.slice(0, source.lastIndexOf('<style>'))
+  const pillSource = readWebFile('src/components/chat/SessionListPill.vue')
+  const pillScoped = pillSource.slice(pillSource.indexOf('<style'))
 
   /**
    * Declarations of a rule whose selector starts a line.
@@ -42,11 +47,18 @@ describe('chat Action Bar running signal: rounded box + accent tint + sweep', ()
    * right after the selector keeps `.chat-action-btn` from matching
    * `.chat-action-btn:hover`.
    */
-  function rule(selector: string): string {
+  function ruleIn(block: string, selector: string): string {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const m = scoped.match(new RegExp(`\\n\\s*${escaped}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))
+    const m = block.match(new RegExp(`\\n\\s*${escaped}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))
     expect(m, `rule ${selector} should exist in the scoped block`).not.toBeNull()
     return m![1]
+  }
+  function rule(selector: string): string {
+    return ruleIn(scoped, selector)
+  }
+  /** The session pill's running rules now live in SessionListPill.vue. */
+  function pillRule(selector: string): string {
+    return ruleIn(pillScoped, selector)
   }
 
   it('rounds the base button from a radius token', () => {
@@ -59,7 +71,7 @@ describe('chat Action Bar running signal: rounded box + accent tint + sweep', ()
   })
 
   it('gives the running state an accent tint', () => {
-    const running = rule('.chat-action-btn.has-running')
+    const running = pillRule('.chat-action-btn.has-running')
     // The tint is the whole reason the rounded box reads correctly; without it
     // the clipped sweep corners come back as a truncated stripe.
     expect(running, 'the running state must paint a surface for the sweep').toMatch(
@@ -68,12 +80,12 @@ describe('chat Action Bar running signal: rounded box + accent tint + sweep', ()
   })
 
   it('keeps the sweep clipped to the button box', () => {
-    const running = rule('.chat-action-btn.has-running')
+    const running = pillRule('.chat-action-btn.has-running')
     expect(running).toMatch(/overflow:\s*hidden/)
   })
 
   it('does not round the sweep back through a descendant rule', () => {
-    const sweep = rule('.chat-action-btn.has-running::before')
+    const sweep = pillRule('.chat-action-btn.has-running::before')
     expect(sweep, 'the sweep band must not round its own corners').not.toMatch(
       /border-radius/,
     )
@@ -84,7 +96,7 @@ describe('chat Action Bar running signal: rounded box + accent tint + sweep', ()
     // `.chat-action-btn:hover` (0,1,1) in the same sheet, so the generic hover
     // fill can no longer reach a running button. Without an explicit hover rule
     // the button goes inert to the pointer exactly while a session is running.
-    const hover = rule('.chat-action-btn.has-running:hover')
+    const hover = pillRule('.chat-action-btn.has-running:hover')
     expect(hover, 'the running state needs its own hover fill').toMatch(
       /background:\s*color-mix\(/,
     )

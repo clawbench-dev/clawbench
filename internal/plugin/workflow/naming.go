@@ -26,17 +26,10 @@ func workflowDefinitionText(wf *Workflow) string {
 	}
 	b.WriteString("\n节点：\n")
 	for _, n := range wf.Graph.Nodes {
-		kind := "专家步骤"
-		if n.Type == NodeTypeScript {
-			kind = "脚本步骤"
-		}
-		fmt.Fprintf(&b, "- [%s] %s", kind, n.Name)
-		if n.Type == NodeTypeAgent && strings.TrimSpace(n.Prompt) != "" {
+		fmt.Fprintf(&b, "- [专家步骤] %s", n.Name)
+		if strings.TrimSpace(n.Prompt) != "" {
 			b.WriteString("：")
 			b.WriteString(clipText(strings.TrimSpace(n.Prompt), 600))
-		} else if n.Type == NodeTypeScript && strings.TrimSpace(n.Script) != "" {
-			b.WriteString("：")
-			b.WriteString(clipText(strings.TrimSpace(n.Script), 400))
 		}
 		b.WriteString("\n")
 	}
@@ -48,8 +41,6 @@ func workflowDefinitionText(wf *Workflow) string {
 			desc := string(e.When)
 			if e.Condition.Type == ConditionPrompt && strings.TrimSpace(e.Condition.Prompt) != "" {
 				desc += "，条件：" + strings.TrimSpace(e.Condition.Prompt)
-			} else if e.Condition.Type == ConditionRoute && len(e.Condition.Values) > 0 {
-				desc += "，标签：" + strings.Join(e.Condition.Values, "/")
 			}
 			if e.Label != "" {
 				desc += "，名称：" + e.Label
@@ -83,7 +74,15 @@ func generateWorkflowNameRoute(w http.ResponseWriter, r *http.Request, wf *Workf
 	if language == "" {
 		language = model.DefaultLanguage
 	}
-	name, err := summarize.GenerateWorkflowName(ctx, summarizer, workflowDefinitionText(wf), language)
+	// 自动命名优先参考用户第一次运行时的输入（用户自己说的话最能说明这个
+	// 流程是干什么的）；没跑过或每次输入都留空时，退回用流程定义命名。
+	var name string
+	var err error
+	if input := firstRunInput(wf.ID); input != "" {
+		name, err = summarize.GenerateWorkflowNameFromRequest(ctx, summarizer, input, language)
+	} else {
+		name, err = summarize.GenerateWorkflowName(ctx, summarizer, workflowDefinitionText(wf), language)
+	}
 	if err != nil {
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusInternalServerError, Msg: "生成名称失败：" + err.Error()})
 		return

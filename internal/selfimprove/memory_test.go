@@ -555,3 +555,99 @@ func TestPurgeDeletedMemoryEntry_UnknownID(t *testing.T) {
 	useTempDataDir(t)
 	assert.ErrorIs(t, PurgeDeletedMemoryEntry(ScopeProject, 3, "mem-nope"), ErrMemoryNotFound)
 }
+
+// ── 图钉（钉住的记忆不能删、不能被 AI 改） ─────────────────────────────────
+
+// 钉住之后：AI 删除被拒，用户自己删除仍然允许。
+func TestPinnedMemory_AIArchiveRefusedUserDeleteAllowed(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+
+	pinned, err := SetMemoryPinned(ScopeProject, 3, entry.ID, true, now)
+	require.NoError(t, err)
+	assert.True(t, pinned.Pinned)
+
+	// AI 整理删不掉。
+	assert.ErrorIs(t, DeleteMemory(ScopeProject, 3, entry.ID, DeletedByAI, "过时了", now), ErrMemoryPinned)
+	list, err := ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.True(t, list[0].Live(), "the pinned entry stays live after an AI delete attempt")
+
+	// 用户自己点删除仍然可以。
+	require.NoError(t, DeleteMemory(ScopeProject, 3, entry.ID, DeletedByUser, "", now))
+	list, err = ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.True(t, list[0].Archived(), "the user's own delete goes through")
+}
+
+// 钉住之后同主题替换（AI 的修订路径）被拒，内容一个字都不动。
+func TestPinnedMemory_CannotBeReplaced(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+	_, err = SetMemoryPinned(ScopeProject, 3, entry.ID, true, now)
+	require.NoError(t, err)
+
+	revised := memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 dist/", now.Add(time.Hour))
+	_, _, err = UpsertMemory(revised, now.Add(time.Hour))
+	assert.ErrorIs(t, err, ErrMemoryPinned)
+
+	list, err := ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "输出到 .clawbench-web/", list[0].Content)
+}
+
+// 用户自己能改被钉住的记忆的内容（钉住只挡 AI）。
+func TestPinnedMemory_UserCanStillEdit(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+	_, err = SetMemoryPinned(ScopeProject, 3, entry.ID, true, now)
+	require.NoError(t, err)
+
+	updated, err := EditMemory(ScopeProject, 3, entry.ID, "产物目录", "输出到 .clawbench-web/（用户改的）", now)
+	require.NoError(t, err)
+	assert.Contains(t, updated.Content, "用户改的")
+	assert.True(t, updated.Pinned, "an edit must not drop the pin")
+}
+
+// 只有生效中的记忆才能钉住；不存在的 id 报 NotFound。
+func TestSetMemoryPinned_Guards(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+
+	_, err = SetMemoryPinned(ScopeProject, 3, "mem-nope", true, now)
+	assert.ErrorIs(t, err, ErrMemoryNotFound)
+
+	require.NoError(t, DeleteMemory(ScopeProject, 3, entry.ID, DeletedByUser, "", now))
+	_, err = SetMemoryPinned(ScopeProject, 3, entry.ID, true, now)
+	assert.ErrorIs(t, err, ErrMemoryNotLive)
+
+	// 取消钉住一个回收站里的条目是无害的，但这里它本来就没被钉住：直接成功。
+	_, err = SetMemoryPinned(ScopeProject, 3, entry.ID, false, now)
+	assert.NoError(t, err)
+}
+
+// 挑「最弱的一条」跳过被钉住的：钉住的记忆不会被当成归档建议。
+func TestWeakestMemory_SkipsPinned(t *testing.T) {
+	now := nowFixture()
+	pinned := memEntry(ScopeGlobal, 0, MemoryEnvironment, "环境", "钉住的", now)
+	pinned.Pinned = true
+	other := memEntry(ScopeGlobal, 0, MemoryEnvironment, "别的", "没钉的", now)
+
+	got, ok := WeakestMemory([]MemoryEntry{pinned, other})
+	require.True(t, ok)
+	assert.Equal(t, "别的", got.Subject)
+
+	_, ok = WeakestMemory([]MemoryEntry{pinned})
+	assert.False(t, ok, "all pinned = no weakest candidate")
+}

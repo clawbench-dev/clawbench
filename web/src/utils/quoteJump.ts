@@ -41,6 +41,8 @@ export interface QuoteJumperContext {
   forgeEnabled: () => boolean
   /** True when the scheduled-task feature is on. */
   tasksEnabled: () => boolean
+  /** True when the todo feature is on. */
+  todosEnabled: () => boolean
   /** Tell the user the feature they just touched is switched off. */
   notifyDisabled: () => void
   /** Switch to a chat session and scroll to one of its messages. */
@@ -83,6 +85,16 @@ register('task', 'scheduled task detail', (q, ctx) => {
     taskId: numericLocatorOf(q, 'task'),
     ...(execution ? { executionId: execution } : {}),
   })
+  return true
+})
+
+// Todo: the 待办 tab, expand that row.
+register('todo', 'todo item', (q, ctx) => {
+  if (!ctx.todosEnabled()) {
+    ctx.notifyDisabled()
+    return true
+  }
+  ctx.dispatch('clawbench-open-todo', { todoId: numericLocatorOf(q, 'todo') })
   return true
 })
 
@@ -144,6 +156,8 @@ register(null, 'project file at a line range', async (q, ctx) => {
   // opening it would 404 and look like a broken file. A url quote that reaches
   // this fallback is one whose address was lost.
   if (q.sourceKind === 'meeting' || q.sourceKind === 'mail' || q.sourceKind === 'url') return false
+  // A todo quote whose locator was lost: its label is not a file path.
+  if (q.language === 'todo') return false
   if (!q.filePath) return false
   await ctx.openFile(q.filePath, q.startLine, q.endLine)
   return true

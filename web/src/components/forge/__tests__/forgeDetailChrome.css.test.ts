@@ -342,36 +342,37 @@ describe('forge detail skeleton inset', () => {
 })
 
 /**
- * Regression guard: forge tab labels must ellipsise, not wrap.
+ * Regression guard: shared tab labels must ellipsise, not wrap.
  *
- * The tab bar is a fixed 34px strip (`.forge-tabs { height: 34px }`), so a label
- * that does not fit has nowhere to wrap to: the second line is clipped mid-glyph
- * (or the bar grows and breaks the panel's fixed header geometry). Truncating is
- * what makes a too-narrow tab read as a tab.
+ * The shared PanelTabBar is a fixed-height strip, so a label that does not fit
+ * has nowhere to wrap to: the second line is clipped mid-glyph (or the bar
+ * grows and breaks the panel's fixed header geometry). Truncating is what makes
+ * a too-narrow tab read as a tab.
  *
- * The label is a flex item, so `min-width: 0` is required too — without it a flex
- * item refuses to shrink below its content width and the ellipsis never engages.
+ * The label is a flex item, so `min-width: 0` is required too — without it a
+ * flex item refuses to shrink below its content width and the ellipsis never
+ * engages.
  */
-describe('forge tab label truncation', () => {
-  const panel = readFileSync(
-    join(__dirname, '..', 'ForgePanelContent.vue'),
+describe('shared tab label truncation', () => {
+  const bar = readFileSync(
+    join(__dirname, '..', '..', 'common', 'PanelTabBar.vue'),
     'utf8',
   )
 
   /** The declaration block for one selector, or '' when absent. */
   function block(selector: string): string {
-    const i = panel.indexOf(`${selector} {`)
+    const i = bar.indexOf(`${selector} {`)
     if (i === -1) return ''
-    return panel.slice(i, panel.indexOf('}', i))
+    return bar.slice(i, bar.indexOf('}', i))
   }
 
   it('gives the label a dedicated class in the template', () => {
-    expect(panel).toContain('class="forge-tab-label"')
+    expect(bar).toContain('class="panel-tab-label"')
   })
 
   it('ellipsises instead of wrapping', () => {
-    const b = block('.forge-tab-label')
-    expect(b, '.forge-tab-label rule must exist').not.toBe('')
+    const b = block('.panel-tab-label')
+    expect(b, '.panel-tab-label rule must exist').not.toBe('')
     expect(b).toContain('white-space: nowrap')
     expect(b).toContain('text-overflow: ellipsis')
     expect(b).toContain('overflow: hidden')
@@ -380,11 +381,11 @@ describe('forge tab label truncation', () => {
   it('lets the label shrink below its content width', () => {
     // Without min-width:0 the flex item keeps its intrinsic width and the
     // ellipsis never triggers — the label would overflow the tab instead.
-    expect(block('.forge-tab-label')).toContain('min-width: 0')
+    expect(block('.panel-tab-label')).toContain('min-width: 0')
   })
 
   it('keeps the icon from being squeezed', () => {
     // The icon must hold its size; only the text shrinks.
-    expect(panel).toMatch(/\.forge-tab\s*>\s*:deep\(svg\)[^}]*flex-shrink:\s*0/)
+    expect(bar).toMatch(/\.panel-tab\s*>\s*svg[^}]*flex-shrink:\s*0/)
   })
 })

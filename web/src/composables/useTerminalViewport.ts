@@ -176,12 +176,29 @@ export function useTerminalViewport(terminal: Ref<Terminal | null>, containerRef
       // and causes excessive fit() calls that duplicate terminal content.
     }
 
-    // window.resize fires when innerHeight changes.
-    window.addEventListener('resize', updateViewport)
+    // window.resize fires when innerHeight changes — and, on the desktop shell,
+    // when the window is maximized/restored. Always schedule a refit: the
+    // container ResizeObserver can be missed across the wide/narrow switch or
+    // fire before the layout settles, and the keyboard-height gate in
+    // updateViewport() would otherwise swallow the event, leaving xterm taller
+    // than the container (bottom lines under the toolbar, clipped).
+    window.addEventListener('resize', onWindowResize)
+
+    // Late webfonts change cell metrics after the first fit — re-fit once the
+    // font faces are actually loaded.
+    const fontsReady = document.fonts?.ready
+    if (fontsReady) {
+      void fontsReady.then(() => { if (watching) scheduleFit() }).catch(() => { /* ignore */ })
+    }
 
     // Belt-and-suspenders: poll the real values. Some WebViews fire none of the
     // above when the keyboard opens even though innerHeight/visualViewport change.
     pollTimer = setInterval(updateViewport, POLL_INTERVAL_MS)
+  }
+
+  function onWindowResize() {
+    updateViewport()
+    scheduleFit()
   }
 
   function stopWatching() {
@@ -197,7 +214,7 @@ export function useTerminalViewport(terminal: Ref<Terminal | null>, containerRef
     resizeObserver?.disconnect()
     resizeObserver = null
 
-    window.removeEventListener('resize', updateViewport)
+    window.removeEventListener('resize', onWindowResize)
     if (window.visualViewport) {
       window.visualViewport.removeEventListener('resize', updateViewport)
     }

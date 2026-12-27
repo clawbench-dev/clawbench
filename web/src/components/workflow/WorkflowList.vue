@@ -5,19 +5,39 @@
     <div class="wf-list-header">
       <div class="wf-list-title-line">
         <span class="panel-header-icon" aria-hidden="true"><Network :size="16" /></span>
-        <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
+        <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
-      <span class="wf-list-spacer" />
-      <button
-        class="workflow-new-btn"
-        data-action="workflow-new"
-        :disabled="creating"
-        @click="openTemplatePicker"
-      >
-        <Plus :size="14" />
-        <span>{{ t('workflow.list.new') }}</span>
-      </button>
+      <ActionBar class="wf-list-actions" mode="menu" align="end" size="header" v-tip>
+        <RefreshButton
+          class="header-btn"
+          data-action="workflow-list-refresh"
+          :size="14"
+          :loading="refreshing"
+          :disabled="loading"
+          :title="t('common.refresh')"
+          @click="refresh"
+        />
+        <button
+          class="header-btn is-primary"
+          type="button"
+          data-action="workflow-new"
+          :disabled="creating"
+          :title="t('workflow.list.new')"
+          @click="openTemplatePicker"
+        >
+          <Plus :size="15" />
+        </button>
+      </ActionBar>
+    </div>
+
+    <!-- 搜索框固定在这条横条下面，不跟着卡片滚：卡片区滚动时还能改关键词。 -->
+    <div class="wf-search-row">
+      <SearchInput
+        v-model="query"
+        class="wf-search"
+        :placeholder="t('workflow.list.searchPlaceholder')"
+      />
     </div>
 
     <!-- 只有这一块滚动：头部固定，卡片在它下面滚。 -->
@@ -32,16 +52,23 @@
         :desc="t('workflow.list.emptyDesc')"
       >
         <template #action>
-          <button class="workflow-new-btn" @click="openTemplatePicker">
+          <button class="fbtn fbtn-primary" type="button" @click="openTemplatePicker">
             <Plus :size="14" />
             <span>{{ t('workflow.list.new') }}</span>
           </button>
         </template>
       </EmptyState>
 
+      <EmptyState
+        v-else-if="filtered.length === 0 && query.trim()"
+        :icon="Search"
+        :title="t('workflow.list.searchNoMatch')"
+        :desc="t('workflow.list.searchNoMatchDesc', { query: query.trim() })"
+      />
+
       <div v-else class="workflow-cards">
         <article
-          v-for="wf in items"
+          v-for="wf in filtered"
           :key="wf.id"
           class="workflow-card"
           :data-workflow-id="wf.id"
@@ -51,6 +78,15 @@
             <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
             <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
             <span v-if="wf.sourceApp" class="wf-app-badge" :title="t('workflow.list.fromAppHint')">{{ t('workflow.list.fromApp') }}</span>
+            <ScopeBadge
+              v-else
+              data-role="workflow-scope-toggle"
+              :scope="wf.scope === 'global' ? 'global' : 'project'"
+              :hint="wf.scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
+              interactive
+              :disabled="busy"
+              @click.stop="toggleScope(wf)"
+            />
             <button
               class="workflow-card-more"
               :title="t('common.moreActions')"
@@ -74,20 +110,15 @@
               {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
             </span>
             <span
-              v-if="agentNames(wf).length"
+              v-if="wf.agents.length"
               class="wf-fact wf-fact-agents"
               :title="agentNames(wf).join(t('common.listSeparator'))"
             >
-              <Bot :size="11" />
-              <span class="wf-fact-text">{{ agentNames(wf).join(t('common.listSeparator')) }}</span>
+              <AvatarStack :members="agentStackMembers(wf)" size="sm" :max="4" />
             </span>
           </div>
 
           <div class="workflow-card-foot">
-            <span class="workflow-card-run" :data-tone="runTone(wf)">
-              <span class="workflow-dot" />
-              <span class="workflow-card-run-label">{{ runLabel(wf) }}</span>
-            </span>
             <span class="workflow-card-time">
               {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
             </span>
@@ -131,19 +162,6 @@
       </div>
     </ModalDialog>
 
-    <ModalDialog
-      :open="deleteOpen"
-      :title="t('workflow.list.deleteTitle')"
-      @close="deleteOpen = false"
-    >
-      <p class="workflow-delete-text">{{ t('workflow.list.deleteConfirm', { name: deleteTarget?.name || '' }) }}</p>
-      <p class="workflow-delete-hint">{{ t('workflow.list.deleteHint') }}</p>
-      <template #footer>
-        <button class="fbtn" @click="deleteOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-danger" :disabled="busy" @click="submitDelete">{{ t('common.delete') }}</button>
-      </template>
-    </ModalDialog>
-
     <Teleport to="body">
       <div
         v-if="menu.visible"
@@ -172,14 +190,21 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Square } from 'lucide-vue-next'
+import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
+import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import { filterWorkflows } from './filterWorkflows'
 import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
+import AvatarStack, { type StackMember } from '@/components/common/AvatarStack.vue'
 import { appLog } from '@/utils/appLog'
+import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { formatRelativeTime } from '@/utils/format'
 import {
   createWorkflow,
@@ -188,6 +213,7 @@ import {
   generateWorkflowName,
   listWorkflows,
   renameWorkflow,
+  setWorkflowScope,
   type WorkflowSummary,
 } from './api'
 import { buildTemplateGraph, TEMPLATE_OPTIONS, type TemplateId } from './templates'
@@ -209,22 +235,34 @@ const emit = defineEmits<{
 
 const items = ref<WorkflowSummary[]>([])
 const loading = ref(true)
+const refreshing = ref(false)
 const creating = ref(false)
 const busy = ref(false)
 
+/** 标题 / 描述关键词过滤（不区分大小写，输入即生效）。 */
+const query = ref('')
+const filtered = computed(() => filterWorkflows(items.value, query.value))
+
 const pickerOpen = ref(false)
-const deleteOpen = ref(false)
-const deleteTarget = ref<WorkflowSummary | null>(null)
 
 const menu = ref({ visible: false, x: 0, y: 0, target: null as WorkflowSummary | null })
 
-const { getAgent, getAgentName } = useAgents()
+const { getAgent, getAgentBackend, getAgentName } = useAgents()
 const dialog = useDialog()
 const toast = useToast()
 const { serverConfig } = useSettingsConfig()
 
-/** Agent ids → display names. Unknown ids (deleted agent) show the raw id. */
-const agentNames = (wf: WorkflowSummary): string[] => wf.agents.slice(0, 3).map((id) => (getAgent(id) ? getAgentName(id) : id))
+/** Agent ids → display names (all, for the stack tooltip). Unknown ids show the raw id. */
+const agentNames = (wf: WorkflowSummary): string[] => wf.agents.map((id) => (getAgent(id) ? getAgentName(id) : id))
+
+/** 卡片上的智能体图标堆叠：和群聊成员一样重用 AvatarStack（最多 4 个，多余的并进 +N）。 */
+const agentStackMembers = (wf: WorkflowSummary): StackMember[] =>
+  wf.agents.map((id) => ({
+    id,
+    agentId: id,
+    name: getAgent(id) ? getAgentName(id) : id,
+    backend: getAgentBackend(id),
+  }))
 
 /** 模板卡片：节点数、形状标签与缩略图都从同一份模板图里算，不会和真实预填对不上。 */
 const templateCards = computed(() =>
@@ -234,33 +272,8 @@ const templateCards = computed(() =>
   }),
 )
 
-/** 运行状态 → 卡片上的颜色（成功绿、失败红、跑着/等人橙、其余灰）。 */
-function runTone(wf: WorkflowSummary): 'ok' | 'bad' | 'running' | 'waiting' | 'muted' {
-  const status = wf.lastRun?.status
-  if (!status) return 'muted'
-  if (status === 'succeeded') return 'ok'
-  if (status === 'failed') return 'bad'
-  if (status === 'running') return 'running'
-  if (status.startsWith('waiting') || status === 'paused') return 'waiting'
-  return 'muted'
-}
-
-/** `waiting_approval` → `waitingApproval`，对齐 workflow.status.* 的键。 */
-function statusKey(status: string): string {
-  return status.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
-}
-
-function runLabel(wf: WorkflowSummary): string {
-  const last = wf.lastRun
-  if (!last) return t('workflow.list.neverRun')
-  const name = t(`workflow.status.${statusKey(last.status)}`)
-  const inFlight = last.status === 'running' || last.status.startsWith('waiting')
-  if (inFlight && last.totalNodes > 0) return `${name} ${last.doneNodes}/${last.totalNodes}`
-  return name
-}
-
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     items.value = await listWorkflows()
   } catch (err) {
@@ -268,31 +281,19 @@ async function load() {
     items.value = []
   } finally {
     loading.value = false
+    refreshing.value = false
   }
 }
 
-// 运行状态不是推送的（卡片徽标读的是列表接口的 lastRun 快照），有流程在跑时
-// 轻量轮询让它走到终态后自己变绿/变红。没有活动流程时完全静默——列表本来
-// 就不变化，不打 API。
-let runPollTimer = 0
-function syncRunStates() {
-  const active = items.value.some((w) => {
-    const st = w.lastRun?.status ?? ''
-    return st === 'running' || st.startsWith('waiting') || st === 'paused' || st === 'pending'
-  })
-  if (!active) return
-  void listWorkflows().then((next) => {
-    // 只换运行态相关的字段，避免覆盖用户正在交互的其它状态。
-    items.value = next
-  }).catch(() => {})
+/** 头部刷新按钮：重新拉列表，但不把卡片换成骨架屏（避免整页闪一下）。 */
+async function refresh() {
+  if (refreshing.value || loading.value) return
+  refreshing.value = true
+  await load(true)
 }
 
 onMounted(() => {
   void load()
-  runPollTimer = window.setInterval(syncRunStates, 5000)
-})
-onUnmounted(() => {
-  clearInterval(runPollTimer)
 })
 
 // 从「新建会话 → 工作流 → 新建流程」过来：页签可能是刚挂载的，请求早就在
@@ -340,8 +341,23 @@ async function createFromTemplate(id: TemplateId) {
   }
 }
 
+/**
+ * Open the card menu anchored at the ⋮ button's bottom-RIGHT corner (same
+ * anchor as the session list) and clamp it into the viewport once it is laid
+ * out — the button sits at the card's right edge, so on a phone the raw
+ * coordinates pushed the menu half off the screen.
+ */
 function openMenu(e: MouseEvent, wf: WorkflowSummary) {
-  menu.value = { visible: true, x: e.clientX, y: e.clientY, target: wf }
+  const rect = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
+  const x = rect ? rect.right : e.clientX
+  const y = rect ? rect.bottom : e.clientY
+  menu.value = { visible: true, x, y, target: wf }
+  nextTick(() => {
+    if (!menu.value.visible) return
+    const pos = clampMenuToViewport(menu.value, visibleContextMenu())
+    menu.value.x = pos.x
+    menu.value.y = pos.y
+  })
 }
 
 function closeMenu() {
@@ -383,6 +399,22 @@ async function startRename() {
   }
 }
 
+/** 卡片上的作用域胶囊：点一下在「项目 / 全局」之间切换并立即保存。 */
+async function toggleScope(wf: WorkflowSummary) {
+  if (busy.value || wf.sourceApp) return
+  const next = wf.scope === 'global' ? 'project' : 'global'
+  busy.value = true
+  try {
+    await setWorkflowScope(wf.id, next)
+    wf.scope = next
+  } catch (err) {
+    appLog.w(TAG, 'toggle workflow scope failed', err)
+    toast.show(t('workflow.list.scopeFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    busy.value = false
+  }
+}
+
 async function startDuplicate() {
   const target = menuTarget.value
   closeMenu()
@@ -398,20 +430,22 @@ async function startDuplicate() {
   }
 }
 
-function startDelete() {
-  deleteTarget.value = menuTarget.value
+async function startDelete() {
+  const target = menuTarget.value
   closeMenu()
-  deleteOpen.value = true
-}
-
-async function submitDelete() {
-  const target = deleteTarget.value
   if (!target) return
+  const ok = await dialog.confirm(t('workflow.list.deleteConfirm', { name: target.name }), {
+    title: t('workflow.list.deleteTitle'),
+    hint: t('workflow.list.deleteHint'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
   busy.value = true
   try {
     await deleteWorkflow(target.id)
     items.value = items.value.filter((w) => w.id !== target.id)
-    deleteOpen.value = false
   } catch (err) {
     appLog.w(TAG, 'delete failed', err)
   } finally {
@@ -466,28 +500,34 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
-.workflow-new-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border-radius: var(--radius-sm);
-  padding: calc(4 * var(--dp)) var(--space-3);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
+/* Right-aligned header icon row: takes the leftover width beside the title,
+   same as the task / forge / mail headers (ActionBar's button size, colour,
+   hover and press come from the shared row rules). */
+.wf-list-actions {
+  flex: 1 1 auto;
 }
 
-.workflow-new-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+/* 搜索行固定不滚，左右内缩和卡片区对齐（见 .workflow-list-body padding）。 */
+.wf-search-row {
+  flex: none;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.wf-search-row :deep(.search-pill input) {
+  font-size: var(--font-size-sm);
+}
+
+/* Only what the shared ActionBar row rules do NOT set (same as the other
+   panels' `.header-btn`). */
+.header-btn {
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .workflow-list-skeleton {
-  flex: 1;
-}
-
-.wf-list-spacer {
   flex: 1;
 }
 
@@ -599,13 +639,6 @@ defineExpose({ reload: load })
   min-width: 0;
 }
 
-.wf-fact-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .workflow-card-foot {
   display: flex;
   align-items: center;
@@ -620,58 +653,6 @@ defineExpose({ reload: load })
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   white-space: nowrap;
-}
-
-/* 状态胶囊：行内排版，圆点用 vertical-align 跟文字的中线对齐。
-   不用 flex 居中——flex 居中的是「行盒」，中文字形在行盒里偏上，胶囊上下
-   留白会一边大一边小，看起来像文字没居中。行高收窄到 1.4，胶囊贴着文字，
-   多出来的空白也不会把这点偏差放大。 */
-.workflow-card-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  /* 行高 1 + 等量上下内边距：行盒和字形一样高，胶囊上下留白才会一样多。
-     行高放大（1.4/1.6）时多出来的空白按字体度量分，中文字形实际偏上，
-     看起来就是「字没居中、下面空一截」。 */
-  line-height: 1;
-  padding: 4px 7px 4px 6px;
-  border-radius: 999px;
-  background: var(--bg-primary);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.workflow-dot {
-  flex: none;
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* 光学微调：中文字形的墨迹比行盒的中线高约 1px（字体的上伸比下伸多），
-   行高再准也会看着偏上。往下挪 1px 让墨迹、圆点、胶囊三者的中线对齐。
-   只挪文字，圆点仍由 flex 居中——两者本来就不该差这一下。 */
-.workflow-card-run-label {
-  position: relative;
-  top: 1.5px;
-}
-
-.workflow-card-run[data-tone='running'],
-.workflow-card-run[data-tone='waiting'] {
-  color: var(--color-yellow, #a16207);
-  background: color-mix(in srgb, var(--color-yellow, #a16207) 12%, transparent);
-}
-
-.workflow-card-run[data-tone='ok'] {
-  color: var(--color-success, #2f9e44);
-  background: color-mix(in srgb, var(--color-success, #2f9e44) 12%, transparent);
-}
-
-.workflow-card-run[data-tone='bad'] {
-  color: var(--color-red, #d33);
-  background: color-mix(in srgb, var(--color-red, #d33) 12%, transparent);
 }
 
 /* ── 新建流程：模板选择 ── */
@@ -807,24 +788,5 @@ defineExpose({ reload: load })
 .workflow-rename-input {
   width: calc(100% - 2 * var(--space-4));
   margin: var(--space-3) var(--space-4);
-}
-
-.workflow-delete-text,
-.workflow-delete-hint {
-  margin: 0;
-  padding: 0 var(--space-4);
-  font-size: var(--font-size-sm);
-}
-
-.workflow-delete-text {
-  padding-top: var(--space-3);
-  color: var(--text-primary);
-}
-
-.workflow-delete-hint {
-  margin-top: var(--space-2);
-  padding-bottom: var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
 }
 </style>

@@ -364,14 +364,16 @@ func TestExtractSymbols_MarkdownDispatch(t *testing.T) {
 
 ## World
 `)
-	result := ExtractSymbols("test.md", src)
-	if result.Lang != "markdown" {
-		t.Errorf("expected lang=markdown, got %s", result.Lang)
-	}
-	if len(result.Symbols) != 2 {
-		t.Errorf("expected 2 symbols, got %d", len(result.Symbols))
-	}
-	if result.Symbols[0].Kind != "heading" {
-		t.Errorf("expected kind=heading, got %s", result.Symbols[0].Kind)
+	for _, name := range []string{"test.md", "test.mdx", "test.mdc", "TEST.MDC"} {
+		result := ExtractSymbols(name, src)
+		if result.Lang != "markdown" {
+			t.Errorf("%s: expected lang=markdown, got %s", name, result.Lang)
+		}
+		if len(result.Symbols) != 2 {
+			t.Errorf("%s: expected 2 symbols, got %d", name, len(result.Symbols))
+		}
+		if result.Symbols[0].Kind != "heading" {
+			t.Errorf("%s: expected kind=heading, got %s", name, result.Symbols[0].Kind)
+		}
 	}
 }

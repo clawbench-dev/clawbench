@@ -57,3 +57,34 @@ func TestGenerateWorkflowName(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestGenerateWorkflowNameFromRequest(t *testing.T) {
+	t.Run("payload is framed as user request data", func(t *testing.T) {
+		f := &fakeWorkflowNamer{out: "周报整理"}
+		got, err := GenerateWorkflowNameFromRequest(context.Background(), f, "帮我把这周的周报整理成三条要点", "zh")
+		require.NoError(t, err)
+		assert.Equal(t, "周报整理", got)
+		assert.Contains(t, f.payload, "BEGIN USER REQUEST")
+		assert.Contains(t, f.payload, "帮我把这周的周报整理成三条要点")
+		assert.Contains(t, f.payload, "END USER REQUEST")
+	})
+	t.Run("long request is truncated", func(t *testing.T) {
+		f := &fakeWorkflowNamer{out: "长需求"}
+		req := strings.Repeat("需求内容", maxTitlePayloadRunes)
+		_, err := GenerateWorkflowNameFromRequest(context.Background(), f, req, "zh")
+		require.NoError(t, err)
+		assert.Less(t, len([]rune(f.payload)), len([]rune(req)))
+	})
+	t.Run("empty request is rejected", func(t *testing.T) {
+		_, err := GenerateWorkflowNameFromRequest(context.Background(), &fakeWorkflowNamer{out: "x"}, "   ", "zh")
+		require.Error(t, err)
+	})
+	t.Run("provider missing", func(t *testing.T) {
+		_, err := GenerateWorkflowNameFromRequest(context.Background(), &plainSummarizer{text: "x"}, "需求", "zh")
+		require.Error(t, err)
+	})
+	t.Run("empty sanitized name is rejected", func(t *testing.T) {
+		_, err := GenerateWorkflowNameFromRequest(context.Background(), &fakeWorkflowNamer{out: "  "}, "需求", "zh")
+		require.Error(t, err)
+	})
+}

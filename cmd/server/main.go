@@ -42,7 +42,7 @@ import (
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
-	"clawbench/internal/lanscan"
+	lanscanbroker "clawbench/internal/lanscan/broker"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
@@ -56,6 +56,7 @@ import (
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
+	plugtodo "clawbench/internal/plugin/todo"
 	"clawbench/internal/plugins"
 	"clawbench/internal/portregistry"
 	"clawbench/internal/push/common"
@@ -1111,6 +1112,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// internal/ai reads the list through an atomic pointer rather than the
 	// mutable ConfigInstance (see model.PublishMCPSnapshot).
 	model.PublishMCPSnapshot(cfg.MCP)
+	// Same for the compaction settings: the built-in backend reads them on
+	// every turn through this atomic pointer (see model.PublishCompactionSnapshot).
+	model.PublishCompactionSnapshot(cfg.Chat.Compaction)
 
 	// A fresh install derives factory appearance defaults (the Bing daily
 	// wallpaper) that exist only in memory at this point. Persist them now:
@@ -1362,6 +1366,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 
 	// Inject auto-approve getter for ACP permission auto-approval
 	ai.SetAutoApproveGetter(service.GetSessionAutoApprove)
+	ai.SetBackgroundDetachGetter(service.SessionDetachesBackgroundWork)
+	ai.SetSessionCruiseGetter(service.GetSessionCruise)
 
 	// Inject session mode getter so a respawned ACP connection starts from the
 	// mode the session last ran instead of no mode at all (a fresh conn's
@@ -1962,8 +1968,19 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
 	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
 	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
+	// 无人值守（定时任务、工作流无人值守运行、单聊/群聊的无人值守开关）时
+	// 需确认的 MCP 动作一律直接拒绝：没人守着，弹卡也等不到人。
+	confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 确认弹窗里要写清删的是哪条待办（「待办「xxx」」）。
+	confirm.SetTodoTitleLookup(func(id int64) (string, error) {
+		t, err := plugtodo.GetTodoTitle(id)
+		if err != nil {
+			return "", err
+		}
+		return t, nil
+	})
 	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。
 	confirm.SetKBCollectionLookup(func(id int64) (string, bool) {
 		c, err := kb.GetCollection(id)
@@ -2010,6 +2027,15 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			}
 		}
 		return model.ForwardedPort{}, false
+	})
+
+	// 扫描桥接器所在网段是危险动作：弹窗要说出是哪台桥接器（名字）。
+	confirm.SetDeviceLookup(func(deviceID string) (string, bool) {
+		d, err := deviceaccess.GetDevice(deviceID)
+		if err != nil || d.Name == "" {
+			return "", false
+		}
+		return d.Name, true
 	})
 
 	mux := http.NewServeMux()
@@ -2119,6 +2145,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			slog.Info("starting with HTTP")
 		}
 	}
+	// Let the handler pin the certificate THIS listener serves when it writes
+	// the add-bridge pairing command: files on disk can be rotated later
+	// without a restart taking effect.
+	handler.SetServingTLSCert(tlsCertFile)
 
 	// Enable HTTP/1.1 + h2 on the main listener. `scheme` is the same switch
 	// that selects ServeTLS/Serve below, so the protocol set always matches
@@ -2285,7 +2315,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
-		lanscan.Default().Close()
+		lanscanbroker.Default().Close()
 		// Wake every device-broker waiter (probe/scan/stream handshakes) now,
 		// not at the HTTP drain timeout: a shutdown must not leave a request
 		// hanging on a device channel that is about to die with the process.
@@ -2437,6 +2467,21 @@ func registerPlugins(port int) {
 	// 具体有哪些功能、各自管哪些路由与配置，全在 internal/plugin/<id> 里。
 	// 加一个功能：建那个包，再在 internal/plugin/all 里加一行。
 	pluginall.RegisterAll(port)
+	// 待办到期提醒走现有的应用通知路径：写入 notifications（kind=app、
+	// event_type=todo_due），广播与 IM 推送由 StoreNotification 自己完成。
+	// 必须在这里注入——startPlugins 会立刻拉起 todo 的提醒 worker 并先查
+	// 一次，注入晚了那一次补提醒就丢了。
+	plugtodo.SetNotifier(func(n plugtodo.DueNotice) bool {
+		return service.StoreNotification(service.NotificationRecord{
+			EventID:   n.EventID,
+			Kind:      service.NotificationKindApp,
+			EventType: n.EventType,
+			Title:     n.Title,
+			Body:      n.Body,
+			ProjectID: n.ProjectID,
+			SubjectID: n.SubjectID,
+		})
+	})
 }
 
 // ── 插件生命周期 ──────────────────────────────────────────────────────────

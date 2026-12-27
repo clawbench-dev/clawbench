@@ -3,7 +3,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -523,6 +522,20 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A workflow run session can be archived like any other conversation: the
+	// WorkflowRunCancelHook inside service.ArchiveSession ends its run, so the
+	// run never stays in a non-terminal state with no visible session.
+
+	// A workflow NODE session (a hidden `workflow_node` row) is one node
+	// execution's conversation: the run and the canvas still point at it, and
+	// archiving it makes the node view's history 404 while the run keeps
+	// listing the execution. The UI hides archive in the node view; this is the
+	// server-side half.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionNotAllowed")
+		return
+	}
+
 	backend := r.URL.Query().Get("backend")
 	if backend == "" {
 		backend = "codebuddy"
@@ -659,6 +672,18 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 
 	sessionID, ok := requireSessionID(w, r)
 	if !ok {
+		return
+	}
+
+	// A workflow run session can be deleted like any other conversation: the
+	// WorkflowRunCancelHook inside service.DeleteSession ends its run, and the
+	// run records keep their own copy of the session id (no orphan rows).
+
+	// A workflow NODE session is owned by its run (see ArchiveSession): deleting
+	// it would leave the run's node records pointing at a row that no longer
+	// exists.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionNotAllowed")
 		return
 	}
 
@@ -904,7 +929,7 @@ type sessionUpdateRequest struct {
 // ServeAISessionUpdate handles PATCH /api/ai/session — immediately persists
 // session-scoped settings (mode, thinkingEffort, model) so they
 // survive page reload even without sending a chat message.
-func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
+func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // 多字段 PATCH 的逐项校验与落库
 	if !requireMethod(w, r, http.MethodPatch) {
 		return
 	}
@@ -914,6 +939,27 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID, ok := resolveUpdateTargetSession(w, r, req.SessionID)
 	if !ok {
+		return
+	}
+	// A workflow NODE session (a hidden `workflow_node` row) is one node
+	// execution's own conversation, owned by the run. Its settings are edited
+	// through PATCH /api/ai/session/settings (the node view's path); this
+	// endpoint's fields — title / pin / tags / move / model / mode / effort /
+	// cruise — would rewrite state the run and the canvas read back, so a
+	// hand-written request must not reach them. The UI hides these actions in
+	// the node view.
+	if service.IsWorkflowNodeSession(sessionID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowNodeSessionReadOnly")
+		return
+	}
+	// A workflow run session is a normal session row the user can rename, pin,
+	// tag, move, archive and delete like any other row. The run's own settings
+	// (model / mode / effort / auto-approve / cruise / extra options) are still
+	// refused: they belong to the run, not to the user.
+	if service.IsWorkflowRunSession(sessionID) &&
+		(req.ModeID != "" || req.ThinkingEffort != "" || req.ModelID != "" ||
+			len(req.ConfigOptions) > 0 || req.AutoApprove != nil || req.Cruise != nil) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunSessionReadOnly")
 		return
 	}
 	// Re-bind first (issue #685). The remaining fields below resolve the
@@ -1769,11 +1815,11 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 
 // persistContextStateModeChange updates the mode currentModeId in DB context_state
 // using atomic json_set() so it doesn't erase previously saved thinking/usage data.
+//
+// Thin alias over service.PersistModePick, which owns the write (the workflow
+// node session writes the same field from its own package).
 func persistContextStateModeChange(sessionID, modeID string) {
-	// Only update currentModeId; availableModes list stays as-is from ACP events.
-	patch := &service.ModeStatePersist{CurrentModeID: modeID}
-	patchJSON, _ := json.Marshal(patch)
-	service.PatchContextStateMerge(sessionID, map[string]string{"mode": string(patchJSON)})
+	service.PersistModePick(sessionID, modeID)
 }
 
 // persistContextStateThinkingEffortChange records an EXPLICIT user effort pick.
@@ -1840,6 +1886,14 @@ func ServeForkSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if sourceID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
+		return
+	}
+
+	// A workflow run session is a projection of its run: its timeline aggregates
+	// every node session, so forking it would copy an interleaved log into a
+	// session the run never writes to again. Refused (the UI hides the fork
+	// button on run sessions too).
+	if rejectWorkflowRunSession(w, r, sourceID) {
 		return
 	}
 

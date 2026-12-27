@@ -65,6 +65,16 @@ func Guard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		// 无人值守：没人守着，确认卡弹出来也不会有人点。直接拒绝，不弹卡、
+		// 不占着这张卡等 2 分钟——模型拿到 409 后按「无人值守」的提示词自己往下走。
+		if sessionUnattended(sessionID) {
+			slog.Info("needs confirm: unattended session, refusing without asking",
+				"path", r.URL.Path, "method", r.Method, "session", sessionID)
+			model.WriteError(w, model.NewAppError(statusDenied,
+				"操作未执行："+ErrUnattended.Error(), ErrUnattended))
+			return
+		}
+
 		// tool 填 URL 路径：MCP 工具名在这个进程里看不到（工具在 MCP 子进程里），
 		// 路径是主进程唯一确定的东西，也不会误导用户。
 		err := defaultBroker.Request(r.Context(), sessionID, r.URL.Path, rule.Title, detail)

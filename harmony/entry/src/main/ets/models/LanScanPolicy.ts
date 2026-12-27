@@ -56,6 +56,8 @@ export interface LanScanDevice {
 
 export interface LanScanResult {
   subnet: string;
+  /** Every subnet the scan covered (empty cidr = all of this device's interfaces). */
+  subnets?: string[];
   scanned: number;
   truncated: boolean;
   elapsed_ms: number;
@@ -278,20 +280,70 @@ export async function scanHosts(
 
 let activeScan = false;
 
-/** 扫一个网段（空串 = 自动选中的那张网卡）。同一设备同一时间只跑一次。 */
+/** 本机所有可扫描网卡的网段（自动选中的那张排第一），去重；没有网卡时抛错。 */
+export function resolveAllScanCidrs(interfaces: LanInterface[]): string[] {
+  const def = interfaces.find(item => item.default);
+  if (!def) throw new Error('no scannable network interface on this device');
+  const out: string[] = [def.cidr];
+  for (const it of interfaces) {
+    if (!out.includes(it.cidr)) out.push(it.cidr);
+  }
+  return out;
+}
+
+/**
+ * 扫本机局域网：空串 = 依次扫本机所有网卡所在的网段（结果合并），
+ * 否则只扫该网段（必须是本机某张网卡的网段）。同一设备同一时间只跑一次。
+ */
 export async function scanLan(
   cidr: string, interfaces: LanInterface[], options: ScanOptions
 ): Promise<LanScanResult> {
   if (activeScan) throw new Error('a LAN scan is already running, try again later');
   activeScan = true;
   try {
-    const subnet = resolveScanCidr(cidr, interfaces);
-    const all = subnetAddresses(subnet);
-    const truncatedBySize = all.length > MAX_ADDRESSES;
-    const hosts = truncatedBySize ? all.slice(0, MAX_ADDRESSES) : all;
-    const result = await scanHosts(subnet, hosts, PROBE_PORTS, options);
-    if (truncatedBySize) result.truncated = true;
-    return result;
+    const subnets = (cidr ?? '').trim()
+      ? [resolveScanCidr(cidr, interfaces)]
+      : resolveAllScanCidrs(interfaces);
+    const started = Date.now();
+    const deadline = started + (options.budgetMs ?? TOTAL_BUDGET_MS);
+    const covered: string[] = [];
+    const devices = new Map<string, LanScanPort[]>();
+    let scanned = 0;
+    let truncated = false;
+    for (const subnet of subnets) {
+      const all = subnetAddresses(subnet);
+      const truncatedBySize = all.length > MAX_ADDRESSES;
+      const hosts = truncatedBySize ? all.slice(0, MAX_ADDRESSES) : all;
+      const budgetMs = deadline - Date.now();
+      if (budgetMs <= 0) {
+        truncated = true;
+        break;
+      }
+      const res = await scanHosts(subnet, hosts, PROBE_PORTS, { ...options, budgetMs });
+      scanned += res.scanned;
+      truncated = truncated || res.truncated || truncatedBySize;
+      covered.push(subnet);
+      for (const d of res.devices) {
+        const prev = devices.get(d.ip) ?? [];
+        const seen = new Set(prev.map(p => p.port));
+        devices.set(d.ip, prev.concat(d.ports.filter(p => !seen.has(p.port))));
+      }
+    }
+    const merged: LanScanDevice[] = [];
+    for (const [ip, ports] of devices.entries()) {
+      if (ports.length === 0) continue;
+      ports.sort((a, b) => a.port - b.port);
+      merged.push({ ip, ports });
+    }
+    merged.sort((a, b) => ipToInt(a.ip) - ipToInt(b.ip));
+    return {
+      subnet: subnets[0] ?? '',
+      subnets: covered,
+      scanned,
+      truncated,
+      elapsed_ms: Date.now() - started,
+      devices: merged
+    };
   } finally {
     activeScan = false;
   }

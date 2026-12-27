@@ -30,10 +30,10 @@ func TestExtractTextFromContent_UserMessage_Trimmed(t *testing.T) {
 // The user branch used to return the content verbatim (the assistant branch was
 // the only one that stripped), so this asserts the group gate explicitly.
 func TestExtractTextFromContent_UserMessage_GroupStripsPrivateNote(t *testing.T) {
-	text := `<clawbench-mention targets="m-b"></clawbench-mention> <clawbench-mention targets="m-b" private>你的词是西瓜</clawbench-mention> 你先说`
+	text := gm("", "m-b") + " " + gmPriv("你的词是西瓜", "m-b") + " 你先说"
 	got := ExtractTextFromContent(text, "user", store.SessionTypeGroup)
 	assert.NotContains(t, got, "你的词是西瓜", "the private note must never be embedded")
-	assert.NotContains(t, got, "clawbench-mention", "the protocol tag must not survive")
+	assert.NotContains(t, got, "group-mention", "the protocol block must not survive")
 	assert.Contains(t, got, "你先说", "the public prose must survive")
 }
 
@@ -41,7 +41,7 @@ func TestExtractTextFromContent_UserMessage_GroupStripsPrivateNote(t *testing.T)
 // keep it verbatim (the same "don't truncate a discussion of the syntax" rule
 // the assistant branch follows).
 func TestExtractTextFromContent_UserMessage_SingleChatKeepsText(t *testing.T) {
-	text := `看这个 <clawbench-mention targets="A" private>字面</clawbench-mention> 语法`
+	text := "看这个 " + gmPriv("字面", "A") + " 语法"
 	got := ExtractTextFromContent(text, "user", "")
 	assert.Equal(t, text, got)
 }
@@ -102,13 +102,13 @@ func TestExtractTextFromContent_AssistantMessage_ThinkingSkipped(t *testing.T) {
 // chunk (fail-closed).
 func TestExtractTextFromContent_GroupSessionStripsPrivateNote(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "公开 <clawbench-mention targets=\"A\" private>只有A看</clawbench-mention> 结束"},
+		{Type: "text", Text: "公开 " + gmPriv("只有A看", "A") + " 结束"},
 	}
 	content, _ := json.Marshal(map[string]any{"blocks": blocks})
 
 	got := ExtractTextFromContent(string(content), "assistant", store.SessionTypeGroup)
 	assert.NotContains(t, got, "只有A看")
-	assert.NotContains(t, got, "clawbench-mention")
+	assert.NotContains(t, got, "group-mention")
 	assert.Contains(t, got, "公开")
 	assert.Contains(t, got, "结束")
 }
@@ -118,13 +118,13 @@ func TestExtractTextFromContent_GroupSessionStripsPrivateNote(t *testing.T) {
 // regression (the old unconditional strip dropped the whole tail).
 func TestExtractTextFromContent_SingleChatKeepsLiteralTag(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "用户的消息里写 `<clawbench-mention private>` 不会被落库，后面的内容必须保留"},
+		{Type: "text", Text: "用户的消息里写一个 ```cb-schedule 块（举例）不会被落库，后面的内容必须保留"},
 	}
 	content, _ := json.Marshal(map[string]any{"blocks": blocks})
 
 	got := ExtractTextFromContent(string(content), "assistant", store.SessionTypeChat)
 	assert.Contains(t, got, "后面的内容必须保留")
-	assert.Contains(t, got, "clawbench-mention")
+	assert.Contains(t, got, "cb-schedule")
 }
 
 func TestChunkText_EmptyInput(t *testing.T) {

@@ -164,8 +164,12 @@ func fileSystemCapabilities(agent *model.Agent) acp.FileSystemCapabilities {
 // decisions only take effect if they actually reach this request, and without
 // this seam the wiring has no non-integration coverage (integration tests are
 // build-tagged and never run in CI).
-func buildInitializeRequest(agent *model.Agent) acp.InitializeRequest {
-	meta := acp.Meta{"jetbrains": json.RawMessage(`{"air":{"version":1,"capabilities":["asyncTasks"]}}`)}
+func buildInitializeRequest(agent *model.Agent, detachBackground bool) acp.InitializeRequest {
+	capabilities := `{"air":{"version":1,"capabilities":["asyncTasks"]}}`
+	if detachBackground {
+		capabilities = `{"air":{"version":1,"capabilities":["asyncTasks","backgroundSubagents"]}}`
+	}
+	meta := acp.Meta{"jetbrains": json.RawMessage(capabilities)}
 	if agent != nil {
 		if behavior := acpBehavior(agent.Backend); behavior != nil && behavior.ClientCapabilitiesMeta != nil {
 			for key, value := range behavior.ClientCapabilitiesMeta(agent) {
@@ -1170,6 +1174,7 @@ func (c *ACPConn) killProcessLocked() {
 	}
 	c.alive = false
 	c.aliveNow.Store(false)
+	c.clearBackgroundStateLocked()
 	c.conn = nil
 	c.client = nil
 	c.stderrCapture = nil
@@ -1348,7 +1353,10 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	go stderrCapture.Drain(stderrPipe)
 	slog.Info("acp perf: spawnLocked.cmd.Start", "agent_id", c.agent.ID, "clawbench_sid", c.clawbenchSID, "pid", cmd.Process.Pid, "elapsed", time.Since(spawnStart))
 
+	// The old process is gone, and with it every task and turn it ran.
+	c.clearBackgroundStateLocked()
 	client := newConnClient(c)
+	client.detachBackground = getBackgroundDetach(c.clawbenchSID)
 
 	// Wrap stdout to fix common ACP protocol violations:
 	// - some agents return string IDs ("1") for numeric requests (1)
@@ -1380,7 +1388,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	defer initCancel()
 
 	initStart := time.Now()
-	initResp, err := conn.Initialize(initCtx, buildInitializeRequest(c.agent))
+	initResp, err := conn.Initialize(initCtx, buildInitializeRequest(c.agent, client.detachBackground))
 	if err != nil {
 		stdoutFilter.Close()
 		_ = cmd.Process.Kill()
@@ -1532,7 +1540,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	c.cmdWaitOnce = sync.Once{}
 	c.cmdWaitState = nil
 
-	go c.watchProcessDeath()
+	go c.watchProcessDeath(conn)
 
 	// Learn whether session/delete actually works (issue #707): the advertised
 	// capability is not the truth for every agent (CodeBuddy implements it
@@ -1545,13 +1553,15 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 
 // watchProcessDeath monitors the ACP connection and marks it as dead
 // when the agent process exits or the connection drops.
-func (c *ACPConn) watchProcessDeath() {
-	if c.conn == nil {
-		return
-	}
-	<-c.conn.Done()
+func (c *ACPConn) watchProcessDeath(conn *acp.ClientSideConnection) {
+	<-conn.Done()
 
 	c.mu.Lock()
+	if c.conn != conn {
+		c.mu.Unlock()
+		return
+	}
+	c.clearBackgroundStateLocked()
 	if c.alive {
 		c.alive = false
 		c.aliveNow.Store(false)

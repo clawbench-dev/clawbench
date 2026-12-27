@@ -28,7 +28,7 @@ func ServeTranslateLangs(w http.ResponseWriter, r *http.Request) {
 	langs := make([]map[string]string, 0, len(texttrans.SupportedLangs()))
 	for _, code := range texttrans.SupportedLangs() {
 		name, _ := texttrans.LangName(code)
-		langs = append(langs, map[string]string{"code": code, "label": name})
+		langs = append(langs, map[string]string{jsonKeyCode: code, "label": name})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"langs": langs})
 }

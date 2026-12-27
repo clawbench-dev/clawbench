@@ -467,6 +467,24 @@ describe('useNavigationCoordinator', () => {
       }
     })
 
+    it('opens an archive overlay path as the archive file, not inside it', async () => {
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = vi.fn().mockResolvedValue({ ok: true })
+
+      try {
+        const coord = createCoordinator()
+        await coord.handleOverlayOpenFile('arch/bundle.zip')
+
+        // The directory probe would report the archive root as a directory and
+        // dive inside; opening must show the archive's own details instead.
+        expect(globalThis.fetch).not.toHaveBeenCalled()
+        expect(fakeStore.navigateToDir).not.toHaveBeenCalled()
+        expect(fakeStore.selectFile).toHaveBeenCalledWith('arch/bundle.zip')
+      } finally {
+        globalThis.fetch = originalFetch
+      }
+    })
+
     it('opens file and handles external absolute path with toast', async () => {
       const coord = createCoordinator()
       await coord.handleOverlayOpenFile({ path: '/var/log/app.log', lineStart: 5, lineEnd: 10 })

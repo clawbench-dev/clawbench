@@ -239,9 +239,13 @@ type RunConfig struct {
 	StreamingMessageID int64 // ID of the streaming assistant message placeholder (for tool call DB upsert)
 
 	// TimelineSessionID mirrors TurnSpec.TimelineSessionID: the session whose
-	// timeline (chat_history rows, WS broadcast) this run writes to. Empty
-	// means SessionID.
+	// timeline this run broadcasts on. Empty means SessionID.
 	TimelineSessionID string
+
+	// PersistSessionID mirrors TurnSpec.PersistSessionID: the session whose
+	// chat_history this run writes to, when it is not the broadcast one. Empty
+	// means TimelineSessionID (the pre-split behavior).
+	PersistSessionID string
 
 	// SpeakerID mirrors TurnSpec.SpeakerID (member row id) for attribution.
 	SpeakerID string
@@ -464,7 +468,7 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	// what makes the later by-id writes consistent. Guarded on DBReady so a
 	// bare executor in an isolated unit test (no DB) stays a no-op.
 	if e.cfg.StreamingMessageID <= 0 && store.DBReady() {
-		e.cfg.StreamingMessageID = GetStreamingMessageID(e.cfg.effectiveTimelineSessionID())
+		e.cfg.StreamingMessageID = GetStreamingMessageID(e.persistSID())
 	}
 	e.refreshCardIDPrefix()
 	// Register so graceful shutdown can flush this stream's accumulated blocks.
@@ -473,14 +477,25 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	return e
 }
 
-// timelineSID is the session this run writes its timeline to (chat_history
-// rows, thinking, tool calls) and broadcasts WS events on. It equals
-// cfg.SessionID unless a group turn redirected it to the group session.
+// timelineSID is the session this run broadcasts WS events on. It equals
+// cfg.SessionID unless a caller redirected it (group turn → group session,
+// workflow node turn → the run session).
 //
 // Connection semantics (external_session_id, transport, model, cancel reason,
 // context_state, activeStreams registry) MUST keep using cfg.SessionID.
 func (e *SessionExecutor) timelineSID() string {
 	return e.cfg.effectiveTimelineSessionID()
+}
+
+// persistSID is the session this run's chat_history rows (and the thinking /
+// tool-call rows hanging off them) belong to. It equals timelineSID() unless
+// PersistSessionID split them apart — a workflow node turn writes to its own
+// node session while broadcasting on the run session.
+func (e *SessionExecutor) persistSID() string {
+	if e.cfg.PersistSessionID != "" {
+		return e.cfg.PersistSessionID
+	}
+	return e.timelineSID()
 }
 
 // emitStreamEvent is the coalescer's sink: the actual per-event WS fan-out.
@@ -678,7 +693,7 @@ func (e *SessionExecutor) handleNonTerminalEvent(event ai.StreamEvent) {
 		// Reset the streaming message in DB to empty so stale partial content
 		// doesn't persist if the retry Prompt fails or the server crashes.
 		emptyContent, _ := json.Marshal(map[string]any{contentKeyBlocks: []any{}}) // safe: known structure
-		if err := UpdateStreamingMessageByID(e.timelineSID(), e.cfg.StreamingMessageID, string(emptyContent)); err != nil {
+		if err := UpdateStreamingMessageByID(e.persistSID(), e.cfg.StreamingMessageID, string(emptyContent)); err != nil {
 			slog.Error("failed to reset streaming message after content_reset",
 				slog.String("session", e.cfg.SessionID),
 				slog.String("err", err.Error()))
@@ -740,7 +755,7 @@ func (e *SessionExecutor) handleNonTerminalEvent(event ai.StreamEvent) {
 	// database row, so a reload would lose it.
 	if event.Type == eventTypeSystemMessage {
 		if event.SystemMessage != nil && event.SystemMessage.Content != "" {
-			if id, err := AddSystemMessage(e.cfg.ProjectPath, e.timelineSID(), event.SystemMessage.Content); err != nil {
+			if id, err := AddSystemMessage(e.cfg.ProjectPath, e.persistSID(), event.SystemMessage.Content); err != nil {
 				slog.Warn("system message: persist failed", "err", err, "sid", e.cfg.SessionID)
 			} else {
 				ws.EmitToSession(e.timelineSID(), ai.StreamEvent{
@@ -1130,7 +1145,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	if e.cfg.Mode == ModeInteractive {
 		for i := range blocks {
 			b := &blocks[i]
-			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" { //nolint:goconst // card type name, not a config constant
+			if b.ParentToolCallID == "" && b.Type == blockTypeCard && b.Name == cardNameAsk {
 				e.asked = true
 				break
 			}
@@ -1164,7 +1179,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 // pass persists the blocks that only exist after conversion
 // (ConvertCardBlocks mints card-N-M blocks the event loop never saw).
 func (e *SessionExecutor) persistToolCalls(blocks []model.ContentBlock) {
-	if e.cfg.StreamingMessageID <= 0 || e.timelineSID() == "" {
+	if e.cfg.StreamingMessageID <= 0 || e.persistSID() == "" {
 		return
 	}
 	for i := range blocks {
@@ -1174,7 +1189,7 @@ func (e *SessionExecutor) persistToolCalls(blocks []model.ContentBlock) {
 		}
 		inputJSON, _ := json.Marshal(b.Input)
 		if err := UpsertToolCall(
-			e.cfg.StreamingMessageID, e.timelineSID(),
+			e.cfg.StreamingMessageID, e.persistSID(),
 			b.ID, b.Name, inputJSON,
 			b.Output, b.Status, b.Summary, b.Done, b.DurationMs,
 		); err != nil {
@@ -1401,7 +1416,7 @@ func (e *SessionExecutor) trackToolDuration(event *ai.StreamEvent) {
 // persistence (drainRemainingEvents). The event-loop path defers upserts to
 // the batched flush (flushPendingToolCalls) instead.
 func (e *SessionExecutor) upsertToolCallToDB(event ai.StreamEvent) {
-	if event.Tool == nil || e.cfg.StreamingMessageID == 0 || e.timelineSID() == "" {
+	if event.Tool == nil || e.cfg.StreamingMessageID == 0 || e.persistSID() == "" {
 		return
 	}
 	// Find the matching block in accumulated blocks
@@ -1412,7 +1427,7 @@ func (e *SessionExecutor) upsertToolCallToDB(event ai.StreamEvent) {
 			block := &e.blocks[i]
 			inputJSON, _ := json.Marshal(block.Input)
 			if err := UpsertToolCall(
-				e.cfg.StreamingMessageID, e.timelineSID(),
+				e.cfg.StreamingMessageID, e.persistSID(),
 				block.ID, block.Name, inputJSON,
 				block.Output, block.Status, block.Summary, block.Done, block.DurationMs,
 			); err != nil {
@@ -1456,7 +1471,7 @@ func (e *SessionExecutor) persistContextStateToPending(event ai.StreamEvent) {
 // flushPendingToolCalls upserts every queued tool-call row in one pass and
 // clears the queue. Runs inside the flush window (under e.mu).
 func (e *SessionExecutor) flushPendingToolCalls() {
-	if e.cfg.StreamingMessageID == 0 || e.timelineSID() == "" || len(e.pendingToolCalls) == 0 {
+	if e.cfg.StreamingMessageID == 0 || e.persistSID() == "" || len(e.pendingToolCalls) == 0 {
 		return
 	}
 	for toolID := range e.pendingToolCalls {
@@ -1552,7 +1567,7 @@ func (e *SessionExecutor) flushPendingThinking() {
 			continue
 		}
 		delta := b.Text[st.flushedBytes:]
-		if err := AppendThinkingSegment(e.cfg.StreamingMessageID, e.timelineSID(), b.ThinkID, st.nextSeq, delta); err != nil {
+		if err := AppendThinkingSegment(e.cfg.StreamingMessageID, e.persistSID(), b.ThinkID, st.nextSeq, delta); err != nil {
 			slog.Warn("flush thinking delta failed",
 				slog.String("thinkID", b.ThinkID),
 				slog.Int("seq", st.nextSeq),
@@ -1673,7 +1688,7 @@ func (e *SessionExecutor) splitAtSteerBoundaryLocked(queueID string) bool {
 	// ordering we want.
 	beforeContent := e.buildSplitContentLocked()
 	beforeID := e.cfg.StreamingMessageID
-	if _, err := FinalizeStreamingMessageByID(e.timelineSID(), beforeID, beforeContent); err != nil {
+	if _, err := FinalizeStreamingMessageByID(e.persistSID(), beforeID, beforeContent); err != nil {
 		slog.Error("session executor: failed to finalize assistant half at steer boundary; "+
 			"continuing in the original row (no split)",
 			slog.String("session", e.cfg.SessionID),
@@ -1688,7 +1703,7 @@ func (e *SessionExecutor) splitAtSteerBoundaryLocked(queueID string) bool {
 	// than the injected question's (the question was materialized into
 	// chat_history at injection time), so it lands directly below that question
 	// with no anchor.
-	afterID, err := CreateStreamingMessageWithAgent(e.cfg.ProjectPath, e.cfg.BackendName, e.timelineSID(), e.cfg.SpeakerID)
+	afterID, err := CreateStreamingMessageWithAgent(e.cfg.ProjectPath, e.cfg.BackendName, e.persistSID(), e.cfg.SpeakerID)
 	if err != nil {
 		// The "before" half is already durable; the rest of the turn simply keeps
 		// appending to it via UpdateStreamingMessage's "latest streaming row"
@@ -1698,7 +1713,7 @@ func (e *SessionExecutor) splitAtSteerBoundaryLocked(queueID string) bool {
 			"reopening a row so remaining content is not lost",
 			slog.String("session", e.cfg.SessionID),
 			slog.String("err", err.Error()))
-		if fallbackID, ferr := CreateStreamingMessageWithAgent(e.cfg.ProjectPath, e.cfg.BackendName, e.timelineSID(), e.cfg.SpeakerID); ferr == nil {
+		if fallbackID, ferr := CreateStreamingMessageWithAgent(e.cfg.ProjectPath, e.cfg.BackendName, e.persistSID(), e.cfg.SpeakerID); ferr == nil {
 			e.resetForSplitLocked(fallbackID)
 		}
 		// The "before" half IS finalized (its completed_at was stamped) even
@@ -1760,7 +1775,7 @@ func (e *SessionExecutor) buildSplitContentLocked() string {
 	// a reload and its unfinished tools keep spinning in the detail drawer.
 	e.persistToolCalls(blocks)
 	content, _ := e.buildContentJSON(blocks, RunResult{Blocks: blocks}, e.responseMetadata)
-	return persistThinkingToDB(content, e.cfg.StreamingMessageID, e.timelineSID())
+	return persistThinkingToDB(content, e.cfg.StreamingMessageID, e.persistSID())
 }
 
 // flushStreamingMessage writes the accumulated blocks to the database.
@@ -1894,7 +1909,7 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 	if !includeThinking && content == e.lastWrittenContent {
 		return
 	}
-	if err := UpdateStreamingMessageByID(e.timelineSID(), e.cfg.StreamingMessageID, content); err != nil {
+	if err := UpdateStreamingMessageByID(e.persistSID(), e.cfg.StreamingMessageID, content); err != nil {
 		slog.Error("failed to update streaming message",
 			slog.String("session", e.cfg.SessionID),
 			slog.String("err", err.Error()))
@@ -1906,8 +1921,8 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 		// content (remove thinking text, keep think_id) — identical to what
 		// Finalize does, so the streaming row and chat_thinking stay consistent
 		// across a restart. Finalize is idempotent over this.
-		if slimContent := persistThinkingToDB(content, e.cfg.StreamingMessageID, e.timelineSID()); slimContent != content {
-			_ = UpdateStreamingMessageByID(e.timelineSID(), e.cfg.StreamingMessageID, slimContent)
+		if slimContent := persistThinkingToDB(content, e.cfg.StreamingMessageID, e.persistSID()); slimContent != content {
+			_ = UpdateStreamingMessageByID(e.persistSID(), e.cfg.StreamingMessageID, slimContent)
 		}
 		// flushPendingThinking is guarded off while forceIncludeThinking is set
 		// (persistThinkingToDB above fully owns thinking persistence in force
@@ -2064,13 +2079,17 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 		blocks = append(blocks, model.ContentBlock{Type: blockTypeWarning, Text: "AI response timed out (30 min)", Reason: ai.ReasonTimeout})
 	} else if e.terminalReason != "" {
 		// The turn ended without being cancelled and without the backend saying
-		// it finished: the stall watchdog closed it because the agent stopped
-		// producing anything. Say so, and label it retryable (ReasonStalled is
-		// in retryableWarningReasons) so the user gets a "continue" instead of a
-		// reply that appears to just stop mid-sentence.
+		// it finished. A watchdog stall closed it because the agent stopped
+		// producing anything; an agent-stopped background reply says so instead.
+		// ReasonStalled is in retryableWarningReasons so the user gets a
+		// "continue" instead of a reply that appears to just stop mid-sentence.
+		text := "AI stopped making progress, reply may be incomplete"
+		if e.terminalReason == ai.ReasonBackgroundStopped {
+			text = "AI stopped this background reply, it may be incomplete"
+		}
 		blocks = append(blocks, model.ContentBlock{
 			Type:   blockTypeWarning,
-			Text:   "AI stopped making progress, reply may be incomplete",
+			Text:   text,
 			Reason: e.terminalReason,
 		})
 	}
@@ -2283,7 +2302,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// The WS terminal event keeps full blocks (result.Blocks); only the
 	// persisted content is slimmed. StreamingMessageID is the streaming row.
 	doneThinking := ft.phase("persist_thinking")
-	dbContent := persistThinkingToDB(content, e.cfg.StreamingMessageID, e.timelineSID())
+	dbContent := persistThinkingToDB(content, e.cfg.StreamingMessageID, e.persistSID())
 	// Finalize is terminal: no rate-limited flush runs after this point. Clear
 	// the incremental cursor so a concurrent graceful-shutdown forced flush
 	// racing this Finalize cannot append stale chunks for think_ids whose rows
@@ -2303,9 +2322,9 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// run several members concurrently on one shared timeline, so locating by
 	// session would let one member's finalize land on a sibling's row.
 	if result.CancelReason == cancelReasonUser {
-		msgID, err = FinalizeCancelledStreamingMessageByID(e.timelineSID(), e.cfg.StreamingMessageID, dbContent)
+		msgID, err = FinalizeCancelledStreamingMessageByID(e.persistSID(), e.cfg.StreamingMessageID, dbContent)
 	} else {
-		msgID, err = FinalizeStreamingMessageByID(e.timelineSID(), e.cfg.StreamingMessageID, dbContent)
+		msgID, err = FinalizeStreamingMessageByID(e.persistSID(), e.cfg.StreamingMessageID, dbContent)
 	}
 	doneFinalize()
 	if err != nil {
@@ -2325,7 +2344,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 		// sets SuppressRecommendation for member turns and fires once at the end
 		// instead (decision #55). The flag keeps this executor free of group
 		// knowledge — it must not query session_type.
-		triggerPostTurnRecommendation(e.ctx, e.timelineSID())
+		triggerPostTurnRecommendation(e.ctx, e.persistSID())
 	}
 	doneRecommend()
 

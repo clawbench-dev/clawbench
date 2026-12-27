@@ -15,51 +15,11 @@
     </template>
 
     <div class="port-scan-content">
-      <!-- Mode 1/2: server host / this host's subnet -->
-      <div v-if="mode !== 'bridge'" class="port-scan-segments">
-        <button
-          type="button"
-          class="port-scan-segment"
-          :class="{ active: mode === 'server' }"
-          data-action="scan-segment-server"
-          @click="$emit('switch-mode', 'server')"
-        >{{ t('proxy.scanTabServer') }}</button>
-        <button
-          type="button"
-          class="port-scan-segment"
-          :class="{ active: mode === 'lan' }"
-          :disabled="!lanSupported"
-          :title="lanSupported ? '' : t('proxy.lanScanUnsupported')"
-          data-action="scan-segment-lan"
-          @click="$emit('switch-mode', 'lan')"
-        >{{ t('proxy.scanTabLan') }}</button>
-      </div>
-
       <div class="scan-hint" data-role="scan-hint">{{ modeHint }}</div>
-
-      <!-- LAN network selector (LAN mode only) -->
-      <div v-if="mode === 'lan' && lanSupported" class="lan-scan-bar">
-        <label class="lan-scan-label">{{ t('proxy.lanInterfaceLabel') }}</label>
-        <select class="port-add-select lan-scan-select" :value="lanSubnet" @change="onSubnetChange">
-          <option v-for="i in lanInterfaces" :key="i.cidr" :value="i.cidr">
-            {{ i.name }} — {{ i.ip }} ({{ i.cidr }})
-          </option>
-        </select>
-      </div>
 
       <!-- Scanning skeleton -->
       <div v-if="busy" class="port-scan-loading port-scan-loading--skeleton">
         <PanelSkeleton variant="list" :rows="6" :meta="true" :label="busyLabel" />
-      </div>
-
-      <!-- LAN unsupported / no interfaces -->
-      <div v-else-if="mode === 'lan' && !lanSupported" class="port-scan-empty port-scan-hint">
-        <Info class="empty-state__icon" />
-        <span>{{ t('proxy.lanScanUnsupported') }}</span>
-      </div>
-      <div v-else-if="mode === 'lan' && lanInterfaces.length === 0" class="port-scan-empty port-scan-hint">
-        <Info class="empty-state__icon" />
-        <span>{{ t('proxy.lanScanNoInterfaces') }}</span>
       </div>
 
       <!-- Error -->
@@ -159,7 +119,7 @@ import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
-import { ChevronDown, CircleAlert, Info, Search } from 'lucide-vue-next'
+import { ChevronDown, CircleAlert, Search } from 'lucide-vue-next'
 
 /** Per-device port chips shown before the "show all" link. */
 const PORT_CHUNK = 24
@@ -172,25 +132,24 @@ const { t } = useI18n()
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  /** 'server' (server host) | 'lan' (this host's subnet) | 'bridge' (a bridge's scan result). */
+  /** 'server' (ports on the server host) | 'lan' (the server's own subnet) | 'bridge' (a bridge's scan result) | 'bridgePorts' (a bridge's own listening ports). */
   mode: { type: String, default: 'server' },
   mappings: { type: Array, default: () => [] },
   bridgeId: { type: String, default: '' },
   bridgeName: { type: String, default: '' },
   /** { status: 'busy'|'done'|'error', error?, result?: { devices, truncated } } */
   bridgeScan: { type: Object, default: null },
+  /** { status: 'busy'|'done'|'error', error?, ports?: [{port, protocol, processName}] } */
+  bridgePortsScan: { type: Object, default: null },
   detectedPorts: { type: Array, default: () => [] },
   scanning: { type: Boolean, default: false },
   scanError: { type: String, default: '' },
-  lanSupported: { type: Boolean, default: false },
   lanScanning: { type: Boolean, default: false },
   lanScanError: { type: String, default: '' },
-  lanInterfaces: { type: Array, default: () => [] },
-  lanSubnet: { type: String, default: '' },
   lanDevices: { type: Array, default: () => [] },
   lanScanTruncated: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'rescan', 'switch-mode', 'pick', 'subnet-change'])
+const emit = defineEmits(['close', 'rescan', 'pick'])
 
 const query = ref('')
 const onlyUnmapped = ref(false)
@@ -199,31 +158,36 @@ const showAllPorts = ref(new Set())
 const devShown = ref(DEV_CHUNK)
 
 const isBridgeMode = computed(() => props.mode === 'bridge')
+const isBridgePortsMode = computed(() => props.mode === 'bridgePorts')
 
 const busy = computed(() => {
   if (isBridgeMode.value) return props.bridgeScan?.status === 'busy'
+  if (isBridgePortsMode.value) return props.bridgePortsScan?.status === 'busy'
   return props.mode === 'lan' ? props.lanScanning : props.scanning
 })
 
 const rescanning = computed(() => busy.value)
 
 const busyLabel = computed(() => {
-  if (isBridgeMode.value) return t('proxy.bridgeScanBusy')
+  if (isBridgeMode.value || isBridgePortsMode.value) return t('proxy.bridgeScanBusy')
   return props.mode === 'lan' ? t('proxy.lanScanScanning') : t('proxy.scanInProgress')
 })
 
 const drawerTitle = computed(() => {
-  if (isBridgeMode.value) return t('proxy.scanBridgeResultTitle', { name: props.bridgeName || props.bridgeId })
+  if (isBridgeMode.value || isBridgePortsMode.value) {
+    return t('proxy.scanBridgeResultTitle', { name: props.bridgeName || props.bridgeId })
+  }
   return t('proxy.scanTitle')
 })
 
 const rescanTitleKey = computed(() => {
-  if (props.mode === 'lan') return 'proxy.lanScanRescan'
-  if (isBridgeMode.value) return 'proxy.bridgeScanAgain'
+  if (props.mode === 'lan') return 'proxy.serverScanLanButton'
+  if (isBridgeMode.value || isBridgePortsMode.value) return 'proxy.bridgeScanAgain'
   return 'proxy.rescan'
 })
 
 const modeHint = computed(() => {
+  if (isBridgePortsMode.value) return t('proxy.scanHintBridgePorts')
   if (props.mode === 'bridge') return t('proxy.scanHintBridge')
   if (props.mode === 'lan') return t('proxy.scanHintLan')
   return t('proxy.scanHintServer')
@@ -234,6 +198,10 @@ const errorText = computed(() => {
     const err = props.bridgeScan?.error
     return err ? `${t('proxy.bridgeScanFailed')} — ${err}` : t('proxy.bridgeScanFailed')
   }
+  if (isBridgePortsMode.value) {
+    const err = props.bridgePortsScan?.error
+    return err ? `${t('proxy.bridgeScanFailed')} — ${err}` : t('proxy.bridgeScanFailed')
+  }
   if (props.mode === 'lan') return props.lanScanError || t('proxy.lanScanFailed')
   return t('proxy.scanFailed')
 })
@@ -241,6 +209,9 @@ const errorText = computed(() => {
 /** Error state: a failed scan with nothing to show. */
 const scanFailed = computed(() => {
   if (isBridgeMode.value) return props.bridgeScan?.status === 'error'
+  if (isBridgePortsMode.value) {
+    return props.bridgePortsScan?.status === 'error' && !(props.bridgePortsScan?.ports || []).length
+  }
   if (props.mode === 'lan') return !!props.lanScanError && props.lanDevices.length === 0
   return !!props.scanError && props.detectedPorts.length === 0
 })
@@ -251,8 +222,19 @@ const truncated = computed(() => {
   return false
 })
 
-/** The uniform device-group shape for all three modes. */
+/** The uniform device-group shape for all modes. */
 const groups = computed(() => {
+  if (isBridgePortsMode.value) {
+    const ports = props.bridgePortsScan?.ports || []
+    if (ports.length === 0) return []
+    return [{
+      key: `bridgePorts::${props.bridgeId}`,
+      label: props.bridgeName || props.bridgeId,
+      ip: props.bridgeId,
+      ports: ports.map(p => ({ port: p.port, protocol: p.protocol, proc: p.processName })),
+      mappedCount: ports.filter(p => isMappedPort(props.bridgeId, p.port)).length,
+    }]
+  }
   if (props.mode === 'server') {
     if (props.detectedPorts.length === 0) return []
     return [{
@@ -281,6 +263,12 @@ const totalPorts = computed(() => groups.value.reduce((n, g) => n + g.ports.leng
 function isMappedPort(ip, port) {
   if (props.mode === 'server') {
     return props.mappings.some(m => (m.direction || 'forward') !== 'reverse' && m.port === port)
+  }
+  if (props.mode === 'bridgePorts') {
+    // A bridge's own listening port: a bridge mapping for this bridge aimed at
+    // its loopback (an empty host means 127.0.0.1).
+    return props.mappings.some(m => m.targetKind === 'bridge' && m.deviceId === props.bridgeId
+      && (m.host || '127.0.0.1') === '127.0.0.1' && m.port === port)
   }
   if (props.mode === 'lan') {
     return props.mappings.some(m => (m.direction || 'forward') === 'reverse'
@@ -363,15 +351,11 @@ function pick(group, p) {
   if (isMapped(group, p.port)) return
   emit('pick', {
     kind: props.mode,
-    ip: group.ip === SERVER_GROUP ? '' : group.ip,
+    ip: (group.ip === SERVER_GROUP || isBridgePortsMode.value) ? '' : group.ip,
     port: p.port,
     protocol: p.protocol,
     bridgeId: props.bridgeId,
   })
-}
-
-function onSubnetChange(event) {
-  emit('subnet-change', event.target.value)
 }
 
 function resetView(keepOpenFirst = true) {
@@ -403,6 +387,7 @@ watch(() => groups.value[0]?.key || '', (firstKey, oldKey) => {
 })
 
 const emptyText = computed(() => {
+  if (isBridgePortsMode.value) return t('proxy.bridgePortsScanNoPorts')
   if (isBridgeMode.value) return t('proxy.bridgeScanNoDevices')
   if (props.mode === 'lan') return t('proxy.lanScanNoDevices')
   return t('proxy.scanNoResults')
@@ -699,79 +684,10 @@ const emptyText = computed(() => {
   text-align: center;
 }
 
-/* 扫描抽屉的两个分段（服务器本机 / 本机所在网段） */
-.port-scan-segments {
-  display: flex;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.port-scan-segment {
-  flex: 1;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary, #f8f9fa);
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all var(--duration-base);
-}
-
-.port-scan-segment.active {
-  border-color: var(--accent-color, #0066cc);
-  color: var(--accent-color, #0066cc);
-  font-weight: var(--font-weight-semibold);
-}
-
-.port-scan-segment:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
-/* 局域网段：网段下拉 */
-.lan-scan-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-shrink: 0;
-}
-
-.lan-scan-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.lan-scan-select {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-}
-
 .lan-scan-truncated {
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   line-height: 1.4;
 }
 
-.port-add-select {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-lg);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.port-add-select:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
 </style>

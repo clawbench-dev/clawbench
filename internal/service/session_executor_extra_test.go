@@ -1867,6 +1867,28 @@ func TestSessionExecutor_BuildContentJSON_StallTerminalExplainsTheCutoff(t *test
 	assert.Contains(t, parsed, "blocks")
 }
 
+// TestSessionExecutor_BuildContentJSON_BackgroundStoppedExplainsTheCutoff:
+// an agent-stopped background reply must not claim the AI stopped making
+// progress, and must not be retried like a watchdog stall.
+func TestSessionExecutor_BuildContentJSON_BackgroundStoppedExplainsTheCutoff(t *testing.T) {
+	executor := buildExecutorForContentJSON(t)
+	executor.receivedTerminal = true
+	executor.terminalReason = ai.ReasonBackgroundStopped
+
+	blocks := []model.ContentBlock{{Type: "text", Text: "部分内容"}}
+	_, finalBlocks := executor.buildContentJSON(blocks, RunResult{ReceivedTerminal: true}, &ai.Metadata{})
+
+	require.Len(t, finalBlocks, 2, "the warning block must be appended to the partial reply")
+	warn := finalBlocks[1]
+	assert.Equal(t, blockTypeWarning, warn.Type)
+	assert.Equal(t, ai.ReasonBackgroundStopped, warn.Reason)
+	assert.Contains(t, warn.Text, "background")
+	assert.NotContains(t, warn.Text, "stopped making progress")
+	abnormal := classifyTurnAbnormality("", true, false, finalBlocks)
+	assert.Equal(t, "", abnormal)
+	assert.False(t, shouldRetryTurn(abnormal))
+}
+
 // TestSessionExecutor_BuildContentJSON_CleanFinishAddsNoWarning: the reason is
 // empty on an ordinary turn, and no block may be invented for it.
 func TestSessionExecutor_BuildContentJSON_CleanFinishAddsNoWarning(t *testing.T) {

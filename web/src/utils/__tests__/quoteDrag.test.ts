@@ -6,6 +6,7 @@ import {
   hasQuoteDragData,
   commitDragPayload,
   taskDragPayload,
+  todoDragPayload,
   forgeItemDragPayload,
   pipelineDragPayload,
   forgeUnreadDragPayload,
@@ -119,6 +120,24 @@ describe('taskDragPayload', () => {
 
   it('refuses a task with no id', () => {
     expect(taskDragPayload({ id: 0, name: 'x' })).toBeNull()
+  })
+})
+
+describe('todoDragPayload', () => {
+  it('carries the todo id as the locator', () => {
+    const p = todoDragPayload({ id: 9, title: '清掉旧产物' })!
+    expect(p.locators?.todo).toBe('9')
+    expect(p.filePath).toBe('清掉旧产物')
+    expect(p.language).toBe('todo')
+    expect(resolveQuoteType(p)).toBe('todo')
+  })
+
+  it('falls back to the id when the todo has no title', () => {
+    expect(todoDragPayload({ id: 7 })!.filePath).toBe('#7')
+  })
+
+  it('refuses a todo with no id', () => {
+    expect(todoDragPayload({ id: 0, title: 'x' })).toBeNull()
   })
 })
 

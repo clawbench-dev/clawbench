@@ -118,7 +118,7 @@ describe('ScheduleSendPopover', () => {
       const minutes = document.querySelectorAll('.u362-col')[2]
       minutes.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, cancelable: true }))
       await nextTick()
-      el('.picker-actions:last-child button:last-child').click()
+      el('[data-action="picker-ok"]').click()
       await nextTick()
       expect(absoluteInput().value).toBe('2026-11-29T12:21')
       expect(wrapper.emitted('confirm')).toBeUndefined()

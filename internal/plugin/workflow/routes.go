@@ -1,11 +1,21 @@
 package workflow
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/httpx"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
@@ -23,14 +33,13 @@ import (
 //	PATCH  /api/workflows/{id}        只改名字
 //	DELETE /api/workflows/{id}
 //	GET    /api/workflows/{id}/check  结构 + 配置缺失清单
+//	GET    /api/workflows/{id}/snapshots  运行快照列表（按内容去重）
 //	POST   /api/workflows/{id}/run    建运行并异步启动
 //	GET    /api/workflow-runs         workflowId / sessionId 过滤
 //	GET    /api/workflow-runs/{id}    详情（含节点记录）
 //	POST   /api/workflow-runs/{id}/cancel
 //	POST   /api/workflow-runs/{id}/resume
-//	POST   /api/workflow-runs/{id}/nodes/{nodeId}/retry
 //	POST   /api/workflow-runs/{id}/answer
-//	POST   /api/workflow-runs/{id}/confirm
 //
 // 所有接口都按 cookie 里的项目归属隔离：读别的项目的流程 403，运行同理。
 // 错误体统一 {error, code, details:[{nodeId, edgeId, message}]}。
@@ -54,6 +63,8 @@ type workflowSummary struct {
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
+	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
+	Scope     string `json:"scope"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
 }
@@ -118,6 +129,8 @@ type workflowDetail struct {
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
+	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
+	Scope     string `json:"scope"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
 }
@@ -138,6 +151,9 @@ type runSummary struct {
 	Error        string `json:"error"`
 	StartedAt    string `json:"startedAt"`
 	FinishedAt   string `json:"finishedAt"`
+	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、提问跳过、
+	// 流转不确认），false = 交互式（每个节点流转前弹确认框）。定时触发默认 true。
+	Unattended bool `json:"unattended"`
 }
 
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
@@ -200,6 +216,7 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
 			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
 			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
+			Scope:     wf.Scope(),
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 		}
 		if rb, ok := lastRuns[wf.ID]; ok {
@@ -215,6 +232,8 @@ type workflowInput struct {
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	Graph       *Graph  `json:"graph"`
+	// Scope 缺省（或空）时：新建 = project（项目），更新 = 保持原作用域。
+	Scope *string `json:"scope"`
 }
 
 func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string) {
@@ -244,7 +263,15 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 	if in.Description != nil {
 		desc = *in.Description
 	}
-	wf := &Workflow{ID: newID("wf"), ProjectID: projectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
+	scopeProjectID := projectID
+	if in.Scope != nil && *in.Scope != "" {
+		scopeProjectID, err = parseScope(*in.Scope, projectID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	}
+	wf := &Workflow{ID: newID("wf"), ProjectID: scopeProjectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
 	if err := insertWorkflow(wf); err != nil {
 		writeWorkflowError(w, r, err)
 		return
@@ -278,12 +305,12 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
 		}
-		updateWorkflowRoute(w, r, wf, true)
+		updateWorkflowRoute(w, r, project, wf, true)
 	case http.MethodPatch:
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
 		}
-		updateWorkflowRoute(w, r, wf, false)
+		updateWorkflowRoute(w, r, project, wf, false)
 	case http.MethodDelete:
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
@@ -310,6 +337,22 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 		}
 		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+	case "snapshots":
+		if r.Method != http.MethodGet {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		projectID, err := store.ProjectIDForPath(project)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		snaps, err := listWorkflowSnapshots(projectID, wf.ID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
 	case "run":
 		if r.Method != http.MethodPost {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -327,7 +370,7 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 	}
 }
 
-func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, replaceGraph bool) {
+func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, replaceGraph bool) {
 	var in workflowInput
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -343,6 +386,19 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, r
 	if in.Description != nil {
 		desc = *in.Description
 	}
+	scopeProjectID := wf.ProjectID
+	if in.Scope != nil && *in.Scope != "" {
+		callerID, err := store.ProjectIDForPath(project)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		scopeProjectID, err = parseScope(*in.Scope, callerID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	}
 	if in.Graph != nil {
 		g = in.Graph.normalized()
 		if issues := validateGraph(g); len(issues) > 0 {
@@ -353,7 +409,7 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, r
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
 		g = wf.Graph
 	}
-	if err := updateWorkflow(wf.ID, name, desc, g); err != nil {
+	if err := updateWorkflow(wf.ID, name, desc, g, scopeProjectID); err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
@@ -378,7 +434,12 @@ func startWorkflowRun(w http.ResponseWriter, r *http.Request, project string, wf
 		writeWorkflowError(w, r, err)
 		return
 	}
-	StartRun(run)
+	// 没带输入的手动运行先停在 pending：初始输入改在运行会话里填（填完或
+	// 明确点「直接开始」才走 POST /api/workflow-runs/{id}/start）。带了输入的
+	// 调用方（脚本 / 旧客户端）照旧直接开始。
+	if strings.TrimSpace(in.Input) != "" {
+		StartRun(run)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runId": run.ID, "sessionId": run.SessionID})
 }
 
@@ -398,8 +459,8 @@ func loadOwnedWorkflow(w http.ResponseWriter, r *http.Request, project, id strin
 		writeWorkflowError(w, r, err)
 		return nil, false
 	}
-	// 应用自带的工作流是全局的（project_id=0），哪个项目都能读、能运行。
-	if wf.ProjectID != projectID && wf.SourceApp == "" {
+	// 全局流程（project_id=0，含应用自带的工作流）哪个项目都能读、能运行。
+	if wf.ProjectID != projectID && wf.ProjectID != 0 {
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusForbidden, Msg: "workflow belongs to another project"})
 		return nil, false
 	}
@@ -428,8 +489,91 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
 		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
 		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
+		Scope:     wf.Scope(),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
+}
+
+// snapshotRunBrief 是快照下面挂的一条运行。
+type snapshotRunBrief struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	Trigger    string `json:"trigger"`
+	SessionID  string `json:"sessionId"`
+	StartedAt  string `json:"startedAt"`
+	FinishedAt string `json:"finishedAt"`
+}
+
+// workflowSnapshot 是一份按内容去重后的运行快照：每次运行都会把当时的工作流
+// 冻结进 workflow_runs.snapshot_json；这里把内容完全相同的运行归到一组，
+// 列表里一条 = 一张图，下面列出跑过它的那几次运行。
+type workflowSnapshot struct {
+	// Key 是内容指纹（图的规范化 JSON 的 sha256），同一份内容永远同一个 key。
+	Key         string             `json:"key"`
+	Graph       Graph              `json:"graph"`
+	NodeCount   int                `json:"nodeCount"`
+	EdgeCount   int                `json:"edgeCount"`
+	Agents      []string           `json:"agents"`
+	RunCount    int                `json:"runCount"`
+	FirstUsedAt string             `json:"firstUsedAt"`
+	LastUsedAt  string             `json:"lastUsedAt"`
+	Runs        []snapshotRunBrief `json:"runs"`
+}
+
+// snapshotKey 给一张图算内容指纹。先 normalized 补齐缺省值，再 json.Marshal
+// （结构体字段顺序固定，输出确定），所以同一份内容永远得到同一个 key。
+func snapshotKey(g Graph) string {
+	b, err := json.Marshal(g.normalized())
+	if err != nil {
+		// Graph 里只有字符串/数字/切片，marshal 不会失败；兜底返回空串让每个
+		// 快照各自成组，而不是把请求打挂。
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// listWorkflowSnapshots 列出某流程的运行快照（按内容去重），最近用过的在前。
+func listWorkflowSnapshots(projectID int64, workflowID string) ([]workflowSnapshot, error) {
+	runs, err := listRuns(runFilter{ProjectID: &projectID, WorkflowID: workflowID})
+	if err != nil {
+		return nil, err
+	}
+	// listRuns 按 started_at DESC 排好；第一条出现的顺序就是「最近用过」的顺序。
+	byKey := map[string]*workflowSnapshot{}
+	order := make([]string, 0, len(runs))
+	for _, run := range runs {
+		key := snapshotKey(run.Snapshot)
+		g, ok := byKey[key]
+		if !ok {
+			g = &workflowSnapshot{
+				Key:       key,
+				Graph:     run.Snapshot,
+				NodeCount: len(run.Snapshot.Nodes),
+				EdgeCount: len(run.Snapshot.Edges),
+				Agents:    graphAgents(run.Snapshot),
+				Runs:      make([]snapshotRunBrief, 0, 1),
+			}
+			byKey[key] = g
+			order = append(order, key)
+		}
+		g.Runs = append(g.Runs, snapshotRunBrief{
+			ID: run.ID, Status: string(run.Status), Trigger: run.Trigger,
+			SessionID: run.SessionID, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+		})
+		g.RunCount = len(g.Runs)
+		if g.LastUsedAt == "" || run.StartedAt > g.LastUsedAt {
+			g.LastUsedAt = run.StartedAt
+		}
+		if g.FirstUsedAt == "" || run.StartedAt < g.FirstUsedAt {
+			g.FirstUsedAt = run.StartedAt
+		}
+	}
+	out := make([]workflowSnapshot, 0, len(order))
+	for _, key := range order {
+		out = append(out, *byKey[key])
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -513,10 +657,10 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	handleRunAction(w, r, run, sub)
+	handleRunAction(w, r, run, sub, project)
 }
 
-func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub string) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, projectPath string) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	switch sub {
 	case "cancel":
 		if err := CancelRun(run.ID); err != nil {
@@ -533,6 +677,29 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 			writeWorkflowError(w, r, err)
 			return
 		}
+	case "unattended":
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if err := SetRunUnattended(run.ID, in.Enabled); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "start":
+		var in struct {
+			Input string `json:"input"`
+		}
+		if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		if err := StartRunWithInput(run.ID, in.Input); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
 	case "answer":
 		var in struct {
 			NodeID string `json:"nodeId"`
@@ -545,39 +712,24 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 			writeWorkflowError(w, r, err)
 			return
 		}
-	case "confirm":
-		var in struct {
-			NodeID      string            `json:"nodeId"`
-			Action      string            `json:"action"`
-			Comment     string            `json:"comment"`
-			Attachments []model.FileEntry `json:"attachments"`
-		}
-		if !httpx.DecodeJSON(w, r, &in) {
-			return
-		}
-		if _, err := ConfirmNode(run.ID, in.NodeID, in.Action, in.Comment, in.Attachments); err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
 	default:
-		// nodes/{nodeId}/retry
-		if nodeID, ok := retryNodeID(sub); ok {
-			if _, err := RetryNode(run.ID, nodeID); err != nil {
-				writeWorkflowError(w, r, err)
-				return
-			}
-			break
-		}
 		// nodes/{nodeId}/chat
 		if nodeID, ok := nodeChatID(sub); ok {
 			var in struct {
-				Message   string `json:"message"`
-				Iteration *int   `json:"iteration"`
+				Message string            `json:"message"`
+				Files   []model.FileEntry `json:"files"`
+				// ExecID 是这一次执行的记录 id（workflow_run_nodes.id）：给了就
+				// 定位到那次执行的节点会话，不给回落该节点最新一次执行。
+				ExecID string `json:"execId"`
 			}
 			if !httpx.DecodeJSON(w, r, &in) {
 				return
 			}
-			if err := ChatWithNode(run.ID, nodeID, in.Message, in.Iteration); err != nil {
+			files, ok := validateNodeChatFiles(w, r, projectPath, in.Files)
+			if !ok {
+				return
+			}
+			if err := ChatWithNode(run.ID, nodeID, in.Message, files, in.ExecID); err != nil {
 				writeWorkflowError(w, r, err)
 				return
 			}
@@ -602,17 +754,228 @@ func nodeChatID(sub string) (string, bool) {
 	return nodeID, true
 }
 
-// retryNodeID 从 "nodes/{nodeId}/retry" 里取节点 id。
-func retryNodeID(sub string) (string, bool) {
-	rest, ok := strings.CutPrefix(sub, "nodes/")
+// validateNodeChatFiles 校验节点追问带的附件，口径与单聊 / 队列一致：
+//   - 相对路径按项目目录解析，走 model.ValidatePath（两侧 EvalSymlinks，逃出
+//     项目根一律拒绝）；绝对路径只核对是否落在允许的根目录内。
+//   - URL 只收 http(s)（与单聊 isSafeExternalURL 同口径）。
+//   - 引用原样透传；条目（item）的图片只收平台自己的上传目录（与单聊一致）。
+//   - 文件 / 目录必须存在（404），否则 403。
+func validateNodeChatFiles(w http.ResponseWriter, r *http.Request, projectPath string, entries []model.FileEntry) ([]model.FileEntry, bool) {
+	if len(entries) == 0 {
+		return nil, true
+	}
+	basePath, _ := filepath.Abs(projectPath)
+	out := make([]model.FileEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.IsItem() {
+			entry, ok := validatedNodeItemEntry(w, r, basePath, e)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, entry)
+			continue
+		}
+		if e.IsQuote() {
+			out = append(out, e)
+			continue
+		}
+		if e.IsURL() {
+			entry, ok := validatedNodeURLEntry(w, r, e)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, entry)
+			continue
+		}
+		abs, ok := resolveNodeChatPath(w, r, basePath, e.Path)
+		if !ok {
+			return nil, false
+		}
+		info, err := os.Stat(abs)
+		if err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": e.Path})
+			return nil, false
+		}
+		e.Path = abs
+		e.IsDir = info.IsDir()
+		out = append(out, e)
+	}
+	return out, true
+}
+
+// resolveNodeChatPath 把一个附件路径解析成绝对路径并核对边界。
+//
+// 与单聊 resolveAttachmentPath 同一口径：相对路径走 model.ValidatePath
+// （两侧 EvalSymlinks，逃出项目根拒绝）；绝对路径（含 Windows 下的
+// 盘符风格 / 前导斜杠）只核对是否落在允许的根目录内。
+func resolveNodeChatPath(w http.ResponseWriter, r *http.Request, basePath, p string) (string, bool) {
+	if p == "" {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	if abs, ok := nodeAbsolutePath(basePath, p); ok {
+		if !httpx.IsPathUnderAnyRoot(abs) {
+			httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return "", false
+		}
+		return abs, true
+	}
+	abs, ok := model.ValidatePath(basePath, p)
 	if !ok {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 		return "", false
 	}
-	nodeID, tail, _ := strings.Cut(rest, "/")
-	if nodeID == "" || tail != "retry" {
+	return abs, true
+}
+
+// nodeAbsolutePath 报告 path 是否表示绝对位置，并返回其绝对形式（与单聊
+// asAbsolutePath 同一口径：Windows 下前导 "/" 也算绝对，盘符取自 basePath）。
+func nodeAbsolutePath(basePath, p string) (string, bool) {
+	if filepath.IsAbs(p) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", false
+		}
+		return abs, true
+	}
+	if runtime.GOOS != "windows" || !strings.HasPrefix(p, "/") {
 		return "", false
 	}
-	return nodeID, true
+	volume := filepath.VolumeName(basePath)
+	if volume == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(volume + p)
+	if err != nil {
+		return "", false
+	}
+	return abs, true
+}
+
+// validatedNodeURLEntry 与单聊 validatedURLEntry 同一口径：去首尾空白、只收
+// http(s) 且带主机。
+func validatedNodeURLEntry(w http.ResponseWriter, r *http.Request, e model.FileEntry) (model.FileEntry, bool) {
+	u := strings.TrimSpace(e.URL)
+	if !isSafeNodeChatURL(u) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidURLAttachment")
+		return model.FileEntry{}, false
+	}
+	return model.FileEntry{Path: e.Path, Kind: "url", URL: u}, true
+}
+
+// validatedNodeItemEntry 与单聊 validatedItemEntry 同一口径：title/subtitle
+// 去空白、空条目拒绝、图片只收平台上传目录（数量上限 8）、AppID 规范化。
+func validatedNodeItemEntry(w http.ResponseWriter, r *http.Request, basePath string, e model.FileEntry) (model.FileEntry, bool) {
+	title := strings.TrimSpace(e.Title)
+	subtitle := strings.TrimSpace(e.Subtitle)
+	text := e.Text
+	if title == "" && strings.TrimSpace(text) == "" && len(e.Images) == 0 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "EmptyItemAttachment")
+		return model.FileEntry{}, false
+	}
+	images, ok := validatedNodeItemImages(w, r, basePath, e.Images)
+	if !ok {
+		return model.FileEntry{}, false
+	}
+	return model.FileEntry{
+		Kind:     "item",
+		Title:    title,
+		Subtitle: subtitle,
+		Text:     text,
+		Images:   images,
+		AppID:    validatedNodeItemAppID(e.AppID),
+	}, true
+}
+
+const nodeItemMaxImages = 8
+
+// nodeUploadNameRE 是平台分配的上传文件名：64 位内容哈希 + 图片扩展名
+// （与 handler 的 appUploadNameRE 同一口径）。
+var nodeUploadNameRE = regexp.MustCompile(`^[0-9a-f]{64}\.(?:png|jpg|gif|webp)$`)
+
+func validatedNodeItemImages(w http.ResponseWriter, r *http.Request, basePath string, raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > nodeItemMaxImages {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLargeOrInvalid")
+		return nil, false
+	}
+	root := filepath.Join(basePath, ".clawbench", "uploads")
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		clean, ok := validatedNodeUploadPath(w, r, root, p)
+		if !ok {
+			return nil, false
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, filepath.Join(basePath, filepath.FromSlash(clean)))
+	}
+	return out, true
+}
+
+// validatedNodeUploadPath 校验一个 item 图片路径：只收平台上传目录下的
+// 相对正斜杠路径，并解析真实路径（uploads 里可能有指向外面的链接）。
+func validatedNodeUploadPath(w http.ResponseWriter, r *http.Request, root, raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
+		return "", false
+	}
+	if strings.Contains(p, "\\") || strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	clean := path.Clean(p)
+	if clean != p || !strings.HasPrefix(clean, ".clawbench/uploads/") {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	if !nodeUploadNameRE.MatchString(path.Base(clean)) {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	abs, err := apphost.ResolveExistingPath(root, strings.TrimPrefix(clean, ".clawbench/uploads/"))
+	if err != nil {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.Mode().IsRegular() {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "NoFileProvided")
+		return "", false
+	}
+	return clean, true
+}
+
+func validatedNodeItemAppID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return id
+}
+
+// isSafeNodeChatURL 与单聊的 URL 附件同一口径：只收 http(s) 且带主机。
+func isSafeNodeChatURL(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n[]") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
 }
 
 // loadOwnedRun 读到运行并核对项目归属。
@@ -645,6 +1008,7 @@ func toRunSummary(run *Run) runSummary {
 		TotalNodes: run.TotalNodes, DoneNodes: run.DoneNodes, SkippedNodes: run.SkippedNodes,
 		CurrentNode: run.CurrentNode, Round: run.Round, Error: run.Error,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+		Unattended: run.Unattended,
 	}
 }
 

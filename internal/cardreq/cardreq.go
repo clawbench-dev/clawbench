@@ -96,6 +96,10 @@ type OpenRequest struct {
 	// run session, finds no turn, and the card is never closed when the node
 	// turn ends.
 	OwnerSessionID string
+	// NoOwner opens the card outside every turn, even when one is running: the
+	// producer knows the request belongs to work that outlives it (a background
+	// subagent asking while the user's next turn streams).
+	NoOwner bool
 }
 
 type entry struct {
@@ -257,7 +261,9 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 	if ownerSession == "" {
 		ownerSession = req.SessionID
 	}
-	e.owner = resolveOwner(ownerSession)
+	if !req.NoOwner {
+		e.owner = resolveOwner(ownerSession)
+	}
 	r.entries[k] = e
 	if !req.ExpiresAt.IsZero() {
 		delay := req.ExpiresAt.Sub(r.now())

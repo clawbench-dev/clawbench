@@ -217,7 +217,7 @@ export async function deleteSkill(name: string): Promise<void> {
 }
 
 /**
- * Move one managed skill between 项目 and 全局 — the card's 升为全局 / 降为项目
+ * Move one managed skill between 项目级 and 全局级 — the card's scope pill
  * button. Same shape as moveMemoryScope: a move, not a copy; `scope` is the
  * target, which also fixes the source.
  */
@@ -320,7 +320,7 @@ export async function restoreMemory(id: string): Promise<void> {
 }
 
 /**
- * Move one memory between 项目 and 全局 — the card's 升为全局 / 降为项目 button.
+ * Move one memory between 项目级 and 全局级 — the card's scope pill.
  *
  * It is a move, not a copy: the entry leaves the source scope's file. The scope
  * rides in the query (like every other memory call) so a project switch cannot
@@ -330,6 +330,17 @@ export async function moveMemoryScope(id: string, scope: 'global' | 'project'): 
   return apiPost<MemoryEntry>(
     withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/scope`),
     { scope },
+  )
+}
+
+/**
+ * 钉住 / 取消钉住一条记忆（卡片上的图钉按钮）。钉住 = 锁定：用户和 AI 都删不掉，
+ * AI 也不能改它的内容；只有用户自己能改内容或取消钉住。
+ */
+export async function setMemoryPinned(id: string, pinned: boolean): Promise<MemoryEntry> {
+  return apiPost<MemoryEntry>(
+    withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/pin`),
+    { pinned },
   )
 }
 

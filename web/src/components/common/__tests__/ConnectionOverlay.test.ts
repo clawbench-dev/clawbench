@@ -21,16 +21,23 @@ vi.mock('@/composables/useConnectionOverlay', () => ({
 
 // The close button is gated on the HOST's answer (frameless desktop only).
 // Pinned here so the two cases below do not depend on the test environment.
-const windowControlsMock = vi.hoisted(() => ({
-    hasControls: false,
-    close: vi.fn(),
-}))
+const windowControlsMock = vi.hoisted(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ref } = require('vue') as typeof import('vue')
+    return {
+        hasControls: false,
+        isMaximized: ref(false),
+        minimize: vi.fn(),
+        toggleMaximize: vi.fn(),
+        close: vi.fn(),
+    }
+})
 vi.mock('@/composables/useWindowControls', () => ({
     useWindowControls: () => ({
         hasCustomControls: windowControlsMock.hasControls,
-        isMaximized: false,
-        minimize: vi.fn(),
-        toggleMaximize: vi.fn(),
+        isMaximized: windowControlsMock.isMaximized,
+        minimize: windowControlsMock.minimize,
+        toggleMaximize: windowControlsMock.toggleMaximize,
         close: windowControlsMock.close,
     }),
 }))
@@ -43,7 +50,12 @@ const i18n = createI18n({
             systemResources: { overlayReconnecting: '连接断开，正在重连…' },
             settings: { restartingPleaseWait: '正在重启，请稍候…' },
             login: { switchServer: '切换服务端' },
-            appHeader: { windowClose: '关闭' },
+            appHeader: {
+                windowClose: '关闭',
+                windowMinimize: '最小化',
+                windowMaximize: '最大化',
+                windowRestore: '向下还原',
+            },
         },
     },
 })
@@ -206,35 +218,59 @@ describe('ConnectionOverlay', () => {
     })
 
     // The mask covers the header's window controls, so on the frameless desktop
-    // it is the only way to close the client while a reconnect is in flight.
-    it('offers a top-right close button on the frameless desktop and closes through the bridge', async () => {
+    // it is the only way to minimize, maximize or close the client while a
+    // reconnect is in flight.
+    it('offers the window-control cluster on the frameless desktop and wires all three', async () => {
         windowControlsMock.hasControls = true
+        windowControlsMock.isMaximized.value = false
+        windowControlsMock.minimize.mockClear()
+        windowControlsMock.toggleMaximize.mockClear()
         mockMode.value = 'reconnect'
         await mountAndWait()
 
         const masks = document.body.querySelectorAll('.connection-overlay')
         expect(masks.length).toBeGreaterThan(0)
-        const btn = masks[masks.length - 1].querySelector('.connection-overlay__close') as HTMLElement | null
-        expect(btn).not.toBeNull()
-        expect(btn?.getAttribute('aria-label')).toBe('关闭')
+        const controls = masks[masks.length - 1].querySelector('.connection-overlay__controls') as HTMLElement | null
+        expect(controls).not.toBeNull()
+        const buttons = [...controls!.querySelectorAll('.connection-overlay__control')]
+        expect(buttons.length).toBe(3)
+        expect(buttons[0].getAttribute('aria-label')).toBe('最小化')
+        expect(buttons[1].getAttribute('aria-label')).toBe('最大化')
+        expect(buttons[2].getAttribute('aria-label')).toBe('关闭')
+        expect(buttons[2].classList.contains('connection-overlay__control--close')).toBe(true)
 
-        await new DOMWrapper(btn!).trigger('click')
+        await new DOMWrapper(buttons[0]).trigger('click')
+        await new DOMWrapper(buttons[1]).trigger('click')
+        await new DOMWrapper(buttons[2]).trigger('click')
+        expect(windowControlsMock.minimize).toHaveBeenCalledTimes(1)
+        expect(windowControlsMock.toggleMaximize).toHaveBeenCalledTimes(1)
         expect(windowControlsMock.close).toHaveBeenCalledTimes(1)
     })
 
-    it('keeps the close button while the restart mask is up', async () => {
+    it('shows the restore glyph and label while the window is maximized', async () => {
+        windowControlsMock.hasControls = true
+        windowControlsMock.isMaximized.value = true
+        mockMode.value = 'reconnect'
+        await mountAndWait()
+        const masks = document.body.querySelectorAll('.connection-overlay')
+        const buttons = [...masks[masks.length - 1].querySelectorAll('.connection-overlay__control')]
+        expect(buttons[1].getAttribute('aria-label')).toBe('向下还原')
+        windowControlsMock.isMaximized.value = false
+    })
+
+    it('keeps the controls while the restart mask is up', async () => {
         windowControlsMock.hasControls = true
         mockMode.value = 'restart'
         await mountAndWait()
         const masks = document.body.querySelectorAll('.connection-overlay')
-        expect(masks[masks.length - 1].querySelector('.connection-overlay__close')).not.toBeNull()
+        expect(masks[masks.length - 1].querySelector('.connection-overlay__controls')).not.toBeNull()
     })
 
-    it('shows no close button when the host has a native title bar', async () => {
+    it('shows no window controls when the host has a native title bar', async () => {
         windowControlsMock.hasControls = false
         mockMode.value = 'reconnect'
         await mountAndWait()
         const masks = document.body.querySelectorAll('.connection-overlay')
-        expect(masks[masks.length - 1].querySelector('.connection-overlay__close')).toBeNull()
+        expect(masks[masks.length - 1].querySelector('.connection-overlay__controls')).toBeNull()
     })
 })

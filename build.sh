@@ -223,12 +223,16 @@ elif command -v go >/dev/null 2>&1; then
     # internal/handler/connection_connector.go); the platform table there and
     # the list below must stay the same set.
     # Cross-compiled with cgo off, so one linux host can produce all five.
+    # Stripped with -s -w: the bridge is downloaded by hand from the bridge page
+    # and carries no crash-diagnostic need for symbols (panic traces still show
+    # file:line); stripping saves ~2.9 MB of the ~9.4 MB binary (the server's
+    # release builds are stripped the same way).
     if [ -z "$TARGET_OS" ] && [ -z "$BUILD_ANDROID" ]; then
         for entry in linux:amd64 linux:arm64 windows:amd64 darwin:amd64 darwin:arm64; do
             C_OS="${entry%%:*}"; C_ARCH="${entry##*:}"
             C_NAME="clawbench-bridge-${C_OS}-${C_ARCH}"
             [ "$C_OS" = "windows" ] && C_NAME="${C_NAME}.exe"
-            GOOS="$C_OS" GOARCH="$C_ARCH" CGO_ENABLED=0 go build -o "$C_NAME" ./cmd/bridge || { echo "ERROR: bridge build failed for $C_OS/$C_ARCH" >&2; exit 1; }
+            GOOS="$C_OS" GOARCH="$C_ARCH" CGO_ENABLED=0 go build -ldflags "-s -w" -o "$C_NAME" ./cmd/bridge || { echo "ERROR: bridge build failed for $C_OS/$C_ARCH" >&2; exit 1; }
             echo "  Bridge: ./$C_NAME"
         done
     fi

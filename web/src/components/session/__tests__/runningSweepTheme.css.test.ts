@@ -223,7 +223,7 @@ describe('running-session indicator is theme-derived and visible on every theme'
       { file: 'src/components/session/SessionList.vue', selector: '.session-running-line::before', token: '--running-track' },
       { file: 'src/components/session/SessionList.vue', selector: '.session-running-band', token: '--running-comet' },
       { file: 'src/components/session/SessionList.vue', selector: '.session-running-line.is-blocked::before', token: '--pending-track' },
-      { file: 'src/components/chat/ChatInputBar.vue', selector: '.chat-action-btn.has-running::before', token: '--running-sweep' },
+      { file: 'src/components/chat/SessionListPill.vue', selector: '.chat-action-btn.has-running::before', token: '--running-sweep' },
     ]
 
     for (const { file, selector, token } of cases) {

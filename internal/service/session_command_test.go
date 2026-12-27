@@ -193,11 +193,11 @@ func TestBuildChatRequest_CruiseAddendumInjected(t *testing.T) {
 
 	// Off by default: no addendum.
 	req := BuildChatRequest("hello", "sess-cruise", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.NotContains(t, req.Prompt, "[自动巡航模式]", "cruise off must not inject the addendum")
+	assert.NotContains(t, req.Prompt, "[无人值守模式]", "cruise off must not inject the addendum")
 
 	require.NoError(t, SetSessionCruise("sess-cruise", true))
 	req = BuildChatRequest("hello", "sess-cruise", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.Contains(t, req.Prompt, "[自动巡航模式]", "cruise on must inject the addendum")
+	assert.Contains(t, req.Prompt, "[无人值守模式]", "cruise on must inject the addendum")
 	assert.Contains(t, req.Prompt, "hello", "the user's message must survive the addendum")
 }
 
@@ -216,7 +216,7 @@ func TestBuildChatRequest_CruiseAddendumSkipsSlashCommand(t *testing.T) {
 	require.NoError(t, SetSessionCruise("sess-cruise-slash", true))
 
 	req := BuildChatRequest("/compact", "sess-cruise-slash", "/proj", "codebuddy", "", "", "", "", "/proj", false)
-	assert.False(t, strings.HasPrefix(req.Prompt, "\n\n[自动巡航模式]"),
+	assert.False(t, strings.HasPrefix(req.Prompt, "\n\n[无人值守模式]"),
 		"a slash command must keep its leading '/' (no addendum prefix): %q", req.Prompt)
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(req.Prompt), "/compact"),
 		"the slash command must be the prompt's first token: %q", req.Prompt)
@@ -3310,13 +3310,11 @@ func TestSendMessageToSessionFromPush_CarriesQueueID(t *testing.T) {
 		if !ok || csd.EventType != "queue_added" {
 			continue
 		}
-		payload, ok := csd.Payload.(map[string]any)
+		payload, ok := csd.Payload.(*ai.QueueAddedData)
 		if !ok {
 			continue
 		}
-		if v, ok := payload["queueId"].(string); ok {
-			eventQueueID = v
-		}
+		eventQueueID = payload.QueueID
 	}
 	require.NotEmpty(t, eventQueueID, "queue_added must carry the queue id")
 	assert.Equal(t, rowQueueID, eventQueueID,
@@ -3835,4 +3833,34 @@ func TestDrainLoop_CarriesEachRowsExecutionID(t *testing.T) {
 	require.NotZero(t, secondPin, "the drained turn must pin its reply to its own execution")
 	assert.NotEqual(t, firstPin, secondPin,
 		"each run must keep its own reply — a drained turn must not inherit the previous execution")
+}
+
+// TestBuildChatRequest_UnattendedPromptInjected pins the shared "do not ask"
+// note: it is prepended only when the caller says the turn is unattended (a
+// scheduled execution), and it never leaks into the persisted message (it rides
+// the prompt, like the cruise addendum).
+func TestBuildChatRequest_UnattendedPromptInjected(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-unattended",
+	)
+	require.NoError(t, err)
+
+	req := BuildChatRequest("hello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.NotContains(t, req.Prompt, UnattendedNoAskNote, "interactive turn must not carry the note")
+
+	req = BuildChatRequest("hello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.Contains(t, req.Prompt, UnattendedNoAskNote, "unattended turn must carry the note")
+	assert.Contains(t, req.Prompt, "hello", "the message must survive the note")
+
+	// Slash commands keep their leading "/" (the note would break command routing).
+	req = BuildChatRequest("/compact", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.True(t, strings.HasPrefix(strings.TrimSpace(req.Prompt), "/compact"), "slash command must stay first: %q", req.Prompt)
+
+	// The note is idempotent: a prompt that already carries it is left alone.
+	req = BuildChatRequest(UnattendedNoAskNote+"\n\nhello", "sess-unattended", "/proj", "codebuddy", "", "", "", "", "/proj", false, WithUnattendedPrompt())
+	assert.Equal(t, 1, strings.Count(req.Prompt, UnattendedNoAskNote), "must not be doubled")
 }

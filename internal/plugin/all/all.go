@@ -21,6 +21,7 @@ import (
 	"clawbench/internal/plugin/stats"
 	"clawbench/internal/plugin/tasks"
 	"clawbench/internal/plugin/terminal"
+	"clawbench/internal/plugin/todo"
 	"clawbench/internal/plugin/webdav"
 	"clawbench/internal/plugin/workflow"
 )
@@ -42,5 +43,6 @@ func RegisterAll(port int) {
 	selfimprove.Register()
 	pdftrans.Register()
 	browser.Register()
+	todo.Register()
 	workflow.Register()
 }

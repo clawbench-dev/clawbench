@@ -132,7 +132,8 @@ func TestGetExecutionResponsePreview_UsesThePinNotTheNewestMessage(t *testing.T)
 // history shows nothing even though the reply sits in the conversation.
 func TestExecuteStreamRunShared_PinsReplyToTheExecution(t *testing.T) {
 	backendName := fmt.Sprintf("test-shared-run-pin-%d", replyPinBackendSeq.Add(1))
-	ai.RegisterBackend(backendName, func() ai.AIBackend { return &oneShotTextBackend{text: "会话内的结论"} })
+	backend := &oneShotTextBackend{text: "会话内的结论"}
+	ai.RegisterBackend(backendName, func() ai.AIBackend { return backend })
 
 	setupSchedulerExecDB(t)
 	origAgents := model.Agents
@@ -164,6 +165,12 @@ func TestExecuteStreamRunShared_PinsReplyToTheExecution(t *testing.T) {
 	require.NotZero(t, res.msgID, "the turn must have persisted its reply")
 	assert.Equal(t, res.msgID, pinnedMessageIDOf(t, execID),
 		"the in-chat turn must pin its reply to the execution that posted the message")
+
+	executeStreamRunShared(context.Background(), LaunchConfig{
+		SessionID: "s-shared-pin", ProjectPath: "/tmp", BackendName: backendName, AgentID: "pin-agent", Message: "hi",
+	})
+	assert.Equal(t, []bool{true, false}, backend.await,
+		"only the task's turn is settled by its reply, so only it waits for background work")
 }
 
 // A run that is still writing must already be pinned to the row it is writing
@@ -285,11 +292,15 @@ var replyPinBackendSeq atomic.Int32
 
 // oneShotTextBackend answers every turn with one text block and a terminal
 // event, which is all a pin test needs.
-type oneShotTextBackend struct{ text string }
+type oneShotTextBackend struct {
+	text  string
+	await []bool // ChatRequest.AwaitBackground of each turn
+}
 
 func (b *oneShotTextBackend) Name() string { return "test-one-shot-text" }
 
-func (b *oneShotTextBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+func (b *oneShotTextBackend) ExecuteStream(_ context.Context, req ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	b.await = append(b.await, req.AwaitBackground)
 	ch := make(chan ai.StreamEvent, 2)
 	ch <- ai.StreamEvent{Type: "content", Content: b.text}
 	ch <- ai.StreamEvent{Type: "done"}

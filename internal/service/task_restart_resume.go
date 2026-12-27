@@ -439,6 +439,7 @@ func (s *Scheduler) runResumedExecution(ctx context.Context, execID int64, task 
 	req := BuildChatRequest(
 		RestartResumePrompt(), sessionID, task.ProjectPath, backendName, task.AgentID,
 		effectiveModel, effectiveThinking, "", task.ProjectPath, false,
+		WithUnattendedPrompt(),
 	)
 	// BuildChatRequest is the interactive builder; a resumed task run is still a
 	// scheduled execution (pi's --no-session and the prompt layers key on it).

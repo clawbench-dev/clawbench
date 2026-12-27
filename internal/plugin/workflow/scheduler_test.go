@@ -9,21 +9,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 本文件覆盖 P2「路由标签」与 P4「并行调度」两块（规格 8.2 / 9.2）。
+// 本文件覆盖 P2「条件走向（交接卡的 routes）」与 P4「并行调度」两块（规格 8.2 / 9.2）。
 
 // ---------------------------------------------------------------------------
-// 路由标签（P2）
+// 条件走向（P2）
 // ---------------------------------------------------------------------------
 
-// routeGraph：a 三条出边——pass→b、need_fix→c、default→d。
+// routeGraph：a 三条出边——e_pass→b（条件提示词）、e_fix→c（条件提示词）、default→d。
 func routeGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
-		node("a", NodeTypeAgent), node("b", NodeTypeAgent),
-		node("c", NodeTypeAgent), node("d", NodeTypeAgent),
+		node("a"), node("b"),
+		node("c"), node("d"),
 	}}
 	g.Edges = []Edge{
-		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"pass"}}},
-		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"need_fix"}}},
+		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
 		{ID: "e_def", From: "a", To: "d", Default: true},
 	}
 	return g.normalized()
@@ -36,13 +36,13 @@ func TestEngine_RouteTagFollowsEdge(t *testing.T) {
 	run := &Run{ID: "rr1", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"a": {Status: NodeSucceeded, Output: "改完了\n<clawbench-route value=\"need_fix\"/>"},
+		"a": handoffOutcome("改完了", "e_fix"),
 	}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunSucceeded, res.status)
-	require.Equal(t, []string{"a", "c"}, exec.called(), "标签 need_fix 必须走 need_fix 边，不走 default")
+	require.Equal(t, []string{"a", "c"}, exec.called(), "交接卡的 routes 命中 e_fix 就走 e_fix 边，不走 default")
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["b"])
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["d"])
 }
@@ -53,83 +53,57 @@ func TestEngine_RouteNoTagFallsBackToDefault(t *testing.T) {
 	g := routeGraph()
 	run := &Run{ID: "rr2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeSucceeded, Output: "没有标签"}}}
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": handoffOutcome("没有写走向")}}
 	e := newFakeEngine(t, run, exec)
 
 	require.Equal(t, RunSucceeded, e.drive(context.Background(), run).status)
-	require.Equal(t, []string{"a", "d"}, exec.called(), "没提交标签走 default")
+	require.Equal(t, []string{"a", "d"}, exec.called(), "交接卡没写 routes 就走 default")
 }
 
 func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
 	useFixtureDB(t)
 
 	// 只有两条 route 边，没有 default：不提交标签 ⇒ 源节点失败，错误列出可用标签。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
-		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"pass"}}},
-		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"need_fix"}}},
+		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
 	}
 	g = g.normalized()
 	run := &Run{ID: "rr3", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeSucceeded, Output: "什么都没说"}}}
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": handoffOutcome("什么都没说")}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunFailed, res.status)
 	require.Contains(t, res.errMsg, "没有命中任何出边")
-	require.Contains(t, res.errMsg, "可用标签：need_fix, pass", "按字母序列出全部可用标签")
+	require.Contains(t, res.errMsg, "带条件提示词的出边：e_pass, e_fix")
 	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"], "没命中出边的成功节点改判失败")
 	errText := nodeErrorOf(t, "rr3", "a")
-	require.Contains(t, errText, "need_fix, pass")
+	require.Contains(t, errText, "e_pass, e_fix")
 }
 
-func TestEngine_RouteStrayTagIsPointed(t *testing.T) {
+func TestEngine_RouteNoMatchStillFails(t *testing.T) {
 	useFixtureDB(t)
 
 	g := routeGraph()
-	// 去掉 default，提交一个不在任何边上的标签。
+	// 去掉 default，提交一个不命中任何边的值。
 	g.Edges = g.Edges[:2]
 	run := &Run{ID: "rr4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"a": {Status: NodeSucceeded, Output: `<clawbench-route value="approved"/>`},
+		"a": handoffOutcome("approved", "e_not_an_edge"),
 	}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "提交的标签不在可用列表里：approved")
-}
-
-func TestParseRoutes_QuoteVariants(t *testing.T) {
-	tests := []struct {
-		in   string
-		want []string
-	}{
-		{`ok <clawbench-route value="pass"/>`, []string{"pass"}},
-		{`ok <clawbench-route value='pass'/>`, []string{"pass"}},
-		{`ok <clawbench-route value=pass/>`, []string{"pass"}},
-		{`<clawbench-route  value = "a" />`, []string{"a"}},
-		{"正文 <clawbench-route value=\"a\"/><clawbench-route value=\"b\"/> <clawbench-route value=\"a\"/>", []string{"a", "b"}},
-		{`没有标签`, nil},
-		{`<clawbench-route/>`, nil},
-	}
-	for _, tt := range tests {
-		require.Equal(t, tt.want, parseRoutes(tt.in), tt.in)
-	}
-}
-
-func TestStripRouteTags(t *testing.T) {
-	in := "结论如下\n\n<clawbench-route value=\"pass\"/>\n"
-	require.Equal(t, "结论如下", stripRouteTags(in))
-	require.Equal(t, "只有正文", stripRouteTags("只有正文 <clawbench-route value=\"pass\"/>"))
-	// 不完整标签也不能漏给用户。
-	require.Equal(t, "正文", stripRouteTags("正文 <clawbench-route value=\"pas"))
-	require.Equal(t, "原样", stripRouteTags("原样"), "没有标签的正文一个字都不动")
+	require.Contains(t, res.errMsg, "没有命中任何出边")
 }
 
 func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
+	useFixtureDB(t)
 	g := routeGraph()
 	run := &Run{ID: "rr5", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
 	e := newEngine(run, "/tmp/proj", "sess")
@@ -137,56 +111,71 @@ func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
 
 	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
 	require.NoError(t, err)
-	require.Contains(t, prompt, "可选标签：pass / need_fix")
-	require.Contains(t, prompt, `<clawbench-route value="pass"/>`)
+	require.Contains(t, prompt, "e_pass：通过时")
+	require.Contains(t, prompt, "e_fix：需要修改时")
+	require.Contains(t, prompt, `"card":"handoff"`)
 
-	// 叶子节点没有 route 出边：不长说明。
+	// 叶子节点没有条件出边：仍有交接卡说明，但不列边。
 	leaf, err := e.buildNodePrompt(run, e.nodeByID["b"], &run.State)
 	require.NoError(t, err)
-	require.NotContains(t, leaf, "可选标签")
+	require.Contains(t, leaf, `"card":"handoff"`)
+	require.NotContains(t, leaf, "e_pass")
 }
 
+// 交接卡说明必须把两件事说死（否则模型把成品写正文、卡里只放梗概，下一步
+// 拿到的就只有梗概）：
+//   - 下一步唯一能看到的是卡里的 handoff（看不到回复正文），要交的东西必须
+//     完整写进 handoff；
+//   - 要交接时正文尽量简短；想跟用户聊天 / 澄清时不用写交接卡，正文让用户
+//     看懂就行。
+func TestHandoffInstruction_SaysNextStepSeesOnlyTheCard(t *testing.T) {
+	note := handoffInstruction(routeSpec{})
+	require.Contains(t, note, "下一步唯一能看到的")
+	require.Contains(t, note, "看不到你的回复正文")
+	require.Contains(t, note, "必须**完整**写进 handoff")
+	require.Contains(t, note, "不要只写摘要、大纲")
+	require.Contains(t, note, "正文尽量简短")
+	require.Contains(t, note, "不用写交接卡")
+	require.Contains(t, note, `"card":"handoff"`, "示例块仍在")
+
+	// 催卡那句同样提醒「下一步只看卡」。
+	nudge := handoffNudgeText()
+	require.Contains(t, nudge, "只能看到 handoff 里的内容")
+	require.Contains(t, nudge, "完整写进 handoff")
+}
+
+// 用户提示词里只是举例提到 "card":"handoff" 不算已经教过模型：引擎的交接卡
+// 说明照常追加；但条件边对照表只追加一次。
 func TestBuildPrompt_DoesNotDoubleInject(t *testing.T) {
+	useFixtureDB(t)
 	g := routeGraph()
-	g.Nodes[0].Prompt = `做评审，末尾输出 <clawbench-route value="pass"/> 或 <clawbench-route value="need_fix"/>`
+	g.Nodes[0].Prompt = "做评审，末尾写 handoff 卡：\n" + `{"card":"handoff","data":{"handoff":"..."}}`
 	run := &Run{ID: "rr6", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
 	e := newEngine(run, "/tmp/proj", "sess")
 	run.State.ensure()
 
 	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
 	require.NoError(t, err)
-	require.Equal(t, 0, stringsCount(prompt, "可选标签："), "用户提示词里已经写了标签格式就不再追加")
-	require.Equal(t, 2, stringsCount(prompt, "<clawbench-route"), "只有用户自己写的那两处")
+	require.Equal(t, 1, stringsCount(prompt, "完成这一步后，在回复末尾写一张 handoff 交接卡"), "引擎的说明照常追加（判重只认引擎自己的哨兵）")
+	require.Equal(t, 1, stringsCount(prompt, "e_pass：通过时"), "条件边对照表在")
+	// 再注一次不重复。
+	require.Equal(t, prompt, injectHandoffNote(prompt, e.routeLabels("a")))
 }
 
-func TestCleanNodeOutput_StripsMessageAndParsesRoutes(t *testing.T) {
-	db := useFixtureDB(t)
-	quietStreams(t)
-
-	// 落一条带标签的助手消息，模拟 RunTurn 定稿后的形状。
-	_, err := db.Exec(`CREATE TABLE chat_history (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
-		content TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-	require.NoError(t, err)
-	// 用真实落库形状（对象信封 + metadata）：裸数组曾经让解析失败，标签
-	// 永远删不掉、路由也匹配不上。
-	content := `{"blocks":[{"type":"text","text":"改完了\n<clawbench-route value=\"need_fix\"/>"}],"metadata":{"model":"mock-pro"}}`
-	res, err := db.Exec(`INSERT INTO chat_history (session_id, content) VALUES ('s', ?)`, content)
-	require.NoError(t, err)
-	msgID, err := res.LastInsertId()
-	require.NoError(t, err)
-
-	run := &Run{ID: "rr7", Snapshot: routeGraph().normalized()}
+// 用户自己教过模型写交接卡（写了引擎的哨兵句）时，说明不追加，但条件边对照表
+// 不能缺——否则条件边永远命中不了。
+func TestInjectHandoffNote_KeepsRouteTableWhenUserWroteNote(t *testing.T) {
+	useFixtureDB(t)
+	g := routeGraph()
+	run := &Run{ID: "rr7", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
 	e := newEngine(run, "/tmp/proj", "sess")
-	out := e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: "改完了\n<clawbench-route value=\"need_fix\"/>", MsgID: msgID})
-	require.Equal(t, []string{"need_fix"}, out.Routes)
-	require.Equal(t, "改完了", out.Output)
+	run.State.ensure()
 
-	var got string
-	require.NoError(t, db.QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&got))
-	require.NotContains(t, got, "clawbench-route", "落库正文里的标签必须被删掉")
-	require.Contains(t, got, "改完了")
-	require.Contains(t, got, `"metadata"`, "改写块列表不能丢掉 metadata")
+	userPrompt := "按这个格式写交接卡。\n" + handoffNoteSentinel + "（见下）"
+	got := injectHandoffNote(userPrompt, e.routeLabels("a"))
+	require.Equal(t, 1, stringsCount(got, handoffNoteSentinel), "用户已写说明，引擎不再追加")
+	require.Contains(t, got, "e_pass：通过时", "条件边对照表必须补上")
+	require.Contains(t, got, "e_fix：需要修改时")
 }
 
 // ---------------------------------------------------------------------------
@@ -224,8 +213,8 @@ func (s *sleepExec) run(ctx context.Context, st nodeStart) nodeOutcome {
 // fanGraph：入口 a → b/c/d 三条并行分支 → 汇聚 e。
 func fanGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
-		node("s", NodeTypeScript), node("b", NodeTypeScript), node("c", NodeTypeScript),
-		node("d", NodeTypeScript), node("e", NodeTypeScript),
+		node("s"), node("b"), node("c"),
+		node("d"), node("e"),
 	}}
 	// s → b、s → c、s → d，然后 b/c/d → e（三路并行后汇聚）。
 	g.Edges = []Edge{
@@ -247,10 +236,12 @@ func newSleepRun(t *testing.T, id string) (*Run, *sleepExec) {
 	return run, &sleepExec{d: 150 * time.Millisecond}
 }
 
-// spawnFake 把 sleepExec 接到引擎上（引擎按 script 节点执行，真实执行器会跑
-// shell；这里整体换掉 execute）。
+// spawnFake 把 sleepExec 接到引擎上（整体换掉 execute，不碰真实 AI 后端）。
 func spawnFake(t *testing.T, run *Run, fn func(context.Context, nodeStart) nodeOutcome, concurrency int) *engine {
 	t.Helper()
+	// 并发 / 调度用例看的是「怎么调度」，不是「什么时候停下来等人」；交互模式
+	// 会停在每个节点的流转确认点（由 newInteractiveEngine 的用例专门验证）。
+	run.Unattended = true
 	e := newEngine(run, "/tmp/proj", "sess-run")
 	e.execute = fn
 	e.concurrency = concurrency

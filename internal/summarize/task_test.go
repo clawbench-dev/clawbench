@@ -233,27 +233,26 @@ func TestExtractLastAnswerFromBlocks_IgnoresWhitespaceOnlyText(t *testing.T) {
 }
 
 // ExtractLastAnswerFromBlocks is a PURE text extractor: it must NOT strip
-// group-chat protocol tags. Stripping is a session-level policy applied by
-// service.AssistantConclusion (only group timelines carry tags). Stripping
-// here truncated ordinary single-chat replies that merely DISCUSS the tag
-// syntax — an unclosed literal `<clawbench-mention` in prose dropped the whole
-// tail of the summary (regression: message 58879).
+// group-chat protocol blocks. Stripping is a session-level policy applied by
+// service.AssistantConclusion (only group timelines carry blocks). Stripping
+// here truncated ordinary single-chat replies that merely DISCUSS the block
+// syntax in prose (regression: message 58879).
 func TestExtractLastAnswerFromBlocks_PreservesProtocolTags(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "公开表态 <clawbench-mention targets=\"A\" private>只有A能看到的秘密</clawbench-mention> 结束"},
+		{Type: "text", Text: "公开表态 " + gmPriv("只有A能看到的秘密", "A") + " 结束"},
 	}
 	got := ExtractLastAnswerFromBlocks(blocks)
 	// The extractor keeps the text verbatim; the caller gates the stripping.
 	assert.Contains(t, got, "公开表态")
 	assert.Contains(t, got, "结束")
-	assert.Contains(t, got, "<clawbench-mention")
+	assert.Contains(t, got, "```cb-schedule")
 }
 
 // A single-chat reply that merely MENTIONS the tag syntax in prose (an unclosed
 // literal tag) must survive extraction intact — the exact 58879 regression.
 func TestExtractLastAnswerFromBlocks_UnclosedLiteralTagSurvives(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "用户的消息里写 `<clawbench-mention private>` 不会被落库。后面的内容必须保留。"},
+		{Type: "text", Text: "用户的消息里写一个 ```cb-schedule 块（举例）不会被落库。后面的内容必须保留。"},
 	}
 	got := ExtractLastAnswerFromBlocks(blocks)
 	assert.Contains(t, got, "后面的内容必须保留")

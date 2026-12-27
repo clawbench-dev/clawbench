@@ -95,7 +95,7 @@ func TestGetConversationIndex_FallsBackWhenPreviewMissing(t *testing.T) {
 }
 
 func TestChatMessagePreview_GroupStripsPrivateMentions(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"公开内容 <clawbench-mention targets=\"A\" private>SECRET</clawbench-mention>"}]}`
+	content := jsonContent(t, "公开内容 "+gmPriv("SECRET", "A"))
 
 	groupPreview := ChatMessagePreview(content, true)
 	assert.Contains(t, groupPreview, "公开内容")

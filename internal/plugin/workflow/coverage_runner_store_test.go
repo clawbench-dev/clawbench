@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,67 +15,6 @@ import (
 
 // coverage_runner_store_test.go 覆盖 runner / stream / cards / naming / store /
 // dbio / types 的剩余分支。
-
-func TestRunner_ScriptNodeOutcomes(t *testing.T) {
-	useFixtureDB(t)
-	quietStreamsAll(t)
-	run := &Run{ID: "r", WorkflowID: "wf", Snapshot: scriptGraph("a"), SessionID: "sess"}
-	e := newEngine(run, t.TempDir(), "sess")
-
-	// 成功。
-	out := e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "echo hello-run", TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeSucceeded, out.Status)
-	require.Contains(t, out.Output, "hello-run")
-
-	// 失败（退出码非 0 + stderr）。Windows 下回退到 cmd.exe，语法不同。
-	failScript := "echo bad >&2; exit 3"
-	timeoutScript := "sleep 3"
-	if runtime.GOOS == "windows" {
-		failScript = "echo bad 1>&2 & exit 3"
-		timeoutScript = "ping -n 4 127.0.0.1 >nul"
-	}
-	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: failScript, TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "脚本退出码 3")
-	require.Contains(t, out.Error, "bad")
-
-	// 取消。
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	out = e.runScriptNode(ctx, nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "echo never", TimeoutSec: 5},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "取消")
-
-	// 超时。
-	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: timeoutScript, TimeoutSec: 1},
-		RunSessionID: "sess", ProjectPath: t.TempDir(),
-	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "脚本超时")
-
-	// python 包装（没有 python3 的环境跳过；Windows 的 cmd.exe 回退没有
-	// heredoc，python 包装只在 POSIX shell 下可用）。
-	if runtime.GOOS != "windows" {
-		if _, err := exec.LookPath("python3"); err == nil {
-			out = e.runScriptNode(context.Background(), nodeStart{
-				Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "python", Script: "print('py-ok')", TimeoutSec: 10},
-				RunSessionID: "sess", ProjectPath: t.TempDir(),
-			})
-			require.Equal(t, NodeSucceeded, out.Status, "error=%s", out.Error)
-			require.Contains(t, out.Output, "py-ok")
-		}
-	}
-}
 
 func TestRunner_AgentNode(t *testing.T) {
 	useWorkflowRunDB(t)
@@ -92,7 +29,7 @@ func TestRunner_AgentNode(t *testing.T) {
 	e := newEngine(run, project, "sess_run")
 
 	// 专家不存在。
-	out := e.executeNode(context.Background(), nodeStart{
+	out := e.runAgentNode(context.Background(), nodeStart{
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "missing", TimeoutSec: 5},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流",
 	})
@@ -100,7 +37,7 @@ func TestRunner_AgentNode(t *testing.T) {
 	require.Contains(t, out.Error, "专家不存在")
 
 	// 专家存在但后端创建失败：整条 agent 路径走通到失败结果。
-	out = e.executeNode(context.Background(), nodeStart{
+	out = e.runAgentNode(context.Background(), nodeStart{
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-auto", Prompt: "做", TimeoutSec: 10},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流", Interactive: true, AutoApprove: true,
 	})
@@ -162,15 +99,19 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	useWorkflowRunDB(t)
 	_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s1', 1, 'workflow', 't')`)
 	require.NoError(t, err)
+	// 一次执行一条会话：节点那条用户消息落在**节点会话**自己身上，运行会话里
+	// 只有系统行、普通用户行与卡片。
+	_, err = writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES ('ns1', 1, 'workflow', 't', 'workflow_node')`)
+	require.NoError(t, err)
 	project := newProjectDir(t)
 	defaultSystemMessage(project, "s1", "系统消息")
 	defaultUserMessage(project, "s1", "用户消息")
-	defaultNodeUserMessage(project, "s1", "speaker", "节点消息")
-	_, err = defaultCardMessage(project, "s1", model.ContentBlock{Type: "tool_use", Name: confirmToolName, ID: "c1"})
-	require.NoError(t, err)
+	defaultNodeUserMessage(project, "s1", "ns1", "节点消息")
 	var n int
 	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 's1'`).Scan(&n))
-	require.GreaterOrEqual(t, n, 4)
+	require.GreaterOrEqual(t, n, 2)
+	require.NoError(t, readDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = 'ns1'`).Scan(&n))
+	require.Equal(t, 1, n, "节点追问的消息落在节点会话里")
 
 	// 空文本不写。
 	emitUser(project, "s1", "")
@@ -181,9 +122,7 @@ func TestStream_DefaultMessagesSuccessAndFailure(t *testing.T) {
 	project2 := newProjectDir(t)
 	defaultSystemMessage(project2, "s2", "x")
 	defaultUserMessage(project2, "s2", "x")
-	defaultNodeUserMessage(project2, "s2", "sp", "x")
-	_, err = defaultCardMessage(project2, "s2", model.ContentBlock{Type: "tool_use"})
-	require.Error(t, err)
+	defaultNodeUserMessage(project2, "s2", "nsp", "x")
 }
 
 func TestStream_TextHelpers(t *testing.T) {
@@ -192,7 +131,7 @@ func TestStream_TextHelpers(t *testing.T) {
 	streamHooks.system = func(_, _, text string) { mu.WriteString(text + "\n") }
 	t.Cleanup(func() { streamHooks = old })
 
-	g := scriptGraph("a", "b")
+	g := agentGraph("a", "b")
 	run := &Run{ID: "r", Snapshot: g, SessionID: "sess"}
 	e := newEngine(run, "/tmp/p", "sess")
 	require.Equal(t, 1, e.stepIndex("a"))
@@ -200,7 +139,7 @@ func TestStream_TextHelpers(t *testing.T) {
 	nilIdx := &engine{}
 	require.Equal(t, 0, nilIdx.stepIndex("a"))
 
-	require.Equal(t, "脚本", agentDisplay(""))
+	require.Equal(t, "未选专家", agentDisplay(""))
 	withTestAgents(t, &model.Agent{ID: "named", Name: "有名"})
 	require.Equal(t, "有名", agentDisplay("named"))
 	require.Equal(t, "fallback-id", agentDisplay("fallback-id"))
@@ -209,114 +148,64 @@ func TestStream_TextHelpers(t *testing.T) {
 	e.streamSkipped(run, e.nodeByID["a"])
 	e.streamEdgeTaken(run, e.nodeByID["a"], &Edge{ID: "edge1"}, e.nodeByID["b"])
 	e.streamEdgeTaken(run, e.nodeByID["a"], &Edge{ID: "edge1", Label: "标签"}, e.nodeByID["b"])
-	e.streamScriptMessage(nodeStart{Node: Node{Name: "脚本甲"}, RunSessionID: "sess"}, -1, "超时了")
-	e.streamScriptMessage(nodeStart{Node: Node{Name: "脚本甲"}, RunSessionID: "sess"}, 0, "输出摘要")
 	e.streamRunEnd(run, "结束")
 	e.streamSkippedNode("ghost")
 
 	text := mu.String()
-	require.Contains(t, text, "第 1 步 · a · 脚本")
+	require.Contains(t, text, "第 1 步 · a · claude")
 	require.Contains(t, text, "已跳过（分支未选中）")
 	require.Contains(t, text, "「a」走「edge1」→「b」")
 	require.Contains(t, text, "「a」走「标签」→「b」")
-	require.Contains(t, text, "脚本「脚本甲」未正常结束")
-	require.Contains(t, text, "超时了")
-	require.Contains(t, text, "脚本「脚本甲」退出码 0")
-	require.Contains(t, text, "输出摘要")
 	require.Contains(t, text, "结束")
 }
 
-func TestCards_DefaultFindUpdateAndResultBranches(t *testing.T) {
+func TestCards_HandoffFromMessageBranches(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 
-	block := model.ContentBlock{
-		Type: "tool_use", Name: confirmToolName, ID: "wfconfirm_a",
-		Input: map[string]any{"runId": "r1", "nodeId": "a", "title": "t", "preview": "p", "rejectTo": "s"},
-	}
-	content, err := marshalBlocks([]model.ContentBlock{{Type: "text", Text: "前言"}, block}, "")
-	require.NoError(t, err)
-	_, err = writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'user', 'workflow', '用户消息', 0)`)
+	// 正常：消息里有一张 handoff 卡，handoffFromMessage 能取到它。
+	content, err := marshalBlocks([]model.ContentBlock{
+		{Type: "text", Text: "前言"},
+		handoffBlock("card-9", "交接内容", "e1"),
+	}, "")
 	require.NoError(t, err)
 	res, err := writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'assistant', 'workflow', ?, 0)`, content)
 	require.NoError(t, err)
 	msgID64, _ := res.LastInsertId()
+
+	h := handoffFromMessage("sess_card", msgID64)
+	require.NotNil(t, h)
+	require.Equal(t, "card-9", h.CardID)
+	require.Equal(t, "交接内容", h.Content)
+	require.Equal(t, []string{"e1"}, h.Routes)
+	require.Equal(t, "sess_card", h.SessionID)
+
+	// 坏内容 / 没卡 / 别的会话 / 空 id：取不到（不 panic）。
 	_, err = writeExec(`INSERT INTO chat_history (project_id, session_id, role, backend, content, streaming) VALUES (1, 'sess_card', 'assistant', 'workflow', 'not json', 0)`)
 	require.NoError(t, err)
-
-	// 跳过 user 行、跳过坏内容，找到卡片块下标 1。
-	gotID, idx, gotContent, ok := defaultFindCardMessage("sess_card", "a")
-	require.True(t, ok)
-	require.Equal(t, msgID64, gotID)
-	require.Equal(t, 1, idx)
-	require.Contains(t, gotContent, "nodeId")
-	_, _, _, ok = defaultFindCardMessage("sess_card", "other")
-	require.False(t, ok)
-
-	// findCardInContent 的各分支。
-	_, ok = findCardInContent("not json", "a")
-	require.False(t, ok)
-	noName, _ := marshalBlocks([]model.ContentBlock{{Type: "text", Text: "x"}, {Type: "tool_use", Name: confirmToolName}}, "")
-	_, ok = findCardInContent(noName, "a")
-	require.False(t, ok)
-	_, ok = findCardInContent(content, "other")
-	require.False(t, ok)
-
-	// writeConfirmResult 走默认接缝：定位卡片并写回结果。
-	run := &Run{ID: "r1", SessionID: "sess_card"}
-	writeConfirmResult(run, "a", "approve", "ok")
-	var after string
-	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID64).Scan(&after))
-	blocks, ok := parseContentBlocks(after)
-	require.True(t, ok)
-	require.True(t, blocks[1].Done)
-	require.Contains(t, blocks[1].Output, `"action":"approve"`)
-
-	// defaultUpdateMessageContent 写回。
-	require.NoError(t, defaultUpdateMessageContent(int(msgID64), "新内容"))
-	var stored string
-	require.NoError(t, readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID64).Scan(&stored))
-	require.Equal(t, "新内容", stored)
-
-	// 找不到卡片 / 内容坏 / 下标越界 / 更新失败：只告警或直接返回。
-	writeConfirmResult(run, "ghost", "approve", "")
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 0, "not json", true }
-	writeConfirmResult(run, "a", "approve", "")
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 5, content, true }
-	writeConfirmResult(run, "a", "approve", "")
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 1, 1, content, true }
-	cardHooks.updateMessageContent = func(int, string) error { return errNotFound }
-	writeConfirmResult(run, "a", "approve", "")
-
-	// routeTargetName。
-	require.Equal(t, "s", routeTargetName(confirmGraph("s", 2), "a"))
-	require.Equal(t, "", routeTargetName(confirmGraph("", 2), "a"))
-	require.Equal(t, "", routeTargetName(confirmGraph("s", 2), "ghost"))
-	require.Equal(t, "missing-target", routeTargetName(confirmGraph("missing-target", 2), "a"))
+	require.Nil(t, handoffFromMessage("sess_card", msgID64+1))
+	require.Nil(t, handoffFromMessage("sess_card", 0))
+	require.Nil(t, handoffFromMessage("sess_card", 999999))
+	require.Nil(t, handoffFromMessage("other_sess", msgID64))
 }
 
 func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{
 		{ID: "a", Type: NodeTypeAgent, Name: "写", Prompt: "写点东西"},
-		{ID: "b", Type: NodeTypeScript, Name: "存", Script: "echo hi"},
+		{ID: "b", Type: NodeTypeAgent, Name: "存", Prompt: "存起来"},
 	}}
 	g.Edges = []Edge{
 		{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "如果成功"}, Label: "成功"},
-		{ID: "e2", From: "b", To: "a", When: WhenFailure, Condition: Condition{Type: ConditionRoute, Values: []string{"x", "y"}}},
+		{ID: "e2", From: "b", To: "a", When: WhenFailure, Condition: Condition{Type: ConditionPrompt, Prompt: "x 或 y"}},
 	}
 	wf := &Workflow{Name: "流", Description: " 描述 ", Graph: g.normalized()}
 	text := workflowDefinitionText(wf)
 	require.Contains(t, text, "名称：流")
 	require.Contains(t, text, "描述：描述")
 	require.Contains(t, text, "专家步骤")
-	require.Contains(t, text, "脚本步骤")
+	require.Contains(t, text, "存起来")
 	require.Contains(t, text, "条件：如果成功")
-	require.Contains(t, text, "标签：x/y")
+
 	require.Contains(t, text, "名称：成功")
 
 	w := httptest.NewRecorder()
@@ -325,13 +214,32 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// 自动命名优先参考用户第一次运行时的输入：按 started_at 取最早那条非空的。
+func TestFirstRunInput(t *testing.T) {
+	useFixtureDB(t)
+
+	require.Equal(t, "", firstRunInput("wf_none"), "没跑过的流程没有首次输入")
+
+	g := lineGraph("a").normalized()
+	runs := []*Run{
+		{ID: "r2", WorkflowID: "wf_in", Snapshot: g, Input: "第二次输入", Status: RunSucceeded, StartedAt: "2026-01-02T00:00:00Z"},
+		{ID: "r0", WorkflowID: "wf_in", Snapshot: g, Input: "   ", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:00Z"},
+		{ID: "r1", WorkflowID: "wf_in", Snapshot: g, Input: " 第一次输入 ", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:01Z"},
+		{ID: "r3", WorkflowID: "wf_empty", Snapshot: g, Input: "", Status: RunSucceeded, StartedAt: "2026-01-01T00:00:00Z"},
+	}
+	for _, r := range runs {
+		require.NoError(t, insertRun(r))
+	}
+	require.Equal(t, "第一次输入", firstRunInput("wf_in"))
+	require.Equal(t, "", firstRunInput("wf_empty"), "每次都留空时退回流程定义")
+}
+
 func TestTypesAndDBIO(t *testing.T) {
 	require.True(t, RunSucceeded.IsTerminal())
 	require.True(t, RunFailed.IsTerminal())
 	require.True(t, RunCancelled.IsTerminal())
 	require.False(t, RunRunning.IsTerminal())
 	require.True(t, RunWaitingInput.IsWaiting())
-	require.True(t, RunWaitingApproval.IsWaiting())
 	require.False(t, RunRunning.IsWaiting())
 	require.True(t, RunPaused.IsPaused())
 	require.False(t, RunRunning.IsPaused())
@@ -345,7 +253,6 @@ func TestTypesAndDBIO(t *testing.T) {
 	require.False(t, NodeStatus("").Exists())
 	require.True(t, NodeRunning.CanWriteBack())
 	require.True(t, NodeWaitingInput.CanWriteBack())
-	require.True(t, NodeWaitingApproval.CanWriteBack())
 	require.False(t, NodeSucceeded.CanWriteBack())
 
 	ge := &GraphError{Msg: "msg"}
@@ -457,9 +364,9 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.Nil(t, wfMissing)
 
 	// 节点记录：各种查询/更新。
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "script", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns1"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "script", Iteration: 0, ExecSeq: 1, Status: NodeSucceeded, SessionID: "ns2", Output: "结果"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "script", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns3"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns1"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 0, ExecSeq: 1, Status: NodeSucceeded, SessionID: "ns2", Output: "结果"}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 0, ExecSeq: 0, Status: NodeRunning, SessionID: "ns3"}))
 
 	require.NoError(t, updateRunNodePrompt("", 0, "x")) // 不命中也是 no-op
 	var firstID string
@@ -481,12 +388,6 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, row)
 
-	iter0 := 0
-	row, err = nodeRowWithSession("r1", "a", &iter0)
-	require.NoError(t, err)
-	require.NotNil(t, row)
-	require.Equal(t, 1, row.ExecSeq)
-
 	sids, err := allNodeSessions("r1")
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"ns2", "ns-new", "ns3"}, sids)
@@ -495,21 +396,39 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, withSession, 2, "只返回未结束状态的节点")
 
-	// markNodesStale / resetNodesPending 空切片与非空。
-	require.NoError(t, markNodesStale("r1", nil, 0))
-	require.NoError(t, resetNodesPending("r1", nil, 0))
-	require.NoError(t, markNodesStale("r1", []string{"a"}, 0))
-	stale, _ := latestRunNode("r1", "a", 0)
-	require.Equal(t, NodeStale, stale.Status)
-	require.NoError(t, resetNodesPending("r1", []string{"a"}, 0))
-	pending, _ := latestRunNode("r1", "a", 0)
-	require.Equal(t, NodeStale, pending.Status, "stale 行不被回退成 pending")
+	// resetNodesPending 空切片与非空。
+	require.NoError(t, resetNodesPending("r1", nil))
+	require.NoError(t, resetNodesPending("r1", []string{"a"}))
+	// a 的第 0 轮最新一条是 succeeded：成功的记录不被打回 pending。
+	succeeded, _ := latestRunNode("r1", "a", 0)
+	require.Equal(t, NodeSucceeded, succeeded.Status, "已成功的记录不回 pending")
+	require.NoError(t, resetNodesPending("r1", []string{"b"}))
+	pending, _ := latestRunNode("r1", "b", 0)
+	require.Equal(t, NodePending, pending.Status, "未结束的记录回 pending")
+
+	// 批量按各自轮次重置：只改到指定 (node, iteration)，且不广播（随后的
+	// updateRun / setRunStatusIf 才发一次）。
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 2, ExecSeq: 0, Status: NodeRunning}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 1, ExecSeq: 1, Status: NodeInterrupted}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 0, ExecSeq: 2, Status: NodeRunning}))
+	changed, err := resetNodesPendingByIteration("r1", []nodeIteration{{nodeID: "a", iteration: 2}, {nodeID: "b", iteration: 1}})
+	require.NoError(t, err)
+	require.True(t, changed)
+	rowA2, _ := latestRunNode("r1", "a", 2)
+	require.Equal(t, NodePending, rowA2.Status)
+	rowB1, _ := latestRunNode("r1", "b", 1)
+	require.Equal(t, NodePending, rowB1.Status)
+	rowB0, _ := latestRunNode("r1", "b", 0)
+	require.Equal(t, NodeRunning, rowB0.Status, "轮次不在清单里的记录不动")
+	changed, err = resetNodesPendingByIteration("r1", nil)
+	require.NoError(t, err)
+	require.False(t, changed)
 
 	// 取消/暂停收尾。
-	markRunningNodesFailed("r1")
+	markRunningNodesFailed("r1", "已取消")
 	rowB, _ := latestRunNode("r1", "b", 0)
 	require.Equal(t, NodeFailed, rowB.Status)
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "script", Status: NodeRunning}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "agent", Status: NodeRunning}))
 	resetRunningNodesPending("r1")
 	rowC, _ := latestRunNode("r1", "c", 0)
 	require.Equal(t, NodePending, rowC.Status)
@@ -553,7 +472,7 @@ func (staleNoRowsResult) RowsAffected() (int64, error) { return 0, nil }
 func TestStore_MarkRunningRunsInterrupted(t *testing.T) {
 	useFixtureDB(t)
 	require.NoError(t, insertRun(&Run{ID: "r_int", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "script", Status: NodeWaitingApproval}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput}))
 	n, err := markRunningRunsInterrupted()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)

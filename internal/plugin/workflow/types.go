@@ -25,12 +25,11 @@ import (
 // GraphVersion 是 graph_json 的版本号。目前只有 1。
 const GraphVersion = 1
 
-// NodeType 是节点类型。只有两种。
+// NodeType 是节点类型。只有一种：专家节点。
 type NodeType string
 
 const (
-	NodeTypeAgent  NodeType = "agent"
-	NodeTypeScript NodeType = "script"
+	NodeTypeAgent NodeType = "agent"
 )
 
 // EdgeWhen 是边对源节点结果的要求。
@@ -47,7 +46,6 @@ type ConditionType string
 
 const (
 	ConditionNone   ConditionType = "none"
-	ConditionRoute  ConditionType = "route"
 	ConditionPrompt ConditionType = "prompt"
 )
 
@@ -75,28 +73,30 @@ type Node struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	ModeID         string `json:"modeId,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
-	AllowQuestion  bool   `json:"allowQuestion,omitempty"`
-	// Clarify 让入口节点在运行开始时先跟用户聊清楚（规格 9.5.1）：
-	// 可以连续追问，聊够了输出结束标记才往下走；定时触发时自动失效。
-	Clarify bool `json:"clarify,omitempty"`
 
-	// script 节点。
-	ScriptLanguage string `json:"scriptLanguage,omitempty"`
-	Script         string `json:"script,omitempty"`
+	// AllowQuestion 是节点级「允许提问」开关（缺省 = 开，见 nodeAllowsQuestion）。
+	// 只在交互式运行下生效；无人值守是最高约束，一律不许提问。
+	AllowQuestion *bool `json:"allowQuestion,omitempty"`
+
+	// ConfirmBeforeHandoff 是节点级「交接前问我」开关（缺省 = 关，见
+	// nodeConfirmsHandoff）。开着：交互式运行下 AI 写出交接卡后停下来，等用户点
+	// 「提交到下一步」；关着：卡片自动算已提交、直接往下走。无人值守时不问（最高约束）。
+	ConfirmBeforeHandoff *bool `json:"confirmBeforeHandoff,omitempty"`
 
 	// 通用执行参数。0 表示「用默认值」，见 normalize。
 	MaxRetries    int `json:"maxRetries,omitempty"`
 	RetryDelaySec int `json:"retryDelaySec,omitempty"`
 	TimeoutSec    int `json:"timeoutSec,omitempty"`
-
-	Confirm ConfirmConfig `json:"confirm"`
 }
 
-// ConfirmConfig 是节点上的确认点开关。
-type ConfirmConfig struct {
-	Enabled    bool   `json:"enabled"`
-	RejectTo   string `json:"rejectTo,omitempty"`
-	MaxReworks int    `json:"maxReworks,omitempty"`
+// nodeAllowsQuestion 报告节点级「允许提问」是否打开（缺省 = 开）。
+func nodeAllowsQuestion(n Node) bool {
+	return n.AllowQuestion == nil || *n.AllowQuestion
+}
+
+// nodeConfirmsHandoff 报告节点级「交接前问我」是否打开（缺省 = 关）。
+func nodeConfirmsHandoff(n Node) bool {
+	return n.ConfirmBeforeHandoff != nil && *n.ConfirmBeforeHandoff
 }
 
 // Edge 是从 From 到 To 的连线。
@@ -114,11 +114,9 @@ type Edge struct {
 // Condition 是边的附加条件。
 //
 //	none   — 无附加条件
-//	route  — 旧版「标签匹配」，保留兼容；新配置不再产生
-//	prompt — 条件提示词：用户写一句白话条件，引擎仍用隐藏标签让模型选择走向
+//	prompt — 条件提示词：用户写一句白话条件，引擎用隐藏的边 id 让模型选择走向
 type Condition struct {
 	Type   ConditionType `json:"type"`
-	Values []string      `json:"values,omitempty"`
 	Prompt string        `json:"prompt,omitempty"`
 }
 
@@ -128,7 +126,6 @@ const (
 	DefaultRetryDelaySec = 2
 	DefaultTimeoutSec    = 1800
 	DefaultMaxLoops      = 3
-	DefaultMaxReworks    = 2
 
 	MaxRetriesLimit    = 5
 	MaxRetryDelaySec   = 60
@@ -136,7 +133,6 @@ const (
 	MaxTimeoutSec      = 7200
 	MinMaxLoops        = 1
 	MaxMaxLoops        = 20
-	MaxMaxReworks      = 5
 	MaxNodesPerGraph   = 50
 	MaxEdgesPerGraph   = 100
 	DefaultConcurrency = 3
@@ -144,11 +140,6 @@ const (
 
 // normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
 func (n Node) normalize() Node {
-	// 旧的「先聊清楚再开工」开关已并入「允许提问」：兼容老图，统一按允许提问
-	// 处理；保留 Clarify 标记只为让定时触发仍按旧行为跳过等待（见 engine.launch）。
-	if n.Clarify {
-		n.AllowQuestion = true
-	}
 	if n.MaxRetries < 0 {
 		n.MaxRetries = DefaultMaxRetries
 	}
@@ -157,9 +148,6 @@ func (n Node) normalize() Node {
 	}
 	if n.TimeoutSec == 0 {
 		n.TimeoutSec = DefaultTimeoutSec
-	}
-	if n.Confirm.MaxReworks == 0 {
-		n.Confirm.MaxReworks = DefaultMaxReworks
 	}
 	return n
 }
@@ -225,15 +213,20 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
-	"allowQuestion", "clarify", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
-	"timeoutSec", "confirm",
+	"allowQuestion", "confirmBeforeHandoff",
+	"maxRetries", "retryDelaySec", "timeoutSec",
 }
+
+// retiredNodeKeys 是已经从节点上删掉、但老流程的 graph_json 里还存着的键。
+// 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
+//   - scriptLanguage / script：脚本节点整个删掉了（节点只有专家一种）
+//   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
+//   - confirmBeforeNext：上一版的名字，现在是 confirmBeforeHandoff
+var retiredNodeKeys = []string{"scriptLanguage", "script", "clarify", "confirm", "confirmBeforeNext"}
 
 var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
 
-var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
-
-var conditionKeys = []string{"type", "values", "prompt"}
+var conditionKeys = []string{"type", "prompt"}
 
 // decodeStrictList 逐项核对未知键后解码一个数组。
 func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, decode func(json.RawMessage) (T, error), add func(T)) error {
@@ -251,11 +244,6 @@ func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, de
 		}
 		if err := rejectUnknownKeys(obj, kind, keys...); err != nil {
 			return err
-		}
-		if kind == "node" {
-			if err := rejectNested(obj["confirm"], "confirm", confirmKeys); err != nil {
-				return err
-			}
 		}
 		if kind == "edge" {
 			if err := rejectNested(obj["condition"], "condition", conditionKeys); err != nil {
@@ -289,6 +277,11 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 	for _, k := range keys {
 		allowed[k] = true
 	}
+	if kind == "node" {
+		for _, k := range retiredNodeKeys {
+			allowed[k] = true
+		}
+	}
 	for k := range obj {
 		if !allowed[k] {
 			return fmt.Errorf("invalid graph json: unknown field %q in %s", k, kind)
@@ -317,15 +310,14 @@ func (g Graph) normalized() Graph {
 type RunStatus string
 
 const (
-	RunPending         RunStatus = "pending"
-	RunRunning         RunStatus = "running"
-	RunWaitingInput    RunStatus = "waiting_input"
-	RunWaitingApproval RunStatus = "waiting_approval"
-	RunSucceeded       RunStatus = "succeeded"
-	RunFailed          RunStatus = "failed"
-	RunCancelled       RunStatus = "cancelled"
-	RunInterrupted     RunStatus = "interrupted"
-	RunPaused          RunStatus = "paused"
+	RunPending      RunStatus = "pending"
+	RunRunning      RunStatus = "running"
+	RunWaitingInput RunStatus = "waiting_input"
+	RunSucceeded    RunStatus = "succeeded"
+	RunFailed       RunStatus = "failed"
+	RunCancelled    RunStatus = "cancelled"
+	RunInterrupted  RunStatus = "interrupted"
+	RunPaused       RunStatus = "paused"
 )
 
 // IsTerminal 报告运行是否已结束。
@@ -339,7 +331,7 @@ func (s RunStatus) IsTerminal() bool {
 
 // IsWaiting 报告运行是否在等人。
 func (s RunStatus) IsWaiting() bool {
-	return s == RunWaitingInput || s == RunWaitingApproval
+	return s == RunWaitingInput
 }
 
 // IsPaused 报告运行是否被用户暂停（可继续）。
@@ -349,15 +341,13 @@ func (s RunStatus) IsPaused() bool { return s == RunPaused }
 type NodeStatus string
 
 const (
-	NodePending         NodeStatus = "pending"
-	NodeRunning         NodeStatus = "running"
-	NodeWaitingInput    NodeStatus = "waiting_input"
-	NodeWaitingApproval NodeStatus = "waiting_approval"
-	NodeSucceeded       NodeStatus = "succeeded"
-	NodeFailed          NodeStatus = "failed"
-	NodeSkipped         NodeStatus = "skipped"
-	NodeStale           NodeStatus = "stale"
-	NodeInterrupted     NodeStatus = "interrupted"
+	NodePending      NodeStatus = "pending"
+	NodeRunning      NodeStatus = "running"
+	NodeWaitingInput NodeStatus = "waiting_input"
+	NodeSucceeded    NodeStatus = "succeeded"
+	NodeFailed       NodeStatus = "failed"
+	NodeSkipped      NodeStatus = "skipped"
+	NodeInterrupted  NodeStatus = "interrupted"
 )
 
 // IsFinished 报告节点是否算「已结束」（进度分子只数这三种，规格 10.1）。
@@ -376,7 +366,7 @@ func (s NodeStatus) Exists() bool { return s != "" }
 
 // CanWriteBack 报告该状态是否允许被一次执行写回（规格 9.3 的条件 UPDATE）。
 func (s NodeStatus) CanWriteBack() bool {
-	return s == NodeRunning || s == NodeWaitingInput || s == NodeWaitingApproval
+	return s == NodeRunning || s == NodeWaitingInput
 }
 
 // TriggerKind 是工作流的创建来源。
@@ -420,6 +410,9 @@ func errInvalidGraph(issues ...Issue) *GraphError {
 }
 
 // errRunError 构造带节点定位的 409（运行态不允许该操作）。
-func errRunError(status int, msg, nodeID string) *GraphError {
-	return &GraphError{Status: status, Msg: msg, Issues: []Issue{{NodeID: nodeID, Message: msg}}}
+func errRunError(msg, nodeID string) *GraphError {
+	return &GraphError{Status: http.StatusConflict, Msg: msg, Issues: []Issue{{NodeID: nodeID, Message: msg}}}
 }
+
+// errRunAlreadyFinished 是提交交接卡时运行已经跑完的拒绝原因。
+const errRunAlreadyFinished = "run already finished"

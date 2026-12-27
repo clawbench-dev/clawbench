@@ -75,12 +75,7 @@ func GetLastAssistantReply(sessionID string) (string, bool, error) {
 		// non-Markdown channel renders. Only one is ever non-empty, since the
 		// same blocks carry the card in exactly one of the two shapes.
 		//
-		// The answer text is taken with the tag form stripped: a card written as
-		// <clawbench-ask-question> lives INSIDE a text block, so the raw payload
-		// would otherwise appear once as prose and once as the rendered card.
-		// stripAskQuestionTags keeps an unparseable span's inner text, so a
-		// payload the parser cannot read still reaches the user.
-		text := strings.TrimSpace(stripAskQuestionTags(AssistantFullAnswer(sessionID, content.Blocks)))
+		text := strings.TrimSpace(AssistantFullAnswer(sessionID, content.Blocks))
 		card := common.AskQuestionMarkdown(content.Blocks)
 		spoken := common.AskQuestionSpoken(content.Blocks)
 		if spoken != "" && card == "" {

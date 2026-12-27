@@ -33,7 +33,8 @@ func init() {
 		ACP: &backends.ACPPlugin{
 			// No InputRemaps: OpenCode's field names are the shared generic set.
 			// SpawnHooks carries the OPENCODE_PERMISSION workaround for the
-			// subagent permission-ask hang (see spawn.go).
+			// subagent permission-ask hang (see spawn.go) and the user's
+			// free-model switch from service.json (see service_env.go).
 			SpawnHooks: spawnHooks(),
 		},
 		Behavior: &ai.ACPBehavior{

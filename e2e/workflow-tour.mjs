@@ -20,13 +20,7 @@ mkdirSync(SHOTS, { recursive: true })
 
 const agent = (id, name, x, y, prompt, extra = {}) => ({
   id, type: 'agent', name, x, y, agentId: 'acp-mock', model: 'mock-pro', prompt,
-  allowQuestion: false, maxRetries: 0, retryDelaySec: 2, timeoutSec: 1800,
-  confirm: { enabled: false, rejectTo: '', maxReworks: 2 }, ...extra,
-})
-const script = (id, name, x, y, sh) => ({
-  id, type: 'script', name, x, y, scriptLanguage: 'shell', script: sh,
-  allowQuestion: false, maxRetries: 0, retryDelaySec: 2, timeoutSec: 120,
-  confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+  maxRetries: 0, retryDelaySec: 2, timeoutSec: 1800, ...extra,
 })
 const edge = (id, from, to, extra = {}) => ({
   id, from, to, when: 'success', condition: { type: 'none' }, default: false, label: '', maxLoops: 3, ...extra,
@@ -39,13 +33,13 @@ const LINEAR = { version: 1, nodes: [
 ], edges: [edge('e1','n1','n2'), edge('e2','n2','n3')] }
 
 const BRANCH = { version: 1, nodes: [
-  agent('b1', '选题', 40, 160, '判断这个选题值不值得写。\n\n[mock:route:pass]\n\n{{input}}'),
+  agent('b1', '选题', 40, 160, '判断这个选题值不值得写。\n\n[mock:route:e1]\n\n{{input}}'),
   agent('b2', '撰写', 320, 60, '按选题写一篇完整的稿子。\n\n{{prev}}'),
-  script('b3', '重试', 320, 280, 'echo retry'),
-  script('b4', '发布检查', 600, 60, 'echo publish-ok'),
+  agent('b3', '重试', 320, 280, '换一个角度重来。\n\n{{prev}}'),
+  agent('b4', '发布检查', 600, 60, '检查稿子是否可以直接发布。\n\n{{prev}}'),
 ], edges: [
-  edge('e1','b1','b2',{ condition:{type:'route',values:['pass']}, label:'值得写' }),
-  edge('e2','b1','b3',{ condition:{type:'route',values:['fail']}, label:'换选题' }),
+  edge('e1','b1','b2',{ condition:{type:'prompt',prompt:'值得写时走这条'}, label:'值得写' }),
+  edge('e2','b1','b3',{ condition:{type:'prompt',prompt:'不值得写时走这条'}, label:'换选题' }),
   edge('e3','b2','b4'),
 ] }
 
@@ -61,13 +55,13 @@ const PARALLEL = { version: 1, nodes: [
 ] }
 
 const CONFIRM = { version: 1, nodes: [
-  agent('c0','起草',40,160,'起草发布说明。\n\n{{input}}'),
-  agent('c1','发布',320,160,'按发布说明执行发布。\n\n{{prev}}', { confirm:{ enabled:true, rejectTo:'c0', maxReworks:1 } }),
+  agent('c0','起草',40,160,'起草发布说明。\n\n{{input}}', { confirmBeforeHandoff: true }),
+  agent('c1','发布',320,160,'按发布说明执行发布。\n\n{{prev}}', {}),
   agent('c2','收尾',600,160,'记录发布结果。\n\n{{prev}}'),
 ], edges: [edge('e0','c0','c1'),edge('e1','c1','c2')] }
 
 const ASK = { version: 1, nodes: [
-  agent('q1','澄清需求',40,160,'先确认目标再动手。\n\n[mock:ask]\n\n{{input}}',{ allowQuestion:true }),
+  agent('q1','澄清需求',40,160,'先确认目标再动手。\n\n[mock:ask]\n\n{{input}}',{}),
   agent('q2','执行',320,160,'按确认后的目标执行。\n\n{{prev}}'),
 ], edges: [edge('e1','q1','q2')] }
 
@@ -157,6 +151,9 @@ const openFlow = async (name) => {
 const startRun = async () => {
   await page.locator('[data-action="workflow-run"]').click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
+  const start = page.locator('[data-action="workflow-run-start"]')
+  await start.waitFor({ state: 'visible', timeout: 15000 })
+  await start.click()
 }
 
 try {
@@ -182,9 +179,9 @@ try {
   await page.locator('.wf-inspector').waitFor({ state: 'visible' })
   await shot('04-inspector-agent')
 
-  step('05 inspector script')
+  step('05 inspector other')
   await page.locator('.wf-node').filter({ hasText: '发布检查' }).first().click()
-  await shot('05-inspector-script')
+  await shot('05-inspector-other')
 
   step('06 edge')
   await page.locator('.vue-flow__edge').first().click({ force: true }).catch(e => console.log('EDGE CLICK FAIL', e.message.slice(0,80)))
@@ -204,8 +201,7 @@ try {
 
   step('08-11 run')
   await openFlow('长任务演示')
-  await page.locator('[data-action="workflow-run"]').click()
-  await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
+  await startRun()
   await page.waitForTimeout(1200)
   await shot('09-run-running')
   await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
@@ -217,39 +213,36 @@ try {
   await page.waitForTimeout(800)
   await shot('12-session-list')
 
-  step('13-16 confirm')
+  step('13-16 handoff')
   await openTab()
   await openFlow('发布确认')
   await startRun()
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for approval|待你确认/ }).waitFor({ timeout: 60000 })
-  const card1 = page.locator('[data-role="workflow-confirm-card"]').first()
+  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  const card1 = page.locator('[data-role="workflow-handoff-card"]').first()
   await card1.waitFor({ state: 'visible', timeout: 15000 })
-  await shot('13-confirm-pending')
-  await card1.locator('[data-action="workflow-confirm-reject"]').click()
-  await card1.locator('[data-role="workflow-confirm-comment"]').waitFor({ state: 'visible' })
-  await card1.locator('[data-role="workflow-confirm-comment"]').fill('发布说明里缺少回滚步骤，请补上。')
-  await shot('14-confirm-reject-form')
-  await card1.locator('[data-action="workflow-confirm-reject-submit"]').click()
+  await shot('13-handoff-pending')
+  // 不同意就不点它：在会话里接着说，AI 改完再出一张新交接卡。
+  await page.locator('.chat-textarea').fill('发布说明里缺少回滚步骤，请补上。')
+  await page.locator('.chat-textarea').press('Enter')
   await page.waitForTimeout(1500)
-  const titles = await page.locator('[data-role="workflow-confirm-card"] .wf-confirm-title').allTextContents()
-  console.log('CARDS AFTER REJECT', titles)
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for approval|待你确认/ }).waitFor({ timeout: 60000 })
-  await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-confirm-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
-  await shot('15-confirm-budget')
-  const card2 = page.locator('[data-role="workflow-confirm-card"]').last()
-  const card2Title = await card2.locator('.wf-confirm-title').textContent().catch(()=>null)
-  console.log('CARD2 TITLE', card2Title)
+  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-handoff-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
+  await shot('14-handoff-round2')
+  const card2 = page.locator('[data-role="workflow-handoff-card"]').last()
+  await card2.locator('[data-action="workflow-handoff-submit"]').click()
+  await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
+  await shot('15-handoff-submitted')
 
   step('17-18 ask')
   await openTab()
   await openFlow('需求澄清')
   await startRun()
   await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
-  const ask = page.locator('.ask-question-view').first()
+  const ask = page.locator('.ask-card').first()
   await ask.waitFor({ state: 'visible', timeout: 15000 })
-  await ask.locator('.ask-question-option').first().click()
+  await ask.locator('.ask-option').first().click()
   await shot('17-ask-card')
-  await ask.locator('.ask-question-submit').click()
+  await ask.locator('.ask-submit').click()
   await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
   await shot('18-ask-answered')
 

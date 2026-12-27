@@ -13,6 +13,10 @@ GroupMemberLimitReached: A group can have at most {{.MaxCount}} members
 ForkContextInjectedChat: The history of "{{.Title}}" was injected into this session as background
 ForkContextInjectedGroup: The history of "{{.Title}}" was injected into this group as background; each member receives it on their first turn
 GroupNotRewindable: A group chat cannot be rewound
+WorkflowRunSessionReadOnly: A workflow run session is managed by its run and cannot be changed here
+WorkflowRunNotAllowed: This action is not available in a workflow run session
+WorkflowNodeSessionReadOnly: A workflow node session is managed by its run and cannot be changed here
+WorkflowNodeSessionNotAllowed: This action is not available in a workflow node session
 GroupRunning: The group is working on a turn — try again when it finishes
 SessionRunning: This conversation is still generating a reply — try again when it finishes
 MoveTargetInvalid: That project does not exist or is unavailable. Refresh the list and try again.
@@ -442,14 +446,14 @@ ACPAuthRequired: 'The agent is not signed in. Run `{{.Command}}` in a terminal o
 ACPAuthRequiredGeneric: 'The agent is not signed in; sign in with its CLI in a terminal once, then retry.'
 GroupYourTurn: "It's your turn to speak"
 GroupDiscussionLimitReached: "The agents reached the discussion limit"
-GroupCruiseConfirming: "Auto-cruise: checking with the members whether the task is complete"
-GroupCruiseSatisfied: "Auto-cruise: task confirmed complete after {{.Rounds}} member speeches"
-# Single-chat auto-cruise system rows (written in the active locale, persisted).
-CruiseConfirming: "Auto-cruise: checking whether the task is complete"
-CruiseSatisfied: "Auto-cruise: task confirmed complete after {{.Rounds}} rounds"
-CruiseMaxRounds: "Auto-cruise: reached the confirmation-round limit"
+GroupCruiseConfirming: "Unattended: checking with the members whether the task is complete"
+GroupCruiseSatisfied: "Unattended: task confirmed complete after {{.Rounds}} member speeches"
+# Single-chat unattended (formerly "auto-cruise") system rows (written in the active locale, persisted).
+CruiseConfirming: "Unattended: checking whether the task is complete"
+CruiseSatisfied: "Unattended: task confirmed complete after {{.Rounds}} rounds"
+CruiseMaxRounds: "Unattended: reached the confirmation-round limit"
 # Built-in agent system row when one turn uses up its step budget. Written in
-# the active locale and persisted, same class as the cruise rows above.
+# the active locale and persisted, same class as the unattended rows above.
 BuiltinMaxRoundsNotice: "This turn reached its limit of {{.Rounds}} model rounds, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinMaxToolCallsNotice: "This turn reached its limit of {{.ToolCalls}} tool calls, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinTruncatedNotice: "This reply hit the model's output limit, so it may be incomplete. Reply \"continue\" to have it carry on."
@@ -558,6 +562,8 @@ LanScanForeignSubnet: "Subnet {{.CIDR}} is not one of the executing device's int
 LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24): {{.CIDR}}"
 LanScanOnlyIPv4: "Only IPv4 subnets are supported: {{.CIDR}}"
 ConnectionCredentialShownOnce: This credential is shown only once; store it safely
+ConnectionDeviceNotFound: Device not found
+ConnectionMappingNotFound: That port mapping does not exist
 ConnectionDeviceProbeFailed: The device could not reach the target
 ConnectionDeviceDisconnected: The device connection was closed
 ConnectionDeviceNoReply: The device did not reply in time
@@ -567,6 +573,12 @@ ConnectionDefaultDeviceName: Client device
 ConnectionDefaultConnectorName: Bridge
 ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
 ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
+CapabilityTcpProbe: Port probe
+CapabilityLanScan: LAN scan
+CapabilityPortScan: Scan own ports
+CapabilityTcpStream: Port forward
+CapabilityTcpListen: Open a listening port
+CapabilitySerial: Serial
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
@@ -576,6 +588,11 @@ WebDAVListingParent: Parent directory
 WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
+TodoDisabled: the todo list is disabled
+TodoNotFound: Todo not found
+TodoIdInvalid: invalid todo id
+TodoDueNoticeTitle: "Todo due: {{.Title}}"
+HandoffCardNotSubmittable: This handoff card cannot be submitted right now
 ShareDisabled: sharing is disabled
 SelfImproveDisabled: the self-improvement feature is disabled
 SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes
@@ -806,6 +823,9 @@ CardAskFallback: Waiting for your answer
 CardConfirmFallback: Needs your confirmation
 ConnectionConnectorPageTitle: "Bridge download · ClawBench"
 ConnectionConnectorPageHeading: "Bridge"
+ConnectionConnectorPageKicker: "ClawBench · Bridge"
+ConnectionConnectorPageCopy: "Copy"
+ConnectionConnectorPageCopied: "Copied"
 ConnectionConnectorPageIntro: "The bridge runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
 ConnectionConnectorPageDownloadHeading: "Download"
 ConnectionConnectorPageChecking: "Checking what this server can offer…"

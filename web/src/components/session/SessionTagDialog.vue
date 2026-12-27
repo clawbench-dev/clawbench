@@ -27,16 +27,13 @@
             :title="tag.name"
             @click="toggleTag(tag.name)"
           >
-            <!-- role="img" is required for the label to be announced: a bare
-                 <svg> is exposed as a generic graphic and its aria-label is
-                 dropped, so screen readers would announce an unnamed icon.
-                 Same pattern as AgentIcon.vue. -->
-            <Globe
+            <!-- 全局级标签带一枚作用域胶囊（和工作流同一个组件）；项目级是默认，
+                 不加标记。 -->
+            <ScopeBadge
               v-if="tag.scope === 'global'"
-              :size="11"
               class="st-chip-scope"
-              role="img"
-              :aria-label="t('sessionTags.scopeGlobal')"
+              scope="global"
+              :hint="t('sessionTags.globalHint')"
             />
             <span class="st-chip-name">{{ tag.name }}</span>
           </button>
@@ -70,16 +67,19 @@
           :placeholder="t('sessionTags.addPlaceholder')"
           @keydown.enter.prevent="addNewTag"
         />
-        <select v-model="newTagScope" class="st-scope-select" :title="t('sessionTags.scopeLabel')">
-          <option value="project">{{ t('sessionTags.scopeProject') }}</option>
-          <option value="global">{{ t('sessionTags.scopeGlobal') }}</option>
-        </select>
+        <ScopeBadge
+          class="st-scope-toggle"
+          data-role="tag-scope-toggle"
+          :scope="newTagScope === 'global' ? 'global' : 'project'"
+          :hint="newTagScope === 'global' ? t('sessionTags.globalHint') : t('sessionTags.projectHint')"
+          interactive
+          @click="newTagScope = newTagScope === 'global' ? 'project' : 'global'"
+        />
         <button class="st-add-btn" type="button" :disabled="!canAdd" @click="addNewTag">
           <Plus :size="14" />
           {{ t('common.create') }}
         </button>
       </div>
-      <div v-if="newTagScope === 'global'" class="st-scope-hint">{{ t('sessionTags.globalHint') }}</div>
     </div>
 
     <template #footer>
@@ -94,9 +94,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Globe, Plus, Trash2 } from 'lucide-vue-next'
+import { Plus, Trash2 } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import { useDialog } from '@/composables/useDialog.ts'
 import { apiGet, apiDelete, apiPatch } from '@/utils/api.ts'
 import { tagAccent, readableTextOn } from '@/utils/tagColor.ts'
@@ -443,10 +444,14 @@ watch(() => props.open, (open) => {
   border-style: dashed;
 }
 
+/* 胶囊嵌在标签 chip 里，去掉它自己的底色/描边，只留图标和文字，颜色跟着
+   chip 走（选中填充和未选中描边两种状态都要看得清）。 */
 .st-chip-scope {
   flex-shrink: 0;
-  /* Inherits the chip's label colour so it stays readable on both the outlined
-     and the filled state. */
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
   opacity: 0.75;
 }
 
@@ -526,22 +531,8 @@ watch(() => props.open, (open) => {
   color: var(--text-muted);
 }
 
-.st-scope-select {
+.st-scope-toggle {
   flex-shrink: 0;
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-4);
-  border: 1px solid var(--border-color, #dee2e6);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.st-scope-select:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
 }
 
 .st-add-btn {
@@ -572,8 +563,4 @@ watch(() => props.open, (open) => {
   cursor: not-allowed;
 }
 
-.st-scope-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
 </style>

@@ -256,13 +256,21 @@ func TestRequestPermission_CardUsesTimelineSession(t *testing.T) {
 	}
 }
 
-// 权限卡正文取命令/路径，取不到才退回原样输入（截断）。
+// 权限卡正文取命令/路径，取不到才退回原样输入（超长才截断）。
 func TestPermissionDetailText(t *testing.T) {
 	assert.Equal(t, "", permissionDetailText(""))
 	assert.Equal(t, "rm -rf /tmp/x", permissionDetailText(`{"command":"rm -rf /tmp/x"}`))
 	assert.Equal(t, "/a/b.go", permissionDetailText(`{"file_path":"/a/b.go"}`))
 	assert.Equal(t, "/c/d.go", permissionDetailText(`{"path":"/c/d.go"}`))
 	assert.Equal(t, `{"unknown":1}`, permissionDetailText(`{"unknown":1}`))
+}
+
+// 长命令要完整展示（弹窗按 Markdown 渲染并可滚动），不再截断成 120 字。
+func TestPermissionDetailText_KeepsLongCommand(t *testing.T) {
+	cmd := "echo " + strings.Repeat("很长的一段命令参数 ", 60) + "END"
+	got := permissionDetailText(`{"command":"` + cmd + `"}`)
+	assert.Equal(t, cmd, got)
+	assert.False(t, strings.HasSuffix(got, "…"))
 }
 
 func TestPermissionOptionKind(t *testing.T) {

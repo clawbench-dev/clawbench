@@ -24,37 +24,29 @@ func init() {
 
 // ---------- 图输入（给模型的 schema）----------
 
-// workflowConfirmInput 对应 Node.confirm。
-type workflowConfirmInput struct {
-	Enabled    bool   `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点先停下等用户确认"`
-	RejectTo   string `json:"rejectTo,omitempty" jsonschema:"打回目标节点 id（必须是上游的 agent 节点）"`
-	MaxReworks int    `json:"maxReworks,omitempty" jsonschema:"最多被打回重做几次 0–5，默认 2"`
-}
-
 // workflowConditionInput 对应 Edge.condition。
 type workflowConditionInput struct {
-	Type   string   `json:"type" jsonschema:"条件类型：none（默认，无条件）或 route（按上一步输出的路由标签）"`
-	Values []string `json:"values,omitempty" jsonschema:"route 时的标签列表：上一步输出命中任一标签就走这条边"`
+	Type   string `json:"type" jsonschema:"条件类型：none（默认，无条件）或 prompt（按上一步输出是否符合提示词条件）"`
+	Prompt string `json:"prompt,omitempty" jsonschema:"prompt 时的条件：用一句白话写什么情况下走这条边，专家按它判断"`
 }
 
 // workflowNodeInput 对应 types.Node。
 type workflowNodeInput struct {
-	ID             string                `json:"id" jsonschema:"节点 id，图内唯一（如 n1、clarify）"`
-	Type           string                `json:"type" jsonschema:"节点类型：agent（专家执行）或 script（跑脚本）"`
-	Name           string                `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
-	X              float64               `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
-	Y              float64               `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
-	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
-	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
-	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）"`
-	AllowQuestion  bool                  `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务里会自动失效）"`
-	Clarify        bool                  `json:"clarify,omitempty" jsonschema:"入口节点专用：开跑先跟用户多轮聊清楚再往下走（一般只开在第一步）"`
-	ScriptLanguage string                `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
-	Script         string                `json:"script,omitempty" jsonschema:"script 节点必填：脚本内容"`
-	MaxRetries     int                   `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
-	RetryDelaySec  int                   `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
-	TimeoutSec     int                   `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
-	Confirm        *workflowConfirmInput `json:"confirm,omitempty" jsonschema:"可选：跑完后等用户确认（通过/打回/终止）再继续"`
+	ID                   string  `json:"id" jsonschema:"节点 id，图内唯一（如 n1、step1）"`
+	Type                 string  `json:"type" jsonschema:"节点类型：agent（专家执行）；节点只有这一种"`
+	Name                 string  `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
+	X                    float64 `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
+	Y                    float64 `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
+	AgentID              string  `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
+	Model                string  `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
+	Prompt               string  `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）{{now}}（当前时间）{{round}}（第几轮）{{trigger}}（手动/定时触发）{{project.path}}（项目目录）"`
+	ThinkingEffort       string  `json:"thinkingEffort,omitempty" jsonschema:"agent 节点可选：思考深度（不填用该专家默认）"`
+	ModeID               string  `json:"modeId,omitempty" jsonschema:"agent 节点可选：模式 id（不填用该专家默认）"`
+	AllowQuestion        *bool   `json:"allowQuestion,omitempty" jsonschema:"agent 节点可选：这个步骤允不允许向用户提问（缺省 true）。只在交互式运行下生效；无人值守运行一律不许提问"`
+	ConfirmBeforeHandoff *bool   `json:"confirmBeforeHandoff,omitempty" jsonschema:"agent 节点可选：交接前要不要先问用户（缺省 false）。开着：交互式运行下 AI 写出交接卡后停下来等用户点「提交到下一步」；无人值守运行一律不问"`
+	MaxRetries           int     `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
+	RetryDelaySec        int     `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
+	TimeoutSec           int     `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
 }
 
 // workflowEdgeInput 对应 types.Edge。
@@ -63,8 +55,8 @@ type workflowEdgeInput struct {
 	From      string                  `json:"from" jsonschema:"起点节点 id"`
 	To        string                  `json:"to" jsonschema:"终点节点 id"`
 	When      string                  `json:"when,omitempty" jsonschema:"何时走这条边：success（默认）/ failure / always"`
-	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（route 标签）；不填等于无条件"`
-	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何标签时走这条（同源最多一条）"`
+	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（条件提示词）；不填等于无条件"`
+	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何出边时走这条（同源最多一条）"`
 	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`
 	MaxLoops  int                     `json:"maxLoops,omitempty" jsonschema:"回边（指向上游的边）循环上限 1–20，默认 3"`
 }
@@ -381,11 +373,11 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "create_workflow",
 		Description: "新建一个工作流（流程）。" +
-			"graph.nodes 至少一个；agent 节点要填 agentId（先用 list_agents 查真实 id）和 prompt；script 节点填 script（shell）。" +
+			"graph.nodes 至少一个；节点只有专家一种，要填 agentId（先用 list_agents 查真实 id）和 prompt。" +
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
-			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）；路由标签、入口澄清的结束标记由引擎自动追加说明，提示词里不用写。" +
-			"入口节点可开 clarify：开跑先跟用户聊清楚再往下走。创建后用 check_workflow 确认没有配置缺失。",
+			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步的交接内容）、{{step:节点id}}（指定节点的交接内容）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）。节点之间的交接靠 AI 写在回复末尾的 handoff 交接卡（含交接内容与走向），交接卡的说明与示例由引擎自动追加，提示词里不用写。" +
+			"交互模式下节点可以提问、会停下来等用户回答；节点开了 confirmBeforeHandoff 的，AI 写出交接卡后会停下来等用户点「提交到下一步」。无人值守时不问。创建后用 check_workflow 确认没有配置缺失。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, nil, fmt.Errorf("流程名不能为空")

@@ -7,12 +7,12 @@ import (
 	"strings"
 
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/portregistry"
 )
 
-// ServeConnectionDevices lists known bridge devices or revokes an independent
-// bridge device. Native devices (the server's own host and every connected
-// client) are registered automatically from the login session and cannot be
-// revoked; only a paired connector (kind=connector) has a revoke path.
+// ServeConnectionDevices lists known bridge devices, renames one, or deletes
+// one. Deleting sets revoked and drops the live channel; a native client that
+// reconnects registers itself again and reappears in the list.
 func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -22,15 +22,33 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"devices": items})
+	case http.MethodPut:
+		// Rename: the name is only a display label (ID, credential, mappings
+		// and the live channel are untouched). A user-chosen name wins over
+		// the name a client reports on reconnect.
+		var req connectionRenameRequest
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		device, err := deviceaccess.RenameDevice(req.DeviceID, req.Name)
+		switch {
+		case errors.Is(err, deviceaccess.ErrInvalid):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+			return
+		case errors.Is(err, deviceaccess.ErrNotFound):
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
+			return
+		case err != nil:
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"device": device})
 	case http.MethodDelete:
 		deviceID := r.URL.Query().Get("device_id")
 		err := deviceaccess.RevokeDevice(deviceID)
 		switch {
-		case errors.Is(err, deviceaccess.ErrNativeNotRevocable):
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
-			return
 		case errors.Is(err, deviceaccess.ErrNotFound):
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 			return
 		case err != nil:
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -39,10 +57,23 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 		// Revocation is immediate: drop the live command channel so a revoked
 		// device cannot keep receiving/answering commands.
 		deviceaccess.DefaultBroker().Disconnect(deviceID)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		// The mappings that pointed at it go with it: with the device gone
+		// nothing is behind them, and a reverse bridge mapping's loopback
+		// listener would stay bound (and report active) forever. A native
+		// client that reconnects comes back without them.
+		removed := make([]int, 0)
+		if portregistry.ProxyService != nil {
+			removed = portregistry.ProxyService.UnregisterPortsForDevice(deviceID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "removed_mappings": removed})
 	default:
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+type connectionRenameRequest struct {
+	DeviceID string `json:"device_id"`
+	Name     string `json:"name"`
 }
 
 type connectionReconnectRequest struct {
@@ -68,7 +99,7 @@ func ServeConnectionDeviceReconnect(w http.ResponseWriter, r *http.Request) {
 	}
 	device, err := deviceaccess.GetDevice(deviceID)
 	if errors.Is(err, deviceaccess.ErrNotFound) || (err == nil && device.Revoked) {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 		return
 	}
 	if err != nil {

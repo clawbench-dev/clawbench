@@ -158,6 +158,7 @@ const i18n = createI18n({
         cruise: {
           label: 'Auto-cruise',
           active: 'Cruising',
+          interactive: 'Interactive',
           hint: 'Cruise hint',
           enabled: 'Auto-cruise enabled',
           disabled: 'Auto-cruise disabled',
@@ -682,6 +683,111 @@ describe('ChatInputBar', () => {
   it('renders the textarea', () => {
     const wrapper = mountBar()
     expect(wrapper.find('.chat-textarea').exists()).toBe(true)
+  })
+
+  it('hides the whole composer action area on a workflow run OVERVIEW (no node view) — input box only', () => {
+    // 整条运行全景：没有可对话的会话，只保留输入框。上面那一整条动作区与底部
+    // 模型模式信息条都不出现——运行本身有顶部状态条和自己的会话列表入口。
+    const run = mountBar({
+      currentSessionId: 'wfr-1',
+      currentAgentId: 'claude',
+      isWorkflowSession: true,
+    })
+    for (const sel of [
+      '.chat-composer-actions',
+      '.chat-top-actions',
+      '.chat-primary-actions',
+      '[data-action="session"]',
+      '[data-action="create-session"]',
+      '[data-action="session-search"]',
+      '[data-action="jump-to-message"]',
+      '.chat-action-btn-archive',
+      '[data-action="btw"]',
+      '[data-action="free-dialog"]',
+      '[data-action="share-session"]',
+      '.acp-sync-btn',
+      '.chat-action-btn.is-danger',
+      '.chat-session-info',
+      '.chat-attach-btn',
+      '.chat-schedule-btn',
+    ]) {
+      expect(run.find(sel).exists(), `${sel} must be hidden on a run overview`).toBe(false)
+    }
+    // 输入框本身留着，发送按钮也在。
+    expect(run.find('.chat-textarea').exists()).toBe(true)
+    expect(run.find('.chat-send-btn').exists()).toBe(true)
+
+    // 对照：普通会话里整条动作区都在。
+    const chat = mountBar({ currentSessionId: 's1', currentAgentId: 'claude' })
+    expect(chat.find('.chat-composer-actions').exists()).toBe(true)
+    expect(chat.find('[data-action="session"]').exists()).toBe(true)
+    expect(chat.find('.chat-action-btn-archive').exists()).toBe(true)
+    expect(chat.find('.chat-action-btn.is-danger').exists()).toBe(true)
+    expect(chat.find('.chat-attach-btn').exists()).toBe(true)
+  })
+
+  it('treats a workflow NODE view as an ordinary chat — chrome restored, only the destructive/cruise bits stay hidden', () => {
+    // 节点视图 = 那条节点会话（一条普通单聊）：工具栏 / 模型模式强度用量 /
+    // 附件 / 定时 / btw / 分享 / ACP 同步都回来；继续隐藏的只有归档、彻底删除
+    // （会结束运行）与巡航开关（节点轮用工作流自己的交互式/无人值守）。
+    mockSupportsACP.mockReturnValue(true)
+    let node: ReturnType<typeof mountBar>
+    try {
+      node = mountBar({
+        currentSessionId: 'wfr-1',
+        targetSessionId: 'node-sess-1',
+        targetAgentId: 'claude',
+        targetModelName: 'Claude Sonnet',
+        targetModeName: '默认',
+        isWorkflowSession: true,
+      })
+    } finally {
+      mockSupportsACP.mockReturnValue(false)
+    }
+    for (const sel of [
+      '.chat-composer-actions',
+      '[data-action="session"]',
+      '[data-action="create-session"]',
+      '[data-action="btw"]',
+      '[data-action="share-session"]',
+      '.acp-sync-btn',
+      '.chat-session-info',
+      '.chat-attach-btn',
+      '.chat-schedule-btn',
+    ]) {
+      expect(node.find(sel).exists(), `${sel} must be shown in a node view`).toBe(true)
+    }
+    for (const sel of ['.chat-action-btn-archive', '.chat-action-btn.is-danger', '.session-info-cruise']) {
+      expect(node.find(sel).exists(), `${sel} must stay hidden in a node view`).toBe(false)
+    }
+    expect(node.text()).toContain('Claude Sonnet')
+  })
+
+  it('does not fall back to the run session state in a node view (effort / usage)', () => {
+    // 节点会话没有思考强度 / 用量时，不能回落到运行会话的值。
+    const node = mountBar({
+      currentSessionId: 'wfr-1',
+      targetSessionId: 'node-sess-1',
+      targetAgentId: 'claude',
+      targetEffortId: '',
+      targetUsage: null,
+      isWorkflowSession: true,
+    })
+    expect(node.find('.session-info-effort').exists()).toBe(false)
+    expect(node.find('.session-info-usage').exists()).toBe(false)
+    node.unmount()
+  })
+
+  it('shows the stop button in a node view when the node session is running', () => {
+    const node = mountBar({
+      currentSessionId: 'wfr-1',
+      targetSessionId: 'node-sess-1',
+      targetSessionRunning: true,
+      loading: true,
+      isWorkflowSession: true,
+    })
+    expect(node.find('.chat-stop-btn').exists()).toBe(true)
+    node.unmount()
   })
 
   it('drops the share-session button when 分享 is off', () => {
@@ -2960,7 +3066,7 @@ describe('ChatInputBar', () => {
       { memberId: 'm-b', name: 'Bob', agentId: '', memberAvatar: '', backend: '' },
     ])
     expect(wrapper.vm.inputText).toBe('')
-    expect(wrapper.vm.inputText).not.toContain('clawbench-mention')
+    expect(wrapper.vm.inputText).not.toContain('cb-schedule')
     // Selecting a member is not an attachment.
     expect(wrapper.emitted('add-attached')).toBeFalsy()
     // A member pick is a one-shot insertion: the menu must CLOSE (a file pick
@@ -3547,7 +3653,7 @@ describe('ChatInputBar', () => {
     })
   })
 
-  // 思考强度的小标签：放在模式后面、自动巡航前面，点它开抽屉的「思考」页签。
+  // 思考强度的小标签：放在模式后面、无人值守前面，点它开抽屉的「思考」页签。
   describe('thinking effort chip', () => {
     afterEach(() => {
       mockCurrentThinkingEffort.value = ''
@@ -3672,7 +3778,11 @@ describe('ChatInputBar', () => {
     it('renders the cruise chip in the single-chat session info bar', () => {
       const wrapper = mountBar({ currentModelName: 'gpt-4' })
       expect(wrapper.find('.session-info-cruise').exists()).toBe(true)
-      expect(wrapper.find('.session-info-cruise').text()).toContain('Auto-cruise')
+      // OFF reads "Interactive", never "Unattended": the chip is a mode state, and
+      // showing the switch's name while it is off reads as "this session is
+      // unattended" (same wording as the workflow run panel's mode chip).
+      expect(wrapper.find('.session-info-cruise').text()).toContain('Interactive')
+      expect(wrapper.find('.session-info-cruise').text()).not.toContain('Auto-cruise')
       wrapper.unmount()
     })
 
@@ -3696,6 +3806,7 @@ describe('ChatInputBar', () => {
       const wrapper = mountBar({ currentModelName: 'gpt-4', isGroupSession: true, groupCruise: false })
       const chip = wrapper.find('.session-info-cruise')
       expect(chip.exists()).toBe(true)
+      expect(chip.text()).toContain('Interactive')
       await chip.trigger('click')
       // The group's cruise is owned by App (PATCH + roster refresh), so the
       // component emits the desired next value rather than calling toggleCruise.
@@ -4672,7 +4783,7 @@ describe('ChatInputBar', () => {
   })
 
   // System timeline rows are not turns. Single-chat auto-cruise appends
-  // "自动巡航：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
+  // "无人值守：任务已确认完成，共 N 轮" AFTER the reply it confirmed, and group
   // chats append "轮到用户发言" after the host's reply. Treating the raw last
   // element as "who spoke last" made those sessions hide a recommendation that
   // had been generated for the reply right above the line.
@@ -4682,7 +4793,7 @@ describe('ChatInputBar', () => {
       messages: [
         { role: 'user', id: 1000, content: 'do it' },
         { role: 'assistant', id: 1001, content: 'done' },
-        { role: 'system', id: 1002, content: '自动巡航：任务已确认完成，共 1 轮' },
+        { role: 'system', id: 1002, content: '无人值守：任务已确认完成，共 1 轮' },
       ],
     })
     await wrapper.vm.$nextTick()

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { gm, gmPriv, gGoal } from '@/utils/__tests__/testSignalBlocks'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
@@ -133,18 +134,18 @@ describe('ChatMessageItem group speaker', () => {
   })
 
   // Auto-cruise completion badge: rendered next to the speaker name when the
-  // message carries <clawbench-goal-satisfied/>.
+  // message carries the goal-satisfied block.
   it('shows the cruise completion badge when the speaker declared satisfied', () => {
     const resolveSpeaker = () => ({ name: 'Alice', backend: 'claude' })
     const w = mountItem(
-      { role: 'assistant', id: 50, content: '', blocks: [{ type: 'text', text: '任务完成。<clawbench-goal-satisfied/>' }], agentId: 'member-1' },
+      { role: 'assistant', id: 50, content: '', blocks: [{ type: 'text', text: "任务完成。" + gGoal }], agentId: 'member-1' },
       { resolveSpeaker },
     )
     const badge = w.find('.msg-goal-satisfied')
     expect(badge.exists()).toBe(true)
     expect(badge.text()).toContain('Done')
     // The raw protocol tag must not leak into the visible text.
-    expect(w.text()).not.toContain('clawbench-goal-satisfied')
+    expect(w.text()).not.toContain('goal-satisfied')
   })
 
   it('omits the cruise badge when the speaker did not declare satisfied', () => {
@@ -161,7 +162,7 @@ describe('ChatMessageItem group speaker', () => {
   it('omits the cruise badge when the signal is only inside a private note', () => {
     const resolveSpeaker = () => ({ name: 'Alice', backend: 'claude' })
     const w = mountItem(
-      { role: 'assistant', id: 52, content: '', blocks: [{ type: 'text', text: '<clawbench-mention targets="B" private>我想结束 <clawbench-goal-satisfied/></clawbench-mention>' }], agentId: 'member-1' },
+      { role: 'assistant', id: 52, content: '', blocks: [{ type: 'text', text: gmPriv('我想结束 goal-satisfied 信号', 'B') }], agentId: 'member-1' },
       { resolveSpeaker },
     )
     expect(w.find('.msg-goal-satisfied').exists()).toBe(false)
@@ -175,7 +176,7 @@ describe('ChatMessageItem group speaker', () => {
         role: 'assistant',
         id: 4,
         content: '',
-        blocks: [{ type: 'text', text: '<clawbench-mention targets="A,B">请表态</clawbench-mention>' }],
+        blocks: [{ type: 'text', text: gm("请表态", "A", "B") }],
         agentId: 'host-1',
       },
       { resolveSpeaker, resolveSpeakerByName, hostMemberId: 'host-1' },
@@ -197,7 +198,7 @@ describe('ChatMessageItem group speaker', () => {
         role: 'assistant',
         id: 7,
         content: '',
-        blocks: [{ type: 'text', text: '<clawbench-mention targets="Bob">你来补充</clawbench-mention>' }],
+        blocks: [{ type: 'text', text: gm("你来补充", "Bob") }],
         agentId: 'member-1',
       },
       { resolveSpeaker, resolveSpeakerByName },
@@ -228,7 +229,7 @@ describe('ChatMessageItem group speaker', () => {
         role: 'assistant',
         id: 8,
         content: '',
-        blocks: [{ type: 'text', text: '<clawbench-mention targets="老板">该你说了</clawbench-mention>' }],
+        blocks: [{ type: 'text', text: gm("该你说了", "老板") }],
         agentId: 'host-1',
       },
       { resolveSpeaker, hostMemberId: 'host-1', userNickname: '老板' },
@@ -245,7 +246,7 @@ describe('ChatMessageItem group speaker', () => {
         role: 'assistant',
         id: 9,
         content: '',
-        blocks: [{ type: 'text', text: '<clawbench-mention targets="User">该你说了</clawbench-mention>' }],
+        blocks: [{ type: 'text', text: gm("该你说了", "User") }],
         agentId: 'host-1',
       },
       { resolveSpeaker, hostMemberId: 'host-1' },
@@ -428,7 +429,7 @@ describe('ChatMessageItem group bcc card', () => {
   it('renders a collapsed private-note card inside the bubble', () => {
     const resolveSpeaker = () => ({ name: 'Host', backend: 'codebuddy' })
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A"> 表态 </clawbench-mention><clawbench-mention targets="A" private>只给A看</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A") + gmPriv("只给A看", "A")),
       { resolveSpeaker, hostMemberId: 'host-1' },
     )
     // Card lives INSIDE .msg-card, not in the speaker row above the bubble.
@@ -447,7 +448,7 @@ describe('ChatMessageItem group bcc card', () => {
     const resolveSpeaker = (id: string) => (id === 'host-1' ? { name: 'Host', backend: 'codebuddy' } : null)
     const resolveSpeakerByName = (n: string) => (['A', 'B'].includes(n) ? { name: n, backend: 'claude', avatar: '' } : null)
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A"> 表态 </clawbench-mention><clawbench-mention targets="A,B" private>机密内容</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A") + gmPriv("机密内容", "A", "B")),
       { resolveSpeaker, resolveSpeakerByName, hostMemberId: 'host-1' },
     )
     await w.find('.msg-bcc-header').trigger('click')
@@ -461,7 +462,7 @@ describe('ChatMessageItem group bcc card', () => {
   it('renders no card when the host has no private note', () => {
     const resolveSpeaker = () => ({ name: 'Host', backend: 'codebuddy' })
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A">表态</clawbench-mention>'),
+      hostWithBcc(gm("表态", "A")),
       { resolveSpeaker, hostMemberId: 'host-1' },
     )
     expect(w.find('.msg-bcc').exists()).toBe(false)
@@ -471,7 +472,7 @@ describe('ChatMessageItem group bcc card', () => {
     // The raw tag must survive in msgText, or groupRouting could not parse it.
     const resolveSpeaker = () => ({ name: 'Host', backend: 'codebuddy' })
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A"> 表态 </clawbench-mention><clawbench-mention targets="A" private>解析用</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A") + gmPriv("解析用", "A")),
       { resolveSpeaker, hostMemberId: 'host-1' },
     )
     expect(w.find('.msg-bcc').exists()).toBe(true)
@@ -490,7 +491,7 @@ describe('ChatMessageItem bcc card: target names hidden, user note expanded', ()
 
   it('does NOT list target names in the collapsed header (who got a note is a hint)', () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A"> 表态 </clawbench-mention><clawbench-mention targets="A,B" private>机密</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A") + gmPriv("机密", "A", "B")),
       opts,
     )
     const header = w.find('.msg-bcc-header')
@@ -501,7 +502,7 @@ describe('ChatMessageItem bcc card: target names hidden, user note expanded', ()
 
   it('renders a note addressed to User expanded, labelled "to you", never collapsed', () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A"> 表态 </clawbench-mention><clawbench-mention targets="User" private>你的词是西瓜</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A") + gmPriv("你的词是西瓜", "User")),
       opts,
     )
     const card = w.find('.msg-bcc-user')
@@ -516,7 +517,7 @@ describe('ChatMessageItem bcc card: target names hidden, user note expanded', ()
 
   it('splits a mixed message: user note expanded, member note still collapsed', () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A,User"> 表态 </clawbench-mention><clawbench-mention targets="A" private>给A</clawbench-mention> <clawbench-mention targets="User" private>给你</clawbench-mention>'),
+      hostWithBcc(gm(" 表态 ", "A", "User") + gmPriv("给A", "A") + " " + gmPriv("给你", "User")),
       opts,
     )
     expect(w.find('.msg-bcc-user').text()).toContain('给你')
@@ -529,7 +530,7 @@ describe('ChatMessageItem bcc card: target names hidden, user note expanded', ()
     // With a nickname configured, the human target is the nickname, not "User".
     // A note addressed to it renders expanded under the "to you" header.
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="老板" private>你的词是西瓜</clawbench-mention>'),
+      hostWithBcc(gm("表态", "A") + gmPriv("你的词是西瓜", "老板")),
       { ...opts, userNickname: '老板' },
     )
     const card = w.find('.msg-bcc-user')
@@ -555,7 +556,7 @@ describe('ChatMessageItem bcc card: note body renders Markdown', () => {
   // AI member behind the collapsed header) must render.
   it('renders Markdown in a note addressed to the user', () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="User" private>**你的词**是 `西瓜`</clawbench-mention>'),
+      hostWithBcc(gm("表态", "A") + gmPriv("**你的词**是 `西瓜`", "User")),
       opts,
     )
     const body = w.find('.msg-bcc-user .msg-bcc-entry-content')
@@ -570,7 +571,7 @@ describe('ChatMessageItem bcc card: note body renders Markdown', () => {
 
   it('renders Markdown in a note addressed to AI members (behind the collapsed header)', async () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="A" private>- 第一点\n- 第二点</clawbench-mention>'),
+      hostWithBcc(gm("表态", "A") + gmPriv("- 第一点\n- 第二点", "A")),
       opts,
     )
     await w.find('.msg-bcc-header').trigger('click')
@@ -583,7 +584,7 @@ describe('ChatMessageItem bcc card: note body renders Markdown', () => {
 
   it('does not render raw HTML from the note (sanitized by the pipeline)', () => {
     const w = mountItem(
-      hostWithBcc('<clawbench-mention targets="A">表态</clawbench-mention><clawbench-mention targets="A" private><img src=x onerror="alert(1)">正文</clawbench-mention>'),
+      hostWithBcc(gm("表态", "A") + gmPriv("<img src=x onerror=\"alert(1)\">正文", "A")),
       opts,
     )
     const body = w.find('.msg-bcc-entry-content')
@@ -614,7 +615,7 @@ describe('ChatMessageItem: a USER message private note (C3)', () => {
     // The user's note targets a member ROW ID; the card must show the NAME.
     const resolveSpeaker = (id: string) => (id === 'm-a' ? { name: 'Alice', backend: 'claude' } : null)
     const w = mountItem(
-      userWithNote('<clawbench-mention targets="m-a"></clawbench-mention> <clawbench-mention targets="m-a" private>你的词是西瓜</clawbench-mention> 你先说'),
+      userWithNote(gm("", "m-a") + " " + gmPriv("你的词是西瓜", "m-a") + " 你先说"),
       { isGroupSession: true, resolveSpeaker },
     )
     // A note the USER sent to a MEMBER renders as the member card (collapsed by
@@ -636,7 +637,7 @@ describe('ChatMessageItem: a USER message private note (C3)', () => {
   it('does not render the mention summary row on a user bubble (chips are already inline)', () => {
     const resolveSpeakerByName = (n: string) => ({ name: n, backend: 'claude', avatar: '' })
     const w = mountItem(
-      userWithNote('<clawbench-mention targets="m-a"></clawbench-mention> 你先说'),
+      userWithNote(gm("", "m-a") + " 你先说"),
       { isGroupSession: true, resolveSpeakerByName },
     )
     expect(w.find('.msg-mention-summary').exists()).toBe(false)
@@ -644,7 +645,7 @@ describe('ChatMessageItem: a USER message private note (C3)', () => {
 
   it('renders no note card for a user message without one', () => {
     const w = mountItem(
-      userWithNote('<clawbench-mention targets="m-a"></clawbench-mention> 你先说'),
+      userWithNote(gm("", "m-a") + " 你先说"),
       { isGroupSession: true },
     )
     expect(w.find('.msg-bcc').exists()).toBe(false)
@@ -653,7 +654,7 @@ describe('ChatMessageItem: a USER message private note (C3)', () => {
   it('does not parse a user message protocol tag OUTSIDE a group session', () => {
     // A single-agent chat has no protocol; a user who literally types the tag
     // text must not get a note card.
-    const w = mountItem(userWithNote('<clawbench-mention targets="m-a" private>字面文本</clawbench-mention>'))
+    const w = mountItem(userWithNote(gmPriv("字面文本", "m-a")))
     expect(w.find('.msg-bcc').exists()).toBe(false)
   })
 })
@@ -665,7 +666,7 @@ describe('ChatMessageItem single-chat auto-cruise badge (removed)', () => {
   it('does NOT render a badge on a single-chat reply carrying the signal', () => {
     const w = mountItem({
       role: 'assistant', id: 60, content: '',
-      blocks: [{ type: 'text', text: '任务已完成。<clawbench-goal-satisfied/>' }],
+      blocks: [{ type: 'text', text: "任务已完成。" + gGoal }],
     })
     expect(w.find('.msg-goal-satisfied').exists()).toBe(false)
     expect(w.find('.msg-goal-satisfied-standalone').exists()).toBe(false)
@@ -673,7 +674,7 @@ describe('ChatMessageItem single-chat auto-cruise badge (removed)', () => {
 
   it('does not render the badge on a user message either', () => {
     const w = mountItem({
-      role: 'user', id: 62, content: '任务已完成。<clawbench-goal-satisfied/>', blocks: [],
+      role: 'user', id: 62, content: "任务已完成。" + gGoal, blocks: [],
     })
     expect(w.find('.msg-goal-satisfied').exists()).toBe(false)
   })
@@ -685,7 +686,7 @@ describe('ChatMessageItem single-chat auto-cruise badge (removed)', () => {
   it('renders no badge for a reply discussing the mention syntax', () => {
     const w = mountItem({
       role: 'assistant', id: 63, content: '',
-      blocks: [{ type: 'text', text: '你可以用 <clawbench-mention targets="A"> 点名 <clawbench-goal-satisfied/>' }],
+      blocks: [{ type: 'text', text: '用 cb-schedule 块点名 ' + gGoal }],
     })
     expect(w.find('.msg-goal-satisfied').exists()).toBe(false)
     expect(w.find('.msg-goal-satisfied-standalone').exists()).toBe(false)

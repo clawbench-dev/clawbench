@@ -140,6 +140,7 @@ import { DEFAULT_MAIL_SPLIT_RATIO, layoutEpoch, readPanelState, writePanelState 
 import { mailErrorMessage, type MailDraftFile, type MailMessage, type MailReplyContext } from '@/utils/mailTypes'
 import { takePendingMailCompose } from '@/composables/useMailCompose'
 import { mailPanelMounted, mailPanelUnmounted, takePendingMailOpen } from '@/composables/useMailOpen'
+import { useDataRefresh } from '@/composables/useDataRevision'
 
 const props = defineProps<{ active?: boolean }>()
 const emit = defineEmits<{ 'open-settings': [] }>()
@@ -299,10 +300,17 @@ function measureWidth(): void {
 watch(
   () => props.active,
   (active) => {
-    if (!active) return
-    void loadAll()
+    if (active) {
+      void loadAll()
+    }
   },
 )
+
+// 页签开着时一轮 AI 结束可能动了邮件（AI 用工具发/读邮件、同步邮箱）：重取本地缓存。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void loadAll()
+})
 
 async function refreshAll(): Promise<void> {
   if (!activeAccountId.value) return

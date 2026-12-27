@@ -334,7 +334,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 **节点会话怎么建**：
 
 - backend / agent_id / model 用节点上选的那一套
-- `session_type='workflow_node'`，标题 `流程名 · 节点名 · 第 N 轮`
+- `session_type='workflow_node'`，标题 `流程名 · 节点名`（**2026-12-23 起**：一个节点在一次运行里一条会话，不再带「第 N 轮」，见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 - 建完后把 `agent_name` 更新成节点名（群成员行就是这么存的），运行面板用它显示发言人
 - **它不存消息**：只做身份和连接（backend、外部会话 id、取消归属）。消息全部写运行会话——跟群成员行一样
 
@@ -538,7 +538,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 不要另写一套「把节点输出镜像到运行会话」的层——群聊已经有现成的。按这个顺序：
 
 1. 解析变量，得到 `input_prompt`（存库）
-2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名 · 第 N 轮`，`agent_name` 写节点名。它只做身份和连接，不存消息
+2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名`，`agent_name` 写节点名。它只做身份和连接，不存消息。**2026-12-23 起同一节点同一运行只建一次、后续轮次复用**（见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 3. 起一个带超时的 ctx，登记到会话运行态：
 
 ```go
@@ -594,7 +594,7 @@ WHERE id=? AND exec_seq=? AND status IN ('running','waiting_input','waiting_appr
 
 ### 9.4 失败与重试
 
-1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`，`exec_seq` 换新
+1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`，`exec_seq` 换新（这是 2026-12-23 之后唯一会新开节点会话的情况，见 [`2026-12-23-workflow-node-single-session-design.md`](2026-12-23-workflow-node-single-session-design.md)）
 2. 重试用完 → 看有没有 `when=failure` 的出边
 3. 有 → 走失败分支
 4. 没有 → 运行失败
@@ -702,16 +702,13 @@ WHERE id=? AND exec_seq=? AND status IN ('running','waiting_input','waiting_appr
 ### 10.2 列表行
 
 ```
-[图标]  需求评审  [工作流]                     3 分钟前
-        ● 运行中 · 4/5 步 · 第 2 轮 · 1 步跳过
-        ●━●━●━●━◉━○
+[头像堆叠]  需求评审                     3 分钟前
+        ● 运行中 · 第 2 轮
 ```
 
-- 一步一个点，点之间用短线连起来（节点加线的感觉，不用进度条）
-- 已完成：实心点 + 实线；当前这一步：空心点加一圈淡光；没开始：空心灰点
-- 已完成（整个运行）：全部实心（绿）；失败：卡住的那个点标红，后面的保持灰色
-- 节点多于 8 个时按比例折算成 8 个点，不把一行塞满
-- 不做动画：「在推进」由状态文字和行底部的光带表达，这里只回答「到哪一步了」
+- 行上只有状态文字（带小圆点）和轮次，**不再画节点进度轨道**；下面挂着节点子行时上面那行不再重复写整体状态（只留轮次），没有子行时（待开始 / 暂停 / 已完成 / 失败 / 取消 / 中断）整体状态照常显示（2026-12-26 删掉：与普通会话行对齐，进度只看运行面板里的结构视图）
+- 「在推进」由状态文字和行底部的扫光 / 琥珀呼吸条表达
+- **正在执行的节点挂在运行行下面**（2026-12-26）：只列 `running` / `waiting_input`（含交接卡等你确认）的节点，一行一个（智能体头像 + 节点名 + 状态；状态前是全局环形指示器 `.li-spinner`，运行中转、等你回答停住；子行不另画底边光带，光带只挂在整块运行行的最底部，与普通会话行一致）；已结束与未开始的不列，并行跑几个就列几行；点一行直接进那个节点那一次执行的会话页。状态变化由后端经 WebSocket 广播 `workflow_run_update`（临时提示，不落库、不重放），前端收到后防抖重拉；WS 重连后补拉一次（2026-12-26 起不再每 3 秒轮询）
 
 状态文案：
 

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>两个方向 · 两个例子</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --panel: #f6f7f9;
+    --card: #ffffff;
+    --line: #d8dde5;
+    --text: #1f2328;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent-soft: #eaf1ff;
+    --wire: #94a3b8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c;
+      --panel: #1e2126;
+      --card: #24282e;
+      --line: #343a43;
+      --text: #e8eaed;
+      --muted: #9aa3af;
+      --accent: #6ea8fe;
+      --accent-soft: #1b2a44;
+      --wire: #5b6675;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 24px 48px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 28px; }
+
+  .example {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 22px 24px 24px;
+    margin-bottom: 22px;
+  }
+  .example h2 { font-size: 16px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag {
+    display: inline-block; font-size: 11.5px; font-weight: 500; color: var(--accent);
+    background: var(--accent-soft); border-radius: 999px; padding: 1px 9px;
+  }
+  .lead { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+
+  /* 流向：网络框 + 框外的隧道连线 */
+  .flow { display: flex; align-items: stretch; }
+
+  .zone {
+    flex: 1 1 0;
+    min-width: 0;
+    border: 1px dashed var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+    padding: 10px 12px 14px;
+  }
+  .zone-name {
+    font-size: 12px; color: var(--muted);
+    margin: 0 0 10px 2px;
+  }
+  .zone-body { display: flex; align-items: stretch; }
+
+  .node {
+    flex: 1 1 0;
+    min-width: 0;
+    border: 1.5px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 8px 12px;
+    text-align: center;
+    background: var(--card);
+  }
+  .node.server { border-color: var(--accent); }
+  .node .ico { display: block; width: 26px; height: 26px; margin: 0 auto 6px; color: var(--text); }
+  .node b { display: block; font-size: 13.5px; font-weight: 600; }
+  .node small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; line-height: 1.4; }
+
+  /* 框内两点之间（同一网络） */
+  .same {
+    flex: 0 0 74px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .same::before {
+    content: "";
+    position: absolute; left: 6px; right: 6px; top: 50%;
+    border-top: 1.5px solid var(--wire);
+  }
+  .same span {
+    position: relative;
+    background: var(--panel);
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  /* 框与框之间：隧道 */
+  .tunnel {
+    flex: 0 0 118px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    color: var(--accent);
+  }
+  .tunnel::before {
+    content: "";
+    position: absolute; left: 6px; right: 6px; top: 50%;
+    border-top: 2px dashed var(--accent);
+  }
+  .tunnel span {
+    position: relative;
+    background: var(--card);
+    padding: 1px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .why {
+    margin: 16px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    border-left: 3px solid var(--accent-soft);
+    padding-left: 10px;
+  }
+
+  @media (max-width: 700px) {
+    .flow { flex-direction: column; }
+    .tunnel { flex: 0 0 44px; }
+    .tunnel::before {
+      left: 50%; right: auto; top: 4px; bottom: 4px;
+      border-top: 0; border-left: 2px dashed var(--accent);
+    }
+    .same { flex: 0 0 34px; }
+    .same::before {
+      left: 50%; right: auto; top: 4px; bottom: 4px;
+      border-top: 0; border-left: 1.5px solid var(--wire);
+    }
+    .zone-body { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>端口映射的两个方向</h1>
+  <p class="sub">虚线框 = 同一个网络；框外蓝虚线 = 隧道，只能由客户端（App 或桌面端）建立。</p>
+
+  <!-- ───────── 例子 1：正向 ───────── -->
+  <section class="example">
+    <h2>① 在外面打开公司内网的路由器页面 <span class="tag">让外部网络访问服务端</span></h2>
+    <p class="lead">服务端和路由器都在公司内网。在外面用 ClawBench 客户端开个本地端口，浏览器打开就能进路由器后台。</p>
+
+    <div class="flow">
+      <div class="zone">
+        <div class="zone-name">你所在的外网</div>
+        <div class="zone-body">
+          <div class="node">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>
+            </svg>
+            <b>你的 ClawBench 客户端</b>
+            <small>App / 桌面端<br>端口 8080</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="tunnel"><span>客户端主动连服务端</span></div>
+
+      <div class="zone">
+        <div class="zone-name">公司内网</div>
+        <div class="zone-body">
+          <div class="node server">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01"/>
+            </svg>
+            <b>ClawBench 服务端</b>
+            <small>内网那台电脑</small>
+          </div>
+
+          <div class="same"><span>同一内网</span></div>
+
+          <div class="node">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a6 6 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/><path d="M12 3v5"/>
+            </svg>
+            <b>路由器后台</b>
+            <small>192.168.1.1</small>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- ───────── 例子 2：反向 ───────── -->
+  <section class="example">
+    <h2>② 让服务端的 AI 直接操作另一个网络里的设备 <span class="tag">让服务端访问外部网络</span></h2>
+    <p class="lead">机房里放一台桥接器主动连上服务端，服务端的 AI 就能操作机房内网里的设备。</p>
+
+    <div class="flow">
+      <div class="zone">
+        <div class="zone-name">服务端所在网络</div>
+        <div class="zone-body">
+          <div class="node server">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/><path d="M2 14v2M22 14v2"/>
+            </svg>
+            <b>ClawBench 服务端</b>
+            <small>上面跑着 AI 助手</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="tunnel"><span>桥接器主动连过来</span></div>
+
+      <div class="zone">
+        <div class="zone-name">机房内网</div>
+        <div class="zone-body">
+          <div class="node">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/>
+            </svg>
+            <b>桥接器</b>
+            <small>机房那台电脑</small>
+          </div>
+
+          <div class="same"><span>同一内网</span></div>
+
+          <div class="node">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>
+            </svg>
+            <b>机房里的设备</b>
+            <small>交换机 / 服务器 / 硬件</small>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</main>
+</body>
+</html>

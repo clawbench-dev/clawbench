@@ -1655,3 +1655,48 @@ describe('screenshot hotkey reconciliation', () => {
     expect(setScreenshotHotkeyEnabled).toHaveBeenCalledWith(true)
   })
 })
+
+// ── server language reconcile ──
+//
+// The server's `language` is GLOBAL: it drives IM push titles and the AI
+// session auto-rename for every client. A browser that never picked a language
+// must not overwrite it with its navigator.language guess — a fresh headless
+// Chromium (en-US, empty storage) did exactly that and flipped a Chinese
+// server to English.
+describe('server language reconcile', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+  })
+
+  afterEach(() => {
+    localStorage.removeItem('clawbench-locale')
+    localStorage.removeItem('clawbench-settings-locale')
+  })
+
+  it('does not push a guessed locale when this browser has never stored one', async () => {
+    localStorage.removeItem('clawbench-locale')
+    localStorage.removeItem('clawbench-settings-locale')
+    vi.resetModules()
+    const { apiGet: freshApiGet, apiPatch: freshApiPatch } = await import('@/utils/api')
+    vi.mocked(freshApiGet).mockResolvedValue({ language: 'zh' })
+    vi.mocked(freshApiPatch).mockResolvedValue({})
+
+    const { useSettingsConfig: fresh } = await import('@/composables/useSettingsConfig')
+    await fresh().loadConfig()
+
+    expect(freshApiPatch).not.toHaveBeenCalled()
+  })
+
+  it('pushes the stored locale when the server disagrees', async () => {
+    localStorage.setItem('clawbench-locale', 'zh')
+    vi.resetModules()
+    const { apiGet: freshApiGet, apiPatch: freshApiPatch } = await import('@/utils/api')
+    vi.mocked(freshApiGet).mockResolvedValue({ language: 'en' })
+    vi.mocked(freshApiPatch).mockResolvedValue({})
+
+    const { useSettingsConfig: fresh } = await import('@/composables/useSettingsConfig')
+    await fresh().loadConfig()
+
+    expect(freshApiPatch).toHaveBeenCalledWith('/api/config', { language: 'zh' })
+  })
+})

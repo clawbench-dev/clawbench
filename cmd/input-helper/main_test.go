@@ -232,3 +232,47 @@ func TestCheck_ReportsSupport(t *testing.T) {
 		t.Errorf("output = %q", got)
 	}
 }
+
+// TestRun_ProbeLinesCarryTheirResult pins the extended protocol: a probe line
+// gets its `result` object in the reply (and a rejection gets `error`), while
+// an input event keeps the bare shape it always had.
+func TestRun_ProbeLinesCarryTheirResult(t *testing.T) {
+	var out bytes.Buffer
+	// A probe on a build with no platform implementation fails loudly, which is
+	// what the renderer keys its "probing unavailable" fallback off. Either way
+	// the reply is one line of JSON with an `ok` field.
+	input := `{"kind":"probe-window","x":1,"y":2,"exclude_hwnd":3}` + "\n" +
+		`{"kind":"move","x":0.5,"y":0.5}` + "\n"
+	if err := run(strings.NewReader(input), &out); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d replies, want 2: %q", len(lines), out.String())
+	}
+	var probe, event map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &probe); err != nil {
+		t.Fatalf("probe reply is not JSON: %v", err)
+	}
+	if _, ok := probe["ok"]; !ok {
+		t.Errorf("probe reply missing ok: %q", lines[0])
+	}
+	if inputinject.Supported() {
+		// Windows build with the probe compiled in: either a window or no
+		// window, but `result` is always present on success.
+		if ok, _ := probe["ok"].(bool); ok {
+			if _, has := probe["result"]; !has {
+				t.Errorf("successful probe reply must carry result: %q", lines[0])
+			}
+		}
+	} else if _, has := probe["error"]; !has {
+		t.Errorf("unimplemented probe must report an error: %q", lines[0])
+	}
+
+	if err := json.Unmarshal([]byte(lines[1]), &event); err != nil {
+		t.Fatalf("event reply is not JSON: %v", err)
+	}
+	if _, has := event["result"]; has {
+		t.Errorf("an input event must not carry a probe result: %q", lines[1])
+	}
+}

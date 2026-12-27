@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -24,21 +23,18 @@ type graphIndex struct {
 	in     map[string][]*Edge
 	nodeID []string
 
-	// ancestors 记录「节点 → 能走回它的节点集合」。ancestors[n] 里的 m 表示
-	// 从 n 出发能沿有向边走到 m。判断一条边 from→to 是不是回边：
-	//   to 能否走回 from，即 ancestors[from] 里有 to。
-	// （规格 8.3 第 2 条：只按「源是不是目标的子孙」判断会把环里两条边都算回边。）
-	ancestors map[string]map[string]bool
+	// back 是「回边」集合（edge id → 是不是回边），建索引时按 DFS 一次算好，
+	// 见 computeBackEdges。
+	back map[string]bool
 }
 
 // newNodeIndex 为一张已经通过 runValidate 的图建索引。
 func newNodeIndex(g Graph) *graphIndex {
 	idx := &graphIndex{
-		graph:     g,
-		byID:      make(map[string]*Node, len(g.Nodes)),
-		out:       make(map[string][]*Edge, len(g.Nodes)),
-		in:        make(map[string][]*Edge, len(g.Nodes)),
-		ancestors: make(map[string]map[string]bool, len(g.Nodes)),
+		graph: g,
+		byID:  make(map[string]*Node, len(g.Nodes)),
+		out:   make(map[string][]*Edge, len(g.Nodes)),
+		in:    make(map[string][]*Edge, len(g.Nodes)),
 	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
@@ -50,49 +46,80 @@ func newNodeIndex(g Graph) *graphIndex {
 		idx.out[e.From] = append(idx.out[e.From], e)
 		idx.in[e.To] = append(idx.in[e.To], e)
 	}
-	// ancestors[x] = 能沿有向边走到 x 的节点（含自己），沿反向边 BFS。
-	//
-	// 注意：rev 的条目用 append 写入切片，值拷贝，不取 &e，所以不会出现
-	// 「所有条目都指向同一个循环变量」的问题（那个问题会让每张图都变成
-	// 全连通，前行边被误判成回边）。
-	rev := make(map[string][]string, len(g.Nodes))
-	for i := range g.Edges {
-		rev[g.Edges[i].To] = append(rev[g.Edges[i].To], g.Edges[i].From)
-	}
-	for _, id := range idx.nodeID {
-		seen := map[string]bool{id: true}
-		queue := []string{id}
-		for len(queue) > 0 {
-			cur := queue[0]
-			queue = queue[1:]
-			for _, prev := range rev[cur] {
-				if !seen[prev] {
-					seen[prev] = true
-					queue = append(queue, prev)
-				}
+	idx.computeBackEdges()
+	return idx
+}
+
+// computeBackEdges 按 DFS 标出回边：一条边指向「当前递归路径上还在走」的
+// 节点（灰色）就是回边——它收口了一个环，把流程送回上游。
+//
+// 为什么不能用「目标能走回源」这种可达性判据：在一个简单环 a→b→c→a 里，
+// 三条边都满足「目标能走回源」（删掉任何一条，剩下的路仍能绕一圈），于是
+// 正向的 a→b 也被当成回边：它在第 0 轮被忽略（节点永远不就绪），走通它时
+// 还会把 b 的轮次 +1 并按它自己的 MaxLoops 计数（用户配在收口边 c→a 上的
+// 循环上限根本不生效，默认的 3 次先撞上限）。按 DFS 标只有收口的那一条
+// （c→a）是回边，与规格 8.4「回边指向上游、maxLoops 是这条边最多走几次」一致。
+//
+// 校验保证图只有一个入口节点；从入口开始 DFS 覆盖全图。没有入口的图（校验
+// 没过的测试图）按节点顺序把剩下的连通块也走一遍，结果同样确定。
+func (idx *graphIndex) computeBackEdges() {
+	const (
+		white = 0 // 还没走到
+		gray  = 1 // 在当前递归路径上
+		black = 2 // 已经走完
+	)
+	color := make(map[string]int, len(idx.nodeID))
+	idx.back = make(map[string]bool)
+	var visit func(u string)
+	visit = func(u string) {
+		color[u] = gray
+		for _, e := range idx.out[u] {
+			switch color[e.To] {
+			case gray:
+				idx.back[e.ID] = true
+			case white:
+				visit(e.To)
 			}
 		}
-		idx.ancestors[id] = seen
+		color[u] = black
 	}
-	return idx
+	for _, id := range idx.nodeID {
+		if color[id] == white {
+			visit(id)
+		}
+	}
 }
 
 // isBackEdge 报告一条边是不是「回边」——一条把流程送回上游、收口了一个环的边。
 //
-// 判据：**删掉这条边之后，目标仍能沿有向边走到源**。也就是「环成立靠的不是
-// 这条边本身，而是它旁边的路」。这比「两点互相可达」严格得多：
-//   - a→b→c→a 的环里，只有 c→a 满足（删掉它，a 走不到 c）；
-//   - a→b、b→a 的二元互指里，两条都满足（删掉任一条，另一点都走得到）；
-//   - 链 a→b 里，b 走不回 a，一条都不是。
+// 判据（见 computeBackEdges）：从入口做 DFS，指向当前递归路径上节点的边
+// （含自环）是回边。简单环 a→b→c→a 里只有收口的那条 c→a 算；二元互指
+// a→b、b→a 里只有后走到的 b→a 算；链 a→b 里一条都不是。
 //
-// 这正好对上规格 8.3 第 2 条要解决的问题：「只按源是不是目标的子孙判断会把
-// 环里的两条边都误判成回边」——按这里的判据，环里只有收口的那一条算。
+// 它决定 `maxLoops` 计在谁头上（规格 8.4：回边是「最多被走几次」的那条线）。
 func (idx *graphIndex) isBackEdge(e *Edge) bool {
+	if e == nil {
+		return false
+	}
 	if e.From == e.To {
 		return true // 自环
 	}
-	// 判据：目标能沿有向边**走回源**（目标在源的祖先集合里）。
-	// 前行边 a→b 在无环时 b 走不回 a，所以不会命中。
+	return idx.back[e.ID]
+}
+
+// isCycleEdge 报告一条边在不在环里——目标能沿有向边走回源（含自环）。
+//
+// 这比 isBackEdge 松：环 a→b→c→a 里三条边都算「环里的边」。就绪判定
+// （规格 8.3 第 2 条：环里的边不参与「等所有上游到齐」、走通时重新激活目标）
+// 用的正是这个松口径——沿着环每走一圈，环里的每个节点都要重新进入、轮次 +1，
+// 只认收口边的话下一圈就只有入口那个节点会重跑。
+func (idx *graphIndex) isCycleEdge(e *Edge) bool {
+	if e == nil {
+		return false
+	}
+	if e.From == e.To {
+		return true
+	}
 	return idx.canReach(e.To, e.From)
 }
 
@@ -119,14 +146,6 @@ func (idx *graphIndex) reachableFrom(start string) map[string]bool {
 		}
 	}
 	return seen
-}
-
-// isAncestor 报告 a 是否是 b 的祖先（a 能沿有向边走到 b，且 a ≠ b）。
-func (idx *graphIndex) isAncestor(a, b string) bool {
-	if a == b {
-		return false
-	}
-	return idx.canReach(a, b)
 }
 
 // ---------------------------------------------------------------------------
@@ -187,9 +206,10 @@ func validateNodes(g Graph, issues *[]Issue) map[string]bool {
 	return seen
 }
 
-// validateEdges 校验边 id 唯一、端点存在与边自身字段。
+// validateEdges 校验边 id 唯一、端点存在、同一对节点之间不重复与边自身字段。
 func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 	seenEdge := map[string]bool{}
+	seenPair := map[[2]string]string{} // 端点对 → 已经占用这条线的边 id
 	for _, e := range g.Edges {
 		if e.ID == "" {
 			*issues = append(*issues, Issue{Message: "边缺少 id"})
@@ -199,6 +219,16 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 			*issues = append(*issues, Issue{EdgeID: e.ID, Message: "边 id 重复：" + e.ID})
 		}
 		seenEdge[e.ID] = true
+		// 两个节点之间同方向只允许一条边（A→B 不能画两条；B→A 是另一条）。
+		pair := [2]string{e.From, e.To}
+		if prev, ok := seenPair[pair]; ok {
+			*issues = append(*issues, Issue{
+				NodeID: e.From, EdgeID: e.ID,
+				Message: fmt.Sprintf("从 %s 到 %s 已经有边 %s 了，同一对节点之间只能有一条同方向的线", e.From, e.To, prev),
+			})
+		} else {
+			seenPair[pair] = e.ID
+		}
 		if !seenNode[e.From] {
 			*issues = append(*issues, Issue{NodeID: e.From, EdgeID: e.ID, Message: "边的起点不存在：" + e.From})
 		}
@@ -209,12 +239,13 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 	}
 }
 
-// validateGraphStructure 校验入口、可达、边条件、确认点打回目标与回边区间。
+// validateGraphStructure 校验入口、可达、边条件与回边区间。
 func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	issues := make([]Issue, 0, 2)
 	idx := newNodeIndex(g)
 
-	// 入口节点 = 没有入边。至少一个。
+	// 入口节点 = 没有入边。**必须恰好一个**：多个入口会同时就绪、并行开跑，
+	// 用户输入也会被多条线同时消费，流程没有唯一的起点。多入口直接拒绝。
 	var entries []string
 	for _, id := range idx.nodeID {
 		if len(idx.in[id]) == 0 {
@@ -224,6 +255,9 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	if len(entries) == 0 {
 		add("", "", "至少需要一个入口节点（没有入边的节点）")
 		return issues
+	}
+	if len(entries) > 1 {
+		add("", "", "只能有一个入口节点（没有入边的节点），现在有 %d 个：%s", len(entries), strings.Join(entries, "、"))
 	}
 
 	// 所有节点从入口可达。
@@ -237,33 +271,11 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 		}
 	}
 
-	// 同源 route 标签不能重复；同源最多一条 default。
+	// 同源最多一条 default。
 	issues = append(issues, validateEdgeConditions(idx)...)
-	validateConfirmTargets(g, idx, add)
 	// 回边区间不交叉。
 	issues = append(issues, validateBackEdgeRanges(idx)...)
 	return issues
-}
-
-// validateConfirmTargets 校验 confirm.rejectTo 是祖先 agent 节点。
-func validateConfirmTargets(g Graph, idx *graphIndex, add issueAdder) {
-	for _, n := range g.Nodes {
-		if !n.Confirm.Enabled || n.Confirm.RejectTo == "" {
-			continue
-		}
-		target, ok := idx.byID[n.Confirm.RejectTo]
-		if !ok {
-			add(n.ID, "", "打回目标不存在：%s", n.Confirm.RejectTo)
-			continue
-		}
-		if !idx.isAncestor(target.ID, n.ID) {
-			add(n.ID, "", "打回目标必须是本节点的上游：%s", n.Confirm.RejectTo)
-			continue
-		}
-		if target.Type != NodeTypeAgent {
-			add(n.ID, "", "打回目标必须是专家节点：%s", n.Confirm.RejectTo)
-		}
-	}
 }
 
 // validateNode 校验单个节点的字段。
@@ -276,8 +288,6 @@ func validateNode(n Node) []Issue {
 	case NodeTypeAgent:
 		// 智能体/模型/提示词属于「配置缺失」，保存时允许为空（模板先建节点、
 		// 用户再逐个配），由 checkGraphConfig 在运行前拦。这里只校验类型。
-	case NodeTypeScript:
-		// 脚本语言和内容同理：保存只保证节点类型合法。
 	default:
 		add("未知的节点类型：%q", n.Type)
 	}
@@ -289,9 +299,6 @@ func validateNode(n Node) []Issue {
 	}
 	if n.TimeoutSec != 0 && (n.TimeoutSec < MinTimeoutSec || n.TimeoutSec > MaxTimeoutSec) {
 		add("超时必须在 %d–%d 秒之间", MinTimeoutSec, MaxTimeoutSec)
-	}
-	if n.Confirm.MaxReworks < 0 || n.Confirm.MaxReworks > MaxMaxReworks {
-		add("最多返工次数必须在 0–%d 之间", MaxMaxReworks)
 	}
 	return issues
 }
@@ -309,10 +316,6 @@ func validateEdgeShape(e Edge) []Issue {
 	}
 	switch e.Condition.Type {
 	case ConditionNone:
-	case ConditionRoute:
-		if len(e.Condition.Values) == 0 {
-			add("标签条件至少要一个标签")
-		}
 	case ConditionPrompt:
 		if strings.TrimSpace(e.Condition.Prompt) == "" {
 			add("条件提示词不能为空")
@@ -326,25 +329,12 @@ func validateEdgeShape(e Edge) []Issue {
 	return issues
 }
 
-// validateEdgeConditions 校验同源边的条件唯一性。
+// validateEdgeConditions 校验同源边的默认边唯一性。
 func validateEdgeConditions(idx *graphIndex) []Issue {
 	var issues []Issue
 	for _, src := range idx.nodeID {
-		routeOwner := map[string]string{} // 标签 → 已经占用的边 id
 		defaultEdge := ""
 		for _, e := range idx.out[src] {
-			if e.Condition.Type == ConditionRoute {
-				for _, v := range e.Condition.Values {
-					if prev, ok := routeOwner[v]; ok {
-						issues = append(issues, Issue{
-							NodeID: src, EdgeID: e.ID,
-							Message: fmt.Sprintf("标签 %q 已挂在边 %s 上，同一节点的一个标签只能挂一条出边", v, prev),
-						})
-						continue
-					}
-					routeOwner[v] = e.ID
-				}
-			}
 			if e.Default {
 				if defaultEdge != "" {
 					issues = append(issues, Issue{
@@ -433,11 +423,7 @@ func (idx *graphIndex) longestPath(from, to, skipEdge string) []string {
 // 规格 8.7：回边必须指向上游（目标能走回源），否则拒绝；两条回边覆盖的节点
 // 不能部分重叠（完全相同或包含可以，交叉不行）。
 //
-// 注意 idx.isBackEdge 本身就是「目标能走回源」的判据，所以「不是回边」的边
-// 不需要在这里再拦——它只是普通的前向边。但规格要求明确提示「这条线不是
-// 回边，是成环」，那是用户**配了 maxLoops** 的情况：配了循环上限却指向上游
-// 之外的节点。maxLoops 只对回边有意义，故这里检查「目标的祖先关系」：
-// 若这条边配了非默认的循环上限却目标不在源的祖先里，它就是一条普通环边。
+// 回边由 idx.isBackEdge（DFS 收口边）认定，它天然指向上游，所以这里只查区间。
 func validateBackEdgeRanges(idx *graphIndex) []Issue {
 	spans := idx.backEdgeSpans()
 	var issues []Issue
@@ -485,7 +471,7 @@ func setsOverlapPartial(a, b map[string]bool) bool {
 // edgeSignal 是一次节点结束后用于判定出边的信号。
 type edgeSignal struct {
 	success bool
-	// routes 是源节点本轮提交的标签集合（route 条件用）。
+	// routes 是源节点本轮提交的路由值集合（条件提示词按边 id 命中）。
 	routes []string
 }
 
@@ -493,7 +479,7 @@ type edgeSignal struct {
 //
 // 规则（规格 8.2）：
 //  1. when 匹配源结果（success 看成功、failure 看失败、always 不看）
-//  2. condition：none 通过；route 要求源本轮标签在 values 里
+//  2. condition：none 通过；prompt 要求源本轮提交了这条边的 id
 //  3. default 边只在所有非 default 边都没命中时走
 //
 // 没有边命中且没有 default：返回空列表 + 一条 GraphError（源节点失败）。
@@ -516,50 +502,23 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	if len(defaults) > 0 {
 		return defaults, nil
 	}
-	// 没命中任何出边：源节点失败。有 route 边时列出可用标签（方便用户改图或
-	// 让模型重新提交）；同时把节点实际提交、但不属于任何出边的标签也点出来。
-	var needRoutes []string
+	// 没命中任何出边：源节点失败。有带条件提示词的出边时把它们点出来（方便
+	// 用户改图或让模型重新提交）。
 	var promptEdges []string
 	for _, e := range out {
-		switch e.Condition.Type {
-		case ConditionRoute:
-			for _, v := range e.Condition.Values {
-				if !slices.Contains(needRoutes, v) {
-					needRoutes = append(needRoutes, v)
-				}
-			}
-		case ConditionPrompt:
+		if e.Condition.Type == ConditionPrompt {
 			promptEdges = append(promptEdges, e.ID)
 		}
 	}
-	sort.Strings(needRoutes)
 	msg := fmt.Sprintf("「%s」没有命中任何出边", nodeDisplayName(idx, from))
-	if len(needRoutes) > 0 {
-		msg += "，可用标签：" + strings.Join(needRoutes, ", ")
-	}
 	if len(promptEdges) > 0 {
 		msg += "，带条件提示词的出边：" + strings.Join(promptEdges, ", ")
-	}
-	if stray := strayRoutes(sig.routes, needRoutes); len(stray) > 0 && len(promptEdges) == 0 {
-		msg += "（提交的标签不在可用列表里：" + strings.Join(stray, ", ") + "）"
 	}
 	return nil, &GraphError{
 		Status: 0, // 由调用方决定（引擎按节点失败处理）
 		Msg:    msg,
 		Issues: []Issue{{NodeID: from, Message: msg}},
 	}
-}
-
-// strayRoutes 返回节点提交了、但不是任何出边标签的值（排序后）。
-func strayRoutes(submitted, available []string) []string {
-	var out []string
-	for _, v := range submitted {
-		if !slices.Contains(available, v) && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // edgeMatches 判定一条**非 default**边是否命中。
@@ -579,13 +538,6 @@ func edgeMatches(e *Edge, sig edgeSignal) bool {
 	switch e.Condition.Type {
 	case ConditionNone, "":
 		return true
-	case ConditionRoute:
-		for _, v := range e.Condition.Values {
-			if slices.Contains(sig.routes, v) {
-				return true
-			}
-		}
-		return false
 	case ConditionPrompt:
 		// 条件提示词在注入提示词时用边 id 作为隐藏标签值，模型命中即走这条边。
 		return slices.Contains(sig.routes, e.ID)

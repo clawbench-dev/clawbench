@@ -10,17 +10,8 @@ import (
 // graph_test.go 是图语义纯函数的表驱动测试（规格第 16 节「Go 纯函数」）：
 // 结构校验、边判定、就绪/汇聚/跳过、回边识别、回边区间。
 
-func node(id string, typ NodeType) Node {
-	n := Node{ID: id, Type: typ, Name: id}
-	if typ == NodeTypeAgent {
-		n.AgentID = "claude"
-		n.Prompt = "do " + id
-	}
-	if typ == NodeTypeScript {
-		n.ScriptLanguage = "shell"
-		n.Script = "echo " + id
-	}
-	return n
+func node(id string) Node {
+	return Node{ID: id, Type: NodeTypeAgent, Name: id, AgentID: "claude", Prompt: "do " + id}
 }
 
 func edge(id, from, to string) Edge {
@@ -30,7 +21,7 @@ func edge(id, from, to string) Edge {
 func lineGraph(ids ...string) Graph {
 	g := Graph{Version: 1}
 	for _, id := range ids {
-		g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+		g.Nodes = append(g.Nodes, node(id))
 	}
 	for i := 0; i+1 < len(ids); i++ {
 		g.Edges = append(g.Edges, edge("e"+ids[i], ids[i], ids[i+1]))
@@ -53,7 +44,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 		},
 		{
 			name: "重复节点 id",
-			g:    Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("a", NodeTypeAgent)}},
+			g:    Graph{Version: 1, Nodes: []Node{node("a"), node("a")}},
 			check: func(t *testing.T, issues []Issue) {
 				require.NotEmpty(t, issues)
 				assert.Contains(t, issues[0].Message, "节点 id 重复")
@@ -74,7 +65,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			name: "悬空边的终点不存在",
 			g: Graph{
 				Version: 1,
-				Nodes:   []Node{node("a", NodeTypeAgent)},
+				Nodes:   []Node{node("a")},
 				Edges:   []Edge{edge("e1", "a", "missing")},
 			},
 			check: func(t *testing.T, issues []Issue) {
@@ -88,7 +79,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			// 需要一个所有节点都有入边的图：a→b、b→c、c→a。
 			g: Graph{
 				Version: 1,
-				Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+				Nodes:   []Node{node("a"), node("b"), node("c")},
 				Edges:   []Edge{edge("e1", "a", "b"), edge("e2", "b", "c"), edge("e3", "c", "a")},
 			},
 			check: func(t *testing.T, issues []Issue) {
@@ -96,31 +87,31 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
+			// 入口节点必须恰好一个：两个入口会同时就绪、并行开跑，没有唯一起点。
+			name: "多个入口节点",
+			g: Graph{
+				Version: 1,
+				Nodes:   []Node{node("a"), node("b"), node("c")},
+				Edges:   []Edge{edge("e1", "b", "c")},
+			},
+			check: func(t *testing.T, issues []Issue) {
+				require.NotEmpty(t, issues)
+				assert.Contains(t, msgs(issues), "只能有一个入口节点")
+				assert.Contains(t, msgs(issues), "a、b")
+			},
+		},
+		{
 			name: "节点不可达",
 			g: func() Graph {
 				// 一条与入口不相连的环：island1↔island2 互指，都有入边但走不到。
 				g := Graph{Version: 1}
-				g.Nodes = append(g.Nodes, node("a", NodeTypeAgent), node("island1", NodeTypeAgent), node("island2", NodeTypeAgent))
+				g.Nodes = append(g.Nodes, node("a"), node("island1"), node("island2"))
 				g.Edges = append(g.Edges, edge("e_i", "island1", "island2"), edge("e_j", "island2", "island1"))
 				return g
 			}(),
 			check: func(t *testing.T, issues []Issue) {
 				require.NotEmpty(t, issues)
 				assert.Contains(t, msgs(issues), "不可达")
-			},
-		},
-		{
-			name: "route 标签同源重复",
-			g: func() Graph {
-				g := lineGraph("a", "b", "c")
-				g.Edges[0] = Edge{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}}
-				g.Edges[1] = Edge{ID: "e2", From: "b", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}}
-				// 再加一条 a→c 带同标签
-				g.Edges = append(g.Edges, Edge{ID: "e3", From: "a", To: "c", Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}})
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "只能挂一条出边")
 			},
 		},
 		{
@@ -136,57 +127,10 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
-			name: "rejectTo 不是祖先",
-			g: func() Graph {
-				g := lineGraph("a", "b")
-				nb := g.Nodes[1]
-				nb.Confirm = ConfirmConfig{Enabled: true, RejectTo: "nonexistent"}
-				g.Nodes[1] = nb
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "打回目标不存在")
-			},
-		},
-		{
-			name: "rejectTo 指向下游（不是祖先）",
-			g: func() Graph {
-				g := lineGraph("a", "b")
-				na := g.Nodes[0]
-				na.Confirm = ConfirmConfig{Enabled: true, RejectTo: "b"}
-				g.Nodes[0] = na
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "必须是本节点的上游")
-			},
-		},
-		{
-			name: "rejectTo 是祖先但非 agent",
-			g: func() Graph {
-				g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeScript), node("b", NodeTypeAgent)}, Edges: []Edge{edge("e1", "s", "b")}}
-				nb := g.Nodes[1]
-				nb.Confirm = ConfirmConfig{Enabled: true, RejectTo: "s"}
-				g.Nodes[1] = nb
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "必须是专家节点")
-			},
-		},
-		{
 			// 配置缺失不拦保存：模板先建节点、用户再逐个配。运行前的
 			// checkGraphConfig 才报「未选智能体」（见 TestCheckGraphConfig）。
 			name: "agent 节点缺智能体（保存允许）",
 			g:    Graph{Version: 1, Nodes: []Node{{ID: "a", Type: NodeTypeAgent, Name: "a", Prompt: "x"}}},
-			check: func(t *testing.T, issues []Issue) {
-				assert.Empty(t, issues)
-			},
-		},
-		{
-			// 同上：脚本语言/内容属于运行前配置检查。
-			name: "script 节点语言非法（保存允许）",
-			g:    Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeTypeScript, ScriptLanguage: "ruby", Script: "x"}}},
 			check: func(t *testing.T, issues []Issue) {
 				assert.Empty(t, issues)
 			},
@@ -207,7 +151,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			g: func() Graph {
 				g := Graph{Version: 1}
 				for i := range MaxNodesPerGraph + 1 {
-					g.Nodes = append(g.Nodes, node(string(rune('A'+i%26))+string(rune('a'+i/26)), NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(string(rune('A'+i%26))+string(rune('a'+i/26))))
 				}
 				// 只校验数量：没有边时其余节点不可达也会报，故只看是否含上限那条
 				return g
@@ -226,7 +170,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 				// {b,c,d,e}。有交集但互不包含 ⇒ 交叉。
 				g := Graph{Version: 1}
 				for _, id := range []string{"s", "a", "b", "c", "d", "e"} {
-					g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(id))
 				}
 				g.Edges = []Edge{
 					edge("st", "s", "a"),
@@ -248,7 +192,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			g: func() Graph {
 				g := Graph{Version: 1}
 				for _, id := range []string{"s", "a", "b", "c", "d"} {
-					g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(id))
 				}
 				g.Edges = []Edge{
 					edge("st", "s", "a"), // 入口边
@@ -258,6 +202,30 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 					edge("e4", "d", "a"), // 外环区间 {a,b,c,d}
 					edge("e5", "c", "b"), // 内环区间 {b,c}，被外环包含
 				}
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				assert.Empty(t, issues)
+			},
+		},
+		{
+			name: "同一对节点之间同方向重复连线",
+			g: func() Graph {
+				g := lineGraph("a", "b", "c")
+				g.Edges = append(g.Edges, edge("e_dup", "a", "b"))
+				return g
+			}(),
+			check: func(t *testing.T, issues []Issue) {
+				require.NotEmpty(t, issues)
+				assert.Contains(t, issues[0].Message, "只能有一条同方向的线")
+				assert.Equal(t, "e_dup", issues[0].EdgeID)
+			},
+		},
+		{
+			name: "来回两条边不算重复",
+			g: func() Graph {
+				g := lineGraph("s", "a", "b")
+				g.Edges = append(g.Edges, edge("e_back", "b", "a"))
 				return g
 			}(),
 			check: func(t *testing.T, issues []Issue) {
@@ -276,12 +244,16 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 func TestCheckGraphConfig(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{
 		{ID: "a", Type: NodeTypeAgent, Name: "a", Prompt: "x"},
-		{ID: "s", Type: NodeTypeScript, ScriptLanguage: "ruby", Script: "x"},
+		{ID: "b", Type: NodeTypeAgent, Name: "b", AgentID: "claude", Prompt: "  "},
 	}}
 	issues := checkGraphConfig(g.normalized())
 	// 报错要带节点名：会话选择器里起运行失败时，用户只看到这一句。
 	assert.Contains(t, msgs(issues), "节点「a」还没有选择专家")
-	assert.Contains(t, msgs(issues), "shell / python")
+	assert.Contains(t, msgs(issues), "节点「b」的提示词是空的")
+
+	// 老图里已删除的节点类型（script）：运行前就报出来，别跑到执行时才失败。
+	old := Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeType("script"), Name: "存"}}}
+	assert.Contains(t, msgs(checkGraphConfig(old.normalized())), "未知的节点类型")
 }
 
 func msgs(issues []Issue) string {
@@ -309,11 +281,10 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 }
 
 func TestParseGraph_AppliesDefaults(t *testing.T) {
-	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x","confirm":{}}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
+	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
 	require.NoError(t, err)
 	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
 	assert.Equal(t, DefaultRetryDelaySec, g.Nodes[0].RetryDelaySec)
-	assert.Equal(t, DefaultMaxReworks, g.Nodes[0].Confirm.MaxReworks)
 	assert.Equal(t, WhenSuccess, g.Edges[0].When)
 	assert.Equal(t, ConditionNone, g.Edges[0].Condition.Type)
 	assert.Equal(t, DefaultMaxLoops, g.Edges[0].MaxLoops)
@@ -326,14 +297,14 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 func TestEvaluateEdges_TableDriven(t *testing.T) {
 	// 源 a 有三条出边：成功→b、失败→c、默认→d。
 	build := func(edges []Edge) *graphIndex {
-		g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+		g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 		g.Edges = edges
 		return newNodeIndex(g.normalized())
 	}
 	idx := build([]Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
-		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}},
+		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "def", From: "a", To: "b", Default: true},
 	})
 
@@ -345,7 +316,7 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 	}{
 		{name: "成功走成功边", sig: edgeSignal{success: true}, want: []string{"ok"}},
 		{name: "失败走失败边", sig: edgeSignal{success: false}, want: []string{"fail"}},
-		{name: "成功且带 x 标签走两条", sig: edgeSignal{success: true, routes: []string{"x"}}, want: []string{"ok", "routeX"}},
+		{name: "成功且命中 routeX 边走两条", sig: edgeSignal{success: true, routes: []string{"routeX"}}, want: []string{"ok", "routeX"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -361,9 +332,9 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 }
 
 func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"x"}}},
+		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "d", From: "a", To: "b", Default: true},
 	}
 	idx := newNodeIndex(g.normalized())
@@ -378,16 +349,15 @@ func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 }
 
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"small"}}},
-		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionRoute, Values: []string{"big"}}},
+		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
+		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
 	}
 	idx := newNodeIndex(g.normalized())
 	_, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"other"}})
 	require.NotNil(t, gerr)
-	assert.Contains(t, gerr.Msg, "可用标签")
-	assert.Contains(t, gerr.Msg, "big, small")
+	assert.Contains(t, gerr.Msg, "带条件提示词的出边：x, y")
 	assert.Equal(t, "a", gerr.Issues[0].NodeID)
 }
 
@@ -397,7 +367,7 @@ func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
 
 func TestReadiness_TableDriven(t *testing.T) {
 	// a → b ← c；d 是独立入口（不参与）。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("ea", "a", "b"), edge("ec", "c", "b")}
 	idx := newNodeIndex(g.normalized())
 
@@ -456,26 +426,40 @@ func TestBackEdgeDetection(t *testing.T) {
 	idx := newNodeIndex(mid.normalized())
 	for _, e := range mid.Edges {
 		assert.False(t, idx.isBackEdge(&e), "无环图上的 %s→%s 不是环边", e.From, e.To)
+		assert.False(t, idx.isCycleEdge(&e), "无环图上的 %s→%s 不在环里", e.From, e.To)
 	}
 
-	// a→b→c→a 的简单环：三条边都在环里（规格 8.3 要判断的就是「这条边在不在环里」）。
+	// a→b→c→a 的简单环：只有收口的那一条（c→a）是回边（DFS 回溯到的边）。
+	// 三条边都在环里（isCycleEdge 为真）——那是就绪判定用的松口径。
 	cycle := Graph{Version: 1, Nodes: mid.Nodes}
 	cycle.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "c"), edge("e3", "c", "a")}
 	idx2 := newNodeIndex(cycle.normalized())
 	for _, e := range cycle.Edges {
-		assert.True(t, idx2.isBackEdge(&e), "环上的 %s→%s 是环边", e.From, e.To)
+		assert.True(t, idx2.isCycleEdge(&e), "环上的 %s→%s 在环里", e.From, e.To)
+		if e.ID == "e3" {
+			assert.True(t, idx2.isBackEdge(&e), "收口的那条 c→a 是回边")
+		} else {
+			assert.False(t, idx2.isBackEdge(&e), "环里的前行边 %s→%s 不是回边（否则它的 MaxLoops 会抢先撞上限）", e.From, e.To)
+		}
 	}
+
+	// 二元互指 a⇄b：后走到的 b→a 是回边，a→b 不是。
+	duo := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
+	duo.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
+	idx3 := newNodeIndex(duo.normalized())
+	assert.False(t, idx3.isBackEdge(&duo.Edges[0]), "a→b 是前行边")
+	assert.True(t, idx3.isBackEdge(&duo.Edges[1]), "b→a 是回边")
 }
 
 func TestBackEdgeSelfLoop(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "a", "a")}}
+	g := Graph{Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{edge("e1", "a", "a")}}
 	idx := newNodeIndex(g.normalized())
 	assert.True(t, idx.isBackEdge(&g.Edges[0]))
 }
 
 func TestSkipPropagation(t *testing.T) {
 	// a → b → c。a 成功但边没走（no match）→ b skipped → c skipped。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "c")}
 	idx := newNodeIndex(g.normalized())
 
@@ -490,7 +474,7 @@ func TestSkipPropagation(t *testing.T) {
 }
 
 func TestReachableFrom(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("e1", "a", "b")}
 	idx := newNodeIndex(g.normalized())
 	reach := idx.reachableFrom("a")

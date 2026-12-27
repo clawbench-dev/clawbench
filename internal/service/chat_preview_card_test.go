@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -25,9 +26,10 @@ func TestChatMessagePreview(t *testing.T) {
 	// Group sessions run the same protocol-tag policy as the renderer, so a
 	// routing tag never reaches the index; a single chat keeps the text as the
 	// model wrote it (a reply discussing the syntax must not be truncated).
-	tagged := `{"blocks":[{"type":"text","text":"<clawbench-mention user=\"张三\"/>请看这个"}]}`
-	assert.NotContains(t, service.ChatMessagePreview(tagged, true), "clawbench-mention")
-	assert.Contains(t, service.ChatMessagePreview(tagged, false), "clawbench-mention")
+	taggedRaw, _ := json.Marshal(map[string]any{"blocks": []map[string]any{{"type": "text", "text": gm("请看这个", "张三")}}})
+	tagged := string(taggedRaw)
+	assert.NotContains(t, service.ChatMessagePreview(tagged, true), "group-mention")
+	assert.Contains(t, service.ChatMessagePreview(tagged, false), "group-mention")
 
 	// The preview is capped at the index width, not the whole reply.
 	long := strings.Repeat("长", 500)

@@ -776,4 +776,49 @@ describe('useTerminalViewport', () => {
 
     viewport.stopWatching()
   })
+
+  it('refits on a window resize even when the keyboard height is unchanged', () => {
+    // Regression: maximizing / restoring the desktop window fires window
+    // 'resize' but keeps the keyboard height at 0 — the gate in
+    // updateViewport() used to swallow it, leaving xterm taller than the
+    // container so the bottom lines sat under the toolbar.
+    vi.useFakeTimers()
+    const mockTerminal = createMockTerminal()
+    const terminal = ref(mockTerminal)
+    const containerRef = ref<HTMLElement | null>(container)
+    const viewport = useTerminalViewport(terminal, containerRef)
+
+    Object.defineProperty(window, 'visualViewport', {
+      value: {
+        height: 800,
+        offsetTop: 0,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      writable: true,
+      configurable: true,
+    })
+    Object.defineProperty(window, 'innerHeight', {
+      value: 800,
+      writable: true,
+      configurable: true,
+    })
+
+    viewport.startWatching()
+    vi.advanceTimersByTime(100)
+    expect(mockTerminal.fitAddon.fit).toHaveBeenCalledTimes(1)
+
+    const keyboardBefore = viewport.keyboardHeight.value
+    window.dispatchEvent(new Event('resize'))
+    expect(viewport.keyboardHeight.value).toBe(keyboardBefore)
+    vi.advanceTimersByTime(100)
+    expect(mockTerminal.fitAddon.fit).toHaveBeenCalledTimes(2)
+
+    viewport.stopWatching()
+    // The listener is removed on stop.
+    window.dispatchEvent(new Event('resize'))
+    vi.advanceTimersByTime(100)
+    expect(mockTerminal.fitAddon.fit).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
 })

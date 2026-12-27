@@ -22,7 +22,7 @@ import (
 //
 // Single chat has ONE "hand the floor back" point: the reply finishing. Cruise
 // turns that into a confirmation round, looping until the AI declares
-// <clawbench-goal-satisfied/> (or the round cap is hit). See cruise.go.
+// (a goal-satisfied block) or the round cap is hit. See cruise.go.
 //
 // The STRICT rule is the feature's hardest requirement: a tag in the user's own
 // turn must NOT end the run — only a CONFIRMATION round's tag does. Every test
@@ -148,7 +148,7 @@ func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
 		RunTurn: func(prompt string) DrainResult {
 			calls++
 			// The confirmation prompt must carry the shared marker.
-			assert.Contains(t, prompt, "[自动巡航·完成确认]")
+			assert.Contains(t, prompt, "[无人值守·完成确认]")
 			return DrainResult{MsgID: 6}
 		},
 	})
@@ -392,13 +392,13 @@ func TestGoalSatisfied_ParsedFromFinalAnswer(t *testing.T) {
 	blocks := []model.ContentBlock{
 		{Type: "text", Text: "working on it"},
 		{Type: eventTypeToolUse, Name: "Bash", ID: "t1"},
-		{Type: "text", Text: "all done <clawbench-goal-satisfied/>"},
+		{Type: "text", Text: "all done " + gGoal},
 	}
 	assert.True(t, grouprouting.Parse(summarize.ExtractLastAnswerFromBlocks(blocks)).GoalSatisfied,
 		"a tag in the final answer must be detected")
 
 	buried := []model.ContentBlock{
-		{Type: "text", Text: "done <clawbench-goal-satisfied/>"},
+		{Type: "text", Text: "done " + gGoal},
 		{Type: eventTypeToolUse, Name: "Bash", ID: "t1"},
 		{Type: "text", Text: "still working"},
 	}
@@ -546,4 +546,43 @@ func TestCruiseDisarm_GroupSessionDisarms(t *testing.T) {
 	for _, id := range []string{groupID, hostID, memberID} {
 		assert.False(t, GetSessionAutoApprove(id), "auto-approve must be off on row %s", id)
 	}
+}
+
+// SessionIsUnattended：单聊/群聊看 cruise 开关，工作流看 run 的 unattended，
+// 定时任务看有没有正在跑的 AI 阶段执行。
+func TestSessionIsUnattended(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/unattended-probe"
+	sid := cruiseTestSession(t, project)
+
+	require.False(t, SessionIsUnattended(sid), "默认交互式")
+
+	require.NoError(t, SetSessionCruise(sid, true))
+	require.True(t, SessionIsUnattended(sid), "cruise 开关开着 = 无人值守")
+	require.NoError(t, SetSessionCruise(sid, false))
+	require.False(t, SessionIsUnattended(sid))
+
+	// 工作流运行：workflow_runs.unattended = 1 的运行会话算无人值守。
+	runSess := cruiseTestSession(t, project)
+	_, err := store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, project_id, session_id, status, snapshot_json, unattended) VALUES (?, ?, ?, ?, 'running', '{}', 1)`,
+		"r_unatt", "wf", 1, runSess)
+	require.NoError(t, err)
+	require.True(t, SessionIsUnattended(runSess), "无人值守的工作流运行")
+	_, err = store.WriteExec(`UPDATE workflow_runs SET unattended = 0 WHERE id = ?`, "r_unatt")
+	require.NoError(t, err)
+	require.False(t, SessionIsUnattended(runSess), "交互式的工作流运行不算")
+
+	// 定时任务：有正在跑的 AI 阶段执行 = 无人值守。
+	taskSess := cruiseTestSession(t, project)
+	prevSched := GlobalScheduler
+	GlobalScheduler = NewScheduler()
+	t.Cleanup(func() { GlobalScheduler = prevSched })
+	GlobalScheduler.runningExecutions.Store(taskSess, &RunningExecution{ID: taskSess, Phase: RunningPhaseAI})
+	require.True(t, SessionIsUnattended(taskSess), "正在跑的定时任务")
+	GlobalScheduler.runningExecutions.Delete(taskSess)
+	require.False(t, SessionIsUnattended(taskSess))
+
+	// 空 id 永远 false（没有会话就不猜）。
+	require.False(t, SessionIsUnattended(""))
 }

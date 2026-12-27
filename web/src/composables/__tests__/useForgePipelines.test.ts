@@ -371,3 +371,50 @@ describe('useForgePipelines read state', () => {
     expect(p.pipelines.value[1].unread).toBe(false)
   })
 })
+
+describe('useForgePipelineDetail refresh', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('re-reads the open run in place and reports success', async () => {
+    mockFetchForgePipeline.mockResolvedValue({
+      pipeline: run(42, 'running'),
+      jobs: [{ id: 1, name: 'build', status: 'running', url: 'u' }],
+    })
+    const detail = useForgePipelineDetail()
+    await detail.open(42)
+
+    mockFetchForgePipeline.mockResolvedValue({
+      pipeline: run(42, 'success'),
+      jobs: [{ id: 1, name: 'build', status: 'success', url: 'u' }],
+    })
+    const ok = await detail.refresh()
+
+    expect(ok).toBe(true)
+    expect(detail.run.value?.status).toBe('success')
+    expect(detail.jobs.value[0].status).toBe('success')
+    // In place: no loading flip, so the page never falls back to a skeleton.
+    expect(detail.loading.value).toBe(false)
+    expect(detail.refreshing.value).toBe(false)
+  })
+
+  it('keeps the page and reports failure when the refresh request fails', async () => {
+    mockFetchForgePipeline.mockResolvedValue({ pipeline: run(42, 'running'), jobs: [] })
+    const detail = useForgePipelineDetail()
+    await detail.open(42)
+
+    mockFetchForgePipeline.mockRejectedValue(new ForgeApiError('boom', 'ForgeError', 500))
+    const ok = await detail.refresh()
+
+    expect(ok).toBe(false)
+    expect(detail.run.value?.status).toBe('running')
+    expect(detail.refreshing.value).toBe(false)
+  })
+
+  it('refreshes nothing when no run is open', async () => {
+    const detail = useForgePipelineDetail()
+    expect(await detail.refresh()).toBe(true)
+    expect(mockFetchForgePipeline).not.toHaveBeenCalled()
+  })
+})

@@ -26,16 +26,16 @@ import { stripGroupProtocolTags, stripGoalSatisfiedTag } from '@/utils/groupRout
  *
  * Why NOT strip MENTIONS for a single chat: a single chat has no group
  * protocol, so mention stripping has zero security value and truncates an
- * ordinary reply that merely DISCUSSES the tag syntax (an unclosed literal
- * `<clawbench-mention` in prose dropped the whole tail — regression, message
- * 58879). `isGroup` is the session-type gate; callers pass their
+ * ordinary reply that merely DISCUSSES the block syntax (regression, message
+ * 58879). `isGroup`
+ * is the session-type gate; callers pass their
  * `isGroupSession`.
  *
  * Single chat DOES strip the auto-cruise completion signal
- * (`<clawbench-goal-satisfied/>`): it is a self-closing, content-free protocol
- * tag the AI is instructed to emit, never part of the reply's prose, so it must
+ * (the goal-satisfied block): it is a content-free engine signal the AI is
+ * instructed to emit, never part of the reply's prose, so it must
  * not be copied or quoted (it would ride into the quote attachment and hence
- * the next prompt). `stripGoalSatisfiedTag` touches ONLY that tag — it never
+ * the next prompt). `stripGoalSatisfiedTag` touches ONLY that block — it never
  * truncates mention-like prose, so 58879 cannot recur.
  *
  *   - assistant: the speakable text (skips tool/thinking noise);
@@ -110,6 +110,8 @@ export const QUOTE_LOCATOR_KEYS = {
   commit: 'commit',
   /** Scheduled task id a task quote came from. */
   task: 'task',
+  /** Todo id a todo quote came from (待办模块). */
+  todo: 'todo',
   /** Chat session id a message/session quote came from. */
   session: 'session',
   /** DB chat-message id the quote was taken from (scroll-to-message). */
@@ -359,6 +361,7 @@ export function toFileEntry(q: QuoteItem): FileEntry {
  */
 export type QuoteDisplayType =
   | 'task'      // scheduled task
+  | 'todo'      // 待办（todo 模块）
   | 'exec'      // one task execution/run
   | 'diff'      // git commit diff
   | 'pipeline'  // CI pipeline run
@@ -385,6 +388,7 @@ const TYPE_MARKER_LANGUAGE: Record<string, QuoteDisplayType> = {
   'pipeline': 'pipeline',
   'task-exec': 'exec',
   'task': 'task',
+  'todo': 'todo',
   'diff': 'diff',
   'pr': 'pr',
   'issue': 'issue',
@@ -410,6 +414,7 @@ export function resolveQuoteType(q: Pick<QuoteItem,
   if (locatorOf(q, 'meeting')) return 'meeting'
   if (locatorOf(q, 'mail')) return 'mail'
   if (locatorOf(q, 'execution')) return 'exec'
+  if (locatorOf(q, 'todo')) return 'todo'
   if (locatorOf(q, 'task')) return 'task'
   // A CI run carries both its address and the commit it built; a git diff only
   // has the commit. That is what separates the two.

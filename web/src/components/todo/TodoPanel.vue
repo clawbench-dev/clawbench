@@ -1,0 +1,520 @@
+<template>
+  <div class="todo-panel">
+    <div class="list-header">
+      <div class="todo-breadcrumb">
+        <span class="panel-header-icon" aria-hidden="true"><ListTodo :size="16" /></span>
+        <span>{{ t('nav.todos') }}</span>
+      </div>
+      <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
+        <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
+        <button class="header-btn is-primary" :title="t('todo.new')" :aria-label="t('todo.new')" data-action="new" @click="openCreate">
+          <Plus :size="16" />
+        </button>
+      </ActionBar>
+    </div>
+
+    <div class="todo-filters">
+      <div class="todo-search">
+        <Search :size="14" class="todo-search-icon" />
+        <input
+          v-model="searchInput"
+          type="text"
+          class="todo-search-input"
+          :placeholder="t('todo.searchPlaceholder')"
+          @input="onSearchInput"
+        >
+        <button v-if="searchInput" type="button" class="todo-search-clear" :title="t('todo.searchClear')" @click="clearSearch">
+          <X :size="12" />
+        </button>
+      </div>
+
+      <div class="todo-seg" :class="{ disabled: !!query.trim() }">
+        <button type="button" :class="{ on: filterStatus === 'open' }" :disabled="!!query.trim()" @click="onStatusChange('open')">
+          {{ t('todo.statusOpen') }}
+        </button>
+        <button type="button" :class="{ on: filterStatus === 'done' }" :disabled="!!query.trim()" @click="onStatusChange('done')">
+          {{ t('todo.statusDone') }}
+        </button>
+      </div>
+      <span v-if="query.trim()" class="todo-search-hint">{{ t('todo.searchHint') }}</span>
+    </div>
+
+    <div class="todo-list">
+      <PanelSkeleton v-if="loading && items.length === 0" variant="list" :rows="6" :meta="true" :label="t('todo.loading')" />
+      <div v-else-if="error" class="todo-empty todo-error">
+        <span>{{ error }}</span>
+        <button type="button" class="todo-link" @click="refresh">{{ t('todo.retry') }}</button>
+      </div>
+      <EmptyState
+        v-else-if="items.length === 0 && query.trim()"
+        :icon="Search"
+        :title="t('todo.emptySearchTitle')"
+        :desc="t('todo.noSearchResult', { q: query.trim() })"
+      />
+      <EmptyState
+        v-else-if="items.length === 0 && filterStatus === 'open'"
+        :icon="ListTodo"
+        :title="t('todo.emptyOpenTitle')"
+        :desc="t('todo.emptyOpen')"
+      >
+        <template #action>
+          <button class="fbtn fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
+            <Plus :size="14" />
+            <span>{{ t('todo.new') }}</span>
+          </button>
+        </template>
+      </EmptyState>
+      <EmptyState
+        v-else-if="items.length === 0"
+        :icon="CircleCheck"
+        :title="t('todo.emptyDone')"
+      />
+      <div
+        v-for="todo in items"
+        :key="todo.id"
+        class="todo-row"
+        :class="{ done: todo.status === 'done', expanded: expanded.has(todo.id), draggable: isWideScreen }"
+        :draggable="isWideScreen"
+        @dragstart="onDragStart(todo, $event)"
+        @dragend="cleanupDragGhost()"
+      >
+        <button
+          type="button"
+          class="todo-check"
+          :title="todo.status === 'open' ? t('todo.markDone') : t('todo.markOpen')"
+          @click.stop="toggleStatus(todo)"
+        >
+          <Check v-if="todo.status === 'done'" :size="11" />
+        </button>
+        <div class="todo-body">
+          <div class="todo-title" @click="toggleExpand(todo.id)" v-html="highlightText(todo.title)"></div>
+          <!-- 收起时一行省略号（纯文本预览）；展开后才按 Markdown 渲染（跟 forge 正文同一套 renderMarkdownHtml）。 -->
+          <template v-if="todo.detail">
+            <div v-if="expanded.has(todo.id)" class="todo-detail markdown-body" v-html="renderedDetail(todo.detail)"></div>
+            <div v-else class="todo-detail-preview" @click="toggleExpand(todo.id)" v-html="highlightText(previewDetail(todo.detail))"></div>
+          </template>
+          <div class="todo-meta">
+            <span v-if="todo.dueDate" class="todo-due" :class="dueClass(todo)">{{ t('todo.due', { date: dueLabel(todo.dueDate) }) }}</span>
+            <span>{{ formatDateTime(todo.createdAt) }}</span>
+          </div>
+          <!-- 卡片底部 Footer：作用域胶囊靠左，行操作按钮靠右。 -->
+          <div class="todo-footer">
+            <ScopeBadge
+              data-role="todo-scope-toggle"
+              :scope="todo.scope === 'global' ? 'global' : 'project'"
+              :hint="todo.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
+              interactive
+              :disabled="scopeBusy === todo.id"
+              @click.stop="toggleScope(todo)"
+            />
+            <div class="todo-actions">
+              <button type="button" class="icon-btn" :title="t('todo.quote')" @click.stop="quoteTodo(todo)"><MessageSquare :size="14" /></button>
+              <button type="button" class="icon-btn" :title="t('todo.edit')" @click.stop="openEdit(todo)"><Pencil :size="14" /></button>
+              <button type="button" class="icon-btn danger" :title="t('todo.delete')" @click.stop="onDelete(todo)"><Trash2 :size="14" /></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新建/编辑：BottomSheet（窄屏底部抽屉、宽屏自动居中模态框） -->
+    <BottomSheet :open="editorOpen" auto :title="editingId ? t('todo.editTitle') : t('todo.newTitle')" @close="closeEditor">
+      <div class="todo-editor">
+        <label class="todo-field-label" for="todo-title-input">{{ t('todo.fieldTitle') }}</label>
+        <input id="todo-title-input" v-model="form.title" type="text" class="todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
+        <div class="todo-field-label">{{ t('todo.fieldDetail') }}</div>
+        <!-- 说明按 Markdown 编辑：复用现成的 CodeMirror 编辑器（和定时任务脚本、工作流提示词同一套），
+             边写边看语法高亮，代码块里也有高亮。 -->
+        <div id="todo-detail-input" class="todo-detail-editor" data-role="todo-detail-editor">
+          <TaskScriptEditor
+            :model-value="form.detail"
+            language="markdown"
+            wrap
+            :placeholder="t('todo.detailPlaceholder')"
+            @update:model-value="(v: string) => (form.detail = v)"
+          />
+        </div>
+        <label class="todo-field-label" for="todo-due-input">{{ t('todo.fieldDue') }}</label>
+        <div class="todo-due-row">
+          <DateTimeField id="todo-due-input" v-model="form.dueDate" type="date" :label="t('todo.fieldDue')" class="todo-field-date" />
+          <button v-if="form.dueDate" type="button" class="todo-due-clear" @click="form.dueDate = ''">{{ t('todo.dueClear') }}</button>
+        </div>
+        <div class="todo-editor-row">
+          <button type="button" class="todo-btn" @click="closeEditor">{{ t('common.cancel') }}</button>
+          <button type="button" class="todo-btn primary" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
+        </div>
+      </div>
+    </BottomSheet>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
+import ActionBar from '@/components/common/ActionBar.vue'
+import RefreshButton from '@/components/common/RefreshButton.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
+import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import DateTimeField from '@/components/common/DateTimeField.vue'
+import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
+import { useDataRefresh } from '@/composables/useDataRevision'
+import { useTodos, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
+import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { startQuoteDrag, todoDragPayload } from '@/utils/quoteDrag'
+import { cleanupDragGhost } from '@/utils/attachDrag'
+import { formatDateTime, stripMarkdownPreview } from '@/utils/format'
+import { store } from '@/stores/app'
+import { appLog } from '@/utils/appLog'
+
+const { t } = useI18n()
+const props = defineProps<{ active?: boolean }>()
+const toast = useToast()
+const dialog = useDialog()
+const { isWideScreen } = useWideScreenLayout()
+const {
+  items, loading, error, filterStatus, searchQuery,
+  loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, setStatus, setSearch,
+} = useTodos()
+
+const expanded = ref(new Set<number>())
+const searchInput = ref(searchQuery.value)
+/** 已生效的搜索词（防抖后），用于命中高亮。 */
+const query = computed(() => searchQuery.value.trim())
+
+function onStatusChange(s: 'open' | 'done') {
+  if (query.value) return
+  setStatus(s)
+}
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+function onSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => setSearch(searchInput.value), 200)
+}
+function clearSearch() {
+  searchInput.value = ''
+  if (searchTimer) clearTimeout(searchTimer)
+  setSearch('')
+}
+
+function toggleExpand(id: number) {
+  const next = new Set(expanded.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expanded.value = next
+}
+
+// ---- 搜索命中高亮 ----
+// 先转义再包 <mark>，不会把用户输入当 HTML 拼进去。说明是 Markdown 渲染后的
+// HTML，只在标签之外的文本节点里替换，避免破坏标签属性。
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
+}
+function highlightRe(q: string): RegExp | null {
+  const escaped = escapeHtml(q)
+  if (!escaped) return null
+  return new RegExp(escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+}
+function highlightText(text: string): string {
+  const safe = escapeHtml(text)
+  const re = highlightRe(query.value)
+  if (!re) return safe
+  return safe.replace(re, (m) => `<mark>${m}</mark>`)
+}
+function highlightHtml(html: string): string {
+  const re = highlightRe(query.value)
+  if (!re) return html
+  // 只替换标签之外的文本节点（标签属性里的文字不能动）。
+  return html.split(/(<[^>]+>)/g).map((part) => (part.startsWith('<') ? part : part.replace(re, (m) => `<mark>${m}</mark>`))).join('')
+}
+/** 收起时的一行预览：去掉 Markdown 标记的纯文本（CSS 再截成省略号）。 */
+function previewDetail(detail: string): string {
+  return stripMarkdownPreview(detail, 200)
+}
+function renderedDetail(detail: string): string {
+  try {
+    return highlightHtml(renderMarkdownHtml(detail))
+  } catch (err) {
+    appLog.w('TodoPanel', 'render detail failed', err)
+    return escapeHtml(detail)
+  }
+}
+
+// 截止日期：过期红、今天黄、已完成不标色。
+function dueLabel(date: string): string {
+  if (!date) return ''
+  const today = new Date()
+  const y = today.getFullYear()
+  return date.slice(0, 4) === String(y) ? date.slice(5) : date
+}
+function dueClass(todo: TodoItem): string {
+  if (todo.status !== 'open' || !todo.dueDate) return ''
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  if (todo.dueDate < today) return 'overdue'
+  if (todo.dueDate === today) return 'today'
+  return ''
+}
+
+/** 卡片上的作用域胶囊：点一下在「项目 / 全局」之间切换并立即保存（照工作流卡片）。 */
+const scopeBusy = ref<number | null>(null)
+async function toggleScope(todo: TodoItem) {
+  if (scopeBusy.value !== null) return
+  const next = todo.scope === 'global' ? 'project' : 'global'
+  scopeBusy.value = todo.id
+  try {
+    await patchTodo(todo.id, { scope: next })
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+  } finally {
+    scopeBusy.value = null
+  }
+}
+
+async function toggleStatus(todo: TodoItem) {
+  try {
+    await patchTodo(todo.id, { status: todo.status === 'open' ? 'done' : 'open' })
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+  }
+}
+
+async function refresh() {
+  await Promise.all([loadTodos(), loadOpenCount()])
+}
+
+// ---- 新建 / 编辑（BottomSheet） ----
+const editorOpen = ref(false)
+const editingId = ref<number | null>(null)
+const saving = ref(false)
+const form = reactive({ title: '', detail: '', dueDate: '' })
+
+function openCreate() {
+  editingId.value = null
+  form.title = ''
+  form.detail = ''
+  form.dueDate = ''
+  editorOpen.value = true
+}
+function openEdit(todo: TodoItem) {
+  editingId.value = todo.id
+  form.title = todo.title
+  form.detail = todo.detail
+  form.dueDate = todo.dueDate
+  editorOpen.value = true
+}
+function closeEditor() {
+  editorOpen.value = false
+}
+async function submitEditor() {
+  const title = form.title.trim()
+  if (!title) return
+  saving.value = true
+  try {
+    if (editingId.value) {
+      await patchTodo(editingId.value, { title, detail: form.detail, dueDate: form.dueDate })
+    } else {
+      await createTodo({ title, detail: form.detail, dueDate: form.dueDate })
+    }
+    editorOpen.value = false
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+  } finally {
+    saving.value = false
+  }
+}
+
+function confirmDelete(todo: TodoItem): Promise<boolean> {
+  return dialog.confirm(t('todo.deleteConfirm', { title: todo.title }), {
+    title: t('todo.deleteTitle'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+}
+async function onDelete(todo: TodoItem) {
+  const ok = await confirmDelete(todo)
+  if (!ok) return
+  try {
+    await deleteTodo(todo.id)
+    const next = new Set(expanded.value)
+    next.delete(todo.id)
+    expanded.value = next
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+  }
+}
+
+// ---- 拖进对话 / 引用到对话（照 TaskListPage） ----
+function onDragStart(todo: TodoItem, e: DragEvent) {
+  if (!startQuoteDrag(e, todoDragPayload(todo))) {
+    e.preventDefault()
+  }
+}
+const quoteQuestion = useQuoteQuestion()
+function quoteTodo(todo: TodoItem) {
+  const payload = todoDragPayload(todo)
+  if (!payload) return
+  quoteQuestion.openComposer({ quote: payload, label: payload.filePath })
+}
+
+// ---- 深链：展开指定条目 ----
+// 拿到的 id 不在当前列表里（是已完成的、或在别的项目、或被搜索词滤掉）时，
+// 放宽筛选再找一次，别让「跳转到来源」点了没反应。
+async function focusTodo(id: number) {
+  if (id <= 0) return
+  expanded.value = new Set([...expanded.value, id])
+  if (items.value.some((x) => x.id === id)) return
+  if (searchInput.value) clearSearch()
+  // 依次尝试：当前状态 → 另一个状态。
+  filterStatus.value = filterStatus.value === 'open' ? 'done' : 'open'
+  await loadTodos()
+}
+function onFocusEvent(e: Event) {
+  const id = Number((e as CustomEvent<{ todoId?: unknown }>).detail?.todoId)
+  void focusTodo(id)
+}
+// 切项目：列表只看当前项目的待办（外加全局待办），跟着重拉一次。
+watch(() => store.state.projectRoot, (root) => {
+  if (root) void loadTodos()
+})
+
+// 页签开着时，一轮 AI 结束可能改过待办（AI 用工具记一条、改状态），服务端的
+// data_changed 说「这个项目可能变了」——重拉一次；页签没开着就不拉。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void loadTodos()
+})
+
+onMounted(() => {
+  todoPanelMounted()
+  window.addEventListener('clawbench-todo-focus', onFocusEvent)
+  void loadTodos()
+  const pending = takeTodoFocus()
+  if (pending) void focusTodo(pending)
+})
+onUnmounted(() => {
+  todoPanelUnmounted()
+  window.removeEventListener('clawbench-todo-focus', onFocusEvent)
+  if (searchTimer) clearTimeout(searchTimer)
+})
+</script>
+
+<style scoped>
+.todo-panel { display: flex; flex-direction: column; height: 100%; }
+.list-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+.todo-breadcrumb { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; white-space: nowrap; }
+/* Takes the room the breadcrumb leaves and hugs the trailing edge — the same
+   header row the task / workflow / knowledge panels use (ActionBar's button
+   size, colour and hover come from the shared row rules). */
+.list-header-actions { flex: 1 1 auto; }
+.header-btn {
+  border: none; background: transparent; color: var(--text-secondary); cursor: pointer;
+  width: 28px; height: 28px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: center;
+  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+}
+.header-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.header-btn:disabled { opacity: .5; cursor: not-allowed; }
+.todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
+.todo-search { position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px; }
+.todo-search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
+.todo-search-input {
+  width: 100%; background: var(--bg-secondary); color: var(--text-primary);
+  border: 1px solid var(--border-color); border-radius: var(--radius-full);
+  padding: 5px 28px 5px 28px; font-size: var(--font-size-sm); outline: none;
+}
+.todo-search-input:focus { border-color: var(--accent-color); }
+.todo-search-clear {
+  position: absolute; right: 6px; width: 18px; height: 18px; padding: 0; border: 0;
+  border-radius: 50%; background: transparent; color: var(--text-muted);
+  display: grid; place-items: center; cursor: pointer;
+}
+.todo-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
+.todo-search-hint { font-size: var(--font-size-sm); color: var(--text-muted); }
+.todo-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: var(--radius-full); overflow: hidden; }
+.todo-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; font-size: var(--font-size-sm); cursor: pointer; }
+.todo-seg button + button { border-left: 1px solid var(--border-color); }
+.todo-seg button.on { background: color-mix(in srgb, var(--accent-color) 14%, transparent); color: var(--accent-color); font-weight: 600; }
+.todo-seg.disabled { opacity: .45; }
+.todo-seg button:disabled { cursor: default; }
+
+.todo-list { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 6px 14px 20px; }
+.todo-error { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.todo-row {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md);
+  background: var(--bg-secondary); margin-bottom: 8px;
+}
+.todo-row.draggable { cursor: grab; }
+.todo-row.draggable:active { cursor: grabbing; }
+.todo-row:hover { background: var(--bg-hover); }
+.todo-check {
+  flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px;
+  border: 1.5px solid var(--text-muted); border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer; color: transparent;
+  background: transparent; padding: 0;
+}
+.todo-check:hover { border-color: var(--accent-color); }
+.todo-row.done .todo-check { background: var(--color-success); border-color: var(--color-success); color: var(--bg-primary); }
+.todo-body { flex: 1; min-width: 0; }
+.todo-title { font-size: calc(13.5 * var(--dp)); overflow-wrap: anywhere; cursor: pointer; }
+.todo-row.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
+.todo-detail { color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px; }
+.todo-detail-preview {
+  color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.todo-title :deep(mark), .todo-detail :deep(mark) {
+  background: color-mix(in srgb, var(--accent-color) 20%, transparent);
+  color: var(--accent-color); border-radius: 3px; padding: 0 2px;
+}
+.todo-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: var(--font-size-sm); color: var(--text-muted); }
+.todo-due.overdue { color: var(--color-danger); font-weight: 600; }
+.todo-due.today { color: var(--color-warning); font-weight: 600; }
+.todo-link { border: 0; background: transparent; color: var(--accent-color); cursor: pointer; padding: 0; font-size: var(--font-size-sm); }
+.todo-link:hover { text-decoration: underline; }
+.todo-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px;
+}
+.todo-actions { display: flex; gap: 2px; margin-left: auto; }
+.todo-actions .icon-btn { width: 26px; height: 26px; }
+.todo-actions .icon-btn.danger:hover { color: var(--color-danger); }
+
+.todo-editor { padding: 0 16px 16px; }
+.todo-field-label { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); margin: 10px 0 5px; }
+.todo-field-input, .todo-field-date {
+  width: 100%; background: var(--bg-primary); color: var(--text-primary);
+  border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--font-size-md); outline: none;
+}
+/* 说明框比原来那个 textarea 高得多（约 12 行），内容多了在框内滚动。 */
+.todo-detail-editor :deep(.cm-editor) {
+  height: 240px;
+  font-size: var(--font-size-md);
+}
+.todo-detail-editor :deep(.cm-scroller) {
+  overflow: auto;
+}
+.todo-detail-editor :deep(.cm-content) {
+  min-height: 0;
+}
+.todo-due-row { display: flex; align-items: center; gap: 8px; }
+.todo-field-date { width: auto; }
+.todo-due-clear { border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); padding: 3px 9px; font-size: var(--font-size-sm); cursor: pointer; }
+.todo-editor-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.todo-btn { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); border-radius: var(--radius-sm); padding: 6px 14px; font-size: var(--font-size-md); cursor: pointer; }
+.todo-btn.primary { border: 0; background: var(--accent-color); color: var(--bg-primary); }
+.todo-btn:disabled { opacity: .5; cursor: not-allowed; }
+</style>

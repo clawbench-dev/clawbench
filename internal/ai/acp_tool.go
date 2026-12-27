@@ -182,6 +182,9 @@ func mapACPToolCall(tc acp.SessionUpdateToolCall, backendID string, conn *ACPCon
 		setACPToolOutput(tool, tc.RawOutput, tc.Content)
 	}
 	meta := MetaAny(tc.Meta)
+	if isCompactionToolFrame(meta, tc.Title) {
+		tool.Name = CompactionToolName
+	}
 	attr := frameAttribution(backendID, conn, meta)
 	attachParentToolCallIDToTool(tool, attr)
 	member, color := "", ""
@@ -196,6 +199,10 @@ func mapACPToolCall(tc acp.SessionUpdateToolCall, backendID string, conn *ACPCon
 func mapACPToolCallUpdate(tcu acp.SessionToolCallUpdate, backendID string, conn *ACPConn) StreamEvent {
 	tool := parseACPToolCallUpdate(backendID, tcu)
 	updateMeta := PatchMetaAny(tcu.Meta)
+	updateTitle, _ := tcu.Title.Value()
+	if isCompactionToolFrame(updateMeta, updateTitle) {
+		tool.Name = CompactionToolName
+	}
 	attr := frameAttribution(backendID, conn, updateMeta)
 	attachParentToolCallIDToTool(tool, attr)
 

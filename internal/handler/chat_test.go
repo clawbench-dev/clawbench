@@ -4395,15 +4395,15 @@ func TestAIChat_UserMessageEmit_EnqueuePath(t *testing.T) {
 	require.NotNil(t, found, "expected a queue_added chat_stream event in the subscriber buffer")
 
 	data := found.Data.(ws.ChatStreamData)
-	payload, ok := data.Payload.(map[string]any)
+	payload, ok := data.Payload.(*ai.QueueAddedData)
 	require.True(t, ok)
-	assert.Equal(t, "sender-1", payload["senderClientId"])
-	assert.Equal(t, "queued message", payload["text"])
+	assert.Equal(t, "sender-1", payload.SenderClientID)
+	assert.Equal(t, "queued message", payload.Text)
 	// The request sent no queueId, so the backend minted one; it must still be
 	// present, since it is the entry's only identity (cancel/inject address it).
-	assert.NotEmpty(t, payload["queueId"], "queue_added must carry the entry's queueId")
-	_, hasMsgID := payload["messageId"]
-	assert.False(t, hasMsgID, "queue_added must not carry a messageId — no chat_history row exists yet")
+	assert.NotEmpty(t, payload.QueueID, "queue_added must carry the entry's queueId")
+	// queue_added carries no messageId: a queued message has no chat_history row
+	// yet (the struct has no such field at all).
 
 	// No user_message may be emitted for a still-queued message: it would make
 	// clients render a bubble that has no DB row behind it.

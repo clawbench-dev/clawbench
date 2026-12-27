@@ -76,6 +76,11 @@ type StreamFrame struct {
 	// Bytes is the credit granted back to the peer (kind "credit"): the number
 	// of bytes it may send before it has to wait for another credit frame.
 	Bytes int `json:"bytes,omitempty"`
+	// OK / Error are only set on a server → device "stream_ready" (kind
+	// "ready"): the device asked the server to dial a target for a connection
+	// it accepted on its own listener, and this is the server's answer.
+	OK    bool   `json:"ok,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // streamCreditInitial is the send credit each side starts with, in bytes
@@ -389,6 +394,50 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 		abandon()
 		return nil, ctx.Err()
 	}
+}
+
+// OpenInboundStream is the mirror image of OpenStream: the DEVICE opened a
+// local listener (a forward mapping whose far end is a bridge) and accepted a
+// TCP connection on it. The device sends a stream_open frame naming the
+// listener port, and the server answers by dialing the target itself.
+//
+// The device decides nothing here: the target comes from the mapping the
+// server stored for that listening port, so a device can only ask the server
+// to dial a target the user already registered. The returned handle is used
+// exactly like the one OpenStream returns — the device pumps bytes into it and
+// reads the server's answer from it.
+func (b *Broker) OpenInboundStream(deviceID, streamID, protocol, host string, port int) (*stream, error) {
+	if streamID == "" {
+		return nil, ErrStreamNotFound
+	}
+	session := b.Session(deviceID)
+	if session == nil {
+		return nil, ErrDeviceOffline
+	}
+	send := session.streamSender()
+	if send == nil {
+		return nil, ErrUnsupportedCommand
+	}
+	s := &stream{
+		id:           streamID,
+		deviceID:     deviceID,
+		fromDevice:   make(chan []byte, 16),
+		deviceClosed: make(chan struct{}),
+		done:         make(chan struct{}),
+		sendCredit:   streamCreditInitial,
+		recvCredit:   streamCreditInitial,
+	}
+	if err := b.streams.add(s); err != nil {
+		return nil, err
+	}
+	// Tell the device the server is ready: the device then starts pumping
+	// bytes from the connection it accepted.
+	if !send(StreamFrame{StreamID: streamID, Kind: "ready", OK: true}) {
+		b.streams.remove(s.id)
+		s.finish()
+		return nil, ErrDeviceOffline
+	}
+	return s, nil
 }
 
 // CloseStream tells the device to close its dialed socket for streamID and

@@ -27,7 +27,7 @@ type connectionTestRequest struct {
 //   - a local reverse mapping is refused: its target lives on a client, and
 //     only that owning client may dial it through the tunnel. The server-side
 //     check here would only reach the parked listener, never the target.
-func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -51,7 +51,7 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 	}
 	if mapping == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionMappingNotFound")
 		return
 	}
 	if !mapping.Enabled {
@@ -59,7 +59,9 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		return
 	}
 
-	if mapping.IsBridge() {
+	if mapping.IsBridge() && mapping.IsReverse() {
+		// Reverse bridge mapping: the target lives on the BRIDGE's side, so the
+		// probe has to run on that device.
 		// A serial target has no TCP endpoint to probe.
 		if mapping.Protocol == model.ProtoSerial || mapping.Port <= 0 {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
@@ -69,11 +71,11 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		// it must still exist, not be revoked, declare tcp_probe and be online.
 		device, devErr := deviceaccess.GetDevice(mapping.DeviceID)
 		if devErr != nil || device.Revoked {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 			return
 		}
 		if !device.HasCapability("tcp_probe") {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": "tcp_probe"})
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": capabilityLabel(r, "tcp_probe")})
 			return
 		}
 		if !deviceaccess.DefaultBroker().IsOnline(mapping.DeviceID) {

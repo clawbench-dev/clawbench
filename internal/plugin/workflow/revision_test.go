@@ -26,10 +26,11 @@ func TestPromptCondition_InjectsAndMatchesEdgeID(t *testing.T) {
 	e := &engine{idx: idx}
 	spec := e.routeLabels("a")
 	require.Len(t, spec.prompts, 2)
-	prompt := injectRouteLabels("原始提示词", spec)
+	prompt := injectHandoffNote("原始提示词", spec)
 	require.Contains(t, prompt, "检查后发现需要修改时走这条")
-	require.Contains(t, prompt, `value="e_mod"`)
-	require.Contains(t, prompt, `value="e_ok"`)
+	require.Contains(t, prompt, "e_mod：")
+	require.Contains(t, prompt, "e_ok：")
+	require.Contains(t, prompt, `"card":"handoff"`)
 
 	// 模型命中 e_mod → 只走 e_mod。
 	taken, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"e_mod"}})
@@ -51,17 +52,20 @@ func TestValidateEdge_PromptConditionRequiresText(t *testing.T) {
 	require.Contains(t, issues[0].Message, "条件提示词不能为空")
 }
 
-// 旧图里的 clarify 开关在解析/归一化时并入 allowQuestion，不再有独立协议。
-func TestGraphNormalize_LegacyClarifyBecomesAllowQuestion(t *testing.T) {
-	raw := []byte(`{"version":1,"autoApprove":true,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"confirm":{"enabled":false}}],"edges":[]}`)
+// 旧的 clarify / confirm 字段已从节点上删除：老图的 graph_json 里还存着它们，
+// 解码时忽略（不要因为多一个键就打不开），保存时自然不再写。
+// allowQuestion 已经重新启用（节点级「允许提问」开关），不再是被忽略的旧键。
+func TestGraphParse_RetiredNodeKeysIgnored(t *testing.T) {
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"confirm":{"enabled":true}}],"edges":[]}`)
 	g, err := parseGraph(raw)
 	require.NoError(t, err)
-	require.True(t, g.AutoApprove)
-	require.True(t, g.Nodes[0].AllowQuestion)
-	require.True(t, g.Nodes[0].Clarify, "保留旧标记供定时触发跳过等待")
+	require.Len(t, g.Nodes, 1)
+	require.Equal(t, "a", g.Nodes[0].ID)
+}
 
+func TestGraphParse_PromptConditionAndNodeOptions(t *testing.T) {
 	// 条件提示词字段与思考深度/模式字段能被严格解析。
-	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan","confirm":{"enabled":false}}],"edges":[{"id":"e1","from":"a","to":"a","when":"success","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
+	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan"}],"edges":[{"id":"e1","from":"a","to":"a","when":"success","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
 	g2, err := parseGraph(raw2)
 	require.NoError(t, err)
 	require.Equal(t, "high", g2.Nodes[0].ThinkingEffort)
@@ -99,7 +103,7 @@ func TestCancelRunsForWorkflow_StopsActiveRuns(t *testing.T) {
 		id     string
 		status RunStatus
 	}{
-		{"r_active", RunWaitingApproval},
+		{"r_active", RunWaitingInput},
 		{"r_done", RunSucceeded},
 	} {
 		run := &Run{ID: tc.id, WorkflowID: "wf_del", WorkflowName: "删除", Snapshot: g, Status: tc.status, TotalNodes: 1}
@@ -123,24 +127,31 @@ func TestGraphJSON_RoundTripAutoApprove(t *testing.T) {
 	require.True(t, got.AutoApprove)
 }
 
-// 循环多轮：每个轮次有独立会话，指定轮次时能取到对应那一轮的会话。
-func TestNodeRowWithSession_SelectsIteration(t *testing.T) {
+// 一次执行 = 一条节点会话（docs/plans/2026-12-24-workflow-node-session-and-unattended-design.md）：
+// 同一次执行的延续（回答提问、重启后继续）在同一条记录上，所以 latestNodeWithSession
+// 拿到的就是它的会话；新的一次执行（循环下一轮）另起一条记录。
+func TestNodeSession_OnePerExecution(t *testing.T) {
 	useFixtureDB(t)
-	g := lineGraph("a").normalized()
-	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: g, Status: RunSucceeded, TotalNodes: 1}
+	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
+
+	// 还没跑过：没有会话。
+	row, err := latestNodeWithSession(run.ID, "a")
+	require.NoError(t, err)
+	require.Nil(t, row)
+
+	// 第 1 轮与第 2 轮各一条记录、各一条会话。
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 0, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r1"}))
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r2"}))
-	iter0, iter1 := 0, 1
-	got0, err := nodeRowWithSession(run.ID, "a", &iter0)
+
+	row, err = latestNodeWithSession(run.ID, "a")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r1", got0.SessionID)
-	got1, err := nodeRowWithSession(run.ID, "a", &iter1)
+	require.Equal(t, "sess-r2", row.SessionID, "最新一次执行自己的会话")
+
+	// 别的节点互不影响。
+	row, err = latestNodeWithSession(run.ID, "missing")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r2", got1.SessionID)
-	latest, err := nodeRowWithSession(run.ID, "a", nil)
-	require.NoError(t, err)
-	require.Equal(t, "sess-r2", latest.SessionID)
+	require.Nil(t, row)
 }
 
 // 从等待态暂停后继续：应回到原来的等待态，不能把等待节点当跳过。
@@ -165,11 +176,15 @@ func TestPauseResume_WaitingStaysWaiting(t *testing.T) {
 	require.Equal(t, NodeWaitingInput, got.State.NodeStatuses["a"])
 }
 
-func TestNodeAsked_LegacyClarifySkipsCron(t *testing.T) {
-	n := Node{ID: "c", Clarify: true, AllowQuestion: true}
+// 「无人值守时提问自动跳过」不在判定这一层做：模式决定的是 Interactive
+// （是否把 ask 卡识别成等待）。判定本身只看执行结局——模型提了问就停，
+// 不再有节点级开关。
+func TestNodeAsked_ReadsOutcome(t *testing.T) {
+	n := Node{ID: "c"}
 	out := nodeOutcome{Status: NodeSucceeded, Asked: true}
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, out))
-	require.False(t, nodeAsked(n, &Run{Trigger: TriggerCron}, out))
+	require.True(t, nodeAsked(n, &Run{}, out))
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}), "已经停在等回答")
+	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 }
 
 // 流程级「自动同意审批」随快照传给每个节点的执行入口。

@@ -113,7 +113,7 @@ func (e *FileError) Unwrap() error { return e.Err }
 // textExtensions are indexed by content as text even when the extension is
 // unfamiliar; this list only lets us skip the binary sniff for common ones.
 var textExtensions = map[string]bool{
-	".txt": true, ".text": true, ".md": true, ".markdown": true, ".mdx": true,
+	".txt": true, ".text": true, ".md": true, ".markdown": true, ".mdx": true, ".mdc": true,
 	".json": true, ".jsonl": true, ".csv": true, ".tsv": true, ".yaml": true, ".yml": true,
 	".xml": true, ".html": true, ".htm": true, ".xhtml": true, ".log": true,
 	".go": true, ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".tsx": true,

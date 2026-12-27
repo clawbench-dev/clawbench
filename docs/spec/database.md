@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **67 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **68 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -23,7 +23,7 @@ RAG：同一数据库文件，独立连接池
 | agent_source | TEXT | | `'default'` | Agent 来源 |
 | model | TEXT | | `''` | LLM 模型 |
 | external_session_id | TEXT | | `''` | 外部 CLI 会话 ID |
-| session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见） |
+| session_type | TEXT | NOT NULL | `'chat'` | chat / task / scheduled / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见）/ **workflow**（工作流运行会话，可见）/ **workflow_node**（节点会话，隐藏、只承载连接状态）。可见会话的白名单是 `store.VisibleSessionTypeInClause`（chat / group / workflow） |
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
 | archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
 | deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
@@ -264,10 +264,11 @@ UNIQUE：`(message_id)`
 | workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
 | project_id | INTEGER | NOT NULL | `0` | 所属项目 |
 | snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
-| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、返工计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数 |
-| input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
-| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer`（回答了提问）/ `chat`（对交接内容接着聊）/ `restart`（服务重启后继续）） |
+| input | TEXT | NOT NULL | `''` | 本次运行的初始输入（节点里 `{{input}}` 的来源）：手动运行在运行会话的输入框里填（`POST /api/workflow-runs/{id}/start`；不填就点「不填，直接开始」），定时任务用任务里写的提示词 |
+| status | TEXT | NOT NULL | — | pending（手动运行刚建好、还没填初始输入）/ running / waiting_input / succeeded / failed / cancelled / interrupted / paused |
 | wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
+| unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（开着「交接前问我」的节点写出交接卡后停在「等你回答」，等用户点「提交到下一步」；没开则自动提交）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
 | trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
 | session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
@@ -285,28 +286,29 @@ UNIQUE：`(message_id)`
 
 ### workflow_run_nodes（节点执行记录）
 
-一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。打回时旧记录标 `stale` 而不是删除。
+一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | `wfn_` 前缀 |
 | run_id | TEXT | NOT NULL | — | 所属运行（逻辑关联 `workflow_runs.id`） |
 | node_id | TEXT | NOT NULL | — | 图里的节点 id |
-| node_name | TEXT | NOT NULL | `''` | 节点名快照（打回后改名也能对上） |
-| node_type | TEXT | NOT NULL | `'agent'` | agent / script |
+| node_name | TEXT | NOT NULL | `''` | 节点名快照（改名后也能对上） |
+| node_type | TEXT | NOT NULL | `'agent'` | 节点类型，现在只有 agent（脚本节点已删） |
 | agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
 | model | TEXT | NOT NULL | `''` | 模型覆盖 |
 | iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |
 | attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
 | exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
-| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
-| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息） |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / succeeded / failed / skipped / stale / interrupted |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「不点交接卡、在会话里接着聊」「服务重启后继续」这三种同一次执行的延续沿用上一条，首次、循环回边、手动重跑、自动失败重试都新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、运行级提问），总览读的是跨会话聚合；交接卡与提问卡是模型写在回复里的 `card` 块，随这条节点会话的消息落库 |
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
-| output | TEXT | NOT NULL | `''` | 节点产出（正文） |
+| output | TEXT | NOT NULL | `''` | 节点产出 = **交接卡里的交接内容**（下游 `{{prev}}` / `{{step:id}}` 取它） |
 | error | TEXT | NOT NULL | `''` | 失败原因 |
 | started_at | DATETIME | NOT NULL | `''` | |
 | finished_at | DATETIME | NOT NULL | `''` | |
+| origin | TEXT | NOT NULL | `''` | 这一行的来历：空 = 引擎正常执行；`rerun` = 用户点交接卡「从节点重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点，不靠图结构猜） |
 
 索引：`idx_wf_run_nodes_run(run_id, node_id, iteration)`、`idx_wf_run_nodes_session(session_id)`
 
@@ -876,6 +878,24 @@ UNIQUE：`idx_project_forges_path(project_id)`、索引 `idx_project_forges_repo
 
 > 早期版本按类型分列（`session_id` / `task_id` / `forge_item_key` / `meeting_token` / `mail_message_id`）。启动迁移会把这些值写进 `subject_id` 并删除旧列；新库直接只有 `subject_id`。
 
+### todos（待办）
+
+待办模块的表，按作用域分（`project_id`：`0` = 全局，所有项目可见；其它 = 只属于该项目）。`due_date` 是 `YYYY-MM-DD` 日期（服务器本地时区解释），空串 = 没设截止日期。到期提醒靠后台 worker 写 `notifications`（`kind=app`、`event_type=todo_due`），不另存提醒状态。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| project_id | INTEGER | NOT NULL | `0` | 项目 id（0 = 全局哨兵） |
+| title | TEXT | NOT NULL | — | 标题（≤ 200 字） |
+| detail | TEXT | NOT NULL | `''` | 说明（Markdown，≤ 4000 字） |
+| status | TEXT | NOT NULL | `'open'` | `open` / `done` |
+| due_date | TEXT | NOT NULL | `''` | 截止日期 `YYYY-MM-DD`，空 = 没设 |
+| created_at | TEXT | NOT NULL | — | 创建时间（RFC3339） |
+| updated_at | TEXT | NOT NULL | — | 更新时间 |
+| done_at | TEXT | NOT NULL | `''` | 完成时间（未完成时为空） |
+
+索引：`idx_todos_project_status(project_id, status, created_at DESC, id DESC)`
+
 ### pending_events（待推送事件）
 
 IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者刻意不复用门控）。
@@ -895,7 +915,7 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 用户对一张卡片的交互结果，两类共表（按 `kind` 区分）：
 
-- `kind='answer'`：可作答卡片（提问 `ask` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
+- `kind='answer'`：可作答卡片（提问 `ask` / 交接 `handoff` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
 - `kind='action'`：内容卡片的动作（`verb` = `dismiss` / `complete` / `reopen`），同一张卡只保留最新一条；`data` 是动作附加数据。
 
 `notified_at` 为空表示还没随下一轮请求告诉模型。
@@ -905,7 +925,7 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
 | session_id | TEXT | NOT NULL | — | 所属会话 |
 | card_id | TEXT | NOT NULL | — | 卡片块 id |
-| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`confirm`、`scheduled-task`） |
+| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`handoff`、`confirm`、`scheduled-task`） |
 | kind | TEXT | NOT NULL | — | `answer` / `action` |
 | state | TEXT | NOT NULL | `'settled'` | `settled` / `expired` / `cancelled` |
 | verb | TEXT | NOT NULL | `''` | action 行动词（`dismiss` / `complete` / `reopen`）；answer 行为 `answer` |
@@ -1278,13 +1298,14 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 稳定设备 id |
 | name | TEXT | NOT NULL | — | 显示名 |
-| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记、不可撤销；`connector` 独立桥接器、可撤销 |
+| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记，删掉后重连自动回来；`connector` 独立桥接器，删掉即撤销凭据 |
 | platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
 | capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`） |
 | credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志；native 行为空串） |
 | local_id | TEXT | NOT NULL | `''` | 原生客户端稳定本机 ID（唯一部分索引忽略空串） |
-| generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
-| revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
+| name_customized | INTEGER | NOT NULL | `0` | 1 = 用户在界面上改过名字；重连上报的名字不再覆盖 |
+| generation | INTEGER | NOT NULL | `1` | 删除时加一，旧代次立即失效 |
+| revoked | INTEGER | NOT NULL | `0` | 1 = 已删除（`native` 重连时清回 0） |
 | last_seen_at | DATETIME | | NULL | 最近联系时间 |
 | created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |

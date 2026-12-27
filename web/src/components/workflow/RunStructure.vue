@@ -1,87 +1,178 @@
 <template>
-  <div class="wf-structure">
-    <div class="wf-structure-head">
-      <div class="wf-structure-status">
-        <span class="wf-status-dot" :data-tone="runStatusTone(run.status)"></span>
-        <span class="wf-structure-status-text">{{ t(`workflow.status.${runStatusKey(run.status)}`) }}</span>
-        <span v-if="run.currentNode" class="wf-structure-current">· {{ run.currentNode }}</span>
-      </div>
-      <div class="wf-structure-actions">
-        <button v-if="showCancel" class="wf-structure-btn" data-action="workflow-run-cancel" @click="cancel">
-          {{ t('workflow.run.cancel') }}
-        </button>
-        <button v-if="showResume" class="wf-structure-btn wf-structure-btn-primary" data-action="workflow-run-resume" @click="resume">
-          {{ t('workflow.run.resume') }}
-        </button>
-      </div>
+  <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
+    <div v-if="run.error" class="wf-structure-error">
+      <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
+      <span>{{ run.error }}</span>
     </div>
 
-    <div class="wf-structure-progress">
-      <div class="wf-progress-bar">
-        <div
-          class="wf-progress-fill"
-          :class="{ indeterminate: active }"
-          :style="active ? {} : { width: percent + '%' }"
-        ></div>
-      </div>
-      <span class="wf-progress-text">{{ progress.done }}/{{ progress.total }}</span>
+    <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
+         同一个语境，所以放在时间轴顶部这一行，不占底部命令栏。 -->
+    <div v-if="run.graph" class="wf-structure-tools">
+      <button
+        type="button"
+        class="wf-structure-tool-btn"
+        data-action="workflow-view-snapshot"
+        @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
+      >
+        <Eye :size="12" />
+        {{ t('workflow.run.viewSnapshot') }}
+      </button>
     </div>
-
-    <div class="wf-structure-breakdown">
-      {{ t('workflow.run.breakdown', { ok: okCount, skipped: progress.skipped, failed: progress.failed, pending: progress.pending }) }}
-    </div>
-
-    <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
-
-    <!-- 运行全景图：节点图关系 + 当前状态，点节点进入对应会话。 -->
-    <RunGraph v-if="hasGraph" :run="run" :rows="rows" @open-node="openNode" />
 
     <div class="wf-structure-list">
+      <!-- 用户输入：用户这次运行时自己输入的那段话，单独一张卡片排在时间轴最前面。
+           样式与节点卡片区分（强调色淡底 + 强调色边框 + 图标标签），但同样落在轴上。 -->
+      <div v-if="hasInput" class="wf-timeline-item wf-input-item" data-role="workflow-input-card">
+        <div class="wf-timeline-row">
+          <div class="wf-timeline-axis" aria-hidden="true">
+            <span class="wf-timeline-line is-empty"></span>
+            <span class="wf-timeline-dot is-input"></span>
+            <span class="wf-timeline-line"></span>
+          </div>
+          <div class="wf-input-card">
+            <div class="wf-input-card-head">
+              <MessageSquareText :size="12" class="wf-input-card-icon" />
+              <span class="wf-input-card-label">{{ t('workflow.run.userInput') }}</span>
+            </div>
+            <div class="wf-input-card-body" :class="{ 'is-collapsed': isInputCollapsed }">{{ run.input }}</div>
+            <button
+              v-if="isLongOutput(run.input)"
+              type="button"
+              class="wf-output-toggle"
+              data-action="workflow-toggle-input"
+              :title="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              :aria-label="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+              v-tip
+              @click="inputExpanded = !inputExpanded"
+            >
+              <Minimize2 v-if="inputExpanded" :size="13" />
+              <Maximize2 v-else :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
+      <!-- 用户输入卡片和第一步之间留出跟节点卡片之间一样的空隙，轴上的竖线从这段空隙
+           贯穿过去（没有圆环和链路标签，只是把两张卡片拉开、轴不断）。 -->
+      <div v-if="hasInput && rows.length" class="wf-timeline-gap wf-input-gap" aria-hidden="true">
+        <div class="wf-timeline-gap-axis">
+          <span class="wf-timeline-gap-line"></span>
+        </div>
+      </div>
+      <!-- **一条直线的时间轴：只按真实执行发生的先后排**（服务端按 started_at 排好序，
+           这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
+           顺序就是当时发生的顺序，不按图的结构折回去。
+           左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
+           是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
+           点卡片本身只展开/收起它的产出；进该次执行的会话走右上角那个图标按钮。 -->
       <div
         v-for="row in rows"
-        :key="row.nodeId"
-        class="wf-structure-row"
-        :class="{ 'is-clickable': !!row.sessionId }"
-        :data-status="row.status"
-        @click="openNode(row)"
+        :key="row.key"
+        class="wf-timeline-item"
+        :data-node-id="row.nodeId"
+        :data-exec-id="row.execId"
       >
-        <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
-        <div class="wf-structure-row-main">
-          <div class="wf-structure-row-title">
-            <span class="wf-structure-row-name">{{ row.name }}</span>
-            <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
-            <span class="wf-structure-row-status">{{ t(`workflow.status.${runStatusKey(row.status)}`) }}</span>
+        <!-- 两张卡片之间的「流转节点」：轴上一颗小圆环（颜色 = 这条链路的结果）+ 右边链路标签。
+             竖线从这一行贯穿过去（圆环压在线上），跟上下卡片的轴接成一整条，不留断口。 -->
+        <div v-if="row.link" class="wf-timeline-gap" :data-kind="row.link.kind" :data-tone="row.link.tone">
+          <div class="wf-timeline-gap-axis" aria-hidden="true">
+            <span class="wf-timeline-gap-line" :data-tone="row.link.tone"></span>
+            <span class="wf-timeline-gap-dot" :data-tone="row.link.tone"></span>
           </div>
-          <div class="wf-structure-row-meta">
-            <span v-if="row.agentId">{{ row.agentId }}</span>
-            <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
-            <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
+          <div class="wf-timeline-link" :data-kind="row.link.kind" :data-tone="row.link.tone">
+            <span class="wf-timeline-link-tag">{{ linkText(row.link) }}</span>
           </div>
-          <div v-if="row.output" class="wf-structure-row-output">{{ truncate(row.output) }}</div>
-          <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
         </div>
-        <div class="wf-structure-row-actions">
-          <button
-            v-if="row.sessionId"
-            class="wf-structure-btn wf-structure-btn-small"
-            data-action="workflow-open-node"
-            @click.stop="openNode(row)"
+        <div class="wf-timeline-row">
+          <!-- 左边的轴：圆点对着卡片垂直中央，上半段是来路、下半段是去路。 -->
+          <div class="wf-timeline-axis" aria-hidden="true">
+            <span v-if="row.link" class="wf-timeline-line" :data-tone="row.link.tone"></span>
+            <span v-else-if="hasInput" class="wf-timeline-line"></span>
+            <span v-else class="wf-timeline-line is-empty"></span>
+            <span class="wf-timeline-dot" :data-tone="runStatusTone(row.status)"></span>
+            <span v-if="row.nextTone" class="wf-timeline-line" :data-tone="row.nextTone"></span>
+            <span v-else class="wf-timeline-line is-empty"></span>
+          </div>
+          <div
+            class="wf-structure-row"
+            :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
+            :data-status="row.status"
+            :data-node-id="row.nodeId"
+            :data-exec-id="row.execId"
+            @click="onRowClick(row)"
           >
-            {{ t('workflow.run.openNode') }}
-          </button>
-          <button
-            v-if="canRetry(row.status)"
-            class="wf-structure-btn wf-structure-btn-small"
-            :title="t('workflow.run.retryHint')"
-            @click.stop="retry(row.nodeId)"
-          >
-            {{ t('workflow.run.retry') }}
-          </button>
+            <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
+            <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
+                 正文在下面占满整张卡片的宽度。 -->
+            <div class="wf-structure-row-head">
+              <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
+              <span class="wf-structure-row-name">{{ row.name }}</span>
+              <span v-if="row.showRound" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
+              <span class="wf-structure-row-status">
+                <CheckCircle2
+                  v-if="row.status === 'succeeded'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                <XCircle
+                  v-else-if="row.status === 'failed'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                <CircleMinus
+                  v-else-if="row.status === 'skipped'"
+                  class="wf-status-icon"
+                  :data-tone="runStatusTone(row.status)"
+                  :size="12"
+                />
+                {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
+              </span>
+              <div class="wf-structure-row-actions">
+                <button
+                  v-if="row.sessionId"
+                  type="button"
+                  class="wf-open-node-btn"
+                  data-action="workflow-open-node"
+                  :title="t('workflow.run.openNode')"
+                  :aria-label="t('workflow.run.openNode')"
+                  v-tip
+                  @click.stop="openNode(row)"
+                >
+                  <ArrowUpRight :size="14" />
+                </button>
+              </div>
+            </div>
+            <div class="wf-structure-row-main">
+              <div class="wf-structure-row-meta">
+                <span v-if="row.agentId">{{ row.agentId }}</span>
+                <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
+                <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
+              </div>
+              <div v-if="row.output" class="wf-structure-row-output" @click="onOutputClick">
+                <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
+                  <div class="wf-output-md markdown-body" v-html="outputHtml(row.output)"></div>
+                </div>
+                <button
+                  v-if="isLongOutput(row.output)"
+                  type="button"
+                  class="wf-output-toggle"
+                  data-action="workflow-toggle-output"
+                  :title="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  :aria-label="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
+                  v-tip
+                  @click.stop="toggleOutput(row.key)"
+                >
+                  <Minimize2 v-if="expandedOutputs.has(row.key)" :size="13" />
+                  <Maximize2 v-else :size="13" />
+                </button>
+              </div>
+              <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
-
-    <p v-if="showRetryHint" class="wf-structure-hint">{{ t('workflow.run.retryHint') }}</p>
   </div>
 </template>
 
@@ -89,43 +180,44 @@
 /**
  * 结构视图（辅助）：时间线，每个节点一行。
  *
- * 数据来自 `workflow_runs` 的节点记录，由 useRunPolling 静默刷新——这里不
- * 参与消息流，只看结构。重跑按钮旁必带一句「会重新执行这一步；已写入的文件
- * 不回滚」（spec 12.7 吸收 #8：说明放按钮旁，不弹窗）。
+ * 数据来自 `workflow_runs` 的节点记录，由 useRunPolling 跟着状态事件静默刷新——这里不
+ * 参与消息流，只看结构。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { appLog } from '@/utils/appLog'
+import '@/assets/workflow-running.css'
+import '@/assets/workflow-status.css'
+import { ArrowUpRight, CheckCircle2, CircleMinus, Eye, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
-import RunGraph from './RunGraph.vue'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { useStickToBottom } from '@/composables/useStickToBottom'
+import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import {
-  cancelRun,
-  computeProgress,
-  resumeRun,
-  retryNode as apiRetryNode,
   runStatusKey,
   runStatusTone,
   type NodeStatus,
-  type RunNode,
   type WorkflowRun,
 } from './api'
 
 const props = defineProps<{
   run: WorkflowRun
-  /** 运行是否还在动（决定进度条动画与取消按钮）。 */
-  active: boolean
 }>()
 
 const emit = defineEmits<{
-  refresh: []
-  'open-node': [payload: { nodeId: string; name: string }]
+  /** 进某一次执行的会话（execId 空 = 老数据没有执行记录，退回按节点进）。 */
+  'open-node': [payload: { nodeId: string; name: string; execId?: string }]
+  /** 打开这次运行冻结的工作流快照（只读画布页）。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
-const TAG = 'RunStructure'
 
 interface Row {
+  /** 这一行的 key：一次执行一行，用执行记录的 id（没有记录时退回节点 id）。 */
+  key: string
   nodeId: string
+  /** 这次执行那行 workflow_run_nodes 的 id（进它的会话时带上）。 */
+  execId: string
   name: string
   agentId: string
   status: NodeStatus
@@ -135,53 +227,45 @@ interface Row {
   output: string
   error: string
   sessionId: string
+  /** 这个节点在本运行里跑了不止一次：行上带「第 N 轮」帮人认出是第几次。 */
+  showRound: boolean
+  /** 上一步走到这一步的链路（第一步为空）。 */
+  link: TimelineLink | null
+  /** 下一步离开这一步的链路色档（最后一步为空）；轴的下半段用它上色。 */
+  nextTone: TimelineLink['tone'] | null
 }
 
-const progress = computed(() => computeProgress(props.run))
-const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
-const percent = computed(() => (progress.value.total ? Math.round((progress.value.done / progress.value.total) * 100) : 0))
-
-const showCancel = computed(() => props.active || props.run.status === 'paused')
-const showResume = computed(() => props.run.status === 'interrupted' || props.run.status === 'paused')
-const showRetryHint = computed(() => rows.value.some((r) => canRetry(r.status)))
-
-const latestByNode = computed(() => {
-  const latest = new Map<string, RunNode>()
+/** 每个节点一共跑了几次（决定行上要不要带轮次标记）。 */
+const runsPerNode = computed(() => {
+  const counts = new Map<string, number>()
   for (const n of props.run.nodes ?? []) {
-    const prev = latest.get(n.nodeId)
-    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
-      latest.set(n.nodeId, n)
-    }
+    counts.set(n.nodeId, (counts.get(n.nodeId) ?? 0) + 1)
   }
-  return latest
+  return counts
 })
 
-/** 每个节点取最新一次执行；有快照图时按图里全部节点列（含未开始/跳过）。 */
+/**
+ * **一条直线的时间轴，一次执行一行，按实际发生的先后排。**
+ *
+ * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
+ * 排好序，这里再用 orderExecutions 兜一次底），不按节点分组、不按图的结构
+ * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环），
+ * 在左侧时间轴上显示出来。
+ *
+ * 还没开始过的节点（图里有、一条记录都没有）不在这里列——详情列表只列实际
+ * 发生过的执行；没跑到的节点在只读快照页的整张图里能看到。
+ */
 const rows = computed<Row[]>(() => {
-  const latest = latestByNode.value
   const graphNodes = props.run.graph?.nodes ?? []
-  if (graphNodes.length) {
-    return graphNodes.map((gn) => {
-      const n = latest.get(gn.id)
-      const status = (n?.status ?? props.run.nodeStatuses?.[gn.id] ?? 'pending') as NodeStatus
-      return {
-        nodeId: gn.id,
-        name: n?.nodeName || gn.name || gn.id,
-        agentId: n?.agentId || gn.agentId || '',
-        status,
-        iteration: n?.iteration ?? 0,
-        attempt: n?.attempt ?? 0,
-        durationMs: n?.startedAt && n?.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
-        output: n?.output || '',
-        error: n?.error || '',
-        sessionId: n?.sessionId || '',
-      }
-    })
-  }
-  return [...latest.values()].map((n) => ({
+  const graphName = new Map(graphNodes.map((gn) => [gn.id, gn.name || gn.id]))
+  const graphAgent = new Map(graphNodes.map((gn) => [gn.id, gn.agentId || '']))
+
+  return buildRunTimeline(props.run).map(({ exec: n, link }, i, all) => ({
+    key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
     nodeId: n.nodeId,
-    name: n.nodeName || n.nodeId,
-    agentId: n.agentId,
+    execId: n.id || '',
+    name: n.nodeName || graphName.get(n.nodeId) || n.nodeId,
+    agentId: n.agentId || graphAgent.get(n.nodeId) || '',
     status: n.status,
     iteration: n.iteration,
     attempt: n.attempt,
@@ -189,18 +273,53 @@ const rows = computed<Row[]>(() => {
     output: n.output || '',
     error: n.error || '',
     sessionId: n.sessionId || '',
+    showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
+    link,
+    nextTone: all[i + 1]?.link?.tone ?? null,
   }))
 })
 
-const hasGraph = computed(() => !!props.run.graph?.nodes?.length)
+/**
+ * 运行中跟着往下滚：新的一步出现、当前步骤状态变了、正在输出的内容变长，
+ * 都算「有新内容」。只有读者本来就停在底部时才跟；往上翻看旧内容时不打扰，
+ * 滚回底部自动恢复（机制与转写页、直播聊天同一套）。
+ */
+const rootRef = ref<HTMLElement | null>(null)
+const { onScroll } = useStickToBottom(rootRef, () => {
+  const last = rows.value[rows.value.length - 1]
+  return `${rows.value.length}:${last?.key ?? ''}:${last?.status ?? ''}:${last?.output.length ?? 0}`
+})
 
-function openNode(n: { nodeId: string; name: string; sessionId?: string }) {
-  if (n.sessionId === '') return
-  emit('open-node', { nodeId: n.nodeId, name: n.name })
+/** 用户这次运行自己输入的提示词（初始提示词卡片）。空串就不画那张卡。 */
+const hasInput = computed(() => (props.run.input ?? '').trim() !== '')
+const inputExpanded = ref(false)
+const isInputCollapsed = computed(() => isLongOutput(props.run.input ?? '') && !inputExpanded.value)
+
+/** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */
+function linkText(link: TimelineLink): string {
+  if (link.label) return link.label
+  if (link.kind === 'reject') return t('workflow.run.linkReject')
+  if (link.kind === 'loop') return t('workflow.run.linkLoop')
+  if (link.kind === 'rerun') return t('workflow.run.linkRerun', { name: link.nodeName || '' })
+  if (link.kind === 'next') {
+    return link.tone === 'bad'
+      ? t('workflow.run.linkAfterFail')
+      : t('workflow.run.linkNext')
+  }
+  return link.tone === 'bad'
+    ? t('workflow.run.linkFail')
+    : t('workflow.run.linkOk')
 }
 
-function canRetry(status: NodeStatus): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'stale'
+/** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
+function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
+  if (n.sessionId === '') return
+  emit('open-node', { nodeId: n.nodeId, name: n.name, execId: n.execId || '' })
+}
+
+/** 「等你回答」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+function isWaiting(status: NodeStatus): boolean {
+  return status === 'waiting_input'
 }
 
 function truncate(text: string, max = 200): string {
@@ -208,31 +327,55 @@ function truncate(text: string, max = 200): string {
   return oneLine.length > max ? oneLine.slice(0, max) + '…' : oneLine
 }
 
-async function cancel() {
-  try {
-    await cancelRun(props.run.id)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'cancel failed', err)
+// ── 节点产出：Markdown 渲染 + 长文折叠 ──
+//
+// 预览复用聊天/任务页那套渲染（renderMarkdownHtml），但跳过聊天增强
+// （文件路径 chip、媒体块）——这里只是结构视图里的摘要卡片，不需要验证
+// 路径、也不需要嵌播放器。渲染结果按原文缓存：运行中状态一变就重渲染一次，
+// run 对象整个换新，不缓存就会反复重跑 marked。
+const RENDER_CACHE_LIMIT = 50
+const outputHtmlCache = new Map<string, string>()
+
+function outputHtml(text: string): string {
+  const hit = outputHtmlCache.get(text)
+  if (hit !== undefined) return hit
+  const html = renderMarkdownHtml(text, { skipEnhancements: true })
+  if (outputHtmlCache.size >= RENDER_CACHE_LIMIT) {
+    const oldest = outputHtmlCache.keys().next().value
+    if (oldest !== undefined) outputHtmlCache.delete(oldest)
   }
+  outputHtmlCache.set(text, html)
+  return html
 }
 
-async function resume() {
-  try {
-    await resumeRun(props.run.id)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'resume failed', err)
-  }
+/** 短输出（一两条结果）不折叠；超过几行或较长才给「展开」。 */
+function isLongOutput(text: string): boolean {
+  return text.length > 240 || text.split('\n').length > 4
 }
 
-async function retry(nodeId: string) {
-  try {
-    await apiRetryNode(props.run.id, nodeId)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'retry node failed', err)
-  }
+const expandedOutputs = ref(new Set<string>())
+
+/** 展开状态按**这一次执行**记（同节点跑多遍是多个独立折叠项）。 */
+function isCollapsed(row: Row): boolean {
+  return isLongOutput(row.output) && !expandedOutputs.value.has(row.key)
+}
+
+function toggleOutput(key: string) {
+  const next = new Set(expandedOutputs.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedOutputs.value = next
+}
+
+function onRowClick(row: Row) {
+  // 整张卡片点击 = 展开 / 收起产出；要进节点会话点右上角那个图标按钮。
+  if (isLongOutput(row.output)) toggleOutput(row.key)
+}
+
+/** 点输出里的链接 / 按钮（如「展开」）不要再触发卡片自己的展开切换。 */
+function onOutputClick(event: MouseEvent) {
+  const target = event.target as Element | null
+  if (target?.closest('a, .md-external-link, button')) event.stopPropagation()
 }
 </script>
 
@@ -246,55 +389,58 @@ async function retry(nodeId: string) {
   overflow-y: auto;
 }
 
-.wf-structure-head {
+/* 时间轴顶部一行工具行：查看快照。轻量小按钮，不抢时间轴的视觉。 */
+.wf-structure-tools {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.wf-structure-status {
-  display: flex;
+.wf-structure-tool-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-  min-width: 0;
-}
-
-.wf-structure-current {
-  color: var(--text-muted);
-  font-weight: normal;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-structure-actions {
-  display: flex;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
-.wf-structure-btn {
+  gap: 4px;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--bg-secondary);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  padding: 2px var(--space-3);
   cursor: pointer;
+  flex: none;
 }
 
-.wf-structure-btn-primary {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: #fff;
+.wf-structure-tool-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
 }
 
-.wf-structure-btn-small {
-  font-size: calc(10 * var(--dp));
-  padding: 0 5px;
+.wf-open-node-btn {
+  /* 节点卡片右上角的「进入会话」：纯图标按钮，28dp 方形、无边框无底色、
+     图标居中，文字只在悬停提示（v-tip）与 aria-label 里。 */
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  background: none;
+  color: var(--accent-color);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-base);
+}
+
+@media (hover: hover) {
+  .wf-open-node-btn:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  }
+}
+
+.wf-open-node-btn:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  outline: none;
 }
 
 .wf-status-dot {
@@ -322,123 +468,291 @@ async function retry(nodeId: string) {
   background: var(--border-strong, #999);
 }
 
-.wf-structure-progress {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-progress-bar {
-  flex: 1;
-  height: calc(4 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--bg-hover);
-  overflow: hidden;
-  position: relative;
-}
-
-.wf-progress-fill {
-  height: 100%;
-  background: var(--accent-color);
-  transition: width var(--duration-slow);
-}
-
-.wf-progress-fill.indeterminate {
-  width: 35%;
-  animation: wf-indeterminate 1.4s ease-in-out infinite;
-}
-
-@keyframes wf-indeterminate {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wf-progress-fill.indeterminate {
-    animation: none;
-    width: 100%;
-    opacity: 0.4;
-  }
-}
-
-.wf-progress-text {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  flex: none;
-}
-
-.wf-structure-breakdown {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
 .wf-structure-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  color: var(--text-secondary);
   background: var(--bg-secondary);
-  border: 1px solid var(--color-danger, #d33);
+  border: 1px solid var(--border-color);
+  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
 
-.wf-overview {
+/* 顶部错误横幅：红色只留在这个小 ✕ 上，正文用普通文字色。 */
+.wf-structure-error-mark {
+  flex: none;
+  color: var(--color-danger, #d33);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 用户输入卡片：用户自己输入的那段话，排在时间轴最前面。
+   样式与节点卡片区分开——强调色淡底 + 强调色边框，左边轴上的圆点也用强调色。 */
+.wf-input-card {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.wf-overview-node {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border-color);
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
+  border: 1px solid color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-secondary));
+}
+
+.wf-input-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--accent-color);
   font-size: var(--font-size-xs);
-  padding: 2px 6px;
-  cursor: default;
+  font-weight: var(--font-weight-medium);
 }
 
-.wf-overview-node.is-clickable {
-  cursor: pointer;
+.wf-input-card-icon {
+  flex: none;
 }
 
-.wf-overview-node.is-clickable:hover {
-  border-color: var(--accent-color);
+.wf-input-card-body {
+  font-size: var(--font-size-xs);
+  color: var(--text-primary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.wf-overview-node.is-current {
-  border-color: var(--color-warning, #e08a00);
-  background: var(--bg-hover);
-}
-
-.wf-overview-name {
-  max-width: 110px;
+.wf-input-card-body.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.wf-structure-row.is-clickable {
+.wf-timeline-dot.is-input {
+  background: var(--accent-color);
+}
+
+.wf-structure-row.has-expandable-output {
   cursor: pointer;
 }
 
 .wf-structure-list {
   display: flex;
   flex-direction: column;
+  gap: 0;
+  margin-top: var(--space-3);
+}
+
+/* 时间轴的一条 = 「两张卡片之间的链路行」+「节点卡片行」。
+   条目本身不分 gap，靠链路行自己的上下留白撑开距离。 */
+.wf-timeline-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* 两张卡片之间的「流转节点」：轴上一颗小圆环（颜色 = 这条链路的结果）+ 右边链路标签。
+   上下留白比卡片内部大一档，让过渡描述不贴着卡片；轴那一列绝对定位撑满整行（含留白），
+   竖线从这里贯穿过去，圆环压在线上，整条轴连成一根、不留断口。 */
+.wf-timeline-gap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 0 var(--space-5) calc(14 * var(--dp) + var(--space-3));
+}
+
+.wf-timeline-gap-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(14 * var(--dp));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。 */
+.wf-timeline-gap-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(2 * var(--dp));
+  background: var(--border-strong, #999);
+}
+
+.wf-timeline-gap-line[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-gap-line[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-line[data-tone='warning'] {
+  background: var(--color-warning, #e08a00);
+}
+
+/* 从节点重跑：强调色（蓝），跟「通过 / 失败 / 循环」区分开。 */
+.wf-timeline-gap-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
+}
+
+/* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
+   底色盖住穿过来的竖线，看起来就是线从圆环上下两端接上。 */
+.wf-timeline-gap-dot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: calc(9 * var(--dp));
+  height: calc(9 * var(--dp));
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: calc(2 * var(--dp)) solid var(--border-strong, #999);
+  background: var(--bg-primary);
+}
+
+.wf-timeline-gap-dot[data-tone='ok'] {
+  border-color: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-gap-dot[data-tone='bad'] {
+  border-color: var(--color-danger, #d33);
+}
+
+.wf-timeline-gap-dot[data-tone='accent'] {
+  border-color: var(--accent-color, #2563eb);
+}
+
+.wf-timeline-gap-dot[data-tone='warning'] {
+  border-color: var(--color-warning, #e08a00);
+}
+
+/* 节点卡片行：圆点对着卡片垂直中央，所以轴上下两段各占一半高度。 */
+.wf-timeline-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+}
+
+.wf-timeline-axis {
+  flex: none;
+  width: calc(14 * var(--dp));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* 圆点上面那一段（来路）/ 下面那一段（去路）：都吃 flex:1，圆点自然落在卡片中线上。
+   不留圆角，两段与相邻行（卡片间那条链路）的竖线严丝合缝。 */
+.wf-timeline-line {
+  flex: 1;
+  width: calc(2 * var(--dp));
+  min-height: calc(10 * var(--dp));
+  background: var(--border-strong, #999);
+}
+
+.wf-timeline-line[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-line[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-line[data-tone='accent'] {
+  background: var(--accent-color, #2563eb);
+}
+
+.wf-timeline-line[data-tone='warning'] {
+  background: var(--color-warning, #e08a00);
+}
+
+/* 没有来路（第一步）/ 没有去路（最后一步）：留空，不画线。 */
+.wf-timeline-line.is-empty {
+  background: transparent;
+}
+
+.wf-timeline-dot {
+  flex: none;
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.wf-timeline-dot[data-tone='running'],
+.wf-timeline-dot[data-tone='waiting'] {
+  background: var(--color-warning, #e08a00);
+}
+
+.wf-timeline-dot[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-dot[data-tone='bad'] {
+  background: var(--color-danger, #d33);
+}
+
+.wf-timeline-dot[data-tone='muted'] {
+  background: var(--border-strong, #999);
+}
+
+/* 节点之间的链路标签：说明这一步是怎么走过来的。 */
+.wf-timeline-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   gap: var(--space-1);
-  margin-top: var(--space-1);
+  font-size: calc(10 * var(--dp));
+  color: var(--text-muted);
+  padding-left: calc(2 * var(--dp));
+}
+
+.wf-timeline-link-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: calc(1 * var(--dp)) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.wf-timeline-link[data-tone='ok'] .wf-timeline-link-tag {
+  border-color: var(--color-success, #2f9e44);
+  color: var(--color-success, #2f9e44);
+}
+
+.wf-timeline-link[data-tone='bad'] .wf-timeline-link-tag {
+  border-color: var(--color-danger, #d33);
+  color: var(--color-danger, #d33);
+}
+
+.wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
+  border-color: var(--color-warning, #e08a00);
+  color: var(--color-warning, #e08a00);
+}
+
+.wf-timeline-link[data-tone='accent'] .wf-timeline-link-tag {
+  border-color: var(--accent-color, #2563eb);
+  color: var(--accent-color, #2563eb);
 }
 
 .wf-structure-row {
+  flex: 1;
+  min-width: 0;
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   background: var(--bg-secondary);
@@ -457,7 +771,9 @@ async function retry(nodeId: string) {
   min-width: 0;
 }
 
-.wf-structure-row-title {
+/* 标题行含操作按钮，只占一行高；下面的正文（输出 / 错误）不在它会让出的
+   窄列里排，直接占满卡片宽度。 */
+.wf-structure-row-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -480,6 +796,12 @@ async function retry(nodeId: string) {
   flex: none;
 }
 
+.wf-structure-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+}
+
 .wf-structure-row-meta {
   display: flex;
   gap: var(--space-2);
@@ -490,26 +812,85 @@ async function retry(nodeId: string) {
 
 .wf-structure-row-output {
   margin-top: 3px;
+  position: relative;
+}
+
+.wf-output-box {
+  position: relative;
+}
+
+/* 折叠态：只露 4 行、行尾省略号，点卡片或「展开」看全文。 */
+.wf-output-box.is-collapsed .wf-output-md {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  /* 与展开态一致：折叠不靠固定 height 硬切，否则会把第 5 行切成半个字。 */
+  max-height: none;
+}
+
+/* 复用全局 .markdown-body 的排版，但去掉它作为页面根节点的那套几何
+   （max-width / 居中 / 内边距 / 自己的滚动），这里只是卡片里一小块正文。 */
+.wf-structure-row-output .wf-output-md {
+  flex: none;
+  max-width: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  min-height: 0;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
   line-height: 1.45;
 }
 
+.wf-structure-row-output .wf-output-md > :first-child {
+  margin-top: 0;
+}
+
+.wf-structure-row-output .wf-output-md > :last-child {
+  margin-bottom: 0;
+}
+
+.wf-output-toggle {
+  /* 展开 / 收起：纯图标按钮（最大化 / 最小化），文字只在悬停提示（v-tip）与 aria-label 里。 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  margin-top: var(--space-1);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .wf-output-toggle:hover {
+    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  }
+}
+
+.wf-output-toggle:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+  outline: none;
+}
+
 .wf-structure-row-error {
   margin-top: 3px;
   font-size: var(--font-size-xs);
-  color: var(--color-danger, #d33);
+  /* 失败卡片里的错误正文用普通文字色：失败由上面的 ✕ 状态与左侧红竖条表达。 */
+  color: var(--text-secondary);
 }
 
 .wf-structure-row-actions {
   flex: none;
+  margin-left: auto;
   display: flex;
-  align-items: flex-start;
-}
-
-.wf-structure-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
+  align-items: center;
+  gap: var(--space-2);
 }
 </style>

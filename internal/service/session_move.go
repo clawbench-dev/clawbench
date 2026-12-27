@@ -54,6 +54,10 @@ func (e *MoveAgentUnavailableError) Error() string {
 //     still references) move together. Moving only the group row would leave
 //     the members under the old project, where deleting that project would take
 //     them with it and break speech attribution.
+//   - a workflow run session ('workflow') moves with its run: the run row and
+//     every node session row move too, so the run list, the cross-session
+//     history aggregate and the workflow canvas keep finding it in the new
+//     project.
 //
 // A task execution ('scheduled') belongs to the task that produced it and is
 // refused rather than half-moved. A hidden group-member row is never a move
@@ -96,7 +100,8 @@ func MoveSessionToProject(sessionID, targetProjectPath string, targetProjectID i
 	if err != nil {
 		return false, err
 	}
-	if sessionType != store.SessionTypeChat && sessionType != store.SessionTypeGroup {
+	if sessionType != store.SessionTypeChat && sessionType != store.SessionTypeGroup &&
+		sessionType != store.SessionTypeWorkflow {
 		return false, nil
 	}
 	if currentProjectID == targetProjectID {
@@ -113,7 +118,88 @@ func MoveSessionToProject(sessionID, targetProjectPath string, targetProjectID i
 	if sessionType == store.SessionTypeGroup {
 		return moveGroupToProject(sessionID, targetProjectID, sortOrder)
 	}
+	if sessionType == store.SessionTypeWorkflow {
+		return moveWorkflowRunToProject(sessionID, targetProjectID, sortOrder)
+	}
 	return moveChatToProject(sessionID, targetProjectID, sortOrder)
+}
+
+// moveWorkflowRunToProject moves a workflow run session together with its run
+// row and every node session the run owns.
+//
+// A run session is a normal chat_sessions row, but it is not standalone: the
+// run list filters by project_id, the cross-session history aggregate reads the
+// node sessions, and each node session has its own chat_history rows. Leaving
+// any of those under the old project would make the moved run render empty or
+// disappear from the new project's run list.
+func moveWorkflowRunToProject(runSessionID string, targetProjectID int64, sortOrder int) (bool, error) {
+	nodeSessions, err := workflowRunNodeSessionIDs(runSessionID)
+	if err != nil {
+		return false, err
+	}
+	if err := moveInTransaction(func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(
+			context.Background(),
+			"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
+			targetProjectID, sortOrder, runSessionID,
+		); err != nil {
+			return fmt.Errorf("move workflow run session: %w", err)
+		}
+		// Node sessions are hidden rows with their own backend connections; a
+		// native session id was bound to the old working directory, so clear it
+		// just like a moved single chat does.
+		for _, sid := range nodeSessions {
+			if _, err := tx.ExecContext(
+				context.Background(),
+				"UPDATE chat_sessions SET project_id = ?, external_session_id = '' WHERE id = ?",
+				targetProjectID, sid,
+			); err != nil {
+				return fmt.Errorf("move workflow node session: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(
+			context.Background(),
+			"UPDATE workflow_runs SET project_id = ? WHERE session_id = ?",
+			targetProjectID, runSessionID,
+		); err != nil {
+			return fmt.Errorf("move workflow run: %w", err)
+		}
+		if err := moveSessionRowsTx(tx, append([]string{runSessionID}, nodeSessions...), targetProjectID); err != nil {
+			return err
+		}
+		return clearProjectTagLinks(tx, runSessionID)
+	}); err != nil {
+		return false, err
+	}
+
+	for _, sid := range append([]string{runSessionID}, nodeSessions...) {
+		reattributeMovedRAG(sid, targetProjectID)
+	}
+	return true, nil
+}
+
+// workflowRunNodeSessionIDs returns the node sessions of the run whose timeline
+// is runSessionID (empty when the session is not a run timeline).
+func workflowRunNodeSessionIDs(runSessionID string) ([]string, error) {
+	rows, err := store.ReadDB().Query(
+		`SELECT DISTINCT n.session_id FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE r.session_id = ? AND n.session_id != ''`,
+		runSessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load workflow node sessions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, fmt.Errorf("scan workflow node session: %w", err)
+		}
+		out = append(out, sid)
+	}
+	return out, rows.Err()
 }
 
 // chatAgentUnavailable reports the agent a single conversation uses when that

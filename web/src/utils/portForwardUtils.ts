@@ -26,7 +26,14 @@ export interface ForwardedPort {
   localPort: number
   host: string
   name: string
+  /** What kind of target: 'tcp' (an ordinary TCP endpoint) or 'serial'. */
   protocol: string
+  /**
+   * What the target was probed to speak: 'http' / 'https' / 'ssh', or empty
+   * when it is serial, was never probed, or the probe did not recognize it.
+   * Drives the badge and how the port is opened — never how bytes are moved.
+   */
+  detectedProtocol?: string
   /** Omitted by older backends; treat as 'forward'. */
   direction?: PortDirection
   /** `local` (this client / server loopback) or `bridge` (a registered bridge). */
@@ -134,12 +141,25 @@ export function portForwardUnavailable(
 }
 
 /**
+ * The scheme to open a forwarded port with: https only when the server's
+ * on-demand probe recognized the target as speaking TLS. Everything else —
+ * plain HTTP, SSH, an unrecognized service, or a not-yet-probed target — is
+ * opened as http, and an SSH target is not opened in a browser at all.
+ */
+export function schemeForService(service?: string): 'http' | 'https' {
+  return service === 'https' ? 'https' : 'http'
+}
+
+/**
  * Build the URL for opening a forwarded port.
  * Uses localhost since it's the local listening address.
  * Omits the port number when it's the default for the protocol (80 for http, 443 for https).
+ *
+ * `service` is the server-detected service type (see ForwardedPort.detectedProtocol),
+ * not the mapping's stored protocol kind (tcp / serial).
  */
-export function buildPortUrl(localPort: number, protocol?: string, path?: string): string {
-  const scheme = protocol === 'https' ? 'https' : 'http'
+export function buildPortUrl(localPort: number, service?: string, path?: string): string {
+  const scheme = schemeForService(service)
   // Omit port if it's the default for the protocol
   if ((scheme === 'http' && localPort === 80) || (scheme === 'https' && localPort === 443)) {
     return `${scheme}://localhost${path || '/'}`
@@ -155,8 +175,8 @@ export function buildPortUrl(localPort: number, protocol?: string, path?: string
  * address is only meaningful on the server itself. Omits the port when it is the
  * default for the protocol.
  */
-export function buildServerAddress(serverPort: number, protocol?: string): string {
-  const scheme = protocol === 'https' ? 'https' : 'http'
+export function buildServerAddress(serverPort: number, service?: string): string {
+  const scheme = schemeForService(service)
   if ((scheme === 'http' && serverPort === 80) || (scheme === 'https' && serverPort === 443)) {
     return `${scheme}://127.0.0.1`
   }

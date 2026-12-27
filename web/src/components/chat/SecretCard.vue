@@ -51,10 +51,14 @@
 
     <div v-if="error" class="secret-card__error">{{ error }}</div>
 
-    <div class="secret-card__actions">
-      <button type="button" class="fbtn" :disabled="busy || expired" @click="decline">{{ t('secretRequest.cancel') }}</button>
-      <button type="button" class="fbtn fbtn-primary" :disabled="busy || expired" @click="save">{{ t('secretRequest.save') }}</button>
-    </div>
+    <!-- 拒绝 / 保存落在弹窗底部 footer 里（由 CardDialogOverlay 传入的 footerEl
+         承接）；没有 footerEl（单独挂载卡片）时就地渲染。 -->
+    <Teleport :to="footerEl || 'body'" :disabled="!footerEl">
+      <div class="secret-card__actions">
+        <button type="button" class="fbtn" :disabled="busy || expired" @click="decline">{{ t('secretRequest.cancel') }}</button>
+        <button type="button" class="fbtn fbtn-primary" :disabled="busy || expired" @click="save">{{ t('secretRequest.save') }}</button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -78,6 +82,8 @@ const props = defineProps<{
   card: PendingCard
   /** 提交答案（save=false 是拒绝）；抛出带 status 的错误表示失败（404 = 已失效）。 */
   onAnswer?: (save: boolean, value: string) => Promise<void>
+  /** 弹窗底部栏的挂载点；不传（单独用卡片）时按钮留在卡片里。 */
+  footerEl?: HTMLElement | null
 }>()
 
 const { t } = useI18n()

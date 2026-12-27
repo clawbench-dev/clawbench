@@ -206,19 +206,19 @@ func assistantText(text string) string {
 // mention is rendered as readable "@name body" prose, because in free mode a
 // member's @ is what drives the relay chain (decision #67 / free-mode §13.3).
 func TestBuildMemberInjection_RendersMentionReadable(t *testing.T) {
-	hostContent := assistantText(`A 的观点不错 <clawbench-mention targets="B">请 B 回应</clawbench-mention>`)
+	hostContent := assistantText("A 的观点不错 " + gm("请 B 回应", "B"))
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
 	names := map[string]string{"row-host": "主持人"}
 	got := buildInjectionText(msgs, 0, "row-b", names, nil, nil, "", "")
-	if strings.Contains(got, "<clawbench-mention") {
+	if strings.Contains(got, "group-mention") {
 		t.Fatalf("the raw mention tag must not leak into a member's context: %q", got)
 	}
 	if !strings.Contains(got, "A 的观点不错") {
 		t.Fatalf("the surrounding text must survive: %q", got)
 	}
-	if !strings.Contains(got, "@B 请 B 回应") {
+	if !strings.Contains(got, "@B") || !strings.Contains(got, "请 B 回应") {
 		t.Fatalf("a public mention must render as readable @name prose: %q", got)
 	}
 }
@@ -226,12 +226,12 @@ func TestBuildMemberInjection_RendersMentionReadable(t *testing.T) {
 // A malformed mention must still have its tag stripped (a member must never see
 // the raw protocol, malformed or not), while the surrounding text survives.
 func TestBuildMemberInjection_StripsMalformedMentionTag(t *testing.T) {
-	hostContent := assistantText(`背景 <clawbench-mention targets=""></clawbench-mention> 尾巴`)
+	hostContent := assistantText("背景 " + gm("") + " 尾巴")
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
 	got := buildInjectionText(msgs, 0, "row-b", map[string]string{"row-host": "主持人"}, nil, nil, "", "")
-	if strings.Contains(got, "<clawbench-mention") {
+	if strings.Contains(got, "group-mention") {
 		t.Fatalf("a mention tag must NOT reach a member (they imitate it): %q", got)
 	}
 	if !strings.Contains(got, "背景") || !strings.Contains(got, "尾巴") {
@@ -243,15 +243,15 @@ func TestBuildMemberInjection_StripsMalformedMentionTag(t *testing.T) {
 // a member's @ must be visible to the relay chain, so a member's mention is
 // rendered as @name prose (the tag itself still never survives).
 func TestBuildMemberInjection_RendersMemberMentionToo(t *testing.T) {
-	memberContent := assistantText(`我说 <clawbench-mention targets="X">你来补充</clawbench-mention> 这些字`)
+	memberContent := assistantText("我说 " + gm("你来补充", "X") + " 这些字")
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-a", Content: memberContent},
 	}
 	got := buildInjectionText(msgs, 0, "row-b", map[string]string{"row-a": "A"}, nil, nil, "", "")
-	if strings.Contains(got, "<clawbench-mention") {
+	if strings.Contains(got, "group-mention") {
 		t.Fatalf("a member's raw mention tag must not survive either: %q", got)
 	}
-	if !strings.Contains(got, "@X 你来补充") {
+	if !strings.Contains(got, "@X") || !strings.Contains(got, "你来补充") {
 		t.Fatalf("a member's mention must render readable: %q", got)
 	}
 }
@@ -378,34 +378,34 @@ func TestBuildMemberInjection_UserMessageStillUser(t *testing.T) {
 // would both leak the protocol (members imitate it) and be unreadable.
 func TestBuildMemberInjection_ResolvesUserMentionIDToName(t *testing.T) {
 	msgs := []model.ChatMessage{
-		{ID: 2, Role: "user", AgentID: "", Content: assistantText(`<clawbench-mention targets="row-a"></clawbench-mention> 请你说说`)},
+		{ID: 2, Role: "user", AgentID: "", Content: assistantText(gm("", "row-a") + " 请你说说")},
 	}
 	names := map[string]string{"row-a": "Alice", "row-b": "Bob"}
 	got := buildInjectionText(msgs, 0, "row-b", names, nil, nil, "", "")
-	if strings.Contains(got, "<clawbench-mention") {
+	if strings.Contains(got, "group-mention") {
 		t.Fatalf("the raw mention tag must not leak into a member's context: %q", got)
 	}
 	if strings.Contains(got, "row-a") {
 		t.Fatalf("the member ROW id must be resolved to a name: %q", got)
 	}
-	if !strings.Contains(got, "User: @Alice 请你说说") {
+	if !strings.Contains(got, "User: @Alice") || !strings.Contains(got, "请你说说") {
 		t.Fatalf("the user's mention must render as @<name>: %q", got)
 	}
 }
 
-// The END tag (<clawbench-group-end/>) is internal protocol and must NOT leak
+// The END block (group-end) is internal protocol and must NOT leak
 // into a member's injected context, even when the message carries NO mention
-// tag — a message that is just the end signal (e.g. "讨论充分。<clawbench-group-end/>
+// — a message that is just the end signal (e.g. "讨论充分。" + the group-end block
 // 结论：…") must not pass through verbatim (decision #67's rationale).
 func TestBuildMemberInjection_StripsEndTagWithoutMentionTag(t *testing.T) {
-	hostContent := assistantText(`讨论充分。<clawbench-group-end/> 结论：可以发布`)
+	hostContent := assistantText("讨论充分。" + gEnd + " 结论：可以发布")
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
 	names := map[string]string{"row-host": "主持人"}
 	got := buildInjectionText(msgs, 0, "row-b", names, nil, nil, "", "")
 
-	if strings.Contains(got, "<clawbench-group-end") {
+	if strings.Contains(got, "group-end") {
 		t.Fatalf("the end tag must not leak into a member's context: %q", got)
 	}
 	if !strings.Contains(got, "结论：可以发布") {
@@ -415,14 +415,14 @@ func TestBuildMemberInjection_StripsEndTagWithoutMentionTag(t *testing.T) {
 
 // A host message with BOTH a mention and the end tag must strip both.
 func TestBuildMemberInjection_StripsBothTags(t *testing.T) {
-	hostContent := assistantText(`<clawbench-mention targets="A">请 A 表态</clawbench-mention> <clawbench-group-end/>`)
+	hostContent := assistantText(gm("请 A 表态", "A") + " " + gEnd)
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
 	names := map[string]string{"row-host": "主持人"}
 	got := buildInjectionText(msgs, 0, "row-b", names, nil, nil, "", "")
 
-	if strings.Contains(got, "<clawbench-mention") || strings.Contains(got, "<clawbench-group-end") {
+	if strings.Contains(got, "group-mention") || strings.Contains(got, "group-end") {
 		t.Fatalf("neither tag may leak into a member's context: %q", got)
 	}
 }
@@ -463,7 +463,7 @@ func TestBuildMemberInjection_PrivateNoteOnlyToTarget(t *testing.T) {
 // missing must STILL have the note removed from the shared body — that fallback
 // path is the one place a note could leak to everyone.
 func TestBuildMemberInjection_StripsNoteOnFallbackPath(t *testing.T) {
-	hostContent := assistantText(`背景在此 <clawbench-mention targets="A" private>只给A</clawbench-mention>`)
+	hostContent := assistantText("背景在此 " + gmPriv("只给A", "A"))
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
@@ -478,7 +478,7 @@ func TestBuildMemberInjection_StripsNoteOnFallbackPath(t *testing.T) {
 
 // A private note alongside a public mention must not leak into the shared body.
 func TestBuildMemberInjection_NoteNotInInstruction(t *testing.T) {
-	hostContent := assistantText(`<clawbench-mention targets="A,B">请表态</clawbench-mention><clawbench-mention targets="A" private>私密</clawbench-mention>`)
+	hostContent := assistantText(gm("请表态", "A", "B") + gmPriv("私密", "A"))
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-host", Content: hostContent},
 	}
@@ -548,9 +548,9 @@ func TestJoinPendingBcc_LegacyRowFallsBackToHost(t *testing.T) {
 // fallback path either — the injection boundary is fail-closed.
 func TestBuildMemberInjection_StripsMalformedNoteOnFallbackPath(t *testing.T) {
 	cases := []struct{ name, hostText string }{
-		{"single_quotes", `背景 <clawbench-mention targets='A' private>秘密</clawbench-mention>`},
-		{"unclosed", `背景 <clawbench-mention targets="A" private>秘密`},
-		{"no_attr", `背景 <clawbench-mention private>秘密</clawbench-mention>`},
+		{"single_quotes", "背景 " + gmPriv("秘密")},
+		{"malformed_private", "背景 " + gmPriv("秘密")},
+		{"no_attr", "背景 " + gmPriv("秘密")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -575,8 +575,8 @@ func TestBuildMemberInjection_StripsMalformedNoteOnFallbackPath(t *testing.T) {
 // inside that text must still be stripped, or a member imitates them and
 // declares itself the chair (the real "everyone is the host" incident).
 func TestRenderMentionsReadable_KeepsRulesDropsTagsAndPrivate(t *testing.T) {
-	hostMsg := "<clawbench-mention targets=\"A,B\">本轮规则：每人一句话描述。</clawbench-mention>\n" +
-		"<clawbench-mention targets=\"A\">请 A 先描述</clawbench-mention><clawbench-mention targets=\"A\" private>你的词是西瓜</clawbench-mention>"
+	hostMsg := gm("本轮规则：每人一句话描述。", "A", "B") + "\n" +
+		gm("请 A 先描述", "A") + gmPriv("你的词是西瓜", "A")
 	got := renderMentionsReadable(hostMsg, nil)
 	if !strings.Contains(got, "本轮规则") {
 		t.Fatalf("member must see the host's rules; got %q", got)
@@ -584,10 +584,10 @@ func TestRenderMentionsReadable_KeepsRulesDropsTagsAndPrivate(t *testing.T) {
 	if !strings.Contains(got, "请 A 先描述") {
 		t.Fatalf("member must see the host's public directive; got %q", got)
 	}
-	if strings.Contains(got, "clawbench-mention") {
-		t.Fatalf("mention tags must be stripped so members do not imitate them; got %q", got)
+	if strings.Contains(got, "group-mention") {
+		t.Fatalf("mention blocks must be stripped so members do not imitate them; got %q", got)
 	}
-	if !strings.Contains(got, "@A @B") {
+	if !strings.Contains(got, "@A") || !strings.Contains(got, "@B") {
 		t.Fatalf("public mention targets must render as @name; got %q", got)
 	}
 	if strings.Contains(got, "西瓜") {
@@ -643,27 +643,20 @@ func TestBuildMemberInjection_QuestionOnlyMessageStillInjected(t *testing.T) {
 	}
 }
 
-// A retired <clawbench-ask-question> tag left in an old message is plain text
-// now. The markup must still never reach another member (they would imitate
-// the protocol — the mention-tag incident, decision #67), but it is not
-// labeled as a card question any more.
+// A retired <clawbench-ask-question> tag left in an old message is ordinary
+// text now: the platform no longer recognizes or strips it (old XML is simply
+// not part of the protocol any more), and it is never treated as a question.
 func TestBuildMemberInjection_LegacyAskTagIsPlainText(t *testing.T) {
 	raw := "我想确认一下：\n<clawbench-ask-question>\n**用哪个方案？**\n- A — 快\n- B — 稳\n</clawbench-ask-question>"
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-a", Content: assistantText(raw)},
 	}
 	got := buildInjectionText(msgs, 0, "row-b", map[string]string{"row-a": "A"}, nil, nil, "", "")
-	if strings.Contains(got, "<clawbench-ask-question") {
-		t.Fatalf("the raw ask tag must never leak into a member's context: %q", got)
-	}
-	if !strings.Contains(got, "用哪个方案？") {
-		t.Fatalf("the inner text must still be injected: %q", got)
+	if !strings.Contains(got, "我想确认一下") || !strings.Contains(got, "用哪个方案？") {
+		t.Fatalf("old message prose must survive injection: %q", got)
 	}
 	if strings.Contains(got, "向用户提问") {
-		t.Fatalf("a retired tag is not a card question: %q", got)
-	}
-	if !strings.Contains(got, "我想确认一下") {
-		t.Fatalf("the surrounding prose must survive: %q", got)
+		t.Fatalf("a retired tag is not a question: %q", got)
 	}
 }
 

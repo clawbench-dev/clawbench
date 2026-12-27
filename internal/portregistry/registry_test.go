@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"net"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +29,12 @@ func getFreePort(t *testing.T) int {
 
 func newTestRegistry(t *testing.T) *Registry {
 	t.Helper()
-	return NewProxyRegistry(0)
+	r := NewProxyRegistry(0)
+	// Every registry installs a global device-attach hook; tear it down with
+	// the test so hooks of earlier tests cannot react to a later test's
+	// device sessions (they would dispatch commands to a stale fake bridge).
+	t.Cleanup(r.Stop)
+	return r
 }
 
 // isPortRegistered is a test helper that checks if a port is in the registry via ListPorts.
@@ -51,7 +54,7 @@ func getPortProtocol(r *Registry, port int) string {
 			return p.Protocol
 		}
 	}
-	return "http"
+	return ""
 }
 
 func TestProxyRegistry_RegisterPort(t *testing.T) {
@@ -133,7 +136,7 @@ func TestProxyRegistry_RebindPort_MovesKeyAndKeepsFields(t *testing.T) {
 	// Target and metadata are untouched — only the listen port moved.
 	assert.Equal(t, 5173, moved.Port)
 	assert.Equal(t, "Vite Dev", moved.Name)
-	assert.Equal(t, "https", moved.Protocol)
+	assert.Equal(t, "tcp", moved.Protocol)
 	assert.Equal(t, local+1, moved.LocalPort, "the struct's own field must track the new key")
 }
 
@@ -281,20 +284,20 @@ func TestProxyRegistry_RegisterPort_Protocol(t *testing.T) {
 
 	ports := r.ListPorts()
 	assert.Len(t, ports, 1)
-	assert.Equal(t, "https", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 
 	_, err = r.RegisterPort(8080, "", "plain", "http", "")
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 4443)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 
 	protocol = getPortProtocol(r, 8080)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 
-	// Unregistered port defaults to http
+	// An unregistered port has no mapping at all
 	protocol = getPortProtocol(r, 9999)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "", protocol)
 }
 
 func TestProxyRegistry_RegisterPort_InvalidProtocolDefaultsToHTTP(t *testing.T) {
@@ -305,39 +308,7 @@ func TestProxyRegistry_RegisterPort_InvalidProtocolDefaultsToHTTP(t *testing.T) 
 	assert.NoError(t, err)
 
 	ports := r.ListPorts()
-	assert.Equal(t, "http", ports[0].Protocol) // non-https defaults to http
-}
-
-func TestParseProcNetTCPData(t *testing.T) {
-	data := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
-   0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0000000000000000 100 0 0 10 0
-   1: 0100007F:1394 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 67890 1 0000000000000000 20 0 0 10 -1
-   2: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 11111 1 0000000000000000 100 0 0 10 0
-   3: 00000000:1F90 00000000:0000 06 00000000:00000000 00:00000000 00000000     0        0 22222 1 0000000000000000 100 0 0 10 0
-`
-	// 0x1F90 = 8080 (LISTEN), 0x1394 = 5012 (LISTEN), 0x0050 = 80 (LISTEN)
-	// Line 3 has state 06 (TIME_WAIT), should be skipped
-	portInodes := parseProcNetTCPData(data)
-	assert.Contains(t, portInodes, 8080)
-	assert.Contains(t, portInodes, 5012)
-	assert.Contains(t, portInodes, 80)
-	assert.Len(t, portInodes, 3)
-	// Verify inode values
-	assert.Equal(t, uint64(12345), portInodes[8080])
-	assert.Equal(t, uint64(67890), portInodes[5012])
-	assert.Equal(t, uint64(11111), portInodes[80])
-}
-
-func TestParseProcNetTCPData_Empty(t *testing.T) {
-	portInodes := parseProcNetTCPData("")
-	assert.Empty(t, portInodes)
-}
-
-func TestParseProcNetTCPData_HeaderOnly(t *testing.T) {
-	data := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
-`
-	portInodes := parseProcNetTCPData(data)
-	assert.Empty(t, portInodes)
+	assert.Equal(t, "tcp", ports[0].Protocol) // unknown protocols clamp to tcp
 }
 
 // --- DB Persistence Tests ---
@@ -401,12 +372,12 @@ func TestProxyRegistry_PortPersistence_RegisterAndLoad(t *testing.T) {
 	err = testDB.QueryRow("SELECT name, protocol FROM forwarded_ports WHERE port = 5173").Scan(&name, &protocol)
 	assert.NoError(t, err)
 	assert.Equal(t, "Vite Dev", name)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 
 	err = testDB.QueryRow("SELECT name, protocol FROM forwarded_ports WHERE port = 8080").Scan(&name, &protocol)
 	assert.NoError(t, err)
 	assert.Equal(t, "API", name)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 func TestProxyRegistry_SetPortEnabled_PersistsAndReloads(t *testing.T) {
@@ -520,10 +491,10 @@ func TestProxyRegistry_PortPersistence_RestoreOnStartup(t *testing.T) {
 	assert.Len(t, ports, 2)
 	assert.Equal(t, 5173, ports[0].Port)
 	assert.Equal(t, "Vite Dev", ports[0].Name)
-	assert.Equal(t, "http", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 	assert.Equal(t, 8080, ports[1].Port)
 	assert.Equal(t, "API", ports[1].Name)
-	assert.Equal(t, "https", ports[1].Protocol)
+	assert.Equal(t, "tcp", ports[1].Protocol)
 
 	assert.True(t, isPortRegistered(r2, 5173))
 	assert.True(t, isPortRegistered(r2, 8080))
@@ -647,7 +618,7 @@ func TestProxyRegistry_GetPortProtocol_Registered(t *testing.T) {
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 8443)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 func TestProxyRegistry_GetPortProtocol_Unregistered(t *testing.T) {
@@ -655,7 +626,7 @@ func TestProxyRegistry_GetPortProtocol_Unregistered(t *testing.T) {
 	defer r.Stop()
 
 	protocol := getPortProtocol(r, 9999)
-	assert.Equal(t, "http", protocol, "unregistered port should default to http")
+	assert.Equal(t, "", protocol, "an unregistered port has no mapping")
 }
 
 func TestProxyRegistry_GetPortProtocol_EmptyProtocol(t *testing.T) {
@@ -667,7 +638,7 @@ func TestProxyRegistry_GetPortProtocol_EmptyProtocol(t *testing.T) {
 	assert.NoError(t, err)
 
 	protocol := getPortProtocol(r, 8080)
-	assert.Equal(t, "http", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 // ---------- hostDisplayName ----------
@@ -825,7 +796,7 @@ func TestProxyRegistry_UpdatePort_BasicUpdate(t *testing.T) {
 	ports := r.ListPorts()
 	assert.Len(t, ports, 1)
 	assert.Equal(t, "api-v2", ports[0].Name)
-	assert.Equal(t, "https", ports[0].Protocol)
+	assert.Equal(t, "tcp", ports[0].Protocol)
 }
 
 func TestProxyRegistry_UpdatePort_ChangeHost(t *testing.T) {
@@ -905,7 +876,7 @@ func TestProxyRegistry_UpdatePort_ProtocolDefault(t *testing.T) {
 	assert.NoError(t, err)
 
 	ports := r.ListPorts()
-	assert.Equal(t, "http", ports[0].Protocol, "non-https should default to http")
+	assert.Equal(t, "tcp", ports[0].Protocol, "unknown protocols clamp to tcp")
 }
 
 func TestProxyRegistry_UpdatePort_ChangeTargetPort(t *testing.T) {
@@ -942,7 +913,7 @@ func TestProxyRegistry_UpdatePort_WithDB(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "192.168.1.100", host)
 	assert.Equal(t, "remote-api", name)
-	assert.Equal(t, "https", protocol)
+	assert.Equal(t, "tcp", protocol)
 }
 
 // ---------- Host persistence in DB ----------
@@ -1090,237 +1061,6 @@ func TestProxyRegistry_RegisterPort_PrivilegedPort_ReturnsLocalPort(t *testing.T
 	assert.NoError(t, err)
 	assert.GreaterOrEqual(t, localPort, 1024, "privileged port should be remapped to >= 1024")
 	assert.NotEqual(t, 80, localPort, "localPort should not equal the privileged target port")
-}
-
-// ---------- classifyPort ----------
-
-// noProbe fails the test if it is ever called. Used to prove that the
-// known-service early returns never fall through to a TLS probe.
-func noProbe(t *testing.T) tlsProbe {
-	t.Helper()
-	return func(port int) bool {
-		t.Fatalf("probe must not be called for port %d (early return expected)", port)
-		return false
-	}
-}
-
-func TestClassifyPort_WellKnownNonHTTP(t *testing.T) {
-	tests := []struct {
-		name     string
-		port     int
-		procName string
-		expected string
-	}{
-		{"SSH 22", 22, "", "other"},
-		{"SSH 2222", 2222, "", "other"},
-		{"SMTP 25", 25, "", "other"},
-		{"SMTP 465", 465, "", "other"},
-		{"SMTP 587", 587, "", "other"},
-		{"MySQL 3306", 3306, "", "other"},
-		{"PostgreSQL 5432", 5432, "", "other"},
-		{"Redis 6379", 6379, "", "other"},
-		{"MongoDB 27017", 27017, "", "other"},
-		{"FTP 21", 21, "", "other"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, classifyPort(tt.port, tt.procName, noProbe(t)))
-		})
-	}
-}
-
-func TestClassifyPort_ProcessName(t *testing.T) {
-	tests := []struct {
-		name     string
-		port     int
-		procName string
-		expected string
-	}{
-		{"sshd process", 1234, "sshd", "other"},
-		{"ssh process", 1234, "ssh", "other"},
-		{"mysql process", 1234, "mysql", "other"},
-		{"mysqld process", 1234, "mysqld", "other"},
-		{"postgres process", 1234, "postgres", "other"},
-		{"redis-server process", 1234, "redis-server", "other"},
-		{"mongod process", 1234, "mongod", "other"},
-		{"case insensitive SSH", 1234, "SSHD", "other"},
-		{"partial match sshd", 1234, "/usr/sbin/sshd", "other"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, classifyPort(tt.port, tt.procName, noProbe(t)))
-		})
-	}
-}
-
-func TestClassifyPort_EarlyReturnDoesNotProbe(t *testing.T) {
-	// A process name match must short-circuit BEFORE the TLS probe. If the
-	// implementation probed first, noProbe would fail this test.
-	assert.Equal(t, "other", classifyPort(6379, "redis-server", noProbe(t)))
-	assert.Equal(t, "other", classifyPort(22, "", noProbe(t)))
-}
-
-func TestClassifyPort_UnknownProcessUsesProbe(t *testing.T) {
-	// Unknown process on an unknown port falls through to the probe.
-	assert.Equal(t, "http", classifyPort(8080, "myapp", func(int) bool { return false }))
-	assert.Equal(t, "https", classifyPort(8080, "myapp", func(int) bool { return true }))
-	assert.Equal(t, "http", classifyPort(3000, "node", func(int) bool { return false }))
-}
-
-// ---------- classifyPorts (parallel probing) ----------
-
-// TestClassifyPorts_ConcurrencyBounded proves two things at once that are
-// invisible from the outside: that probing actually runs in parallel, and that
-// the parallelism is capped. The probe blocks until released, so with more
-// inputs than the bound exactly `detectProbeConcurrency` probes must be in
-// flight simultaneously — a serial implementation would stall after the first.
-func TestClassifyPorts_ConcurrencyBounded(t *testing.T) {
-	const n = detectProbeConcurrency * 3
-	infos := make([]detectedPortInfo, n)
-	for i := range infos {
-		infos[i] = detectedPortInfo{Port: 10000 + i}
-	}
-
-	entered := make(chan struct{}, n)
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	// Deferred so a t.Fatal cannot leak goroutines blocked on release.
-	defer unblock()
-
-	var inFlight, maxSeen atomic.Int64
-	probe := func(int) bool {
-		cur := inFlight.Add(1)
-		for {
-			seen := maxSeen.Load()
-			if cur <= seen || maxSeen.CompareAndSwap(seen, cur) {
-				break
-			}
-		}
-		entered <- struct{}{}
-		<-release
-		inFlight.Add(-1)
-		return false
-	}
-
-	done := make(chan struct{})
-	var got []DetectedPort
-	go func() {
-		defer close(done)
-		got = classifyPorts(infos, probe)
-	}()
-
-	for i := range detectProbeConcurrency {
-		select {
-		case <-entered:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("only %d probes ran concurrently; expected %d (serial regression?)", i, detectProbeConcurrency)
-		}
-	}
-
-	// Exact equality also proves the bound is not exceeded.
-	assert.Equal(t, int64(detectProbeConcurrency), maxSeen.Load(), "probe concurrency must equal the configured bound")
-
-	unblock()
-	<-done
-
-	assert.Len(t, got, n)
-}
-
-// TestClassifyPorts_OrderPreserved pins that results line up with the input
-// slice rather than completion order (a real risk once probes run in parallel
-// with varying latencies).
-func TestClassifyPorts_OrderPreserved(t *testing.T) {
-	// Deliberately unsorted, and the probe's latency varies with the port so
-	// completion order differs from input order.
-	infos := []detectedPortInfo{
-		{Port: 9000, ProcessName: "c"},
-		{Port: 1000, ProcessName: "a"},
-		{Port: 5000, ProcessName: "b"},
-	}
-	probe := func(port int) bool {
-		time.Sleep(time.Duration(port%3) * 10 * time.Millisecond)
-		return port == 5000
-	}
-
-	got := classifyPorts(infos, probe)
-
-	assert.Len(t, got, len(infos))
-	for i, info := range infos {
-		assert.Equal(t, info.Port, got[i].Port, "index %d must hold input port", i)
-		assert.Equal(t, info.ProcessName, got[i].ProcessName, "index %d must hold input process", i)
-	}
-	// Probe results must land on the right entries.
-	assert.Equal(t, "http", got[0].Protocol)  // 9000
-	assert.Equal(t, "http", got[1].Protocol)  // 1000
-	assert.Equal(t, "https", got[2].Protocol) // 5000
-}
-
-func TestClassifyPorts_EmptyInput(t *testing.T) {
-	got := classifyPorts(nil, func(int) bool {
-		t.Fatal("probe must not run for an empty input")
-		return false
-	})
-	assert.Empty(t, got)
-}
-
-// TestClassifyPorts_NonProbedPortsDoNotUseProbe confirms known services are
-// classified without touching the network even in the parallel path.
-func TestClassifyPorts_NonProbedPortsDoNotUseProbe(t *testing.T) {
-	infos := []detectedPortInfo{
-		{Port: 22, ProcessName: ""},
-		{Port: 6379, ProcessName: "redis-server"},
-	}
-	got := classifyPorts(infos, noProbe(t))
-	assert.Len(t, got, 2)
-	assert.Equal(t, "other", got[0].Protocol)
-	assert.Equal(t, "other", got[1].Protocol)
-}
-
-// ---------- probe timeout budget ----------
-
-// TestDetectProbeTimeoutBudget guards the invariant that one port's probe can
-// never blow the request budget. The frontend aborts the scan after 10s, and a
-// busy host can expose 100+ ports, so a per-port budget approaching seconds
-// would make the endpoint unusable (the original bug: 1s dial + 2s handshake).
-func TestDetectProbeTimeoutBudget(t *testing.T) {
-	perPort := detectDialTimeout + detectHandshakeTimeout
-	assert.LessOrEqual(t, perPort, 1*time.Second,
-		"per-port probe budget must stay small; see the frontend detect timeout")
-}
-
-// TestDetectTLS_NonTLSListenerReturnsFalse is the behavioral counterpart: a
-// listener that accepts TCP but never speaks TLS must be reported as non-TLS.
-func TestDetectTLS_NonTLSListenerReturnsFalse(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	assert.NoError(t, err)
-	defer ln.Close()
-
-	// Accept and hold connections open so the client waits for a reply that
-	// never comes (the realistic shape of an HTTP listener being TLS-probed).
-	accepted := make(chan net.Conn, 4)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			accepted <- c
-		}
-	}()
-	defer func() {
-		for {
-			select {
-			case c := <-accepted:
-				c.Close()
-			default:
-				return
-			}
-		}
-	}()
-
-	port := ln.Addr().(*net.TCPAddr).Port
-	assert.False(t, detectTLS(port), "a non-TLS listener must not be classified as https")
 }
 
 // ---------- loadPortsFromDB reverse proxy ----------
@@ -1484,7 +1224,7 @@ func TestProxyRegistry_StartReverseProxy_FailsOnUsedPort(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Manually start another reverse proxy on the same localPort — should fail
-	err = r.startReverseProxy(localPort, 9090, "192.168.1.200", "http")
+	err = r.startReverseProxy(localPort, 9090, "192.168.1.200")
 	assert.Error(t, err, "starting reverse proxy on already-used port should fail")
 	assert.Contains(t, err.Error(), "failed to create reverse proxy")
 }
@@ -1873,7 +1613,7 @@ func TestProxyRegistry_ReversePersistenceRoundTrip(t *testing.T) {
 	assert.Equal(t, model.DirectionReverse, p.Direction)
 	assert.Equal(t, port, p.Port)
 	assert.Equal(t, "10.0.0.5", p.Host)
-	assert.Equal(t, "https", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 	assert.False(t, p.Active, "restored reverse mapping waits for the client to reconnect")
 	assert.False(t, r2.HasReverseProxy(localPort), "restored reverse mapping must not start a reverse proxy")
 }
@@ -1956,21 +1696,18 @@ func TestProxyRegistry_RegisterMapping_Protocols(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
 
-	// ssh and https survive normalization; unknown protocols still clamp to http.
+	// Only two protocol kinds are stored now: tcp and serial. The retired
+	// http / https / ssh spellings and any unknown value collapse to tcp —
+	// what a tcp target speaks is probed, never stored.
 	sshPort := getFreePort(t)
 	_, err := r.RegisterMapping(MappingInput{Port: sshPort, Host: "", Name: "ssh-target", Protocol: "ssh"})
 	assert.NoError(t, err)
-	assert.Equal(t, "ssh", getPortProtocol(r, sshPort), "ssh must not be clamped to http")
-
-	httpsPort := getFreePort(t)
-	_, err = r.RegisterMapping(MappingInput{Port: httpsPort, Host: "", Name: "secure", Protocol: "https"})
-	assert.NoError(t, err)
-	assert.Equal(t, "https", getPortProtocol(r, httpsPort))
+	assert.Equal(t, model.ProtoTCP, getPortProtocol(r, sshPort), "the retired ssh spelling clamps to tcp")
 
 	unknownPort := getFreePort(t)
 	_, err = r.RegisterMapping(MappingInput{Port: unknownPort, Host: "", Name: "weird", Protocol: "gopher"})
 	assert.NoError(t, err)
-	assert.Equal(t, "http", getPortProtocol(r, unknownPort), "unknown protocol clamps to http")
+	assert.Equal(t, model.ProtoTCP, getPortProtocol(r, unknownPort), "unknown protocol clamps to tcp")
 }
 
 func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
@@ -1979,17 +1716,8 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 
 	port := getFreePort(t)
 
-	// A bridge target is always reverse.
+	// A bridge mapping needs a device id, in either direction.
 	_, err := r.RegisterMapping(MappingInput{
-		Port: port, Host: "192.168.1.20", Name: "bridge-forward",
-		Protocol: "http", Direction: model.DirectionForward,
-		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
-	})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "reverse")
-
-	// ...and needs a device id.
-	_, err = r.RegisterMapping(MappingInput{
 		Port: port, Host: "192.168.1.20", Name: "bridge-nodevice",
 		Protocol: "http", Direction: model.DirectionReverse,
 		TargetKind: model.TargetKindBridge,
@@ -1997,7 +1725,8 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "device id")
 
-	// Valid bridge mapping: reverse + device id.
+	// Valid bridge mapping: reverse + device id (the server listens, the device
+	// dials the target).
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: port, Host: "192.168.1.20", Name: "bridge-ok",
 		Protocol: "http", Direction: model.DirectionReverse,
@@ -2015,6 +1744,34 @@ func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
 	assert.False(t, r.HasReverseProxy(localPort), "a bridge mapping must not start a reverse proxy")
 }
 
+// A forward bridge mapping is the mirror image: the DEVICE listens and the
+// server dials the target. It registers in the forward direction too, starts no
+// server-side listener and starts inactive until the device confirms.
+func TestProxyRegistry_RegisterMapping_BridgeForwardAllowed(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+	restore := SetPortDialForTest(func(string, time.Duration) bool { return true })
+	defer restore()
+
+	port := getFreePort(t)
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.20", Name: "bridge-fwd",
+		Protocol: "tcp", Direction: model.DirectionForward,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.NoError(t, err)
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, model.TargetKindBridge, p.TargetKind)
+	assert.Equal(t, "dev-1", p.DeviceID)
+	assert.Equal(t, model.DirectionForward, p.Direction)
+	assert.False(t, p.IsReverse())
+	assert.False(t, p.Active, "inactive until the device confirms it is listening")
+	assert.Nil(t, r.bridgeListenerForTest(localPort), "the server must not listen for a forward bridge mapping")
+	assert.False(t, r.HasReverseProxy(localPort), "a bridge mapping must not start a reverse proxy")
+}
+
 func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
@@ -2026,7 +1783,7 @@ func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing
 
 	localPort, err := r.RegisterMapping(MappingInput{
 		Port: 22, Host: "192.168.1.30", Name: "bridge-ssh",
-		Protocol: "ssh", Direction: model.DirectionReverse,
+		Protocol: "tcp", Direction: model.DirectionReverse,
 		TargetKind: model.TargetKindBridge, DeviceID: "dev-2",
 	})
 	assert.NoError(t, err, "allowed_ports must not bound a bridge target port")
@@ -2034,7 +1791,7 @@ func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing
 	p := findPort(r, localPort)
 	assert.NotNil(t, p)
 	assert.Equal(t, 22, p.Port)
-	assert.Equal(t, "ssh", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 	assert.GreaterOrEqual(t, localPort, base)
 	assert.LessOrEqual(t, localPort, base+20, "the server-side bind port must land inside the whitelist")
 }
@@ -2125,7 +1882,7 @@ func TestProxyRegistry_RegisterMapping_DedupeIncludesDeviceID(t *testing.T) {
 	assert.Equal(t, first, again, "the same bridge target must be idempotent")
 	p := findPort(r, first)
 	assert.Equal(t, "a", p.Name, "idempotent hit must not overwrite the existing name")
-	assert.Equal(t, "http", p.Protocol)
+	assert.Equal(t, "tcp", p.Protocol)
 }
 
 func TestProxyRegistry_RegisterMapping_SerialDedupeKey(t *testing.T) {
@@ -2240,7 +1997,7 @@ func TestProxyRegistry_MappingPersistence_RoundTrip(t *testing.T) {
 	assert.NotNil(t, bp, "bridge mapping must survive a restart")
 	assert.Equal(t, model.TargetKindBridge, bp.TargetKind)
 	assert.Equal(t, "dev-9", bp.DeviceID)
-	assert.Equal(t, "ssh", bp.Protocol)
+	assert.Equal(t, "tcp", bp.Protocol)
 	assert.Equal(t, bridgePort, bp.Port)
 	assert.Equal(t, "192.168.1.60", bp.Host)
 	assert.Nil(t, bp.Serial)

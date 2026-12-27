@@ -9,11 +9,18 @@ import (
 	"strings"
 
 	"clawbench/internal/lanscan"
+	lanscanbroker "clawbench/internal/lanscan/broker"
 	"clawbench/internal/model"
 	"clawbench/internal/portregistry"
 )
 
 // ServeProxyPorts returns the list of registered forwarded ports with health status.
+//
+// Each entry's `detectedProtocol` carries the last probe result for its target
+// (http / https / ssh; empty = serial, never probed, or unrecognized). What a
+// TCP target speaks is not stored on the mapping and does not change how bytes
+// are forwarded — it only drives the UI badge and whether "open" builds an
+// http:// or https:// URL. Probe by calling ServeProxyDetectServices.
 func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
@@ -23,6 +30,35 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	}
 	ports := portregistry.ProxyService.ListPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
+}
+
+// ServeProxyDetectServices probes the targets of the registered TCP mappings
+// and reports what each speaks: `{services: {<localPort>: "http"|"https"|"ssh"|""}}`.
+//
+// The UI calls this when the mappings panel is opened (results are cached, so
+// only never-probed targets are dialed) and again with `{force: true}` on the
+// refresh button, which re-probes every target — a target that was down when
+// the panel opened may have come up since.
+func ServeProxyDetectServices(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	if !requireProxyRegistry(w, r) {
+		return
+	}
+	var req struct {
+		Force bool `json:"force"`
+	}
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	detected := portregistry.ProxyService.DetectProtocols(r.Context(), req.Force)
+	services := make(map[string]string, len(detected))
+	for localPort, kind := range detected {
+		services[strconv.Itoa(localPort)] = kind
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"services": services})
 }
 
 // requireProxyRegistry writes a 503 and reports false when no registry exists.
@@ -98,11 +134,29 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		LocalPort:  req.LocalPort,
 	})
 	if err != nil {
-		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+		writeMappingError(w, r, err, req.Direction, req.Protocol)
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{jsonKeyStatus: "ok", "localPort": localPort})
+}
+
+// writeMappingError maps a registry refusal to the localized response. A
+// mapping that names a bridge device which cannot serve it gets the same
+// wording as every other capability refusal (ConnectionDeviceLacksCapability
+// with the missing capability's label), so the user sees which device lacks
+// what instead of a bare "access denied".
+func writeMappingError(w http.ResponseWriter, r *http.Request, err error, direction, protocol string) {
+	switch {
+	case errors.Is(err, portregistry.ErrBridgeNeedsCapability):
+		need := portregistry.BridgeCapabilityFor(model.NormalizeDirection(direction), model.NormalizeProtocol(protocol))
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability",
+			map[string]any{"Capability": capabilityLabel(r, need)})
+	case errors.Is(err, portregistry.ErrBridgeDeviceNotFound):
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
+	default:
+		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+	}
 }
 
 func updatePort(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +194,7 @@ func updatePort(w http.ResponseWriter, r *http.Request) {
 		DeviceID:   req.DeviceID,
 		Serial:     req.Serial,
 	}); err != nil {
-		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+		writeMappingError(w, r, err, req.Direction, req.Protocol)
 		return
 	}
 
@@ -256,7 +310,7 @@ func ServeProxyDetect(w http.ResponseWriter, r *http.Request) {
 // Where 决定谁去扫：
 //   - "server"（默认）：服务端扫它自己所在网段，同步返回结果；
 //   - "client"：服务端没有客户端那边的网卡，所以要请一台在线客户端代扫
-//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker.go）。
+//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker/broker.go）。
 type lanScanRequest struct {
 	Where string `json:"where"`
 	CIDR  string `json:"cidr"`
@@ -300,7 +354,7 @@ func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, res)
 	case "client":
-		res, err := lanscan.Default().Request(r.Context(), req.CIDR)
+		res, err := lanscanbroker.Default().Request(r.Context(), req.CIDR)
 		if err != nil {
 			writeLanScanError(w, r, err)
 			return
@@ -318,11 +372,11 @@ func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
 // 「我没权限」，于是它不再尝试，用户也看不到该做的那一步（打开客户端）。
 func writeLanScanError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, lanscan.ErrNoClient):
+	case errors.Is(err, lanscanbroker.ErrNoClient):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanNoClient")
-	case errors.Is(err, lanscan.ErrTimeout):
+	case errors.Is(err, lanscanbroker.ErrTimeout):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanTimeout")
-	case errors.Is(err, lanscan.ErrShuttingDown):
+	case errors.Is(err, lanscanbroker.ErrShuttingDown):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanShuttingDown")
 	default:
 		// 客户端自己报的原因（比如「这台设备没有可扫描的网段」）：原样转达，
@@ -380,7 +434,7 @@ func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxLanScanResultBody)
-	var res lanscan.ClientResult
+	var res lanscanbroker.ClientResult
 	if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
@@ -389,7 +443,7 @@ func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	if err := lanscan.Default().Resolve(res); err != nil {
+	if err := lanscanbroker.Default().Resolve(res); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, err.Error()))
 		return
 	}

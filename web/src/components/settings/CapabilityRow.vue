@@ -27,11 +27,13 @@
       <div class="cap-row__head">
         <span class="cap-row__name">{{ name }}</span>
         <span v-if="chip" class="cap-row__chip">{{ chip }}</span>
-        <span
-          v-if="badge"
-          class="cap-row__badge"
-          :class="{ 'cap-row__badge--app': badgeTone === 'app' }"
-        >{{ badge }}</span>
+        <slot v-if="badge || $slots.badge" name="badge">
+          <span
+            v-if="badge"
+            class="cap-row__badge"
+            :class="{ 'cap-row__badge--app': badgeTone === 'app' }"
+          >{{ badge }}</span>
+        </slot>
         <span v-if="note" class="cap-row__note">{{ note }}</span>
       </div>
       <div v-if="description" class="cap-row__desc">{{ description }}</div>

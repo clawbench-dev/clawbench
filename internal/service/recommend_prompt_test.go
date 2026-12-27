@@ -51,34 +51,34 @@ func TestAssistantConclusion_NoAskQuestion(t *testing.T) {
 }
 
 // TestAssistantConclusion_SingleChatKeepsLiteralTag is the 58879 regression:
-// a single-chat reply that merely DISCUSSES the tag syntax (an unclosed literal
-// `<clawbench-mention` in prose) must keep its full text. The old unconditional
-// strip dropped the whole tail (summary cut 1551 → 1258 chars).
+// a single-chat reply that merely DISCUSSES the block syntax in prose must
+// keep its full text. The old unconditional strip dropped the whole tail
+// (summary cut 1551 → 1258 chars).
 func TestAssistantConclusion_SingleChatKeepsLiteralTag(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "用户的消息里写 `<clawbench-mention private>` 不会被落库，后面的内容必须保留"},
+		{Type: "text", Text: "用户的消息里写一个 ```cb-schedule 块（举例）不会被落库，后面的内容必须保留"},
 	}
 	got := AssistantConclusion("some-single-chat-session", blocks)
 	if !strings.Contains(got, "后面的内容必须保留") {
 		t.Fatalf("single-chat tail was truncated: %q", got)
 	}
-	if !strings.Contains(got, "clawbench-mention") {
-		t.Fatalf("single-chat literal tag was stripped: %q", got)
+	if !strings.Contains(got, "cb-schedule") {
+		t.Fatalf("single-chat literal block prose was stripped: %q", got)
 	}
 }
 
 // TestAssistantConclusion_SingleChatStripsGoalSatisfied: single-chat cruise
-// emits <clawbench-goal-satisfied/>, so the backend boundary must drop it from
+// emits a goal-satisfied block, so the backend boundary must drop it from
 // the conclusion text — otherwise the literal tag leaks into the reading
 // summary, the push/preview body, the TTS conclusion, and the RAG chunk. The
 // group path already strips via StripProtocolTags; this pins the single-chat
 // half, which was previously unwired.
 func TestAssistantConclusion_SingleChatStripsGoalSatisfied(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "任务已完成。<clawbench-goal-satisfied/>"},
+		{Type: "text", Text: "任务已完成。" + gGoal},
 	}
 	got := AssistantConclusion("some-single-chat-session", blocks)
-	if strings.Contains(got, "clawbench-goal-satisfied") {
+	if strings.Contains(got, "goal-satisfied") {
 		t.Fatalf("single-chat goal tag leaked: %q", got)
 	}
 	if !strings.Contains(got, "任务已完成") {
@@ -91,7 +91,7 @@ func TestAssistantConclusion_SingleChatStripsGoalSatisfied(t *testing.T) {
 // fail-safe default — only a confirmed group timeline strips.
 func TestAssistantConclusion_UnknownSessionKeepsLiteralTag(t *testing.T) {
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "写 `<clawbench-mention private>` 是语法示例，后面的内容必须保留"},
+		{Type: "text", Text: "写 ```cb-schedule 块是语法示例，后面的内容必须保留"},
 	}
 	got := AssistantConclusion("", blocks)
 	if !strings.Contains(got, "后面的内容必须保留") {
@@ -115,14 +115,14 @@ func TestAssistantConclusion_GroupSessionStripsPrivateNote(t *testing.T) {
 	}
 
 	blocks := []model.ContentBlock{
-		{Type: "text", Text: "公开表态 <clawbench-mention targets=\"A\" private>只有A能看到的秘密</clawbench-mention> 结束"},
+		{Type: "text", Text: "公开表态 " + gmPriv("只有A能看到的秘密", "A") + " 结束"},
 	}
 	got := AssistantConclusion("grp-1", blocks)
 	if strings.Contains(got, "只有A能看到的秘密") {
 		t.Fatalf("group private note leaked: %q", got)
 	}
-	if strings.Contains(got, "clawbench-mention") {
-		t.Fatalf("group protocol tag leaked: %q", got)
+	if strings.Contains(got, "group-mention") {
+		t.Fatalf("group protocol block leaked: %q", got)
 	}
 	if !strings.Contains(got, "公开表态") || !strings.Contains(got, "结束") {
 		t.Fatalf("group public prose lost: %q", got)

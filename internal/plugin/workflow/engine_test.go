@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 	id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_name TEXT NOT NULL DEFAULT '',
 	project_id INTEGER NOT NULL DEFAULT 0, snapshot_json TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}',
 	input TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, wait_reason TEXT NOT NULL DEFAULT '',
+	unattended INTEGER NOT NULL DEFAULT 0,
 	trigger TEXT NOT NULL DEFAULT 'manual', trigger_ref TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
 	total_nodes INTEGER NOT NULL DEFAULT 0, done_nodes INTEGER NOT NULL DEFAULT 0, skipped_nodes INTEGER NOT NULL DEFAULT 0,
 	current_node TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
@@ -43,7 +45,8 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
 	iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, exec_seq INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
 	input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT ''
+	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '',
+	origin TEXT NOT NULL DEFAULT ''
 );
 `
 
@@ -91,7 +94,7 @@ func TestStore_WorkflowCRUD(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, other, "按项目过滤")
 
-	require.NoError(t, updateWorkflow("wf_1", "改名", "d", lineGraph("x").normalized()))
+	require.NoError(t, updateWorkflow("wf_1", "改名", "d", lineGraph("x").normalized(), 7))
 	got, _ = getWorkflow("wf_1")
 	require.Equal(t, "改名", got.Name)
 	require.Len(t, got.Graph.Nodes, 1)
@@ -138,14 +141,12 @@ func TestStore_StateRoundTrip(t *testing.T) {
 		Status: RunRunning, Trigger: TriggerManual, TotalNodes: 2,
 	}
 	run.State.EdgeCounts = map[string]int{"e1": 2}
-	run.State.Reworks = map[string]int{"a": 1}
 	run.State.Counted = map[string]bool{"a": true}
 	require.NoError(t, insertRun(run))
 
 	got, err := getRun("r1")
 	require.NoError(t, err)
 	require.Equal(t, 2, got.State.EdgeCounts["e1"])
-	require.Equal(t, 1, got.State.Reworks["a"])
 	require.True(t, got.State.Counted["a"])
 	require.NotNil(t, got.State.Verdicts, "空账本读回时 map 已初始化")
 }
@@ -256,6 +257,10 @@ func newFakeEngine(t *testing.T, run *Run, exec *fakeExec) *engine {
 func newFakeEngineAt(t *testing.T, run *Run, exec *fakeExec, concurrency int) *engine {
 	t.Helper()
 	quietStreams(t)
+	// 绝大多数引擎用例验证的是「怎么调度」，不是「什么时候停下来等人」。
+	// 交互模式会停在每个节点的流转确认点（那由 newInteractiveEngine 的用例
+	// 专门验证），这里默认按无人值守跑。
+	run.Unattended = true
 	e := newEngine(run, "/tmp/proj", "sess-run")
 	e.execute = exec.run
 	e.concurrency = concurrency
@@ -263,6 +268,14 @@ func newFakeEngineAt(t *testing.T, run *Run, exec *fakeExec, concurrency int) *e
 	e.state = &run.State
 	e.mu.Unlock()
 	run.State.ensure()
+	return e
+}
+
+// newInteractiveEngine 是交互模式的引擎（每次流转前停在确认点）。
+func newInteractiveEngine(t *testing.T, run *Run, exec *fakeExec) *engine {
+	t.Helper()
+	e := newFakeEngineAt(t, run, exec, 1)
+	run.Unattended = false
 	return e
 }
 
@@ -287,7 +300,7 @@ func TestEngine_BranchSkipsOtherPath(t *testing.T) {
 	useFixtureDB(t)
 
 	// a 成功；两条出边：ok（when=success）→ b；fail（when=failure）→ c。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -325,7 +338,7 @@ func TestEngine_NoMatchingEdgeFailsWhenNoFailureBranch(t *testing.T) {
 func TestEngine_FailureBranchTaken(t *testing.T) {
 	useFixtureDB(t)
 
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -345,7 +358,7 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 	useFixtureDB(t)
 
 	// 入口 s → a → b → a（回边 e_loop，上限 1）。第二轮回边超限 → 运行失败。
-	g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("s"), node("a"), node("b")}}
 	g.Edges = []Edge{edge("es", "s", "a"), edge("e1", "a", "b"), {ID: "e_loop", From: "b", To: "a", MaxLoops: 1}}
 	g = g.normalized()
 	run := &Run{ID: "r5", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
@@ -360,11 +373,45 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 	require.GreaterOrEqual(t, len(exec.called()), 4)
 }
 
+// 回边上配的 MaxLoops 要真的生效：环里只有收口的那条边算回边，前进边按它自己的
+// 默认上限不该抢先撞限。探针：s→a→b→c→a，只在收口边 c→a 上设 MaxLoops=10，
+// 应该跑到第 11 圈才因 c→a 超限失败，而不是「边 eab 超过循环上限 3 次」。
+func TestEngine_BackEdgeMaxLoopsAppliesToClosingEdgeOnly(t *testing.T) {
+	useFixtureDB(t)
+
+	g := Graph{Version: 1, Nodes: []Node{
+		node("s"), node("a"), node("b"), node("c"),
+	}}
+	g.Edges = []Edge{
+		edge("es", "s", "a"),
+		edge("eab", "a", "b"),
+		edge("ebc", "b", "c"),
+		{ID: "eca", From: "c", To: "a", MaxLoops: 10},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r_backloop", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "eca", "超限的是收口边 eca（MaxLoops=10），不是前进边")
+	require.NotContains(t, res.errMsg, "eab")
+	// 收口边被走了 11 次才撞上 MaxLoops=10（第 11 次超过上限）。
+	require.Equal(t, 11, run.State.EdgeCounts["eca"])
+	require.Equal(t, 1, run.State.EdgeCounts["es"])
+	// 环里的每个节点都被反复执行（每圈重新进入），不是只跑一次。
+	require.GreaterOrEqual(t, run.State.Rounds["b"], 10)
+	require.GreaterOrEqual(t, run.State.Rounds["c"], 10)
+	require.GreaterOrEqual(t, len(exec.called()), 20)
+}
+
 func TestEngine_ConvergeWaitsForAll(t *testing.T) {
 	useFixtureDB(t)
 
 	// 并行分支串行跑：a → b、a → c、b→d、c→d。d 两个上游都到齐才跑。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 	g.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "a", "c"), edge("e3", "b", "d"), edge("e4", "c", "d")}
 	g = g.normalized()
 	run := &Run{ID: "r6", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
@@ -411,7 +458,7 @@ func TestEngine_SkipPropagatesDownstream(t *testing.T) {
 	useFixtureDB(t)
 
 	// a 成功但只走了 ok→b；c 只能从 fail→c 来 ⇒ c 跳过；c→d ⇒ d 也跳过。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -427,6 +474,53 @@ func TestEngine_SkipPropagatesDownstream(t *testing.T) {
 	require.Equal(t, RunSucceeded, res.status)
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["c"])
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["d"])
+}
+
+// 跳过不是终态（规格 8.3 末段）：评审先判「不通过」把定稿跳过，下一轮
+// 改判「通过」后定稿必须被重新激活并真的执行（无人值守时每步都判跳过，
+// 以前定稿会一直停在 skipped，运行直接带着「已跳过」收尾）。
+func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
+	useFixtureDB(t)
+
+	// s → 起草 → 评审 --e_rewrite(prompt)--> 起草
+	//                 └─ e_pass(default) --> 定稿
+	g := Graph{Version: 1, Nodes: []Node{
+		node("s"), node("draft"),
+		node("review"), node("final"),
+	}}
+	g.Edges = []Edge{
+		edge("e1", "s", "draft"),
+		edge("e2", "draft", "review"),
+		{
+			ID: "e_rewrite", From: "review", To: "draft", When: WhenSuccess,
+			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3,
+		},
+		{ID: "e_pass", From: "review", To: "final", When: WhenSuccess, Default: true, MaxLoops: 3},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r_reenter", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
+	require.NoError(t, insertRun(run))
+
+	exec := &fakeExec{
+		results: map[string]nodeOutcome{},
+		seq: map[string][]nodeOutcome{
+			"review": {
+				{Status: NodeSucceeded, Output: "需要改进", Routes: []string{"e_rewrite"}},
+				{Status: NodeSucceeded, Output: "通过"},
+			},
+		},
+	}
+	e := newFakeEngine(t, run, exec)
+	var systems []string
+	streamHooks.system = func(_, _, text string) { systems = append(systems, text) }
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["final"], "定稿最终必须执行，不能停在 skipped")
+	require.Equal(t, 0, run.SkippedNodes, "定稿最终执行了，不再计为跳过")
+	require.Contains(t, exec.called(), "final")
+	require.Equal(t, "final", exec.called()[len(exec.called())-1], "定稿在评审通过后才执行")
+	require.Contains(t, systems, "第 4 步 · final 重新进入")
 }
 
 func TestEngine_ProgressNeverDecreases(t *testing.T) {
@@ -495,6 +589,55 @@ func TestResolvePrompt_ManualAppendedOnce(t *testing.T) {
 	require.Equal(t, 1, stringsCount(out, "请再检查一遍"))
 }
 
+func TestResolvePrompt_NowRoundTrigger(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	now := time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC)
+
+	out, err := resolvePrompt("时间 {{now}}，第 {{round}} 轮，来源 {{trigger}}", varResolver{
+		idx:     idx,
+		outputs: map[string]string{},
+		round:   2,
+		trigger: TriggerCron,
+		now:     now,
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "2026-12-20 10:30")
+	require.Contains(t, out, weekdayLabels[now.Weekday()])
+	require.Contains(t, out, "第 2 轮")
+	require.Contains(t, out, "定时触发")
+}
+
+func TestResolvePrompt_RoundDefaultsToOne(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	out, err := resolvePrompt("第 {{round}} 轮，{{trigger}}", varResolver{idx: idx, outputs: map[string]string{}, trigger: TriggerManual})
+	require.NoError(t, err)
+	require.Contains(t, out, "第 1 轮")
+	require.Contains(t, out, "手动")
+}
+
+func TestResolvePrompt_NowIsNotClipped(t *testing.T) {
+	// {{now}} 不能被当成长文本截断，也不该带上截断标记。
+	idx := newNodeIndex(lineGraph("a").normalized())
+	now := time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC)
+	out, err := resolvePrompt("{{now}}", varResolver{idx: idx, outputs: map[string]string{}, now: now})
+	require.NoError(t, err)
+	require.Equal(t, "2026-12-20 10:30 "+weekdayLabels[now.Weekday()], out)
+}
+
+func TestResolvePrompt_ProjectPath(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	out, err := resolvePrompt("在 {{project.path}} 里改代码，{{ project.path }} 和 {{now}} 不冲突", varResolver{
+		idx:         idx,
+		outputs:     map[string]string{},
+		projectPath: "/home/me/proj",
+		now:         time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "在 /home/me/proj 里改代码")
+	require.Equal(t, 2, stringsCount(out, "/home/me/proj"))
+	require.NotContains(t, out, "{{project.path}}")
+}
+
 // ---------------------------------------------------------------------------
 // 测试辅助
 // ---------------------------------------------------------------------------
@@ -539,7 +682,7 @@ func TestBuildPrompt_IncludesManual(t *testing.T) {
 	useFixtureDB(t)
 	g := lineGraph("a").normalized()
 	run := &Run{ID: "rm", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
-	run.Manual = map[string]string{"a": "按 A 方案做"}
+	run.State.Manual = map[string]string{"a": "按 A 方案做"}
 	e := newEngine(run, "/tmp/proj", "sess")
 	run.State.ensure()
 
@@ -550,4 +693,26 @@ func TestBuildPrompt_IncludesManual(t *testing.T) {
 
 	// 没有补充的节点不受影响。
 	require.NotContains(t, prompt, "人工补充：\n\n")
+}
+
+// 引擎必须把轮次、触发方式和当前时间真的传进变量解析器（不只是 resolvePrompt 单元可用）。
+func TestBuildPrompt_NowRoundTriggerWired(t *testing.T) {
+	useFixtureDB(t)
+	g := lineGraph("a").normalized()
+	g.Nodes[0].Prompt = "第 {{round}} 轮 / {{trigger}} / {{now}} / {{project.path}}"
+	run := &Run{ID: "rt", WorkflowID: "wf", Snapshot: g, Status: RunRunning, Trigger: TriggerCron}
+	e := newEngine(run, "/tmp/proj", "sess")
+	run.State.ensure()
+	run.State.Rounds["a"] = 2 // 第三轮
+
+	old := clockNow
+	clockNow = func() time.Time { return time.Date(2026, 12, 20, 10, 30, 0, 0, time.UTC) }
+	t.Cleanup(func() { clockNow = old })
+
+	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
+	require.NoError(t, err)
+	require.Contains(t, prompt, "第 3 轮")
+	require.Contains(t, prompt, "定时触发")
+	require.Contains(t, prompt, "2026-12-20 10:30")
+	require.Contains(t, prompt, "/tmp/proj")
 }

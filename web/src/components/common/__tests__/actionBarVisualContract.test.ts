@@ -553,6 +553,14 @@ describe('a bar that sits beside a title can still grow', () => {
     const src = stripComments(readWebFile('src/components/mail/MailFolderBar.vue'))
     expect(baseRule(src, 'mail-bar__actions')).toMatch(/flex:\s*1 1 auto/)
   })
+
+  it('gives the todo header icon row the leftover width, aligned to the end', () => {
+    // 头部右侧动作：标题占左，刷新/新建靠右；没有 flex: 1 时 ActionBar 会被
+    // 挤成内容宽度，按钮贴在标题旁边。
+    const src = stripComments(readWebFile('src/components/todo/TodoPanel.vue'))
+    expect(baseRule(src, 'list-header-actions')).toMatch(/flex:\s*1 1 auto/)
+    expect(src).toMatch(/<ActionBar class="list-header-actions"[^>]*align="end"/)
+  })
 })
 
 /* --------------------------------------------------------------------------
@@ -583,6 +591,7 @@ describe('one primary action per row', () => {
       ['src/components/proxy/ProxyPanelContent.vue', 'class="fbtn fbtn-primary" data-action="maps-add"', '添加映射'],
       ['src/components/session/SessionListHeader.vue', 'class="header-action-btn is-primary"', '新会话'],
       ['src/components/mail/MailFolderBar.vue', 'class="mail-icon-btn is-primary"', '写邮件'],
+      ['src/components/todo/TodoPanel.vue', 'class="header-btn is-primary"', '新建待办'],
     ]
     for (const [file, marker, what] of MARKED) {
       expect(readWebFile(file), `${file}: the ${what} entry must be the primary action`).toContain(marker)

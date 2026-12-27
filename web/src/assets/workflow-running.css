@@ -1,0 +1,92 @@
+/* ==========================================================================
+   Workflow 运行中动效 — 「这个节点正在执行」的唯一一套动效语言。
+
+   两个消费方必须一致：
+   1. 画布里的节点卡片（WorkflowNode.vue，由状态 runStatus 决定）
+   2. 结构视图的节点行（RunStructure.vue）
+
+   所以宿主类与扫光带的几何、keyframes 只在这里声明一次（design-guide 红线
+   2：共享类必须全局、只声明一处），两个组件只挂类、不各写一份。
+
+   - .wf-running-surface：宿主。脉动一圈警示色光晕（box-shadow 只变光晕，
+     不改尺寸，不会让相邻节点或列表行跳动）+ 为扫光提供 position 包含块与
+     裁剪。
+   - .wf-running-sheen：扫光带。纯装饰，aria-hidden，不接指针事件。
+
+   刻意不做 prefers-reduced-motion opt-out（见文件末尾）：这是「正在跑」唯一的
+   动感通道，与 BusyBar / 会话行底边彗星 / 加载环同一口径。
+   ========================================================================== */
+
+.wf-running-surface {
+    position: relative;
+    overflow: hidden;
+    animation: wf-running-glow 1.6s ease-in-out infinite;
+}
+
+@keyframes wf-running-glow {
+    0%, 100% {
+        box-shadow: 0 0 0 0 transparent;
+    }
+    50% {
+        box-shadow: 0 0 0 calc(3 * var(--dp)) color-mix(in srgb, var(--color-warning, #e08a00) 38%, transparent);
+    }
+}
+
+/* 带子宽 40%（相对宿主），沿自身宽度平移：起点完全在左外、终点在右外，
+   循环时两端都不可见，所以没有可见的「跳回」。 */
+.wf-running-sheen {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    pointer-events: none;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--color-warning, #e08a00) 28%, transparent),
+        transparent
+    );
+    transform: translateX(-120%);
+    animation: wf-running-sheen 1.8s ease-in-out infinite;
+}
+
+@keyframes wf-running-sheen {
+    from {
+        transform: translateX(-120%);
+    }
+    to {
+        transform: translateX(380%);
+    }
+}
+
+/* ==========================================================================
+   「等你回答 / 等待确认」的呼吸闪烁 — 与「正在执行」同一套动效语言（同在
+   workflow-running.css，只在结构视图的节点行挂，画布上不画运行状态）。
+
+   - .wf-waiting-surface：整张卡片在警告橙上缓慢呼吸（底色 + 边框一起明暗），
+     1.2s 与顶部状态条那个脉动小圆点同节奏；不动尺寸、不位移，不会让相邻行跳动。
+   - 只给 waiting_input / waiting_approval 用，running 走上面的扫光，两者互斥。
+
+   同样刻意不响应 prefers-reduced-motion：这是「在等你」唯一的动感通道。
+   ========================================================================== */
+
+.wf-waiting-surface {
+    position: relative;
+    animation: wf-waiting-breathe 1.2s ease-in-out infinite;
+}
+
+@keyframes wf-waiting-breathe {
+    0%, 100% {
+        background-color: var(--bg-secondary);
+        border-color: color-mix(in srgb, var(--color-warning, #e08a00) 40%, var(--border-color));
+    }
+    50% {
+        background-color: color-mix(in srgb, var(--color-warning, #e08a00) 16%, var(--bg-secondary));
+        border-color: var(--color-warning, #e08a00);
+    }
+}
+
+/* 状态点/状态文字已经表达了「正在跑」，但「正在执行」的动效是唯一区分
+   「在跑」与「卡住」的动感通道：与 BusyBar、会话行底边彗星、加载环同一口径，
+   刻意不响应 prefers-reduced-motion（Windows「减少动画」打开时它也必须照常动）。 */

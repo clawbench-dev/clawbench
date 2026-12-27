@@ -33,6 +33,17 @@ public class DeviceChannelTest {
     }
 
     @Test
+    public void listInterfacesReturnsJsonArrayWithoutProbing() throws Exception {
+        // Read-only: the UI lists NICs first so the user can pick which to scan.
+        String reply = DeviceChannel.replyForCommand("{\"id\":\"li\",\"type\":\"list_interfaces\"}");
+        assertNotNull(reply);
+        JSONObject json = new JSONObject(reply);
+        assertEquals("li", json.getString("id"));
+        assertTrue(json.getBoolean("ok"));
+        assertTrue(json.getJSONArray("result") != null);
+    }
+
+    @Test
     public void frameWithoutIdGetsNoReply() {
         assertNull(DeviceChannel.replyForCommand("{\"type\":\"probe\",\"host\":\"10.0.0.2\",\"port\":22}"));
         assertNull(DeviceChannel.replyForCommand("not json"));

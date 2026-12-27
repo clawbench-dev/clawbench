@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { gmPriv, gGoal } from '@/utils/__tests__/testSignalBlocks'
 import { fromStagedQuote, fromFileEntry, toFileEntry, materializeQuotes, quoteItemFromTarget, quoteLabel, quoteLineRange, resolveQuoteType, isForgeQuote, buildMessageQuote, quotableMessageText, locatorOf, type QuoteItem } from '@/utils/quoteItem.ts'
 import { canJumpQuoteToSource } from '@/utils/quoteJump'
 
@@ -545,16 +546,16 @@ describe('buildMessageQuote', () => {
 
 describe('quotableMessageText (private notes must not be quoted)', () => {
   it('strips a well-formed private mention from an assistant message (group)', () => {
-    const blocks = [{ type: 'text', text: '前言 <clawbench-mention targets="A" private>只有A看</clawbench-mention> 后记' }]
+    const blocks = [{ type: 'text', text: "前言 " + gmPriv("只有A看", "A") + " 后记" }]
     const t = quotableMessageText('assistant', blocks, '', true)
     expect(t).not.toContain('只有A看')
-    expect(t).not.toContain('clawbench-mention')
+    expect(t).not.toContain('cb-schedule')
     expect(t).toContain('前言')
     expect(t).toContain('后记')
   })
 
   it('strips a malformed private mention too (fail-closed: quoting feeds injection)', () => {
-    const blocks = [{ type: 'text', text: "前言 <clawbench-mention targets='A' private>秘密</clawbench-mention> 后记" }]
+    const blocks = [{ type: 'text', text: "前言 " + gmPriv("秘密") + " 后记" }]
     const t = quotableMessageText('assistant', blocks, '', true)
     expect(t).not.toContain('秘密')
   })
@@ -566,29 +567,29 @@ describe('quotableMessageText (private notes must not be quoted)', () => {
 
   // A single chat has no group protocol: stripping has zero security value and
   // truncated a reply that merely DISCUSSED the tag syntax (regression: an
-  // unclosed literal `<clawbench-mention` in prose dropped the whole tail).
+  // prose that discussed the old tag syntax got its tail dropped).
   it('does NOT strip for a single-chat session (literal tag in discussion survives)', () => {
-    const blocks = [{ type: 'text', text: '用户的消息里写 `<clawbench-mention private>` 不会被落库，后面的内容必须保留' }]
+    const blocks = [{ type: 'text', text: "用户的消息里写一个 cb-schedule 块（举例）不会被落库，后面的内容必须保留" }]
     const t = quotableMessageText('assistant', blocks, '', false)
     expect(t).toContain('后面的内容必须保留')
-    expect(t).toContain('clawbench-mention')
+    expect(t).toContain('cb-schedule')
   })
 
   // Single chat DOES strip the auto-cruise completion signal: it is a
   // self-closing, content-free protocol tag that must not ride into a quote
   // (and hence the next prompt) or the clipboard.
   it('strips the auto-cruise completion tag for a single-chat session', () => {
-    const blocks = [{ type: 'text', text: '最终结论：已修复。<clawbench-goal-satisfied/>' }]
+    const blocks = [{ type: 'text', text: "最终结论：已修复。" + gGoal }]
     const t = quotableMessageText('assistant', blocks, '', false)
-    expect(t).not.toContain('clawbench-goal-satisfied')
+    expect(t).not.toContain('goal-satisfied')
     expect(t).toBe('最终结论：已修复。')
   })
 
   it('keeps single-chat mention prose intact while stripping only the signal', () => {
-    const blocks = [{ type: 'text', text: '用 <clawbench-mention targets="A"> 点名 <clawbench-goal-satisfied/>' }]
+    const blocks = [{ type: 'text', text: "用 cb-schedule 块点名 " + gGoal }]
     const t = quotableMessageText('assistant', blocks, '', false)
-    expect(t).toContain('clawbench-mention')
-    expect(t).not.toContain('clawbench-goal-satisfied')
+    expect(t).toContain('cb-schedule')
+    expect(t).not.toContain('goal-satisfied')
   })
 })
 

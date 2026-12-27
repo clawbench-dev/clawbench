@@ -48,7 +48,7 @@ export function isStale(entry: MemoryEntry, now: number = Date.now()): boolean {
   return now - t > STALE_DAYS * 24 * 60 * 60 * 1000
 }
 
-/** Group memories into 全局 first, then 本项目 (design 7.10). */
+/** Group memories into 全局级 first, then 项目级 (design 7.10). */
 export function groupMemories(items: MemoryEntry[]): { global: MemoryEntry[]; project: MemoryEntry[] } {
   return {
     global: items.filter((m) => m.scope === 'global'),

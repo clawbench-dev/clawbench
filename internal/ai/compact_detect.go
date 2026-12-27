@@ -89,6 +89,28 @@ func IsCompactCommand(text string) bool {
 	return body == "compact"
 }
 
+// CompactCommandInstructions returns the text after "/compact", trimmed.
+//
+// pi lets the user focus the summary ("/compact keep the API notes"); without
+// this the trailing words were silently dropped because the built-in agent has
+// no slash-command channel and its /compact turn runs no model call. An empty
+// result means no instructions were given.
+func CompactCommandInstructions(text string) string {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "/") {
+		return ""
+	}
+	body := strings.TrimPrefix(t, "/")
+	i := strings.IndexAny(body, " \t\r\n")
+	if i < 0 {
+		return ""
+	}
+	if strings.TrimSpace(body[:i]) != "compact" {
+		return ""
+	}
+	return strings.TrimSpace(body[i:])
+}
+
 // IsClaudeCompactionText reports whether a streamed text chunk is the
 // claude-agent-acp adapter's post-compaction notice ("Compacting completed.").
 //
@@ -139,6 +161,24 @@ func IsCompactionToolCall(name, title string) bool {
 // the compaction pseudo-tool. Kept as a named constant so the narrowness of the
 // match is visible at the definition rather than buried in a comparison.
 const compactionToolCallTitle = "Compact conversation"
+
+// CompactionToolName is the canonical name of the compaction pseudo-tool. Both
+// adapters report it with kind=think, so without a name of its own it fell
+// through to the kind table and was shown as "DeepThink".
+const CompactionToolName = "ContextCompaction"
+
+// isCompactionToolFrame reports whether a tool_call / tool_call_update frame is
+// the agent reporting a context compaction, by tool name, title, or the AIR
+// `_meta.jetbrains.air.contextCompaction` key. The AIR key is the only one
+// claude-agent-acp repeats on its updates for an AIR client.
+func isCompactionToolFrame(meta map[string]any, title string) bool {
+	if IsCompactionToolCall(extractMetaToolName(meta), title) {
+		return true
+	}
+	jetbrains, _ := meta["jetbrains"].(map[string]any)
+	air, _ := jetbrains["air"].(map[string]any)
+	return air["contextCompaction"] != nil
+}
 
 // IsCompactionUsageDrop reports whether a usage transition looks like a
 // compaction: the context occupancy fell sharply while the window size stayed

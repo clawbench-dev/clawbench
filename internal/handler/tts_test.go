@@ -1315,7 +1315,8 @@ func TestTTSExtractConclusion_StripsBcc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	content := `{"blocks":[{"type":"text","text":"公开表态 <clawbench-mention targets=\"A\" private>只有A能听到的秘密</clawbench-mention> 结束"}]}`
+	rawContent, _ := json.Marshal(map[string]any{"blocks": []map[string]any{{"type": "text", "text": "公开表态\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"private\":true,\"text\":\"只有A能听到的秘密\"}}\n```\n结束"}}})
+	content := string(rawContent)
 	msgID, err := service.AddChatMessage(env.ProjectDir, "codebuddy", groupID, "assistant", content, nil, false, "")
 	if err != nil {
 		t.Fatalf("AddChatMessage: %v", err)
@@ -1325,7 +1326,7 @@ func TestTTSExtractConclusion_StripsBcc(t *testing.T) {
 	if strings.Contains(got, "只有A能听到的秘密") {
 		t.Fatalf("the private note must not be spoken: %q", got)
 	}
-	if strings.Contains(got, "clawbench-mention") {
+	if strings.Contains(got, "group-mention") {
 		t.Fatalf("the tag must not be spoken: %q", got)
 	}
 	if !strings.Contains(got, "公开表态") {
@@ -1344,7 +1345,7 @@ func TestTTSExtractConclusion_SingleChatKeepsLiteralTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	content := `{"blocks":[{"type":"text","text":"用户的消息里写 \u003cclawbench-mention private\u003e 不会被落库，后面的内容必须保留"}]}`
+	content := `{"blocks":[{"type":"text","text":"用户的消息里写一个 cb-schedule 块（举例）不会被落库，后面的内容必须保留"}]}`
 	msgID, err := service.AddChatMessage(env.ProjectDir, "codebuddy", sessionID, "assistant", content, nil, false, "")
 	if err != nil {
 		t.Fatalf("AddChatMessage: %v", err)
@@ -1468,11 +1469,9 @@ func TestTTSGenerate_SpeakerName_EnglishPrefix(t *testing.T) {
 	assert.Equal(t, "Alice says: the conclusion", mockProvider.lastSynthText)
 }
 
-// A card written as a <clawbench-ask-question> tag must be read aloud too. The
-// hand-written reader this replaced understood only the tool-block shape, so
-// every card in the form the system prompt actually asks for was silent.
-// A retired <clawbench-ask-question> tag left in an old message is NOT read as a
-// card any more: it stays plain text (and the tag itself is stripped as markup).
+// A retired <clawbench-ask-question> tag left in an old message is NOT read as
+// a card any more: the platform does not recognize old XML, so it is just
+// plain text and never becomes a question card.
 func TestTTSExtractConclusion_LegacyTagIsNotACard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
 	defer teardown()
@@ -1486,8 +1485,7 @@ func TestTTSExtractConclusion_LegacyTagIsNotACard(t *testing.T) {
 	msgID, _ := result.LastInsertId()
 
 	conclusion := ttsExtractConclusion(msgID)
-	// The retired tag is not read as a card, and its markup is never spoken.
-	assert.NotContains(t, conclusion, "clawbench-ask-question")
+	// The retired tag is plain text now, not a card.
 	assert.Contains(t, conclusion, "Which approach?")
 }
 

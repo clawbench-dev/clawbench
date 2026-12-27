@@ -16,7 +16,7 @@ describe('WorkflowShape', () => {
       [
         { id: 'a', type: 'agent' },
         { id: 'b', type: 'agent' },
-        { id: 'c', type: 'script' },
+        { id: 'c', type: 'agent' },
       ],
       [
         { from: 'a', to: 'b' },

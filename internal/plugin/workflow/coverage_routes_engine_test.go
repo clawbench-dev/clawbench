@@ -48,7 +48,7 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 
 	// 正常创建（带描述）。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
-		"name": "流", "description": "描述", "graph": scriptGraph("a"),
+		"name": "流", "description": "描述", "graph": agentGraph("a"),
 	}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var created workflowDetail
@@ -107,10 +107,11 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 func TestRoutes_RunActions(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
+	useFakeAgents(t)
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: scriptGraph("a", "b")}))
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: withHandoffConfirm(agentGraph("a", "b"), "a")}))
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
@@ -118,7 +119,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	w := r.serve(t, rawReq(t, "/api/workflows/wf_run/run", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 
-	// 正常运行（脚本节点）。
+	// 正常运行：手动运行默认交互式，开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_run/run", project, map[string]any{"input": "开始"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var started struct {
@@ -127,8 +128,31 @@ func TestRoutes_RunActions(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
 	require.NotEmpty(t, started.RunID)
+	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	done := waitRunSettled(t, started.RunID)
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+
+	// 切成无人值守 → 接着把这一步提交出去就跑完了。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/unattended", project, map[string]any{"enabled": true}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, started.RunID)
+	require.Equal(t, RunCancelled, done.Status, "error=%s", done.Error)
+
+	// 停在等待态的运行切无人值守：状态仍是等待（切模式不改已在等的这一步）。
+	waitRun := &Run{
+		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunWaitingInput,
+		ProjectID: projectID, SessionID: "s_route_unattended", TotalNodes: 2,
+	}
+	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	require.NoError(t, insertRun(waitRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/unattended", project, map[string]any{"enabled": true}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/cancel", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, waitRun.ID)
+	require.Equal(t, RunCancelled, done.Status, "error=%s", done.Error)
 
 	// 列表过滤与错误方法。
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs?workflowId=wf_run&sessionId="+started.SessionID+"&status=succeeded,failed", project, nil))
@@ -157,12 +181,6 @@ func TestRoutes_RunActions(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/answer", project, map[string]any{"nodeId": "a", "answer": "x"}))
 	require.Equal(t, http.StatusConflict, w.Code)
-	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/confirm", project))
-	require.Equal(t, http.StatusBadRequest, w.Code)
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
-	require.Equal(t, http.StatusConflict, w.Code, "非等待确认态先报状态冲突")
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/retry", project, nil))
-	require.Equal(t, http.StatusNotFound, w.Code)
 	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project, map[string]any{"message": ""}))
@@ -174,8 +192,8 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 暂停 → 继续。
 	pausedRun := &Run{
-		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
-		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1,
+		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
+		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1, Unattended: true,
 	}
 	require.NoError(t, insertRun(pausedRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+pausedRun.ID+"/pause", project, nil))
@@ -189,7 +207,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 取消。
 	cancelRun := &Run{
-		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
+		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
 		ProjectID: projectID, SessionID: "s_route_cancel", TotalNodes: 1,
 	}
 	require.NoError(t, insertRun(cancelRun))
@@ -200,8 +218,8 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 回答问题 → 继续跑完。
 	answerRun := &Run{
-		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunWaitingInput,
-		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1,
+		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1, Unattended: true,
 	}
 	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
 	require.NoError(t, insertRun(answerRun))
@@ -210,38 +228,17 @@ func TestRoutes_RunActions(t *testing.T) {
 	done = waitRunSettled(t, answerRun.ID)
 	require.Equal(t, RunSucceeded, done.Status)
 
-	// 确认中止。
+	// 取消运行（终态不能再取消，前面已断言）。
 	abortRun := &Run{
-		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: handoffGraph(), Status: RunWaitingInput,
 		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
 	}
-	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
+	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(abortRun))
-	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
-	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 0, 0, "", false }
-	cardHooks.updateMessageContent = func(int, string) error { return nil }
-	t.Cleanup(func() {
-		cardHooks.findCardMessage = oldFind
-		cardHooks.updateMessageContent = oldUpdate
-	})
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
-	require.Equal(t, http.StatusBadRequest, w.Code, "未知动作")
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "abort"}))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/cancel", project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	got, _ = getRun(abortRun.ID)
 	require.Equal(t, RunCancelled, got.Status)
-
-	// 单节点重试。
-	retryRun := &Run{
-		ID: "r_route_retry", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunSucceeded,
-		ProjectID: projectID, SessionID: "s_route_retry", TotalNodes: 1, DoneNodes: 1,
-	}
-	retryRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded}
-	require.NoError(t, insertRun(retryRun))
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+retryRun.ID+"/nodes/a/retry", project, nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	done = waitRunSettled(t, retryRun.ID)
-	require.Equal(t, RunSucceeded, done.Status)
 }
 
 func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
@@ -252,7 +249,6 @@ func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
 		chat bool
 	}{
 		{"nodes/a/chat", "a", true, true},
-		{"nodes/a/retry", "a", true, false},
 		{"nodes//chat", "", false, false},
 		{"nodes/a/other", "", false, false},
 		{"other", "", false, false},
@@ -261,11 +257,6 @@ func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
 		require.Equal(t, tc.ok && tc.chat, okChat, "chat %q", tc.sub)
 		if okChat {
 			require.Equal(t, tc.id, gotChat)
-		}
-		gotRetry, okRetry := retryNodeID(tc.sub)
-		require.Equal(t, tc.ok && !tc.chat, okRetry, "retry %q", tc.sub)
-		if okRetry {
-			require.Equal(t, tc.id, gotRetry)
 		}
 	}
 
@@ -345,7 +336,7 @@ func TestAppSync_ErrorBranches(t *testing.T) {
 
 func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	useFixtureDB(t)
-	run := &Run{ID: "r_bind", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	run := &Run{ID: "r_bind", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
 	e := newEngine(run, "/tmp", "sess")
 	other := RunState{}
@@ -357,7 +348,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"])
 
 	// 写节点记录失败（表不存在）：launch 直接产出一个失败结局的 job。
-	failRun := &Run{ID: "r_launch_fail", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	failRun := &Run{ID: "r_launch_fail", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(failRun))
 	_, err := writeExec(`DROP TABLE workflow_run_nodes`)
 	require.NoError(t, err)
@@ -373,7 +364,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	// 变量引用不存在的节点：节点直接失败。
 	useFixtureDB(t)
 	badGraph := Graph{Version: 1, Nodes: []Node{{
-		ID: "a", Type: NodeTypeScript, Name: "a", ScriptLanguage: "shell", Script: "echo a", Prompt: "{{step:ghost}}",
+		ID: "a", Type: NodeTypeAgent, Name: "a", AgentID: "claude", Prompt: "{{step:ghost}}",
 	}}}.normalized()
 	run2 := &Run{ID: "r_prompt", WorkflowID: "wf", Snapshot: badGraph, Status: RunRunning, TotalNodes: 1}
 	require.NoError(t, insertRun(run2))
@@ -397,14 +388,14 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state.ensure()
 
 	// 写回被条件 UPDATE 拦住（记录不存在）。
-	job := nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	job := nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
 	require.False(t, e.writeBack(run, state, job))
 
 	// aborted：记下被中止节点并标失败。
 	e.jobs = make(chan nodeJob, 2)
 	e.running = map[string]*RunNode{"a": {ID: "x"}}
 	e.aborted = true
-	e.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
+	e.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
 	e.drainRunning(run, state)
 	require.Equal(t, []string{"a"}, e.abortedNodes)
 	require.Equal(t, NodeFailed, state.NodeStatuses["a"])
@@ -417,7 +408,7 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state2.ensure()
 	e2.jobs = make(chan nodeJob, 1)
 	e2.running = map[string]*RunNode{"a": {ID: "y"}}
-	e2.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "y"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e2.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "y"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
 	e2.drainRunning(run2, state2)
 	require.Equal(t, NodeSucceeded, state2.NodeStatuses["a"])
 
@@ -430,12 +421,12 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	e3.jobs = make(chan nodeJob, 1)
 	e3.running = map[string]*RunNode{"a": {ID: "z"}}
 	state3.NodeStatuses["a"] = NodePending
-	e3.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	e3.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
 	e3.drainRunning(run3, state3)
 	require.Equal(t, NodePending, state3.NodeStatuses["a"])
 
 	// 收尾阶段才出现终态结论（回边超限）：记进 terminal。
-	loop := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent)}}
+	loop := Graph{Version: 1, Nodes: []Node{node("a")}}
 	loop.Edges = []Edge{{ID: "e_loop", From: "a", To: "a", MaxLoops: 1}}
 	loop = loop.normalized()
 	run4 := &Run{ID: "r_drain4", WorkflowID: "wf", Snapshot: loop, Status: RunRunning}
@@ -447,7 +438,7 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state4.ensure()
 	e4.jobs = make(chan nodeJob, 1)
 	e4.running = map[string]*RunNode{"a": {ID: "q"}}
-	e4.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e4.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
 	e4.drainRunning(run4, state4)
 	require.NotNil(t, e4.terminal)
 	require.Equal(t, RunFailed, e4.terminal.status)
@@ -463,8 +454,6 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 
 	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
 	require.Equal(t, RunWaitingInput, e.stopResult(state).status)
-	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
-	require.Equal(t, RunWaitingApproval, e.stopResult(state).status)
 	e.terminal = &runResult{status: RunSucceeded}
 	state.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
 	require.Equal(t, RunSucceeded, e.stopResult(state).status)
@@ -512,16 +501,14 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Contains(t, res.errMsg, "没有可走的失败分支")
 	require.Equal(t, "", e2.nodeFailureDetail(s2, "a"))
 
-	// nodeAsked 的各种组合。
-	n := Node{ID: "a", AllowQuestion: true}
-	require.False(t, nodeAsked(Node{ID: "a", Clarify: true}, &Run{Trigger: TriggerCron}, nodeOutcome{Status: NodeWaitingInput}))
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeWaitingInput}))
-	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(Node{ID: "a"}, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded}))
+	// nodeAsked 只看执行结局：模型提了问就停（交互模式才会识别成 Asked）。
+	n := Node{ID: "a"}
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
+	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
 
 	// finishEngineRun 终态写 finished_at；非终态不写。
-	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(finRun))
 	finishEngineRun(finRun, runResult{status: RunFailed, errMsg: "失败"})
 	got, _ := getRun(finRun.ID)
@@ -529,7 +516,7 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Equal(t, "失败", got.Error)
 	require.NotEmpty(t, got.FinishedAt)
 
-	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(waitRun))
 	finishEngineRun(waitRun, runResult{status: RunWaitingInput})
 	got, _ = getRun(waitRun.ID)
@@ -544,7 +531,7 @@ func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 2, Attempt: 1, Status: NodeFailed}))
 	run.State.ensure()
 	e := newEngine(run, "/tmp", "sess")
-	row, err := e.startNodeRow(node("a", NodeTypeAgent), 0, &run.State)
+	row, err := e.startNodeRow(node("a"), 0, &run.State)
 	require.NoError(t, err)
 	require.Equal(t, 3, row.ExecSeq)
 	require.Equal(t, 1, row.Attempt)
@@ -552,4 +539,78 @@ func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 
 	// chat_sessions 不存在时 touchSession 只告警。
 	touchSession("missing-session")
+}
+
+// 手动运行现在建出来先停在 pending：不带输入调 /run 不会自己开跑，
+// 等 POST /api/workflow-runs/{id}/start 填上初始输入（或空串明确直接开始）。
+func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_input", ProjectID: projectID, Name: "输入", Graph: withHandoffConfirm(agentGraph("a", "b"), "a")}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 不带输入：运行停在 pending，没有任何节点开始跑。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created struct {
+		RunID     string `json:"runId"`
+		SessionID string `json:"sessionId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotEmpty(t, created.RunID)
+	run, err := getRun(created.RunID)
+	require.NoError(t, err)
+	require.Equal(t, RunPending, run.Status, "没填输入前不该开始跑")
+	require.Empty(t, run.Input)
+
+	// 填输入并开始：运行起来，输入记进 workflow_runs.input。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "写一份周报"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done := waitRunSettled(t, created.RunID)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, "写一份周报", done.Input)
+
+	// 已经开始过的运行再 start → 409。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "再来"}))
+	require.Equal(t, http.StatusConflict, w.Code)
+
+	// 明确不填直接开始：POST start 带空串也能跑。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var second struct {
+		RunID string `json:"runId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &second))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+second.RunID+"/start", project, map[string]any{}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, second.RunID)
+	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Empty(t, done.Input)
+}
+
+// 带输入调 /run 的调用方（脚本 / 旧客户端）照旧直接开始。
+func TestRoutes_RunWithInputStartsImmediately(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_direct", ProjectID: projectID, Name: "直跑", Graph: agentGraph("a")}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_direct/run", project, map[string]any{"input": "直接开始"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var started struct {
+		RunID string `json:"runId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
+	done := waitRunSettled(t, started.RunID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 }

@@ -9,6 +9,7 @@
     :title="t('settings.items.kbAgentSection')"
     :subtitle="t('settings.items.kbAgentDrawerDesc')"
     :count-text="countText"
+    :readonly="readonly"
     @close="emit('close')"
   >
     <template #toolbar>
@@ -17,6 +18,7 @@
         :chips="chips"
         :visible-count="selectableCollections.length"
         :saving="saving"
+        :readonly="readonly"
         @select="setVisible"
       >
         <template #search>
@@ -26,6 +28,7 @@
     </template>
 
     <template #banner>
+      <p v-if="readonly" class="kb-drawer__hint">{{ t('settings.items.capabilityReadonlyHint') }}</p>
       <p class="kb-drawer__hint">{{ t('settings.items.kbAgentNewAutoHint') }}</p>
       <p v-if="loaded && !projectPath" class="kb-drawer__hint">
         {{ t('settings.items.kbAgentNoProjectHint') }}
@@ -46,12 +49,14 @@
         :name="col.name"
         :description="col.description"
         :checked="col.selected === true"
-        :disabled="saving"
-        :badge="badgeOf(col)"
-        :badge-tone="col.scope === 'global' ? 'accent' : 'app'"
+        :disabled="readonly || saving"
         :trailing="t('settings.items.kbAgentDocCount', { count: col.doc_count })"
         @toggle="emit('toggle', col.id, $event)"
-      />
+      >
+        <template #badge>
+          <ScopeBadge :scope="col.scope === 'global' ? 'global' : 'project'" />
+        </template>
+      </CapabilityRow>
 
       <div v-if="filteredCollections.length === 0" class="kb-drawer__empty">
         {{ t('settings.items.kbAgentNoneMatch', { query }) }}
@@ -65,6 +70,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BookOpen } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import CapabilityFilterBar from './CapabilityFilterBar.vue'
 import CapabilityRow from './CapabilityRow.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -81,6 +87,8 @@ const props = defineProps<{
   saving: boolean
   error: string
   selectedCount: number
+  /** View-only (workflow snapshot): show the checklist, never write. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -123,14 +131,9 @@ const countText = computed(() =>
       }),
 )
 
-function badgeOf(col: AgentKBRow): string {
-  return col.scope === 'global'
-    ? t('settings.items.kbAgentScopeGlobal')
-    : t('settings.items.kbAgentScopeProject')
-}
-
 /** 全选 / 取消全选：只对当前过滤出来的那批生效。 */
 function setVisible(on: boolean) {
+  if (props.readonly) return
   const ids = selectableCollections.value.map((c) => c.id)
   if (ids.length === 0) return
   emit('bulk', ids, on)

@@ -26,7 +26,7 @@ export const FILE_TYPES: FileType[] = [
     { exts: ['cmakelists.txt'], lang: 'cmake', label: 'CMake', color: '#064f8c', isMarkdown: false },
     { exts: ['dockerfile', '.dockerfile', '.dockerignore'], lang: 'dockerfile', label: 'Docker', color: '#384d54', isMarkdown: false },
     { exts: ['makefile', 'gnumakefile', '.makefile', '.mak'], lang: 'makefile', label: 'Make', color: '#6d8086', isMarkdown: false },
-    { exts: ['.md', '.markdown', '.mdx'], lang: 'markdown', label: 'MD', color: '#4a90d9', isMarkdown: true },
+    { exts: ['.md', '.markdown', '.mdx', '.mdc'], lang: 'markdown', label: 'MD', color: '#4a90d9', isMarkdown: true },
     { exts: ['.json', '.jsonc', '.json5', '.webmanifest'], lang: 'json', label: 'JSON', color: '#e0a030', isMarkdown: false },
     { exts: ['.zip', '.rar', '.7z', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tbz', '.tar.xz', '.txz'], lang: 'plaintext', label: 'ARC', color: '#8b8b8b', isMarkdown: false, isArchive: true },
     // `.ipynb` stays plaintext. The file is a JSON notebook container, but every

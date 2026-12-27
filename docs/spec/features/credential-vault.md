@@ -55,7 +55,7 @@ flowchart LR
     C -->|否 / 超时 / 回合取消| E["卡片结项，工具收到「用户拒绝 / 超时 / 已取消」"]
 ```
 
-这张卡片与需确认卡（`internal/confirm`）同一套机制，所以它只弹在调它的那个会话里，并自动带上会话列表的盾牌、应用内浮条与通知中心：
+这张卡片与需确认卡（`internal/confirm`）同一套机制，所以它只弹在调它的那个会话里，并自动带上会话列表的盾牌、应用内浮条与通知中心。**无人值守时直接拒绝**（403 + `secretrequest.ErrUnattended`）：没人守着，卡弹出来也没人填，与需确认的 MCP 动作同一口径（见[需确认](mcp.md)）。
 
 - **登记**：`internal/secretrequest.Broker` 往 `cardreq` 登记一张 `tag=secret`、`channel=waiter` 的卡片（标题「需要填写凭证」，副标题是模型给的 `reason`，数据 `{name, description, reason}`，2 分钟过期）。登记表只认这张卡属于哪个会话，凭证名与用途留在 broker 自己那份记录里。
 - **归属**：会话按 请求头 `X-ClawBench-Session-ID` > 该专家唯一在跑的会话 > 主进程唯一在跑的会话 归，与需确认卡用的是同一个函数（`confirm.ResolveSession`）。归不到就**不猜、不弹卡**，返回 409 让模型改口请用户去 设置 › 凭证 手动添加；内置专家走的工具参数在 `tools.Env.SessionID`，没有会话时同样拒绝。

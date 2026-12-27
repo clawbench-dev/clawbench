@@ -260,6 +260,25 @@ describe('usePortForward', () => {
             expect(loading.value).toBe(false)
         })
 
+        it('does not flash the skeleton when reloading an already-rendered list', async () => {
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: false, enabled: true }],
+            })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { loadPorts, loading, ports } = usePortForward()
+
+            await loadPorts()
+            expect(ports.value).toHaveLength(1)
+
+            // A non-silent reload (the tunnel poll does this every round) must
+            // keep the rows on screen instead of swapping in the skeleton.
+            const promise = loadPorts()
+            expect(loading.value).toBe(false)
+            await promise
+            expect(loading.value).toBe(false)
+        })
+
         it('clears connectingPorts for active ports in web mode', async () => {
             mockApiGet.mockResolvedValue({
                 ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: true }],
@@ -302,6 +321,40 @@ describe('usePortForward', () => {
             expect(tunnelStatus.value).toBe('ok')
             // The in-flight flag is released once the round settles.
             expect(refreshing.value).toBe(false)
+        })
+
+        it('paints the probed service type onto the rows after the round', async () => {
+            mockApiGet.mockImplementation((url: string) => {
+                if (url === '/api/proxy/ports') return { ports: [{ port: 3000, localPort: 3000, name: 'App', protocol: 'tcp', active: true, enabled: true }] }
+                if (url === '/api/ssh/info/full') return { enabled: true, port: 22, connectionStats: { connected: true, clientCount: 1, activeChannels: 1 } }
+                return {}
+            })
+            mockApiPost.mockImplementation((url: string) => {
+                if (url === '/api/proxy/ports/detect-services') return { services: { '3000': 'https' } }
+                return {}
+            })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { refreshPortForward, ports } = usePortForward()
+            await refreshPortForward()
+
+            expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports/detect-services', {})
+            expect(ports.value[0].detectedProtocol).toBe('https')
+        })
+
+        it('keeps the list usable when the probe request fails', async () => {
+            mockApiGet.mockImplementation((url: string) => {
+                if (url === '/api/proxy/ports') return { ports: [{ port: 3000, localPort: 3000, name: 'App', protocol: 'tcp', active: true, enabled: true }] }
+                return {}
+            })
+            mockApiPost.mockRejectedValue(new Error('probe unavailable'))
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { refreshPortForward, ports } = usePortForward()
+            await refreshPortForward()
+
+            expect(ports.value).toHaveLength(1)
+            expect(ports.value[0].detectedProtocol).toBeUndefined()
         })
 
         it('exposes a refreshing flag while the round is in flight', async () => {

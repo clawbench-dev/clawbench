@@ -25,7 +25,7 @@
   <PopupMenu
     :show="show"
     :target-element="anchorRef"
-    :max-width="menuWidth"
+    :max-width="popupMaxWidth"
     :min-width="appSurface ? 0 : menuMinWidth"
     :max-height="maxHeight"
     :menu-items-count="options.length"
@@ -95,6 +95,9 @@ const props = withDefaults(defineProps<{
   block?: boolean
   maxHeight?: number
   menuWidth?: number
+  /** 浮层宽度与收起时的触发器严格相同（表单字段用）：否则浮层会被内容撑宽，
+     跟窄窄的下拉框并排看着脱节。设了就同时钉住 minWidth 和 maxWidth。 */
+  matchTriggerWidth?: boolean
   /** Style the popup like the app-header dropdown (primary surface, pinned
    *  header + scrollable middle). Use with an `.app-menu-column` body. */
   appSurface?: boolean
@@ -130,6 +133,7 @@ const props = withDefaults(defineProps<{
   block: false,
   maxHeight: 320,
   menuWidth: 260,
+  matchTriggerWidth: false,
   appSurface: false,
   menuTitle: '',
   multiple: false,
@@ -148,6 +152,11 @@ const emit = defineEmits<{
 const anchorRef = ref<HTMLElement | null>(null)
 const show = ref(false)
 const menuMinWidth = ref(0)
+
+/** matchTriggerWidth 时把上限也钉在实测的触发器宽度上（没测到时退回 menuWidth）。 */
+const popupMaxWidth = computed(() =>
+  props.matchTriggerWidth && menuMinWidth.value > 0 ? menuMinWidth.value : props.menuWidth,
+)
 
 /** Search text inside the popup (only used when `searchable`). */
 const query = ref('')
@@ -333,7 +342,8 @@ defineExpose({ close })
   }
 }
 
-.menu-select-label {
+.menu-select-label,
+.menu-select :deep(.menu-select-label) {
   /* Two characters covers every time option (00–59, 1–31 padded visually), so
      the trigger does not resize as the selection moves between 1 and 2 digits. */
   min-width: 2ch;
@@ -393,7 +403,12 @@ defineExpose({ close })
   background: transparent;
 }
 
-.menu-select-item {
+/* 行样式同时作用于调用方通过 `options` 插槽传入的行（专家选择器、带「默认」
+   标签的下拉框）：插槽内容带的是调用方的 scope id，本组件的 scoped 规则选不
+   中它们，所以走 :deep。否则插槽里的 <button> 会退回浏览器默认样式（按内容
+   收缩、并排换行、文字居中），整个下拉列表就散成一片。 */
+.menu-select-item,
+.menu-select-list :deep(.menu-select-item) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -410,30 +425,36 @@ defineExpose({ close })
 }
 
 @media (hover: hover) {
-  .menu-select-item:not(.is-locked):hover {
+  .menu-select-item:not(.is-locked):hover,
+  .menu-select-list :deep(.menu-select-item:not(.is-locked):hover) {
     background: var(--bg-tertiary, #eef1f4);
   }
 }
 
 /* `multiple` floor: the last selected row is disabled so the selection can
    never drop below the consumer's minimum. */
-.menu-select-item.is-locked {
+.menu-select-item.is-locked,
+.menu-select-list :deep(.menu-select-item.is-locked) {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
 
-.menu-select-item.active {
+.menu-select-item.active,
+.menu-select-list :deep(.menu-select-item.active) {
   color: var(--accent-color, #0066cc);
   font-weight: var(--font-weight-medium);
 }
 
-.menu-select-item-label {
+.menu-select-item-label,
+.menu-select-list :deep(.menu-select-item-label) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 
-.menu-select-item-check {
+.menu-select-item-check,
+.menu-select-list :deep(.menu-select-item-check) {
   flex-shrink: 0;
   color: var(--accent-color, #0066cc);
 }

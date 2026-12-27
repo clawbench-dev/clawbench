@@ -18,7 +18,7 @@
 //
 // `card` names a declared tag, `data` carries the payload (optional, default
 // {}). The fence reading rules are copied from deepseek-harness's action-card
-// scanner; see fence.go.
+// scanner; see internal/blockfence.
 //
 // # Failure is visible, never silent
 //
@@ -37,7 +37,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"clawbench/internal/blockfence"
 )
+
+// FenceLanguage is the info-string word that marks a card block. The fence
+// scanner itself lives in internal/blockfence (shared with the engine-internal
+// schedule signals, which use their own cb-schedule fence); this alias keeps
+// the package's historical name.
+const FenceLanguage = blockfence.CardLanguage
 
 // AttrType is the value type of one declared attribute.
 type AttrType string
@@ -122,9 +130,10 @@ type Spec struct {
 	// such case — see TagSecret.
 	Answerable bool `json:"answerable,omitempty"`
 	// Channel is where an answer to the card goes: record (write the
-	// settlement only), message (turn the answer into a user message) or
-	// waiter (wake the pending request that is blocked on it). Required when
-	// Answerable is true.
+	// settlement only), message (turn the answer into a user message),
+	// waiter (wake the pending request that is blocked on it) or handoff
+	// (tell the workflow engine this step is handed over to the next one).
+	// Required when Answerable is true.
 	Channel string `json:"channel,omitempty"`
 
 	// Prompt is the instruction fragment injected into the agent prompt.
@@ -162,6 +171,10 @@ const (
 	ChannelMessage = "message"
 	// ChannelWaiter wakes the pending request that is blocked on the answer.
 	ChannelWaiter = "waiter"
+	// ChannelHandoff tells the workflow engine that this step is handed over to
+	// the next one: the answer does not become a user message and wakes no
+	// waiter — it settles the node and lets the engine follow the card's routes.
+	ChannelHandoff = "handoff"
 )
 
 // TagSecret is the tag of the credential-request card: the platform plants it
@@ -170,6 +183,16 @@ const (
 // No other road may settle it, which is why the swap from "is the card
 // answerable" to "may this endpoint settle it" is spelled out here once.
 const TagSecret = "secret"
+
+// presentationInline is the presentation value of a card drawn inline in the
+// message stream (as opposed to expand / dialog).
+const presentationInline = "inline"
+
+// TagHandoff is the tag of the handoff card: the model writes it at the end of
+// a workflow node's reply to hand the step over to the next one. Its payload
+// carries the handoff content (what the next step receives) and the conditional
+// edges this step matched (routes, may be several).
+const TagHandoff = "handoff"
 
 var (
 	mu    sync.RWMutex
@@ -214,7 +237,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Icon:        "clock",
 		PromptScope: "command:cb-task",
 		// The task card is inline in the message stream, as it has always been.
-		Presentation: "inline",
+		Presentation: presentationInline,
 	}
 	scheduledTask.Prompt = "输出定时任务卡片块（把 id 换成实际的任务 id）：\n" + FormatExample(scheduledTask)
 
@@ -228,7 +251,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Title:        "提问",
 		Fallback:     "等待你的回答",
 		Icon:         "ask",
-		Presentation: "inline",
+		Presentation: presentationInline,
 		Authored:     AuthoredModel,
 		Answerable:   true,
 		Channel:      ChannelMessage,
@@ -254,6 +277,26 @@ func buildBuiltinSpecs() map[string]Spec {
 	}
 	confirmCard.payloadValidate = validateConfirmPayload
 	confirmCard.payloadExample = `{"card":"confirm","data":{"title":"删除任务","detail":"任务「每日备份」每天 18:00","options":[{"id":"allow","label":"允许","kind":"allow_once"},{"id":"deny","label":"拒绝","kind":"reject_once"}]}}`
+
+	// The workflow handoff card: the model writes it at the end of a step's
+	// reply. It is both a visible inline card (handoff content + the routes it
+	// matched) and the engine signal that this step is done: its answer goes to
+	// the workflow engine (ChannelHandoff), never to the model as a user message.
+	handoffCard := Spec{
+		Tag:          TagHandoff,
+		App:          BuiltinApp,
+		Title:        "交接",
+		Fallback:     "已交接给下一步",
+		Icon:         "handoff",
+		Presentation: presentationInline,
+		Authored:     AuthoredModel,
+		Answerable:   true,
+		Channel:      ChannelHandoff,
+		PromptScope:  "command:workflow-handoff",
+	}
+	handoffCard.payloadValidate = validateHandoffPayload
+	handoffCard.payloadExample = `{"card":"handoff","data":{"handoff":"给下一步的交接内容（Markdown）","routes":["e1"]}}`
+	handoffCard.Prompt = "完成这一步后，在回复末尾写一张 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）；下一步只能看到 handoff 里的内容、看不到你的回复正文，要交给它的东西必须完整写进 handoff，正文尽量简短：\n" + FormatExample(handoffCard)
 
 	// The credential card: secretrequest plants it (dialog, as a masked input)
 	// when the model asks for a key nobody has saved yet. Platform-only for the
@@ -286,6 +329,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		scheduledTask.Tag: scheduledTask,
 		askCard.Tag:       askCard,
 		confirmCard.Tag:   confirmCard,
+		handoffCard.Tag:   handoffCard,
 		secretCard.Tag:    secretCard,
 	}
 }
@@ -433,7 +477,7 @@ func (s Spec) validate() error { //nolint:gocyclo // many independent branches; 
 		return fmt.Errorf("card %q: kind %q is invalid", s.Tag, s.Kind)
 	}
 	switch s.Presentation {
-	case "", "inline", "expand", "dialog":
+	case "", presentationInline, "expand", "dialog":
 	default:
 		return fmt.Errorf("card %q: presentation %q is invalid (use \"inline\", \"expand\" or \"dialog\")", s.Tag, s.Presentation)
 	}
@@ -443,9 +487,9 @@ func (s Spec) validate() error { //nolint:gocyclo // many independent branches; 
 		return fmt.Errorf("card %q: authored %q is invalid (use \"model\" or \"platform\")", s.Tag, s.Authored)
 	}
 	switch s.Channel {
-	case "", ChannelRecord, ChannelMessage, ChannelWaiter:
+	case "", ChannelRecord, ChannelMessage, ChannelWaiter, ChannelHandoff:
 	default:
-		return fmt.Errorf("card %q: channel %q is invalid (use \"record\", \"message\" or \"waiter\")", s.Tag, s.Channel)
+		return fmt.Errorf("card %q: channel %q is invalid (use \"record\", \"message\", \"waiter\" or \"handoff\")", s.Tag, s.Channel)
 	}
 	if s.Answerable && s.Channel == "" {
 		return fmt.Errorf("card %q: an answerable card must declare a channel", s.Tag)
@@ -589,9 +633,9 @@ const (
 	ReasonPlatformOnly = "platform_only"
 )
 
-// Extract finds every card block in text: a FenceLanguage fence whose content
-// is one JSON object naming a declared card and a payload its attributes
-// accept.
+// Extract finds every card block in text: a card fence (see internal/blockfence)
+// whose content is one JSON object naming a declared card and a payload its
+// attributes accept.
 //
 // A block whose content is not an object, whose card is not declared, or whose
 // payload fails validation still comes back, with Parsed == false and a
@@ -602,8 +646,8 @@ func Extract(text string) []Match {
 		return nil
 	}
 	var out []Match
-	for _, f := range cardFences(text) {
-		m := Match{Start: f.Start, End: f.End, Raw: text[f.Start:f.End]}
+	for _, f := range blockfence.Scan(text, blockfence.CardLanguage) {
+		m := Match{Start: f.Start, End: f.End, Raw: f.Raw}
 		tag, spec, attrs, reason := readCard(f.Content)
 		m.Tag = tag
 		m.Spec = spec

@@ -5,6 +5,7 @@ import type { WindowBounds } from './windowGeometry'
 import type { FloatingStats, Rect, ResolvedColors } from './floatingPolicy'
 import type { CloseAction } from './closePolicy'
 import { DEFAULT_SCREENSHOT_HOTKEY } from './screenshotPolicy'
+import type { LocalStorageMirror } from './localStorageMirror'
 import { DEFAULT_THEME_ID } from '../shared/theme'
 
 export interface ServerListSchema {
@@ -63,13 +64,17 @@ export interface ServerListSchema {
    */
   tunnelTransport: TransportPreference
   /**
-   * Browser storage carried over from the previous origin when the shell
-   * changed the server's scheme (http → https after a certificate was
-   * generated). Written right before the navigation and consumed by the next
-   * page load of that origin (see originState.ts). `null` when nothing is
-   * waiting — which is the normal state.
+   * Per-origin mirror of the page's `localStorage` (`clawbench*` keys only).
+   *
+   * Every per-device preference (theme, wallpaper, UI scale, dock layout) lives
+   * in Chromium's localStorage, which is a different store from this settings
+   * file and keyed by origin — it has been lost before (a profile path change,
+   * a copied profile, a crashed leveldb) and has started empty after a scheme
+   * change. The preload restores missing keys from here at document start, and
+   * the main process keeps the mirror current. A scheme change also copies the
+   * old origin's slot to the new one. See localStorageMirror.ts.
    */
-  pendingOriginState: { origin: string; data: Record<string, string> } | null
+  localStorageMirror: LocalStorageMirror
   /**
    * Whether the one-time move to the HTTP/2 transport has run.
    *
@@ -163,7 +168,7 @@ const defaults: ServerListSchema = {
   theme: DEFAULT_THEME_ID,
   language: '',
   tunnelTransport: 'h2',
-  pendingOriginState: null,
+  localStorageMirror: {},
   tunnelTransportMigratedToH2: false,
   windowBounds: null,
   windowMaximized: false,

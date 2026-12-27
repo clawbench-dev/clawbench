@@ -17,27 +17,28 @@ beforeEach(() => {
 describe('new agent nodes pick the default agent', () => {
   it('uses the default agent when one is configured', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }], 'a2')
-    const node = createNode('agent')
+    const node = createNode()
     expect(node.agentId).toBe('a2')
   })
 
   it('falls back to the first usable agent when no default is set', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }])
-    expect(createNode('agent').agentId).toBe('a1')
+    expect(createNode().agentId).toBe('a1')
   })
 
   it('skips a disabled default agent instead of pinning it', () => {
     setAgents([{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2', disabled: true }], 'a2')
-    expect(createNode('agent').agentId).toBe('a1')
+    expect(createNode().agentId).toBe('a1')
   })
 
   it('leaves the agent empty when the list has not loaded yet', () => {
-    expect(createNode('agent').agentId).toBe('')
+    expect(createNode().agentId).toBe('')
   })
 
-  it('does not touch script nodes', () => {
+  it('always creates an agent node (script nodes are gone)', () => {
     setAgents([{ id: 'a1', name: 'A1' }], 'a1')
-    expect(createNode('script').agentId).toBeUndefined()
+    expect(createNode().type).toBe('agent')
+    expect(createNode().prompt).toBeTruthy()
   })
 })
 
@@ -60,15 +61,6 @@ describe('templates prefill the default agent', () => {
 
 
 describe('revision: condition prompt, auto approve, node overrides', () => {
-  it('migrates legacy route conditions to an editable condition prompt', () => {
-    const edge = normalizeEdgeData({
-      id: 'e1', from: 'a', to: 'b', when: 'success',
-      condition: { type: 'route', values: ['需修改', '没问题'] },
-      maxLoops: 3,
-    } as never)
-    expect(edge.condition).toEqual({ type: 'prompt', prompt: '需修改 或 没问题' })
-  })
-
   it('keeps condition prompt text as typed', () => {
     const edge = normalizeEdgeData({
       id: 'e1', from: 'a', to: 'b', when: 'success',
@@ -89,11 +81,82 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
     expect(node.modeId).toBe('plan')
   })
 
-  it('entry templates use allowQuestion instead of the removed clarify switch', () => {
+  it('templates turn allowQuestion on for the clarify step and off for the rest', () => {
     for (const id of ['makerReviewer', 'parallelReview', 'blank'] as const) {
-      const first = buildTemplateGraph(id).nodes[0]
-      expect(first.allowQuestion).toBe(true)
-      expect(first.clarify).toBeUndefined()
+      const nodes = buildTemplateGraph(id).nodes
+      expect(nodes[0].allowQuestion).toBe(true)
+      expect((nodes[0] as Record<string, unknown>).clarify).toBeUndefined()
+      for (const n of nodes.slice(1)) {
+        expect(n.allowQuestion).toBe(false)
+      }
     }
+  })
+
+  it('defaults confirmBeforeHandoff to false when the server omits it', () => {
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).confirmBeforeHandoff).toBe(false)
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', confirmBeforeHandoff: true }).confirmBeforeHandoff).toBe(true)
+    expect(createNode().confirmBeforeHandoff).toBe(false)
+  })
+
+  it('defaults allowQuestion to true when the server omits it', () => {
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).allowQuestion).toBe(true)
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', allowQuestion: false }).allowQuestion).toBe(false)
+    expect(createNode().allowQuestion).toBe(true)
+  })
+})
+
+describe('condition prompt normalization', () => {
+  it('keeps the prompt on edges leaving an agent node', () => {
+    const edge = normalizeEdgeData({
+      id: 'e1', from: 'a', to: 'b', when: 'success',
+      condition: { type: 'prompt', prompt: '需要修改时走这条' },
+      maxLoops: 3,
+    } as never)
+    expect(edge.condition).toEqual({ type: 'prompt', prompt: '需要修改时走这条' })
+  })
+
+  it('drops a prompt when the condition type is not prompt', () => {
+    const edge = normalizeEdgeData({
+      id: 'e1', from: 'a', to: 'b', when: 'success',
+      condition: { type: 'none', prompt: '旧' },
+      maxLoops: 3,
+    } as never)
+    expect(edge.condition).toEqual({ type: 'none', prompt: '' })
+  })
+
+  it('graphToFlow keeps condition prompts on all edges', async () => {
+    const { graphToFlow } = await import('../graphAdapter')
+    const flow = graphToFlow({
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '步骤', agentId: 'a1', prompt: 'p', x: 0, y: 100 },
+        { id: 'b', type: 'agent', name: '步骤2', agentId: 'a1', prompt: 'p', x: 0, y: 200 },
+      ] as never,
+      edges: [
+        { id: 'e2', from: 'a', to: 'b', when: 'success', condition: { type: 'prompt', prompt: '留' }, maxLoops: 3 },
+      ],
+    })
+    const byId = new Map(flow.edges.map((e) => [e.id, e.data as { condition: { type: string; prompt: string } }]))
+    expect(byId.get('e2')!.condition).toEqual({ type: 'prompt', prompt: '留' })
+  })
+})
+
+describe('runStatus is a snapshot-only paint mark, never part of the saved graph', () => {
+  it('strips runStatus when converting flow nodes back to the server graph', () => {
+    const graph = flowToGraph(
+      [
+        {
+          id: 'a',
+          type: 'workflowNode',
+          position: { x: 0, y: 0 },
+          data: { id: 'a', type: 'agent', name: '步骤', agentId: 'ag', prompt: 'p', runStatus: 'waiting_input' },
+        },
+      ] as never,
+      [],
+    )
+    expect((graph.nodes[0] as unknown as Record<string, unknown>).runStatus).toBeUndefined()
+    // 其余节点字段照旧保留
+    expect(graph.nodes[0].id).toBe('a')
+    expect(graph.nodes[0].prompt).toBe('p')
   })
 })

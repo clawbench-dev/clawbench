@@ -261,7 +261,11 @@ func ListNotifications(f NotificationFilter) ([]Notification, error) {
 		WHERE 1 = 1`
 	args := []any{}
 	if f.ProjectID > 0 {
-		query += " AND n.project_id = ?"
+		// A project filter also shows the GLOBAL rows (project_id = 0): the todo
+		// and knowledge-base lists read the same way, and a due-date reminder for
+		// a global todo would otherwise vanish the moment the user picks a
+		// project in the notification center.
+		query += " AND (n.project_id = ? OR n.project_id = 0)"
 		args = append(args, f.ProjectID)
 	}
 	if f.Kind != "" {
@@ -309,7 +313,9 @@ func CountNotifications(f NotificationFilter) (int, error) {
 	query := "SELECT COUNT(*) FROM notifications WHERE 1 = 1"
 	args := []any{}
 	if f.ProjectID > 0 {
-		query += " AND project_id = ?"
+		// Same rule as ListNotifications: global rows (project_id = 0) are
+		// visible under every project.
+		query += " AND (project_id = ? OR project_id = 0)"
 		args = append(args, f.ProjectID)
 	}
 	if f.Kind != "" {

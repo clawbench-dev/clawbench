@@ -73,14 +73,96 @@ describe('chat title bar session-sidebar re-open button', () => {
     expect(src).toMatch(/import\s*\{[^}]*\bPanelLeftOpen\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('takes the push-to-the-right even when the pencil is absent', () => {
+  it('takes the push-to-the-right whether or not the pencil is present', () => {
     const src = readWebFile(APP)
     const start = src.indexOf('.chat-title-sidebar-btn {')
     expect(start, '.chat-title-sidebar-btn rule must exist').toBeGreaterThan(-1)
     const end = src.indexOf('}', start)
 
     expect(src.slice(start, end)).toContain('margin-left: auto')
-    // With both present the pencil must not open a gap between the two icons.
-    expect(src).toContain('.chat-title-edit-btn + .chat-title-sidebar-btn {')
+    // It is the ONLY right-edge control: the title button follows the content,
+    // so there is no override rule cancelling the push when both are present.
+    const nameBtn = src.indexOf('.chat-title-name-btn {')
+    const nameBtnEnd = src.indexOf('}', nameBtn)
+    expect(src.slice(nameBtn, nameBtnEnd)).not.toContain('margin-left: auto')
+    // The old separate pencil button box (which shared the sidebar button's
+    // class) is gone.
+    expect(src).not.toContain('chat-title-edit-btn')
+  })
+})
+
+describe('workflow run overview: controls split by kind (state / view / command / input)', () => {
+  // 运行会话把输入栏整块藏掉之后，会话列表入口在聊天输入栏的 ActionBar 上（胶囊）。
+  // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）；查看快照在时间轴
+  // 顶部工具行；底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是
+  // 会话列表入口（跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/
+  // 取消运行）；待开始的输入在时间轴顶部卡片。
+  it('opens the session drawer from the shared ActionBar entry', () => {
+    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+    expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
+    // 底栏挂在输入框之后：按钮栏是整块面板的最底部。
+    expect(panel.indexOf('<WorkflowRunFooter')).toBeGreaterThan(panel.indexOf('<ChatInputBar'))
+
+    // 标题栏右边那个临时入口已经删掉，也不再引入只为它用的图标。
+    const app = readWebFile('src/App.vue')
+    expect(app).not.toContain('data-action="open-session-list"')
+    expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('keeps only run commands in the bottom command bar', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    expect(src).toContain('data-role="workflow-run-footer"')
+    // 最左侧是会话列表入口：跟聊天输入栏同一个 SessionListPill 组件。
+    expect(src).toContain('<SessionListPill')
+    expect(src).toContain('@open="emit(\'open-session-list\')"')
+    expect(src).toContain('data-action="workflow-run-resume"')
+    expect(src).toContain('data-action="workflow-run-pause"')
+    expect(src).toContain('data-action="workflow-run-cancel"')
+    // 查看快照、模式 chip、待开始输入都不在底栏。
+    expect(src).not.toContain('data-action="workflow-view-snapshot"')
+    expect(src).not.toContain('data-action="workflow-unattended"')
+    expect(src).not.toContain('data-action="workflow-run-start"')
+    // 运行面板自己不再渲染这条底栏（它包着消息区，排不到输入框下面）。
+    const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(panel).not.toContain('data-role="workflow-run-footer"')
+    expect(panel).not.toContain('wf-run-footer')
+  })
+
+  it('puts only the mode chip on the overview status bar, not commands or the session-list entry', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    const barStart = src.indexOf('data-role="workflow-statusbar"')
+    // 状态条模板内部还有 <template v-if=…>，按「默认视图」注释切出整块状态条。
+    const barEnd = src.indexOf('<!-- 默认视图', barStart)
+    expect(barStart).toBeGreaterThan(-1)
+    expect(barEnd).toBeGreaterThan(barStart)
+    const bar = src.slice(barStart, barEnd)
+    // 模式 chip 是状态位（不是动作按钮），现在是一颗共用子组件（概览状态条与
+    // 节点阶段条共用同一颗），data-action 落在子组件里。
+    expect(bar).toContain('<WorkflowModeChip')
+    expect(readWebFile('src/components/workflow/WorkflowModeChip.vue')).toContain('data-action="workflow-unattended"')
+    // 概览页没有输入栏，会话列表入口在底部命令栏最左侧（不在状态条上）。
+    expect(bar).not.toContain('data-action="session"')
+    expect(bar).not.toContain('workflow-session-list')
+    // 命令不在状态条上。
+    expect(bar).not.toContain('data-action="workflow-run-start"')
+    expect(bar).not.toContain('data-action="workflow-run-resume"')
+    expect(bar).not.toContain('data-action="workflow-run-pause"')
+    expect(bar).not.toContain('data-action="workflow-run-cancel"')
+    // 查看快照不在状态条上（在时间轴顶部工具行）。
+    expect(bar).not.toContain('data-action="workflow-view-snapshot"')
+  })
+
+  it('replaces the node-chat status line with the stage header', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(src).toContain('<WorkflowStageHeader')
+    // 旧的「正在与「X」对话」一行小字已经删掉（文案键也不再存在）。
+    expect(src).not.toContain('chattingWith')
+    expect(readWebFile('src/i18n/locales/zh.ts')).not.toContain('chattingWith')
+    expect(readWebFile('src/i18n/locales/en.ts')).not.toContain('chattingWith')
+    const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    // 阶段条一列 = 一个阶段，并排即并行；窄栏收成一行、点开看整条流程。
+    expect(header).toContain('wf-stage-col')
+    expect(header).toContain('wf-stage-mprogress')
+    expect(header).toMatch(/@container chat-pane \(max-width: 40rem\)/)
   })
 })

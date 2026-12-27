@@ -471,6 +471,15 @@ describe('toolCallSummary', () => {
 
 
 
+  it('never shows the compaction summary as a step summary', () => {
+    const raw = 'Summary:\nPrimary Request and Intent:\nRefactor the parser'
+    expect(toolCallSummary({
+      name: 'ContextCompaction',
+      summary: raw,
+      input: { description: raw },
+    })).toBe('')
+  })
+
   it('prefers description over file_path', () => {
     expect(toolCallSummary({
       input: { description: 'Fix bug', file_path: '/test.go' },

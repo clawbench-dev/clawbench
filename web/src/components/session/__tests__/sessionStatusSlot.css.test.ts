@@ -273,7 +273,7 @@ describe('session status slot', () => {
     expect(
       template,
       'the blocked row must render the bar WITHOUT v-running-sweep',
-    ).toMatch(/v-if="row\.status === 'pending'"\s+class="session-running-band"/)
+    ).toMatch(/v-if="row\.blocked"\s+class="session-running-band"/)
     expect(
       template,
       'the travelling comet must be the else branch',

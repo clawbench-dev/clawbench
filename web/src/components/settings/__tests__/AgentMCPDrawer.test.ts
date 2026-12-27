@@ -41,7 +41,7 @@ const i18n = createI18n({
   locale: 'zh',
   messages: {
     zh: {
-      common: { done: '完成' },
+      common: { done: '完成', close: '关闭' },
       settings: {
         items: {
           mcpAgentSection: 'MCP 服务',
@@ -69,10 +69,15 @@ const i18n = createI18n({
   },
 })
 
-function mountDrawer(agent: Record<string, unknown> | null, servers: unknown[] = [], open = true) {
+function mountDrawer(
+  agent: Record<string, unknown> | null,
+  servers: unknown[] = [],
+  open = true,
+  extra: Record<string, unknown> = {},
+) {
   mockGetServerValue.mockReturnValue(servers)
   return mount(AgentMCPDrawer, {
-    props: { agent, open },
+    props: { agent, open, ...extra },
     global: {
       plugins: [i18n],
       stubs: {
@@ -311,6 +316,27 @@ describe('AgentMCPDrawer', () => {
     )
     // x + 内置 clawbench：默认都开着
     expect(wrapper.text()).toContain('已启用 2 / 2')
+  })
+
+  // 快照页里抽屉只读：能看清单，但一个勾都点不动、也不发保存请求。
+  it('readonly: boxes are disabled and nothing is saved', async () => {
+    const wrapper = mountDrawer(
+      { id: 'agent-1', backend: 'claude', mcpServers: {} },
+      [{ name: 'x', transport: 'stdio' }],
+      true,
+      { readonly: true },
+    )
+    const list = boxes(wrapper)
+    expect(list.length).toBeGreaterThan(0)
+    expect(list.every((b) => (b.element as HTMLInputElement).disabled)).toBe(true)
+    expect(wrapper.find('[data-action="select-visible"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="clear-visible"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-action="select-visible"]').trigger('click')
+    expect(mockPatchAgentField).not.toHaveBeenCalled()
+    // 底部按钮不再是橙色的主按钮，文案改成「关闭」（只读时那颗主按钮看着像保存）
+    const done = wrapper.find('[data-action="capability-done"]')
+    expect(done.text()).toBe('关闭')
+    expect(done.classes()).not.toContain('fbtn-primary')
   })
 })
 

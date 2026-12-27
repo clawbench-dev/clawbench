@@ -1,30 +1,23 @@
-//nolint:noctx,rowserrcheck // db global and platform exec.Command calls, context not applicable; legacy store.ReadDB().Query pattern
+//nolint:noctx,rowserrcheck // db global, context not applicable; legacy store.ReadDB().Query pattern
 package portregistry
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"clawbench/internal/lanscan"
-	"clawbench/internal/platform"
 	"clawbench/internal/store"
 
+	"clawbench/internal/deviceaccess"
+	"clawbench/internal/localports"
 	"clawbench/internal/model"
 	"clawbench/internal/proxy"
 )
@@ -39,6 +32,168 @@ type Registry struct {
 	reservedPorts map[int]bool                 // Ports reverse mappings must never bind (main port, SSH port)
 	bridge        *bridgeManager               // server-bound listeners of bridge mappings (own lock — see bridge.go)
 	cancel        context.CancelFunc
+	// removeAttachHook unregisters the device-attach callback this registry
+	// installed in NewProxyRegistry; Stop calls it so a torn-down registry
+	// stops receiving attach events (and tests creating many registries do not
+	// leak hooks that keep dispatching commands to their fake bridges).
+	removeAttachHook func()
+	// services caches what each mapping's target was probed to speak
+	// ("http" / "https" / "ssh"), keyed by the probed address. Display-only
+	// metadata (and the http/https choice of the Host-rewriting reverse
+	// proxy); has its own lock so a probe (network I/O) never runs under r.mu.
+	svcMu    sync.Mutex
+	services map[string]string
+}
+
+// serviceDetector probes one address and reports what it speaks ("" = unknown).
+// Injected so tests never touch the network.
+type serviceDetector func(ctx context.Context, addr string) string
+
+var detectServiceFn serviceDetector = DetectService
+
+// SetServiceDetectorForTest swaps the service detector and returns a restore func.
+func SetServiceDetectorForTest(fn serviceDetector) func() {
+	prev := detectServiceFn
+	detectServiceFn = fn
+	return func() { detectServiceFn = prev }
+}
+
+// probeAddr is the address the server itself can dial to reach this mapping's
+// target: a forward mapping's target lives on the server's side, while a
+// reverse mapping's target lives on the peer — the server reaches it through
+// its own loopback listener for that mapping.
+func probeAddr(p *model.ForwardedPort) string {
+	host := p.Host
+	if host == "" {
+		host = bridgeBindHost
+	}
+	if p.IsReverse() {
+		host = bridgeBindHost
+		return net.JoinHostPort(host, strconv.Itoa(p.LocalPort))
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p.Port))
+}
+
+// detectOnDemand returns the cached service type for addr, probing it when it
+// has not been probed yet (or force is set). Never called with r.mu held.
+func (r *Registry) detectOnDemand(ctx context.Context, addr string, force bool) string {
+	if !force {
+		r.svcMu.Lock()
+		got, ok := r.services[addr]
+		r.svcMu.Unlock()
+		if ok {
+			return got
+		}
+	}
+	kind := detectServiceFn(ctx, addr)
+	r.svcMu.Lock()
+	r.services[addr] = kind
+	r.svcMu.Unlock()
+	return kind
+}
+
+// cachedService returns the last probe result for addr without dialing.
+// An empty result means "never probed" or "probed and unknown"; either way the
+// caller only renders the stored kind.
+func (r *Registry) cachedService(addr string) string {
+	r.svcMu.Lock()
+	defer r.svcMu.Unlock()
+	return r.services[addr]
+}
+
+// forgetService drops the cached probe result for addr, so the next detection
+// pass dials it again. Called whenever the mapping that owned that address is
+// removed or retargeted: a stale answer would otherwise pin the badge and the
+// reverse-proxy scheme to what the old target spoke.
+func (r *Registry) forgetService(addr string) {
+	if addr == "" {
+		return
+	}
+	r.svcMu.Lock()
+	delete(r.services, addr)
+	r.svcMu.Unlock()
+}
+
+// DetectProtocols probes the targets of the given mappings and returns what
+// each one speaks, keyed by localPort ("" = unknown / not a TCP target). A
+// mapping whose target was already probed reuses the cached answer unless
+// force is set. Serial mappings are never probed (a UART has no TCP endpoint).
+func (r *Registry) DetectProtocols(ctx context.Context, force bool) map[int]string {
+	ports := r.ListPorts()
+	type job struct {
+		localPort int
+		addr      string
+	}
+	jobs := make([]job, 0, len(ports))
+	for i := range ports {
+		p := &ports[i]
+		if !p.Enabled || p.Protocol == model.ProtoSerial || p.Port <= 0 {
+			continue
+		}
+		jobs = append(jobs, job{localPort: p.LocalPort, addr: probeAddr(p)})
+	}
+
+	out := make(map[int]string, len(jobs))
+	var mu sync.Mutex
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			kind := r.detectOnDemand(ctx, j.addr, force)
+			mu.Lock()
+			out[j.localPort] = kind
+			mu.Unlock()
+		}(j)
+	}
+	wg.Wait()
+	r.resyncProxySchemes()
+	return out
+}
+
+// proxySchemeFor is the scheme the server-side Host-rewriting reverse proxy
+// needs for a forward non-localhost target: https only when the target was
+// probed and answered a TLS handshake. Reads the cache only (never dials) — it
+// is called with r.mu held.
+//
+// An unprobed target is treated as plain http until DetectProtocols fills the
+// cache; that pass restarts the proxy when the answer was https.
+func (r *Registry) proxySchemeFor(addr string) string {
+	return serviceScheme(r.cachedService(addr))
+}
+
+// resyncProxySchemes restarts the Host-rewriting reverse proxy of every forward
+// non-localhost mapping whose running scheme disagrees with the freshly probed
+// answer. Called outside r.mu (it takes the lock itself).
+func (r *Registry) resyncProxySchemes() {
+	ports := r.ListPorts()
+	for i := range ports {
+		p := &ports[i]
+		if !p.Enabled || !mappingUsesHostProxy(p.Direction, p.TargetKind, p.Host) {
+			continue
+		}
+		addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+		want := r.proxySchemeFor(addr)
+		r.mu.Lock()
+		running := r.proxies[p.LocalPort]
+		var cur string
+		if running != nil {
+			cur = running.Protocol()
+		}
+		if running == nil || cur == want {
+			r.mu.Unlock()
+			continue
+		}
+		r.stopReverseProxy(p.LocalPort)
+		if err := r.startReverseProxy(p.LocalPort, p.Port, p.Host); err != nil {
+			slog.Warn("failed to resync reverse proxy after service detection",
+				slog.Int("local_port", p.LocalPort), slog.String("err", err.Error()))
+		}
+		r.mu.Unlock()
+	}
 }
 
 // allocateLocalPort finds an available local port for forwarding.
@@ -125,11 +280,16 @@ func NewProxyRegistry(selfPort int) *Registry {
 		selfPort:      selfPort,
 		reservedPorts: make(map[int]bool),
 		bridge:        newBridgeManager(),
+		services:      make(map[string]string),
 		cancel:        cancel,
 	}
 
 	// Restore persisted ports from database
 	r.loadPortsFromDB()
+
+	// A forward bridge mapping is served by the DEVICE's listener: re-issue the
+	// listen command whenever that device connects (server restart, reconnect).
+	r.removeAttachHook = deviceaccess.AddAttachHook(r.handleDeviceAttach)
 
 	slog.Info(
 		"proxy service initialized",
@@ -209,6 +369,10 @@ func (r *Registry) Stop() {
 	if r.cancel != nil {
 		r.cancel()
 	}
+	if r.removeAttachHook != nil {
+		r.removeAttachHook()
+		r.removeAttachHook = nil
+	}
 	slog.Info("proxy service stopped")
 }
 
@@ -233,6 +397,11 @@ type MappingInput struct {
 	LocalPort int
 }
 
+// entryBridge reports whether a mapping input targets a registered bridge device.
+func entryBridge(in MappingInput) bool {
+	return in.TargetKind == model.TargetKindBridge && in.DeviceID != ""
+}
+
 // normalizeMappingInput applies defaults, canonicalises enum spellings and
 // enforces the mapping rules. It returns a copy the registry can store: the
 // serial spec is cloned so later mutations by the caller cannot reach it.
@@ -248,15 +417,11 @@ func normalizeMappingInput(in MappingInput) (MappingInput, error) {
 	if in.TargetKind == model.TargetKindLocal {
 		// A local target has no bridge device.
 		in.DeviceID = ""
-	} else {
-		// A bridge mapping is always reverse: the server binds the local port
-		// and pushes the stream to the bridge device.
-		if in.Direction != model.DirectionReverse {
-			return in, fmt.Errorf("bridge mapping must be reverse, got direction %q", in.Direction)
-		}
-		if in.DeviceID == "" {
-			return in, errors.New("bridge mapping requires a device id")
-		}
+	} else if in.DeviceID == "" {
+		// A bridge mapping works in either direction:
+		//   reverse → the SERVER listens and the device dials its target;
+		//   forward → the DEVICE listens and the server dials its target.
+		return in, errors.New("bridge mapping requires a device id")
 	}
 
 	if in.Protocol == model.ProtoSerial {
@@ -328,7 +493,7 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 // bound port for a reverse one).
 //
 // Rules:
-//   - protocol is clamped to http/https/ssh/serial (model.NormalizeProtocol);
+//   - protocol is the target kind, clamped to tcp/serial (model.NormalizeProtocol);
 //   - a bridge target is always reverse and needs a device id;
 //   - a serial target is a bridge reverse mapping with a valid serial spec, and
 //     has no TCP host/port of its own (Port may be 0);
@@ -345,6 +510,12 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	in, err := normalizeMappingInput(in)
 	if err != nil {
+		return 0, err
+	}
+	// A bridge mapping can only be served by a device that exists, is not
+	// revoked and declares the capability bit this direction needs. Checked
+	// before taking r.mu (it reads the device store).
+	if err := checkBridgeDevice(in); err != nil {
 		return 0, err
 	}
 
@@ -416,16 +587,17 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 		// A reverse mapping is only live once its server-side port is bound
 		// (by the client's SSH session, or by the server for a bridge target),
 		// so it starts inactive and is driven by SetReverseBound. Forward
-		// mappings are probed from the server.
-		Active:  in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		// mappings are probed from the server; a forward BRIDGE mapping is live
+		// once the device confirms it is listening (startBridgeForwardLocked).
+		Active:  in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
 		Enabled: true,
 	}
 	r.ports[listenPort] = entry
 
-	// A bridge mapping (target = a registered bridge device) is served by the
-	// server itself: bind its loopback port now and push each connection to the
-	// device over its command channel.
+	// A bridge mapping whose far end is a device: the server listens (reverse)
+	// or asks the device to listen (forward).
 	r.startBridgeLocked(listenPort, entry)
+	r.startBridgeForwardLocked(listenPort, entry)
 
 	// For non-localhost forward targets, start an HTTP reverse proxy to rewrite
 	// the Host header. SSH tunnels are TCP-level and cannot modify HTTP
@@ -434,7 +606,7 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 	// Reverse mappings never need this (their target lives on the client), and
 	// bridge/serial mappings have no server-side target to proxy to.
 	if in.Direction == model.DirectionForward && in.TargetKind == model.TargetKindLocal && IsNonLocalhostTarget(in.Host) {
-		if err := r.startReverseProxy(listenPort, in.Port, in.Host, in.Protocol); err != nil {
+		if err := r.startReverseProxy(listenPort, in.Port, in.Host); err != nil {
 			// Log but don't fail — the port is still registered for SSH tunneling
 			slog.Warn(
 				"failed to start reverse proxy for non-localhost target",
@@ -484,9 +656,14 @@ func (r *Registry) UpdatePort(localPort int, port int, host string, name string,
 // its local port; a reverse mapping's local port is the SERVER-side bind port
 // and never moves. Changing the target never moves a reverse mapping out of
 // allowed_ports.
-func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
+func (r *Registry) UpdateMapping(localPort int, in MappingInput) error { //nolint:gocyclo // 逐字段比对并决定要不要重启监听
 	in, err := normalizeMappingInput(in)
 	if err != nil {
+		return err
+	}
+	// Same rule as registration: the target bridge must be able to serve the
+	// updated mapping (a retarget may flip the direction's capability need).
+	if err := checkBridgeDevice(in); err != nil {
 		return err
 	}
 
@@ -518,6 +695,12 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 	// down (device/protocol/serial spec may have changed) and let the new entry
 	// bind again below.
 	r.stopBridgeLocked(localPort)
+	r.stopBridgeForwardLocked(localPort, existing)
+
+	// The old target's probe result belongs to the address, not to the mapping:
+	// retargeting must re-probe (a target that was unreachable and answered
+	// nothing may now speak HTTP, and vice versa).
+	r.forgetService(probeAddr(existing))
 
 	// If localPort changed, move the entry in the map
 	if newLocalPort != localPort {
@@ -535,16 +718,17 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 		TargetKind: in.TargetKind,
 		DeviceID:   in.DeviceID,
 		Serial:     in.Serial,
-		Active:     in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		Active:     in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
 		Enabled:    true,
 	}
 	r.ports[newLocalPort] = updated
 
 	// Restart the bridge listener against the updated target.
 	r.startBridgeLocked(newLocalPort, updated)
+	r.startBridgeForwardLocked(newLocalPort, updated)
 
 	if needProxyRestart && newProxy {
-		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host, in.Protocol)
+		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host)
 	}
 
 	r.savePortToDB(updated)
@@ -621,7 +805,7 @@ func (r *Registry) RebindPort(localPort, newLocalPort int) error {
 	// The server-side Host-rewriting proxy is bound to the OLD port; move it.
 	if IsNonLocalhostTarget(entry.Host) {
 		r.stopReverseProxy(localPort)
-		if err := r.startReverseProxy(newLocalPort, entry.Port, entry.Host, entry.Protocol); err != nil {
+		if err := r.startReverseProxy(newLocalPort, entry.Port, entry.Host); err != nil {
 			slog.Warn(
 				"failed to move reverse proxy after rebind",
 				slog.Int("old_local_port", localPort),
@@ -698,8 +882,8 @@ func (r *Registry) updatedListenPort(localPort, port int, existing *model.Forwar
 // startReverseProxyAfterUpdate restarts the Host-rewriting proxy for a forward
 // mapping whose target changed. Failures are logged, not returned: the mapping
 // still works over the tunnel, just with the wrong Host header.
-func (r *Registry) startReverseProxyAfterUpdate(localPort, port int, host, protocol string) {
-	if err := r.startReverseProxy(localPort, port, host, protocol); err != nil {
+func (r *Registry) startReverseProxyAfterUpdate(localPort, port int, host string) {
+	if err := r.startReverseProxy(localPort, port, host); err != nil {
 		slog.Warn(
 			"failed to restart reverse proxy after UpdatePort",
 			slog.Int("local_port", localPort),
@@ -733,20 +917,57 @@ func (r *Registry) UnregisterPort(localPort int) error {
 	if _, exists := r.ports[localPort]; !exists {
 		return fmt.Errorf("local port %d is not registered", localPort)
 	}
-
+	p := r.ports[localPort]
 	delete(r.ports, localPort)
+
+	// The probe cache is keyed by target address, so an entry left behind here
+	// would keep reporting the removed mapping's service if the same address is
+	// mapped again later.
+	r.forgetService(probeAddr(p))
 
 	// Stop any reverse proxy running for this port
 	r.stopReverseProxy(localPort)
 
 	// A bridge mapping's loopback listener is the registry's own: close it.
 	r.stopBridgeLocked(localPort)
+	r.stopBridgeForwardLocked(localPort, p)
 
 	// Remove from database
 	r.deletePortFromDB(localPort)
 
 	slog.Info("proxy port unregistered", slog.Int("local_port", localPort))
 	return nil
+}
+
+// UnregisterPortsForDevice removes every mapping whose far end is deviceID
+// (both directions, TCP and serial) and returns the local ports it removed.
+//
+// Called when the device itself is deleted: a mapping with no device behind it
+// has nothing to serve, and a reverse bridge mapping's loopback listener would
+// otherwise stay bound — reporting the mapping active — forever.
+func (r *Registry) UnregisterPortsForDevice(deviceID string) []int {
+	removed := make([]int, 0)
+	if deviceID == "" {
+		return removed
+	}
+	r.mu.RLock()
+	targets := make([]int, 0)
+	for lp, p := range r.ports {
+		if p.IsBridge() && p.DeviceID == deviceID {
+			targets = append(targets, lp)
+		}
+	}
+	r.mu.RUnlock()
+	sort.Ints(targets)
+	for _, lp := range targets {
+		if err := r.UnregisterPort(lp); err != nil {
+			slog.Warn("failed to unregister mapping of deleted device",
+				slog.Int("local_port", lp), slog.String("device_id", deviceID), slog.String("err", err.Error()))
+			continue
+		}
+		removed = append(removed, lp)
+	}
+	return removed
 }
 
 // SetPortEnabled enables or disables an existing forwarded port.
@@ -769,9 +990,10 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 	if enabled {
 		// A bridge mapping is served by the registry's own loopback listener.
 		r.startBridgeLocked(localPort, p)
+		r.startBridgeForwardLocked(localPort, p)
 		// Restore reverse proxy for non-localhost targets (forward mappings only)
-		if !p.IsReverse() && IsNonLocalhostTarget(p.Host) {
-			if err := r.startReverseProxy(localPort, p.Port, p.Host, p.Protocol); err != nil {
+		if !p.IsReverse() && !p.IsBridge() && IsNonLocalhostTarget(p.Host) {
+			if err := r.startReverseProxy(localPort, p.Port, p.Host); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy after enabling port",
 					slog.Int("local_port", localPort),
@@ -787,6 +1009,7 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 		// listener is ours, so it is closed here (serial holds included).
 		r.stopReverseProxy(localPort)
 		r.stopBridgeLocked(localPort)
+		r.stopBridgeForwardLocked(localPort, p)
 		p.Active = false
 	}
 
@@ -833,7 +1056,13 @@ func (r *Registry) ListPorts() []model.ForwardedPort {
 
 	result := make([]model.ForwardedPort, 0, len(r.ports))
 	for _, p := range r.ports {
-		result = append(result, *p)
+		cp := *p
+		// Attach the last probe result (display only): an empty value means
+		// "not probed yet / unknown", which the UI shows as plain TCP.
+		if cp.Protocol != model.ProtoSerial && cp.Enabled && cp.Port > 0 {
+			cp.DetectedProtocol = r.cachedService(probeAddr(&cp))
+		}
+		result = append(result, cp)
 	}
 
 	// Sort by local port number for stable output
@@ -860,136 +1089,12 @@ func (r *Registry) HasReverseProxy(localPort int) bool {
 	return ok
 }
 
-// DetectedPort represents an auto-detected listening port with its protocol and process.
-type DetectedPort struct {
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`    // "http", "https", or "other" (non-HTTP like SSH)
-	ProcessName string `json:"processName"` // Name of the process listening on this port
-	ProcessArgs string `json:"processArgs"` // Partial command-line arguments
-}
-
-// detectedPortInfo is an internal type for platform-specific scan results.
-type detectedPortInfo struct {
-	Port        int
-	ProcessName string
-	ProcessArgs string
-}
-
-// TLS probe tuning. The probe target is always loopback, where a real handshake
-// completes in well under a millisecond, so these are generous by orders of
-// magnitude. They must stay short because ports that accept TCP but never speak
-// TLS (a very common shape — dev-server worker pools and ephemeral listeners)
-// burn the full handshake timeout each. A busy host can expose 100+ listening
-// ports, so a long per-port timeout multiplies straight into the request
-// latency the UI waits on.
-const (
-	// detectProbeConcurrency is the number of ports probed in parallel.
-	detectProbeConcurrency = 32
-	// detectDialTimeout bounds establishing the TCP connection.
-	detectDialTimeout = 500 * time.Millisecond
-	// detectHandshakeTimeout bounds the TLS handshake that follows.
-	detectHandshakeTimeout = 500 * time.Millisecond
-)
-
-// tlsProbe reports whether a loopback port speaks TLS. Injected so tests can
-// observe and control probing without touching the network.
-type tlsProbe func(port int) bool
-
-// detectSem bounds the TOTAL number of concurrent TLS probes across every
-// in-flight scan, not just within one request — N simultaneous
-// /api/proxy/detect calls would otherwise each fan out to the per-call worker
-// count. Mirrors thumbDecodeSem in internal/handler/file_thumb.go.
-var detectSem = make(chan struct{}, detectProbeConcurrency)
-
-// classifyPorts determines the protocol of every detected port, probing in
-// parallel with a bounded worker pool.
-//
-// Each goroutine writes only its own result[i], so no mutex is needed. Input
-// order is preserved because the index is the loop index, not completion order.
-func classifyPorts(infos []detectedPortInfo, probe tlsProbe) []DetectedPort {
-	result := make([]DetectedPort, len(infos))
-	var wg sync.WaitGroup
-
-	for i, p := range infos {
-		wg.Add(1)
-		go func(i int, p detectedPortInfo) {
-			defer wg.Done()
-			detectSem <- struct{}{}
-			defer func() { <-detectSem }()
-			result[i] = DetectedPort{
-				Port:        p.Port,
-				Protocol:    classifyPort(p.Port, p.ProcessName, probe),
-				ProcessName: p.ProcessName,
-				ProcessArgs: p.ProcessArgs,
-			}
-		}(i, p)
-	}
-
-	wg.Wait()
-	return result
-}
-
-// DetectListeningPorts returns a list of TCP ports currently in LISTEN state
-// on the server, filtered to exclude system ports and ClawBench's own port.
-// Each port is probed to determine if it speaks TLS (https).
-func (r *Registry) DetectListeningPorts() []DetectedPort {
-	var portInfos []detectedPortInfo
-
-	switch runtime.GOOS {
-	case "linux":
-		portInfos = parseProcNetTCP()
-	case "darwin":
-		portInfos = parseLsof()
-	case "windows":
-		portInfos = parseNetstat()
-	default:
-		slog.Warn("port auto-detection not supported on this OS", slog.String("os", runtime.GOOS))
-		return nil
-	}
-
-	// Filter: exclude our own port (allow all other ports including privileged ones)
-	filtered := make([]detectedPortInfo, 0, len(portInfos))
-	for _, p := range portInfos {
-		if p.Port > 0 && p.Port != r.selfPort {
-			filtered = append(filtered, p)
-		}
-	}
-
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].Port < filtered[j].Port
-	})
-
-	// Classify each port (parallel: the TLS probe dominates the scan latency)
-	return classifyPorts(filtered, detectTLS)
-}
-
-// classifyPort determines the protocol of a listening port.
-// Known non-HTTP ports (SSH, MySQL, Redis, etc.) are marked as "other"
-// since they cannot be forwarded through an HTTP proxy/browser.
-// probe is only consulted for ports that survive the known-service checks.
-//
-// The table lives in internal/lanscan and is shared with the LAN scan: both
-// answer the same question ("does this port speak HTTP?") and a port known to
-// be non-HTTP must be treated the same way on both paths.
-func classifyPort(port int, processName string, probe tlsProbe) string {
-	return lanscan.Classify(port, processName, probe)
-}
-
-// detectTLS attempts a TLS handshake to determine if a port speaks HTTPS.
-// The target is always loopback, so the timeouts stay short — see the tuning
-// constants above for why that matters.
-func detectTLS(port int) bool {
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	conn, err := net.DialTimeout("tcp", addr, detectDialTimeout)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = conn.Close() }()
-
-	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-	_ = conn.SetDeadline(time.Now().Add(detectHandshakeTimeout))
-	err = tlsConn.Handshake()
-	return err == nil
+// DetectListeningPorts returns the TCP ports currently in LISTEN state on the
+// server host, excluding ClawBench's own listening port. The detection and
+// protocol classification live in internal/localports (shared with the
+// standalone bridge's listen_ports command).
+func (r *Registry) DetectListeningPorts() []localports.DetectedPort {
+	return localports.Detect(r.selfPort)
 }
 
 // healthCheckLoop periodically checks if registered ports are still listening.
@@ -1019,6 +1124,7 @@ func (r *Registry) checkAllPorts() {
 		host      string
 		enabled   bool
 		reverse   bool
+		skipProbe bool
 	}, 0, len(r.ports))
 	for lp, p := range r.ports {
 		portList = append(portList, struct {
@@ -1027,7 +1133,8 @@ func (r *Registry) checkAllPorts() {
 			host      string
 			enabled   bool
 			reverse   bool
-		}{localPort: lp, port: p.Port, host: p.Host, enabled: p.Enabled, reverse: p.IsReverse()})
+			skipProbe bool
+		}{localPort: lp, port: p.Port, host: p.Host, enabled: p.Enabled, reverse: p.IsReverse(), skipProbe: isBridgeForward(p)})
 	}
 	r.mu.RUnlock()
 
@@ -1041,6 +1148,11 @@ func (r *Registry) checkAllPorts() {
 		// here would just connect to our own listener and always succeed. Their
 		// Active flag is driven by SetReverseBound instead.
 		if entry.reverse {
+			continue
+		}
+		// A forward BRIDGE mapping is not dial-probed either: the listener is on
+		// the device, so Active means "the device confirmed it is listening".
+		if entry.skipProbe {
 			continue
 		}
 		active := checkPortActive(entry.port, entry.host)
@@ -1079,15 +1191,27 @@ func dialPort(addr string, timeout time.Duration) bool {
 
 // portDial is the active dialer. A package var (not a field) because
 // checkPortActive is a free function called from several methods.
-var portDial portDialFunc = dialPort
+//
+// Guarded by portDialMu: the health check loop calls it from its own goroutine,
+// so a test swapping the dialer concurrently with that loop is a data race.
+var (
+	portDialMu sync.RWMutex
+	portDial   portDialFunc = dialPort
+)
 
 // SetPortDialForTest swaps the port probe's dialer and returns a restore func.
 // Tests that register non-localhost targets must use this, or they dial a
 // real (usually unreachable) address and stall the package.
 func SetPortDialForTest(fn portDialFunc) func() {
+	portDialMu.Lock()
 	prev := portDial
 	portDial = fn
-	return func() { portDial = prev }
+	portDialMu.Unlock()
+	return func() {
+		portDialMu.Lock()
+		portDial = prev
+		portDialMu.Unlock()
+	}
 }
 
 // checkPortActive attempts a TCP connection to determine if a port is listening.
@@ -1102,331 +1226,10 @@ func checkPortActive(port int, host string) bool {
 		timeout = 5 * time.Second
 	}
 	addr := net.JoinHostPort(targetHost, strconv.Itoa(port))
-	return portDial(addr, timeout)
-}
-
-// parseProcNetTCP reads /proc/net/tcp on Linux to find LISTEN sockets
-// and resolves the process name for each port.
-func parseProcNetTCP() []detectedPortInfo {
-	data, err := os.ReadFile("/proc/net/tcp")
-	if err != nil {
-		slog.Debug("failed to read /proc/net/tcp", slog.String("err", err.Error()))
-		return nil
-	}
-
-	// Parse /proc/net/tcp to get port -> inode mapping
-	portInodes := parseProcNetTCPData(string(data))
-
-	// Build inode -> process name mapping by scanning /proc/PID/fd/
-	inodeProcess := resolveInodeToProcess()
-
-	result := make([]detectedPortInfo, 0, len(portInodes))
-	for port, inode := range portInodes {
-		info := procInfo{}
-		if inode > 0 {
-			if p, ok := inodeProcess[inode]; ok {
-				info = p
-			}
-		}
-		result = append(result, detectedPortInfo{Port: port, ProcessName: info.Name, ProcessArgs: info.Args})
-	}
-
-	return result
-}
-
-// parseProcNetTCPData parses the content of /proc/net/tcp.
-// Returns a mapping of port number to socket inode for LISTEN sockets.
-func parseProcNetTCPData(data string) map[int]uint64 {
-	portInodes := make(map[int]uint64)
-	scanner := bufio.NewScanner(strings.NewReader(data))
-
-	// Skip header line
-	if !scanner.Scan() {
-		return portInodes
-	}
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-
-		// local_address:port is in field[1], e.g. "00000000:1F90"
-		localAddr := fields[1]
-		colonIdx := strings.LastIndex(localAddr, ":")
-		if colonIdx < 0 {
-			continue
-		}
-		portHex := localAddr[colonIdx+1:]
-
-		// state is in field[3], "0A" = LISTEN
-		state := fields[3]
-		if state != "0A" {
-			continue
-		}
-
-		port, err := strconv.ParseInt(portHex, 16, 32)
-		if err != nil {
-			continue
-		}
-
-		// inode is in field[9]
-		var inode uint64
-		if len(fields) > 9 {
-			inode, _ = strconv.ParseUint(fields[9], 10, 64)
-		}
-
-		portInodes[int(port)] = inode
-	}
-
-	return portInodes
-}
-
-// procInfo holds resolved process information for a PID.
-type procInfo struct {
-	Name string
-	Args string
-}
-
-// resolveInodeToProcess scans /proc/PID/fd/ to build a mapping from
-// socket inode numbers to process info.
-func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // multi-source inode resolution
-	inodeMap := make(map[uint64]procInfo)
-
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return inodeMap
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		pidStr := entry.Name()
-		// Check if directory name is a number (PID)
-		pid, err := strconv.Atoi(pidStr)
-		if err != nil || pid <= 0 {
-			continue
-		}
-
-		// Read process info from /proc/PID/cmdline
-		// cmdline uses null bytes as separators; fields: exe_path arg1 arg2 ...
-		cmdlinePath := "/proc/" + pidStr + "/cmdline"
-		cmdlineData, err := os.ReadFile(cmdlinePath)
-		if err != nil {
-			continue
-		}
-
-		// Split by null bytes
-		fields := bytes.Split(cmdlineData, []byte{0})
-		if len(fields) == 0 || len(fields[0]) == 0 {
-			continue
-		}
-
-		// First field is the executable path — extract basename
-		procName := filepath.Base(string(fields[0]))
-
-		// Remaining fields are arguments — join with space, truncate to 120 chars
-		var argsStr string
-		if len(fields) > 1 {
-			argParts := make([]string, 0, len(fields)-1)
-			for _, f := range fields[1:] {
-				if len(f) > 0 {
-					argParts = append(argParts, string(f))
-				}
-			}
-			argsStr = strings.Join(argParts, " ")
-			// Truncate long args
-			if len(argsStr) > 120 {
-				argsStr = argsStr[:120] + "…"
-			}
-		}
-
-		info := procInfo{Name: procName, Args: argsStr}
-
-		// Scan /proc/PID/fd/ for socket inodes
-		fdDir := "/proc/" + pidStr + "/fd"
-		fdEntries, err := os.ReadDir(fdDir)
-		if err != nil {
-			continue
-		}
-
-		for _, fd := range fdEntries {
-			link, err := os.Readlink(fdDir + "/" + fd.Name())
-			if err != nil {
-				continue
-			}
-			// Links look like: socket:[12345]
-			if !strings.HasPrefix(link, "socket:[") {
-				continue
-			}
-			inodeStr := strings.TrimPrefix(link, "socket:[")
-			inodeStr = strings.TrimSuffix(inodeStr, "]")
-			inode, err := strconv.ParseUint(inodeStr, 10, 64)
-			if err != nil {
-				continue
-			}
-			// Only store first process per inode (avoid overwriting with less relevant one)
-			if _, exists := inodeMap[inode]; !exists {
-				inodeMap[inode] = info
-			}
-		}
-	}
-
-	return inodeMap
-}
-
-// parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
-func parseLsof() []detectedPortInfo {
-	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
-	if err != nil {
-		slog.Debug("lsof command failed", slog.String("err", err.Error()))
-		return nil
-	}
-
-	// Map port -> process name (first process wins for dedup)
-	portProcess := make(map[int]string)
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
-	for scanner.Scan() {
-		line := scanner.Text()
-		// Lines look like: node  12345 user  23u  IPv4 ...  TCP *:5173 (LISTEN)
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		// COMMAND is field[0]
-		procName := fields[0]
-
-		if idx := strings.LastIndex(line, ":"); idx >= 0 {
-			rest := line[idx+1:]
-			// Extract port number (stop at space or paren)
-			var portStr string
-			for _, ch := range rest {
-				if ch >= '0' && ch <= '9' {
-					portStr += string(ch)
-				} else {
-					break
-				}
-			}
-			if port, err := strconv.Atoi(portStr); err == nil && port > 0 {
-				if _, exists := portProcess[port]; !exists {
-					portProcess[port] = procName
-				}
-			}
-		}
-	}
-
-	result := make([]detectedPortInfo, 0, len(portProcess))
-	for port, procName := range portProcess {
-		result = append(result, detectedPortInfo{Port: port, ProcessName: procName})
-	}
-
-	return result
-}
-
-// parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
-func parseNetstat() []detectedPortInfo {
-	cmd := exec.Command("netstat", "-ano")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
-	if err != nil {
-		slog.Debug("netstat command failed", slog.String("err", err.Error()))
-		return nil
-	}
-
-	// Map port -> PID
-	portPID := make(map[int]int)
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.Contains(line, "LISTENING") {
-			continue
-		}
-		// Lines look like:  TCP    0.0.0.0:5173          0.0.0.0:0              LISTENING       12345
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			continue
-		}
-		localAddr := fields[1]
-		colonIdx := strings.LastIndex(localAddr, ":")
-		if colonIdx < 0 {
-			continue
-		}
-		port, err := strconv.Atoi(localAddr[colonIdx+1:])
-		if err != nil || port <= 0 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[len(fields)-1])
-		if err != nil {
-			continue
-		}
-		if _, exists := portPID[port]; !exists {
-			portPID[port] = pid
-		}
-	}
-
-	// Resolve PID -> process name via tasklist
-	pidProcess := resolveWindowsPIDs(portPID)
-
-	result := make([]detectedPortInfo, 0, len(portPID))
-	for port, pid := range portPID {
-		procName := pidProcess[pid]
-		result = append(result, detectedPortInfo{Port: port, ProcessName: procName})
-	}
-
-	return result
-}
-
-// resolveWindowsPIDs uses tasklist to map PIDs to process names.
-func resolveWindowsPIDs(portPID map[int]int) map[int]string {
-	pidProcess := make(map[int]string)
-	if len(portPID) == 0 {
-		return pidProcess
-	}
-
-	// Collect unique PIDs
-	pids := make(map[int]bool)
-	for _, pid := range portPID {
-		pids[pid] = true
-	}
-
-	// Run tasklist to get process names
-	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
-	if err != nil {
-		slog.Debug("tasklist command failed", slog.String("err", err.Error()))
-		return pidProcess
-	}
-
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		// CSV format: "name.exe","12345","Console","1","12,345 K"
-		// Simple CSV parse
-		parts := strings.Split(line, ",")
-		if len(parts) < 2 {
-			continue
-		}
-		name := strings.Trim(parts[0], "\"")
-		pidStr := strings.Trim(parts[1], "\"")
-		pid, err := strconv.Atoi(pidStr)
-		if err != nil {
-			continue
-		}
-		if pids[pid] {
-			pidProcess[pid] = name
-		}
-	}
-
-	return pidProcess
+	portDialMu.RLock()
+	fn := portDial
+	portDialMu.RUnlock()
+	return fn(addr, timeout)
 }
 
 // isPortInRange checks if a port number falls within the allowed range string.
@@ -1525,7 +1328,7 @@ func (r *Registry) loadPortsFromDB() {
 		// target is on the client — and bridge/serial mappings have no
 		// server-side target to proxy to.
 		if enabled && direction == model.DirectionForward && targetKind == model.TargetKindLocal && IsNonLocalhostTarget(host) {
-			if err := r.startReverseProxy(localPort, port, host, protocol); err != nil {
+			if err := r.startReverseProxy(localPort, port, host); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy on DB load",
 					slog.Int("local_port", localPort),
@@ -1632,8 +1435,9 @@ func IsNonLocalhostTarget(host string) bool {
 // startReverseProxy creates and starts an HTTP reverse proxy for a non-localhost target.
 // The proxy listens on 127.0.0.1:{localPort} and forwards to {host}:{port},
 // rewriting the Host header to match the target.
-func (r *Registry) startReverseProxy(localPort int, targetPort int, host string, protocol string) error {
+func (r *Registry) startReverseProxy(localPort int, targetPort int, host string) error {
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(targetPort))
+	protocol := r.proxySchemeFor(targetAddr)
 	rp, err := proxy.NewReverseProxy("127.0.0.1", localPort, targetAddr, protocol)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)

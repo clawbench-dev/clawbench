@@ -75,6 +75,13 @@ type connStream struct {
 	// to grant more (stream_credit). Guarded by streams.mu: the pump goroutine
 	// and the read loop both touch it.
 	credit int
+
+	// Inbound streams (a connection accepted on a listener the server asked for)
+	// start unready: the pump waits for the server's stream_ready before moving
+	// bytes. listenPort is the port the connection arrived on (0 = dialed).
+	listenPort int
+	readyCh    chan bool
+	ready      bool
 }
 
 // streamCreditInitial is the send credit a stream starts with (design §3.3:
@@ -252,6 +259,96 @@ func (s *streams) handleData(f streamFrame) {
 	}
 }
 
+// ── inbound streams (a connection accepted on a listener the server asked for) ──
+
+// registerInbound reserves a slot for an accepted connection and announces it
+// to the server. It reports false when the stream cap is reached or the frame
+// could not be written.
+func (s *streams) registerInbound(id string, conn net.Conn, listenPort int) bool {
+	s.mu.Lock()
+	if len(s.open) >= maxBridgeStreams {
+		s.mu.Unlock()
+		return false
+	}
+	cs := &connStream{
+		id:         id,
+		conn:       conn,
+		done:       make(chan struct{}),
+		credit:     streamCreditInitial,
+		listenPort: listenPort,
+		readyCh:    make(chan bool, 1),
+	}
+	s.open[id] = cs
+	s.mu.Unlock()
+
+	if err := s.write(streamFrame{Type: frameOpen, StreamID: id, Port: listenPort}); err != nil {
+		s.drop(id)
+		return false
+	}
+	return true
+}
+
+// waitReady blocks until the server confirmed the target was dialed.
+func (s *streams) waitReady(id string, timeout time.Duration) bool {
+	s.mu.Lock()
+	cs := s.open[id]
+	s.mu.Unlock()
+	if cs == nil || cs.readyCh == nil {
+		return false
+	}
+	select {
+	case ok := <-cs.readyCh:
+		if !ok {
+			return false
+		}
+		s.mu.Lock()
+		cs.ready = true
+		s.mu.Unlock()
+		return true
+	case <-time.After(timeout):
+		return false
+	case <-cs.done:
+		return false
+	}
+}
+
+// stream returns the slot for id (nil when absent).
+func (s *streams) stream(id string) *connStream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.open[id]
+}
+
+// dropByListenPort drops every stream accepted on listenPort (listener closed).
+func (s *streams) dropByListenPort(listenPort int) {
+	s.mu.Lock()
+	var ids []string
+	for id, cs := range s.open {
+		if cs.listenPort == listenPort {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.drop(id)
+	}
+}
+
+// dropAllInbound drops every inbound stream (device socket died).
+func (s *streams) dropAllInbound() {
+	s.mu.Lock()
+	var ids []string
+	for id, cs := range s.open {
+		if cs.listenPort > 0 {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.drop(id)
+	}
+}
+
 // drop closes and forgets one stream.
 func (s *streams) drop(id string) {
 	s.mu.Lock()
@@ -284,6 +381,18 @@ func (s *streams) dispatch(ctx context.Context, f streamFrame) bool {
 			return true
 		}
 		go s.handleOpen(ctx, f)
+		return true
+	case frameReady:
+		// Server's answer to an inbound stream_open (a connection we accepted).
+		s.mu.Lock()
+		cs := s.open[f.StreamID]
+		s.mu.Unlock()
+		if cs != nil && cs.readyCh != nil {
+			select {
+			case cs.readyCh <- f.OK:
+			default:
+			}
+		}
 		return true
 	case frameData:
 		s.handleData(f)
