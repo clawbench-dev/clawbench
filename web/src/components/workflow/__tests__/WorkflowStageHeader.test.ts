@@ -134,6 +134,25 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 阶段之间的连线：<path> 必须是模板渲染出来的（scoped 样式靠 data-v 属性命中，
+  // JS 里 createElementNS 造的元素没有它，fill:none / stroke 全失效，会被填成黑块）。
+  it('renders the wires through the template so scoped styles apply', async () => {
+    const rect = { x: 0, y: 0, left: 0, top: 0, right: 80, bottom: 26, width: 80, height: 26, toJSON: () => ({}) }
+    const spy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(rect as DOMRect)
+    const w = mountHeader(makeRun())
+    await w.vm.$nextTick()
+    await w.vm.$nextTick()
+    const paths = w.findAll('.wf-stage-wires path')
+    expect(paths.length).toBe(4)
+    // 模板渲染的元素带 scoped 的 data-v 属性，scoped 样式才能命中。
+    expect(Object.keys(paths[0].attributes()).some((k) => k.startsWith('data-v-'))).toBe(true)
+    expect(paths[0].attributes('data-tone')).toBeTruthy()
+    w.unmount()
+    spy.mockRestore()
+  })
+
   // 窄栏那一行：点一下展开竖着的阶段列表（每阶段一行），再点收起。
   it('toggles the vertical stage sheet on narrow panes', async () => {
     const w = mountHeader(makeRun())

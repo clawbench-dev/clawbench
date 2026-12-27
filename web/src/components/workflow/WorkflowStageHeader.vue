@@ -17,7 +17,9 @@
 
       <div class="wf-stage-stepper">
         <div ref="trackRef" class="wf-stage-track">
-          <svg ref="wiresRef" class="wf-stage-wires" aria-hidden="true"></svg>
+          <svg ref="wiresRef" class="wf-stage-wires" aria-hidden="true">
+            <path v-for="w in wires" :key="w.key" :d="w.d" :data-tone="w.tone" />
+          </svg>
           <div v-for="col in stages.columns" :key="col.index" class="wf-stage-col">
             <component
               :is="clickable(n.nodeId) ? 'button' : 'span'"
@@ -271,9 +273,20 @@ function onChipClick(n: StageNode) {
 }
 
 // ── 阶段之间的连线（分叉 / 汇聚 / 落选分支虚线）：按真实 DOM 位置画 ──
+//
+// 线的 <path> 必须走模板（v-for）渲染：scoped 样式会给模板元素挂 data-v 属性，
+// JS 里 createElementNS 造出来的 path 拿不到那个属性，`fill: none` / `stroke`
+// 全部命中不了，SVG 默认的黑色实心填充就会把曲线填成黑块（直线近乎看不见）。
 const trackRef = ref<HTMLElement | null>(null)
 const wiresRef = ref<SVGSVGElement | null>(null)
 const sheetOpen = ref(false)
+
+interface Wire {
+  key: string
+  d: string
+  tone: string
+}
+const wires = ref<Wire[]>([])
 
 function drawWires() {
   const track = trackRef.value
@@ -284,7 +297,7 @@ function drawWires() {
   svg.setAttribute('width', String(tb.width))
   svg.setAttribute('height', String(tb.height))
   svg.setAttribute('viewBox', `0 0 ${tb.width} ${tb.height}`)
-  svg.innerHTML = ''
+  const next: Wire[] = []
   for (const e of stages.value.edges) {
     const a = track.querySelector(`[data-node-id="${e.from}"]`)
     const b = track.querySelector(`[data-node-id="${e.to}"]`)
@@ -296,11 +309,13 @@ function drawWires() {
     const x2 = rb.left - tb.left
     const y2 = rb.top + rb.height / 2 - tb.top
     const mx = Math.max(8, (x2 - x1) * 0.5)
-    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-    p.setAttribute('d', `M ${x1} ${y1} C ${x1 + mx} ${y1}, ${x2 - mx} ${y2}, ${x2} ${y2}`)
-    p.dataset.tone = e.tone
-    svg.appendChild(p)
+    next.push({
+      key: `${e.from}>${e.to}`,
+      d: `M ${x1} ${y1} C ${x1 + mx} ${y1}, ${x2 - mx} ${y2}, ${x2} ${y2}`,
+      tone: e.tone,
+    })
   }
+  wires.value = next
 }
 
 let resizeObserver: ResizeObserver | null = null
