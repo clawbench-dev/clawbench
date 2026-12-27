@@ -303,6 +303,15 @@ describe('Build output verification (Issue #328)', () => {
             //     entry-chunk source. Budget raised to measured + the same
             //     ~40KB headroom.
             //
+            //   - 2026-12-27 re-measured at 4,643,271 (+42,369 over the 12-23
+            //     number): the local main backlog since then (workflow node
+            //     session stage bar + node-view fork, todo module panel and
+            //     quote jump, settings index/sidebar rework). Preload set
+            //     unchanged (same 9 files), no new dependency; growth is the
+            //     eagerly bundled i18n pair (todo + workflow strings in both
+            //     locales) plus entry-chunk source. Budget raised to measured
+            //     + the same ~40KB headroom.
+            //
             // The headroom stays ~40KB on purpose (r1 review): raising this
             // number to whatever the build happens to weigh turns the test into
             // a rubber stamp. If it trips, re-measure and say in the commit
@@ -311,7 +320,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_640_000
+            const firstScreenThreshold = 4_684_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)

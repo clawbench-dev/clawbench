@@ -23,7 +23,9 @@ describe('desktop device channel', () => {
     expect(src).toContain('export function buildDeviceWsUrl')
     expect(src).toContain("url.searchParams.set('local_id'")
     expect(src).toContain("url.searchParams.set('capabilities'")
-    expect(src).toContain("export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan'")
+    // tcp_listen: this desktop can also bind local listeners for forward
+    // bridge mappings, so its capability string carries that bit too.
+    expect(src).toContain("export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan,tcp_listen'")
   })
 
   it('keeps the local id stable across connections', () => {
