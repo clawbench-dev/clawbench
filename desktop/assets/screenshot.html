@@ -1402,6 +1402,10 @@
           current = null
           selectedIndex = -1
           hoverIndex = -1
+          // Clearing removes every badge, so the counter goes back to 1: without
+          // this the next badge after a clear continues from the old number
+          // (undo() already resets it the same way).
+          syncNextNumber()
           cancelText()
           hidePicker()
           updateElBox()
