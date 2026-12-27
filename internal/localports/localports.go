@@ -103,10 +103,30 @@ func classifyPorts(infos []detectedPortInfo, probe tlsProbe) []DetectedPort {
 // portSource 读本机监听端口（平台原语）。换成变量只为了让测试注入假数据。
 var portSource = detectPlatformSource
 
+// 下面四个是读本机状态的原语，换成变量只为了让测试注入假数据（不碰真的 /proc 与
+// 子进程）。生产实现就是标准库的直接调用。
+var (
+	runCommand = func(name string, args ...string) ([]byte, error) {
+		cmd := exec.Command(name, args...)
+		platform.HideWindow(cmd)
+		return cmd.Output()
+	}
+	readFile = os.ReadFile
+	readDir  = os.ReadDir
+	readlink = os.Readlink
+	hostGOOS = func() string { return runtime.GOOS }
+)
+
 // detectPlatformSource reads the listening sockets from the OS's own source
 // (a warning is logged and nil returned on an unsupported platform).
 func detectPlatformSource() []detectedPortInfo {
-	switch runtime.GOOS {
+	return detectPlatformSourceFor(hostGOOS())
+}
+
+// detectPlatformSourceFor 是 detectPlatformSource 的 OS 参数化版本：真入口传
+// runtime.GOOS，测试可以传任何平台名，把三个平台的解析路径都跑到。
+func detectPlatformSourceFor(goos string) []detectedPortInfo {
+	switch goos {
 	case "linux":
 		return parseProcNetTCP()
 	case "darwin":
@@ -114,7 +134,7 @@ func detectPlatformSource() []detectedPortInfo {
 	case "windows":
 		return parseNetstat()
 	default:
-		slog.Warn("port auto-detection not supported on this OS", slog.String("os", runtime.GOOS))
+		slog.Warn("port auto-detection not supported on this OS", slog.String("os", goos))
 		return nil
 	}
 }
@@ -180,7 +200,7 @@ func detectTLS(port int) bool {
 // parseProcNetTCP reads /proc/net/tcp on Linux to find LISTEN sockets
 // and resolves the process name for each port.
 func parseProcNetTCP() []detectedPortInfo {
-	data, err := os.ReadFile("/proc/net/tcp")
+	data, err := readFile("/proc/net/tcp")
 	if err != nil {
 		slog.Debug("failed to read /proc/net/tcp", slog.String("err", err.Error()))
 		return nil
@@ -270,7 +290,7 @@ type procInfo struct {
 func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // multi-source inode resolution
 	inodeMap := make(map[uint64]procInfo)
 
-	entries, err := os.ReadDir("/proc")
+	entries, err := readDir("/proc")
 	if err != nil {
 		return inodeMap
 	}
@@ -289,7 +309,7 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 		// Read process info from /proc/PID/cmdline
 		// cmdline uses null bytes as separators; fields: exe_path arg1 arg2 ...
 		cmdlinePath := "/proc/" + pidStr + "/cmdline"
-		cmdlineData, err := os.ReadFile(cmdlinePath)
+		cmdlineData, err := readFile(cmdlinePath)
 		if err != nil {
 			continue
 		}
@@ -323,13 +343,13 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 
 		// Scan /proc/PID/fd/ for socket inodes
 		fdDir := "/proc/" + pidStr + "/fd"
-		fdEntries, err := os.ReadDir(fdDir)
+		fdEntries, err := readDir(fdDir)
 		if err != nil {
 			continue
 		}
 
 		for _, fd := range fdEntries {
-			link, err := os.Readlink(fdDir + "/" + fd.Name())
+			link, err := readlink(fdDir + "/" + fd.Name())
 			if err != nil {
 				continue
 			}
@@ -354,20 +374,20 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 }
 
 // parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
-//
-//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseLsof() []detectedPortInfo {
-	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
+	output, err := runCommand("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
 	if err != nil {
 		slog.Debug("lsof command failed", slog.String("err", err.Error()))
 		return nil
 	}
+	return parseLsofOutput(string(output))
+}
 
+// parseLsofOutput 解析 lsof 的 LISTEN 输出（每行一个监听）。
+func parseLsofOutput(output string) []detectedPortInfo {
 	// Map port -> process name (first process wins for dedup)
 	portProcess := make(map[int]string)
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
+	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
 		line := scanner.Text()
 		// Lines look like: node  12345 user  23u  IPv4 ...  TCP *:5173 (LISTEN)
@@ -406,20 +426,21 @@ func parseLsof() []detectedPortInfo {
 }
 
 // parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
-//
-//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func parseNetstat() []detectedPortInfo {
-	cmd := exec.Command("netstat", "-ano")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
+	output, err := runCommand("netstat", "-ano")
 	if err != nil {
 		slog.Debug("netstat command failed", slog.String("err", err.Error()))
 		return nil
 	}
+	return parseNetstatOutput(string(output), resolveWindowsPIDs)
+}
 
+// parseNetstatOutput 解析 netstat -ano 的 LISTENING 行，再用 resolve 把 PID
+// 换成进程名。resolve 作为参数传进来，测试可以给一张假的 PID→进程名表。
+func parseNetstatOutput(output string, resolve func(map[int]int) map[int]string) []detectedPortInfo {
 	// Map port -> PID
 	portPID := make(map[int]int)
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
+	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.Contains(line, "LISTENING") {
@@ -449,7 +470,7 @@ func parseNetstat() []detectedPortInfo {
 	}
 
 	// Resolve PID -> process name via tasklist
-	pidProcess := resolveWindowsPIDs(portPID)
+	pidProcess := resolve(portPID)
 
 	result := make([]detectedPortInfo, 0, len(portPID))
 	for port, pid := range portPID {
@@ -461,30 +482,27 @@ func parseNetstat() []detectedPortInfo {
 }
 
 // resolveWindowsPIDs uses tasklist to map PIDs to process names.
-//
-//nolint:noctx // 本机端口扫描的一次性短命令，无调用方上下文
 func resolveWindowsPIDs(portPID map[int]int) map[int]string {
-	pidProcess := make(map[int]string)
 	if len(portPID) == 0 {
-		return pidProcess
+		return map[int]string{}
 	}
-
 	// Collect unique PIDs
 	pids := make(map[int]bool)
 	for _, pid := range portPID {
 		pids[pid] = true
 	}
-
-	// Run tasklist to get process names
-	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
-	platform.HideWindow(cmd)
-	output, err := cmd.Output()
+	output, err := runCommand("tasklist", "/FO", "CSV", "/NH")
 	if err != nil {
 		slog.Debug("tasklist command failed", slog.String("err", err.Error()))
-		return pidProcess
+		return map[int]string{}
 	}
+	return parseTasklistCSV(string(output), pids)
+}
 
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
+// parseTasklistCSV 解析 tasklist /FO CSV /NH 的输出，只留下 pids 里要的进程。
+func parseTasklistCSV(output string, pids map[int]bool) map[int]string {
+	pidProcess := make(map[int]string)
+	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		// CSV format: "name.exe","12345","Console","1","12,345 K"
