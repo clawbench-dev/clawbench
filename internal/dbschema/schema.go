@@ -548,6 +548,7 @@ CREATE TABLE IF NOT EXISTS harnesses (
 	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
 	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
 	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	tool_budgets TEXT NOT NULL DEFAULT '{}',  -- per-turn tool budgets (see model.ToolBudgets)
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

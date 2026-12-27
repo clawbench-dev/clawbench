@@ -60,6 +60,16 @@ type Harness struct {
 	ACPDeleteConfirmed int    `json:"-"`
 	ACPForkProbed      int    `json:"-"`
 	ACPForkConfirmed   int    `json:"-"`
+
+	// ToolBudgets is the per-turn budget set for the built-in backend's tools
+	// (rounds, tool calls, sub-agents, concurrency, per-command timeout).
+	//
+	// These live on the HARNESS, not on one agent: the concurrency cap is the
+	// model endpoint's rate limit and the timeout is the machine's, so every
+	// expert running on the same harness shares them. The capability switches
+	// (fs.read / fs.write / exec) and the work-dir fence stay on the agent —
+	// those are that expert's safety boundary (see model.ToolPolicy).
+	ToolBudgets ToolBudgets `json:"toolBudgets"`
 }
 
 // harnesses are the in-memory harness set. Read through the accessors below;
@@ -283,7 +293,8 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 		       acp_config_options, acp_extra_config_options,
 		       acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 		       acp_delete_session_probed, acp_delete_session_confirmed,
-		       acp_fork_session_probed, acp_fork_session_confirmed
+		       acp_fork_session_probed, acp_fork_session_confirmed,
+		       tool_budgets
 		FROM harnesses ORDER BY id
 	`)
 	if err != nil {
@@ -294,7 +305,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 	var list []*Harness
 	for rows.Next() {
 		h := &Harness{}
-		var modelsJSON, levelsJSON string
+		var modelsJSON, levelsJSON, budgetsJSON string
 		var detected, autoDetected, initialized int
 		if err := rows.Scan(&h.ID, &h.Vendor, &h.Name, &h.AcpCommand,
 			&detected,
@@ -302,10 +313,12 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 			&h.ACPAvailableModes, &h.ACPEffortsByModel, &h.ACPAvailableCmds,
 			&h.ACPAvailableModels, &initialized, &h.ACPConfigOptions, &h.ACPExtraOptions,
 			&h.ACPMCPHTTP, &h.ACPMCPSession, &h.ACPLoadSession, &h.ACPListSessions,
-			&h.ACPDeleteProbed, &h.ACPDeleteConfirmed, &h.ACPForkProbed, &h.ACPForkConfirmed); err != nil {
+			&h.ACPDeleteProbed, &h.ACPDeleteConfirmed, &h.ACPForkProbed, &h.ACPForkConfirmed,
+			&budgetsJSON); err != nil {
 			slog.Warn("scan harness row failed", "error", err)
 			continue
 		}
+		h.ToolBudgets = DecodeToolBudgets(budgetsJSON)
 		h.Detected = detected == 1
 		h.ModelsAutoDetected = autoDetected == 1
 		h.ACPInitialized = initialized == 1
@@ -360,6 +373,10 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 	if h.ACPInitialized {
 		init = 1
 	}
+	budgetsJSON, err := EncodeToolBudgets(h.ToolBudgets)
+	if err != nil {
+		return err
+	}
 
 	_, err = db.Exec(`
 		INSERT INTO harnesses (id, vendor, name, acp_command, detected,
@@ -369,8 +386,9 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_config_options, acp_extra_config_options,
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
-			acp_fork_session_probed, acp_fork_session_confirmed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			acp_fork_session_probed, acp_fork_session_confirmed,
+			tool_budgets)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			vendor = excluded.vendor,
 			name = excluded.name,
@@ -394,6 +412,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_delete_session_confirmed = excluded.acp_delete_session_confirmed,
 			acp_fork_session_probed = excluded.acp_fork_session_probed,
 			acp_fork_session_confirmed = excluded.acp_fork_session_confirmed,
+			tool_budgets = excluded.tool_budgets,
 			updated_at = CURRENT_TIMESTAMP`,
 		h.ID, h.Vendor, h.Name, h.AcpCommand, detected,
 		string(modelsJSON), autoDetected, string(levelsJSON),
@@ -401,7 +420,8 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 		orJSON(h.ACPAvailableCmds, "[]"), orJSON(h.ACPAvailableModels, "[]"), init,
 		h.ACPConfigOptions, orJSON(h.ACPExtraOptions, "{}"),
 		h.ACPMCPHTTP, h.ACPMCPSession, h.ACPLoadSession, h.ACPListSessions,
-		h.ACPDeleteProbed, h.ACPDeleteConfirmed, h.ACPForkProbed, h.ACPForkConfirmed)
+		h.ACPDeleteProbed, h.ACPDeleteConfirmed, h.ACPForkProbed, h.ACPForkConfirmed,
+		budgetsJSON)
 	return err
 }
 

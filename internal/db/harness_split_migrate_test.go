@@ -72,7 +72,8 @@ func setupHarnessSplitDB(t *testing.T) *sql.DB {
 			acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,
 			acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
 			acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
-			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0
+			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+			tool_budgets TEXT NOT NULL DEFAULT '{}'
 		);
 	`)
 	require.NoError(t, err)
@@ -187,7 +188,8 @@ func TestHarnessSplit_ToleratesMissingCapabilityColumns(t *testing.T) {
 			acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,
 			acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
 			acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
-			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0
+			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+			tool_budgets TEXT NOT NULL DEFAULT '{}'
 		);
 	`)
 	require.NoError(t, err)

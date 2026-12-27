@@ -163,6 +163,14 @@ describe('the CDP driver is wired end to end', () => {
     expect(src).toContain("sendCommand('Page.enable')")
   })
 
+  it('Network.enable is sent on attach, or the request list is always empty', () => {
+    // Same failure mode as Page.enable: without Network.enable no Network.*
+    // events arrive and browser_network_requests always answers "nothing
+    // recorded yet", which reads like a page with no requests.
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain("sendCommand('Network.enable')")
+  })
+
   it('a dialog raised mid-action ends the action instead of hanging', () => {
     // mouseReleased does not return until the dialog is answered, so the action
     // must be raced against the dialog event.

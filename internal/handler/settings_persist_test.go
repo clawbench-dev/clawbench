@@ -1049,3 +1049,39 @@ func TestPersist_ChatCompactionRejectsBadSentinel(t *testing.T) {
 	w := callHandler(ServeConfig, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
+
+// TestPersist_ChatCompactionExplicitFalseOnly pins that PATCHing only
+// `enabled:false` (knobs left at 0) turns compaction off — the snapshot must
+// read as configured, not as "never configured".
+func TestPersist_ChatCompactionExplicitFalseOnly(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	patchAndReadConfig(t, `{"chat":{"compaction":{"enabled":false}}}`)
+	snap := model.CompactionSettingsSnapshot()
+	assert.False(t, snap.Enabled)
+	assert.True(t, snap.Configured(), "an explicit enabled:false must be configured")
+}
+
+// TestPersist_ChatCompactionRejectsWrongTypes guards the patch validator: a
+// non-bool enabled and non-number knobs are rejected with 400.
+func TestPersist_ChatCompactionRejectsWrongTypes(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	for _, body := range []string{
+		`{"chat":{"compaction":{"enabled":"no"}}}`,
+		`{"chat":{"compaction":{"reserve_tokens":"8000"}}}`,
+		`{"chat":{"compaction":{"keep_recent_tokens":true}}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		withAuthCookie(req, model.SessionToken)
+		w := callHandler(ServeConfig, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "body %s", body)
+	}
+}

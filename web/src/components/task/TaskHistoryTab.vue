@@ -83,6 +83,16 @@
         <LoadingIndicator size="sm" inline />
         <span>{{ t('common.loading') }}</span>
       </div>
+      <!-- Append failure: the rows already loaded stay put and only this footer
+           changes. The sentinel stays disarmed while loadMoreError is set (see
+           the watch below), so the retry button is the only way forward —
+           otherwise the still-visible sentinel would re-fire load-more in a loop. -->
+      <div v-else-if="loadMoreError" class="history-load-more-error">
+        <span>{{ loadMoreError }}</span>
+        <button type="button" class="history-load-more-retry" @click="retryLoadMoreExecutions()">
+          {{ t('common.retry') }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -121,12 +131,14 @@ const {
   loading,
   loadingMore,
   hasMore,
+  loadMoreError,
   allExecutions,
   isRunning,
   isScriptPhase,
   isJustCompleted,
   loadExecutions,
   loadMoreExecutions,
+  retryLoadMoreExecutions,
   loadRunningStatus,
   cancelExecution,
   deleteExecution,
@@ -316,6 +328,27 @@ watch(() => props.scrollRoot?.value, () => {
     nextTick(setupObserver)
   }
 })
+
+// The sentinel disarms itself on every trigger (see useInfiniteScroll), so
+// without re-arming here the list only ever paginates ONCE — the observer was
+// armed at task change / scroll-root change and never again, so appending a
+// page did not re-arm it and scrolling to the bottom a second time did
+// nothing. Re-arm whenever the list grows or a load-more finishes; arm()
+// rebuilds the observer, which immediately reports the sentinel as
+// intersecting when it is still in view, so a short list keeps filling.
+// A failed append must NOT re-arm (the sentinel is still in view → infinite
+// retry): disarm instead, and the footer's retry button is the way forward.
+watch(
+  () => [allExecutions.value.length, hasMore.value, loadingMore.value, loadMoreError.value],
+  () => {
+    if (!props.task?.id) return
+    if (!hasMore.value || loadMoreError.value) {
+      teardownObserver()
+      return
+    }
+    nextTick(setupObserver)
+  },
+)
 
 onUnmounted(() => {
   if (unsubscribeTaskUpdate) {
@@ -712,5 +745,25 @@ defineExpose({
   padding: var(--space-4);
   color: var(--text-muted, #9ca3af);
   font-size: var(--font-size-sm);
+}
+
+.history-load-more-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  color: var(--color-red, var(--text-muted));
+  font-size: var(--font-size-sm);
+}
+
+.history-load-more-retry {
+  padding: 0 var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent-color);
+  font: inherit;
+  cursor: pointer;
 }
 </style>

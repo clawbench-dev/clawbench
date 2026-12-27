@@ -14,10 +14,25 @@
  */
 import { ipcMain, webContents, type WebContents } from 'electron'
 import type { BrowserAction, BrowserActionOutcome } from './browserDriverPolicy'
-import { waitForTarget } from './browserDriverPolicy'
+import {
+  clipBody,
+  cookieDomainMatches,
+  cookieQueryHost,
+  failRequest,
+  finishRequest,
+  formatCookies,
+  formatNetwork,
+  recordRequest,
+  recordResponse,
+  validNetworkIndex,
+  waitForTarget,
+} from './browserDriverPolicy'
 import { record } from './clientLog'
 
 const TAG = 'BrowserDriver'
+
+/** One network request the page made (filled from the Network CDP domain). */
+type NetworkEntry = import('./browserDriverPolicy').NetworkEntry
 
 /** One guest webContents we are attached to. */
 interface Session {
@@ -37,6 +52,10 @@ interface Session {
   onDialog?: (d: { type: string; message: string }) => void
   /** attach 时开的 CDP 域（Page.enable 等）什么时候就绪。 */
   ready: Promise<void>
+  /** 抓到的网络请求（Network 域，最多留最近 200 条，见 NETWORK_MAX）。 */
+  network: NetworkEntry[]
+  /** Network.enable 开成功了没（没开起来时网络工具直接报不可用，别让模型反复重试）。 */
+  networkEnabled: boolean
 }
 
 const sessions = new Map<number, Session>()
@@ -66,10 +85,24 @@ export function attach(id: number): boolean {
   }
   const session: Session = {
     wc,
-    // 开 Page 域：不开的话 `Page.javascriptDialogOpening` 这类事件根本不会
-    // 发过来（实测：弹窗开着，我们这边什么都不知道，动作一直挂到超时）。
-    ready: wc.debugger.sendCommand('Page.enable').then(() => undefined),
+    network: [],
+    networkEnabled: true,
+    ready: Promise.resolve(),
   }
+  // 开 Page 域：不开的话 `Page.javascriptDialogOpening` 这类事件根本不会
+  // 发过来（实测：弹窗开着，我们这边什么都不知道，动作一直挂到超时）。
+  // 同时开 Network 域：网络请求列表 / 单条详情（browser_network_requests）
+  // 靠它的 Network.requestWillBeSent / responseReceived / loadingFinished 事件。
+  session.ready = Promise.all([
+    wc.debugger.sendCommand('Page.enable'),
+    wc.debugger.sendCommand('Network.enable').catch((err) => {
+      // 网络域开不起来（老 Electron / 被别的调试器占了）：不拖垮其它动作，
+      // 但要把 networkEnabled 置假——之后网络工具直接报不可用，而不是回
+      // 一句「还没抓到网络请求」让模型反复重试。
+      session.networkEnabled = false
+      record('W', TAG, `Network.enable failed for ${id}: ${String(err)}`)
+    }),
+  ]).then(() => undefined)
   sessions.set(id, session)
   wc.debugger.on('message', (_event, method, params) => {
     // The page is blocked on this dialog until somebody answers it. Recording
@@ -81,6 +114,10 @@ export function attach(id: number): boolean {
       session.onDialog?.(d)
     }
     if (method === 'Page.javascriptDialogClosed') session.dialog = undefined
+    if (method === 'Network.requestWillBeSent') recordRequest(session, params)
+    if (method === 'Network.responseReceived') recordResponse(session, params)
+    if (method === 'Network.loadingFinished') finishRequest(session, params)
+    if (method === 'Network.loadingFailed') failRequest(session, params)
   })
   wc.debugger.on('detach', () => sessions.delete(id))
   return true
@@ -129,6 +166,88 @@ async function evaluate<T>(id: number, expression: string, awaitPromise = true):
   })) as { result?: { value?: T }; exceptionDetails?: { text?: string } }
   if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || '页面脚本执行出错')
   return res.result?.value as T
+}
+
+// ── 网络请求（Network 域） ───────────────────────────────────────────────
+//
+// 状态机在 browserDriverPolicy.ts（纯函数，有单测）；这里只负责把 CDP 事件
+// 交给它、把结果排成给模型看的文字。
+
+/** 一条请求的详情：请求头、响应头、响应体（截到 4000 字，带截断说明）。 */
+async function networkDetail(id: number, index: number): Promise<BrowserActionOutcome> {
+  const s = sessions.get(id)
+  if (!s) return { ok: false, text: '', error: '浏览器页签还没准备好' }
+  if (!s.networkEnabled) {
+    return { ok: false, text: '', error: '这台客户端的网络请求抓取不可用（CDP 的 Network 域没开起来）' }
+  }
+  const idx = validNetworkIndex(index)
+  if (idx === null) {
+    return { ok: false, text: '', error: 'index 必须是 1 起的整数（先用 browser_network_requests 看编号）' }
+  }
+  const e = s.network[idx - 1]
+  if (!e) {
+    return { ok: false, text: '', error: `没有编号为 #${idx} 的请求（先用 browser_network_requests 看看有哪些）` }
+  }
+  const parts: string[] = [
+    `#${idx} ${e.method} ${e.url}`,
+    `status: ${e.failed ? (e.failed === '(canceled)' ? '(canceled)' : 'FAILED ' + e.failed) : e.status === undefined ? '(pending)' : e.status}`,
+  ]
+  if (e.mimeType) parts.push(`content-type: ${e.mimeType}`)
+  const reqHeaders = Object.entries(e.requestHeaders)
+  if (reqHeaders.length) parts.push('request headers:', ...reqHeaders.map(([k, v]) => `  ${k}: ${v}`))
+  const resHeaders = Object.entries(e.responseHeaders)
+  if (resHeaders.length) parts.push('response headers:', ...resHeaders.map(([k, v]) => `  ${k}: ${v}`))
+  if (e.finished && !e.failed) {
+    try {
+      const body = (await send(id, 'Network.getResponseBody', { requestId: e.id })) as { body?: string; base64Encoded?: boolean }
+      if (body?.body) {
+        const text = body.base64Encoded ? '(二进制内容，未展示)' : clipBody(body.body)
+        parts.push('response body:', text)
+      }
+    } catch {
+      // 响应体拿不到（已被浏览器回收 / 重定向）：头信息已经够看了。
+    }
+  }
+  return { ok: true, text: parts.join('\n'), error: '' }
+}
+
+/**
+ * 读浏览器分区自己的 Cookie（含 HttpOnly）。
+ *
+ * 为什么要在主进程读：页面里的 `document.cookie` 读不到 HttpOnly，而登录
+ * 会话几乎都带 HttpOnly。`wc.session` 就是浏览器页签所在的存储分区
+ * （`persist:clawbench-browser`），不是 ClawBench 自己的会话——隔离照旧。
+ */
+async function readCookies(id: number, domain?: string): Promise<BrowserActionOutcome> {
+  const s = sessions.get(id)
+  if (!s) return { ok: false, text: '', error: '浏览器页签还没准备好' }
+  let url = ''
+  try {
+    url = s.wc.getURL()
+  } catch {
+    url = ''
+  }
+  // 只取当前站点的 Cookie。非 http(s) 页面（about:blank、chrome-error://、空）
+  // 时直接拒绝：`cookies.get({})` 会返回整个分区所有站点的 Cookie，不能那么干。
+  // 按域名查（不是按整条 URL）：cookies.get({url}) 会按 path 再过滤，path 是
+  // /admin 的同站 Cookie 在 /app 页面就看不到，模型会误以为站点没有它。
+  const host = cookieQueryHost(url)
+  if (!host) {
+    return {
+      ok: false, text: '',
+      error: '当前页面不是 http/https 页面，没有可读的站点 Cookie（先用 browser_navigate 打开要看的页面）',
+    }
+  }
+  let cookies = await s.wc.session.cookies.get({ domain: host })
+  // cookies.get({domain}) 按 Electron 的口径会带子域；再按同一规则收一遍，
+  // 只留真正属于这个站点（含其父域 / 子域）的。
+  cookies = cookies.filter((c) => cookieDomainMatches(c.domain, host))
+  if (domain) cookies = cookies.filter((c) => cookieDomainMatches(c.domain, domain))
+  if (!cookies.length) {
+    const what = domain ? `匹配 ${domain} 的 Cookie` : 'Cookie'
+    return { ok: true, text: `（当前页面这个站点没有${what}）`, error: '' }
+  }
+  return { ok: true, text: formatCookies(cookies), error: '' }
 }
 
 /** What the ref lookup script reports about one element. */
@@ -494,6 +613,17 @@ async function runActionInner(
         }
         return { ok: true, text: res.ref || '', error: '' }
       }
+      case 'cookies':
+        return readCookies(id, action.domain)
+      case 'network': {
+        const s = sessions.get(id)
+        if (s && !s.networkEnabled) {
+          return { ok: false, text: '', error: '这台客户端的网络请求抓取不可用（CDP 的 Network 域没开起来）' }
+        }
+        return { ok: true, text: formatNetwork(s?.network ?? []), error: '' }
+      }
+      case 'network_detail':
+        return networkDetail(id, action.index)
       case 'evaluate': {
         // 脚本由渲染层拼好（evaluateScript）：它自己把结果转成 {ok,text,error}
         // 并处理「序列化不了 / 太长 / DOM 节点」这些事，这里只负责跑。

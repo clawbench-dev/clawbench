@@ -308,17 +308,56 @@ func TestAnthropic_ErrorWithoutMessage(t *testing.T) {
 }
 
 // TestAnthropic_BodyWithoutTerminatorIsSuccess pins the gateway quirk this client
-// tolerates: some send no message_stop and just close the connection. Anything
-// that arrived is a complete-enough answer.
+// tolerates: some send no message_stop and just close the connection. A
+// stop_reason on message_delta means the reply finished normally, so it is a
+// complete answer.
 func TestAnthropic_BodyWithoutTerminatorIsSuccess(t *testing.T) {
 	srv := sseServer(t, []string{
-		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"cut"}}`,
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"done"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
 	})
 	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "m"})
 	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
 	events := collectEvents(t, ch)
 	if got := lastEvent(t, events).Kind; got != KindDone {
-		t.Fatalf("a body that ended after content must terminate as done, got %v", got)
+		t.Fatalf("a body that ended after a stop_reason must terminate as done, got %v", got)
+	}
+}
+
+// TestAnthropic_BodyWithoutTerminatorOrStopReasonIsIncomplete pins the other
+// half: content arrived, but neither message_stop nor a stop_reason did — the
+// body was cut off mid-stream and must be reported as incomplete (like the
+// OpenAI / Responses clients report their cut-off streams).
+func TestAnthropic_BodyWithoutTerminatorOrStopReasonIsIncomplete(t *testing.T) {
+	srv := sseServer(t, []string{
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"cut"}}`,
+	})
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	last := lastEvent(t, collectEvents(t, ch))
+	if last.Kind != KindError || !errors.Is(last.Err, ErrIncomplete) {
+		t.Fatalf("expected ErrIncomplete, got %v / %v", last.Kind, last.Err)
+	}
+}
+
+// TestAnthropic_ReadErrorIsIncomplete pins that a scanner read failure carries
+// ErrIncomplete (the other two protocols wrap it too), so a retrying caller
+// treats the dropped connection as a repeatable failure.
+func TestAnthropic_ReadErrorIsIncomplete(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		_, _ = io.WriteString(w, "data: "+strings.Repeat("x", maxSSELineBytes+1)+"\n\n")
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	last := lastEvent(t, collectEvents(t, ch))
+	if last.Kind != KindError || !errors.Is(last.Err, ErrIncomplete) {
+		t.Fatalf("a read error must be ErrIncomplete, got %v / %v", last.Kind, last.Err)
 	}
 }
 

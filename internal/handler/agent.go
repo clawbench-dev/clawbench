@@ -1466,6 +1466,11 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
+		// The per-turn budgets moved to the harness (PATCH /api/harnesses
+		// tool_budgets): an expert keeps only its capability grant and the
+		// work-dir fence. Whatever the body carries in the budget fields is
+		// dropped here so there is exactly one place they can come from.
+		policy = policy.WithBudgets(model.ToolBudgets{})
 		normalized := policy.Normalized()
 		ap.ToolPolicy = &normalized
 		// The three allow bits are app-owned until the user changes them. Only

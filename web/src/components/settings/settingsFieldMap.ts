@@ -349,6 +349,12 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // environment (see issue #619). 全局一个开关，与具体哪个框架无关。
   harnesses: [
     { type: 'item', spec: { labelKey: 'settings.items.agentEnvInherit', descriptionKey: 'settings.items.agentEnvInheritDesc', key: 'shell_env.inherit', type: 'switch', source: 'server', sectionHeader: 'settings.items.agentEnvSection' } },
+    // 内置专家的上下文压缩：只在 ClawBench Agent（builtin 框架）的详情页里显示，
+    // 因为它调的是这个后端自己的引擎（外部 CLI 框架自己管压缩，这几项对它没有意义）。
+    // 三个都落在 chat.compaction.*，后两行跟着开关置灰。
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionEnabled', descriptionKey: 'settings.items.chatCompactionEnabledDesc', key: 'chat.compaction.enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.harnessCompactionSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionReserveTokens', descriptionKey: 'settings.items.chatCompactionReserveTokensDesc', key: 'chat.compaction.reserve_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.harnessCompactionSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionKeepRecentTokens', descriptionKey: 'settings.items.chatCompactionKeepRecentTokensDesc', key: 'chat.compaction.keep_recent_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.harnessCompactionSection' } },
   ],
   agents: [],
   // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own
@@ -385,11 +391,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // is drawn.
     { type: 'item', spec: { labelKey: 'settings.items.chatSystemPromptInterval', descriptionKey: 'settings.items.chatSystemPromptIntervalDesc', key: 'chat.system_prompt_interval', type: 'number', source: 'server', sectionHeader: 'settings.items.chatContextSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatForkContextBudget', descriptionKey: 'settings.items.chatForkContextBudgetDesc', key: 'chat.fork_context_budget', type: 'number', source: 'server', min: 1000, sectionHeader: 'settings.items.chatContextSection' } },
-    // 内置专家的上下文压缩：开关 + 两个旋钮（与 pi 的 compaction 设置同形）。
-    // 三个都落在 chat.compaction.*，后两行跟着开关置灰。
-    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionEnabled', descriptionKey: 'settings.items.chatCompactionEnabledDesc', key: 'chat.compaction.enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.chatContextSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionReserveTokens', descriptionKey: 'settings.items.chatCompactionReserveTokensDesc', key: 'chat.compaction.reserve_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.chatContextSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionKeepRecentTokens', descriptionKey: 'settings.items.chatCompactionKeepRecentTokensDesc', key: 'chat.compaction.keep_recent_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.chatContextSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatRecommendEnabled', descriptionKey: 'settings.items.chatRecommendEnabledDesc', key: 'chat.recommend_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.recommendSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatRecommendContextMessages', descriptionKey: 'settings.items.chatRecommendContextMessagesDesc', key: 'chat.recommend_context_messages', type: 'number', source: 'server', min: 0, max: 20, disableUnless: { key: 'chat.recommend_enabled', value: true }, sectionHeader: 'settings.items.recommendSectionHeader' } },
     // The AI-summary jump belongs to the 推荐回复 card. It must stay contiguous

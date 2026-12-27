@@ -741,6 +741,10 @@ async function runCommand(
       }
       case 'dialog':
         return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗）' }
+      case 'cookies':
+      case 'network_requests':
+      case 'network_request':
+        return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上读不到浏览器的 Cookie 与网络请求）' }
       case 'evaluate': {
         // 安卓（与回退路径）：页面里同步跑。拿不到 Promise 的结果，所以脚本
         // 里碰到 thenable 会自己回一句「只支持同步脚本」，不返回一个 {} 骗模型。
@@ -920,6 +924,25 @@ async function runDesktopSwitch(
         kind: 'evaluate',
         expression: evaluateScript(text('function'), text('ref'), { awaitPromise: true }),
       })
+      if (!r.ok) return r
+      return { ok: true, text: r.text, error: '' }
+    }
+    case 'cookies': {
+      const r = await runViaDriver(webview, { kind: 'cookies', domain: text('domain') || undefined })
+      if (!r.ok) return r
+      return { ok: true, text: r.text, error: '' }
+    }
+    case 'network_requests': {
+      const r = await runViaDriver(webview, { kind: 'network' })
+      if (!r.ok) return r
+      return { ok: true, text: r.text, error: '' }
+    }
+    case 'network_request': {
+      const raw = args.index
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+        return { ok: false, text: '', error: '要传 index（browser_network_requests 里列出的 1 起整数编号）' }
+      }
+      const r = await runViaDriver(webview, { kind: 'network_detail', index: raw })
       if (!r.ok) return r
       return { ok: true, text: r.text, error: '' }
     }

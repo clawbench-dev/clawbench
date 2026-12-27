@@ -606,6 +606,63 @@ describe('useGitHistoryView — loadMoreCommits', () => {
     expect(mockGitFetch).toHaveBeenCalledWith('/api/git/project-history?skip=1')
     expect(v.hasLoadedMore.value).toBe(true)
   })
+
+  it('sets loadMoreError on a non-ok response and keeps hasMore true', async () => {
+    mockGitFetch.mockResolvedValue({ ok: false, json: () => Promise.resolve({ error: 'boom' }) })
+    const v = setup()
+    v.commits.value = [{ sha: 'a', msg: 'A', date: '', author: '' }]
+    v.hasMore.value = true
+    v.isGit.value = true
+
+    await v.loadMoreCommits()
+
+    expect(v.loadMoreError.value).toBe('git.history.loadMoreError')
+    expect(v.hasMore.value).toBe(true)
+    expect(v.loadingMore.value).toBe(false)
+    expect(v.commits.value).toHaveLength(1)
+  })
+
+  it('sets loadMoreError when the request throws', async () => {
+    mockGitFetch.mockRejectedValue(new Error('network down'))
+    const v = setup()
+    v.commits.value = [{ sha: 'a', msg: 'A', date: '', author: '' }]
+    v.hasMore.value = true
+    v.isGit.value = true
+
+    await v.loadMoreCommits()
+
+    expect(v.loadMoreError.value).toBe('git.history.loadMoreError')
+    expect(v.hasMore.value).toBe(true)
+    expect(v.loadingMore.value).toBe(false)
+  })
+
+  it('clears loadMoreError after a successful page and on retry', async () => {
+    const v = setup()
+    v.commits.value = [{ sha: 'a', msg: 'A', date: '', author: '' }]
+    v.hasMore.value = true
+    v.isGit.value = true
+
+    mockGitFetch.mockResolvedValue({ ok: false, json: () => Promise.resolve({}) })
+    await v.loadMoreCommits()
+    expect(v.loadMoreError.value).not.toBe('')
+
+    mockGitFetch.mockResolvedValue(okJson({ commits: [{ sha: 'b', msg: 'B', date: '', author: '' }], hasMore: true }))
+    await v.retryLoadMore()
+
+    expect(v.loadMoreError.value).toBe('')
+    expect(v.commits.value.map(c => c.sha)).toEqual(['a', 'b'])
+    expect(v.hasMore.value).toBe(true)
+  })
+
+  it('clears loadMoreError on a full reload', async () => {
+    const v = setup()
+    v.loadMoreError.value = 'stale'
+    mockGitFetch.mockResolvedValue(okJson({ isGit: true, commits: [], hasMore: false }))
+
+    await v.loadProjectHistory()
+
+    expect(v.loadMoreError.value).toBe('')
+  })
 })
 
 describe('useGitHistoryView — onSearch', () => {

@@ -582,6 +582,9 @@ type anStreamState struct {
 	responseModel string
 	// stopReason arrives on message_delta, one event before message_stop.
 	stopReason string
+	// sawStop records that the message_stop terminator was received, so
+	// finish() can tell a gateway that closes without one from a real cutoff.
+	sawStop bool
 }
 
 func newAnStreamState() *anStreamState {
@@ -616,7 +619,10 @@ func (c *anthropicClient) readStream(ctx context.Context, body io.Reader, ch cha
 	}
 
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
-		emitTerminal(ctx, ch, fmt.Errorf("anthropic: read stream: %w", err))
+		// A read error is a dropped connection mid-stream: mark it ErrIncomplete
+		// so a caller that may repeat the call (a one-off summary) retries it,
+		// the same way openai.go / responses.go treat theirs.
+		emitTerminal(ctx, ch, fmt.Errorf("anthropic: read stream: %w: %w", err, ErrIncomplete))
 		return
 	}
 	// The body ended without message_stop. Treat it as success if anything
@@ -645,6 +651,7 @@ func (st *anStreamState) handle(ctx context.Context, ch chan<- Event, ev anStrea
 		return false, true
 
 	case "message_stop":
+		st.sawStop = true
 		if st.stopReason == "max_tokens" {
 			// The reply was cut off at the output cap. Reported before the
 			// empty-stream check for the same reason as the OpenAI client:
@@ -792,9 +799,18 @@ func (st *anStreamState) messageDelta(ctx context.Context, ch chan<- Event, ev a
 
 // finish emits the terminal event for a stream that ended: success when
 // anything arrived, ErrNoOutput otherwise.
+//
+// Some gateways close the connection instead of sending message_stop. That is
+// still a complete reply if message_delta carried a stop_reason; with neither
+// the terminator nor a stop_reason the body was cut off mid-stream, which is
+// ErrIncomplete (openai.go / responses.go report theirs the same way).
 func (st *anStreamState) finish(ctx context.Context, ch chan<- Event) {
 	if !st.sawAny {
 		emitTerminal(ctx, ch, ErrNoOutput)
+		return
+	}
+	if !st.sawStop && st.stopReason == "" {
+		emitTerminal(ctx, ch, fmt.Errorf("anthropic: stream ended before message_stop; %w", ErrIncomplete))
 		return
 	}
 	emitTerminal(ctx, ch, nil)

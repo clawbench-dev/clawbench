@@ -35,6 +35,18 @@ export interface HarnessRecord {
   loginHint?: string
   loginCmd?: string
   supportsQrLogin?: boolean
+  /** Per-turn tool budget set for the built-in backend (shared by every
+   *  expert on this harness). */
+  toolBudgets?: ToolBudgets
+}
+
+/** Per-turn tool budget set for the built-in backend (see model.ToolBudgets). */
+export interface ToolBudgets {
+  maxRounds?: number
+  maxToolCalls?: number
+  maxSubagents?: number
+  maxParallelSubagents?: number
+  bashTimeoutSec?: number
 }
 
 const harnesses = ref<HarnessRecord[]>([])
@@ -78,11 +90,12 @@ async function createHarness(payload: { name: string; acp_command: string }): Pr
   return data
 }
 
-/** Patch a harness instance (name / command). */
-async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand'>>): Promise<HarnessRecord> {
+/** Patch a harness instance (name / command / tool budgets). */
+async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand' | 'toolBudgets'>>): Promise<HarnessRecord> {
   const body: Record<string, unknown> = { id }
   if (patch.name !== undefined) body.name = patch.name
   if (patch.acpCommand !== undefined) body.acp_command = patch.acpCommand
+  if (patch.toolBudgets !== undefined) body.tool_budgets = patch.toolBudgets
   const data = await apiPatch<{ harness: HarnessRecord }>('/api/harnesses', body)
   await loadHarnesses(true)
   return data.harness

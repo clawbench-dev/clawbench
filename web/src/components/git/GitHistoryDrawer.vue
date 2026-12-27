@@ -52,6 +52,7 @@
       :is-git="isGit"
       :has-more="hasMore"
       :loading-more="loadingMore"
+      :load-more-error="loadMoreError"
       :search-loading="searchLoading"
       :loading="false"
       :error="''"
@@ -63,6 +64,7 @@
       @select="onCommitSelect"
       @search="onSearch"
       @load-more="loadMoreCommits"
+      @retry-load-more="retryLoadMore"
       @refresh="onRefresh"
     />
 
@@ -271,14 +273,14 @@ async function onBrowseSelect(path) {
 }
 
 const {
-  loading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,
+  loading, error, commits, hasMore, searchLoading, loadingMore, loadMoreError, isGit, untracked,
   currentView, selectedSHA, filesLoading, filesRefreshing, mergeGroups,
   selectedFilePath, diffState,
   commitListRef,
   selectedCommit, isWorkingTree, mode, stagedFiles, unstagedFiles,
   hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
   fileTypeLabel, badgeClass, resetListState,
-  loadFileHistory, loadMoreCommits, onSearch, onRefresh, onFilesRefresh,
+  loadFileHistory, loadMoreCommits, retryLoadMore, onSearch, onRefresh, onFilesRefresh,
   reloadPreservingDrillDown,
   onCommitSelect, drillBack, drillToFile, navigateToCommit,
 } = useGitHistoryView({

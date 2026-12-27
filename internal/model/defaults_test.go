@@ -1101,6 +1101,35 @@ func TestApplyDefaults_ChatCompactionEnabledPresenceFalse(t *testing.T) {
 	if cfg.Chat.Compaction.Enabled {
 		t.Error("Compaction.Enabled should stay false when explicitly set to false")
 	}
+	if !cfg.Chat.Compaction.EnabledSet {
+		t.Error("EnabledSet should record the explicit enabled key")
+	}
+	if !cfg.Chat.Compaction.Configured() {
+		t.Error("an explicit enabled:false must read as configured (otherwise compaction stays on)")
+	}
+}
+
+// An explicit `enabled: false` with both knobs left at 0 is still "configured":
+// without the presence bit, Configured() would see the zero value and the
+// built-in backend would keep compaction on.
+func TestApplyDefaults_ChatCompactionExplicitFalseOnly(t *testing.T) {
+	setupTestBinDir(t)
+
+	cfg := Config{}
+	ApplyDefaults(&cfg, map[string]bool{
+		"chat":                    true,
+		"chat.compaction":         true,
+		"chat.compaction.enabled": true,
+	})
+	if cfg.Chat.Compaction.Enabled {
+		t.Error("Compaction.Enabled should stay false when explicitly set to false")
+	}
+	if !cfg.Chat.Compaction.EnabledSet {
+		t.Error("EnabledSet should be true when the enabled key is present")
+	}
+	if !cfg.Chat.Compaction.Configured() {
+		t.Error("explicit enabled:false with zero knobs must be Configured()")
+	}
 }
 
 func TestApplyDefaults_Language(t *testing.T) {

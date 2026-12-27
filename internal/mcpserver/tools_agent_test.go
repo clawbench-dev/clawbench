@@ -121,7 +121,7 @@ func agentListPayload() map[string]any {
 				"models":         []any{map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"}},
 				"disabled":       false,
 				"skillAllow":     []any{"deploy", "review"},
-				"toolPolicy":     map[string]any{"allow": []any{"fs.read"}, "maxRounds": 5, "restrictToWorkDir": true},
+				"toolPolicy":     map[string]any{"allow": []any{"fs.read"}, "restrictToWorkDir": true},
 				"providerId":     7,
 				"avatarStyle":    "bottts",
 				"avatar":         "<svg></svg>",

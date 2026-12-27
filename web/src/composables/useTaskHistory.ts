@@ -56,6 +56,13 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
   const loading = ref(false)
   const loadingMore = ref(false)
   const hasMore = ref(false)
+  /**
+   * Append failure: the rows already loaded stay on screen and only the list
+   * footer shows the problem. While set the infinite-scroll sentinel stays
+   * disarmed, otherwise the still-visible sentinel would re-fire loadMore in
+   * a loop. Cleared on the next successful page / retry.
+   */
+  const loadMoreError = ref('')
   const executions = ref<TaskExecution[]>([])
   const runningExecutions = ref<TaskExecution[]>([])
 
@@ -167,6 +174,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
       const rawExecutions = data.executions || []
       executions.value = rawExecutions.map(parseExecution)
       hasMore.value = !!data.hasMore
+      loadMoreError.value = ''
     } catch (err: unknown) {
       // Don't report AbortError (expected when switching tasks)
       if (err instanceof Error && err.name !== 'AbortError') {
@@ -199,13 +207,23 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
         executions.value = [...executions.value, ...more.filter(e => e.status !== 'running')]
       }
       hasMore.value = !!data.hasMore
+      loadMoreError.value = ''
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== 'AbortError') {
         appLog.e(TAG, 'Failed to load more executions:', err)
+        // Surface the failure instead of swallowing it: hasMore stays true, so
+        // the still-visible sentinel would otherwise retry in an endless loop.
+        loadMoreError.value = gt('task.exec.loadMoreFailed')
       }
     } finally {
       loadingMore.value = false
     }
+  }
+
+  /** Retry a failed append page (footer button): clear the guard, fetch again. */
+  async function retryLoadMoreExecutions(): Promise<void> {
+    loadMoreError.value = ''
+    await loadMoreExecutions()
   }
 
   /** Full reload: fetch all executions from scratch (used after delete/cancel) */
@@ -219,6 +237,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
       const rawExecutions = data.executions || []
       executions.value = rawExecutions.map(parseExecution)
       hasMore.value = !!data.hasMore
+      loadMoreError.value = ''
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== 'AbortError') {
         appLog.e(TAG, 'Failed to reload executions:', err)
@@ -394,6 +413,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     loading,
     loadingMore,
     hasMore,
+    loadMoreError,
     executions,
     runningExecutions,
     allExecutions,
@@ -403,6 +423,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     locallyReadIds,
     loadExecutions,
     loadMoreExecutions,
+    retryLoadMoreExecutions,
     reloadExecutions,
     loadRunningStatus,
     cancelExecution,

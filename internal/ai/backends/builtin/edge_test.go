@@ -829,6 +829,44 @@ func TestSummarizer_RetriesADroppedStream(t *testing.T) {
 	}
 }
 
+// TestSummarizer_AccumulatesUsageAcrossAttempts pins that the usage of failed
+// attempts is not thrown away: two dropped streams (100/50 each) then a good one
+// (100/50) must report the sum, not the last attempt's numbers.
+func TestSummarizer_AccumulatesUsageAcrossAttempts(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) <= 2 {
+			// Text + usage, then the body ends with no [DONE]: ErrIncomplete.
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":50}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":50}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "text"})
+	if err != nil {
+		t.Fatalf("summarizer: %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("expected three attempts, got %d", calls.Load())
+	}
+	if res.Usage.InputTokens != 300 || res.Usage.OutputTokens != 150 {
+		t.Fatalf("usage must be the sum of all attempts, got %+v", res.Usage)
+	}
+	if res.Usage.PromptTotal != 100 {
+		t.Fatalf("PromptTotal is one request's prompt size (max), got %d", res.Usage.PromptTotal)
+	}
+}
+
 // TestSummarizer_FocusAndTurnPrefixPrompt pins pi's customInstructions and
 // TURN_PREFIX_SUMMARIZATION_PROMPT.
 func TestSummarizer_FocusAndTurnPrefixPrompt(t *testing.T) {
@@ -904,5 +942,12 @@ func TestCompactionSettings_ReadsThePublishedSnapshot(t *testing.T) {
 	}
 	if got.ReserveTokens != 8000 || got.KeepRecentTokens != 5000 {
 		t.Fatalf("the tuning knobs must be carried, got %+v", got)
+	}
+
+	// Explicitly off with both knobs at 0: only the presence bit says it was
+	// configured; without it the zero value would read as "enabled".
+	model.PublishCompactionSnapshot(model.CompactionConfig{Enabled: false, EnabledSet: true})
+	if got := compactionSettings(); !got.Disabled {
+		t.Fatal("enabled=false with EnabledSet must disable compaction")
 	}
 }

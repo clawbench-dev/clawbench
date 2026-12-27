@@ -463,6 +463,56 @@ describe('AcpSessionDrawer', () => {
       wrapper.unmount()
       expect(mockDisconnect).toHaveBeenCalled()
     })
+
+    it('re-arms after a page is appended so a second page can load', async () => {
+      mockSessions.value = [testSession]
+      mockNextCursor.value = 'cursor-1'
+
+      const wrapper = mountDrawer()
+      await nextTick()
+      await nextTick()
+      expect(observerCallback).toBeTruthy()
+      observerCallback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      expect(mockLoadAcpSessions).toHaveBeenCalledWith('agent-1', true)
+
+      // The sentinel node is reused (v-else branch) and `acpSessions.value.push`
+      // does not touch sentinelRef, so without a re-arm on the list/cursor the
+      // observer stays disconnected and the second page is never requested.
+      mockObserve.mockClear()
+      mockLoading.value = true
+      await nextTick()
+      mockSessions.value.push({ sessionId: 'acp-s2', title: 'Second', cwd: '/project', createdAt: '', updatedAt: '' })
+      mockNextCursor.value = 'cursor-2'
+      mockLoading.value = false
+      await nextTick()
+      await nextTick()
+
+      expect(mockObserve).toHaveBeenCalled()
+      observerCallback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      expect(mockLoadAcpSessions).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not re-arm when a page arrives with no new rows and no new cursor', async () => {
+      mockSessions.value = [testSession]
+      mockNextCursor.value = 'cursor-1'
+
+      const wrapper = mountDrawer()
+      await nextTick()
+      await nextTick()
+      expect(observerCallback).toBeTruthy()
+      observerCallback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+
+      // Failed / empty page: length and cursor unchanged. Re-arming here would
+      // immediately report the still-visible sentinel and loop forever.
+      mockObserve.mockClear()
+      mockLoading.value = true
+      await nextTick()
+      mockLoading.value = false
+      await nextTick()
+      await nextTick()
+
+      expect(mockObserve).not.toHaveBeenCalled()
+    })
   })
 
   describe('open watch', () => {

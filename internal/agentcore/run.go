@@ -1067,6 +1067,9 @@ func (r *runner) recoverTruncatedByCompacting(ctx context.Context, system string
 	}
 	// Without a provider output count the stop cannot be told from a genuinely
 	// exhausted budget; leave it to the plain continuation path.
+	// This compares against the REQUESTED MaxOutputTokens (same as pi): if the
+	// server enforces a smaller cap of its own, the condition holds and we may
+	// compact once more than strictly needed — harmless, one summary call.
 	if out.outputTokens <= 0 || r.spec.MaxOutputTokens <= 0 || out.outputTokens >= r.spec.MaxOutputTokens {
 		return false
 	}
