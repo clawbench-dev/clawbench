@@ -2,13 +2,15 @@
   <!-- 「会话列表」胶囊：聊天输入栏动作区与工作流运行概览底部命令栏共用同一个
        按钮，样式与动效只有这一份（`chat-primary-pill` 的中性款）。
        宽屏且会话侧栏已展开时隐藏（列表已经在屏幕上，按钮不该指向自己）；
-       窄屏没有侧栏（用抽屉），按钮一直在。 -->
+       窄屏没有侧栏（用抽屉），按钮一直在。
+       文字标签跟聊天输入栏同一口径：桌面上显示，触摸屏（`pointer: coarse`）
+       收起；底栏空间够的地方（工作流运行概览）传 `show-label` 强制保留。 -->
   <button
     v-if="!sessionListPinned"
     type="button"
     class="chat-action-btn chat-primary-pill"
+    :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning, 'chat-primary-pill--labeled': showLabel }"
     data-action="session"
-    :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning }"
     :title="t('chat.actions.actionSession')"
     :aria-label="t('chat.actions.actionSession')"
     @click="emit('open')"
@@ -42,8 +44,10 @@ withDefaults(
     chatUnreadCount?: number
     /** 有没有会话正在跑：有则按钮上扫过一道光带。 */
     chatRunning?: boolean
+    /** 触摸屏上也保留文字标签（桌面端的样式）：底栏这类空间够的地方用。 */
+    showLabel?: boolean
   }>(),
-  { chatUnreadCount: 0, chatRunning: false },
+  { chatUnreadCount: 0, chatRunning: false, showLabel: false },
 )
 
 const emit = defineEmits<{
@@ -123,6 +127,14 @@ const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.op
   }
   .chat-primary-pill-label {
     display: none;
+  }
+  /* 空间够的宿主（工作流运行概览底栏）传 `show-label`：标签照桌面端显示，
+     内边距也回到桌面端那一档。 */
+  .chat-primary-pill--labeled {
+    padding: calc(5 * var(--dp)) var(--space-5);
+  }
+  .chat-primary-pill--labeled .chat-primary-pill-label {
+    display: inline;
   }
 }
 

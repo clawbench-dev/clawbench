@@ -130,6 +130,10 @@ describe('composer primary pills: session list + create session', () => {
     const pillCoarse = pillCss.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
     expect(pillCoarse, 'the shared pill needs its coarse-pointer block').not.toBeNull()
     expect(pillCoarse![1]).toMatch(/\.chat-primary-pill-label\s*\{\s*display:\s*none;?\s*\}/)
+    // …with one opt-out: a host with room (the workflow run footer) passes
+    // `show-label` and keeps the desktop label on touch screens too.
+    expect(pillCoarse![1]).toMatch(/\.chat-primary-pill--labeled\s+\.chat-primary-pill-label\s*\{\s*display:\s*inline;?\s*\}/)
+    expect(pillBlock(pillTemplate, 'data-action="session"')).toContain("'chat-primary-pill--labeled': showLabel")
     expect(pillCss, 'the shared pill must not add a pseudo-element hit area').not.toMatch(
       /\.chat-primary-pill::(?:before|after)/,
     )

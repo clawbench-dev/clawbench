@@ -73,6 +73,15 @@ describe('WorkflowRunFooter (command bar)', () => {
     wrapper.unmount()
   })
 
+  it('keeps the desktop text label on the pill even on a coarse pointer (space is there)', () => {
+    const wrapper = mountFooter({ run: runningRun })
+    const pill = wrapper.find('[data-action="session"]')
+    expect(pill.text()).toContain('chat.actions.actionSession')
+    // 触摸屏上默认会收起文字；底栏空间够，传 show-label 强制保留。
+    expect(pill.classes()).toContain('chat-primary-pill--labeled')
+    wrapper.unmount()
+  })
+
   it('forwards the unread / running state to the session-list pill (same as the composer)', async () => {
     const wrapper = mountFooter({ run: runningRun, chatUnreadCount: 3, chatRunning: true })
     const pill = wrapper.find('[data-action="session"]')

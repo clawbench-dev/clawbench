@@ -10,9 +10,11 @@
     class="wf-run-footer"
     data-role="workflow-run-footer"
   >
+    <!-- 底栏空间够：触摸屏上也照桌面端保留文字标签（`show-label`）。 -->
     <SessionListPill
       :chat-unread-count="chatUnreadCount"
       :chat-running="chatRunning"
+      show-label
       @open="emit('open-session-list')"
     />
     <div class="wf-run-footer-actions">
