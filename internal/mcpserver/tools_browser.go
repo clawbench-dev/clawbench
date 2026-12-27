@@ -469,6 +469,10 @@ func browserEvaluate(ctx context.Context, gw *Gateway, code, ref string) (browse
 	return out, err
 }
 
+// initBrowserExtraTools 注册浏览器的交互类工具（hover/select/find/wait/dialog/tabs/…）。
+// 每个工具就是一条 addTool + 一次 browser* 调用的直线流程，拆开只会多传 gw。
+//
+//nolint:gocognit,gocyclo // 一串独立工具声明，分支来自每个工具各自的错误处理
 func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_hover",

@@ -156,31 +156,6 @@ func DecodeToolBudgets(raw string) ToolBudgets {
 	return b.Normalized()
 }
 
-// WithBudgets returns a copy of p with the harness-level budgets applied.
-//
-// The budgets are the harness's now: whatever an agent row still carries in
-// those fields (older rows, an MCP update_agent call) is overridden, so there
-// is exactly one place they can come from.
-func (p ToolPolicy) WithBudgets(b ToolBudgets) ToolPolicy {
-	p.MaxRounds = b.MaxRounds
-	p.MaxToolCalls = b.MaxToolCalls
-	p.MaxSubagents = b.MaxSubagents
-	p.MaxParallelSubagents = b.MaxParallelSubagents
-	p.BashTimeoutSec = b.BashTimeoutSec
-	return p
-}
-
-// Budgets returns the budget fields as a ToolBudgets value.
-func (p ToolPolicy) Budgets() ToolBudgets {
-	return ToolBudgets{
-		MaxRounds:            p.MaxRounds,
-		MaxToolCalls:         p.MaxToolCalls,
-		MaxSubagents:         p.MaxSubagents,
-		MaxParallelSubagents: p.MaxParallelSubagents,
-		BashTimeoutSec:       p.BashTimeoutSec,
-	}
-}
-
 // ToolPolicy is an agent's tool grant.
 //
 // The zero value grants NOTHING: a freshly created agent can chat but cannot
@@ -231,6 +206,31 @@ type ToolPolicy struct {
 	// whatever this says, which is why the setting is described in the UI as
 	// covering the file tools only.
 	RestrictToWorkDir bool `json:"restrictToWorkDir,omitempty"`
+}
+
+// WithBudgets returns a copy of p with the harness-level budgets applied.
+//
+// The budgets are the harness's now: whatever an agent row still carries in
+// those fields (older rows, an MCP update_agent call) is overridden, so there
+// is exactly one place they can come from.
+func (p ToolPolicy) WithBudgets(b ToolBudgets) ToolPolicy {
+	p.MaxRounds = b.MaxRounds
+	p.MaxToolCalls = b.MaxToolCalls
+	p.MaxSubagents = b.MaxSubagents
+	p.MaxParallelSubagents = b.MaxParallelSubagents
+	p.BashTimeoutSec = b.BashTimeoutSec
+	return p
+}
+
+// Budgets returns the budget fields as a ToolBudgets value.
+func (p ToolPolicy) Budgets() ToolBudgets {
+	return ToolBudgets{
+		MaxRounds:            p.MaxRounds,
+		MaxToolCalls:         p.MaxToolCalls,
+		MaxSubagents:         p.MaxSubagents,
+		MaxParallelSubagents: p.MaxParallelSubagents,
+		BashTimeoutSec:       p.BashTimeoutSec,
+	}
 }
 
 // ForMode narrows the grant to what the mode allows.
