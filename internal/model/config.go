@@ -365,8 +365,9 @@ func PublishCompactionSnapshot(cfg CompactionConfig) {
 	compactionSnapshot.Store(&c)
 }
 
-// CompactionSettingsSnapshot returns the current compaction settings, or the
-// zero value (compaction enabled, defaults) when nothing has been published.
+// CompactionSettingsSnapshot returns the current compaction settings. The zero
+// value means "nothing has been published" (a test, an embedded run) and the
+// caller treats it as compaction enabled with defaults.
 func CompactionSettingsSnapshot() CompactionConfig {
 	if snap := compactionSnapshot.Load(); snap != nil {
 		return *snap
@@ -385,6 +386,13 @@ type CompactionConfig struct {
 	// Enabled turns automatic compaction on/off. Manual /compact still works
 	// when off.
 	Enabled bool `yaml:"enabled"`
+	// EnabledSet records that the config actually carried a
+	// `chat.compaction.enabled` key (or was patched with one). Without it, an
+	// explicit `enabled: false` with both knobs left at 0 is indistinguishable
+	// from the zero value, and Configured() would read it as "never
+	// configured" (compaction stays on). Not persisted: presence is only known
+	// while defaults are applied.
+	EnabledSet bool `yaml:"-" json:"-"`
 	// ReserveTokens is the headroom kept free at the top of the window (default
 	// 16384). 0 = default; -1 = no reserve (trigger at the ratio only).
 	ReserveTokens int `yaml:"reserve_tokens"`
@@ -394,14 +402,15 @@ type CompactionConfig struct {
 	KeepRecentTokens int `yaml:"keep_recent_tokens"`
 }
 
-// Configured reports whether any of the block's fields is non-zero.
+// Configured reports whether the block was actually configured: an explicit
+// `enabled` key was present (EnabledSet), or any field is non-zero.
 //
 // It exists for callers that read the config WITHOUT having gone through
 // ApplyDefaults (a test, an embedded run): the zero CompactionConfig has
 // Enabled=false, and treating that as "the user turned compaction off" would
 // silently disable it. Zero = "never configured" = keep the default (on).
 func (c CompactionConfig) Configured() bool {
-	return c.Enabled || c.ReserveTokens != 0 || c.KeepRecentTokens != 0
+	return c.EnabledSet || c.Enabled || c.ReserveTokens != 0 || c.KeepRecentTokens != 0
 }
 
 // PdfTransConfig is the configuration of the PDF reading view's translation

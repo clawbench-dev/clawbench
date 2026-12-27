@@ -3451,10 +3451,24 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			return fmt.Errorf("chat.restart_resume_window_minutes must be non-negative")
 		}
 		// chat.compaction.*: -1 is the "no reserve / no keep budget" sentinel,
-		// 0 means "use the default". Anything below -1 is unrepresentable.
+		// 0 means "use the default". Anything below -1 is unrepresentable, and
+		// a wrong JSON type is rejected here so it never lands in the config.
 		if comp, ok := chat["compaction"].(map[string]any); ok {
+			if v, ok := comp["enabled"]; ok {
+				if _, isBool := v.(bool); !isBool {
+					return fmt.Errorf("chat.compaction.enabled must be a boolean")
+				}
+			}
 			for _, key := range []string{"reserve_tokens", "keep_recent_tokens"} {
-				if v, ok := comp[key].(float64); ok && v < -1 {
+				v, ok := comp[key]
+				if !ok {
+					continue
+				}
+				n, isNum := v.(float64)
+				if !isNum {
+					return fmt.Errorf("chat.compaction.%s must be a number", key)
+				}
+				if n < -1 {
 					return fmt.Errorf("chat.compaction.%s must be at least -1", key)
 				}
 			}
@@ -3763,6 +3777,7 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if comp, ok := chat["compaction"].(map[string]any); ok {
 			if v, ok := comp["enabled"].(bool); ok {
 				cfg.Chat.Compaction.Enabled = v
+				cfg.Chat.Compaction.EnabledSet = true
 			}
 			if v, ok := comp["reserve_tokens"].(float64); ok {
 				cfg.Chat.Compaction.ReserveTokens = int(v)

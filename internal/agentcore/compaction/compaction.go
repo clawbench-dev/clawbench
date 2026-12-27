@@ -377,7 +377,8 @@ func (s Settings) TriggerTokens(windowTokens int) int {
 	}
 	if byReserve := windowTokens - reserve; byReserve < byRatio {
 		// A reserve that swallows the whole window (tiny model) would trigger
-		// on every message; the ratio is the floor of sanity.
+		// on every message; the ratio is the floor of sanity. Documented for
+		// users in docs/user-guide/configuration.md (reserve_tokens).
 		if byReserve <= windowTokens/4 {
 			return byRatio
 		}

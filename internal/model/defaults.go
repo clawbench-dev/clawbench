@@ -242,6 +242,10 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if !presence["chat.compaction.enabled"] {
 		cfg.Chat.Compaction.Enabled = true
 	}
+	// Mark presence either way: after defaults the block IS configured (the
+	// default itself counts), so an explicit false with both knobs at 0 still
+	// reads as configured and can turn compaction off.
+	cfg.Chat.Compaction.EnabledSet = true
 	// --- User identity ---
 	// The nickname is NOT defaulted to "User" here. The literal is a fallback
 	// applied where the name is actually used (group routing's

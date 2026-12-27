@@ -730,6 +730,10 @@ const summaryStreamAttempts = 3
 
 // streamSummary performs one summary request and collects the streamed text
 // plus its provider usage.
+//
+// Every attempt that reached the model spent tokens, so the usage is ACCUMULATED
+// across attempts (and into the successful one): returning only the last attempt
+// would hide the cost of the dropped ones from the ledger.
 func streamSummary(ctx context.Context, client llm.Client, maxTokens int, request string) (agentcore.SummaryResult, error) {
 	var (
 		lastErr error
@@ -737,21 +741,41 @@ func streamSummary(ctx context.Context, client llm.Client, maxTokens int, reques
 	)
 	for attempt := 1; attempt <= summaryStreamAttempts; attempt++ {
 		res, err := streamSummaryOnce(ctx, client, maxTokens, request)
+		foldSummaryUsage(&usage, res.Usage)
 		if err == nil {
-			return res, nil
+			return agentcore.SummaryResult{Text: res.Text, Usage: usage}, nil
 		}
 		lastErr = err
-		if res.Usage.PromptSize() > 0 || res.Usage.OutputTokens > 0 {
-			// Every attempt spent tokens; keep the latest so the caller can
-			// still count them when the call ultimately fails.
-			usage = res.Usage
-		}
 		if attempt >= summaryStreamAttempts || !retryableSummaryErr(err) {
 			break
 		}
 		slog.Info("builtin: summary stream failed, retrying", "attempt", attempt, "err", err)
 	}
 	return agentcore.SummaryResult{Usage: usage}, lastErr
+}
+
+// foldSummaryUsage adds one attempt's counters into the running total. PromptTotal
+// is the prompt size of ONE request (see Usage.PromptSize), so it takes the max
+// rather than a sum; the identity fields take the last non-empty value.
+func foldSummaryUsage(dst *llm.Usage, src llm.Usage) {
+	dst.InputTokens += src.InputTokens
+	dst.OutputTokens += src.OutputTokens
+	dst.CacheReadTokens += src.CacheReadTokens
+	dst.CacheWriteTokens += src.CacheWriteTokens
+	dst.CacheMissTokens += src.CacheMissTokens
+	dst.ThoughtTokens += src.ThoughtTokens
+	if src.PromptTotal > dst.PromptTotal {
+		dst.PromptTotal = src.PromptTotal
+	}
+	if src.ResponseModelID != "" {
+		dst.ResponseModelID = src.ResponseModelID
+	}
+	if src.RequestID != "" {
+		dst.RequestID = src.RequestID
+	}
+	if src.FinishReason != "" {
+		dst.FinishReason = src.FinishReason
+	}
 }
 
 // retryableSummaryErr reports whether a summary call that failed is worth
