@@ -3109,14 +3109,19 @@ async function handleForkFromMessage(msg) {
   const sid = composerSessionId.value
   if (!sid) return
   const sourceIsGroup = isGroupSession.value
-  if (await dialog.confirm(t(sourceIsGroup ? 'chat.session.forkFromGroupConfirm' : 'chat.session.forkFromMessageConfirm'))) {
+  const confirmKey = sourceIsGroup
+    ? 'chat.session.forkFromGroupConfirm'
+    : (nodeViewActive.value ? 'chat.session.forkFromNodeConfirm' : 'chat.session.forkFromMessageConfirm')
+  if (await dialog.confirm(t(confirmKey))) {
     messageListRef.value?.closeUserMsgIndex()
     await agentsComposable.loadAgents()
     // A single chat with one available agent has nothing to choose: fork
     // straight into the same agent (legacy shortcut). A GROUP source always
     // opens the picker — it is the only place to pick the target shape, and a
     // group fork's roster is not implied by the agent list.
-    if (!sourceIsGroup && agentsList.value.length <= 1) {
+    // 节点视图里可选「分叉成新群聊」（后端按背景注入处理），所以不能因为
+    // 只有一个专家就跳过选择器直接分叉。
+    if (!sourceIsGroup && !nodeViewActive.value && agentsList.value.length <= 1) {
       await runFork(sid, msg.id)
       return
     }

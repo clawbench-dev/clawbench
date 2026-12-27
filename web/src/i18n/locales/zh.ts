@@ -1670,6 +1670,7 @@ export default {
       continued: '已继续对话 ({count}/{max})',
       forkFromMessageConfirm: '从此消息分叉？将创建一个包含该消息及之前对话记录的新会话，你可以在新会话中独立探索不同方向。',
       forkFromGroupConfirm: '从此消息分叉群聊？可选择一个新的专家或另一个群聊；原群聊记录会作为背景知识注入新会话，新会话本身从空白开始。',
+      forkFromNodeConfirm: '从此消息分叉这个工作流节点？分叉成单聊时，原节点会话的记录会照常复制进新会话；分叉成新群聊时作为背景知识注入、群里从空白开始。新会话不再属于任何工作流。',
       selectAgentForFork: '选择分叉会话的专家',
       forkFailed: '分叉会话失败',
       forked: '已分叉会话 ({count}/{max})',

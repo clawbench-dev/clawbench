@@ -201,6 +201,14 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 			forkContext = BuildForkContext(sessionID)
 			forkFallbackOnly = true
 		}
+	} else if pending, ok := storedForkBackground(sessionID); ok {
+		// The built-in backend replays the copied rows itself, so the legacy
+		// history-render path must stay off (it would arrive twice). But a
+		// background-only fork (group / workflow node source) copied NO rows —
+		// there is nothing to replay, and the stored background is the only
+		// context the model gets. Deliver it as its own user message (see
+		// buildHistoryReplay).
+		forkContext = pending
 	}
 	if forkContext != "" {
 		resume = forkResume
@@ -287,6 +295,14 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// model not to ask. Same transient-prompt mechanism as the cruise addendum.
 	if reqOpts.unattended && !ai.IsACPSlashCommand(prompt) && !strings.Contains(prompt, UnattendedNoAskNote) {
 		prompt = UnattendedNoAskNote + "\n\n" + prompt
+	}
+
+	// A forked session may carry a one-off note for its first turn (e.g. a
+	// workflow-node fork: "you are a plain conversation now, do not write
+	// handoff cards"). It rides the prompt transiently — never the persisted row
+	// — and is cleared after the first clean turn, like the fork background.
+	if note := GetForkNote(sessionID); note != "" && !ai.IsACPSlashCommand(prompt) && !strings.Contains(prompt, note) {
+		prompt = note + "\n\n" + prompt
 	}
 
 	prompt = prependCardNotices(prompt, sessionID)

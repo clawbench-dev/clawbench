@@ -206,6 +206,8 @@ func TestForkSession_SettledHandoffCardStaysSettled(t *testing.T) {
 	require.Contains(t, got, "card-handoff-1")
 	assert.Equal(t, "settled", got["card-handoff-1"].State,
 		"a handoff card that was really submitted keeps its settled state")
+	assert.Empty(t, cardsettle.TakeCardNotices(newSessID),
+		"a copied handoff card must not re-arm a receipt for the fork's model")
 }
 
 // 未提交的交接卡（源里有非 settled 的结算行）：复制过去必须变成 expired，
@@ -231,6 +233,8 @@ func TestForkSession_HandoffCardExpiresWhenCopied(t *testing.T) {
 	require.Contains(t, got, "card-handoff-1")
 	assert.Equal(t, "expired", got["card-handoff-1"].State,
 		"an unsubmitted handoff card copied into a plain chat must not stay clickable")
+	assert.Empty(t, cardsettle.TakeCardNotices(newSessID),
+		"a copied handoff card must not re-arm a receipt for the fork's model")
 }
 
 // 没有结算行的交接卡（停在等用户点、或运行取消/失败）：源会话里根本没有
@@ -250,4 +254,19 @@ func TestForkSession_HandoffCardWithoutSettlementStillExpires(t *testing.T) {
 	require.Contains(t, got, "card-handoff-1", "a handoff card without a source settlement must still be expired")
 	assert.Equal(t, "expired", got["card-handoff-1"].State)
 	assert.Equal(t, "handoff", got["card-handoff-1"].Tag)
+}
+
+// 交接卡复制过去时把 notified_at 直接标成已送达：普通单聊的模型不认识交接卡，
+// 不该在下一轮提示词里收到一条「handoff: expired」回执。
+func TestForkSession_HandoffCardDoesNotReArmNotice(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openHandoffCardBlock, nil, false, "")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	assert.Empty(t, cardsettle.TakeCardNotices(newSessID), "the forked plain chat must not get a handoff receipt")
 }

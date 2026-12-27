@@ -313,3 +313,48 @@ func TestClearForkContext_EndsInjection(t *testing.T) {
 	req := BuildChatRequest("下一轮", "sess-bg4", "/proj", "codebuddy", "", "", "", "", "/proj", false)
 	assert.Empty(t, req.ForkContext)
 }
+
+// A forked session's one-off note rides the prompt on the first turn only and
+// is cleared after a clean turn (same lifecycle as the fork background).
+func TestBuildChatRequest_ForkNoteRidesTheFirstTurn(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-note",
+	)
+	require.NoError(t, err)
+	SetForkNote("sess-note", "不要再输出 handoff 交接卡")
+
+	req := BuildChatRequest("新问题", "sess-note", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.Contains(t, req.Prompt, "不要再输出 handoff 交接卡")
+
+	ClearForkNote("sess-note")
+	req = BuildChatRequest("下一轮", "sess-note", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.NotContains(t, req.Prompt, "不要再输出 handoff 交接卡")
+}
+
+// 节点会话分叉成单聊后，真正的首轮请求必须同时带上：复制行渲染出的背景
+// （外部后端 ForkContext）与 fork_note（prompt 最前面的提示）。
+func TestBuildChatRequest_WorkflowNodeForkCarriesBackgroundAndNote(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-node-fork",
+	)
+	require.NoError(t, err)
+	_, err = AddChatMessageWithAgent("/proj", "codebuddy", "sess-node-fork", "user", "节点的追问", nil, false, "", "")
+	require.NoError(t, err)
+	_, err = AddChatMessageWithAgent("/proj", "codebuddy", "sess-node-fork", "assistant",
+		`{"blocks":[{"type":"text","text":"节点的产出"}]}`, nil, false, "", "")
+	require.NoError(t, err)
+	SetForkNote("sess-node-fork", "不要再输出 handoff 交接卡")
+
+	req := BuildChatRequest("接着干", "sess-node-fork", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.Contains(t, req.ForkContext, "节点的产出")
+	assert.True(t, strings.HasPrefix(req.Prompt, "不要再输出 handoff 交接卡"),
+		"the fork note must lead the first prompt, got %q", req.Prompt)
+}

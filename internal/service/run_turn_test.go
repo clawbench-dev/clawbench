@@ -999,3 +999,52 @@ func TestTurnActivity_EarlyFailureStillReleases(t *testing.T) {
 	require.Equal(t, inFlightBefore, inFlightAfter,
 		"an early failure must not leave the counter up")
 }
+
+// TestRunTurnFinalize_ClearsForkNoteOnCleanTurn pins the lifecycle of the
+// forked-session one-off note: a clean turn consumes it (same marker as
+// ClearForkContext), while a failed / cancelled turn leaves it for the retry.
+func TestRunTurnFinalize_ClearsForkNoteOnCleanTurn(t *testing.T) {
+	_, sessionID := setupRunTurnTest(t, []ai.StreamEvent{
+		{Type: "content", Content: "好的"},
+		{Type: "done"},
+	})
+	SetForkNote(sessionID, "不要再输出 handoff 交接卡")
+	require.NotEmpty(t, GetForkNote(sessionID))
+
+	at := runTurnStart(TurnSpec{
+		Ctx:         context.Background(),
+		Mode:        ModeInteractive,
+		ProjectPath: "/tmp",
+		BackendName: "run-turn-test",
+		SessionID:   sessionID,
+		AgentID:     "run-turn-agent",
+		ChatReq:     ai.ChatRequest{Prompt: "hi"},
+		FileDir:     "/tmp",
+	})
+	defer at.release()
+	require.True(t, at.started())
+	res := at.runTurnFinalize()
+	require.Empty(t, res.Err)
+	assert.Equal(t, "", GetForkNote(sessionID), "a clean turn consumes the fork note")
+
+	// An empty turn (no content produced) is not a clean turn: the note must
+	// stay for the retry, exactly like the fork background does.
+	_, sessionID2 := setupRunTurnTest(t, []ai.StreamEvent{
+		{Type: "done"},
+	})
+	SetForkNote(sessionID2, "不要再输出 handoff 交接卡")
+	at2 := runTurnStart(TurnSpec{
+		Ctx:         context.Background(),
+		Mode:        ModeInteractive,
+		ProjectPath: "/tmp",
+		BackendName: "run-turn-test",
+		SessionID:   sessionID2,
+		AgentID:     "run-turn-agent",
+		ChatReq:     ai.ChatRequest{Prompt: "hi"},
+		FileDir:     "/tmp",
+	})
+	defer at2.release()
+	require.True(t, at2.started())
+	_ = at2.runTurnFinalize()
+	assert.NotEmpty(t, GetForkNote(sessionID2), "a failed turn keeps the note for the retry")
+}

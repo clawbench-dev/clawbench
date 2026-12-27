@@ -1034,3 +1034,58 @@ func TestForkSession_AllowsChat(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, forked)
 }
+
+// 工作流节点会话分叉成普通单聊：复制消息行（用户看得到），首轮另带一条
+// 「别再写交接卡」的提示。
+func TestForkSession_WorkflowNodeToChat_CopiesRowsWithForkNote(t *testing.T) {
+	setupDB(t)
+	project := "/tmp/fork-node-bg-test"
+	_, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		project, "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "claude", nodeSess, "user", "任务书正文", nil, false, "", nodeSess, service.MessageSourceWorkflowPrompt)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "claude", nodeSess, "assistant", "节点的产出", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	newID, err := service.ForkSession(nodeSess, project, "forked", 0, "")
+	require.NoError(t, err)
+	require.Equal(t, "chat", service.GetSessionType(newID))
+
+	msgs, err := store.GetMessagesBySessionIDRaw(newID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2, "the node's conversation is copied so the user can read it")
+	assert.Contains(t, service.GetForkNote(newID), "handoff")
+}
+
+// 节点会话也可以分叉成新群聊：背景注入同样带上，消息行不复制。
+func TestForkSession_WorkflowNodeToGroup_UsesBackground(t *testing.T) {
+	setupDB(t)
+	project := "/tmp/fork-node-group-test"
+	_, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		project, "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "claude", nodeSess, "assistant", "节点的产出", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	groupID, err := service.ForkSessionTo(service.ForkRequest{
+		SourceSessionID: nodeSess,
+		ProjectPath:     project,
+		Title:           "🔀 流程 · 步骤",
+		Target:          service.ForkTargetGroup,
+		HostAgentID:     "claude",
+		MemberSpecs:     []service.GroupMemberSpec{{AgentID: "claude", Backend: "claude"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "group", service.GetSessionType(groupID))
+	assert.Contains(t, service.GetForkContext(groupID), "节点的产出")
+	assert.Contains(t, service.GetForkContext(groupID), "handoff")
+}

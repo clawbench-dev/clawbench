@@ -1910,6 +1910,12 @@ func GetLatestUserModel(agentID, projectPath string) string {
 	return modelID
 }
 
+// agentSource 的合法取值：default（自动分配的智能体）/ user（用户手动选的）。
+const (
+	AgentSourceDefault = "default"
+	AgentSourceUser    = "user"
+)
+
 // CreateSession creates a new chat session and returns its ID.
 // agentSource tracks how the agent was chosen: "default" (auto-assigned) or "user" (manually selected).
 // sessionType is "chat" or "scheduled"; empty string defaults to "chat".
@@ -2859,6 +2865,58 @@ func GetForkContext(sessionID string) string {
 		return raw
 	}
 	return text
+}
+
+// forkNoteKey is the context_state field carrying an extra instruction to
+// prepend to the forked session's first turn (e.g. "this came from a workflow
+// node, do not write handoff cards"). Kept separate from fork_context so the
+// copied message rows stay visible as a normal conversation while the note still
+// rides the prompt.
+const forkNoteKey = "fork_note"
+
+// SetForkNote stores the first-turn note for a forked session.
+func SetForkNote(sessionID, text string) {
+	if sessionID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	payload, err := json.Marshal(text)
+	if err != nil {
+		slog.Warn("setForkNote: marshal failed", "err", err, "sid", sessionID)
+		return
+	}
+	PatchContextStateMerge(sessionID, map[string]string{forkNoteKey: string(payload)})
+}
+
+// GetForkNote returns the pending first-turn note for a session, or "".
+func GetForkNote(sessionID string) string {
+	if sessionID == "" || !store.ReadDBReady() {
+		return ""
+	}
+	var raw string
+	if err := store.ReadDB().QueryRow(
+		"SELECT COALESCE(json_extract(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END, '$.fork_note'), '') FROM chat_sessions WHERE id = ?",
+		sessionID,
+	).Scan(&raw); err != nil || raw == "" {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal([]byte(raw), &text); err != nil {
+		return raw
+	}
+	return text
+}
+
+// ClearForkNote drops a session's pending first-turn note.
+func ClearForkNote(sessionID string) {
+	if sessionID == "" || !store.DBReady() {
+		return
+	}
+	if _, err := store.WriteExec(
+		"UPDATE chat_sessions SET context_state = json_remove(context_state, '$.fork_note') WHERE id = ? AND json_valid(NULLIF(context_state, '')) AND json_extract(context_state, '$.fork_note') IS NOT NULL",
+		sessionID,
+	); err != nil {
+		slog.Warn("clearForkNote: write failed", "err", err, "sid", sessionID)
+	}
 }
 
 // ClearForkContext drops a session's pending fork background.

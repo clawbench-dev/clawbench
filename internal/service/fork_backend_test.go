@@ -193,3 +193,29 @@ func TestForkSession_BackendForkRequiresSameAgent(t *testing.T) {
 	assert.Equal(t, 0, *calls, "a different agent has no session to fork")
 	assert.Empty(t, store.GetExternalSessionID(newID))
 }
+
+// A workflow NODE session carries its own external_session_id (the node's
+// backend session). Forking it must NOT use the backend-native fork: that would
+// resume the node's agent-side session and bypass the background + fork_note
+// injection the forked plain chat depends on.
+func TestForkSession_WorkflowNodeSourceNeverUsesBackendFork(t *testing.T) {
+	setupDB(t)
+	sourceAgent, _ := forkBackendAgents(t)
+	confirmBackendFork(t, sourceAgent, true)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		"/project", "claude", "流程 · 步骤", sourceAgent, "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	require.NoError(t, service.UpdateExternalSessionID(nodeSess, "acp-node"))
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "assistant", "节点的产出", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	calls := stubBackendFork(t, func(_ context.Context, _ *model.Agent, _, _ string) (string, error) {
+		return "acp-forked", nil
+	})
+	newID, err := service.ForkSession(nodeSess, "/project", "🔀 流程 · 步骤", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, 0, *calls, "a node session fork must not use the backend-native fork")
+	assert.Contains(t, service.GetForkNote(newID), "handoff", "the fork note must be set")
+}

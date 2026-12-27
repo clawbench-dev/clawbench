@@ -1652,6 +1652,7 @@ export default {
       continued: 'Conversation continued ({count}/{max})',
       forkFromMessageConfirm: 'Fork from this message? A new session will be created with the conversation history up to this message, allowing you to explore a different direction independently.',
       forkFromGroupConfirm: 'Fork this group chat from this message? You can pick a single agent or another group. The original discussion is injected as background knowledge, and the new session starts empty.',
+      forkFromNodeConfirm: 'Fork this workflow node from this message? Forking to a single chat copies the node session history into the new session; forking to a new group injects it as background and the group starts empty. The new session no longer belongs to any workflow.',
       selectAgentForFork: 'Select Agent for Fork',
       forkFailed: 'Failed to fork session',
       forked: 'Session forked ({count}/{max})',
