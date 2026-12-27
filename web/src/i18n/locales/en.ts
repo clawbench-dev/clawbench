@@ -3522,6 +3522,7 @@ export default {
     bridgeReconnected: '{name} reconnected',
     bridgeReconnectFailed: 'Reconnect failed',
     bridgeRevokeTitle: 'Delete device',
+    mappingWithName: '{port} ({name})',
     bridgeRevokeConfirm: 'Deleting “{name}” drops its current channel at once. A client reappears the next time it connects; a standalone bridge loses its credential and must pair again.',
     bridgeRevokeConfirmWithMappings: 'Deleting “{name}” drops its current channel at once and also deletes its {count} mapping(s): {mappings}. A client reappears the next time it connects, but these mappings will not — add them again; a standalone bridge loses its credential and must pair again.',
     bridgeRevokeConfirmClient: 'Deleting client “{name}” drops its current channel at once; it reappears on its own the next time it connects.',

@@ -3536,6 +3536,7 @@ export default {
     bridgeReconnected: '{name} 已重连',
     bridgeReconnectFailed: '重连失败',
     bridgeRevokeTitle: '删除设备',
+    mappingWithName: '{port}（{name}）',
     bridgeRevokeConfirm: '删除「{name}」会立刻断开它的连接。客户端下次连上来会重新出现；独立桥接器的凭据作废，需要重新配对。',
     bridgeRevokeConfirmWithMappings: '删除「{name}」会立刻断开它的连接，并同时删除它的 {count} 条映射：{mappings}。客户端下次连上来会重新出现，但这些映射不会回来，要重新添加；独立桥接器的凭据作废，需要重新配对。',
     bridgeRevokeConfirmClient: '删除客户端「{name}」会立刻断开它的连接；它下次连上来会自动重新出现。',
