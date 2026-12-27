@@ -304,6 +304,32 @@ func TestService_StartRun_Guards(t *testing.T) {
 	mu.Unlock()
 }
 
+// StartRun 起协程前要先抢状态：从「决定启动」到「协程真的起来」之间，用户
+// 可能已经点了取消 / 暂停（那时 registry 里还没有句柄，CancelRun 会走「没有
+// 调度协程」那条分支把状态落成 cancelled）。抢不到状态就不能再起调度，否则
+// 一条已取消的运行又会被跑一遍。
+func TestService_StartRun_DoesNotStartARunThatWasCancelledMeanwhile(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_cc", ProjectID: projectID, Name: "取消", Graph: agentGraph("a")}))
+
+	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_cc"})
+	require.NoError(t, err)
+	// 先模拟「用户在启动前点了取消」：状态已落 cancelled，没有调度协程。
+	require.NoError(t, updateRun(run.ID, runUpdate{Status: statusPtr(RunCancelled)}))
+
+	StartRun(run)
+	got, err := getRun(run.ID)
+	require.NoError(t, err)
+	require.Equal(t, RunCancelled, got.Status, "已取消的运行不能被 StartRun 拉回 running")
+	require.False(t, engineRegistryHas(run.ID), "不该留下调度协程")
+	require.Empty(t, got.State.NodeStatuses["a"], "不该有节点被跑过")
+}
+
 func TestService_CancelRun_Paths(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)

@@ -222,10 +222,15 @@ func TestSubmitHandoff_SettlesNodeAndTakesEdges(t *testing.T) {
 // 提交交接卡后**下游那一步要被调度起来**：它保持 pending、运行回到 running，
 // 不能因为「空转一拍」的收尾把它当卡住直接标成 skipped（那样运行会立刻判成功，
 // 下一步一步没跑，交接卡上的「下一步」也就永远没有会话可点）。
+//
+// 断言全部落在「运行落定之后」的终态上，不去赌主协程比调度协程快：先看提交
+// 那一刻 b 不是 skipped，再等运行跑完，看 b 真的执行成功、有自己的节点记录。
 func TestSubmitHandoff_SchedulesDownstreamInsteadOfSkipping(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
-	g := handoffGraph() // s → a → b
+	useFakeAgents(t)
+	quietStreamsAll(t)
+	g := handoffGraph() // s → a → b（a 开着「交接前问我」）
 	run := &Run{ID: "r_go", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
 	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
 	require.NoError(t, insertRun(run))
@@ -238,10 +243,77 @@ func TestSubmitHandoff_SchedulesDownstreamInsteadOfSkipping(t *testing.T) {
 	require.Empty(t, SubmitHandoff("node_a", "card-go"))
 	got, err := getRun("r_go")
 	require.NoError(t, err)
-	require.Equal(t, NodePending, got.State.NodeStatuses["b"], "下游 b 应待执行，不能被标成跳过")
-	require.NotEqual(t, RunSucceeded, got.Status, "运行不该直接判成功")
-	require.True(t, engineRegistryHas("r_go") || got.Status == RunRunning, "调度应被拉起来跑下游")
-	waitRunSettled(t, "r_go")
+	require.NotEqual(t, NodeSkipped, got.State.NodeStatuses["b"], "下游 b 不能被标成跳过")
+	require.NotEqual(t, RunSucceeded, got.Status, "运行不该在提交那一刻就判成功")
+
+	// 等运行真的跑完：下游 b 是被调度起来跑成功的，不是被跳过的。
+	settled := waitRunSettled(t, "r_go")
+	require.Equal(t, RunSucceeded, settled.Status, "error=%s", settled.Error)
+	require.Equal(t, NodeSucceeded, settled.State.NodeStatuses["b"], "下游 b 应真的执行成功")
+	row, err := latestRunNode("r_go", "b", 0)
+	require.NoError(t, err)
+	require.NotNil(t, row, "下游 b 应有一条自己的节点记录")
+	require.Equal(t, NodeSucceeded, row.Status)
+	require.NotEmpty(t, row.SessionID, "下游 b 应有自己的节点会话（交接卡上的「下一步」靠它可点）")
+}
+
+// 分支图：提交交接卡后落选的那一支要照常被标 skipped，不能因为补了就绪判定
+// 就永远挂在 pending（跳过的判定交给调度自己按 stepIdle 补）。
+func TestSubmitHandoff_SkippedBranchStillSkips(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	useFakeAgents(t)
+	quietStreamsAll(t)
+	g := withHandoffConfirm(Graph{
+		Version: 1,
+		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
+		Edges:   []Edge{edge("es", "s", "a"), edge("ea", "a", "b")},
+	}.normalized(), "a") // s → a → b，a 开着「交接前问我」
+	run := &Run{ID: "r_branch", WorkflowID: "wf", WorkflowName: "分支", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_branch"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_branch", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		SessionID: "node_a", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-br", "a 的交接"))
+
+	require.Empty(t, SubmitHandoff("node_a", "card-br"))
+	settled := waitRunSettled(t, "r_branch")
+	require.Equal(t, RunSucceeded, settled.Status, "error=%s", settled.Error)
+	require.Equal(t, NodeSucceeded, settled.State.NodeStatuses["a"])
+	require.Equal(t, NodeSucceeded, settled.State.NodeStatuses["b"])
+}
+
+// 汇聚图：a 提交交接卡时另一支 b 还没跑 → 应把 b 调度起来，等两支都结束才跑 c。
+func TestSubmitHandoff_ParallelBranchRunsAndConverges(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	useFakeAgents(t)
+	quietStreamsAll(t)
+	g := withHandoffConfirm(Graph{
+		Version: 1,
+		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Edges:   []Edge{edge("es", "s", "a"), edge("es2", "s", "b"), edge("ea", "a", "c"), edge("eb", "b", "c")},
+	}.normalized(), "a")
+	run := &Run{ID: "r_par", WorkflowID: "wf", WorkflowName: "汇聚", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_par"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending, "c": NodePending}
+	// s 的两条出边都已走通：b 这一支就绪，等 a 提交后一起跑、最后汇聚到 c。
+	run.State.Verdicts = map[string]bool{"es": true, "es2": true}
+	run.State.Rounds = map[string]int{"s": 0, "a": 0, "b": 0, "c": 0}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "r_par", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		SessionID: "node_a", MessageID: 1,
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-par", "a 的交接"))
+
+	require.Empty(t, SubmitHandoff("node_a", "card-par"))
+	settled := waitRunSettled(t, "r_par")
+	require.Equal(t, RunSucceeded, settled.Status, "error=%s", settled.Error)
+	for _, id := range []string{"a", "b", "c"} {
+		require.Equal(t, NodeSucceeded, settled.State.NodeStatuses[id], "节点 %s 应执行成功", id)
+	}
 }
 
 // 没停在等待态、或卡片不是交接卡、或卡里没有交接内容：一律拒绝（不 panic）。

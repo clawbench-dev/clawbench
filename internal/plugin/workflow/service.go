@@ -221,6 +221,25 @@ func StartRun(run *Run) {
 
 	// 写「运行开始」与用户输入，标 running。人工放行 / 打回后重新进调度时
 	// 再写一遍「运行开始」只会刷屏，所以只在首次启动（还没写过输入）时写。
+	// 状态闸门必须走在前面：从「调用方决定启动」到「协程真的起来」之间，用户
+	// 可能已经点了取消 / 暂停（CancelRun / PauseRun 看到 registry 里还没有句柄，
+	// 会走「没有调度协程」那条分支把状态落成 cancelled / paused）。这里把状态
+	// 抢成 running 抢不到，就说明那条路已经走过了——不能再起调度，否则一条已
+	// 取消的运行又会被跑一遍。
+	running := RunRunning
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunPaused, RunRunning}, running, runUpdate{})
+	if err != nil {
+		slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
+	} else if !ok {
+		slog.Info("workflow: run left its startable state, not starting it", "run", run.ID)
+		engineRegistry.Lock()
+		delete(engineRegistry.runs, run.ID)
+		engineRegistry.Unlock()
+		cancel()
+		return
+	}
+	run.Status = running
+
 	if !emitInputOnce(run) {
 		if strings.TrimSpace(run.Input) == "" {
 			emitSystem(runProjectPath(run), run.SessionID, "运行开始")
@@ -231,11 +250,6 @@ func StartRun(run *Run) {
 	}
 	stopWaitTimeout(run.ID)
 	resumeClock(run)
-	running := RunRunning
-	if _, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunPaused}, running, runUpdate{}); err != nil {
-		slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
-	}
-	run.Status = running
 
 	go func() {
 		defer close(h.done)
