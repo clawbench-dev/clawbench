@@ -10329,11 +10329,12 @@ paths:
           custom-acp`，与厂商目录无关）。
 
         每项含 `id/vendor/name/acpCommand?/detected`、能力快照
-        （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
-        以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
-        体）、`installCmd?`、`canRefreshModels`、`modelSources`、
-        `backendHasSpec`、`builtinBackend`、`loginHint?`、`loginCmd?`、
-        `supportsQrLogin?`。
+        （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`）、
+        工具预算 `toolBudgets`（内置后端的每轮轮数/工具调用/子任务/并发/命令超时，
+        同一框架下所有专家共用），以及按请求算出来的 `agentCount`、
+        `defaultAgentId?`（跑在它上面的第一个智能体）、`installCmd?`、
+        `canRefreshModels`、`modelSources`、`backendHasSpec`、`builtinBackend`、
+        `loginHint?`、`loginCmd?`、`supportsQrLogin?`。
       operationId: harnessesList
       responses:
         "200":
@@ -10376,10 +10377,15 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?}`。有注册表规格的厂
+        body `{id, name?, acp_command?, tool_budgets?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
+
+        `tool_budgets` 是内置后端的每轮工具预算（`maxRounds` / `maxToolCalls` /
+        `maxSubagents` / `maxParallelSubagents` / `bashTimeoutSec`，0＝不限，负数返回
+        400）：预算是「这套 AI 一次能跑多猛」，同一框架下所有专家共用。能力开关
+        （fs.read / fs.write / exec）与工作目录栅栏仍在专家的 `tool_policy` 上。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
         `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
@@ -10399,11 +10405,25 @@ paths:
                   type: string
                 acp_command:
                   type: string
+                tool_budgets:
+                  type: object
+                  description: 内置后端的每轮工具预算（同一框架下所有专家共用）
+                  properties:
+                    maxRounds:
+                      type: integer
+                    maxToolCalls:
+                      type: integer
+                    maxSubagents:
+                      type: integer
+                    maxParallelSubagents:
+                      type: integer
+                    bashTimeoutSec:
+                      type: integer
       responses:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）或名称为空
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空或预算为负
         "404":
           description: 智能体运行框架不存在
         "409":

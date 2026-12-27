@@ -70,6 +70,117 @@ func BuiltinModes() []ToolMode {
 	return out
 }
 
+// ToolBudgets is the per-harness budget set for the built-in backend's tools.
+//
+// These five knobs describe how hard one TURN may push (rounds, tool calls,
+// sub-agents, concurrency, per-command timeout). They belong to the AI harness
+// rather than to one expert: the concurrency cap is the model endpoint's rate
+// limit and the timeout is the machine's, and every expert running on the same
+// harness shares both. The three capability switches (fs.read / fs.write /
+// exec) and the work-dir fence stay on the agent — they are that expert's
+// safety boundary.
+//
+// The zero value means "no ceiling" for all but the concurrency cap, which
+// falls back to DefaultParallelSubagents (see ToolPolicy's methods).
+type ToolBudgets struct {
+	MaxRounds            int `json:"maxRounds,omitempty"`
+	MaxToolCalls         int `json:"maxToolCalls,omitempty"`
+	MaxSubagents         int `json:"maxSubagents,omitempty"`
+	MaxParallelSubagents int `json:"maxParallelSubagents,omitempty"`
+	BashTimeoutSec       int `json:"bashTimeoutSec,omitempty"`
+}
+
+// Normalized clamps negatives to 0 and the timeout to MaxBashTimeoutSec.
+func (b ToolBudgets) Normalized() ToolBudgets {
+	if b.MaxRounds < 0 {
+		b.MaxRounds = 0
+	}
+	if b.MaxToolCalls < 0 {
+		b.MaxToolCalls = 0
+	}
+	if b.MaxSubagents < 0 {
+		b.MaxSubagents = 0
+	}
+	if b.MaxParallelSubagents < 0 {
+		b.MaxParallelSubagents = 0
+	}
+	if b.BashTimeoutSec < 0 {
+		b.BashTimeoutSec = 0
+	}
+	if b.BashTimeoutSec > MaxBashTimeoutSec {
+		b.BashTimeoutSec = MaxBashTimeoutSec
+	}
+	return b
+}
+
+// ValidateToolBudgets rejects a budget set this build cannot honor.
+func ValidateToolBudgets(b ToolBudgets) error {
+	if b.MaxRounds < 0 {
+		return fmt.Errorf("tool budgets: maxRounds must not be negative")
+	}
+	if b.MaxToolCalls < 0 {
+		return fmt.Errorf("tool budgets: maxToolCalls must not be negative")
+	}
+	if b.MaxSubagents < 0 {
+		return fmt.Errorf("tool budgets: maxSubagents must not be negative")
+	}
+	if b.MaxParallelSubagents < 0 {
+		return fmt.Errorf("tool budgets: maxParallelSubagents must not be negative")
+	}
+	if b.BashTimeoutSec < 0 || b.BashTimeoutSec > MaxBashTimeoutSec {
+		return fmt.Errorf("tool budgets: bashTimeoutSec must be between 0 and %d", MaxBashTimeoutSec)
+	}
+	return nil
+}
+
+// EncodeToolBudgets renders the budgets for storage, normalized.
+func EncodeToolBudgets(b ToolBudgets) (string, error) {
+	b = b.Normalized()
+	encoded, err := json.Marshal(b)
+	if err != nil {
+		return "", fmt.Errorf("encode tool budgets: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// DecodeToolBudgets parses a stored budget set. An unreadable value degrades
+// to the zero (unlimited) set rather than failing the load.
+func DecodeToolBudgets(raw string) ToolBudgets {
+	if raw == "" || raw == "null" {
+		return ToolBudgets{}
+	}
+	var b ToolBudgets
+	if err := json.Unmarshal([]byte(raw), &b); err != nil {
+		return ToolBudgets{}
+	}
+	return b.Normalized()
+}
+
+// WithBudgets returns a copy of p with the harness-level budgets applied.
+//
+// The budgets are the harness's now: whatever an agent row still carries in
+// those fields (older rows, an MCP update_agent call) is overridden, so there
+// is exactly one place they can come from.
+func (p ToolPolicy) WithBudgets(b ToolBudgets) ToolPolicy {
+	p.MaxRounds = b.MaxRounds
+	p.MaxToolCalls = b.MaxToolCalls
+	p.MaxSubagents = b.MaxSubagents
+	p.MaxParallelSubagents = b.MaxParallelSubagents
+	p.BashTimeoutSec = b.BashTimeoutSec
+	return p
+}
+
+// Budgets returns the budget fields as a ToolBudgets value.
+func (p ToolPolicy) Budgets() ToolBudgets {
+	return ToolBudgets{
+		MaxRounds:            p.MaxRounds,
+		MaxToolCalls:         p.MaxToolCalls,
+		MaxSubagents:         p.MaxSubagents,
+		MaxParallelSubagents: p.MaxParallelSubagents,
+		BashTimeoutSec:       p.BashTimeoutSec,
+	}
+}
+
 // ToolPolicy is an agent's tool grant.
 //
 // The zero value grants NOTHING: a freshly created agent can chat but cannot

@@ -16,6 +16,25 @@ const i18n = createI18n({
           harnessSectionCommand: '启动命令',
           harnessSectionModels: '模型',
           harnessSectionAgents: '在用它的专家',
+          harnessToolBudgetsSection: '工具预算',
+          harnessCompactionSection: '上下文压缩',
+          toolPolicyMaxRounds: '每轮最多往返次数',
+          toolPolicyMaxRoundsDesc: 'desc',
+          toolPolicyMaxToolCalls: '每轮最多工具调用',
+          toolPolicyMaxToolCallsDesc: 'desc',
+          toolPolicyMaxSubagents: '每轮最多子任务',
+          toolPolicyMaxSubagentsDesc: 'desc',
+          toolPolicyMaxParallelSubagents: '同时最多子任务',
+          toolPolicyMaxParallelSubagentsDesc: '默认 {n}',
+          toolPolicyBashTimeout: '单条命令超时（秒）',
+          toolPolicyBashTimeoutDesc: 'desc',
+          toolPolicyUnlimited: '不限',
+          chatCompactionEnabled: '自动压缩上下文',
+          chatCompactionEnabledDesc: 'desc',
+          chatCompactionReserveTokens: '压缩预留空间',
+          chatCompactionReserveTokensDesc: 'desc',
+          chatCompactionKeepRecentTokens: '压缩后保留原文',
+          chatCompactionKeepRecentTokensDesc: 'desc',
           harnessFieldName: '名称',
           harnessFieldVendor: '厂商',
           harnessAddCustomAcp: '自定义 ACP',
@@ -119,6 +138,7 @@ describe('HarnessDetailPage', () => {
         id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent',
         detected: true, backendHasSpec: true, builtinBackend: true,
         canRefreshModels: false, models: [],
+        toolBudgets: { maxRounds: 30, bashTimeoutSec: 60 },
       },
     ]
     mockAgents.value = [
@@ -294,6 +314,31 @@ describe('HarnessDetailPage', () => {
     await row.find('input[type="checkbox"]').setValue(false)
     await flushPromises()
     expect(mockSetServerValue).toHaveBeenCalledWith('chat.compaction.enabled', false)
+  })
+
+  // 工具预算（每轮轮数/工具调用/子任务/并发/命令超时）属于框架，只有内置框架有。
+  it('shows the tool budgets only on the built-in harness', () => {
+    const builtin = mountPage('builtin')
+    expect(builtin.find('[data-settings-key="maxRounds"]').exists()).toBe(true)
+    expect(builtin.find('[data-settings-key="maxParallelSubagents"]').exists()).toBe(true)
+    expect(builtin.find('[data-settings-key="bashTimeoutSec"]').exists()).toBe(true)
+
+    const claude = mountPage('claude')
+    expect(claude.find('[data-settings-key="maxRounds"]').exists()).toBe(false)
+  })
+
+  it('writes a budget change back to the harness', async () => {
+    mockPatchHarness.mockClear()
+    const wrapper = mountPage('builtin')
+    await wrapper.find('[data-settings-key="maxRounds"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    const input = wrapper.find('.settings-item__editor input[type="number"]')
+    await input.setValue('12')
+    await wrapper.find('.settings-item__editor-confirm').trigger('click')
+    await flushPromises()
+    expect(mockPatchHarness).toHaveBeenCalledWith('builtin', {
+      toolBudgets: { maxRounds: 12, bashTimeoutSec: 60 },
+    })
   })
 
   // 开关关着时两个数值行置灰（disableUnless）。

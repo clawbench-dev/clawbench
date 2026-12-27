@@ -2651,6 +2651,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create agents harness index: %w", err)
 	}
 
+	// Migrate: harnesses.tool_budgets — the per-turn tool budget set moved from
+	// the agent to the harness (see model.ToolBudgets). The column is in
+	// dbschema.HarnessesDDL for fresh installs; an existing data dir gets it
+	// here.
+	var hasHarnessToolBudgets int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('harnesses') WHERE name='tool_budgets'").Scan(&hasHarnessToolBudgets)
+	if hasHarnessToolBudgets == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE harnesses ADD COLUMN tool_budgets TEXT NOT NULL DEFAULT '{}'`); err != nil {
+			return fmt.Errorf("failed to add tool_budgets column to harnesses: %w", err)
+		}
+	}
+
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
 	var hasAgentSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source'").Scan(&hasAgentSource)

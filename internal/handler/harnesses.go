@@ -55,6 +55,9 @@ type harnessJSON struct {
 	LoginHint        string                  `json:"loginHint,omitempty"`
 	LoginCmd         string                  `json:"loginCmd,omitempty"`
 	SupportsQRLogin  bool                    `json:"supportsQrLogin,omitempty"`
+	// ToolBudgets is the per-turn tool budget set for the built-in backend
+	// (rounds / tool calls / sub-agents / concurrency / command timeout).
+	ToolBudgets model.ToolBudgets `json:"toolBudgets"`
 }
 
 // harnessesResponse is the GET /api/harnesses payload.
@@ -150,6 +153,7 @@ func harnessToJSON(h *model.Harness) harnessJSON {
 		LoginHint:       model.BackendLoginHint(h.Vendor),
 		LoginCmd:        model.BackendLoginCmd(h.Vendor),
 		SupportsQRLogin: model.BackendSupportsQRLogin(h.Vendor),
+		ToolBudgets:     h.ToolBudgets,
 	}
 	if spec != nil {
 		j.InstallCmd = platform.WithManagedNpmPrefix(spec.InstallCmd)
@@ -260,9 +264,10 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 
 func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var req struct {
-		ID     string  `json:"id"`
-		Name   *string `json:"name"`
-		AcpCmd *string `json:"acp_command"`
+		ID          string             `json:"id"`
+		Name        *string            `json:"name"`
+		AcpCmd      *string            `json:"acp_command"`
+		ToolBudgets *model.ToolBudgets `json:"tool_budgets"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -321,6 +326,14 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 	}
 
+	if req.ToolBudgets != nil {
+		if err := model.ValidateToolBudgets(*req.ToolBudgets); err != nil {
+			unlock()
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+	}
+
 	commandChanged := req.AcpCmd != nil && strings.TrimSpace(*req.AcpCmd) != existing.AcpCommand
 
 	updated := model.UpdateHarness(req.ID, func(h *model.Harness) {
@@ -329,6 +342,9 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 		if req.AcpCmd != nil {
 			h.AcpCommand = strings.TrimSpace(*req.AcpCmd)
+		}
+		if req.ToolBudgets != nil {
+			h.ToolBudgets = req.ToolBudgets.Normalized()
 		}
 	})
 	if updated == nil {

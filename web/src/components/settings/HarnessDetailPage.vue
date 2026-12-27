@@ -92,6 +92,28 @@
         />
       </SettingsCard>
 
+      <!-- 内置后端的工具预算（每轮轮数 / 工具调用 / 子任务 / 并发 / 命令超时）。
+           预算是「这套 AI 一次能跑多猛」：并发上限是模型端点的限流，命令超时
+           是机器的，所以属于框架、同一框架下所有专家共用。能力开关与工作目录
+           栅栏（安全边界）仍留在专家的工具授权里。 -->
+      <SettingsCard
+        v-if="harness.builtinBackend"
+        :title="t('settings.items.harnessToolBudgetsSection')"
+      >
+        <SettingsItem
+          v-for="f in budgetFields"
+          :key="f.key"
+          :setting-key="f.key"
+          :label="t(f.labelKey)"
+          :description="f.descText"
+          type="number"
+          :min="0"
+          :model-value="harness.toolBudgets?.[f.key] || 0"
+          :display-transform="(v: unknown) => (Number(v) > 0 ? v : t('settings.items.toolPolicyUnlimited'))"
+          @update:model-value="(v: unknown) => saveBudget(f.key, v)"
+        />
+      </SettingsCard>
+
       <!-- 在用它的专家 -->
       <SettingsCard :title="t('settings.items.harnessSectionAgents')">
         <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
@@ -163,6 +185,7 @@ import SettingsCard from './SettingsCard.vue'
 import SettingsItem from './SettingsItem.vue'
 import { categoryItems, isDependsOnMet, type ItemSpec } from './settingsFieldMap'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { DEFAULT_PARALLEL_SUBAGENTS } from '@/utils/agentCapabilities'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -200,6 +223,58 @@ const compactionFields = computed<ItemSpec[]>(() =>
     .map(e => e.spec)
     .filter(s => s.key.startsWith('chat.compaction.')),
 )
+
+/**
+ * 工具预算那五行：文案与顺序都来自 i18n，字段名对应 model.ToolBudgets。
+ * 0 / 留空 = 不限（并发那一项 0 = 默认 4，与后端 DefaultParallelSubagents 一致）。
+ */
+type BudgetKey = 'maxRounds' | 'maxToolCalls' | 'maxSubagents' | 'maxParallelSubagents' | 'bashTimeoutSec'
+const budgetFields = computed<{ key: BudgetKey; labelKey: string; descText: string; placeholder: string }[]>(() => [
+  {
+    key: 'maxRounds',
+    labelKey: 'settings.items.toolPolicyMaxRounds',
+    descText: t('settings.items.toolPolicyMaxRoundsDesc'),
+    placeholder: t('settings.items.toolPolicyUnlimited'),
+  },
+  {
+    key: 'maxToolCalls',
+    labelKey: 'settings.items.toolPolicyMaxToolCalls',
+    descText: t('settings.items.toolPolicyMaxToolCallsDesc'),
+    placeholder: t('settings.items.toolPolicyUnlimited'),
+  },
+  {
+    key: 'maxSubagents',
+    labelKey: 'settings.items.toolPolicyMaxSubagents',
+    descText: t('settings.items.toolPolicyMaxSubagentsDesc'),
+    placeholder: t('settings.items.toolPolicyUnlimited'),
+  },
+  {
+    key: 'maxParallelSubagents',
+    labelKey: 'settings.items.toolPolicyMaxParallelSubagents',
+    descText: t('settings.items.toolPolicyMaxParallelSubagentsDesc', { n: DEFAULT_PARALLEL_SUBAGENTS }),
+    placeholder: String(DEFAULT_PARALLEL_SUBAGENTS),
+  },
+  {
+    key: 'bashTimeoutSec',
+    labelKey: 'settings.items.toolPolicyBashTimeout',
+    descText: t('settings.items.toolPolicyBashTimeoutDesc'),
+    placeholder: '120',
+  },
+])
+
+async function saveBudget(key: BudgetKey, value: unknown) {
+  const h = harness.value
+  if (!h) return
+  const num = Number(value)
+  const clamped = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
+  try {
+    await patchHarness(h.id, {
+      toolBudgets: { ...(h.toolBudgets ?? {}), [key]: clamped },
+    })
+  } catch {
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
 
 /** `disableUnless` 的取值器：这三行的条件只依赖同一张卡片里的开关。 */
 function resolveCompactionValue(key: string): unknown {

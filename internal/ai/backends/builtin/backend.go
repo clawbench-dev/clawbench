@@ -432,7 +432,15 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 	// picture made each turn pay again for what the model had already described.
 	prompt := req.Prompt
 	var promptParts []llm.Part
+	// The capability grant (fs.read / fs.write / exec) and the work-dir fence
+	// are this agent's own; the per-turn budgets come from its HARNESS, so
+	// every expert on the same harness shares the endpoint's concurrency cap
+	// and the machine's command timeout. The agent's own budget columns are
+	// overridden (see model.ToolPolicy.WithBudgets).
 	policy := agent.ToolPolicy.Normalized().ForMode(req.Mode)
+	if h := model.GetHarness(agent.HarnessID); h != nil {
+		policy = policy.WithBudgets(h.ToolBudgets)
+	}
 	if !client.SupportsVision() && len(req.Files) > 0 {
 		// Worth a line: the user attached a picture and this model will only see
 		// its name. Without it "the agent ignored my screenshot" has no trace at

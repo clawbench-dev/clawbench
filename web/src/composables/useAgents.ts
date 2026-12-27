@@ -19,17 +19,6 @@ const TAG = 'Agents'
 export interface ToolPolicy {
   /** Granted capabilities: 'fs.read' | 'fs.write' | 'exec'. Empty = no tools. */
   allow: string[]
-  /** Model round-trip budget per turn (0 = server default). */
-  maxRounds?: number
-  /** Tool invocation budget per turn (0 = server default). */
-  maxToolCalls?: number
-  /** Sub-agent budget per turn (0 = unlimited). */
-  maxSubagents?: number
-  /** Sub-agents running at the same time (0 = server default, 4). The rest
-   *  of a batch waits for a slot instead of being refused. */
-  maxParallelSubagents?: number
-  /** Per-command timeout in seconds (0 = server default). */
-  bashTimeoutSec?: number
   /**
    * Confines the FILE tools to the working directory.
    *

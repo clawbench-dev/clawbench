@@ -35,15 +35,22 @@ func init() {
 // ToolPolicyView 是内置专家工具授权的可读形状（与 model.ToolPolicy 的
 // JSON 字段一致）。零值表示什么工具都不给。
 type ToolPolicyView struct {
-	Allow        []string `json:"allow"`
-	MaxRounds    int      `json:"maxRounds,omitempty"`
-	MaxToolCalls int      `json:"maxToolCalls,omitempty"`
-	MaxSubagents int      `json:"maxSubagents,omitempty"`
-	// MaxParallelSubagents 是同时跑几个子专家（0 = 默认 4）；与
-	// MaxSubagents 不同：那个是总数上限（超了拒绝），这个是并发上限（超了排队）。
-	MaxParallelSubagents int  `json:"maxParallelSubagents,omitempty"`
-	BashTimeoutSec       int  `json:"bashTimeoutSec,omitempty"`
-	RestrictToWorkDir    bool `json:"restrictToWorkDir,omitempty"`
+	Allow []string `json:"allow"`
+	// RestrictToWorkDir 是文件工具的工作目录栅栏（专家级安全边界）。
+	RestrictToWorkDir bool `json:"restrictToWorkDir,omitempty"`
+	// ToolBudgets 是这套专家所在智能体运行框架的预算（轮数 / 工具调用 /
+	// 子任务 / 并发 / 命令超时）。预算属于框架、不属某个专家，所以它在
+	// harness 上，这里只是顺带展示（见 ToolBudgetsView）。
+	ToolBudgets ToolBudgetsView `json:"toolBudgets"`
+}
+
+// ToolBudgetsView 是框架级工具预算的可读形状（与 model.ToolBudgets 一致）。
+type ToolBudgetsView struct {
+	MaxRounds            int `json:"maxRounds,omitempty"`
+	MaxToolCalls         int `json:"maxToolCalls,omitempty"`
+	MaxSubagents         int `json:"maxSubagents,omitempty"`
+	MaxParallelSubagents int `json:"maxParallelSubagents,omitempty"`
+	BashTimeoutSec       int `json:"bashTimeoutSec,omitempty"`
 }
 
 // agentRecord 是 GET /api/agents 里单个专家的原始记录，只保留工具需要的字段。
@@ -85,6 +92,9 @@ type agentRecord struct {
 	SkillUnpicked []string `json:"skillUnpicked"`
 	// ToolPolicy 是内置专家的工具授权；外部 CLI 忽略它。
 	ToolPolicy ToolPolicyView `json:"toolPolicy"`
+	// HarnessToolBudgets 是它所在智能体运行框架的工具预算（GET /api/harnesses
+	// 读出来，填进 ToolPolicy.ToolBudgets 供模型看）。
+	HarnessToolBudgets ToolBudgetsView `json:"-"`
 	// AvatarStyle 只用来告诉模型「头像是什么风格」；头像原始 SVG 不返回。
 	AvatarStyle string `json:"avatarStyle"`
 	Avatar      string `json:"avatar"`
@@ -152,6 +162,39 @@ func fetchAgentByID(ctx context.Context, gw *Gateway, id string) (agentRecord, e
 		}
 	}
 	return agentRecord{}, errAgentNotFound(list, id)
+}
+
+// toolPolicyWithBudgets 把框架预算填进工具授权视图里，让模型在 get_agent 一次
+// 就能看到「这个专家能碰什么 + 它所在框架的预算」。
+func toolPolicyWithBudgets(p ToolPolicyView, b ToolBudgetsView) ToolPolicyView {
+	p.ToolBudgets = b
+	return p
+}
+
+// fetchHarnessByID 按 id 找智能体运行框架（GET /api/harnesses 列表里取）。
+func fetchHarnessByID(ctx context.Context, gw *Gateway, id string) (harnessRecord, error) {
+	if strings.TrimSpace(id) == "" {
+		return harnessRecord{}, fmt.Errorf("harness id 不能为空")
+	}
+	var resp struct {
+		Harnesses []harnessRecord `json:"harnesses"`
+	}
+	if err := gw.Get(ctx, "/api/harnesses", &resp); err != nil {
+		return harnessRecord{}, err
+	}
+	for _, h := range resp.Harnesses {
+		if h.ID == id {
+			return h, nil
+		}
+	}
+	return harnessRecord{}, fmt.Errorf("找不到智能体运行框架 %q", id)
+}
+
+// harnessRecord 是 GET /api/harnesses 里单个框架里工具需要的那几个字段。
+type harnessRecord struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	ToolBudgets ToolBudgetsView `json:"toolBudgets"`
 }
 
 // ── 精简视图 ──
@@ -262,7 +305,7 @@ func agentDetail(r agentRecord) AgentDetail {
 		ProviderID:              r.ProviderID,
 		SkillAllow:              r.SkillAllow,
 		SkillUnpicked:           r.SkillUnpicked,
-		ToolPolicy:              r.ToolPolicy,
+		ToolPolicy:              toolPolicyWithBudgets(r.ToolPolicy, r.HarnessToolBudgets),
 		AvatarStyle:             r.AvatarStyle,
 		HasAvatar:               r.Avatar != "",
 	}
@@ -280,6 +323,9 @@ func toolGetAgent(srv *mcp.Server, gw *Gateway) {
 		r, err := fetchAgentByID(ctx, gw, args.AgentID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if h, herr := fetchHarnessByID(ctx, gw, r.HarnessID); herr == nil {
+			r.HarnessToolBudgets = h.ToolBudgets
 		}
 		res, err := textResult(agentDetail(r))
 		return res, nil, err
@@ -354,35 +400,41 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 // 其余沿用当前值（主进程的 PATCH 是整份替换，合并必须在这里做，否则改一个
 // 字段会把预算和沙箱开关一起清零）。
 type ToolPolicyPatch struct {
-	Allow                *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
-	MaxRounds            *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
-	MaxToolCalls         *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
-	MaxSubagents         *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子专家，0 = 不限"`
-	MaxParallelSubagents *int      `json:"maxParallelSubagents,omitempty" jsonschema:"最多几个子专家同时跑，超出的排队；0 = 默认 4"`
-	BashTimeoutSec       *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
-	RestrictToWorkDir    *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
+	Allow             *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
+	RestrictToWorkDir *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
+}
+
+// ToolBudgetsPatch 是 update_agent 里 tool_budgets 的入参：只有传了的字段会变。
+// 预算是智能体运行框架的（同一框架下所有专家共用），所以它写在 harness 上。
+type ToolBudgetsPatch struct {
+	MaxRounds            *int `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
+	MaxToolCalls         *int `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
+	MaxSubagents         *int `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子专家，0 = 不限"`
+	MaxParallelSubagents *int `json:"maxParallelSubagents,omitempty" jsonschema:"最多几个子专家同时跑，超出的排队；0 = 默认 4"`
+	BashTimeoutSec       *int `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
 }
 
 // UpdateAgentArgs 是 update_agent 的参数。指针字段表示「是否修改」：
 // nil 表示不改，非 nil 表示写入该值（包括空串、false）。
 type UpdateAgentArgs struct {
-	AgentID                 string           `json:"agent_id" jsonschema:"要修改的专家 ID"`
-	Name                    *string          `json:"name,omitempty" jsonschema:"新显示名，全局唯一"`
-	Specialty               *string          `json:"specialty,omitempty" jsonschema:"专长描述"`
-	PreferredModel          *string          `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给专家决定"`
-	PreferredMode           *string          `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该专家上报过的模式"`
-	PreferredThinkingEffort *string          `json:"preferred_thinking_effort,omitempty" jsonschema:"默认思考深度（low / medium / high），须为支持的等级"`
-	CustomSystemPrompt      *string          `json:"custom_system_prompt,omitempty" jsonschema:"用户追加的系统提示词"`
-	AcpCommand              *string          `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 专家（backend=custom-acp）可改；内置后端改会报错"`
-	Disabled                *bool            `json:"disabled,omitempty" jsonschema:"是否停用；默认专家不能停用"`
-	AutoApprove             *bool            `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
-	ProjectScope            *bool            `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认专家不能限定"`
-	SortOrder               *int             `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
-	SkillAllow              *[]string        `json:"skill_allow,omitempty" jsonschema:"显式勾上的技能名（完整替换）；未在两份名单里的按来源默认表"`
-	SkillUnpicked           *[]string        `json:"skill_unpicked,omitempty" jsonschema:"显式取消的技能名（完整替换）"`
-	ToolPolicy              *ToolPolicyPatch `json:"tool_policy,omitempty" jsonschema:"内置专家的工具授权；只改传了的字段，其余保持当前值"`
-	ProviderID              *int64           `json:"provider_id,omitempty" jsonschema:"绑定的模型提供商 ID（先用 list_model_providers 查）；0 表示解绑"`
-	Avatar                  *string          `json:"avatar,omitempty" jsonschema:"头像原始 SVG 或 data:image URI；一般让用户在设置页挑选，不要自己画"`
+	AgentID                 string            `json:"agent_id" jsonschema:"要修改的专家 ID"`
+	Name                    *string           `json:"name,omitempty" jsonschema:"新显示名，全局唯一"`
+	Specialty               *string           `json:"specialty,omitempty" jsonschema:"专长描述"`
+	PreferredModel          *string           `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给专家决定"`
+	PreferredMode           *string           `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该专家上报过的模式"`
+	PreferredThinkingEffort *string           `json:"preferred_thinking_effort,omitempty" jsonschema:"默认思考深度（low / medium / high），须为支持的等级"`
+	CustomSystemPrompt      *string           `json:"custom_system_prompt,omitempty" jsonschema:"用户追加的系统提示词"`
+	AcpCommand              *string           `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 专家（backend=custom-acp）可改；内置后端改会报错"`
+	Disabled                *bool             `json:"disabled,omitempty" jsonschema:"是否停用；默认专家不能停用"`
+	AutoApprove             *bool             `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
+	ProjectScope            *bool             `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认专家不能限定"`
+	SortOrder               *int              `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
+	SkillAllow              *[]string         `json:"skill_allow,omitempty" jsonschema:"显式勾上的技能名（完整替换）；未在两份名单里的按来源默认表"`
+	SkillUnpicked           *[]string         `json:"skill_unpicked,omitempty" jsonschema:"显式取消的技能名（完整替换）"`
+	ToolPolicy              *ToolPolicyPatch  `json:"tool_policy,omitempty" jsonschema:"内置专家的工具授权（能力开关与工作目录栅栏）；只改传了的字段，其余保持当前值"`
+	ToolBudgets             *ToolBudgetsPatch `json:"tool_budgets,omitempty" jsonschema:"工具预算（轮数/工具调用/子任务/并发/命令超时）——写在专家所在的智能体运行框架上，同一框架下所有专家共用；只改传了的字段"`
+	ProviderID              *int64            `json:"provider_id,omitempty" jsonschema:"绑定的模型提供商 ID（先用 list_model_providers 查）；0 表示解绑"`
+	Avatar                  *string           `json:"avatar,omitempty" jsonschema:"头像原始 SVG 或 data:image URI；一般让用户在设置页挑选，不要自己画"`
 }
 
 // UpdateAgentResult 是 update_agent 的返回值。
@@ -406,12 +458,21 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(body) == 1 { // 只有 id
-			return nil, nil, fmt.Errorf("没有要修改的字段")
-		}
 		var updated agentRecord
-		if patchErr := gw.Patch(ctx, "/api/agents", body, &updated); patchErr != nil {
+		if len(body) == 1 { // 只有 id：预算已经写进框架，专家这一层没改
+			if args.ToolBudgets == nil {
+				return nil, nil, fmt.Errorf("没有要修改的字段")
+			}
+			r, ferr := fetchAgentByID(ctx, gw, args.AgentID)
+			if ferr != nil {
+				return nil, nil, ferr
+			}
+			updated = r
+		} else if patchErr := gw.Patch(ctx, "/api/agents", body, &updated); patchErr != nil {
 			return nil, nil, patchErr
+		}
+		if h, herr := fetchHarnessByID(ctx, gw, updated.HarnessID); herr == nil {
+			updated.HarnessToolBudgets = h.ToolBudgets
 		}
 		res, err := textResult(UpdateAgentResult{
 			// PATCH /api/agents 回的是完整的 model.Agent（不是差量），所以这里
@@ -441,6 +502,9 @@ func buildAgentPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) (ma
 		body["skill_unpicked"] = *args.SkillUnpicked
 	}
 	if err := applyToolPolicyPatch(ctx, gw, body, args); err != nil {
+		return nil, err
+	}
+	if err := applyToolBudgetsPatch(ctx, gw, args); err != nil {
 		return nil, err
 	}
 	if err := applyProviderPatch(body, args.ProviderID); err != nil {
@@ -506,6 +570,39 @@ func applyToolPolicyPatch(ctx context.Context, gw *Gateway, body map[string]any,
 	return nil
 }
 
+// applyToolBudgetsPatch 把预算写到专家所在的智能体运行框架上。
+//
+// 预算是框架级的（同一框架下所有专家共用）：并发上限是模型端点的限流，
+// 命令超时是机器的。先读 harness 当前值再合并，与工具授权同样的理由——整份
+// 替换会把没传的字段清零。
+func applyToolBudgetsPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) error {
+	if args.ToolBudgets == nil {
+		return nil
+	}
+	agent, err := fetchAgentByID(ctx, gw, args.AgentID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(agent.HarnessID) == "" {
+		return fmt.Errorf("专家 %s 没有智能体运行框架，无法设置工具预算", args.AgentID)
+	}
+	h, err := fetchHarnessByID(ctx, gw, agent.HarnessID)
+	if err != nil {
+		return err
+	}
+	merged, err := mergeToolBudgets(h.ToolBudgets, *args.ToolBudgets)
+	if err != nil {
+		return err
+	}
+	if err := gw.Patch(ctx, "/api/harnesses", map[string]any{
+		"id":           agent.HarnessID,
+		"tool_budgets": merged,
+	}, nil); err != nil {
+		return err
+	}
+	return nil
+}
+
 // applyProviderPatch 处理提供商绑定：0 = 解绑（发 null），正数 = 绑定。
 func applyProviderPatch(body map[string]any, id *int64) error {
 	if id == nil {
@@ -535,7 +632,10 @@ func applyAvatarPatch(body map[string]any, value *string) error {
 	return nil
 }
 
-// mergeToolPolicy 用当前值补齐没传的字段，并校验枚举与负数。
+// mergeToolPolicy 用当前值补齐没传的字段，并校验枚举。
+//
+// 预算不在这里：它属于智能体运行框架（见 ToolBudgetsPatch），专家这一份只剩
+// 能力开关与工作目录栅栏。
 func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any, error) {
 	allow := cur.Allow
 	if patch.Allow != nil {
@@ -551,6 +651,18 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 			}
 		}
 	}
+	restrict := cur.RestrictToWorkDir
+	if patch.RestrictToWorkDir != nil {
+		restrict = *patch.RestrictToWorkDir
+	}
+	return map[string]any{
+		"allow":             allow,
+		"restrictToWorkDir": restrict,
+	}, nil
+}
+
+// mergeToolBudgets 用当前值补齐没传的预算字段，并校验负数。
+func mergeToolBudgets(cur ToolBudgetsView, patch ToolBudgetsPatch) (map[string]any, error) {
 	maxRounds := pickInt(patch.MaxRounds, cur.MaxRounds)
 	maxToolCalls := pickInt(patch.MaxToolCalls, cur.MaxToolCalls)
 	maxSubagents := pickInt(patch.MaxSubagents, cur.MaxSubagents)
@@ -562,21 +674,15 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 		"bashTimeoutSec": bashTimeoutSec,
 	} {
 		if v < 0 {
-			return nil, fmt.Errorf("tool_policy.%s 不能为负数", name)
+			return nil, fmt.Errorf("tool_budgets.%s 不能为负数", name)
 		}
 	}
-	restrict := cur.RestrictToWorkDir
-	if patch.RestrictToWorkDir != nil {
-		restrict = *patch.RestrictToWorkDir
-	}
 	return map[string]any{
-		"allow":                allow,
 		"maxRounds":            maxRounds,
 		"maxToolCalls":         maxToolCalls,
 		"maxSubagents":         maxSubagents,
 		"maxParallelSubagents": maxParallel,
 		"bashTimeoutSec":       bashTimeoutSec,
-		"restrictToWorkDir":    restrict,
 	}, nil
 }
 
