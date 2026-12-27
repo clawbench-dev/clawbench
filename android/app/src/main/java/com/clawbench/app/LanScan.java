@@ -455,11 +455,12 @@ public final class LanScan {
                             } catch (JSONException e) {
                                 continue;
                             }
-                            List<JSONObject> list = found.get(job.host);
-                            if (list == null) {
-                                list = Collections.synchronizedList(new ArrayList<JSONObject>());
-                                found.put(job.host, list);
-                            }
+                            // computeIfAbsent, not get-then-put: several workers dial
+                            // the same host concurrently, and two of them both seeing
+                            // null then putting their own list silently dropped one
+                            // worker's port (a flaky "missing port" in scan results).
+                            List<JSONObject> list = found.computeIfAbsent(job.host,
+                                    k -> Collections.synchronizedList(new ArrayList<JSONObject>()));
                             list.add(item);
                         }
                         AtomicInteger left = pending.get(job.host);
@@ -522,8 +523,20 @@ public final class LanScan {
      * 返回 {"ok":true,"result":{...}} 或 {"ok":false,"error":"..."}。
      */
     static String scanJson(String cidr) {
+        return scanJsonWith(cidr, listInterfaces(), TCP_DIAL, TLS_PROBE, TOTAL_BUDGET_MS);
+    }
+
+    /**
+     * scanJson 的可注入版本：网卡列表、拨号、TLS 判定与总预算都由调用方给。
+     * 单测传假实现就能把合并、去重、预算耗尽这些分支跑完，不碰真网络。
+     */
+    static String scanJsonWith(
+            String cidr,
+            List<Iface> ifaces,
+            Dialer dialer,
+            TlsProber prober,
+            long totalBudgetMs) {
         try {
-            List<Iface> ifaces = listInterfaces();
             List<String> subnets = new ArrayList<>();
             if (cidr == null || cidr.trim().isEmpty()) {
                 subnets.addAll(resolveAllScanCidrs(ifaces));
@@ -531,7 +544,7 @@ public final class LanScan {
                 subnets.add(resolveScanCidr(cidr, ifaces));
             }
             long started = System.currentTimeMillis();
-            long deadline = started + TOTAL_BUDGET_MS;
+            long deadline = started + totalBudgetMs;
             JSONArray devices = new JSONArray();
             List<String> ips = new ArrayList<>();
             Map<String, List<JSONObject>> found = new HashMap<>();
@@ -547,7 +560,7 @@ public final class LanScan {
                     truncated = true;
                     break;
                 }
-                JSONObject res = scanHosts(subnet, hosts, PROBE_PORTS, TCP_DIAL, TLS_PROBE, budget, CONCURRENCY);
+                JSONObject res = scanHosts(subnet, hosts, PROBE_PORTS, dialer, prober, budget, CONCURRENCY);
                 scanned += res.optInt("scanned");
                 truncated = truncated || res.optBoolean("truncated") || truncatedBySize;
                 subnetsJson.put(subnet);
