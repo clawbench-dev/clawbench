@@ -46,11 +46,13 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-/* ModalDialog 的 .modal-body 没有内边距，每个消费方自己补（与 ChatMetadataModal 同档）。 */
+/* ModalDialog 的 .modal-body 没有内边距，每个消费方自己补（与 ChatMetadataModal 同档）。
+   底色取助手消息气泡同一档 --bg-tertiary，正文像一块气泡浮在弹窗里。 */
 .prompt-detail-body {
   padding: var(--space-4) var(--space-7);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  background: var(--bg-tertiary);
 }
 </style>
