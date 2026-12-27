@@ -444,7 +444,7 @@ func answerMapSlice(v any) []map[string]any {
 // handoff is required (what the next step receives); routes is optional and may
 // list several conditional edge ids (a step can match more than one branch).
 // Unknown keys are refused, like every other payload.
-func validateHandoffPayload(data map[string]json.RawMessage) (map[string]any, string) {
+func validateHandoffPayload(data map[string]json.RawMessage) (map[string]any, string) { //nolint:gocyclo // 逐字段严格校验，每步都要带上具体的拒绝原因
 	for k := range data {
 		if k != "handoff" && k != "routes" {
 			return nil, ReasonBadAttribute

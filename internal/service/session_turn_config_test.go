@@ -15,7 +15,7 @@ import (
 // session id. The session's model column is left empty unless the caller sets
 // it — that is the shape POST /api/ai/sessions, group member rows and workflow
 // node sessions all have, and the one the info bar used to read as "Default".
-func newTurnConfigFixture(t *testing.T, agent *model.Agent, sessionID string) *model.Agent {
+func newTurnConfigFixture(t *testing.T, agent *model.Agent, sessionID string) {
 	t.Helper()
 	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
@@ -30,7 +30,6 @@ func newTurnConfigFixture(t *testing.T, agent *model.Agent, sessionID string) *m
 		INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, model)
 		VALUES (?, 0, ?, 't', ?, '')`, sessionID, agent.Backend, agent.ID)
 	require.NoError(t, err)
-	return agent
 }
 
 // ResolveSessionTurnConfig must answer what the NEXT turn will run, not what

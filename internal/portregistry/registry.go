@@ -65,10 +65,10 @@ func SetServiceDetectorForTest(fn serviceDetector) func() {
 func probeAddr(p *model.ForwardedPort) string {
 	host := p.Host
 	if host == "" {
-		host = "127.0.0.1"
+		host = bridgeBindHost
 	}
 	if p.IsReverse() {
-		host = "127.0.0.1"
+		host = bridgeBindHost
 		return net.JoinHostPort(host, strconv.Itoa(p.LocalPort))
 	}
 	return net.JoinHostPort(host, strconv.Itoa(p.Port))
@@ -93,13 +93,12 @@ func (r *Registry) detectOnDemand(ctx context.Context, addr string, force bool) 
 }
 
 // cachedService returns the last probe result for addr without dialing.
-// ok=false means "never probed" — distinct from probed-and-unknown ("", true),
-// so an unrecognized target is not re-dialed on every list request.
-func (r *Registry) cachedService(addr string) (string, bool) {
+// An empty result means "never probed" or "probed and unknown"; either way the
+// caller only renders the stored kind.
+func (r *Registry) cachedService(addr string) string {
 	r.svcMu.Lock()
 	defer r.svcMu.Unlock()
-	kind, ok := r.services[addr]
-	return kind, ok
+	return r.services[addr]
 }
 
 // forgetService drops the cached probe result for addr, so the next detection
@@ -163,8 +162,7 @@ func (r *Registry) DetectProtocols(ctx context.Context, force bool) map[int]stri
 // An unprobed target is treated as plain http until DetectProtocols fills the
 // cache; that pass restarts the proxy when the answer was https.
 func (r *Registry) proxySchemeFor(addr string) string {
-	kind, _ := r.cachedService(addr)
-	return serviceScheme(kind)
+	return serviceScheme(r.cachedService(addr))
 }
 
 // resyncProxySchemes restarts the Host-rewriting reverse proxy of every forward
@@ -1064,7 +1062,7 @@ func (r *Registry) ListPorts() []model.ForwardedPort {
 		// Attach the last probe result (display only): an empty value means
 		// "not probed yet / unknown", which the UI shows as plain TCP.
 		if cp.Protocol != model.ProtoSerial && cp.Enabled && cp.Port > 0 {
-			cp.DetectedProtocol, _ = r.cachedService(probeAddr(&cp))
+			cp.DetectedProtocol = r.cachedService(probeAddr(&cp))
 		}
 		result = append(result, cp)
 	}

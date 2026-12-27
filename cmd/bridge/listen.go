@@ -72,7 +72,8 @@ func (m *listenManager) start(ctx context.Context, port int) error {
 		m.mu.Unlock()
 		return nil
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		m.mu.Unlock()
 		return err

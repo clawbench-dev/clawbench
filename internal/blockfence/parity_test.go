@@ -15,7 +15,7 @@ import (
 // The two implementations (internal/blockfence Go / web/src/utils/blockFence.ts)
 // are hand-written mirrors: a fence rule changed on one side only would make a
 // block visible to one half of the app and invisible to the other (a cb-card
-// the backend recognises but the chat never renders, or a cb-schedule the
+// the backend recognizes but the chat never renders, or a cb-schedule the
 // engine strips but the frontend still shows).
 type corpus struct {
 	Cases []struct {

@@ -61,7 +61,7 @@ func ValidateArgs(spec Spec, raw json.RawMessage) []string {
 }
 
 // validateValue checks one value against one schema node.
-func validateValue(node map[string]any, value any, path string) []string {
+func validateValue(node map[string]any, value any, path string) []string { //nolint:gocyclo // 一个 case 对应一种 JSON schema 类型，拆开会把错误文案分散
 	if len(node) == 0 {
 		return nil
 	}

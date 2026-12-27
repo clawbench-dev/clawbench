@@ -373,7 +373,7 @@ func assistantSegments(content string, calls map[string]ai.HistoryToolCall, card
 			// An ask card replays as the cb-card fence it was written as, at the
 			// point the model asked it: a prose paraphrase reads as a second,
 			// conflicting example and got imitated.
-			if b.Name == "ask" {
+			if b.Name == cardNameAsk {
 				if note := cardtext.FenceBlock(cardtext.QuestionsFromData(b.Input)); note != "" {
 					addText(note)
 				}

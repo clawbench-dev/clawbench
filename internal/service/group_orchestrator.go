@@ -2325,7 +2325,7 @@ func memberAskedQuestion(groupID, memberID string) bool {
 			return false
 		}
 		for _, b := range blocks {
-			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == cardNameAsk {
 				return true
 			}
 		}

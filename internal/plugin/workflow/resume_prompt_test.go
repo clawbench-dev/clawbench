@@ -19,8 +19,9 @@ import (
 //	新开一条会话、重拼完整任务书。
 
 // resumeFixture 造一个带节点会话与后端会话 id 的运行。
-func resumeFixture(t *testing.T, nodeID string) (*Run, *engine) {
+func resumeFixture(t *testing.T) (*Run, *engine) {
 	t.Helper()
+	const nodeID = "a"
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 
@@ -54,7 +55,7 @@ func resumeFixture(t *testing.T, nodeID string) (*Run, *engine) {
 }
 
 func TestResumePrompt_AnswerUsesShortPromptWithManual(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	markResume(run, "a", "answer")
 	appendManual(run, "a", "用方案 A")
 
@@ -71,7 +72,7 @@ func TestResumePrompt_AnswerUsesShortPromptWithManual(t *testing.T) {
 }
 
 func TestResumePrompt_RestartOpening(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	markResume(run, "a", "restart")
 
 	d := e.decideLaunch(&run.State, "a")
@@ -84,7 +85,7 @@ func TestResumePrompt_RestartOpening(t *testing.T) {
 
 // 没有续跑标记（首次执行、循环回边）→ 新会话 + 完整任务书。
 func TestDecideLaunch_NoFlagStartsFresh(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 
 	d := e.decideLaunch(&run.State, "a")
 	require.Empty(t, d.sessionID)
@@ -96,7 +97,7 @@ func TestDecideLaunch_NoFlagStartsFresh(t *testing.T) {
 
 // 没有携带后端会话 id 的节点会话 → 退回完整任务书（否则模型手里没有任务书）。
 func TestResumePrompt_FallsBackWithoutExternalSession(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	_, err := writeExec(`UPDATE chat_sessions SET external_session_id = '' WHERE id = ?`, "node_sess_1")
 	require.NoError(t, err)
 	markResume(run, "a", "answer")
@@ -112,7 +113,7 @@ func TestResumePrompt_FallsBackWithoutExternalSession(t *testing.T) {
 
 // 内置专家没有 external_session_id，但会话里已有助手回复就能接着聊。
 func TestDecideLaunch_BuiltinResumesFromHistoryWithoutExternalSession(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	_, err := writeExec(`UPDATE chat_sessions SET external_session_id = '', backend = 'builtin' WHERE id = ?`, "node_sess_1")
 	require.NoError(t, err)
 	_, err = writeExec(`INSERT INTO chat_history (session_id, role, content, streaming) VALUES (?, 'assistant', '上一轮产出', 0)`, "node_sess_1")
@@ -149,7 +150,7 @@ func TestResumeRunNode_ReusesSameRecord(t *testing.T) {
 
 // 会话行已经不在了 → 同样退回完整任务书。
 func TestResumePrompt_FallsBackWhenSessionGone(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	nodeSessionAlive = func(string) bool { return false }
 	markResume(run, "a", "answer")
 
@@ -202,7 +203,7 @@ func TestRunStateManualPersists(t *testing.T) {
 
 // 续跑标记只消费一次：下一次启动回到完整任务书。
 func TestDecideLaunch_FlagConsumedOnce(t *testing.T) {
-	run, e := resumeFixture(t, "a")
+	run, e := resumeFixture(t)
 	markResume(run, "a", "answer")
 
 	d := e.decideLaunch(&run.State, "a")
@@ -220,8 +221,10 @@ func TestSetRunUnattended_TogglesThisRunOnly(t *testing.T) {
 
 	require.ErrorIs(t, SetRunUnattended("missing", true), errNotFound)
 
-	run := &Run{ID: "r_mode", WorkflowID: "wf", WorkflowName: "模式", Snapshot: agentGraph("a"),
-		Status: RunRunning, SessionID: "sess_mode", ProjectID: 0, ProjectPath: project}
+	run := &Run{
+		ID: "r_mode", WorkflowID: "wf", WorkflowName: "模式", Snapshot: agentGraph("a"),
+		Status: RunRunning, SessionID: "sess_mode", ProjectID: 0, ProjectPath: project,
+	}
 	require.NoError(t, insertRun(run))
 	require.False(t, run.Unattended, "手动运行默认交互式")
 

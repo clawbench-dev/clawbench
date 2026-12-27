@@ -88,7 +88,7 @@ func speaksTLS(ctx context.Context, addr string, budget time.Duration) bool {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(budget))
-	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // 内网目标自签名证书，只判握手成不成
+	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) // 内网目标自签名证书，只判握手成不成
 	return tlsConn.HandshakeContext(ctx) == nil
 }
 

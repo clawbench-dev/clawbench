@@ -543,7 +543,7 @@ type TurnSplit struct {
 // the closest message boundary that is not a tool result (a tool result must
 // stay with the call that produced it). Returns Cut == 0 when the newest
 // exchange fits the budget or no boundary inside it exists.
-func FindTurnSplit(messages []llm.Message, keepBudgetTokens int) TurnSplit {
+func FindTurnSplit(messages []llm.Message, keepBudgetTokens int) TurnSplit { //nolint:gocognit,gocyclo // 逐条消息累积预算并定位切点，拆分只会把状态搬进结构体
 	if len(messages) == 0 || keepBudgetTokens <= 0 {
 		return TurnSplit{}
 	}

@@ -371,7 +371,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// written by the workflow engine (node outputs / cards), and answers to an
 	// ask card go through POST /api/workflow-runs/{id}/answer. A plain message
 	// here would start a turn on the run row, which has no agent of its own.
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+	if rejectWorkflowRunSession(w, r, sessionID) {
 		return
 	}
 

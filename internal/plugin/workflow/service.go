@@ -212,6 +212,9 @@ func workflowSessionTitles(projectID int64, exclude map[string]bool) map[string]
 			out[title] = true
 		}
 	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("workflow: read run session titles", "err", err)
+	}
 	return out
 }
 
@@ -417,7 +420,7 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 		}
 		// 账本里还留着 waiting_input 的节点也要收尾（见 failOpenNodesInState）。
 		failOpenNodesInState(&run.State)
-		markRunningNodesFailed(run.ID, "已取消")
+		markRunningNodesFailed(run.ID, reasonCancelled)
 	}
 
 	e.persistProgress(run, &run.State)
@@ -508,7 +511,7 @@ func CancelRun(runID string) error {
 			return setErr
 		}
 		if ok {
-			markRunningNodesFailed(run.ID, "已取消")
+			markRunningNodesFailed(run.ID, reasonCancelled)
 			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -538,7 +541,7 @@ func CancelRun(runID string) error {
 		return err
 	}
 	if ok {
-		markRunningNodesFailed(run.ID, "已取消")
+		markRunningNodesFailed(run.ID, reasonCancelled)
 		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -968,7 +971,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 // 不会再留下「卡已提交、运行没动」的半成品（见 handoffMu）。
 //
 // 返回空串表示接受；非空串是拒绝原因（给用户看，调用方回 409 且不落结算行）。
-func SubmitHandoff(sessionID, cardID string) string {
+func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串顺序拒绝理由 + 两条提交分支，拆开会打断先抢后结算的顺序
 	// 串行化：同一个进程里两次提交（两个标签页 / 双击 / 两个节点会话）不能同时
 	// 读同一份 run.State 再各自写回去——后写的会把先写的那次重跑重置覆盖掉。
 	handoffMu.Lock()
@@ -1007,7 +1010,7 @@ func SubmitHandoff(sessionID, cardID string) string {
 	}
 	// 运行里有节点停在「等你回答」：只有那一步自己的卡能提交；停在别的节点、
 	// 或暂停/中断时留下的等待节点，都等它跑完再说，别把两条线搅在一起。
-	if waitingNode := waitingNodeID(run); waitingNode != "" && !(waitingNode == loc.nodeID && run.Status == RunWaitingInput) {
+	if waitingNode := waitingNodeID(run); waitingNode != "" && (waitingNode != loc.nodeID || run.Status != RunWaitingInput) {
 		return "运行正停在别的节点，等它跑完再提交"
 	}
 	if run.Status == RunPaused {
@@ -1099,7 +1102,7 @@ func findRunNodeForSession(sessionID string) (sessionLoc, bool) {
 // settleSubmittedCard 把用户点的这张交接卡记成已提交并广播。调用方必须已经
 // 抢到运行（waiting_input→running 的 setRunStatusIf 成功，或 rerun 的串行化闸门）。
 func settleSubmittedCard(sessionID, cardID string) {
-	answers := []model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}
+	answers := []model.CardAnswer{{ID: handoffSubmitAnswer, Selected: []string{handoffSubmitAnswer}}}
 	if _, err := cardsettle.SettleCardAnswer(sessionID, cardID, cardkit.TagHandoff, "交接", answers, "settled"); err != nil {
 		slog.Warn("workflow: settle handoff card failed", "session", sessionID, "card", cardID, "err", err)
 		return
@@ -1110,7 +1113,7 @@ func settleSubmittedCard(sessionID, cardID string) {
 // submitHandoffWhileWaiting 是「运行正停在这一步」的提交：这一步成功、判定出边。
 //
 // 先写者闸门是 setRunStatusIf(waiting_input → running)：抢到的那一次才继续。
-func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string {
+func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string { //nolint:gocyclo // 先写者闸门 + 逐条出边判定 + 落库广播，是一条线性流程
 	// 先写者闸门：把运行从 waiting_input 抢成 running 的那一个才继续。
 	ok, err := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput}, RunRunning, runUpdate{WaitReason: strPtr("")})
 	if err != nil {
@@ -1180,7 +1183,7 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 	}
 	if end {
 		// 终态（循环超限 / 没有命中出边且没有别的分支完成等）：直接落库并广播
-		//（与 executeRun 的收尾一致：先写一行系统小结，再落终态）。
+		// （与 executeRun 的收尾一致：先写一行系统小结，再落终态）。
 		e.persistProgress(run, state)
 		switch res.status {
 		case RunFailed:
@@ -1209,7 +1212,7 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 // 调用方已持有 handoffMu（同进程内串行）并确认运行不在跑、不在别的节点等待；
 // 这里先把运行改回 running 当作闸门，抢不到（状态已被别人改走）就拒绝，抢到才
 // 结算卡片、写节点行与账本。
-func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken []*Edge, sessionID, cardID string) string {
+func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken []*Edge, sessionID, cardID string) string { //nolint:gocyclo // 重跑一串副作用（重置、结算、落账、广播），拆开看不出先后顺序
 	// 运行状态拉回运行中（已跑完 / 失败 / 取消的也能复活）。源状态把 running
 	// 排除在外：同时有别人启动了调度，这次就抢不到。
 	ok, err := setRunStatusIf(run.ID,

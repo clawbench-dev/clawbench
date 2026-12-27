@@ -16,7 +16,7 @@ func TestNormalizeProtocolAndTargetKind(t *testing.T) {
 		// to plain TCP: what a TCP target speaks is probed, not stored.
 		"http": ProtoTCP, "HTTPS": ProtoTCP,
 		"ssh": ProtoTCP, "ftp": ProtoTCP, "": ProtoTCP,
-		"Serial": ProtoSerial, " serial ": ProtoSerial,
+		"Serial": ProtoSerial, " serial ": ProtoSerial, //nolint:gocritic // 首尾空格是这条用例要测的输入
 	} {
 		assert.Equal(t, want, NormalizeProtocol(in), "input %q", in)
 	}

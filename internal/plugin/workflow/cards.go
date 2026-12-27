@@ -64,7 +64,7 @@ func marshalBlocks(blocks []model.ContentBlock, original string) (string, error)
 		return "", err
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(original), &top); err != nil || top == nil {
+	if uerr := json.Unmarshal([]byte(original), &top); uerr != nil || top == nil {
 		top = map[string]json.RawMessage{}
 	}
 	top["blocks"] = newBlocks

@@ -128,7 +128,7 @@ func TestParseMalformedNotParsed(t *testing.T) {
 	}
 }
 
-// Legacy XML tags are not recognised at all (intentionally unparseable).
+// Legacy XML tags are not recognized at all (intentionally unparseable).
 func TestParseLegacyXMLIgnored(t *testing.T) {
 	r := Parse(`<clawbench-mention targets="B">请回应</clawbench-mention><clawbench-group-end/>`)
 	if r.Found || r.End || r.GoalSatisfied || len(r.Mentions) != 0 {
@@ -177,7 +177,7 @@ func TestStripEndTag(t *testing.T) {
 		{"完成。\n" + goalSatisfied, "完成。"},
 		{goalSatisfied, ""},
 		{"结论\n" + goalSatisfied + "\n" + groupEnd, "结论"},
-		// legacy XML stays put (not recognised)
+		// legacy XML stays put (not recognized)
 		{"讨论充分。<clawbench-group-end/>", "讨论充分。<clawbench-group-end/>"},
 	}
 	for _, tc := range cases {
@@ -245,7 +245,7 @@ func TestParseGoalSatisfiedInsideMentionTextNotCounted(t *testing.T) {
 func TestParseMalformedStatusStillRecognisedAndStripped(t *testing.T) {
 	bad := "```cb-schedule\n{\"schedule\":\"goal-satisfied\"\n```"
 	if !Parse("结论。\n" + bad).GoalSatisfied {
-		t.Fatal("malformed goal-satisfied block must still be recognised")
+		t.Fatal("malformed goal-satisfied block must still be recognized")
 	}
 	if got := StripProtocolTags("结论。\n" + bad); got != "结论。" {
 		t.Fatalf("malformed status block must be stripped, got %q", got)

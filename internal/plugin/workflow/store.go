@@ -306,6 +306,9 @@ func scanWorkflow(s sqlScanner) (*Workflow, error) {
 // workflow_runs
 // ---------------------------------------------------------------------------
 
+// reasonCancelled 是取消/收尾时写进节点 error 列的默认原因。
+const reasonCancelled = "已取消"
+
 const runCols = `id, workflow_id, workflow_name, project_id, snapshot_json, state_json, input, status,
 	wait_reason, unattended, trigger, trigger_ref, session_id, total_nodes, done_nodes, skipped_nodes,
 	current_node, round, error, started_at, finished_at, updated_at`
@@ -596,19 +599,17 @@ func markRunningRunsInterrupted() (int64, error) {
 		return 0, err
 	}
 	var ids []string
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return 0, err
+		if serr := rows.Scan(&id); serr != nil {
+			return 0, serr
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, err
+	if rerr := rows.Err(); rerr != nil {
+		return 0, rerr
 	}
-	_ = rows.Close()
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -853,7 +854,7 @@ func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageI
 // (node, iteration) 成对重置，不能拿一个统一轮次盖全部。
 //
 // 批量重置（resumePending 用）——逐节点调会每个节点发一次 workflow_run_update。
-func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
+func resetNodesPending(runID string, nodeIDs []string) error {
 	if len(nodeIDs) == 0 {
 		return nil
 	}
@@ -862,7 +863,7 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 	for _, id := range nodeIDs {
 		args = append(args, id)
 	}
-	args = append(args, iteration)
+	args = append(args, 0)
 	res, err := writeExec(q, args...)
 	if err != nil {
 		return err
@@ -904,23 +905,9 @@ func resetNodesPendingByIteration(runID string, targets []nodeIteration) (bool, 
 	}
 	n, rerr := res.RowsAffected()
 	if rerr != nil {
-		return false, nil
+		return false, rerr
 	}
 	return n > 0, nil
-}
-
-// latestNodeRow 取某节点在本运行里的最新一条执行记录（拿它的会话 id）。
-//
-// 一条记录就是一次执行。回答提问续跑、重启后继续都落在同一条记录上（见
-// docs/plans/2026-12-24-workflow-node-session-and-unattended-design.md 第 5 节）。
-func latestNodeRow(runID, nodeID string) (*RunNode, error) {
-	row := readDB().QueryRow(
-		`SELECT `+runNodeCols+` FROM workflow_run_nodes
-		  WHERE run_id = ? AND node_id = ?
-		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
-		runID, nodeID,
-	)
-	return scanRunNode(row)
 }
 
 // latestNodeWithSession 取某节点最新一条带会话 id 的记录（追问/继续对话用）。
@@ -974,7 +961,7 @@ func allNodeSessions(runID string) ([]string, error) {
 // reason 写进 error 列（「已取消」/「等待超时，无人应答」这类）。
 func markRunningNodesFailed(runID, reason string) {
 	if reason == "" {
-		reason = "已取消"
+		reason = reasonCancelled
 	}
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,

@@ -15,10 +15,10 @@ import (
 // behind the canvas's back or corrupt the node bookkeeping it reads. The UI
 // hides all of these; this is the server-side half so an old client or a
 // hand-written request cannot break a run.
-func rejectWorkflowRunSession(w http.ResponseWriter, r *http.Request, sessionID string, msgKey string) bool {
+func rejectWorkflowRunSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	if sessionID == "" || !service.IsWorkflowRunSession(sessionID) {
 		return false
 	}
-	writeLocalizedErrorf(w, r, http.StatusConflict, msgKey)
+	writeLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunNotAllowed")
 	return true
 }

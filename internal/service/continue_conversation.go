@@ -935,6 +935,9 @@ func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionI
 // blockTypeCard is the content type of a platform card block.
 const blockTypeCard = "card"
 
+// cardNameAsk 是提问卡（ask）的 name。
+const cardNameAsk = "ask"
+
 // copySessionCardSettlements copies the source session's card settlements (the
 // answers the user gave to ask/confirm cards, and the actions on content cards)
 // into the fork/continued session.

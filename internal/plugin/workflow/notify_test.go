@@ -148,7 +148,7 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 
 	// 复位 / 收尾：改到行才广播；一行都没改到（状态已经不在范围内）不广播。
 	*frames = nil
-	require.NoError(t, resetNodesPending(run.ID, []string{"a"}, 0))
+	require.NoError(t, resetNodesPending(run.ID, []string{"a"}))
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 
 	*frames = nil

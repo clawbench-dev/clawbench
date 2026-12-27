@@ -417,7 +417,8 @@ func TestMoveSessionToProject_RemovedMemberDoesNotBlockMove(t *testing.T) {
 // A conversation with no messages has nothing to hand over as fork context, so
 // the move takes the plain update path — and must still clear the native
 // session id, which points at the old directory.
-func TestMoveSessionToProject_EmptyConversationTakesPlainPath(t *testing.T) {	_, dstPath, srcID, dstID := setupMoveTest(t)
+func TestMoveSessionToProject_EmptyConversationTakesPlainPath(t *testing.T) {
+	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, sort_order, external_session_id)

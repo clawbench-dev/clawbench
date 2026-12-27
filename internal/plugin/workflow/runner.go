@@ -208,7 +208,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
 	}
 	if res.CancelReason != "" {
-		return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
+		return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID}
 	}
 	if !res.ReceivedTerminal {
 		return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
@@ -224,7 +224,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID)
 	}
 	// 产出：有交接卡就是卡里的交接内容；交互式下没写交接卡时正文只作兜底
-	//（节点会停在「等你回答」等用户继续说，见 finishNode）。
+	// （节点会停在「等你回答」等用户继续说，见 finishNode）。
 	out := ""
 	if h != nil {
 		out = h.Content
@@ -242,7 +242,7 @@ const maxHandoffNudges = 10
 // 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就判失败。
 func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
 	fileDir := service.ResolveFileDir(st.ProjectPath)
-	for i := 0; i < maxHandoffNudges; i++ {
+	for range maxHandoffNudges {
 		nudge := handoffNudgeText()
 		promptMsgID := emitNodeUser(st.ProjectPath, st.RunSessionID, nodeSess, nudge)
 		// 与节点轮同一条规则：用户在节点会话里改过的模型 / 思考深度 / 模式优先。
@@ -275,7 +275,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
 		}
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
+			return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID}
 		}
 		if !res.ReceivedTerminal {
 			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
@@ -342,7 +342,7 @@ func messageHasAskCard(sessionID string, msgID int64) bool {
 const maxAskNudges = 2
 
 func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64) nodeOutcome {
-	for i := 0; i < maxAskNudges; i++ {
+	for range maxAskNudges {
 		req := service.BuildChatRequest(service.UnattendedNudge, nodeSess, st.ProjectPath, backendForAgent(st.Node.AgentID),
 			st.Node.AgentID, st.Node.Model, st.Node.ThinkingEffort, st.Node.ModeID, service.ResolveFileDir(st.ProjectPath), false)
 		service.ApplyNodeResumeOverrides(&req, nodeSess, st.Node.AgentID)
@@ -367,7 +367,7 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID}
 		}
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
+			return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID}
 		}
 		if !res.ReceivedTerminal {
 			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}

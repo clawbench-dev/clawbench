@@ -128,7 +128,8 @@ func GetWorkflowRunHistoryPaged(projectPath, sessionID string, limit int, before
 		Next() bool
 		Scan(dest ...any) error
 		Err() error
-	}) ([]model.ChatMessage, error) {
+	},
+	) ([]model.ChatMessage, error) {
 		for rows.Next() {
 			msg, err := scanChatMessageWithSession(rows.Scan)
 			if err != nil {
@@ -185,8 +186,10 @@ func GetWorkflowRunHistoryPaged(projectPath, sessionID string, limit int, before
 // WorkflowRunAggregateSessionIDs 是 GetWorkflowRunHistoryPaged 读的那批会话 id
 // （运行会话 + 节点会话），供调用方按会话补状态（卡片结算、未读等）。
 func WorkflowRunAggregateSessionIDs(runSessionID string) []string {
-	out := []string{runSessionID}
-	out = append(out, NodeSessions(runSessionID)...)
+	nodes := NodeSessions(runSessionID)
+	out := make([]string, 0, len(nodes)+1)
+	out = append(out, runSessionID)
+	out = append(out, nodes...)
 	return out
 }
 
@@ -207,7 +210,7 @@ func placeholders(n int) string {
 		return ""
 	}
 	b := make([]byte, 0, n*2)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			b = append(b, ',')
 		}

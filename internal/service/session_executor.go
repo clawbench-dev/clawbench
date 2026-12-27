@@ -1145,7 +1145,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	if e.cfg.Mode == ModeInteractive {
 		for i := range blocks {
 			b := &blocks[i]
-			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" { //nolint:goconst // card type name, not a config constant
+			if b.ParentToolCallID == "" && b.Type == blockTypeCard && b.Name == cardNameAsk {
 				e.asked = true
 				break
 			}

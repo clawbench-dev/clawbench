@@ -677,7 +677,7 @@ func summarizer(client llm.Client, windowTokens int) agentcore.SummarizeFunc {
 }
 
 // The two request layouts the summarizer builds (see summarizer above). They
-// are named here because halveSummaryConversation must recognise both to shrink
+// are named here because halveSummaryConversation must recognize both to shrink
 // an oversized request.
 const (
 	// turnPrefixOpenTag / turnPrefixInstructionsTag wrap a split turn's earlier

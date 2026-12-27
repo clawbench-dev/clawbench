@@ -30,5 +30,3 @@ func gmLiteral(targets []string, private bool, text string) string {
 
 func gmPriv(text string, targets ...string) string { return gmLiteral(targets, true, text) }
 func gm(text string, targets ...string) string     { return gmLiteral(targets, false, text) }
-
-var gGoal = cbBlock(`{"schedule":"goal-satisfied"}`)

@@ -33,7 +33,7 @@
 // Contract: detect-then-parse; an unparseable `group-mention` block is NEVER
 // stripped — Raw is returned so the caller keeps the original text visible.
 // Status blocks (group-end / goal-satisfied) are fail-closed: a block naming
-// them is recognised and stripped even when its JSON is malformed (a
+// them is recognized and stripped even when its JSON is malformed (a
 // half-written signal truncated by streaming must not leak to the user).
 //
 // The package deliberately imports only internal/blockfence, so every layer can
@@ -156,7 +156,7 @@ type Result struct {
 }
 
 // isStatusSignal reports whether card names one of the content-free status
-// blocks this package recognises.
+// blocks this package recognizes.
 func isStatusSignal(name string) bool {
 	return name == blockfence.SchedGroupEnd || name == blockfence.SchedGoalSatisfied
 }
@@ -172,7 +172,7 @@ func isEngineSignal(name string) bool {
 // not a non-empty array of non-empty strings (after trimming). An unknown or
 // non-string `mode` / non-bool `private` / non-string `text` fall back to
 // their defaults and never make the block malformed.
-func MentionFromBlock(b blockfence.Block) (*MentionEntry, bool) {
+func MentionFromBlock(b blockfence.Block) (*MentionEntry, bool) { //nolint:gocyclo // 逐字段解析并保持与 TS 端一致的失败语义
 	if b.Name != blockfence.SchedGroupMention || !b.Valid || len(b.Data) == 0 {
 		return nil, false
 	}

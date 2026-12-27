@@ -39,10 +39,10 @@ func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 	setupDB(t)
 
 	// 运行会话 + 两条节点会话（同一节点跑了两遍 = 两条会话）。
-	runSid := helperCreateSessionWithType(t, "/project", "workflow")
-	nodeA1 := helperCreateSessionWithType(t, "/project", "workflow_node")
-	nodeA2 := helperCreateSessionWithType(t, "/project", "workflow_node")
-	other := helperCreateSessionWithType(t, "/project", "chat")
+	runSid := helperCreateSessionWithType(t, "workflow")
+	nodeA1 := helperCreateSessionWithType(t, "workflow_node")
+	nodeA2 := helperCreateSessionWithType(t, "workflow_node")
+	other := helperCreateSessionWithType(t, "chat")
 	helperCreateWorkflowRunTables(t, runSid, []string{nodeA1, nodeA2})
 
 	// 交错写入：运行会话系统行 → 节点1 的用户/助手 → 运行会话确认卡 → 节点2。
@@ -91,7 +91,7 @@ func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 // 普通会话不走聚合（只读它自己），免得把无关会话的消息拉进来。
 func TestGetWorkflowRunHistoryPaged_OnlyRunSessionsAggregate(t *testing.T) {
 	setupDB(t)
-	sid := helperCreateSessionWithType(t, "/project", "chat")
+	sid := helperCreateSessionWithType(t, "chat")
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "普通消息", nil, false, "")
 	require.NoError(t, err)
 
@@ -105,9 +105,9 @@ func TestGetWorkflowRunHistoryPaged_OnlyRunSessionsAggregate(t *testing.T) {
 var wfHistorySessSeq int
 
 // helperCreateSessionWithType 建一条指定 session_type 的会话。
-func helperCreateSessionWithType(t *testing.T, projectPath, sessionType string) string {
+func helperCreateSessionWithType(t *testing.T, sessionType string) string {
 	t.Helper()
-	pid, err := store.ProjectIDForPath(projectPath)
+	pid, err := store.ProjectIDForPath("/project")
 	require.NoError(t, err)
 	wfHistorySessSeq++
 	sid := "sess-" + sessionType + "-" + strconv.Itoa(wfHistorySessSeq)

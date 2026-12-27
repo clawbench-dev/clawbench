@@ -1,5 +1,5 @@
 // Package blockfence is the single implementation of the fenced-code-block
-// scanner this project uses for its own two machine-readable enveloppes:
+// scanner this project uses for its own two machine-readable envelopes:
 //
 //   - `cb-card`     — a DECLARED card (see internal/cardkit): the model's way
 //     to show the user something. Top-level JSON: {"card":"<tag>","data":{…}}.
@@ -235,7 +235,7 @@ type Block struct {
 	// Name is the top-level name: the "card" value for cb-card, the "schedule"
 	// value for cb-schedule. It is read even when Valid is false (a lenient
 	// scan salvages a truncated or malformed payload), so the engine can still
-	// recognise its own signals and strip them.
+	// recognize its own signals and strip them.
 	Name string
 	// Data is the top-level "data" raw JSON object; nil when the field was
 	// absent or the block is invalid.
@@ -255,7 +255,7 @@ const (
 
 // nameFallback salvages the top-level name from a payload that is not valid
 // JSON (truncated stream, extra fields): the engine treats its own signals
-// fail-closed, so a half-written group-end block must still be recognised and
+// fail-closed, so a half-written group-end block must still be recognized and
 // stripped.
 var nameFallback = regexp.MustCompile(`"(?:card|schedule)"\s*:\s*"([A-Za-z0-9][A-Za-z0-9_-]*)"`)
 

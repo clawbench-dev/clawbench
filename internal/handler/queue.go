@@ -385,7 +385,7 @@ func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 
 	// 工作流运行会话不接受排队消息（同 /api/ai/chat：时间线由引擎写，答案走
 	// workflow-runs 的 answer 接口）。
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+	if rejectWorkflowRunSession(w, r, sessionID) {
 		return
 	}
 

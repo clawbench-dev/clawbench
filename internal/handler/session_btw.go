@@ -84,7 +84,7 @@ func serveBtwAsk(w http.ResponseWriter, r *http.Request) {
 
 	// 工作流运行会话不支持 /btw（时间线是节点消息的聚合，旁路提问挂上去没有
 	// 归属可言）。界面已隐藏入口，这里同步拒绝。
-	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+	if rejectWorkflowRunSession(w, r, sessionID) {
 		return
 	}
 

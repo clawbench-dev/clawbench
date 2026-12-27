@@ -644,7 +644,7 @@ func TestBuildMemberInjection_QuestionOnlyMessageStillInjected(t *testing.T) {
 }
 
 // A retired <clawbench-ask-question> tag left in an old message is ordinary
-// text now: the platform no longer recognises or strips it (old XML is simply
+// text now: the platform no longer recognizes or strips it (old XML is simply
 // not part of the protocol any more), and it is never treated as a question.
 func TestBuildMemberInjection_LegacyAskTagIsPlainText(t *testing.T) {
 	raw := "我想确认一下：\n<clawbench-ask-question>\n**用哪个方案？**\n- A — 快\n- B — 稳\n</clawbench-ask-question>"

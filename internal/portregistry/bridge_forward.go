@@ -309,7 +309,7 @@ func (s *InboundBridgeStream) Run() {
 	}
 	targetHost := s.Host
 	if targetHost == "" {
-		targetHost = "127.0.0.1"
+		targetHost = bridgeBindHost
 	}
 	dctx, cancel := context.WithTimeout(context.Background(), bridgeDialTimeout)
 	dialer := net.Dialer{}

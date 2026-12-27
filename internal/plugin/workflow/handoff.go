@@ -70,6 +70,9 @@ func routeLabelsFor(idx *graphIndex, nodeID string) routeSpec {
 // 自己提示词里提到的 "card":"handoff"（那只是举例，不该让引擎停止追加说明）。
 const handoffNoteSentinel = "完成这一步后，在回复末尾写一张 handoff 交接卡"
 
+// handoffSubmitAnswer 是交接卡唯一认可的答案 id 与选项值（「提交到下一步」）。
+const handoffSubmitAnswer = "submit"
+
 // injectHandoffNote 在提示词末尾追加交接卡说明（每一步都要交出一张交接卡）。
 //
 // 说明只追加一次；但**条件边的对照表每次都要在**：用户自己教过模型写交接卡时
@@ -235,7 +238,7 @@ func settleHandoffCard(h *handoffInfo) {
 	if h == nil || h.SessionID == "" || h.CardID == "" || !store.ReadDBReady() {
 		return
 	}
-	answers := []model.CardAnswer{{ID: "submit", Selected: []string{"submit"}}}
+	answers := []model.CardAnswer{{ID: handoffSubmitAnswer, Selected: []string{handoffSubmitAnswer}}}
 	ok, err := cardsettle.SettleCardAnswer(h.SessionID, h.CardID, cardkit.TagHandoff, "交接", answers, "settled")
 	if err != nil {
 		slog.Warn("workflow: settle handoff card failed", "session", h.SessionID, "card", h.CardID, "err", err)

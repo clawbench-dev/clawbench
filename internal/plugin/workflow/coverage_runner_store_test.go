@@ -397,12 +397,12 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.Len(t, withSession, 2, "只返回未结束状态的节点")
 
 	// resetNodesPending 空切片与非空。
-	require.NoError(t, resetNodesPending("r1", nil, 0))
-	require.NoError(t, resetNodesPending("r1", []string{"a"}, 0))
+	require.NoError(t, resetNodesPending("r1", nil))
+	require.NoError(t, resetNodesPending("r1", []string{"a"}))
 	// a 的第 0 轮最新一条是 succeeded：成功的记录不被打回 pending。
 	succeeded, _ := latestRunNode("r1", "a", 0)
 	require.Equal(t, NodeSucceeded, succeeded.Status, "已成功的记录不回 pending")
-	require.NoError(t, resetNodesPending("r1", []string{"b"}, 0))
+	require.NoError(t, resetNodesPending("r1", []string{"b"}))
 	pending, _ := latestRunNode("r1", "b", 0)
 	require.Equal(t, NodePending, pending.Status, "未结束的记录回 pending")
 

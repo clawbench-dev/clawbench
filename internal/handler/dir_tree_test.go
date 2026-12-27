@@ -160,11 +160,16 @@ func TestServeDirTree_ExternalAbsolutePath(t *testing.T) {
 }
 
 // An absolute path outside every configured root stays forbidden.
+//
+// The outside directory is a temp dir of its own rather than a Unix-only path
+// like "/etc": on Windows "/etc" is not absolute (no volume), so it fell into
+// the project-relative branch and answered 400 instead of 403.
 func TestServeDirTree_ExternalOutsideRootsForbidden(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	req := newRequest(t, http.MethodGet, "/api/dir/tree?path="+url.QueryEscape("/etc"), nil)
+	outside := canonPath(t.TempDir())
+	req := newRequest(t, http.MethodGet, "/api/dir/tree?path="+url.QueryEscape(outside), nil)
 	withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeDirTree, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)

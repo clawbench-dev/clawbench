@@ -491,8 +491,10 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 	g.Edges = []Edge{
 		edge("e1", "s", "draft"),
 		edge("e2", "draft", "review"),
-		{ID: "e_rewrite", From: "review", To: "draft", When: WhenSuccess,
-			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3},
+		{
+			ID: "e_rewrite", From: "review", To: "draft", When: WhenSuccess,
+			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3,
+		},
 		{ID: "e_pass", From: "review", To: "final", When: WhenSuccess, Default: true, MaxLoops: 3},
 	}
 	g = g.normalized()

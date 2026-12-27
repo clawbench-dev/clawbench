@@ -58,7 +58,7 @@ func messageHasAskCard(sessionID string, msgID int64) bool {
 		return false
 	}
 	for _, b := range blocks {
-		if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+		if b.ParentToolCallID == "" && b.Type == blockTypeCard && b.Name == cardNameAsk {
 			return true
 		}
 	}

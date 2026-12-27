@@ -166,7 +166,7 @@ func TestConnectionDevicesDeleteRemovesItsMappings(t *testing.T) {
 	assert.Equal(t, "ok", out.Status)
 	assert.Equal(t, []int{gone}, out.RemovedMappings)
 
-	// Same behaviour for a native client (the Clients tab uses this endpoint).
+	// Same behavior for a native client (the Clients tab uses this endpoint).
 	delClient := callHandler(ServeConnectionDevices, newRequest(t, http.MethodDelete, "/api/connections/devices?device_id="+client.ID, nil))
 	require.Equal(t, http.StatusOK, delClient.Code, delClient.Body.String())
 	out.RemovedMappings = nil

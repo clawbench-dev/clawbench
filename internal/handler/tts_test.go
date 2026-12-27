@@ -1470,7 +1470,7 @@ func TestTTSGenerate_SpeakerName_EnglishPrefix(t *testing.T) {
 }
 
 // A retired <clawbench-ask-question> tag left in an old message is NOT read as
-// a card any more: the platform does not recognise old XML, so it is just
+// a card any more: the platform does not recognize old XML, so it is just
 // plain text and never becomes a question card.
 func TestTTSExtractConclusion_LegacyTagIsNotACard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})

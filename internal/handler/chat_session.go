@@ -1893,7 +1893,7 @@ func ServeForkSession(w http.ResponseWriter, r *http.Request) {
 	// every node session, so forking it would copy an interleaved log into a
 	// session the run never writes to again. Refused (the UI hides the fork
 	// button on run sessions too).
-	if rejectWorkflowRunSession(w, r, sourceID, "WorkflowRunNotAllowed") {
+	if rejectWorkflowRunSession(w, r, sourceID) {
 		return
 	}
 

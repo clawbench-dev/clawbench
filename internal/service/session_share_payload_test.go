@@ -936,7 +936,7 @@ func TestGetSessionMessagesForSelection_GroupStripsPrivateNote(t *testing.T) {
 
 	seedGroupSession(t, db, "g1")
 	seedMessage(t, db, "g1", "user",
-		gm("", "m-b")+" "+gmPriv("你的词是西瓜", "m-b")+" 你先说",
+		gm("", "m-b")+"\n"+gmPriv("你的词是西瓜", "m-b")+"\n你先说",
 		0, 0)
 
 	items, err := service.GetSessionMessagesForSelection("g1")

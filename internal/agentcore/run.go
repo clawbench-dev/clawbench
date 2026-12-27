@@ -2018,7 +2018,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	if previous != "" {
 		kind = SummarizeUpdate
 	}
-	summary, _, err := r.summarize(ctx, older, previous, kind)
+	summary, err := r.summarize(ctx, older, previous, kind)
 	if err != nil {
 		slog.Warn("agentcore: compaction failed, continuing without it",
 			"err", err, "dropped", dropped)
@@ -2032,7 +2032,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 		// pi's split turn: the earlier part of an in-progress turn has no
 		// ending to report, so it gets its own prompt and is merged after the
 		// history summary instead of being fed to the update prompt.
-		prefix, _, perr := r.summarize(ctx, turnPrefix, "", SummarizeTurnPrefix)
+		prefix, perr := r.summarize(ctx, turnPrefix, "", SummarizeTurnPrefix)
 		if perr != nil {
 			// A failed prefix summary must NOT drop the prefix: those messages
 			// are neither in the summary nor in the kept tail, so continuing
@@ -2240,12 +2240,12 @@ func (r *runner) historyIDAt(i int) int64 {
 // worse prose but it is not worse INFORMATION, and a background task that never
 // configured a summarizer still gets compaction instead of a hard failure.
 //
-// It returns the summary text and the provider usage of the summary call (zero
-// for the digest fallback), which the caller folds into the turn's ledger.
-func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string, kind SummarizeKind) (string, llm.Usage, error) {
+// The provider usage of the summary call is folded into the turn's ledger here
+// (zero for the digest fallback); the caller only gets the summary text.
+func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string, kind SummarizeKind) (string, error) {
 	text := compaction.RenderForSummary(messages)
 	if strings.TrimSpace(text) == "" {
-		return "", llm.Usage{}, nil
+		return "", nil
 	}
 	if r.spec.Summarize != nil {
 		res, err := r.spec.Summarize(ctx, SummaryRequest{
@@ -2261,11 +2261,11 @@ func (r *runner) summarize(ctx context.Context, messages []llm.Message, previous
 			r.addUsage(res.Usage)
 		}
 		if err != nil {
-			return "", res.Usage, err
+			return "", err
 		}
-		return res.Text, res.Usage, nil
+		return res.Text, nil
 	}
-	return compaction.DigestSummary(text), llm.Usage{}, nil
+	return compaction.DigestSummary(text), nil
 }
 
 // mergeSummaries combines a previous compaction summary with a new one.

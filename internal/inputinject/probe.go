@@ -183,8 +183,7 @@ func Run(line string) Reply {
 // runProbe decodes and executes one probe request.
 func runProbe(line string) (*ProbeResult, error) {
 	kind := peekKind(line)
-	switch kind {
-	case KindProbeWindow:
+	if kind == KindProbeWindow {
 		var req probeWindowRequest
 		if err := decodeStrict(line, &req); err != nil {
 			return nil, err

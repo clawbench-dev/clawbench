@@ -53,7 +53,7 @@ func ServeSessionReset(w http.ResponseWriter, r *http.Request) {
 	// A workflow run session has no agent connection of its own to reset — the
 	// nodes each have one, and the run drives them. Refused (the UI hides the
 	// reset button on run sessions too).
-	if rejectWorkflowRunSession(w, r, req.SessionID, "WorkflowRunNotAllowed") {
+	if rejectWorkflowRunSession(w, r, req.SessionID) {
 		return
 	}
 
