@@ -5273,6 +5273,7 @@ export default {
       harnessSectionCommand: 'Launch command',
       harnessSectionModels: 'Models',
       harnessSectionAgents: 'Agents using it',
+      harnessCompactionSection: 'Context compaction',
       harnessFieldName: 'Name',
       harnessFieldVendor: 'Vendor',
       harnessFieldDetected: 'Scan status',

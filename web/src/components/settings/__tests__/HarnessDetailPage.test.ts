@@ -73,6 +73,20 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }),
 }))
 
+// 上下文压缩那三行读/写服务端配置（chat.compaction.*）。
+const mockSetServerValue = vi.fn().mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
+const mockServerValues: Record<string, unknown> = {
+  'chat.compaction.enabled': true,
+  'chat.compaction.reserve_tokens': 0,
+  'chat.compaction.keep_recent_tokens': 0,
+}
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({
+    getServerValueWithDefault: (key: string) => mockServerValues[key],
+    setServerValue: (...a: unknown[]) => mockSetServerValue(...a),
+  }),
+}))
+
 vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: {
     name: 'BottomSheet',
@@ -99,6 +113,11 @@ describe('HarnessDetailPage', () => {
       {
         id: 'custom-1', vendor: 'custom-acp', name: 'My Tool',
         detected: true, acpCommand: '/opt/tool acp', backendHasSpec: false,
+        canRefreshModels: false, models: [],
+      },
+      {
+        id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent',
+        detected: true, backendHasSpec: true, builtinBackend: true,
         canRefreshModels: false, models: [],
       },
     ]
@@ -254,5 +273,38 @@ describe('HarnessDetailPage', () => {
     await flushPromises()
 
     expect(mockToastShow).toHaveBeenCalledWith('已存在同名智能体运行框架', expect.anything())
+  })
+
+  // 上下文压缩是内置引擎自己的行为：只有 builtin 框架的详情页有这三行，
+  // 外部 CLI 自己管压缩，这几项对它没有意义。
+  it('shows the compaction settings only on the built-in harness', () => {
+    const builtin = mountPage('builtin')
+    expect(builtin.find('[data-settings-key="chat.compaction.enabled"]').exists()).toBe(true)
+    expect(builtin.find('[data-settings-key="chat.compaction.reserve_tokens"]').exists()).toBe(true)
+    expect(builtin.find('[data-settings-key="chat.compaction.keep_recent_tokens"]').exists()).toBe(true)
+
+    const claude = mountPage('claude')
+    expect(claude.find('[data-settings-key="chat.compaction.enabled"]').exists()).toBe(false)
+  })
+
+  it('writes a compaction setting back through the server config', async () => {
+    mockSetServerValue.mockClear()
+    const wrapper = mountPage('builtin')
+    const row = wrapper.find('[data-settings-key="chat.compaction.enabled"]')
+    await row.find('input[type="checkbox"]').setValue(false)
+    await flushPromises()
+    expect(mockSetServerValue).toHaveBeenCalledWith('chat.compaction.enabled', false)
+  })
+
+  // 开关关着时两个数值行置灰（disableUnless）。
+  it('disables the compaction knobs while the switch is off', async () => {
+    mockServerValues['chat.compaction.enabled'] = false
+    try {
+      const wrapper = mountPage('builtin')
+      const reserve = wrapper.find('[data-settings-key="chat.compaction.reserve_tokens"]')
+      expect(reserve.classes()).toContain('settings-item--disabled')
+    } finally {
+      mockServerValues['chat.compaction.enabled'] = true
+    }
   })
 })

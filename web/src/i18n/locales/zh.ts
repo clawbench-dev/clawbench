@@ -5292,6 +5292,7 @@ export default {
       harnessSectionCommand: '启动命令',
       harnessSectionModels: '模型',
       harnessSectionAgents: '在用它的专家',
+      harnessCompactionSection: '上下文压缩',
       harnessFieldName: '名称',
       harnessFieldVendor: '厂商',
       harnessFieldDetected: '扫描状态',

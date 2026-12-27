@@ -70,6 +70,28 @@
         </div>
       </SettingsCard>
 
+      <!-- 内置专家（ClawBench Agent）的上下文压缩：只有 builtin 框架有自己
+           的引擎会压缩，外部 CLI 自己管压缩，这几项对它没意义，所以只在
+           builtinBackend 上显示。字段定义在 settingsFieldMap 的 harnesses
+           分类里（唯一来源：文案、搜索索引、重启标签共用同一份）。 -->
+      <SettingsCard
+        v-if="harness.builtinBackend && compactionFields.length > 0"
+        :title="t('settings.items.harnessCompactionSection')"
+      >
+        <SettingsItem
+          v-for="field in compactionFields"
+          :key="field.key"
+          :setting-key="field.key"
+          :label="t(field.labelKey)"
+          :description="field.descriptionKey ? t(field.descriptionKey) : ''"
+          :type="field.type === 'switch' ? 'switch' : 'number'"
+          :min="field.min"
+          :model-value="getServerValueWithDefault(field.key)"
+          :disabled="!isDependsOnMet(field.disableUnless, resolveCompactionValue)"
+          @update:model-value="(v: unknown) => saveCompactionField(field.key, v)"
+        />
+      </SettingsCard>
+
       <!-- 在用它的专家 -->
       <SettingsCard :title="t('settings.items.harnessSectionAgents')">
         <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
@@ -138,6 +160,9 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
+import SettingsItem from './SettingsItem.vue'
+import { categoryItems, isDependsOnMet, type ItemSpec } from './settingsFieldMap'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -160,8 +185,34 @@ const { t } = useI18n()
 const toast = useToast()
 const { harnesses, patchHarness, deleteHarness, refreshHarnessModels } = useHarnesses()
 const { agents } = useAgents()
+const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
 
 const harness = computed(() => harnesses.value.find(h => h.id === props.harnessId) ?? null)
+
+/**
+ * 内置专家的上下文压缩那三行：取自 settingsFieldMap 的 harnesses 分类（唯一
+ * 数据来源），与列表页的环境变量卡片同一套做法，所以文案、搜索索引、重启字段
+ * 标签与这里显示的永远一致。
+ */
+const compactionFields = computed<ItemSpec[]>(() =>
+  (categoryItems['harnesses'] ?? [])
+    .filter((e): e is { type: 'item'; spec: ItemSpec } => e.type === 'item')
+    .map(e => e.spec)
+    .filter(s => s.key.startsWith('chat.compaction.')),
+)
+
+/** `disableUnless` 的取值器：这三行的条件只依赖同一张卡片里的开关。 */
+function resolveCompactionValue(key: string): unknown {
+  return getServerValueWithDefault(key)
+}
+
+async function saveCompactionField(key: string, value: unknown) {
+  try {
+    await setServerValue(key, value)
+  } catch {
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
 
 /** Agents that point at this harness. */
 const agentsUsing = computed(() => agents.value.filter(a => a.harnessId === props.harnessId))
