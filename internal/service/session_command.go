@@ -699,6 +699,15 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 // The name no longer says "FromPush": the queue endpoint is not a push path, and
 // naming it after one caller invited exactly the gap where /api/ai/queue ran a
 // host-only single-agent turn for a group (review B3).
+//
+// There is deliberately no `source` parameter, unlike EnqueueAndMaybeStart: a
+// group message has no non-user producer. The only producer of a non-empty
+// chat_history.source today is an in-chat scheduled TASK (scheduler.go,
+// MessageSourceScheduled), and that path requires `session_type = chat`
+// (InspectInChatTargetSession refuses anything else), so it never reaches here.
+// A group message comes from the queue endpoint (a user action), an IM push (a
+// user's own message) or a scheduled MESSAGE (also a user's own words). Both
+// queue_added announcements below therefore carry an explicitly empty Source.
 func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, queueID string) (started bool, err error) {
 	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
@@ -708,7 +717,7 @@ func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, que
 	if effectiveQueueID == "" {
 		effectiveQueueID = newPushQueueID()
 	}
-	queueRowID, err := AddQueuedMessage(info.ProjectPath, info.Backend, sessionID, message, files, effectiveQueueID, "")
+	queueRowID, err := AddQueuedMessage(info.ProjectPath, info.Backend, sessionID, message, files, effectiveQueueID, "", "")
 	if err != nil {
 		return false, err
 	}
@@ -730,6 +739,10 @@ func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, que
 				QueueID: effectiveQueueID,
 				Text:    message,
 				Files:   files,
+				// No non-user producer exists on the group path (see the doc
+				// comment above): the row this announcement mirrors was stored
+				// with an empty source too.
+				Source: "",
 			},
 		})
 		return false, nil
@@ -744,6 +757,8 @@ func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, que
 				QueueID: effectiveQueueID,
 				Text:    message,
 				Files:   files,
+				// Empty for the same reason as the compaction branch above.
+				Source: "",
 			},
 		})
 		return false, nil
