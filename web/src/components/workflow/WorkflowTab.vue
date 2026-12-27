@@ -15,6 +15,7 @@
     />
     <WorkflowCanvas
       v-else
+      :key="editing ?? ''"
       ref="canvasRef"
       :workflow-id="editing as string"
       @back="closeEditor"

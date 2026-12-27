@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LOOP_LANE_GAP, LOOP_MARGIN, arrowPoints, loopPath, roundedPolyline } from '../edgePath'
-import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeToDraw, isLoopEdge } from '../graphAdapter'
+import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeIn, isBackEdgeToDraw, isLoopEdge } from '../graphAdapter'
 
 /**
  * 回边走线（jsdom 没有布局，几何用纯函数测、组件接线按源码钉）。
@@ -156,7 +156,7 @@ describe('back-edge classification feeding the router', () => {
       { from: 'b', to: 'c' },
       { from: 'c', to: 'a' },
     ]
-    // 图上判据是松的（和服务端一致）：环里三条边都算。
+    // 画布走线的判据是松的（与服务端 isCycleEdge 一致）：环里三条边都算。
     expect(isLoopEdge(cyc, 'c', 'a')).toBe(true)
     expect(isLoopEdge(cyc, 'a', 'b')).toBe(true)
     expect(isLoopEdge([{ from: 'b', to: 'b' }], 'b', 'b')).toBe(true)
@@ -183,6 +183,68 @@ describe('back-edge classification feeding the router', () => {
   })
 })
 
+describe('strict back-edge test (loop limit / isBackEdge)', () => {
+  // 与服务端 graphIndex.computeBackEdges 同口径：从入口做 DFS，指向当前递归
+  // 路径上节点（灰色）的边才是回边——它收口了环。
+  it('counts only the closing edge of a cycle', () => {
+    const cyc = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'a' },
+    ]
+    expect(isBackEdgeIn(cyc, { from: 'c', to: 'a' })).toBe(true)
+    // a→b 与 b→c 拿掉后环就断了，不算回边（这正是 EdgeInspector 不该显示
+    // 「循环上限」的那两条）。
+    expect(isBackEdgeIn(cyc, { from: 'a', to: 'b' })).toBe(false)
+    expect(isBackEdgeIn(cyc, { from: 'b', to: 'c' })).toBe(false)
+  })
+
+  it('counts only the second edge of a two-way pair, and self-loops', () => {
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    // DFS 先走 a→b，b 看到的 a 还在递归路径上 → 只有 b→a 是回边。
+    expect(isBackEdgeIn(pair, { from: 'a', to: 'b' })).toBe(false)
+    expect(isBackEdgeIn(pair, { from: 'b', to: 'a' })).toBe(true)
+    expect(isBackEdgeIn([{ from: 'b', to: 'b' }], { from: 'b', to: 'b' })).toBe(true)
+  })
+
+  it('counts nothing on a plain chain', () => {
+    const chain = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+    ]
+    expect(isBackEdgeIn(chain, { from: 'a', to: 'b' })).toBe(false)
+    expect(isBackEdgeIn(chain, { from: 'b', to: 'c' })).toBe(false)
+  })
+
+  it('follows the entry-first DFS order when a graph has a bypass chord', () => {
+    // a→b→c→a 外加 b→a：从入口 a 出发先走 a→b，b 的 b→a 指向灰色节点 a（回边），
+    // 随后 b→c、c→a 也指向灰色 a（回边）；a→b 不是回边。
+    const g = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'a' },
+      { from: 'b', to: 'a' },
+    ]
+    expect(isBackEdgeIn(g, { from: 'c', to: 'a' })).toBe(true)
+    expect(isBackEdgeIn(g, { from: 'b', to: 'a' })).toBe(true)
+    expect(isBackEdgeIn(g, { from: 'a', to: 'b' })).toBe(false)
+    expect(isBackEdgeIn(g, { from: 'b', to: 'c' })).toBe(false)
+  })
+
+  it('uses the graph node order to pick which edge of a pair closes the loop', () => {
+    // 节点顺序 [b, a] → DFS 先从 b 出发：b→a，a→b 指向灰色 b → a→b 是回边。
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    expect(isBackEdgeIn(pair, { from: 'b', to: 'a' }, ['b', 'a'])).toBe(false)
+    expect(isBackEdgeIn(pair, { from: 'a', to: 'b' }, ['b', 'a'])).toBe(true)
+  })
+})
+
 describe('canvas wiring for loop edges', () => {
   const edgeSfc = readWebFile('src/components/workflow/WorkflowEdge.vue')
   const nodeSfc = readWebFile('src/components/workflow/WorkflowNode.vue')
@@ -195,6 +257,11 @@ describe('canvas wiring for loop edges', () => {
   it('numbers back edges so each lane gets its own row', () => {
     expect(edgeSfc).toContain('laneIndex: laneIndex.value')
     expect(edgeSfc).toMatch(/const laneIndex = computed\(\(\) => \{/)
+    // 分道判据必须与「是不是回边」同口径（收紧后的 isBackEdgeIn），不能用
+    // 松口径的 isLoopEdge：环里只画一条边时按松口径数会留下道号空洞。
+    const laneBlock = edgeSfc.slice(edgeSfc.indexOf('const laneIndex = computed'), edgeSfc.indexOf('const pathInfo = computed'))
+    expect(laneBlock).toContain('computeBackEdges(')
+    expect(laneBlock).not.toContain('isLoopEdge(')
   })
 
   it('keeps back edges in the same colour and dashes them instead', () => {

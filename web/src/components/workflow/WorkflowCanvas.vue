@@ -616,7 +616,9 @@ function onKeydown(e: KeyboardEvent) {
   // Ctrl/Cmd+S 保存：与头部保存按钮同一条路径，只在这个页签可见时接管，
   // 免得在别的页面按 Ctrl+S 弹出浏览器的「网页另存为」。
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
-    if (dialog.state.value.visible) return
+    // 确认框或任意抽屉（提示词抽屉是 CodeEditorModal → BottomSheet 的 pushDrawer）
+    // 开着时不能保存画布：抽屉里的草稿还没提交，保存出去的是一份不含草稿的图。
+    if (dialog.state.value.visible || hasOpenDrawer.value) return
     e.preventDefault()
     if (!locked.value && dirty.value) void save()
     return
@@ -778,10 +780,16 @@ function locateIssue(issue: CheckIssue) {
 // ── Save / run ──
 async function save(): Promise<boolean> {
   if (saving.value || locked.value) return false
+  const trimmedName = name.value.trim()
+  if (!trimmedName) {
+    // 空名不能把占位文案（`workflow.list.namePlaceholder`）当成真名落库。
+    toast.show(t('kb.nameRequired'), { type: 'error', icon: 'error' })
+    return false
+  }
   saving.value = true
   try {
     await saveWorkflow(props.workflowId, {
-      name: name.value.trim() || t('workflow.list.namePlaceholder'),
+      name: trimmedName,
       description: description.value,
       scope: scope.value,
       graph: currentGraph.value,

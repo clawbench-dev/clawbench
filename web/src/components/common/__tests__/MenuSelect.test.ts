@@ -314,7 +314,18 @@ describe('MenuSelect', () => {
   // 的 scope id，普通 scoped 规则选不中，必须走 :deep，否则自定义下拉的行会退回
   // 浏览器默认按钮样式（收缩、居中、并排换行）。
   it('styles rows supplied through the options slot with :deep', () => {
-    const src = readFileSync(join(process.cwd(), 'web/src/components/common/MenuSelect.vue'), 'utf8')
+    // The web source root differs by invocation (repo root vs web/), so probe both
+    // rather than assuming process.cwd().
+    let src = ''
+    for (const p of [join(process.cwd(), 'web/src/components/common/MenuSelect.vue'), join(process.cwd(), 'src/components/common/MenuSelect.vue')]) {
+      try {
+        src = readFileSync(p, 'utf8')
+        break
+      } catch {
+        // try the next candidate root
+      }
+    }
+    expect(src, 'MenuSelect.vue must be readable from either cwd').not.toBe('')
     for (const cls of ['menu-select-item', 'menu-select-item-label', 'menu-select-item-check']) {
       expect(src, `${cls} needs a :deep rule`).toMatch(
         new RegExp(`\\.${cls},\\n\\.menu-select-list :deep\\(\\.${cls}\\)`),

@@ -35,6 +35,13 @@ describe('workflow canvas Ctrl+S save', () => {
     expect(body).toMatch(/if \(!locked\.value && dirty\.value\) void save\(\)/)
   })
 
+  it('also bails out while any drawer is open (prompt editor draft not committed yet)', () => {
+    // 提示词抽屉是 CodeEditorModal → BottomSheet 会 pushDrawer；抽屉开着按 Ctrl+S
+    // 必须和「确认框开着」一样什么都不做，否则保存的是不含草稿的图。
+    const saveBranch = body.slice(body.indexOf("toLowerCase() === 's'"), body.indexOf('if (locked.value) return'))
+    expect(saveBranch).toMatch(/dialog\.state\.value\.visible \|\| hasOpenDrawer\.value/)
+  })
+
   it('reuses the header save button path instead of a second save implementation', () => {
     // 头部按钮也是直接调 save()，快捷键走同一条路。
     expect(canvas).toMatch(/data-action="workflow-save"[\s\S]{0,400}?@click="save"/)

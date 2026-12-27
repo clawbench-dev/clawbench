@@ -228,11 +228,12 @@ export function ancestorsOf(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, nodeI
 }
 
 /**
- * 这条边在图上算不算「回边」（与服务端 `graphIndex.isBackEdge` 一致）：目标能沿
- * 有向边走回源，或自环。
+ * 这条边在图上算不算「松判据下的环边」（与服务端 `graphIndex.isCycleEdge` 一致）：
+ * 目标能沿有向边走回源，或自环。
  *
- * 这个判据比较松：一个环里的每条边、二元互指的两条边都满足。画布要挑出真正
- * 往回画的那一条，见 `isBackEdgeToDraw`。
+ * 这个判据比较松：一个环里的每条边、二元互指的两条边都满足。它**不是**回边
+ * 判据（那个是收紧后的 `computeBackEdges`）；它只管画布走线与分道的形状——
+ * 画布要挑出真正往回画的那一条，见 `isBackEdgeToDraw`。
  */
 export function isLoopEdge(
   edges: Array<{ from: string; to: string }>,
@@ -281,10 +282,88 @@ export function isBackEdgeToDraw(
   return toY < fromY
 }
 
-/** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
-export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+/**
+ * 回边判据（与服务端 `graphIndex.computeBackEdges` 一致）：**从入口做 DFS，一条
+ * 边指向「当前递归路径上还在走的节点」（灰色）就是回边**——它收口了一个环，
+ * 把流程送回上游。自环也算。
+ *
+ * 为什么不能用可达性判据（「目标能走回源」）：简单环 a→b→c→a 里三条边都满足
+ * 它，于是正向的 a→b 也被当成回边、也显示「循环上限」，用户配在收口边 c→a 上
+ * 的上限就不生效。按 DFS 标，环里只有收口的那一条算：
+ *  - a→b→c→a：只有 c→a 是回边；
+ *  - a→b、b→a 互指：只有后走到的 b→a 是回边（节点顺序定谁先被走到）；
+ *  - 链 a→b：一条都不是；自环：是。
+ *
+ * 它只决定「是不是回边 / 要不要显示循环上限」。画布挑哪条边画绕行（位置收窄）
+ * 与环里的边（松口径）各有自己的函数，见 `isBackEdgeToDraw` / `isLoopEdge`。
+ *
+ * `nodeIds` 是 DFS 的起点顺序（服务端用图的节点顺序；不传就按边里首次出现的
+ * 顺序）。返回的是 `edges` 里回边的下标集合。
+ */
+export function computeBackEdges(
+  edges: Array<{ from: string; to: string }>,
+  nodeIds: string[] = [],
+): Set<number> {
+  const order: string[] = []
+  const seenNode = new Set<string>()
+  const add = (id: string) => {
+    if (!seenNode.has(id)) {
+      seenNode.add(id)
+      order.push(id)
+    }
+  }
+  for (const id of nodeIds) add(id)
+  for (const e of edges) {
+    add(e.from)
+    add(e.to)
+  }
+  const out = new Map<string, number[]>()
+  edges.forEach((e, i) => {
+    const list = out.get(e.from) ?? []
+    list.push(i)
+    out.set(e.from, list)
+  })
+  const WHITE = 0
+  const GRAY = 1
+  const BLACK = 2
+  const color = new Map<string, number>()
+  const back = new Set<number>()
+  const visit = (u: string) => {
+    color.set(u, GRAY)
+    for (const i of out.get(u) ?? []) {
+      const e = edges[i]
+      if (e.from === e.to) {
+        back.add(i)
+        continue
+      }
+      const c = color.get(e.to) ?? WHITE
+      if (c === GRAY) back.add(i)
+      else if (c === WHITE) visit(e.to)
+    }
+    color.set(u, BLACK)
+  }
+  for (const id of order) {
+    if ((color.get(id) ?? WHITE) === WHITE) visit(id)
+  }
+  return back
+}
+
+/** 这条边是不是回边（按 `computeBackEdges` 的 DFS 判据）。 */
+export function isBackEdgeIn(
+  edges: Array<{ from: string; to: string }>,
+  edge: { from: string; to: string },
+  nodeIds: string[] = [],
+): boolean {
   if (edge.from === edge.to) return true
-  return ancestorsOf(graph, edge.from).has(edge.to)
+  const idx = edges.findIndex((e) => e.from === edge.from && e.to === edge.to)
+  if (idx < 0) return false
+  return computeBackEdges(edges, nodeIds).has(idx)
+}
+
+/** 目标在上游 = 这条边是回边（spec 8.4「回边指向上游、maxLoops 计在它头上」）。 */
+export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+  const edges = graph.edges ?? []
+  return isBackEdgeIn(edges, edge, (graph.nodes ?? []).map((n) => n.id))
 }
 
 /**

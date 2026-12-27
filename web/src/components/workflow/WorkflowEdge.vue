@@ -34,13 +34,13 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow, type EdgeProps } from '@vue-flow/core'
 import type { WorkflowEdge } from './api'
-import { edgeDisplayLabel, isBackEdgeToDraw, isLoopEdge } from './graphAdapter'
+import { computeBackEdges, edgeDisplayLabel, isBackEdgeToDraw } from './graphAdapter'
 import { arrowPoints, loopPath, type EdgeEndDirection } from './edgePath'
 
 const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorText?: string }>>()
 
 const { t } = useI18n()
-const { getEdges } = useVueFlow()
+const { getEdges, getNodes } = useVueFlow()
 
 const allEdgePairs = computed(() =>
   (getEdges.value ?? []).map((e) => ({ from: e.source, to: e.target })),
@@ -65,10 +65,15 @@ const isBackEdge = computed(() => {
   )
 })
 
-/** 这条回边在全部回边里的序号（按边 id 排序定死），用来给多条回边分道。 */
+/** 这条回边在全部回边里的序号（按边 id 排序定死），用来给多条回边分道。
+ *  判据与 `isBackEdge` 同口径（收紧后的 DFS 回边），否则环里只画了一条边时
+ *  道号却按松口径数出空洞。 */
 const laneIndex = computed(() => {
+  const pairs = allEdgePairs.value
+  const nodeIds = (getNodes.value ?? []).map((n) => n.id)
+  const backIdx = computeBackEdges(pairs, nodeIds)
   const back = (getEdges.value ?? [])
-    .filter((e) => isLoopEdge(allEdgePairs.value, e.source, e.target))
+    .filter((_, i) => backIdx.has(i))
     .map((e) => e.id)
     .sort()
   const i = back.indexOf(props.id)

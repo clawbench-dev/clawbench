@@ -240,4 +240,31 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-start-card"]').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  // 并行分支同时停在提问上时有多条 waiting_input：答案要喂回**最新**的那条
+  // （iteration / execSeq 最大），与 ChatPanelContent 的 workflowWaitingRow 同一
+  // 口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
+  it('answers the newest waiting node when several branches are waiting at once', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1',
+      sessionId: 's1',
+      status: 'waiting_input',
+      totalNodes: 2,
+      doneNodes: 0,
+      skippedNodes: 0,
+      round: 0,
+      nodes: [
+        // 服务端按 started_at 排：较早的那条在前。
+        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'waiting_input' },
+        { id: 'e2', nodeId: 'n2', nodeName: '乙', iteration: 0, execSeq: 1, status: 'waiting_input' },
+        { id: 'e3', nodeId: 'n3', nodeName: '丙', iteration: 1, execSeq: 0, status: 'succeeded' },
+      ],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.vm.waitingAnswerTarget()).toEqual({ runId: 'run-1', nodeId: 'n2' })
+    wrapper.unmount()
+  })
 })

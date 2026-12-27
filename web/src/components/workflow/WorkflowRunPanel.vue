@@ -300,11 +300,17 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
 /**
  * 提问卡片的答案要喂回"正在等回答的那个节点"：组件只知道自己的 run，
  * 对外给出 { runId, nodeId } 即可。不在等待时返回 null（宿主就会走普通发送）。
+ *
+ * 并行分支同时停在提问上时有多条 waiting_input 记录：取**最新的一条**
+ * （iteration / execSeq 最大），与 ChatPanelContent 的 `workflowWaitingRow`
+ * 同一口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
  */
 function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
   const r = run.value
   if (!r || r.status !== 'waiting_input') return null
-  const waiting = (r.nodes ?? []).find((n) => n.status === 'waiting_input')
+  const waiting = (r.nodes ?? [])
+    .filter((n) => n.status === 'waiting_input')
+    .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
   if (!waiting) return null
   return { runId: r.id, nodeId: waiting.nodeId }
 }
@@ -394,21 +400,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-meta {
   white-space: nowrap;
-}
-
-.wf-run-structure-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  border: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-  padding: 1px var(--space-2);
-  cursor: pointer;
-  flex: none;
 }
 
 .wf-run-main {

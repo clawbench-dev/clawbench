@@ -488,45 +488,6 @@ function onOutputClick(event: MouseEvent) {
   font-weight: var(--font-weight-bold);
 }
 
-.wf-overview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.wf-overview-node {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  padding: 2px 6px;
-  cursor: default;
-}
-
-.wf-overview-node.is-clickable {
-  cursor: pointer;
-}
-
-.wf-overview-node.is-clickable:hover {
-  border-color: var(--accent-color);
-}
-
-.wf-overview-node.is-current {
-  border-color: var(--color-warning, #e08a00);
-  background: var(--bg-hover);
-}
-
-.wf-overview-name {
-  max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 用户输入卡片：用户自己输入的那段话，排在时间轴最前面。
    样式与节点卡片区分开——强调色淡底 + 强调色边框，左边轴上的圆点也用强调色。 */
 .wf-input-card {

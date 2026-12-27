@@ -1138,6 +1138,54 @@ describe('SessionList', () => {
       expect(row.find('.session-running-line').exists()).toBe(false)
       wrapper.unmount()
     })
+
+    it('refetches only the session named by workflow_run_update, not every workflow row', async () => {
+      // 一次状态跃迁只改了那条会话的运行；载荷里已经带 session_id
+      // （internal/plugin/workflow/notify.go），别对当前列表里每条工作流会话
+      // 都发一次 getRunBySession。
+      const w2 = { ...workflowSession, id: 'w2', title: 'Flow run 2' }
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs?sessionId=w1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflow-runs?sessionId=w2')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r2', workflowId: 'wf1', sessionId: 'w2', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession, w2], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('.session-wf-child').length >= 1)
+
+      mockFetch.mockClear()
+      mockEventHolder.handler?.('workflow_run_update', { run_id: 'r1', workflow_id: 'wf1', session_id: 'w1', status: 'running' })
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const urls = mockFetch.mock.calls.map((c: any[]) => String(c[0]))
+      const bySession = urls.filter((u) => u.includes('/api/workflow-runs?sessionId='))
+      expect(bySession).toEqual(['/api/workflow-runs?sessionId=w1'])
+      expect(urls.some((u) => u.includes('sessionId=w2'))).toBe(false)
+      wrapper.unmount()
+    })
   })
 
   describe('group rows', () => {

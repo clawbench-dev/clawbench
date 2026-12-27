@@ -765,20 +765,30 @@ function sessionModelLabel(session) {
 // run, not the session, so the row asks the workflow API for it. Kept per-session
 // and refreshed on the same debounced reload as the session list (runs only
 // change while the list is being refreshed anyway).
-async function refreshWorkflowRows() {
+//
+// `onlySessionIds` 给了就只重拉这几条会话的运行（`workflow_run_update` 事件里
+// 带的就是它那条会话），否则全量补拉（列表重建 / 重连 / 版本号 bump）。
+async function refreshWorkflowRows(onlySessionIds) {
   const seq = ++workflowFetchSeq
+  const only = onlySessionIds && onlySessionIds.length > 0 ? new Set(onlySessionIds) : null
   const ids = sessions.value
-    .filter((s) => s.sessionType === 'workflow')
+    .filter((s) => s.sessionType === 'workflow' && (!only || only.has(s.id)))
     .map((s) => s.id)
   // A run that finished (or vanished) must not keep a stale progress chip.
   const next = {}
   for (const id of ids) {
     if (workflowRows.value[id]) next[id] = workflowRows.value[id]
   }
+  if (only) {
+    // 只重拉一条会话：其余会话的行原样留着（否则一次事件就把整张表清空）。
+    for (const [id, row] of Object.entries(workflowRows.value)) {
+      if (!(id in next)) next[id] = row
+    }
+  }
   workflowRows.value = next
   if (ids.length === 0) {
     // 推进了 seq：之前还在飞的刷新回来看到 seq 不匹配，不会把旧数据写回来。
-    workflowAgents.value = {}
+    if (!only) workflowAgents.value = {}
     return
   }
   const [results, summaries] = await Promise.all([
@@ -787,9 +797,14 @@ async function refreshWorkflowRows() {
   ])
   // A newer refresh started while this one was in flight: its result wins.
   if (seq !== workflowFetchSeq) return
-  const merged = {}
+  const merged = only ? { ...workflowRows.value } : {}
   results.forEach((run, i) => {
-    if (!run) return
+    if (!run) {
+      // 只重拉一条时 merged 是从旧表拷来的：那条运行没了/查不到就得把旧行
+      // 清掉，否则列表里会留着一个永远不会更新的进度芯片。
+      if (only) delete merged[ids[i]]
+      return
+    }
     // 列表接口返回的运行摘要**不带节点记录**（nodes 只有详情接口才有）。直接
     // 换上它会让行下面的子行整段消失、等详情回来再长出来（刷一次闪一下）。
     // 所以摘要没带 nodes 时先沿用上一轮已知的节点记录，等详情到了再整体替换。
@@ -801,7 +816,8 @@ async function refreshWorkflowRows() {
   })
   workflowRows.value = merged
   // 还在跑的运行：再拉一次详情，拿到节点记录，供行下面的「正在执行的节点」用。
-  const activeIds = Object.keys(merged).filter((id) => isActiveRun(merged[id].status))
+  const activeIds = Object.keys(merged)
+    .filter((id) => (!only || only.has(id)) && isActiveRun(merged[id].status))
   if (activeIds.length > 0) {
     const details = await Promise.all(activeIds.map((id) => getRun(merged[id].id).catch(() => null)))
     if (seq !== workflowFetchSeq) return
@@ -818,16 +834,32 @@ async function refreshWorkflowRows() {
   workflowAgents.value = agentsByWorkflow
 }
 
-/** 运行状态事件触发的防抖重拉（一次状态跃迁可能连发几条事件）。 */
-function scheduleWorkflowRefresh() {
+/** 待刷新的会话 id：一次状态跃迁可能连发几条事件，防抖后合成一次。 */
+let pendingWorkflowSessionIds = new Set()
+/** 防抖窗口里是否攒到过「全量补拉」请求（重连 / 列表重建 / 版本号 bump）。 */
+let pendingWorkflowFull = false
+
+/**
+ * 运行状态事件触发的防抖重拉。
+ *
+ * 给了 `sessionId` 就只重拉那一条会话的运行（事件载荷 `notify.go:34-39` 里带
+ * 着它）；不给（重连 / 列表重建 / 版本号 bump）则全量补拉。期间攒了多条不同
+ * 会话的 id 就一起拉；只要攒到过「全量」就整轮退回全量。
+ */
+function scheduleWorkflowRefresh(sessionId) {
+  if (typeof sessionId === 'string' && sessionId) pendingWorkflowSessionIds.add(sessionId)
+  else pendingWorkflowFull = true
   if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
   workflowRefreshTimer = setTimeout(() => {
     workflowRefreshTimer = null
-    void refreshWorkflowRows()
+    const only = pendingWorkflowFull ? undefined : [...pendingWorkflowSessionIds]
+    pendingWorkflowFull = false
+    pendingWorkflowSessionIds = new Set()
+    void refreshWorkflowRows(only)
   }, 300)
 }
 
-/** WS 重连：断线期间漏掉的状态事件靠这一次重拉补齐。 */
+/** WS 重连：断线期间漏掉的状态事件靠这一次全量重拉补齐。 */
 function onWorkflowReconnect() {
   scheduleWorkflowRefresh()
 }
@@ -1581,10 +1613,15 @@ onMounted(() => {
   // completed, cancelled, permission, title updates). Debounced so a stream
   // of events (e.g. running→completed) triggers one refresh.
   const { onEvent } = useGlobalEvents()
-  removeEventHandler = onEvent((event) => {
+  removeEventHandler = onEvent((event, data) => {
     if (event === 'session_update') scheduleReload()
-    // 工作流运行/节点状态变了（后端广播的轻量提示）：重拉这些运行的详情。
-    if (event === 'workflow_run_update') scheduleWorkflowRefresh()
+    // 工作流运行/节点状态变了（后端广播的轻量提示）：只重拉那条会话对应的运行。
+    // 载荷带 run_id / session_id（internal/plugin/workflow/notify.go），别对当前
+    // 列表里每条工作流会话都发一次请求。
+    if (event === 'workflow_run_update') {
+      const sessionId = data && typeof data === 'object' ? data.session_id : undefined
+      scheduleWorkflowRefresh(typeof sessionId === 'string' ? sessionId : undefined)
+    }
   })
   // WS 断线期间漏掉的事件靠重连补一次（事件不落库、不重放）。
   window.addEventListener('clawbench-reconnect', onWorkflowReconnect)

@@ -30,8 +30,9 @@ describe('workflow active nodes in the session list', () => {
   it('refreshes on the workflow_run_update WS event instead of polling', () => {
     expect(LIST).toMatch(/isActiveRun\(merged\[id\]\.status\)[\s\S]{0,300}getRun\(merged\[id\]\.id\)/)
     // 状态变化由后端经 WS 广播，列表收到后防抖重拉；不再有定时器轮询。
-    expect(LIST).toMatch(/event === 'workflow_run_update'\) scheduleWorkflowRefresh\(\)/)
-    expect(LIST).toMatch(/function scheduleWorkflowRefresh\(\)[\s\S]{0,300}refreshWorkflowRows\(\)/)
+    // 载荷带 session_id：只重拉那一条会话对应的运行，不对全表每条工作流会话各发一次。
+    expect(LIST).toMatch(/event === 'workflow_run_update'\) \{[\s\S]{0,500}scheduleWorkflowRefresh\(typeof sessionId === 'string' \? sessionId : undefined\)/)
+    expect(LIST).toMatch(/function scheduleWorkflowRefresh\(sessionId\)[\s\S]{0,700}refreshWorkflowRows\(only\)/)
     // 旧的 3 秒轮询函数已删除，也没有 setInterval 定时器。
     expect(LIST).not.toContain('scheduleWorkflowPoll')
     expect(LIST).not.toContain('workflowPollTimer')

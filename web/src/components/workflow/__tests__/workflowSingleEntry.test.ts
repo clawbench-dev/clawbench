@@ -9,7 +9,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  */
 describe('single entry node', () => {
   it('rejects saving a graph with more than one entry node on the server', () => {
-    const src = readWebFile('../../internal/plugin/workflow/graph.go')
+    const src = readWebFile('../internal/plugin/workflow/graph.go')
     expect(src).toContain('只能有一个入口节点')
     expect(src).toMatch(/if len\(entries\) > 1 \{/)
   })
