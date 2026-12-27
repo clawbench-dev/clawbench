@@ -1,15 +1,17 @@
 <template>
   <div class="todo-panel">
-    <ActionBar class="list-header" mode="menu" size="header" v-tip>
+    <div class="list-header">
       <div class="todo-breadcrumb">
         <span class="panel-header-icon" aria-hidden="true"><ListTodo :size="16" /></span>
         <span>{{ t('nav.todos') }}</span>
       </div>
-      <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
-      <button class="header-btn" :title="t('todo.new')" :aria-label="t('todo.new')" data-action="new" @click="openCreate">
-        <Plus :size="16" />
-      </button>
-    </ActionBar>
+      <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
+        <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
+        <button class="header-btn is-primary" :title="t('todo.new')" :aria-label="t('todo.new')" data-action="new" @click="openCreate">
+          <Plus :size="16" />
+        </button>
+      </ActionBar>
+    </div>
 
     <div class="todo-filters">
       <div class="todo-search">
@@ -363,8 +365,17 @@ onUnmounted(() => {
 
 <style scoped>
 .todo-panel { display: flex; flex-direction: column; height: 100%; }
-.list-header { flex-shrink: 0; }
-.todo-breadcrumb { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.list-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+.todo-breadcrumb { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; white-space: nowrap; }
+/* Takes the room the breadcrumb leaves and hugs the trailing edge — the same
+   header row the task / workflow / knowledge panels use (ActionBar's button
+   size, colour and hover come from the shared row rules). */
+.list-header-actions { flex: 1 1 auto; }
 .header-btn {
   border: none; background: transparent; color: var(--text-secondary); cursor: pointer;
   width: 28px; height: 28px; border-radius: var(--radius-sm);
