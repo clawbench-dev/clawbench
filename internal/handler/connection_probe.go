@@ -51,7 +51,7 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 	}
 	if mapping == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionMappingNotFound")
 		return
 	}
 	if !mapping.Enabled {
@@ -71,7 +71,7 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		// it must still exist, not be revoked, declare tcp_probe and be online.
 		device, devErr := deviceaccess.GetDevice(mapping.DeviceID)
 		if devErr != nil || device.Revoked {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 			return
 		}
 		if !device.HasCapability("tcp_probe") {

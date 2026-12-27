@@ -194,8 +194,37 @@ var CONNECTOR_PAGE_TEXT = {{.JSStrings}};
     if (text != null) e.textContent = text;
     return e;
   }
+  // Candidates for one asset, in try order: the release manifest sends `urls`
+  // for a GitHub fallback (mirror first, direct GitHub after); a local build
+  // has only `url` (or none — the download endpoint is derived from platform).
+  function downloadUrls(a) {
+    var list = (a.urls && a.urls.length ? a.urls : [a.url]).filter(Boolean);
+    if (!list.length) list = ['/api/connections/bridge/download?platform=' + encodeURIComponent(a.platform)];
+    return list;
+  }
   function downloadUrl(a) {
-    return a.url || ('/api/connections/bridge/download?platform=' + encodeURIComponent(a.platform));
+    return downloadUrls(a)[0];
+  }
+  // Probe one candidate with a HEAD request (opaque response is enough: we only
+  // care whether the request failed outright — a dead mirror rejects).
+  function probeUrl(url) {
+    if (typeof fetch !== 'function') return Promise.reject(new Error('no fetch'));
+    return fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store' });
+  }
+  // Clicking a row tries each candidate in order and navigates to the first one
+  // that answers; when none answers, it still navigates to the first (the
+  // browser may succeed where fetch did not).
+  function followDownload(a, ev) {
+    var urls = downloadUrls(a);
+    if (urls.length < 2) return; // plain link, let the browser handle it
+    if (ev) ev.preventDefault();
+    var i = 0;
+    function next() {
+      if (i >= urls.length) { window.location.href = urls[0]; return; }
+      var url = urls[i++];
+      probeUrl(url).then(function () { window.location.href = url; }, next);
+    }
+    next();
   }
   function render(assets) {
     box.textContent = '';
@@ -223,6 +252,7 @@ var CONNECTOR_PAGE_TEXT = {{.JSStrings}};
       items.forEach(function (a) {
         var row = el('a', 'dl-row');
         row.href = downloadUrl(a);
+        row.addEventListener('click', function (ev) { followDownload(a, ev); });
         if (a.sha256) { row.setAttribute('data-sha256', a.sha256); row.title = 'SHA256: ' + a.sha256; }
         row.appendChild(el('span', 'dl-arch', g.arch(a.platform)));
         var meta = (a.source === 'github' ? 'GitHub · ' : '') + a.filename + (a.size ? ' · ' + humanSize(a.size) : '');

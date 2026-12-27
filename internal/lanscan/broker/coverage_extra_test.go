@@ -49,7 +49,8 @@ func TestBrokerErrorBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty scan result")
 
-	// Context cancellation wakes the waiter.
+	// Context cancellation wakes the waiter — and it is a cancelled REQUEST,
+	// not the server shutting down.
 	env = newBrokerEnv(t, 2*time.Second, "c1")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -57,5 +58,16 @@ func TestBrokerErrorBranches(t *testing.T) {
 		cancel()
 	}()
 	_, err = env.b.Request(ctx, "192.168.1.0/24")
+	assert.ErrorIs(t, err, ErrCanceled)
+	assert.NotErrorIs(t, err, ErrShuttingDown)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// Only Close() is reported as the server shutting down.
+	env = newBrokerEnv(t, 2*time.Second, "c1")
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		env.b.Close()
+	}()
+	_, err = env.b.Request(context.Background(), "192.168.1.0/24")
 	assert.ErrorIs(t, err, ErrShuttingDown)
 }

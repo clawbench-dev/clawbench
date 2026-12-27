@@ -81,13 +81,39 @@ func Scan(ctx context.Context, cidr string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// One budget for the whole scan, shared by every subnet: a machine with N
+	// NICs must not get N × TotalBudget. (Nested subnets on two NICs — e.g.
+	// 10.0.0.0/16 and 10.0.0.0/24 — would otherwise also dial the same address
+	// twice and count it twice in Scanned.)
 	budgetCtx, cancel := context.WithTimeout(ctx, totalBudget)
 	defer cancel()
+	// Addresses already queued by an earlier subnet are dropped from later ones,
+	// so Scanned counts each address once.
+	targets = dedupeTargets(targets)
 	var out Result
 	for _, target := range targets {
 		mergeResult(&out, scanOne(budgetCtx, target))
 	}
 	return out, nil
+}
+
+// dedupeTargets drops hosts already claimed by an earlier target, keeping each
+// target's order. Two NICs on nested subnets (10.0.0.0/16 and 10.0.0.0/24) would
+// otherwise dial the same address twice and count it twice in Scanned.
+func dedupeTargets(targets []scanTarget) []scanTarget {
+	seen := make(map[string]bool)
+	for i := range targets {
+		hosts := make([]string, 0, len(targets[i].hosts))
+		for _, h := range targets[i].hosts {
+			if seen[h] {
+				continue
+			}
+			seen[h] = true
+			hosts = append(hosts, h)
+		}
+		targets[i].hosts = hosts
+	}
+	return targets
 }
 
 // scanTarget 是一个要扫的网段及它要打的地址。
@@ -139,7 +165,8 @@ func scanOne(ctx context.Context, target scanTarget) Result {
 }
 
 // mergeResult 把一个网段的结果并进总结果：设备按 ip 去重合并端口，
-// scanned 相加，truncated 取或；Subnets 记实际扫的网段，Subnet 保留第一个。
+// scanned 相加（Scan 已按地址去重，所以同一地址不会计两次），
+// truncated 取或；Subnets 记实际扫的网段，Subnet 保留第一个。
 func mergeResult(out *Result, res Result) {
 	if res.Subnet != "" && !containsString(out.Subnets, res.Subnet) {
 		out.Subnets = append(out.Subnets, res.Subnet)

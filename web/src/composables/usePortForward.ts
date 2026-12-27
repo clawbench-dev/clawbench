@@ -459,18 +459,20 @@ export function usePortForward() {
   }
 
   /**
-   * Ask the server to probe the targets of mappings it has not probed yet and
-   * report what each speaks (`{services: {<localPort>: 'http'|'https'|'ssh'|''}}`).
+   * Ask the server to probe the targets of mappings and report what each speaks
+   * (`{services: {<localPort>: 'http'|'https'|'ssh'|''}}`).
    *
    * On demand, not on every poll: a probe dials the target up to three times,
    * so it only runs when the mappings panel opens or the user refreshes. A
    * probe that fails is not an error here — the list just shows those ports as
-   * plain TCP. The server caches answers, so calling this again is cheap until
-   * a new mapping appears.
+   * plain TCP. The server caches answers by target address, so calling this
+   * again is cheap until a new mapping appears; `force` re-probes everything
+   * (the refresh button), which is how a target that was down when the panel
+   * opened gets its badge once it comes up.
    */
-  async function detectMappingServices(): Promise<Record<string, string>> {
+  async function detectMappingServices(force = false): Promise<Record<string, string>> {
     try {
-      const res = await apiPost<{ services?: Record<string, string> }>('/api/proxy/ports/detect-services', {})
+      const res = await apiPost<{ services?: Record<string, string> }>('/api/proxy/ports/detect-services', force ? { force: true } : {})
       return res?.services || {}
     } catch {
       return {}
@@ -1374,15 +1376,19 @@ export function usePortForward() {
    *
    * Guarded so a double-tap (or a refresh racing the 5s recovery poll) cannot
    * stack rounds — the button's `loading` state is driven by `refreshing`.
+   *
+   * `forceDetect` re-probes every target's service instead of reusing the
+   * cached answer; only the refresh button asks for it (opening the panel
+   * reuses the cache).
    */
-  async function refreshPortForward() {
+  async function refreshPortForward(forceDetect = false) {
     if (refreshing.value) return
     refreshing.value = true
     try {
       // Probe in parallel with the round (the list load must start right away)
       // and paint the answer onto the rows afterwards, so a mapping the user
       // just added gets its badge in the same refresh.
-      const [services] = await Promise.all([detectMappingServices(), checkTunnelHealth(true)])
+      const [services] = await Promise.all([detectMappingServices(forceDetect), checkTunnelHealth(true)])
       if (services && Object.keys(services).length > 0) {
         ports.value = ports.value.map(p => {
           const kind = services[String(p.localPort)]

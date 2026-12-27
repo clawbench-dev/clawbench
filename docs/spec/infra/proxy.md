@@ -17,7 +17,7 @@
 - `POST /api/proxy/ports/detect-services` 探测所有启用且非 `serial` 的映射目标，返回 `{services: {"<localPort>": "http"|"https"|"ssh"|""}}`；按目标地址缓存，已探测过的不再拨号。
 - 探测顺序（`internal/portregistry/detect.go`）：先读对端主动发来的问候（`SSH-` → ssh、`HTTP/` → http），再试 TLS 握手（成 → https），最后发一次 `HEAD / HTTP/1.0`（回 `HTTP/` → http）；都不像则是空串（按普通 TCP 显示）。正向映射的目标从服务端拨 `host:port`；反向映射的目标在对端，服务端从该映射自己的回环监听口 `127.0.0.1:<localPort>` 探测。
 - 探测结果只驱动两件事：界面上的协议徽标 / 是否给「打开」按钮（ssh 不给），以及「打开」/「复制服务器侧地址」拼 `http://` 还是 `https://`；**不影响转发行为**——字节怎么搬与 `protocol` 无关。它也决定正向非 localhost 目标的 HTTP 反向代理连后端用 http 还是 https（探测到 https 后重同步）。
-- 前端在打开映射面板 / 点刷新时调一次 `detect-services`（`usePortForward.detectMappingServices`），不参与轮询；失败就按普通 TCP 显示。
+- 前端在打开映射面板时调一次 `detect-services`（`usePortForward.detectMappingServices`），不参与轮询；失败就按普通 TCP 显示。点刷新按钮时带 `{force: true}` 强制重探（目标从不可达变可达后能拿到徽标）；删除或修改映射会清掉旧目标地址的缓存条目。
 
 ## 一条映射的规则
 
@@ -26,6 +26,7 @@
   - `targetKind=bridge` 需要 `deviceId` 非空（两个方向都行）；`targetKind=local` 忽略 `deviceId`。
   - `protocol=serial` 必须是 `direction=reverse` + `targetKind=bridge`，且带合法串口规格（`port` 路径或安卓 `usb{vid,pid,serial}`，波特率 50–4000000、数据位 5–8、校验 none/even/odd、停止位 1/2、流控 none/rtscts/xonxoff）；缺省值 115200 8N1 none、保持 60 秒。带 `serial` 但协议不是 serial 直接拒绝。
   - 去重身份：`(direction, targetKind, deviceId, port, host)`，serial 再拼串口目标 `Key()`（不同桥接器上的同一 `host:port` 是两条不同目标）。重复提交返回已分配的 `localPort`（不改名称与协议）。
+  - **桥接器设备能力位**（`checkBridgeDevice`，注册与修改都查）：`deviceId` 必须指向一台存在、未撤销的设备（否则 `ErrBridgeDeviceNotFound`），且声明对应能力位（否则 `ErrBridgeNeedsCapability`）：正向需 `tcp_listen`（桥接器自己开监听）、反向需 `tcp_stream`（桥接器拨目标）、串口需 `serial`。`startBridgeForwardLocked` / `startBridgeLocked` 启动监听器前再查一次，不满足则不启动、`active` 保持 false（覆盖从库里恢复的映射与设备重连后能力位变了的场景）。HTTP 侧映射成 400 `ConnectionDeviceLacksCapability` / 404 `ConnectionDeviceNotFound`。
 - **监听端口分配**：正向偏用目标端口；反向由 `allocateServerPort` bind-then-close 探测 OS，跳过保留端口（服务端主 HTTP 端口与 SSH 端口），并必须落在 `allowed_ports` 内，否则拒绝创建。正向映射改目标端口时可能改分配 `localPort`；反向 `localPort` 固定不动。客户端本地端口被占时经 `POST /api/proxy/ports/rebind` 回写新端口。新增时请求体可用 `localPort` 指定监听端口（0=自动）：已注册、越出 `allowed_ports`（仅反向）、命中保留端口或无法绑定时直接报错，不会自动改分配。
 - **`allowed_ports` 只管服务端自己监听的端口**：反向映射的 `localPort`（本机反向、桥接器反向、串口映射一致）。正向目标端口与桥接器目标端口只是被拨号，不受白名单限制。`SetAllowedPorts` 会把越界的反向映射直接移除；隧道侧 `tunnel.PortGuard.ReverseBindDenied` 与 SSH `reverseBindAllowed` 在绑定前再做一次白名单 + 保留端口检查。
 - **`active`**：正向 = 服务端探测目标可连；正向+桥接器 = 设备确认自己已在监听（`startBridgeForwardLocked`）；本机反向 = 服务端监听端口是否已被隧道客户端绑定（`SetReverseBound`）；反向+桥接器 = 服务端自己的 loopback 监听器是否在跑（`startBridgeLocked` / `stopBridgeLocked`）。

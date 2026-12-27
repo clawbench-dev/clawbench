@@ -246,3 +246,51 @@ func TestMergeResultMergesDevicesAndTotals(t *testing.T) {
 	assert.Len(t, out.Devices[1].Ports, 2)
 	assert.Equal(t, 443, out.Devices[1].Ports[1].Port)
 }
+
+// TestDedupeTargetsCountsEachAddressOnce 钉住网段重叠时 Scanned 不重复计数：
+// 两个网卡落在嵌套网段（10.0.0.0/16 与 10.0.0.0/24）时，后一个网段里已排过的
+// 地址被去掉，各自保留自己的顺序。
+func TestDedupeTargetsCountsEachAddressOnce(t *testing.T) {
+	targets := []scanTarget{
+		{subnet: "10.0.0.0/30", hosts: []string{"10.0.0.1", "10.0.0.2"}},
+		{subnet: "10.0.0.0/29", hosts: []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}},
+	}
+	got := dedupeTargets(targets)
+	require.Len(t, got, 2)
+	assert.Equal(t, []string{"10.0.0.1", "10.0.0.2"}, got[0].hosts)
+	assert.Equal(t, []string{"10.0.0.3"}, got[1].hosts, "已在前一个网段排过的地址不再重复打")
+
+	total := 0
+	seen := map[string]bool{}
+	for _, tg := range got {
+		for _, h := range tg.hosts {
+			assert.False(t, seen[h], "address %s must appear in one target only", h)
+			seen[h] = true
+			total++
+		}
+	}
+	assert.Equal(t, 3, total, "Scanned 的合计必须是去重后的地址数")
+}
+
+// TestScanHostsSharesParentBudget 钉住「预算提到 Scan 里只建一个」：scanHosts
+// 继承父 context 的截止时间，父预算到点后不再按自己的 totalBudget 重来。
+func TestScanHostsSharesParentBudget(t *testing.T) {
+	origBudget, origInFlight := totalBudget, inFlight
+	totalBudget, inFlight = 10*time.Second, 1
+	t.Cleanup(func() { totalBudget, inFlight = origBudget, origInFlight })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	slow := func(string, time.Duration) bool {
+		time.Sleep(80 * time.Millisecond)
+		return false
+	}
+	start := time.Now()
+	res, err := scanHosts(ctx, "10.0.0.0/24",
+		[]string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"},
+		[]int{80}, slow, func(string, time.Duration) bool { return false })
+	require.NoError(t, err)
+	assert.True(t, res.Truncated, "父预算到点要标 Truncated")
+	assert.Less(t, time.Since(start), 2*time.Second, "父预算到点就收场，不按自己的 totalBudget 再等 10 秒")
+	assert.Less(t, res.Scanned, 4)
+}

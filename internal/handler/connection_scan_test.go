@@ -237,6 +237,12 @@ func TestConnectorDownloadPageIsPlainHTML(t *testing.T) {
 	// fill they default to black and vanish against the dark card background.
 	assert.Contains(t, body, `.dl-icon{flex:none;width:18px;height:18px;color:var(--accent);fill:currentColor}`)
 	assert.Contains(t, body, "svg.setAttribute('fill', 'currentColor')")
+	// The GitHub fallback manifest carries several candidate URLs (`urls`); the
+	// page must try them in order instead of hard-wiring the first one, or a
+	// dead mirror is a dead link.
+	assert.Contains(t, body, "a.urls")
+	assert.Contains(t, body, "downloadUrls(a)")
+	assert.Contains(t, body, "followDownload")
 
 	// The same page in English: the locale must switch the copy, not just the
 	// Chinese strings leak through to an English reader.

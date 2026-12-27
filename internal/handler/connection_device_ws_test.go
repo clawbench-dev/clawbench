@@ -130,7 +130,7 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "192.168.1.50", "SSH")
 
@@ -189,8 +189,8 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	// lan_scan only: no tcp_probe.
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan"})
+	// lan_scan only: no tcp_probe (tcp_stream so the bridge mapping registers).
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan", "tcp_stream"})
 	require.NoError(t, err)
 	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
 
@@ -208,7 +208,7 @@ func TestConnectionTestBridgeOfflineIs409(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
 
@@ -269,7 +269,7 @@ func TestConnectionTestLocalReverseAndSerialAreBadRequest(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream", "serial"})
 	require.NoError(t, err)
 
 	// A reverse mapping whose far end is a client cannot be reached by the

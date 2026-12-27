@@ -29,7 +29,12 @@ func getFreePort(t *testing.T) int {
 
 func newTestRegistry(t *testing.T) *Registry {
 	t.Helper()
-	return NewProxyRegistry(0)
+	r := NewProxyRegistry(0)
+	// Every registry installs a global device-attach hook; tear it down with
+	// the test so hooks of earlier tests cannot react to a later test's
+	// device sessions (they would dispatch commands to a stale fake bridge).
+	t.Cleanup(r.Stop)
+	return r
 }
 
 // isPortRegistered is a test helper that checks if a port is in the registry via ListPorts.

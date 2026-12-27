@@ -229,6 +229,15 @@ func TestRenameDeviceCustomizedNameWinsOverReportedName(t *testing.T) {
 	// ReportDeviceName ignores an empty name and an unknown device.
 	require.NoError(t, ReportDeviceName(conn.ID, "   "))
 	require.NoError(t, ReportDeviceName("nope", "x"))
+
+	// A revoked (deleted) device is not found: it is no longer in the list, so
+	// renaming it must not succeed behind the user's back.
+	require.NoError(t, RevokeDevice(conn.ID))
+	_, err = RenameDevice(conn.ID, "改名已删设备")
+	assert.ErrorIs(t, err, ErrNotFound, "a revoked device cannot be renamed")
+	after, err := GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", after.Name, "the revoked device keeps its previous name")
 }
 
 func TestEnsureNativeDeviceRejectsInvalidLocalID(t *testing.T) {

@@ -299,6 +299,9 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 // customized so a client-reported name (native reconnect / bridge hostname)
 // never overwrites it again. The identity (ID, local_id, credential, mappings,
 // channel) is untouched — the name is only a label.
+//
+// A revoked (deleted) device is not found: it is out of the list, so renaming
+// it must answer 404 rather than silently succeed.
 func RenameDevice(deviceID, name string) (Device, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	name = strings.TrimSpace(name)
@@ -307,7 +310,7 @@ func RenameDevice(deviceID, name string) (Device, error) {
 	}
 	res, err := store.WriteExec(`UPDATE connection_devices
 		SET name = ?, name_customized = 1, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?`, name, deviceID)
+		WHERE id = ? AND revoked = 0`, name, deviceID)
 	if err != nil {
 		return Device{}, fmt.Errorf("rename device: %w", err)
 	}

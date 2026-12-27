@@ -46,7 +46,7 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 	}
 	if target == nil || target.Revoked {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 		return
 	}
 	hasCap := false
@@ -139,7 +139,7 @@ func ServeConnectionDeviceInterfaces(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target == nil || target.Revoked {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 		return
 	}
 	if !target.HasCapability("lan_scan") {
@@ -207,7 +207,7 @@ func ServeConnectionDeviceListenPorts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target == nil || target.Revoked {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 		return
 	}
 	if !target.HasCapability("port_scan") {

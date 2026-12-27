@@ -3,6 +3,7 @@ package portregistry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // Forward mappings whose far end is a bridge (targetKind=bridge, direction=forward).
@@ -34,9 +36,98 @@ const (
 	bridgeDialTimeout = 10 * time.Second
 )
 
-// ErrBridgeNeedsCapability is returned when a device asked to listen does not
-// declare the tcp_listen capability bit.
-var ErrBridgeNeedsCapability = errors.New("bridge does not support listening (no tcp_listen capability)")
+// ErrBridgeNeedsCapability is returned when a mapping targets a bridge device
+// that cannot serve it: the device does not declare the capability bit the
+// mapping needs (see BridgeCapabilityFor).
+var ErrBridgeNeedsCapability = errors.New("bridge device cannot serve this mapping")
+
+// ErrBridgeDeviceNotFound is returned when a mapping names a bridge device that
+// does not exist or has been revoked.
+var ErrBridgeDeviceNotFound = errors.New("bridge device not found")
+
+// deviceLookupFn resolves a bridge device by its stable ID. A package var so
+// tests need no device database; production uses deviceaccess.GetDevice.
+// Without an open database no device can be verified, which is reported as
+// "not found" rather than crashing on a nil handle.
+var (
+	deviceLookupMu sync.RWMutex
+	deviceLookupFn = func(id string) (deviceaccess.Device, error) {
+		if !store.DBReady() {
+			return deviceaccess.Device{}, deviceaccess.ErrNotFound
+		}
+		return deviceaccess.GetDevice(id)
+	}
+)
+
+// lookupDevice reads the current device lookup under the lock: attach hooks
+// (and the async listen path) call it from goroutines other than the test
+// that installed the lookup.
+func lookupDevice(id string) (deviceaccess.Device, error) {
+	deviceLookupMu.RLock()
+	fn := deviceLookupFn
+	deviceLookupMu.RUnlock()
+	return fn(id)
+}
+
+// SetDeviceLookupForTest swaps the device lookup and returns a restore func.
+func SetDeviceLookupForTest(fn func(string) (deviceaccess.Device, error)) func() {
+	deviceLookupMu.Lock()
+	prev := deviceLookupFn
+	deviceLookupFn = fn
+	deviceLookupMu.Unlock()
+	return func() {
+		deviceLookupMu.Lock()
+		deviceLookupFn = prev
+		deviceLookupMu.Unlock()
+	}
+}
+
+// BridgeCapabilityFor returns the device capability bit a bridge mapping of
+// this direction and protocol requires:
+//   - serial (always reverse + bridge) → serial (the device opens its UART);
+//   - forward → tcp_listen (the device listens, the server dials its target);
+//   - reverse → tcp_stream (the device dials the target and relays bytes).
+func BridgeCapabilityFor(direction, protocol string) string {
+	if model.NormalizeProtocol(protocol) == model.ProtoSerial {
+		return "serial"
+	}
+	if model.NormalizeDirection(direction) == model.DirectionForward {
+		return "tcp_listen"
+	}
+	return "tcp_stream"
+}
+
+// checkBridgeCapability verifies that the mapping's bridge device exists, is
+// not revoked and declares the capability bit this mapping needs.
+func checkBridgeCapability(direction, protocol, deviceID string) error {
+	need := BridgeCapabilityFor(direction, protocol)
+	dev, err := lookupDevice(deviceID)
+	if err != nil || dev.Revoked {
+		return fmt.Errorf("%w: device %q is unknown or revoked", ErrBridgeDeviceNotFound, deviceID)
+	}
+	if !dev.HasCapability(need) {
+		return fmt.Errorf("%w: device %q lacks the %q capability", ErrBridgeNeedsCapability, deviceID, need)
+	}
+	return nil
+}
+
+// checkBridgeDevice is checkBridgeCapability for a MappingInput (no-op for a
+// non-bridge target).
+func checkBridgeDevice(in MappingInput) error {
+	if !entryBridge(in) {
+		return nil
+	}
+	return checkBridgeCapability(in.Direction, in.Protocol, in.DeviceID)
+}
+
+// checkBridgePort is checkBridgeCapability for a stored entry (no-op for a
+// non-bridge mapping).
+func checkBridgePort(p *model.ForwardedPort) error {
+	if !p.IsBridge() {
+		return nil
+	}
+	return checkBridgeCapability(p.Direction, p.Protocol, p.DeviceID)
+}
 
 // isBridgeForward reports whether p is a forward mapping carried by a bridge.
 func isBridgeForward(p *model.ForwardedPort) bool {
@@ -46,6 +137,13 @@ func isBridgeForward(p *model.ForwardedPort) bool {
 // startBridgeForwardLocked asks the device to listen for a forward bridge
 // mapping and records the outcome in p.Active.
 //
+// The capability check is done here as well (not only at registration): a
+// mapping that already exists may outlive a device whose reported capabilities
+// changed (e.g. the desktop client connected without tcp_listen). When the
+// device cannot listen the command is not sent at all and Active stays false —
+// the mapping is visibly not serving, instead of looking alive while nothing
+// listens.
+//
 // The command is sent asynchronously: register / update / enable run under
 // r.mu and a device round-trip must never happen there.
 func (r *Registry) startBridgeForwardLocked(localPort int, p *model.ForwardedPort) {
@@ -53,6 +151,13 @@ func (r *Registry) startBridgeForwardLocked(localPort int, p *model.ForwardedPor
 		return
 	}
 	deviceID, listenPort := p.DeviceID, p.LocalPort
+	if err := checkBridgeCapability(p.Direction, p.Protocol, deviceID); err != nil {
+		slog.Warn("bridge forward listen skipped: device cannot serve this mapping",
+			slog.Int("local_port", localPort),
+			slog.String("device_id", deviceID),
+			slog.String("err", err.Error()))
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), bridgeListenTimeout)
 		defer cancel()

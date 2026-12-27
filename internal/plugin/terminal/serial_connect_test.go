@@ -88,7 +88,9 @@ func TestSerialConnect_NonSerialMappingIsRefused(t *testing.T) {
 	withTerminalManager(t)
 	reg := withProxyRegistry(t)
 
-	dev := serialDevice(t, "Bridge")
+	// The mapping must be a TCP one, so its device declares tcp_stream (a
+	// serial-only device cannot serve it and would be refused at registration).
+	dev := egressDevice(t, "Bridge", []string{"tcp_probe", "tcp_stream"})
 	localPort, err := reg.RegisterMapping(portregistry.MappingInput{
 		Port:       freeLocalPort(t),
 		Host:       "127.0.0.1",

@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ var (
 	ErrTimeout = errors.New("timed out waiting for the client to finish scanning")
 	// ErrShuttingDown 服务端正在退出。
 	ErrShuttingDown = errors.New("the server is shutting down; the action was cancelled")
+	// ErrCanceled 请求方自己取消了这次扫描（浏览器离开页面、HTTP 客户端断开）。
+	// 与服务端退出是两回事，不能混报成「服务端正在退出」。
+	ErrCanceled = errors.New("the scan request was cancelled")
 	// ErrUnknownID 结果交回来时这次扫描已经不在等待中（超时、已交回、重启）。
 	ErrUnknownID = errors.New("unknown or expired scan request")
 )
@@ -263,7 +267,16 @@ func (b *Broker) Request(ctx context.Context, cidr string) (lanscan.Result, erro
 	case <-timer.C:
 		return lanscan.Result{}, ErrTimeout
 	case <-ctx.Done():
-		return lanscan.Result{}, ErrShuttingDown
+		// Only the broker shutting down is ErrShuttingDown; a caller whose own
+		// request was cancelled (browser navigated away, HTTP client closed) is
+		// not a server shutdown and must not be reported as one.
+		b.mu.Lock()
+		closing := b.closing
+		b.mu.Unlock()
+		if closing {
+			return lanscan.Result{}, ErrShuttingDown
+		}
+		return lanscan.Result{}, fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
 	}
 }
 

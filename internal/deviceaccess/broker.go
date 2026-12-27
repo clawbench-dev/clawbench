@@ -48,24 +48,45 @@ type DeviceResult struct {
 // whose far end is that bridge) and to mark those listeners inactive when the
 // channel dies.
 //
-// Registered once at startup; the slice is append-only.
+// Registered at startup; each registration can be undone with the returned
+// remove func (a Registry being torn down must call it).
 var (
-	attachHooksMu sync.Mutex
-	attachHooks   []func(deviceID string, online bool)
+	attachHooksMu    sync.Mutex
+	attachHookNextID int
+	attachHooks      = map[int]func(deviceID string, online bool){}
 )
 
 // AddAttachHook registers a callback invoked with online=true when a device
 // session attaches and online=false when it detaches. Hooks run WITHOUT any
 // broker lock held (they may dispatch commands back to the broker).
-func AddAttachHook(fn func(deviceID string, online bool)) {
+//
+// The returned func unregisters the hook. A long-lived owner that stops (a
+// Registry being torn down, tests creating many registries) must call it, or
+// the stale hook keeps receiving attach events of every later session.
+func AddAttachHook(fn func(deviceID string, online bool)) (remove func()) {
 	attachHooksMu.Lock()
-	attachHooks = append(attachHooks, fn)
+	id := attachHookNextID
+	attachHookNextID++
+	attachHooks[id] = fn
 	attachHooksMu.Unlock()
+	removed := false
+	return func() {
+		attachHooksMu.Lock()
+		defer attachHooksMu.Unlock()
+		if removed {
+			return
+		}
+		removed = true
+		delete(attachHooks, id)
+	}
 }
 
 func notifyAttach(deviceID string, online bool) {
 	attachHooksMu.Lock()
-	hooks := append([]func(string, bool){}, attachHooks...)
+	hooks := make([]func(string, bool), 0, len(attachHooks))
+	for _, fn := range attachHooks {
+		hooks = append(hooks, fn)
+	}
 	attachHooksMu.Unlock()
 	for _, fn := range hooks {
 		fn(deviceID, online)

@@ -545,9 +545,9 @@ function mappingsOfDevice(id) {
 async function handleRevokeBridge(bridge) {
   const related = mappingsOfDevice(bridge.id)
   const names = related
-    .map(p => `${p.localPort}${p.name ? `（${p.name}）` : ''}`)
+    .map(p => (p.name ? t('proxy.mappingWithName', { port: p.localPort, name: p.name }) : String(p.localPort)))
     .slice(0, 5)
-    .join('、')
+    .join(t('common.listSeparator'))
   // Native clients and standalone bridges share this path (both tabs emit
   // `revoke` here); only the wording differs — a client comes back on its own,
   // a bridge has to pair again.
@@ -1017,7 +1017,7 @@ async function handleSaveForm({ payload, localPort }) {
 
 // ── Header actions ────────────────────────────────────────────────────────
 async function handleRefresh() {
-  await Promise.all([refreshPortForward().catch(() => {}), loadBridges()])
+  await Promise.all([refreshPortForward(true).catch(() => {}), loadBridges()])
 }
 
 function handleOpenSettings() {

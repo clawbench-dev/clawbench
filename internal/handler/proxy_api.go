@@ -33,12 +33,12 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServeProxyDetectServices probes the targets of the registered TCP mappings
-// (only ones never probed before — results are cached) and reports what each
-// speaks: `{services: {<localPort>: "http"|"https"|"ssh"|""}}`.
+// and reports what each speaks: `{services: {<localPort>: "http"|"https"|"ssh"|""}}`.
 //
-// The UI calls this when the mappings panel is opened, so the badge and the
-// scheme used to open a port reflect the actual service rather than a value the
-// user had to pick when creating the mapping.
+// The UI calls this when the mappings panel is opened (results are cached, so
+// only never-probed targets are dialed) and again with `{force: true}` on the
+// refresh button, which re-probes every target — a target that was down when
+// the panel opened may have come up since.
 func ServeProxyDetectServices(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -46,7 +46,14 @@ func ServeProxyDetectServices(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	detected := portregistry.ProxyService.DetectProtocols(r.Context(), false)
+	var req struct {
+		Force bool `json:"force"`
+	}
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	detected := portregistry.ProxyService.DetectProtocols(r.Context(), req.Force)
 	services := make(map[string]string, len(detected))
 	for localPort, kind := range detected {
 		services[strconv.Itoa(localPort)] = kind
@@ -127,11 +134,29 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		LocalPort:  req.LocalPort,
 	})
 	if err != nil {
-		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+		writeMappingError(w, r, err, req.Direction, req.Protocol)
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{jsonKeyStatus: "ok", "localPort": localPort})
+}
+
+// writeMappingError maps a registry refusal to the localized response. A
+// mapping that names a bridge device which cannot serve it gets the same
+// wording as every other capability refusal (ConnectionDeviceLacksCapability
+// with the missing capability's label), so the user sees which device lacks
+// what instead of a bare "access denied".
+func writeMappingError(w http.ResponseWriter, r *http.Request, err error, direction, protocol string) {
+	switch {
+	case errors.Is(err, portregistry.ErrBridgeNeedsCapability):
+		need := portregistry.BridgeCapabilityFor(model.NormalizeDirection(direction), model.NormalizeProtocol(protocol))
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability",
+			map[string]any{"Capability": capabilityLabel(r, need)})
+	case errors.Is(err, portregistry.ErrBridgeDeviceNotFound):
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
+	default:
+		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+	}
 }
 
 func updatePort(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +194,7 @@ func updatePort(w http.ResponseWriter, r *http.Request) {
 		DeviceID:   req.DeviceID,
 		Serial:     req.Serial,
 	}); err != nil {
-		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
+		writeMappingError(w, r, err, req.Direction, req.Protocol)
 		return
 	}
 

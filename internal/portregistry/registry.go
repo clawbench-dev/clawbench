@@ -32,6 +32,11 @@ type Registry struct {
 	reservedPorts map[int]bool                 // Ports reverse mappings must never bind (main port, SSH port)
 	bridge        *bridgeManager               // server-bound listeners of bridge mappings (own lock — see bridge.go)
 	cancel        context.CancelFunc
+	// removeAttachHook unregisters the device-attach callback this registry
+	// installed in NewProxyRegistry; Stop calls it so a torn-down registry
+	// stops receiving attach events (and tests creating many registries do not
+	// leak hooks that keep dispatching commands to their fake bridges).
+	removeAttachHook func()
 	// services caches what each mapping's target was probed to speak
 	// ("http" / "https" / "ssh"), keyed by the probed address. Display-only
 	// metadata (and the http/https choice of the Host-rewriting reverse
@@ -95,6 +100,19 @@ func (r *Registry) cachedService(addr string) (string, bool) {
 	defer r.svcMu.Unlock()
 	kind, ok := r.services[addr]
 	return kind, ok
+}
+
+// forgetService drops the cached probe result for addr, so the next detection
+// pass dials it again. Called whenever the mapping that owned that address is
+// removed or retargeted: a stale answer would otherwise pin the badge and the
+// reverse-proxy scheme to what the old target spoke.
+func (r *Registry) forgetService(addr string) {
+	if addr == "" {
+		return
+	}
+	r.svcMu.Lock()
+	delete(r.services, addr)
+	r.svcMu.Unlock()
 }
 
 // DetectProtocols probes the targets of the given mappings and returns what
@@ -273,7 +291,7 @@ func NewProxyRegistry(selfPort int) *Registry {
 
 	// A forward bridge mapping is served by the DEVICE's listener: re-issue the
 	// listen command whenever that device connects (server restart, reconnect).
-	deviceaccess.AddAttachHook(r.handleDeviceAttach)
+	r.removeAttachHook = deviceaccess.AddAttachHook(r.handleDeviceAttach)
 
 	slog.Info(
 		"proxy service initialized",
@@ -352,6 +370,10 @@ func (r *Registry) Stop() {
 
 	if r.cancel != nil {
 		r.cancel()
+	}
+	if r.removeAttachHook != nil {
+		r.removeAttachHook()
+		r.removeAttachHook = nil
 	}
 	slog.Info("proxy service stopped")
 }
@@ -492,6 +514,12 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	in, err := normalizeMappingInput(in)
 	if err != nil {
+		return 0, err
+	}
+	// A bridge mapping can only be served by a device that exists, is not
+	// revoked and declares the capability bit this direction needs. Checked
+	// before taking r.mu (it reads the device store).
+	if err := checkBridgeDevice(in); err != nil {
 		return 0, err
 	}
 
@@ -637,6 +665,11 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 	if err != nil {
 		return err
 	}
+	// Same rule as registration: the target bridge must be able to serve the
+	// updated mapping (a retarget may flip the direction's capability need).
+	if err := checkBridgeDevice(in); err != nil {
+		return err
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -667,6 +700,11 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
 	// bind again below.
 	r.stopBridgeLocked(localPort)
 	r.stopBridgeForwardLocked(localPort, existing)
+
+	// The old target's probe result belongs to the address, not to the mapping:
+	// retargeting must re-probe (a target that was unreachable and answered
+	// nothing may now speak HTTP, and vice versa).
+	r.forgetService(probeAddr(existing))
 
 	// If localPort changed, move the entry in the map
 	if newLocalPort != localPort {
@@ -885,6 +923,11 @@ func (r *Registry) UnregisterPort(localPort int) error {
 	}
 	p := r.ports[localPort]
 	delete(r.ports, localPort)
+
+	// The probe cache is keyed by target address, so an entry left behind here
+	// would keep reporting the removed mapping's service if the same address is
+	// mapped again later.
+	r.forgetService(probeAddr(p))
 
 	// Stop any reverse proxy running for this port
 	r.stopReverseProxy(localPort)
@@ -1152,15 +1195,27 @@ func dialPort(addr string, timeout time.Duration) bool {
 
 // portDial is the active dialer. A package var (not a field) because
 // checkPortActive is a free function called from several methods.
-var portDial portDialFunc = dialPort
+//
+// Guarded by portDialMu: the health check loop calls it from its own goroutine,
+// so a test swapping the dialer concurrently with that loop is a data race.
+var (
+	portDialMu sync.RWMutex
+	portDial   portDialFunc = dialPort
+)
 
 // SetPortDialForTest swaps the port probe's dialer and returns a restore func.
 // Tests that register non-localhost targets must use this, or they dial a
 // real (usually unreachable) address and stall the package.
 func SetPortDialForTest(fn portDialFunc) func() {
+	portDialMu.Lock()
 	prev := portDial
 	portDial = fn
-	return func() { portDial = prev }
+	portDialMu.Unlock()
+	return func() {
+		portDialMu.Lock()
+		portDial = prev
+		portDialMu.Unlock()
+	}
 }
 
 // checkPortActive attempts a TCP connection to determine if a port is listening.
@@ -1175,7 +1230,10 @@ func checkPortActive(port int, host string) bool {
 		timeout = 5 * time.Second
 	}
 	addr := net.JoinHostPort(targetHost, strconv.Itoa(port))
-	return portDial(addr, timeout)
+	portDialMu.RLock()
+	fn := portDial
+	portDialMu.RUnlock()
+	return fn(addr, timeout)
 }
 
 // isPortInRange checks if a port number falls within the allowed range string.

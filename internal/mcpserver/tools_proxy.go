@@ -67,7 +67,7 @@ type portMappingView struct {
 	Port       int               `json:"port" jsonschema:"目标端口（正向 = 服务端拨的端口；反向 = 对端（本机客户端或桥接器）拨的端口；serial 目标没有端口，固定 0）"`
 	Host       string            `json:"host" jsonschema:"目标主机（正向 = 服务端去拨；反向 = 对端去拨；空 = 127.0.0.1）"`
 	Direction  string            `json:"direction" jsonschema:"forward = 服务端拨 host（ssh -L）；reverse = 对端拨 host（ssh -R）"`
-	TargetKind string            `json:"target_kind" jsonschema:"对端是谁：local = 本机客户端（默认）；bridge = 某台桥接器（此时 device_id 是其稳定设备 ID）。bridge 与 serial 只能是 reverse"`
+	TargetKind string            `json:"target_kind" jsonschema:"对端是谁：local = 本机客户端（默认）；bridge = 某台桥接器（此时 device_id 是其稳定设备 ID，方向不限）。只有 serial 固定为 reverse + bridge"`
 	DeviceID   string            `json:"device_id,omitempty" jsonschema:"桥接器（target_kind=bridge）的稳定设备 ID（从 list_devices 取）"`
 	Protocol   string            `json:"protocol" jsonschema:"tcp（默认）或 serial（目标类型）"`
 	Detected   string            `json:"detectedProtocol,omitempty" jsonschema:"探测到的服务类型：http / https / ssh；空 = 串口、未探测或探测不认识"`
@@ -135,7 +135,7 @@ func (a *serialSpecArg) toSpec() *model.SerialSpec {
 type addPortMappingArgs struct {
 	Port       int            `json:"port" jsonschema:"目标端口（1-65535；serial 目标填 0）"`
 	Direction  string         `json:"direction" jsonschema:"必填：forward（服务端去拨 host，ssh -L）或 reverse（客户端/桥接器去拨 host，ssh -R）。给客户端或桥接器内网的设备加映射必须用 reverse"`
-	TargetKind string         `json:"target_kind,omitempty" jsonschema:"对端是谁：local（默认，本机客户端）或 bridge（某台桥接器，此时 device_id 必填且 direction 必须 reverse）"`
+	TargetKind string         `json:"target_kind,omitempty" jsonschema:"对端是谁：local（默认，本机客户端）或 bridge（某台桥接器，此时 device_id 必填，方向不限）"`
 	DeviceID   string         `json:"device_id,omitempty" jsonschema:"桥接器的稳定设备 ID（target_kind=bridge 时必填；从 list_devices 取）"`
 	Host       string         `json:"host,omitempty" jsonschema:"目标主机，空 = 127.0.0.1。含义随 direction 变：forward 指服务端侧的主机，reverse 指对端（客户端或桥接器）侧的主机"`
 	Name       string         `json:"name,omitempty" jsonschema:"显示名，例如 dev-server"`
@@ -305,7 +305,8 @@ func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // man
 		Description: "Change an existing port mapping (target port / host / name / protocol / target_kind / " +
 			"device_id / serial). Keyed by local_port (the listening port from list_port_mappings). Fields you do " +
 			"not pass keep their current value. The direction of a mapping is fixed — flip it by deleting and " +
-			"re-adding. Note that `protocol=serial` and `target_kind=bridge` are reverse-only; the server rejects " +
+			"re-adding. Note that `protocol=serial` is reverse + bridge only; `target_kind=bridge` works in " +
+			"either direction (forward = the bridge listens and the server dials the target). The server rejects " +
 			"combinations that contradict the mapping's direction.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updatePortMappingArgs) (*mcp.CallToolResult, any, error) {
 		current, err := findPortMapping(ctx, gw, args.LocalPort)

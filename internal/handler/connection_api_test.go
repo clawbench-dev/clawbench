@@ -133,11 +133,11 @@ func TestConnectionDevicesDeleteRemovesItsMappings(t *testing.T) {
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	other, _, err := deviceaccess.RegisterDeviceCredential("", "Other", "connector", "linux-amd64", []string{"tcp_probe"})
+	other, _, err := deviceaccess.RegisterDeviceCredential("", "Other", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	client, err := deviceaccess.EnsureNativeDevice("local-laptop-9", "Laptop", "linux", []string{"tcp_probe"})
+	client, err := deviceaccess.EnsureNativeDevice("local-laptop-9", "Laptop", "linux", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 
 	gone, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{

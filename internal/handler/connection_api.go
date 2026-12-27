@@ -36,7 +36,7 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
 			return
 		case errors.Is(err, deviceaccess.ErrNotFound):
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 			return
 		case err != nil:
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -48,7 +48,7 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 		err := deviceaccess.RevokeDevice(deviceID)
 		switch {
 		case errors.Is(err, deviceaccess.ErrNotFound):
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 			return
 		case err != nil:
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -99,7 +99,7 @@ func ServeConnectionDeviceReconnect(w http.ResponseWriter, r *http.Request) {
 	}
 	device, err := deviceaccess.GetDevice(deviceID)
 	if errors.Is(err, deviceaccess.ErrNotFound) || (err == nil && device.Revoked) {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "ConnectionDeviceNotFound")
 		return
 	}
 	if err != nil {
