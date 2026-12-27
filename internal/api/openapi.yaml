@@ -11016,7 +11016,7 @@ paths:
               properties:
                 name:
                   type: string
-                  description: 动作名（navigate / back / snapshot / screenshot / click / type / press / scroll / hover / select / find / wait / dialog / tabs / tab / new_tab / close_tab / evaluate）
+                  description: 动作名（navigate / back / snapshot / screenshot / click / type / press / scroll / hover / select / find / wait / dialog / tabs / tab / new_tab / close_tab / evaluate / cookies / network_requests / network_request）
                 args:
                   type: object
                   description: 动作参数，形状由 name 决定

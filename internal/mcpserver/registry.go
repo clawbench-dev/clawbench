@@ -341,11 +341,12 @@ var toolMetas = map[string]toolMeta{
 	"scan_lan_devices":         {Label: "扫描局域网设备", Group: GroupProxy, NeedsConfirm: true},
 
 	// ---- 浏览器（驱动桌面客户端左栏的「浏览器」页签） ----
-	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
-	// （导航、点击、输入、按键、滚动、悬浮、下拉框、等、答弹窗），不标只读
-	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的
-	// 工具。browser_find 不改页面（只是找到元素并给个编号），但它会让页面
-	// 多一个标记属性，仍按只读处理：它不导航也不点击。
+	// 只读 = 不改页面：snapshot / screenshot / find / clients / tabs / cookies /
+	// network_requests / network_request。其余都会动页面（导航、点击、输入、
+	// 按键、滚动、悬浮、下拉框、等、答弹窗），不标只读——「只选只读」这个
+	// 按钮的意义就在于让用户能只开那几个不会改东西的工具。browser_find 不改
+	// 页面（只是找到元素并给个编号），但它会让页面多一个标记属性，仍按只读
+	// 处理：它不导航也不点击。
 	"browser_clients":    {Label: "列出能跑浏览器的客户端", Group: GroupBrowser, ReadOnly: true},
 	"browser_use_client": {Label: "选定浏览器用哪个客户端", Group: GroupBrowser},
 	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
@@ -369,6 +370,14 @@ var toolMetas = map[string]toolMeta{
 	// 「只留只读」不该把它放出去。不加 NeedsConfirm：默认靠工具开关控制
 	// （用户在设置里不勾它就不暴露），没有单开接口路径。
 	"browser_evaluate": {Label: "在浏览器里执行脚本", Group: GroupBrowser},
+	// 下面三个只有桌面端能做（HttpOnly Cookie、网络请求状态码与响应体，
+	// browser_evaluate 都拿不到）。都标只读：它们不改页面、不发请求。
+	// 注意 browser_cookies 交出的 HttpOnly 会话 Cookie 与 evaluate 同级敏感
+	// ——evaluate 被排除在「只选只读」外是因为它能改页面 / 用登录态发请求，
+	// 而 cookies 只是读、不写也不发，所以留在只读里；想更保守就别勾它。
+	"browser_cookies":          {Label: "读取浏览器当前站点的 Cookie", Group: GroupBrowser, ReadOnly: true},
+	"browser_network_requests": {Label: "列出浏览器页面发出的网络请求", Group: GroupBrowser, ReadOnly: true},
+	"browser_network_request":  {Label: "查看一条网络请求的详情", Group: GroupBrowser, ReadOnly: true},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

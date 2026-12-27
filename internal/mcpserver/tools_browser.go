@@ -104,6 +104,14 @@ type browserEvaluateArgs struct {
 	Ref      string `json:"ref,omitempty" jsonschema:"可选：快照里元素的编号（例如 r7）。传了就把它作为第一个参数交给函数"`
 }
 
+type browserCookiesArgs struct {
+	Domain string `json:"domain,omitempty" jsonschema:"可选：只看这个域名（含子域名）的 Cookie；不传就是当前页面的站点"`
+}
+
+type browserNetworkRequestArgs struct {
+	Index int `json:"index" jsonschema:"请求编号（browser_network_requests 列出的，从 1 开始）"`
+}
+
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
 //
 // 发给哪台设备由主进程决定（这次会话选中的那台；只有一台在线时就是它）。
@@ -614,6 +622,62 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 			"Scripts run with the site's own cookies and login state.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserEvaluateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserEvaluate(ctx, gw, args.Function, args.Ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	// 下面三个是「用 browser_evaluate 做不到」的：页面里读不到 HttpOnly 的
+	// Cookie，也看不到接口的状态码、请求头、响应体。只有主进程（CDP / 存储
+	// 分区）能拿到，所以单独做成工具。桌面端才有，安卓端会回一句做不到。
+	addTool(srv, &mcp.Tool{
+		Name: "browser_cookies",
+		Description: "Read the browser tab's cookies for the CURRENT SITE (every path — cookies scoped to " +
+			"/admin are included too) — including HttpOnly ones, which document.cookie in browser_evaluate " +
+			"cannot see. Refuses when the page is not an http/https page (about:blank, an error page): there " +
+			"is no site to scope to. This is the browser tab's OWN storage partition, not ClawBench's own login " +
+			"session (that one is not reachable from here). Returns name=value with domain, path and flags " +
+			"(HttpOnly / Secure / SameSite), capped in length. Pass domain to narrow the current site's cookies " +
+			"to one domain (subdomains included). Desktop only: Android cannot read them. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserCookiesArgs) (*mcp.CallToolResult, any, error) {
+		payload := map[string]any{}
+		if args.Domain != "" {
+			payload["domain"] = args.Domain
+		}
+		out, err := browserExec(ctx, gw, "cookies", payload)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_network_requests",
+		Description: "List the network requests the page has made SINCE THE DRIVER ATTACHED (the first browser " +
+			"tool call in this tab; requests from before that are not recorded) — method, status, URL; " +
+			"newest last, capped at 200. Use it to find out whether an action's API call failed (500, " +
+			"401, 404) — browser_evaluate can only see resource URLs, not status codes or response bodies. " +
+			"Indexes shift as new requests arrive: take the detail right after listing. " +
+			"Pass an index to browser_network_request for the headers and body. Desktop only. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserExec(ctx, gw, "network_requests", nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_network_request",
+		Description: "Show one network request in full: method, URL, status, request headers, response headers " +
+			"and the response body (text, capped at 4000 chars; binary bodies are not shown). Index comes from " +
+			"browser_network_requests. Desktop only. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNetworkRequestArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserExec(ctx, gw, "network_request", map[string]any{"index": args.Index})
 		if err != nil {
 			return nil, nil, err
 		}

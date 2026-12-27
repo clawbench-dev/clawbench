@@ -106,7 +106,8 @@ func recordingBrowserHost(t *testing.T, calls *[]recordingCall) *Gateway {
 	return NewGateway(srv.URL, dir, "", "")
 }
 
-// TestBrowserToolsForwardCommandAndArgs 逐个调用 16 个浏览器工具，确认
+// TestBrowserToolsForwardCommandAndArgs 逐个调用 21 个浏览器工具（另外两个
+// 多客户端工具走自己的接口，见 TestBrowserClientToolsHitTheirOwnEndpoints），确认
 // 命令名与参数都原样到了 /api/browser/exec，并把结果文本交回给模型。
 //
 // 每个工具的失败分支（网关报错）也走一遍：那才是模型在真实场景里看到的。
@@ -141,6 +142,9 @@ func TestBrowserToolsForwardCommandAndArgs(t *testing.T) {
 		{tool: "browser_close_tab", params: map[string]any{"tab_id": "t2"}, wantName: "close_tab", wantArgs: map[string]any{"tab_id": "t2"}},
 		{tool: "browser_evaluate", params: map[string]any{"function": "() => document.title"}, wantName: "evaluate", wantArgs: map[string]any{"function": "() => document.title"}},
 		{tool: "browser_evaluate", params: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}, wantName: "evaluate", wantArgs: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}},
+		{tool: "browser_cookies", params: map[string]any{"domain": "example.com"}, wantName: "cookies", wantArgs: map[string]any{"domain": "example.com"}},
+		{tool: "browser_network_requests", wantName: "network_requests", wantNoArg: true},
+		{tool: "browser_network_request", params: map[string]any{"index": float64(2)}, wantName: "network_request", wantArgs: map[string]any{"index": float64(2)}},
 	}
 
 	for _, tc := range cases {
