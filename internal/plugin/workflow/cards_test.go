@@ -124,10 +124,10 @@ func TestHandoff_AutoSubmitsWhenNodeDoesNotAsk(t *testing.T) {
 func TestHandoff_UnattendedAutoSubmits(t *testing.T) {
 	useFixtureDB(t)
 	g := handoffGraph()
-	on := node("a", NodeTypeAgent)
+	on := node("a")
 	on.ConfirmBeforeHandoff = boolPtr(true)
 	require.False(t, needsHandoffConfirm(&Run{Unattended: true}, on), "无人值守不停交接点")
-	require.False(t, needsHandoffConfirm(&Run{}, node("a", NodeTypeAgent)), "没开开关的节点不停（缺省关）")
+	require.False(t, needsHandoffConfirm(&Run{}, node("a")), "没开开关的节点不停（缺省关）")
 	require.True(t, needsHandoffConfirm(&Run{}, on), "交互式 + 节点开着开关才停")
 
 	quietStreams(t)
@@ -156,7 +156,7 @@ func TestHandoff_RoutesPickConditionalEdges(t *testing.T) {
 	g := Graph{
 		Version: 1,
 		Nodes: []Node{
-			node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
+			node("s"), node("a"), node("b"), node("c"),
 		},
 		Edges: []Edge{
 			{ID: "e_a", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中 a"}},
@@ -266,7 +266,7 @@ func TestSubmitHandoff_SkippedBranchStillSkips(t *testing.T) {
 	quietStreamsAll(t)
 	g := withHandoffConfirm(Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)},
+		Nodes:   []Node{node("s"), node("a"), node("b")},
 		Edges:   []Edge{edge("es", "s", "a"), edge("ea", "a", "b")},
 	}.normalized(), "a") // s → a → b，a 开着「交接前问我」
 	run := &Run{ID: "r_branch", WorkflowID: "wf", WorkflowName: "分支", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_branch"}
@@ -293,7 +293,7 @@ func TestSubmitHandoff_ParallelBranchRunsAndConverges(t *testing.T) {
 	quietStreamsAll(t)
 	g := withHandoffConfirm(Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Nodes:   []Node{node("s"), node("a"), node("b"), node("c")},
 		Edges:   []Edge{edge("es", "s", "a"), edge("es2", "s", "b"), edge("ea", "a", "c"), edge("eb", "b", "c")},
 	}.normalized(), "a")
 	run := &Run{ID: "r_par", WorkflowID: "wf", WorkflowName: "汇聚", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_par"}
@@ -387,7 +387,7 @@ func TestHandoffNoteInjectedIntoPrompt(t *testing.T) {
 	useFixtureDB(t)
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent)},
+		Nodes:   []Node{node("s"), node("a")},
 		Edges: []Edge{
 			{ID: "e_ok", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时走这条"}},
 		},
@@ -491,7 +491,7 @@ func TestSubmitHandoff_NoEdgeHitFailsNode(t *testing.T) {
 	require.NoError(t, createCardSettlementsTable(t))
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Nodes:   []Node{node("a"), node("b"), node("c")},
 		Edges: []Edge{
 			{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
 			{ID: "e2", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
@@ -776,7 +776,7 @@ func TestRerun_RejectedWhenNoEdgeMatches(t *testing.T) {
 
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Nodes:   []Node{node("a"), node("b"), node("c")},
 		Edges: []Edge{
 			{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
 			{ID: "e2", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
@@ -800,7 +800,7 @@ func TestRerun_ConvergeWaitsForRerunUpstream(t *testing.T) {
 
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)},
+		Nodes:   []Node{node("a"), node("b"), node("c"), node("d")},
 		Edges: []Edge{
 			edge("e_ab", "a", "b"), edge("e_ac", "a", "c"),
 			edge("e_bd", "b", "d"), edge("e_cd", "c", "d"),
@@ -849,7 +849,7 @@ func TestRerun_SkippedDownstreamClearsRerunMarks(t *testing.T) {
 	// s → a → b（成功边）；a → c（条件边，这轮没走 → c 被跳过）。
 	g := Graph{
 		Version: 1,
-		Nodes:   []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+		Nodes:   []Node{node("s"), node("a"), node("b"), node("c")},
 		Edges: []Edge{
 			edge("es", "s", "a"),
 			edge("eab", "a", "b"),

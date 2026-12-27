@@ -568,7 +568,7 @@ func liveEntries(list []core.MemoryEntry) []core.MemoryEntry {
 // 内置 MCP 的 memory_write 工具走这里。它与夜间整理那条通道共用同一套存储
 // 规则（同主题替换、每个作用域的上限、敏感内容丢弃、必须带来源），所以工具
 // 写进来的条目在面板里和整理出来的长得一样、也受同样的保护。
-func serveMemoryCreate(w http.ResponseWriter, r *http.Request) {
+func serveMemoryCreate(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // 逐字段校验 + 落库 + 回包
 	var body struct {
 		Scope     string `json:"scope"`
 		Kind      string `json:"kind"`

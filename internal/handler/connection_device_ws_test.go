@@ -76,7 +76,10 @@ func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Con
 
 // registerBridgeMapping registers a reverse bridge mapping through the
 // registry used by the handler tests.
-func registerBridgeMapping(t *testing.T, deviceID string, port int, protocol, host, name string) int {
+func registerBridgeMapping(t *testing.T, deviceID string, host string) int {
+	const port = 22
+	const protocol = model.ProtoTCP
+	const name = "SSH"
 	t.Helper()
 	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
 		Port:       port,
@@ -132,7 +135,7 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	require.NoError(t, err)
 	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "192.168.1.50", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "192.168.1.50")
 
 	conn := dialDeviceWS(t, credential)
 	deadline := time.Now().Add(2 * time.Second)
@@ -192,7 +195,7 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 	// lan_scan only: no tcp_probe (tcp_stream so the bridge mapping registers).
 	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "10.0.0.5")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,
@@ -210,7 +213,7 @@ func TestConnectionTestBridgeOfflineIs409(t *testing.T) {
 	require.NoError(t, err)
 	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "10.0.0.5")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,

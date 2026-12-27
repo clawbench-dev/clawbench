@@ -222,7 +222,7 @@ func RegisterDeviceCredential(localID, name, kind, platform string, capabilities
 //
 // localID is required: an empty, over-long or whitespace-carrying local id is
 // ErrInvalid, not a silently anonymous device.
-func EnsureNativeDevice(localID, name, platform string, capabilities []string) (Device, error) {
+func EnsureNativeDevice(localID, name, platform string, capabilities []string) (Device, error) { //nolint:gocyclo // 一条 upsert：查旧行、比对、插入/更新
 	localID, err := normalizeLocalID(localID)
 	if err != nil {
 		return Device{}, err

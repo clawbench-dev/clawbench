@@ -244,7 +244,7 @@ func stripEngineBlocks(text string) string {
 // A well-formed mention (valid JSON, a non-empty targets array) is parsed for
 // display; a malformed one is NOT parsed and NOT stripped (the
 // detect-then-parse / never-lose-content contract). Parse never mutates input.
-func Parse(text string) Result {
+func Parse(text string) Result { //nolint:gocyclo // 逐块扫描并分别归类，拆开会打断顺序
 	var res Result
 	blocks := blockfence.Scan(text, blockfence.ScheduleLanguage)
 	if len(blocks) == 0 {

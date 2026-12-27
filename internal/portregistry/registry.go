@@ -417,13 +417,11 @@ func normalizeMappingInput(in MappingInput) (MappingInput, error) {
 	if in.TargetKind == model.TargetKindLocal {
 		// A local target has no bridge device.
 		in.DeviceID = ""
-	} else {
+	} else if in.DeviceID == "" {
 		// A bridge mapping works in either direction:
 		//   reverse → the SERVER listens and the device dials its target;
 		//   forward → the DEVICE listens and the server dials its target.
-		if in.DeviceID == "" {
-			return in, errors.New("bridge mapping requires a device id")
-		}
+		return in, errors.New("bridge mapping requires a device id")
 	}
 
 	if in.Protocol == model.ProtoSerial {
@@ -658,7 +656,7 @@ func (r *Registry) UpdatePort(localPort int, port int, host string, name string,
 // its local port; a reverse mapping's local port is the SERVER-side bind port
 // and never moves. Changing the target never moves a reverse mapping out of
 // allowed_ports.
-func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
+func (r *Registry) UpdateMapping(localPort int, in MappingInput) error { //nolint:gocyclo // 逐字段比对并决定要不要重启监听
 	in, err := normalizeMappingInput(in)
 	if err != nil {
 		return err

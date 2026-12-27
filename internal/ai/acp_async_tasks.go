@@ -404,7 +404,7 @@ func (w *promptBackgroundWork) waitFor(ctx context.Context, disconnected <-chan 
 	}
 }
 
-//nolint:gocyclo // 事件帧逐个字段解析并分发，顺序分支多、线性，拆分只会多传中间值
+//nolint:gocyclo,gocognit // 事件帧逐个字段解析并分发，顺序分支多、线性，拆分只会多传中间值
 func (c *ClawBenchACPClient) onBackgroundEvent(sid string, value any) {
 	e, _ := value.(map[string]any)
 	id, _ := e["id"].(string)

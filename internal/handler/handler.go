@@ -46,6 +46,12 @@ const (
 	// i18nParamPath is the template parameter name used by localized errors
 	// that quote a filesystem path ({{.Path}} in the locale files).
 	i18nParamPath = "Path"
+	// jsonKeyState is the JSON key "state" carried by push login/connection
+	// status responses.
+	jsonKeyState = "state"
+	// jsonKeyCode is the JSON key "code" used by card answers, language lists
+	// and enterprise login logs.
+	jsonKeyCode = "code"
 )
 
 // sessionOwnership describes the outcome of an ownership check.

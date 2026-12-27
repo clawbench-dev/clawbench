@@ -385,7 +385,7 @@ func TestConnectionTestReverseBridgeMissingDeviceIs404(t *testing.T) {
 
 	dev, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, dev.ID, 22, model.ProtoTCP, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, dev.ID, "10.0.0.5")
 
 	// Revoke the device after the mapping exists.
 	require.NoError(t, deviceaccess.RevokeDevice(dev.ID))

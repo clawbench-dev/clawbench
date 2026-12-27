@@ -494,7 +494,7 @@ func CancelRun(runID string) error {
 		return errNotFound
 	}
 	if run.Status.IsTerminal() {
-		return &GraphError{Status: 409, Msg: "run already finished"}
+		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
 	if run.Status == RunWaitingInput || run.Status == RunPaused {
 		// 等待/暂停态没有调度协程：直接落 cancelled 并发一次 done；同时取消可能
@@ -605,7 +605,7 @@ func SetRunUnattended(runID string, on bool) error {
 		return errNotFound
 	}
 	if run.Status.IsTerminal() {
-		return &GraphError{Status: 409, Msg: "run already finished"}
+		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
 	if run.Unattended == on {
 		setRunUnattendedMemory(runID, on)
@@ -636,7 +636,7 @@ func PauseRun(runID string) error {
 		return errNotFound
 	}
 	if run.Status.IsTerminal() {
-		return &GraphError{Status: 409, Msg: "run already finished"}
+		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
 	if run.Status == RunPaused {
 		// 暂停态下可能正在节点会话里追问：停止按钮要能打断这次追问。
@@ -753,11 +753,11 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry, execID
 		return err
 	}
 	if row == nil || row.SessionID == "" {
-		return errRunError(409, "该节点还没有可对话的会话", nodeID)
+		return errRunError("该节点还没有可对话的会话", nodeID)
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {
-		return errRunError(409, "专家不存在："+row.AgentID, nodeID)
+		return errRunError("专家不存在："+row.AgentID, nodeID)
 	}
 	nodeSess := row.SessionID
 	timeoutSec := DefaultTimeoutSec
@@ -766,7 +766,7 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry, execID
 	}
 	claimed, created := service.TryClaimSessionRun(nodeSess)
 	if !created {
-		return errRunError(409, "节点会话正忙，请稍后再试", nodeID)
+		return errRunError("节点会话正忙，请稍后再试", nodeID)
 	}
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
 	// 超时挂在 claim 出来的 ctx 上（与 handler 的交互路径同一做法）：这样
@@ -832,7 +832,7 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 		return nil, errNotFound
 	}
 	if run.Status.IsTerminal() {
-		return nil, &GraphError{Status: 409, Msg: "run already finished"}
+		return nil, &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
 	// 从等待态暂停的运行：继续时回到原来的等待态，而不是把等待节点当跳过。
 	if run.Status == RunPaused {
@@ -924,7 +924,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 		return nil, &GraphError{Status: 409, Msg: "run is not waiting for an answer"}
 	}
 	if run.State.NodeStatuses[nodeID] != NodeWaitingInput {
-		return nil, errRunError(409, "node is not waiting for an answer", nodeID)
+		return nil, errRunError("node is not waiting for an answer", nodeID)
 	}
 	if strings.TrimSpace(answer) == "" {
 		return nil, &GraphError{Status: 400, Msg: "answer is empty"}

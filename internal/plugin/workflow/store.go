@@ -25,14 +25,6 @@ const (
 	ScopeGlobal  = "global"
 )
 
-// Scope 返回这条流程的作用域。应用自带的流程与 project_id = 0 的流程都是全局的。
-func (w *Workflow) Scope() string {
-	if w.ProjectID == 0 || w.SourceApp != "" {
-		return ScopeGlobal
-	}
-	return ScopeProject
-}
-
 // parseScope 把请求里的 scope 解析成落库的 project_id：global → 0，
 // project → 调用方项目 id；未知值报 400。
 func parseScope(scope string, callerProjectID int64) (int64, error) {
@@ -59,6 +51,14 @@ type Workflow struct {
 	SourceKey string
 	CreatedAt string
 	UpdatedAt string
+}
+
+// Scope 返回这条流程的作用域。应用自带的流程与 project_id = 0 的流程都是全局的。
+func (w *Workflow) Scope() string {
+	if w.ProjectID == 0 || w.SourceApp != "" {
+		return ScopeGlobal
+	}
+	return ScopeProject
 }
 
 // Run 是 workflow_runs 的一行。
@@ -454,7 +454,7 @@ type runUpdate struct {
 }
 
 // updateRun 按 runUpdate 更新一行；只有状态允许的调用方才会走到这里。
-func updateRun(id string, u runUpdate) error {
+func updateRun(id string, u runUpdate) error { //nolint:gocyclo // 按字段拼 UPDATE 语句
 	sets := []string{"updated_at = ?"}
 	args := []any{now()}
 	if u.Status != nil {
@@ -593,7 +593,7 @@ func activeRunsForTask(triggerRef string) (int, error) {
 // 账本的 NodeStatuses 也要同步改成 interrupted：不然重启后点「继续」，账本里
 // 节点还写着 running，就绪判定（只认 pending）找不到任何就绪节点，整条运行
 // 被判成「调度卡住：没有任何节点可以推进」。
-func markRunningRunsInterrupted() (int64, error) {
+func markRunningRunsInterrupted() (int64, error) { //nolint:gocyclo // 查询 + 逐行扫描 + 批量更新
 	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
 	if err != nil {
 		return 0, err

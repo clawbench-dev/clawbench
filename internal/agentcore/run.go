@@ -680,7 +680,7 @@ func (r *runner) toolCallsExhausted() bool {
 	return limit > 0 && r.spec.Budget.ToolCalls() >= limit
 }
 
-func (r *runner) run(ctx context.Context) {
+func (r *runner) run(ctx context.Context) { //nolint:gocyclo // 一轮对话的主循环：事件分发与收尾是一条流程
 	if r.spec.Client == nil {
 		r.fail(fmt.Errorf("no model endpoint is configured for this agent"))
 		return
@@ -1932,7 +1932,7 @@ func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
 
 // compactOnce performs one compaction pass. It reports whether anything was
 // folded.
-func (r *runner) compactOnce(ctx context.Context, system string) bool {
+func (r *runner) compactOnce(ctx context.Context, system string) bool { //nolint:gocyclo // 压缩一次的多步判定，拆开看不出顺序
 	// The replayed history occupies the front of the conversation. Everything
 	// harvested below is re-appended as COPIES, so this identity is the only
 	// record of which messages a caller could still replay.

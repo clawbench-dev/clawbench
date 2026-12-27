@@ -388,14 +388,14 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state.ensure()
 
 	// 写回被条件 UPDATE 拦住（记录不存在）。
-	job := nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	job := nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
 	require.False(t, e.writeBack(run, state, job))
 
 	// aborted：记下被中止节点并标失败。
 	e.jobs = make(chan nodeJob, 2)
 	e.running = map[string]*RunNode{"a": {ID: "x"}}
 	e.aborted = true
-	e.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
+	e.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
 	e.drainRunning(run, state)
 	require.Equal(t, []string{"a"}, e.abortedNodes)
 	require.Equal(t, NodeFailed, state.NodeStatuses["a"])
@@ -408,7 +408,7 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state2.ensure()
 	e2.jobs = make(chan nodeJob, 1)
 	e2.running = map[string]*RunNode{"a": {ID: "y"}}
-	e2.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "y"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e2.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "y"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
 	e2.drainRunning(run2, state2)
 	require.Equal(t, NodeSucceeded, state2.NodeStatuses["a"])
 
@@ -421,12 +421,12 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	e3.jobs = make(chan nodeJob, 1)
 	e3.running = map[string]*RunNode{"a": {ID: "z"}}
 	state3.NodeStatuses["a"] = NodePending
-	e3.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	e3.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
 	e3.drainRunning(run3, state3)
 	require.Equal(t, NodePending, state3.NodeStatuses["a"])
 
 	// 收尾阶段才出现终态结论（回边超限）：记进 terminal。
-	loop := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent)}}
+	loop := Graph{Version: 1, Nodes: []Node{node("a")}}
 	loop.Edges = []Edge{{ID: "e_loop", From: "a", To: "a", MaxLoops: 1}}
 	loop = loop.normalized()
 	run4 := &Run{ID: "r_drain4", WorkflowID: "wf", Snapshot: loop, Status: RunRunning}
@@ -438,7 +438,7 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state4.ensure()
 	e4.jobs = make(chan nodeJob, 1)
 	e4.running = map[string]*RunNode{"a": {ID: "q"}}
-	e4.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e4.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
 	e4.drainRunning(run4, state4)
 	require.NotNil(t, e4.terminal)
 	require.Equal(t, RunFailed, e4.terminal.status)
@@ -531,7 +531,7 @@ func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 2, Attempt: 1, Status: NodeFailed}))
 	run.State.ensure()
 	e := newEngine(run, "/tmp", "sess")
-	row, err := e.startNodeRow(node("a", NodeTypeAgent), 0, &run.State)
+	row, err := e.startNodeRow(node("a"), 0, &run.State)
 	require.NoError(t, err)
 	require.Equal(t, 3, row.ExecSeq)
 	require.Equal(t, 1, row.Attempt)

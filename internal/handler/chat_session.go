@@ -929,7 +929,7 @@ type sessionUpdateRequest struct {
 // ServeAISessionUpdate handles PATCH /api/ai/session — immediately persists
 // session-scoped settings (mode, thinkingEffort, model) so they
 // survive page reload even without sending a chat message.
-func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
+func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // 多字段 PATCH 的逐项校验与落库
 	if !requireMethod(w, r, http.MethodPatch) {
 		return
 	}

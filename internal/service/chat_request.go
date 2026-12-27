@@ -100,7 +100,7 @@ func WithUnattendedPrompt() ChatRequestOption {
 // agent default.
 //
 //nolint:gocyclo // request assembly: every branch is a distinct compatibility rule
-func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest {
+func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest { //nolint:gocognit // 逐项装配请求字段，拆开只会多传一堆参数
 	agentID = ResolveAgentID(sessionID, agentID)
 
 	// An explicit per-request pick always describes the model being sent right

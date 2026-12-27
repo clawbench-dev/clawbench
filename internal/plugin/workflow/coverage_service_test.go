@@ -102,7 +102,7 @@ func withTestAgents(t *testing.T, agents ...*model.Agent) {
 func agentGraph(ids ...string) Graph {
 	g := Graph{Version: 1}
 	for _, id := range ids {
-		g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+		g.Nodes = append(g.Nodes, node(id))
 	}
 	for i := 0; i+1 < len(ids); i++ {
 		g.Edges = append(g.Edges, edge("e"+ids[i], ids[i], ids[i+1]))

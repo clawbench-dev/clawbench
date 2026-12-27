@@ -184,6 +184,10 @@ const (
 // answerable" to "may this endpoint settle it" is spelled out here once.
 const TagSecret = "secret"
 
+// presentationInline is the presentation value of a card drawn inline in the
+// message stream (as opposed to expand / dialog).
+const presentationInline = "inline"
+
 // TagHandoff is the tag of the handoff card: the model writes it at the end of
 // a workflow node's reply to hand the step over to the next one. Its payload
 // carries the handoff content (what the next step receives) and the conditional
@@ -233,7 +237,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Icon:        "clock",
 		PromptScope: "command:cb-task",
 		// The task card is inline in the message stream, as it has always been.
-		Presentation: "inline",
+		Presentation: presentationInline,
 	}
 	scheduledTask.Prompt = "输出定时任务卡片块（把 id 换成实际的任务 id）：\n" + FormatExample(scheduledTask)
 
@@ -247,7 +251,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Title:        "提问",
 		Fallback:     "等待你的回答",
 		Icon:         "ask",
-		Presentation: "inline",
+		Presentation: presentationInline,
 		Authored:     AuthoredModel,
 		Answerable:   true,
 		Channel:      ChannelMessage,
@@ -284,7 +288,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Title:        "交接",
 		Fallback:     "已交接给下一步",
 		Icon:         "handoff",
-		Presentation: "inline",
+		Presentation: presentationInline,
 		Authored:     AuthoredModel,
 		Answerable:   true,
 		Channel:      ChannelHandoff,
@@ -473,7 +477,7 @@ func (s Spec) validate() error { //nolint:gocyclo // many independent branches; 
 		return fmt.Errorf("card %q: kind %q is invalid", s.Tag, s.Kind)
 	}
 	switch s.Presentation {
-	case "", "inline", "expand", "dialog":
+	case "", presentationInline, "expand", "dialog":
 	default:
 		return fmt.Errorf("card %q: presentation %q is invalid (use \"inline\", \"expand\" or \"dialog\")", s.Tag, s.Presentation)
 	}

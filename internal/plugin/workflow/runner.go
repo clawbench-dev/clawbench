@@ -77,7 +77,7 @@ type nodeOutcome struct {
 // runAgentNode 执行智能体节点。
 //
 //nolint:gocyclo // 建会话 → 领执行权 → 跑一轮 → 映射结局，顺序流程；拆分会让多段 defer/上下文传递变形
-func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
+func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { //nolint:gocognit // 节点执行的多条分支（提问/交接/重试）是一条线性流程
 	agentID := st.Node.AgentID
 	backend := backendForAgent(agentID)
 	if backend == "" {

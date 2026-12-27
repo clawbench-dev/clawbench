@@ -300,7 +300,7 @@ func TestEngine_BranchSkipsOtherPath(t *testing.T) {
 	useFixtureDB(t)
 
 	// a 成功；两条出边：ok（when=success）→ b；fail（when=failure）→ c。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -338,7 +338,7 @@ func TestEngine_NoMatchingEdgeFailsWhenNoFailureBranch(t *testing.T) {
 func TestEngine_FailureBranchTaken(t *testing.T) {
 	useFixtureDB(t)
 
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -358,7 +358,7 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 	useFixtureDB(t)
 
 	// 入口 s → a → b → a（回边 e_loop，上限 1）。第二轮回边超限 → 运行失败。
-	g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("s"), node("a"), node("b")}}
 	g.Edges = []Edge{edge("es", "s", "a"), edge("e1", "a", "b"), {ID: "e_loop", From: "b", To: "a", MaxLoops: 1}}
 	g = g.normalized()
 	run := &Run{ID: "r5", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
@@ -380,7 +380,7 @@ func TestEngine_BackEdgeMaxLoopsAppliesToClosingEdgeOnly(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{
-		node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
+		node("s"), node("a"), node("b"), node("c"),
 	}}
 	g.Edges = []Edge{
 		edge("es", "s", "a"),
@@ -411,7 +411,7 @@ func TestEngine_ConvergeWaitsForAll(t *testing.T) {
 	useFixtureDB(t)
 
 	// 并行分支串行跑：a → b、a → c、b→d、c→d。d 两个上游都到齐才跑。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 	g.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "a", "c"), edge("e3", "b", "d"), edge("e4", "c", "d")}
 	g = g.normalized()
 	run := &Run{ID: "r6", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
@@ -458,7 +458,7 @@ func TestEngine_SkipPropagatesDownstream(t *testing.T) {
 	useFixtureDB(t)
 
 	// a 成功但只走了 ok→b；c 只能从 fail→c 来 ⇒ c 跳过；c→d ⇒ d 也跳过。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 	g.Edges = []Edge{
 		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
 		{ID: "fail", From: "a", To: "c", When: WhenFailure},
@@ -485,8 +485,8 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 	// s → 起草 → 评审 --e_rewrite(prompt)--> 起草
 	//                 └─ e_pass(default) --> 定稿
 	g := Graph{Version: 1, Nodes: []Node{
-		node("s", NodeTypeAgent), node("draft", NodeTypeAgent),
-		node("review", NodeTypeAgent), node("final", NodeTypeAgent),
+		node("s"), node("draft"),
+		node("review"), node("final"),
 	}}
 	g.Edges = []Edge{
 		edge("e1", "s", "draft"),

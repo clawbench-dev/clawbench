@@ -410,6 +410,9 @@ func errInvalidGraph(issues ...Issue) *GraphError {
 }
 
 // errRunError 构造带节点定位的 409（运行态不允许该操作）。
-func errRunError(status int, msg, nodeID string) *GraphError {
-	return &GraphError{Status: status, Msg: msg, Issues: []Issue{{NodeID: nodeID, Message: msg}}}
+func errRunError(msg, nodeID string) *GraphError {
+	return &GraphError{Status: http.StatusConflict, Msg: msg, Issues: []Issue{{NodeID: nodeID, Message: msg}}}
 }
+
+// errRunAlreadyFinished 是提交交接卡时运行已经跑完的拒绝原因。
+const errRunAlreadyFinished = "run already finished"

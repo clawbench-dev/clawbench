@@ -10,13 +10,8 @@ import (
 // graph_test.go 是图语义纯函数的表驱动测试（规格第 16 节「Go 纯函数」）：
 // 结构校验、边判定、就绪/汇聚/跳过、回边识别、回边区间。
 
-func node(id string, typ NodeType) Node {
-	n := Node{ID: id, Type: typ, Name: id}
-	if typ == NodeTypeAgent {
-		n.AgentID = "claude"
-		n.Prompt = "do " + id
-	}
-	return n
+func node(id string) Node {
+	return Node{ID: id, Type: NodeTypeAgent, Name: id, AgentID: "claude", Prompt: "do " + id}
 }
 
 func edge(id, from, to string) Edge {
@@ -26,7 +21,7 @@ func edge(id, from, to string) Edge {
 func lineGraph(ids ...string) Graph {
 	g := Graph{Version: 1}
 	for _, id := range ids {
-		g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+		g.Nodes = append(g.Nodes, node(id))
 	}
 	for i := 0; i+1 < len(ids); i++ {
 		g.Edges = append(g.Edges, edge("e"+ids[i], ids[i], ids[i+1]))
@@ -49,7 +44,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 		},
 		{
 			name: "重复节点 id",
-			g:    Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("a", NodeTypeAgent)}},
+			g:    Graph{Version: 1, Nodes: []Node{node("a"), node("a")}},
 			check: func(t *testing.T, issues []Issue) {
 				require.NotEmpty(t, issues)
 				assert.Contains(t, issues[0].Message, "节点 id 重复")
@@ -70,7 +65,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			name: "悬空边的终点不存在",
 			g: Graph{
 				Version: 1,
-				Nodes:   []Node{node("a", NodeTypeAgent)},
+				Nodes:   []Node{node("a")},
 				Edges:   []Edge{edge("e1", "a", "missing")},
 			},
 			check: func(t *testing.T, issues []Issue) {
@@ -84,7 +79,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			// 需要一个所有节点都有入边的图：a→b、b→c、c→a。
 			g: Graph{
 				Version: 1,
-				Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+				Nodes:   []Node{node("a"), node("b"), node("c")},
 				Edges:   []Edge{edge("e1", "a", "b"), edge("e2", "b", "c"), edge("e3", "c", "a")},
 			},
 			check: func(t *testing.T, issues []Issue) {
@@ -96,7 +91,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			name: "多个入口节点",
 			g: Graph{
 				Version: 1,
-				Nodes:   []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)},
+				Nodes:   []Node{node("a"), node("b"), node("c")},
 				Edges:   []Edge{edge("e1", "b", "c")},
 			},
 			check: func(t *testing.T, issues []Issue) {
@@ -110,7 +105,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			g: func() Graph {
 				// 一条与入口不相连的环：island1↔island2 互指，都有入边但走不到。
 				g := Graph{Version: 1}
-				g.Nodes = append(g.Nodes, node("a", NodeTypeAgent), node("island1", NodeTypeAgent), node("island2", NodeTypeAgent))
+				g.Nodes = append(g.Nodes, node("a"), node("island1"), node("island2"))
 				g.Edges = append(g.Edges, edge("e_i", "island1", "island2"), edge("e_j", "island2", "island1"))
 				return g
 			}(),
@@ -156,7 +151,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			g: func() Graph {
 				g := Graph{Version: 1}
 				for i := range MaxNodesPerGraph + 1 {
-					g.Nodes = append(g.Nodes, node(string(rune('A'+i%26))+string(rune('a'+i/26)), NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(string(rune('A'+i%26))+string(rune('a'+i/26))))
 				}
 				// 只校验数量：没有边时其余节点不可达也会报，故只看是否含上限那条
 				return g
@@ -175,7 +170,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 				// {b,c,d,e}。有交集但互不包含 ⇒ 交叉。
 				g := Graph{Version: 1}
 				for _, id := range []string{"s", "a", "b", "c", "d", "e"} {
-					g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(id))
 				}
 				g.Edges = []Edge{
 					edge("st", "s", "a"),
@@ -197,7 +192,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			g: func() Graph {
 				g := Graph{Version: 1}
 				for _, id := range []string{"s", "a", "b", "c", "d"} {
-					g.Nodes = append(g.Nodes, node(id, NodeTypeAgent))
+					g.Nodes = append(g.Nodes, node(id))
 				}
 				g.Edges = []Edge{
 					edge("st", "s", "a"), // 入口边
@@ -302,7 +297,7 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 func TestEvaluateEdges_TableDriven(t *testing.T) {
 	// 源 a 有三条出边：成功→b、失败→c、默认→d。
 	build := func(edges []Edge) *graphIndex {
-		g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+		g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 		g.Edges = edges
 		return newNodeIndex(g.normalized())
 	}
@@ -337,7 +332,7 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 }
 
 func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
 		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "d", From: "a", To: "b", Default: true},
@@ -354,7 +349,7 @@ func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 }
 
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
 		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
 		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
@@ -372,7 +367,7 @@ func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
 
 func TestReadiness_TableDriven(t *testing.T) {
 	// a → b ← c；d 是独立入口（不参与）。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("ea", "a", "b"), edge("ec", "c", "b")}
 	idx := newNodeIndex(g.normalized())
 
@@ -449,7 +444,7 @@ func TestBackEdgeDetection(t *testing.T) {
 	}
 
 	// 二元互指 a⇄b：后走到的 b→a 是回边，a→b 不是。
-	duo := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	duo := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	duo.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
 	idx3 := newNodeIndex(duo.normalized())
 	assert.False(t, idx3.isBackEdge(&duo.Edges[0]), "a→b 是前行边")
@@ -457,14 +452,14 @@ func TestBackEdgeDetection(t *testing.T) {
 }
 
 func TestBackEdgeSelfLoop(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent)}, Edges: []Edge{edge("e1", "a", "a")}}
+	g := Graph{Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{edge("e1", "a", "a")}}
 	idx := newNodeIndex(g.normalized())
 	assert.True(t, idx.isBackEdge(&g.Edges[0]))
 }
 
 func TestSkipPropagation(t *testing.T) {
 	// a → b → c。a 成功但边没走（no match）→ b skipped → c skipped。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "c")}
 	idx := newNodeIndex(g.normalized())
 
@@ -479,7 +474,7 @@ func TestSkipPropagation(t *testing.T) {
 }
 
 func TestReachableFrom(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{edge("e1", "a", "b")}
 	idx := newNodeIndex(g.normalized())
 	reach := idx.reachableFrom("a")

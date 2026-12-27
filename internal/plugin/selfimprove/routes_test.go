@@ -67,7 +67,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	got := memoryByID(t, core.ScopeProject, 4, id)
+	got := memoryByID(t, 4, id)
 	assert.Equal(t, "产物目录", got.Subject)
 	assert.Contains(t, got.Content, "别用通用名")
 
@@ -76,7 +76,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, memoryByID(t, core.ScopeProject, 4, id).Archived())
+	assert.True(t, memoryByID(t, 4, id).Archived())
 }
 
 func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
@@ -87,9 +87,9 @@ func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-func memoryByID(t *testing.T, scope core.Scope, projectID int64, id string) core.MemoryEntry {
+func memoryByID(t *testing.T, projectID int64, id string) core.MemoryEntry {
 	t.Helper()
-	list, err := core.ListMemory(scope, projectID)
+	list, err := core.ListMemory(core.ScopeProject, projectID)
 	require.NoError(t, err)
 	for _, e := range list {
 		if e.ID == id {
@@ -407,7 +407,7 @@ func TestServeMemoryPin_ToggleAndDeleteRefused(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, memoryByID(t, core.ScopeProject, 1, id).Archived())
+	assert.True(t, memoryByID(t, 1, id).Archived())
 	require.NoError(t, core.RestoreMemory(core.ScopeProject, 1, id, now))
 
 	// AI 删（deleted_by=ai）被拒 409，条目仍在生效列表。
@@ -415,7 +415,7 @@ func TestServeMemoryPin_ToggleAndDeleteRefused(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.True(t, memoryByID(t, core.ScopeProject, 1, id).Live())
+	assert.True(t, memoryByID(t, 1, id).Live())
 
 	// 取消钉住后 AI 也能删。
 	w = post(`{"pinned":false}`)
@@ -427,7 +427,7 @@ func TestServeMemoryPin_ToggleAndDeleteRefused(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, memoryByID(t, core.ScopeProject, 1, id).Archived())
+	assert.True(t, memoryByID(t, 1, id).Archived())
 }
 
 func TestServeMemoryPin_Errors(t *testing.T) {

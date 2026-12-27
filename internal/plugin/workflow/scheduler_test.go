@@ -18,8 +18,8 @@ import (
 // routeGraph：a 三条出边——e_pass→b（条件提示词）、e_fix→c（条件提示词）、default→d。
 func routeGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
-		node("a", NodeTypeAgent), node("b", NodeTypeAgent),
-		node("c", NodeTypeAgent), node("d", NodeTypeAgent),
+		node("a"), node("b"),
+		node("c"), node("d"),
 	}}
 	g.Edges = []Edge{
 		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
@@ -64,7 +64,7 @@ func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
 	useFixtureDB(t)
 
 	// 只有两条 route 边，没有 default：不提交标签 ⇒ 源节点失败，错误列出可用标签。
-	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
 		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
@@ -213,8 +213,8 @@ func (s *sleepExec) run(ctx context.Context, st nodeStart) nodeOutcome {
 // fanGraph：入口 a → b/c/d 三条并行分支 → 汇聚 e。
 func fanGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
-		node("s", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent),
-		node("d", NodeTypeAgent), node("e", NodeTypeAgent),
+		node("s"), node("b"), node("c"),
+		node("d"), node("e"),
 	}}
 	// s → b、s → c、s → d，然后 b/c/d → e（三路并行后汇聚）。
 	g.Edges = []Edge{

@@ -214,7 +214,7 @@ func TestRoutes_WorkflowValidationErrorShape(t *testing.T) {
 	MountWorkflowRoutes(r.mount())
 
 	// 缺入口的环图：400 + details 带 nodeId。
-	bad := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	bad := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	bad.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
 	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
 		"name": "环", "graph": bad.normalized(),

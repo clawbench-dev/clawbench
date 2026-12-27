@@ -27,7 +27,7 @@ type connectionTestRequest struct {
 //   - a local reverse mapping is refused: its target lives on a client, and
 //     only that owning client may dial it through the tunnel. The server-side
 //     check here would only reach the parked listener, never the target.
-func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}

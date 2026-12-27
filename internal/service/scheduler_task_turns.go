@@ -166,7 +166,7 @@ func (s *Scheduler) finishFailedTask(spec taskTurnSpec) {
 // The local aliases inside are deliberate: this body was moved verbatim out of
 // executeTask, and keeping the original names is what makes the split a pure
 // move (no behavior change) instead of a rewrite.
-func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
+func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) { //nolint:gocyclo // 多轮任务执行的顺序流程
 	// The scheduler drives the two-phase turn API itself (runTurnStart + settle
 	// or abandon), so it does NOT pass through runTurn — and it must NOT count
 	// here either: the two callers already own the goroutine for the whole
