@@ -319,7 +319,7 @@ func todoUpdateSets(t *Todo, callerProjectID int64, p todoPatch) ([]string, []an
 		add("status", st)
 		if st == statusDone && t.Status != statusDone {
 			add("done_at", todoTimestamp(time.Now()))
-		} else if st == statusOpen {
+		} else if st == statusOpen && t.Status != statusOpen {
 			add("done_at", "")
 		}
 	}

@@ -15,6 +15,8 @@ ForkContextInjectedGroup: The history of "{{.Title}}" was injected into this gro
 GroupNotRewindable: A group chat cannot be rewound
 WorkflowRunSessionReadOnly: A workflow run session is managed by its run and cannot be changed here
 WorkflowRunNotAllowed: This action is not available in a workflow run session
+WorkflowNodeSessionReadOnly: A workflow node session is managed by its run and cannot be changed here
+WorkflowNodeSessionNotAllowed: This action is not available in a workflow node session
 GroupRunning: The group is working on a turn — try again when it finishes
 SessionRunning: This conversation is still generating a reply — try again when it finishes
 MoveTargetInvalid: That project does not exist or is unavailable. Refresh the list and try again.
@@ -560,6 +562,8 @@ LanScanForeignSubnet: "Subnet {{.CIDR}} is not one of the executing device's int
 LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24): {{.CIDR}}"
 LanScanOnlyIPv4: "Only IPv4 subnets are supported: {{.CIDR}}"
 ConnectionCredentialShownOnce: This credential is shown only once; store it safely
+ConnectionDeviceNotFound: Device not found
+ConnectionMappingNotFound: That port mapping does not exist
 ConnectionDeviceProbeFailed: The device could not reach the target
 ConnectionDeviceDisconnected: The device connection was closed
 ConnectionDeviceNoReply: The device did not reply in time
@@ -587,6 +591,8 @@ TasksDisabled: scheduled tasks are disabled
 TodoDisabled: the todo list is disabled
 TodoNotFound: Todo not found
 TodoIdInvalid: invalid todo id
+TodoDueNoticeTitle: "Todo due: {{.Title}}"
+HandoffCardNotSubmittable: This handoff card cannot be submitted right now
 ShareDisabled: sharing is disabled
 SelfImproveDisabled: the self-improvement feature is disabled
 SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes

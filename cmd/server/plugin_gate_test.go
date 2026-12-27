@@ -96,6 +96,8 @@ func switchOff(t *testing.T, id string) {
 		model.ConfigInstance.SelfImprove.Enabled = false
 	case "pdftrans":
 		model.ConfigInstance.PdfTrans.Enabled = false
+	case "todo":
+		model.ConfigInstance.Todo.Enabled = false
 	default:
 		t.Fatalf("plugin %q has an Enabled func but no switch here — add it to switchOff", id)
 	}

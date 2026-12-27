@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/i18n"
+	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
 
@@ -157,7 +159,7 @@ func checkDueTodosOn(now time.Time) {
 		notify(DueNotice{
 			EventID:   fmt.Sprintf("todo_due:%d:%s", d.id, d.dueDate),
 			EventType: "todo_due",
-			Title:     "待办到期：" + d.title,
+			Title:     i18n.T(i18n.LocalizerForLocale(model.Language), "TodoDueNoticeTitle", map[string]any{"Title": d.title}),
 			Body:      d.detail,
 			ProjectID: d.projectID,
 			SubjectID: strconv.FormatInt(d.id, 10),

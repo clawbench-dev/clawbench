@@ -15,6 +15,8 @@ ForkContextInjectedGroup: 「{{.Title}}」的历史消息已作为背景注入�
 GroupNotRewindable: 群聊不支持回溯
 WorkflowRunSessionReadOnly: 工作流运行会话由运行本身管理，不能在这里修改
 WorkflowRunNotAllowed: 工作流运行会话不支持这个操作
+WorkflowNodeSessionReadOnly: 工作流节点会话由运行管理，不能在这里修改
+WorkflowNodeSessionNotAllowed: 工作流节点会话不支持这个操作
 GroupRunning: 群聊正在执行本轮讨论，请等结束后再试
 SessionRunning: 该会话正在生成回复，请等结束后再试
 MoveTargetInvalid: 目标工作区不存在或不可用，请刷新列表后重试
@@ -544,6 +546,8 @@ LanScanForeignSubnet: "网段 {{.CIDR}} 不是执行设备网卡所在的网段"
 LanScanInvalidSubnet: "网段格式不对（要写成 192.168.1.0/24 这样）：{{.CIDR}}"
 LanScanOnlyIPv4: "只支持 IPv4 网段：{{.CIDR}}"
 ConnectionCredentialShownOnce: 此凭据只显示一次；请安全保存。
+ConnectionDeviceNotFound: 设备不存在
+ConnectionMappingNotFound: 这条端口映射不存在
 ConnectionDeviceProbeFailed: 设备无法连接目标
 ConnectionDeviceDisconnected: 设备连接已断开
 ConnectionDeviceNoReply: 设备未在限定时间内回应
@@ -571,6 +575,8 @@ TasksDisabled: 任务功能已关闭
 TodoDisabled: 待办功能已关闭
 TodoNotFound: 待办未找到
 TodoIdInvalid: 待办 id 无效
+TodoDueNoticeTitle: "待办到期：{{.Title}}"
+HandoffCardNotSubmittable: 这张交接卡现在提交不了
 ShareDisabled: 分享功能已关闭
 SelfImproveDisabled: 自我提升功能已关闭
 SelfImproveBusy: 正在整理中，等这一轮结束再来总结这一段

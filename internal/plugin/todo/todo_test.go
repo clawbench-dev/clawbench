@@ -35,6 +35,12 @@ func setupTestEnv(t *testing.T) (*handlertest.Env, func()) {
 	origEnabled := model.ConfigInstance.Todo.Enabled
 	model.ConfigInstance.Todo.Enabled = true
 	t.Cleanup(func() { model.ConfigInstance.Todo.Enabled = origEnabled })
+	// The reminder title is localized from model.Language (which ApplyDefaults
+	// sets to "zh" in a real install); tests must pin it or they read the
+	// English copy.
+	origLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = origLang })
 	return env, teardown
 }
 
