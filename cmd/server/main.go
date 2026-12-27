@@ -1112,6 +1112,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// internal/ai reads the list through an atomic pointer rather than the
 	// mutable ConfigInstance (see model.PublishMCPSnapshot).
 	model.PublishMCPSnapshot(cfg.MCP)
+	// Same for the compaction settings: the built-in backend reads them on
+	// every turn through this atomic pointer (see model.PublishCompactionSnapshot).
+	model.PublishCompactionSnapshot(cfg.Chat.Compaction)
 
 	// A fresh install derives factory appearance defaults (the Bing daily
 	// wallpaper) that exist only in memory at this point. Persist them now:

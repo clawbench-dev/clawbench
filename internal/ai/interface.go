@@ -116,6 +116,12 @@ type ChatRequest struct {
 	// threshold while the endpoint is already refusing its prompt.
 	ForceCompact bool
 
+	// CompactInstructions is the text after "/compact" (e.g. "/compact keep
+	// the API notes"). pi lets the user focus the summary; the built-in agent
+	// has no slash-command channel, so the words ride this field into the
+	// summary prompt as "Additional focus: …". Empty when none were given.
+	CompactInstructions string
+
 	// ClawbenchSessionID is this conversation's id in OUR database. Unlike
 	// SessionID it is always set, including on a resumed turn of a self-hosted
 	// backend (which replays our history instead of resuming an external one).

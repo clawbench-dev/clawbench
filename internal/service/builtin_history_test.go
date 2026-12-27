@@ -873,6 +873,21 @@ func TestBuildChatRequest_BuiltinCompactCommand(t *testing.T) {
 	if plain.ForceCompact {
 		t.Fatal("an ordinary message must not force compaction")
 	}
+
+	// The words after "/compact" focus the summary (pi's customInstructions)
+	// and must ride the request instead of being dropped.
+	focused := BuildChatRequest("/compact keep the API notes", "compact-sess", "/tmp/p", builtinBackendID,
+		builtinBackendID, "", "", "", "/tmp/p", false)
+	if !focused.ForceCompact {
+		t.Fatal("a focused /compact message must still force compaction")
+	}
+	if focused.CompactInstructions != "keep the API notes" {
+		t.Fatalf("the /compact focus must ride the request, got %q", focused.CompactInstructions)
+	}
+	// A plain /compact has no focus.
+	if req.CompactInstructions != "" {
+		t.Fatalf("a bare /compact must carry no focus, got %q", req.CompactInstructions)
+	}
 }
 
 // TestBuildChatRequest_ExternalBackendKeepsForkInjection pins the other side:

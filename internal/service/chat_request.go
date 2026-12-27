@@ -348,6 +348,12 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// nothing would be compacted. Flagging it here is what gives the
 		// built-in agent the same manual compaction the ACP agents have.
 		req.ForceCompact = ai.IsCompactCommand(prompt)
+		// "/compact keep the API notes": the trailing words focus the summary
+		// (pi's customInstructions). Without carrying them the user's words
+		// vanished — the built-in /compact turn runs no model call.
+		if req.ForceCompact {
+			req.CompactInstructions = ai.CompactCommandInstructions(prompt)
+		}
 		// With a known window the engine compacts, so replay everything and let
 		// the summary decide what leaves the context. Only an unknown window
 		// needs the local token budget as a last-resort guard.

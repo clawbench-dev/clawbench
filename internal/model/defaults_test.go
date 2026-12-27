@@ -1056,6 +1056,53 @@ func TestApplyDefaults_ChatAutoRenameEnabledPresenceFalse(t *testing.T) {
 	}
 }
 
+// Compaction.Enabled defaults ON whenever the config never wrote an explicit
+// `enabled` key — including the common case where only a tuning key is set
+// (the settings page PATCHes reserve_tokens / keep_recent_tokens on their own,
+// which leaves a block with no `enabled` at all).
+func TestApplyDefaults_ChatCompactionEnabledDefaultTrue(t *testing.T) {
+	setupTestBinDir(t)
+
+	cfg := Config{}
+	cfg.Chat.Compaction.Enabled = false
+	ApplyDefaults(&cfg, nil)
+	if !cfg.Chat.Compaction.Enabled {
+		t.Error("Compaction.Enabled should default to true when not in config")
+	}
+
+	// A block that exists only because one tuning key was written is still
+	// "enabled omitted": the zero bool must not read as an opt-out.
+	for _, presence := range []map[string]bool{
+		{"chat": true},
+		{"chat": true, "chat.compaction": true},
+		{"chat": true, "chat.compaction": true, "chat.compaction.reserve_tokens": true},
+		{"chat": true, "chat.compaction": true, "chat.compaction.keep_recent_tokens": true},
+	} {
+		cfg = Config{}
+		ApplyDefaults(&cfg, presence)
+		if !cfg.Chat.Compaction.Enabled {
+			t.Errorf("Compaction.Enabled should default to true for presence %v", presence)
+		}
+	}
+}
+
+// An explicit `enabled: false` is a deliberate opt-out and must survive.
+func TestApplyDefaults_ChatCompactionEnabledPresenceFalse(t *testing.T) {
+	setupTestBinDir(t)
+
+	cfg := Config{}
+	cfg.Chat.Compaction.Enabled = false
+	ApplyDefaults(&cfg, map[string]bool{
+		"chat":                           true,
+		"chat.compaction":                true,
+		"chat.compaction.enabled":        true,
+		"chat.compaction.reserve_tokens": true,
+	})
+	if cfg.Chat.Compaction.Enabled {
+		t.Error("Compaction.Enabled should stay false when explicitly set to false")
+	}
+}
+
 func TestApplyDefaults_Language(t *testing.T) {
 	setupTestBinDir(t)
 

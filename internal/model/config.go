@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 // IsSHA256Password returns true if the password field contains a SHA-256
@@ -253,6 +254,8 @@ type Config struct {
 		// sidebar under the user's eyes while they read it, which is disruptive
 		// for the common case. Manual drag order always wins regardless.
 		SessionSortRecent bool `yaml:"session_sort_recent"`
+		// Compaction tunes the built-in agent's context compaction.
+		Compaction CompactionConfig `yaml:"compaction"`
 	} `yaml:"chat"`
 	Session struct {
 		MaxCount int `yaml:"max_count"` // Maximum number of chat sessions per project (default: 15)
@@ -346,6 +349,59 @@ type Config struct {
 	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
+}
+
+// compactionSnapshot holds the current compaction settings for lock-free reads.
+//
+// Same reason as mcpSnapshot: applyConfigPatch rewrites ConfigInstance in place
+// under the handler's configMutex, which internal/ai cannot take. The built-in
+// backend reads the settings on every turn, so it reads this snapshot instead.
+var compactionSnapshot atomic.Pointer[CompactionConfig]
+
+// PublishCompactionSnapshot installs a copy of cfg as the value readers see.
+// Called at startup and after every config patch.
+func PublishCompactionSnapshot(cfg CompactionConfig) {
+	c := cfg
+	compactionSnapshot.Store(&c)
+}
+
+// CompactionSettingsSnapshot returns the current compaction settings, or the
+// zero value (compaction enabled, defaults) when nothing has been published.
+func CompactionSettingsSnapshot() CompactionConfig {
+	if snap := compactionSnapshot.Load(); snap != nil {
+		return *snap
+	}
+	return CompactionConfig{}
+}
+
+// CompactionConfig tunes the built-in agent's context compaction
+// (chat.compaction.*). It mirrors pi's compaction settings: an on/off switch,
+// a reserve at the top of the window, and a keep-recent budget.
+//
+// Enabled defaults to TRUE even though the bool zero is false: ApplyDefaults
+// sets it when the block is absent, so a config that never wrote the block
+// keeps compacting.
+type CompactionConfig struct {
+	// Enabled turns automatic compaction on/off. Manual /compact still works
+	// when off.
+	Enabled bool `yaml:"enabled"`
+	// ReserveTokens is the headroom kept free at the top of the window (default
+	// 16384). 0 = default; -1 = no reserve (trigger at the ratio only).
+	ReserveTokens int `yaml:"reserve_tokens"`
+	// KeepRecentTokens is the budget kept verbatim after a compaction (default:
+	// 40% of the window). 0 = default; -1 = no budget (fold everything except
+	// the newest exchange).
+	KeepRecentTokens int `yaml:"keep_recent_tokens"`
+}
+
+// Configured reports whether any of the block's fields is non-zero.
+//
+// It exists for callers that read the config WITHOUT having gone through
+// ApplyDefaults (a test, an embedded run): the zero CompactionConfig has
+// Enabled=false, and treating that as "the user turned compaction off" would
+// silently disable it. Zero = "never configured" = keep the default (on).
+func (c CompactionConfig) Configured() bool {
+	return c.Enabled || c.ReserveTokens != 0 || c.KeepRecentTokens != 0
 }
 
 // PdfTransConfig is the configuration of the PDF reading view's translation

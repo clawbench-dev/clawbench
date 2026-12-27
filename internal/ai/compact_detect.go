@@ -89,6 +89,28 @@ func IsCompactCommand(text string) bool {
 	return body == "compact"
 }
 
+// CompactCommandInstructions returns the text after "/compact", trimmed.
+//
+// pi lets the user focus the summary ("/compact keep the API notes"); without
+// this the trailing words were silently dropped because the built-in agent has
+// no slash-command channel and its /compact turn runs no model call. An empty
+// result means no instructions were given.
+func CompactCommandInstructions(text string) string {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "/") {
+		return ""
+	}
+	body := strings.TrimPrefix(t, "/")
+	i := strings.IndexAny(body, " \t\r\n")
+	if i < 0 {
+		return ""
+	}
+	if strings.TrimSpace(body[:i]) != "compact" {
+		return ""
+	}
+	return strings.TrimSpace(body[i:])
+}
+
 // IsClaudeCompactionText reports whether a streamed text chunk is the
 // claude-agent-acp adapter's post-compaction notice ("Compacting completed.").
 //

@@ -287,6 +287,19 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 - **摘要上限**：13107 token（pi 的 0.8 × 16384）；小窗口按窗口的 1/4 再降，避免摘要本身装不下。
 - **正常上下文里的工具结果不截断**：只在写摘要时截到 2000 字符（并注明截掉多少）。窗口未知的兜底路径仍按原来的每调用上限截断，因为那里没有别的机制兜底。
 
+### 再对齐 pi 一轮（2026-12-27）
+
+| 补的东西 | pi 的出处 | 我们的做法 |
+|---|---|---|
+| **摘要被输出上限截断不落库** | `getSummarizationFailure`（stopReason=length 直接报错） | `streamSummary` 看 `KindDone.Truncated`，截断就报错；`compactOnce` 不写坏摘要，保留旧摘要 |
+| **`/compact 后面的话`当摘要重点** | `customInstructions` → `Additional focus: …` | `ai.CompactCommandInstructions` 解析 `/compact` 后的文字，经 `ChatRequest.CompactInstructions` → `SummaryRequest.Focus` 进摘要提示 |
+| **压缩本身的 token 记进账本** | `CompactionResult.usage` | `Summarize` 返回 `SummaryResult{Text, Usage}`，`runner.summarize` 把它 `addUsage` 进本回合用量 |
+| **压缩参数可调** | `enabled` / `reserveTokens` / `keepRecentTokens` | `chat.compaction.{enabled,reserve_tokens,keep_recent_tokens}` 配置 + 设置页「上下文」卡片；`compaction.Settings` 决定阈值（窗口 75% 与 窗口-预留 取早）和保留预算 |
+| **轮内切分（split turn）** | `isSplitTurn` + `TURN_PREFIX_SUMMARIZATION_PROMPT` | `compaction.FindTurnSplit` 在最新一轮内部找消息边界切；前半段用 `TurnPrefixSummaryPrompt` 单独总结，拼在历史摘要后 |
+| **截断在输出上限以下 → 压缩再续** | `isRecoverableLength` | `runner.recoverTruncatedByCompacting`：`outputTokens < MaxOutputTokens` 的截断判为上下文压力，压一次再续写（每回合最多一次） |
+| **摘要请求断流重试** | `retryAssistantCall` | `llm.ErrIncomplete` 哨兵 + `streamSummary` 重试 3 次（只重试断流/瞬时 HTTP 错误，不重试取消） |
+| **工具声明算进估算** | `estimateTokens` 含 `toolsAdded` | `compaction.ToolSpecsTokens`，`runner.localEstimate` 加上声明开销 |
+
 ### 摘要本身不无限增长
 
 一次压不到阈值以下会再压一轮。有摘要模型时，旧摘要作为 `<previous-summary>` 交给模型一起改写；没有模型时（`DigestSummary`）才用拼接兜底，并有上限——超了就从**前面**截断并注明，丢的是久远的过去，留的是近处的。

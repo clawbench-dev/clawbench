@@ -920,6 +920,9 @@ const serverDefaults: Record<string, unknown> = {
   'chat.auto_continue_max_retries': 3,
   'chat.restart_resume_window_minutes': 60,
   'chat.auto_rename_enabled': true,
+  'chat.compaction.enabled': true,
+  'chat.compaction.reserve_tokens': 0,
+  'chat.compaction.keep_recent_tokens': 0,
   // Empty = not configured. The literal "User" is a fallback applied where the
   // name is used, so an unconfigured install must not look configured here.
   'user.nickname': '',

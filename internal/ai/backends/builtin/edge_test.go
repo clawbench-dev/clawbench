@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -445,10 +446,11 @@ func TestSummarizer_ReturnsTheStreamedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum, err := summarizer(client, 65536)(context.Background(), "USER: tell me about X", "")
+	res, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "USER: tell me about X"})
 	if err != nil {
 		t.Fatalf("summarizer: %v", err)
 	}
+	sum := res.Text
 	if sum != "- user asked about X" {
 		t.Fatalf("the summary must join every text event, got %q", sum)
 	}
@@ -498,7 +500,7 @@ func TestSummarizer_UsesTheUpdatePromptWhenASummaryExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := summarizer(client, 65536)(context.Background(), "NEW TURNS", "OLD SUMMARY"); err != nil {
+	if _, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "NEW TURNS", PreviousSummary: "OLD SUMMARY", Kind: agentcore.SummarizeUpdate}); err != nil {
 		t.Fatalf("summarizer: %v", err)
 	}
 	msgs, _ := gotBody["messages"].([]any)
@@ -523,9 +525,9 @@ func TestSummarizer_UsesTheUpdatePromptWhenASummaryExists(t *testing.T) {
 // conversation).
 func TestSummarizer_RequestFailureIsReturned(t *testing.T) {
 	client, _ := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m"})
-	sum, err := summarizer(client, 65536)(context.Background(), "text", "")
+	res, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "text"})
 	if err == nil {
-		t.Fatalf("a failed request must be an error, got summary %q", sum)
+		t.Fatalf("a failed request must be an error, got summary %q", res.Text)
 	}
 }
 
@@ -540,7 +542,7 @@ func TestSummarizer_StreamErrorIsReturned(t *testing.T) {
 	defer srv.Close()
 
 	client, _ := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
-	_, err := summarizer(client, 65536)(context.Background(), "text", "")
+	_, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "text"})
 	if err == nil || !strings.Contains(err.Error(), "overloaded") {
 		t.Fatalf("the provider's error must reach the caller, got %v", err)
 	}
@@ -769,5 +771,138 @@ func TestTranslate_EmptyLocaleFallsBack(t *testing.T) {
 	}
 	if strings.HasPrefix(got[0].SystemMessage.Content, "Builtin") {
 		t.Fatalf("a message id leaked into the transcript: %q", got[0].SystemMessage.Content)
+	}
+}
+
+// TestSummarizer_RefusesASummaryCutOffAtTheOutputCap pins pi's
+// getSummarizationFailure rule: a summary that stopped at the output cap is a
+// prefix, and storing it would replace a good summary with half a sentence.
+func TestSummarizer_RefusesASummaryCutOffAtTheOutputCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		// finish_reason=length with content: the stream marks it truncated.
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"## Goal\\nhal\"},\"finish_reason\":\"length\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "text"})
+	if err == nil {
+		t.Fatalf("a truncated summary must be refused, got %q", res.Text)
+	}
+}
+
+// TestSummarizer_RetriesADroppedStream pins that a summary request whose stream
+// drops mid-way is retried: a summary call is safe to repeat, and a dropped
+// connection is the common failure.
+func TestSummarizer_RetriesADroppedStream(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			// Text then the body ends with no [DONE]: an incomplete stream.
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"the whole summary\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{Conversation: "text"})
+	if err != nil {
+		t.Fatalf("the dropped stream must be retried: %v", err)
+	}
+	if res.Text != "the whole summary" {
+		t.Fatalf("the retried summary must be returned, got %q", res.Text)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected one retry, got %d calls", calls.Load())
+	}
+}
+
+// TestSummarizer_FocusAndTurnPrefixPrompt pins pi's customInstructions and
+// TURN_PREFIX_SUMMARIZATION_PROMPT.
+func TestSummarizer_FocusAndTurnPrefixPrompt(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = jsonUnmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{
+		Conversation: "NEW TURNS",
+		Kind:         agentcore.SummarizeUpdate,
+		Focus:        "keep the API notes",
+	}); err != nil {
+		t.Fatalf("summarizer: %v", err)
+	}
+	msgs, _ := gotBody["messages"].([]any)
+	if len(msgs) < 2 {
+		t.Fatal("missing user message")
+	}
+	user, _ := msgs[1].(map[string]any)
+	text, _ := user["content"].(string)
+	if !strings.Contains(text, "Additional focus: keep the API notes") {
+		t.Fatalf("the focus must ride the instruction, got %q", text)
+	}
+
+	if _, err := summarizer(client, 65536)(context.Background(), agentcore.SummaryRequest{
+		Conversation: "PREFIX",
+		Kind:         agentcore.SummarizeTurnPrefix,
+	}); err != nil {
+		t.Fatalf("summarizer: %v", err)
+	}
+	msgs, _ = gotBody["messages"].([]any)
+	user, _ = msgs[1].(map[string]any)
+	text, _ = user["content"].(string)
+	if !strings.Contains(text, "earlier context from an ongoing conversation") {
+		t.Fatalf("the turn-prefix prompt must be used, got %q", text)
+	}
+	if strings.Contains(text, "Create a structured context checkpoint summary") {
+		t.Fatal("the history prompt must not be used for a turn prefix")
+	}
+}
+
+// TestCompactionSettings_ReadsThePublishedSnapshot pins the mapping from
+// config to engine settings, and that an unpublished snapshot (zero value)
+// still means "enabled with defaults" — reading the zero value as "off" would
+// silently disable compaction wherever the snapshot was never published.
+func TestCompactionSettings_ReadsThePublishedSnapshot(t *testing.T) {
+	t.Cleanup(func() { model.PublishCompactionSnapshot(model.CompactionConfig{}) })
+
+	// Unpublished / zero: compaction stays ON.
+	model.PublishCompactionSnapshot(model.CompactionConfig{})
+	if got := compactionSettings(); got.Disabled {
+		t.Fatal("a zero snapshot must mean enabled, not disabled")
+	}
+
+	// Explicitly off, with tuning knobs carried through.
+	model.PublishCompactionSnapshot(model.CompactionConfig{
+		Enabled:          false,
+		ReserveTokens:    8000,
+		KeepRecentTokens: 5000,
+	})
+	got := compactionSettings()
+	if !got.Disabled {
+		t.Fatal("an explicit enabled=false must disable compaction")
+	}
+	if got.ReserveTokens != 8000 || got.KeepRecentTokens != 5000 {
+		t.Fatalf("the tuning knobs must be carried, got %+v", got)
 	}
 }

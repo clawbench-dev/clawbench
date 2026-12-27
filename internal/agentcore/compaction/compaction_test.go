@@ -616,3 +616,115 @@ func messageHasTheText(m llm.Message, text string) bool {
 	}
 	return false
 }
+
+// TestSettings_TriggerTokens pins the trigger rule: the EARLIER of the 75%
+// ratio and "window minus reserve". The reserve only ever moves the trigger
+// earlier on a small window, never later.
+func TestSettings_TriggerTokens(t *testing.T) {
+	// A 128k window: 75% (98304) beats 128000-16384 (111616), so the ratio wins.
+	if got := (Settings{}).TriggerTokens(128000); got != 96000 {
+		t.Fatalf("128k window trigger = %d, want 96000 (75%%)", got)
+	}
+	// A 32k window: 75% is 24576, but 32768-16384 is 16384 — the reserve wins,
+	// leaving 16k for the reply instead of 8k.
+	if got := (Settings{}).TriggerTokens(32000); got != 15616 {
+		t.Fatalf("32k window trigger = %d, want 15616 (window - reserve)", got)
+	}
+	// A tiny window where the reserve swallows it: the ratio is the sanity floor.
+	if got := (Settings{}).TriggerTokens(8000); got != 6000 {
+		t.Fatalf("8k window trigger = %d, want 6000 (75%% floor)", got)
+	}
+	// An explicit reserve moves the trigger only when it is the EARLIER of the
+	// two: 4k on a 32k window still leaves 28k > 24k (75%), so the ratio wins;
+	// 10k leaves 22k < 24k, so the reserve wins. -1 means no reserve at all.
+	if got := (Settings{ReserveTokens: 4000}).TriggerTokens(32000); got != 24000 {
+		t.Fatalf("small reserve trigger = %d, want 24000 (75%% still earlier)", got)
+	}
+	if got := (Settings{ReserveTokens: 10000}).TriggerTokens(32000); got != 22000 {
+		t.Fatalf("large reserve trigger = %d, want 22000 (window - reserve)", got)
+	}
+	if got := (Settings{ReserveTokens: -1}).TriggerTokens(32000); got != 24000 {
+		t.Fatalf("no-reserve trigger = %d, want 24000 (75%%)", got)
+	}
+}
+
+// TestSettings_DisabledAndKeepBudget pins the other two knobs.
+func TestSettings_KeepBudget(t *testing.T) {
+	if got := (Settings{KeepRecentTokens: 5000}).KeepBudgetWith(128000); got != 5000 {
+		t.Fatalf("explicit keep budget = %d, want 5000", got)
+	}
+	if got := (Settings{KeepRecentTokens: -1}).KeepBudgetWith(128000); got != 1 {
+		t.Fatalf("no-budget sentinel = %d, want 1 (not 0, which disables compaction)", got)
+	}
+	// The sentinel must actually let SplitPoint cut at the newest exchange's
+	// start, not bail out with 0.
+	msgs := make([]llm.Message, 0, 8)
+	for range 4 {
+		msgs = append(msgs, userMsg("q"), assistantMsg("a"))
+	}
+	if split := SplitPointWithWindow(msgs, (Settings{KeepRecentTokens: -1}).KeepBudgetWith(10000), 100); split != 6 {
+		t.Fatalf("no-budget split = %d, want 6 (newest exchange only)", split)
+	}
+	if got := (Settings{}).KeepBudgetWith(10000); got != 4000 {
+		t.Fatalf("default keep budget = %d, want 40%% of the window (4000)", got)
+	}
+}
+
+// TestFindTurnSplit_CutsInsideTheOversizedNewestTurn pins pi's split turn: when
+// the newest turn alone exceeds the keep budget, the cut lands INSIDE it at a
+// message boundary, never on a tool result.
+func TestFindTurnSplit_CutsInsideTheOversizedNewestTurn(t *testing.T) {
+	msgs := []llm.Message{
+		userMsg("old question"),
+		assistantMsg("old answer"),
+		userMsg("big turn"),
+		assistantMsg(strings.Repeat("a", 4000)),
+		{Role: llm.RoleAssistant, Parts: []llm.Part{
+			{ToolCall: &llm.ToolCall{ID: "c1", Name: "read", Arguments: `{"path":"f"}`}},
+		}},
+		{Role: llm.RoleTool, Parts: []llm.Part{
+			{ToolResult: &llm.ToolResult{CallID: "c1", Parts: []llm.Part{{Text: strings.Repeat("x", 4000)}}}},
+		}},
+	}
+	ts := FindTurnSplit(msgs, 500)
+	if !ts.SplitTurn || ts.Cut <= 0 {
+		t.Fatalf("an oversized newest turn must yield a split turn, got %+v", ts)
+	}
+	if ts.TurnStart != 2 {
+		t.Fatalf("turn start = %d, want 2", ts.TurnStart)
+	}
+	if isToolResultOnly(msgs[ts.Cut]) {
+		t.Fatal("the cut must never land on a tool result")
+	}
+	if ts.Cut >= len(msgs) {
+		t.Fatalf("the cut must leave a kept tail, got %d", ts.Cut)
+	}
+	// A newest turn that FITS the budget must not be split.
+	if ts := FindTurnSplit(msgs, 1_000_000); ts.SplitTurn {
+		t.Fatalf("a fitting turn must not be split, got %+v", ts)
+	}
+	// One single user message with nothing after it: nothing to cut.
+	if ts := FindTurnSplit([]llm.Message{userMsg(strings.Repeat("q", 4000))}, 10); ts.SplitTurn {
+		t.Fatalf("a lone message must not be split, got %+v", ts)
+	}
+}
+
+// TestToolSpecsTokens_CountsDeclarations pins that the tool schema size is part
+// of the estimate: the provider counts it in every prompt.
+func TestToolSpecsTokens_CountsDeclarations(t *testing.T) {
+	specs := []llm.ToolSpec{
+		{Name: "read", Description: "read a file", Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string", "description": "the file path"},
+			},
+		}},
+	}
+	got := ToolSpecsTokens(specs)
+	if got < 10 {
+		t.Fatalf("tool declarations must count toward the estimate, got %d", got)
+	}
+	if ToolSpecsTokens(nil) != 0 {
+		t.Fatal("no tools must cost nothing")
+	}
+}
