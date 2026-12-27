@@ -136,8 +136,10 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(barStart).toBeGreaterThan(-1)
     expect(barEnd).toBeGreaterThan(barStart)
     const bar = src.slice(barStart, barEnd)
-    // 模式 chip 是状态位（不是动作按钮）。
-    expect(bar).toContain('data-action="workflow-unattended"')
+    // 模式 chip 是状态位（不是动作按钮），现在是一颗共用子组件（概览状态条与
+    // 节点阶段条共用同一颗），data-action 落在子组件里。
+    expect(bar).toContain('<WorkflowModeChip')
+    expect(readWebFile('src/components/workflow/WorkflowModeChip.vue')).toContain('data-action="workflow-unattended"')
     // 概览页没有输入栏，会话列表入口在底部命令栏最左侧（不在状态条上）。
     expect(bar).not.toContain('data-action="session"')
     expect(bar).not.toContain('workflow-session-list')
@@ -148,5 +150,19 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(bar).not.toContain('data-action="workflow-run-cancel"')
     // 查看快照不在状态条上（在时间轴顶部工具行）。
     expect(bar).not.toContain('data-action="workflow-view-snapshot"')
+  })
+
+  it('replaces the node-chat status line with the stage header', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(src).toContain('<WorkflowStageHeader')
+    // 旧的「正在与「X」对话」一行小字已经删掉（文案键也不再存在）。
+    expect(src).not.toContain('chattingWith')
+    expect(readWebFile('src/i18n/locales/zh.ts')).not.toContain('chattingWith')
+    expect(readWebFile('src/i18n/locales/en.ts')).not.toContain('chattingWith')
+    const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    // 阶段条一列 = 一个阶段，并排即并行；窄栏收成一行、点开看整条流程。
+    expect(header).toContain('wf-stage-col')
+    expect(header).toContain('wf-stage-mprogress')
+    expect(header).toMatch(/@container chat-pane \(max-width: 40rem\)/)
   })
 })

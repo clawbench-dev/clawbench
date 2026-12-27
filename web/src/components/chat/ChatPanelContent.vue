@@ -3863,7 +3863,7 @@ function onWorkflowRunStatusChanged() {
     if (nodeViewActive.value) void loadNodeHistory()
 }
 
-/** 底部命令栏点了暂停/继续/取消：让运行面板立刻重拉一次（不等轮询）。 */
+/** 底部命令栏点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次轮询）。 */
 function onWorkflowFooterRefresh() {
     void runPanelRef.value?.reload?.(true)
     onWorkflowRunStatusChanged()

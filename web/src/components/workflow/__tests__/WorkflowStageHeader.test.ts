@@ -1,0 +1,149 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
+import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
+
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return { ...actual, useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key) }) }
+})
+
+vi.mock('@/composables/useAgents', () => ({
+  useAgents: () => ({
+    getAgent: (id: string) => (id ? { id, name: `名-${id}` } : undefined),
+    getAgentName: (id: string) => `名-${id}`,
+  }),
+}))
+
+const graph: WorkflowGraph = {
+  version: 1,
+  nodes: [
+    { id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 },
+    { id: 'n2', type: 'agent', name: '评审·论据', x: 200, y: 0 },
+    { id: 'n3', type: 'agent', name: '评审·文风', x: 200, y: 80 },
+    { id: 'n4', type: 'agent', name: '收尾', x: 400, y: 40 },
+  ],
+  edges: [
+    { id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } },
+    { id: 'e2', from: 'n1', to: 'n3', condition: { type: 'none' } },
+    { id: 'e3', from: 'n2', to: 'n4', condition: { type: 'none' } },
+    { id: 'e4', from: 'n3', to: 'n4', condition: { type: 'none' } },
+  ],
+}
+
+function makeRun(over: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    id: 'r1',
+    workflowId: 'wf',
+    workflowName: '测试',
+    projectId: 0,
+    input: '',
+    status: 'running',
+    waitReason: '',
+    trigger: 'manual',
+    sessionId: 's1',
+    totalNodes: 4,
+    doneNodes: 1,
+    skippedNodes: 0,
+    currentNode: '',
+    round: 0,
+    error: '',
+    startedAt: '',
+    finishedAt: '',
+    graph,
+    nodes: [
+      { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-n1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:00:05Z' },
+      { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审·论据', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'running', sessionId: 's-n2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
+      { id: 'x3', runId: 'r1', nodeId: 'n3', nodeName: '评审·文风', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'waiting_input', sessionId: 's-n3', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
+    ],
+    nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'waiting_input', n4: 'pending' },
+    ...over,
+  }
+}
+
+function mountHeader(run: WorkflowRun, viewed = { nodeId: 'n2', name: '评审·论据', execId: 'x2', sessionId: 's-n2' }) {
+  return mount(WorkflowStageHeader, { props: { run, viewed } })
+}
+
+describe('WorkflowStageHeader', () => {
+  // 一列 = 一个阶段：并行节点同列，列数 = 图的分层数。
+  it('renders one column per stage with parallel nodes in the same column', () => {
+    const w = mountHeader(makeRun())
+    const cols = w.findAll('.wf-stage-col')
+    expect(cols).toHaveLength(3)
+    expect(cols[1].findAll('.wf-stage-chip')).toHaveLength(2)
+    expect(w.findAll('.wf-stage-chip[data-node-id="n3"]').length).toBeGreaterThan(0)
+    w.unmount()
+  })
+
+  // 大标题区：状态徽章 + 节点名 + 第几阶段 + 并行数 + 正在看的那个高亮。
+  it('shows the viewed step status, stage index and parallel count', () => {
+    const w = mountHeader(makeRun())
+    expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeRunning')
+    expect(w.find('[data-role="workflow-stage-name"]').text()).toBe('评审·论据')
+    expect(w.text()).toContain('workflow.run.stageOf:{"n":2,"total":3}')
+    expect(w.text()).toContain('workflow.run.stageParallelCount:{"n":2}')
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
+    w.unmount()
+  })
+
+  // 没走的分支留在原位划掉并标「未走」；还没轮到的虚线（data-status=pending）。
+  it('keeps skipped branches in place and marks pending nodes', () => {
+    const w = mountHeader(makeRun({ nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'skipped', n4: 'pending' } }))
+    const skipped = w.find('.wf-stage-chip[data-node-id="n3"]')
+    expect(skipped.attributes('data-status')).toBe('skipped')
+    expect(skipped.text()).toContain('workflow.run.stageNotTaken')
+    expect(w.find('.wf-stage-chip[data-node-id="n4"]').attributes('data-status')).toBe('pending')
+    w.unmount()
+  })
+
+  // 你正在看旧节点、引擎已经走到下一步：标题下多一行说明，那格挂「现在」。
+  it('explains when the engine has moved on from the viewed step', () => {
+    const w = mountHeader(makeRun(), { nodeId: 'n1', name: '起草', execId: 'x1', sessionId: 's-n1' })
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('workflow.run.stageViewingOther')
+    expect(w.find('.wf-stage-tag.is-now').exists()).toBe(true)
+    w.unmount()
+  })
+
+  // 等你回答：徽章 + 提示行。
+  it('surfaces the waiting-for-answer state on the viewed step', () => {
+    const w = mountHeader(makeRun(), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeWaiting')
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.stageWaitingHint')
+    w.unmount()
+  })
+
+  // 点阶段条里另一个已执行过的节点 → 打开它的会话（带上那次执行的 execId）。
+  it('emits open-node when another executed step is clicked', async () => {
+    const w = mountHeader(makeRun())
+    const chip = w.find('.wf-stage-col .wf-stage-chip[data-node-id="n1"]')
+    expect(chip.element.tagName).toBe('BUTTON')
+    await chip.trigger('click')
+    expect(w.emitted('open-node')?.[0]).toEqual([{ nodeId: 'n1', name: '起草', execId: 'x1' }])
+    w.unmount()
+  })
+
+  // 没执行过的节点（没有会话）不是按钮，点了也不发事件。
+  it('does not make unexecuted steps clickable', () => {
+    const w = mountHeader(makeRun())
+    const chip = w.find('.wf-stage-col .wf-stage-chip[data-node-id="n4"]')
+    expect(chip.element.tagName).toBe('SPAN')
+    expect(chip.attributes('data-action')).toBeUndefined()
+    w.unmount()
+  })
+
+  // 窄栏那一行：点一下展开竖着的阶段列表（每阶段一行），再点收起。
+  it('toggles the vertical stage sheet on narrow panes', async () => {
+    const w = mountHeader(makeRun())
+    expect(w.find('[data-role="workflow-stage-sheet"]').exists()).toBe(false)
+    await w.find('[data-action="workflow-stage-toggle"]').trigger('click')
+    const sheet = w.find('[data-role="workflow-stage-sheet"]')
+    expect(sheet.exists()).toBe(true)
+    expect(sheet.findAll('.wf-stage-sheet-row')).toHaveLength(3)
+    await w.find('[data-action="workflow-stage-toggle"]').trigger('click')
+    expect(w.find('[data-role="workflow-stage-sheet"]').exists()).toBe(false)
+    w.unmount()
+  })
+})

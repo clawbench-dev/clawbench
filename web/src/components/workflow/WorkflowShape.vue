@@ -20,6 +20,7 @@
  */
 import { computed } from 'vue'
 import type { WorkflowPreviewEdge, WorkflowPreviewNode } from './api'
+import { layerizeGraph } from './runStages'
 
 const props = defineProps<{
   nodes: WorkflowPreviewNode[]
@@ -37,58 +38,14 @@ interface Layer {
 }
 
 /**
- * 按最长路径算层号（Kahn 拓扑）。回边会让一部分节点进不了队列，那些节点
- * 挂在「已知前驱的下一层」，至少不会整块消失。
+ * 按最长路径算层号（Kahn 拓扑）。分层算法在 `runStages.ts`（运行阶段条与这里
+ * 共用），这里只负责把每一层折成固定大小的方块。
  */
 function layerize(nodes: WorkflowPreviewNode[], edges: WorkflowPreviewEdge[]): Layer[] {
-  const index = new Map(nodes.map((n, i) => [n.id, i]))
-  const next: number[][] = nodes.map(() => [])
-  const indeg = nodes.map(() => 0)
-  for (const e of edges) {
-    const a = index.get(e.from)
-    const b = index.get(e.to)
-    if (a === undefined || b === undefined || a === b) continue
-    next[a].push(b)
-    indeg[b] += 1
-  }
-
-  const depth = nodes.map(() => 0)
-  const queue = nodes.map((_, i) => i).filter((i) => indeg[i] === 0)
-  const settled = new Set(queue)
-  while (queue.length) {
-    const i = queue.shift() as number
-    for (const j of next[i]) {
-      depth[j] = Math.max(depth[j], depth[i] + 1)
-      indeg[j] -= 1
-      if (indeg[j] === 0) {
-        queue.push(j)
-        settled.add(j)
-      }
-    }
-  }
-
-  // 环里的节点：跟着已知前驱往下排，没有已知前驱就留在第一层。
-  for (let i = 0; i < nodes.length; i += 1) {
-    if (settled.has(i)) continue
-    let d = 0
-    for (let j = 0; j < nodes.length; j += 1) {
-      if (next[j].includes(i) && settled.has(j)) d = Math.max(d, depth[j] + 1)
-    }
-    depth[i] = d
-  }
-
-  const byDepth = new Map<number, WorkflowPreviewNode[]>()
-  nodes.forEach((n, i) => {
-    const list = byDepth.get(depth[i]) ?? []
-    list.push(n)
-    byDepth.set(depth[i], list)
-  })
-  return [...byDepth.keys()]
-    .sort((a, b) => a - b)
-    .map((d) => {
-      const all = byDepth.get(d) ?? []
-      return { shown: all.slice(0, MAX_PER_LAYER), more: Math.max(0, all.length - MAX_PER_LAYER) }
-    })
+  return layerizeGraph(nodes, edges).map((all) => ({
+    shown: all.slice(0, MAX_PER_LAYER),
+    more: Math.max(0, all.length - MAX_PER_LAYER),
+  }))
 }
 
 const layers = computed(() => layerize(props.nodes, props.edges))

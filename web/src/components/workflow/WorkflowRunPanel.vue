@@ -1,17 +1,44 @@
 <template>
   <div class="wf-run-panel">
+    <!-- 节点会话：当前阶段标识（横向阶段条 + 大标题区）。替换原来一行小字的
+         「正在与「X」对话」——一列 = 一个阶段，并排即并行，没走的分支划掉。
+         只有 run 到了才画；没到时退回到下面那条简单的状态条。 -->
+    <WorkflowStageHeader
+      v-if="enabled && nodeChat && run"
+      :run="run"
+      :viewed="nodeChat"
+      @close-node="$emit('close-node')"
+      @open-node="onOpenNode"
+    >
+      <template #mode-chip>
+        <WorkflowModeChip
+          :unattended="unattended"
+          :disabled="modeBusy || !canToggleMode"
+          :title="modeTitle"
+          @toggle="toggleUnattended"
+        />
+      </template>
+    </WorkflowStageHeader>
+
     <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
-         只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+ 最右端的
-         模式 chip（交互式 / 无人值守，状态位）。查看快照在时间轴顶部，命令和会话
-         列表入口（概览页没有输入栏）在底部 WorkflowRunFooter，待开始的输入在时间轴
-         顶部的卡片里。 -->
-    <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
+         概览页：只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+
+         最右端的模式 chip（交互式 / 无人值守，状态位）。查看快照在时间轴顶部，
+         命令和会话列表入口（概览页没有输入栏）在底部 WorkflowRunFooter，待开始
+         的输入在时间轴顶部的卡片里。节点会话由上面的 WorkflowStageHeader 接管。 -->
+    <div
+      v-if="enabled && !(nodeChat && run)"
+      class="wf-run-statusbar"
+      data-role="workflow-statusbar"
+      :data-tone="runStatusTone(status)"
+    >
+      <!-- 节点视图但运行详情还没到：先给返回按钮，别把用户困在节点会话里。 -->
       <template v-if="nodeChat">
         <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
           <ArrowLeft :size="13" />
           <span>{{ t('workflow.run.backToOverview') }}</span>
         </button>
-        <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
+        <span class="wf-run-status-text">{{ nodeChat.name }}</span>
+        <span v-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
       </template>
       <template v-else>
         <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
@@ -26,21 +53,13 @@
         <span v-if="waitingHint" class="wf-run-meta wf-run-hint" data-role="workflow-run-hint">{{ waitingHint }}</span>
         <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
              同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
-        <button
+        <WorkflowModeChip
           v-if="run"
-          type="button"
-          class="wf-run-mode-chip"
-          :class="{ 'is-on': unattended }"
-          data-action="workflow-unattended"
-          :aria-pressed="unattended"
+          :unattended="unattended"
           :disabled="modeBusy || !canToggleMode"
           :title="modeTitle"
-          :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
-          @click="toggleUnattended"
-        >
-          <Bot :size="11" />
-          {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
-        </button>
+          @toggle="toggleUnattended"
+        />
       </template>
     </div>
 
@@ -87,11 +106,13 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Bot } from 'lucide-vue-next'
+import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
+import WorkflowStageHeader from './WorkflowStageHeader.vue'
+import WorkflowModeChip from './WorkflowModeChip.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
 import {
@@ -272,7 +293,7 @@ const statusLabel = computed(() => {
   return t(`workflow.status.${runStatusKey(run.value.status)}`)
 })
 
-function onOpenNode(payload: { nodeId: string; name: string }) {
+function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) {
   emit('open-node', payload)
 }
 
@@ -411,6 +432,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
   font-size: var(--font-size-sm);
 }
 
+/* 节点视图的返回按钮（运行详情还没到时用这条回退状态条）。 */
 .wf-run-node-back {
   display: inline-flex;
   align-items: center;
@@ -423,33 +445,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   padding: 1px var(--space-2);
   cursor: pointer;
   flex: none;
-}
-
-/* 状态位 chip：交互式 / 无人值守（跟群聊的无人值守 chip 同一套语言）。 */
-.wf-run-mode-chip {
-  margin-left: auto;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  border-radius: 999px;
-  font-size: var(--font-size-xs);
-  padding: 1px var(--space-3);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.wf-run-mode-chip.is-on {
-  border-color: var(--color-warning, #e08a00);
-  color: var(--color-warning, #e08a00);
-}
-
-.wf-run-mode-chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* 等待 / 暂停 / 中断的说明条：跟在状态与进度后面，窄屏可折行。 */
