@@ -41,6 +41,8 @@ vi.mock('@/composables/useTaskHistory.ts', async () => {
     useTaskHistory: () => ({
       loading: false,
       loadingMore: false,
+      loadMoreError: '',
+      retryLoadMoreExecutions: vi.fn(),
       hasMore: false,
       allExecutions: ref([]),
       isRunning: () => false,

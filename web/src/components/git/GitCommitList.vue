@@ -375,6 +375,17 @@
                 <LoadingIndicator size="sm" inline />
               </div>
             </div>
+            <!-- Append failure: the loaded rows stay put and only this footer
+                 changes. The sentinel stays disarmed while loadMoreError is set
+                 (see the watch below), so the retry button is the only way
+                 forward — otherwise the still-visible sentinel would re-fire
+                 load-more in a loop. -->
+            <div v-if="loadMoreError" class="git-load-more-error">
+              <span>{{ loadMoreError }}</span>
+              <button type="button" class="git-load-more-retry" @click="emit('retry-load-more')">
+                {{ t('common.retry') }}
+              </button>
+            </div>
           </div>
         </div>
       </template>
@@ -430,6 +441,12 @@ const props = defineProps({
   isGit: { type: Boolean, default: true },
   hasMore: { type: Boolean, default: false },
   loadingMore: { type: Boolean, default: false },
+  /**
+   * Append failure message. Distinct from `error` (which replaces the whole
+   * list): the rows already loaded stay on screen and only the list footer
+   * shows this, with a retry button.
+   */
+  loadMoreError: { type: String, default: '' },
   searchLoading: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' },
@@ -473,7 +490,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['select', 'search', 'load-more', 'refresh', 'manage', 'change-branch', 'change-repo', 'fetch'])
+const emit = defineEmits(['select', 'search', 'load-more', 'retry-load-more', 'refresh', 'manage', 'change-branch', 'change-repo', 'fetch'])
 
 const isOtherBranch = computed(() => !!props.viewBranch && props.viewBranch !== props.currentBranch)
 const shownBranch = computed(() => props.viewBranch || props.currentBranch)
@@ -920,9 +937,20 @@ onMounted(() => {
 // component. Re-arm whenever the list grows, hasMore flips, or a load-more
 // finishes: arm() rebuilds the observer, which immediately reports the sentinel
 // as intersecting when it is still in view, so a short list keeps filling.
+//
+// A failed append must NOT re-arm: the sentinel is still in view, so arm() would
+// report it intersecting right away and fire load-more again in a loop. While
+// loadMoreError is set the observer stays disarmed and the footer's retry
+// button is the only way forward.
+// The dependency is the commits ARRAY (not its length): a replacement list of
+// the same length (e.g. a branch switch) is still a new list to paginate.
 watch(
-  () => [props.commits.length, props.hasMore, props.loadingMore],
+  () => [props.commits, props.hasMore, props.loadingMore, props.loadMoreError],
   () => {
+    if (!props.hasMore || props.loadMoreError) {
+      unobserveList()
+      return
+    }
     nextTick(() => observeList())
   },
 )
@@ -1566,6 +1594,26 @@ defineExpose({ observeList, unobserveList, commitSearch })
   display: flex;
   justify-content: center;
   min-height: calc(60 * var(--dp));
+}
+
+.git-load-more-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4) calc(14 * var(--dp));
+  font-size: var(--font-size-sm);
+  color: var(--color-red, var(--text-muted));
+}
+
+.git-load-more-retry {
+  padding: 0 var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent-color);
+  font: inherit;
+  cursor: pointer;
 }
 
 .git-history-loading {

@@ -94,6 +94,14 @@ export interface UseGitHistoryViewReturn {
   hasMore: Ref<boolean>
   searchLoading: Ref<boolean>
   loadingMore: Ref<boolean>
+  /**
+   * Append failure: the commits already on screen stay and only the list
+   * footer shows the problem. Kept separate from `error` (which replaces the
+   * whole list) so a transient blip does not wipe what the user scrolled to.
+   * While set, the infinite-scroll sentinel stays disarmed — otherwise the
+   * sentinel (still in view) would re-fire loadMore in a loop.
+   */
+  loadMoreError: Ref<string>
   isGit: Ref<boolean>
   untracked: Ref<boolean>
   currentView: Ref<GitHistoryView>
@@ -136,6 +144,8 @@ export interface UseGitHistoryViewReturn {
   loadProjectHistory: () => Promise<void>
   loadFileHistory: (filePath: string) => Promise<void>
   loadMoreCommits: () => Promise<void>
+  /** Retry a failed append page (clears `loadMoreError` first). */
+  retryLoadMore: () => Promise<void>
   onSearch: (q: string) => Promise<void>
   onRefresh: () => Promise<void>
   loadCommitFiles: (sha: string) => Promise<void>
@@ -225,6 +235,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
   const hasMore = ref(false)
   const searchLoading = ref(false)
   const loadingMore = ref(false)
+  const loadMoreError = ref('')
   const isGit = ref(false)
   const untracked = ref(false)
 
@@ -341,6 +352,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     wtFiles.value = []
     hasLoadedMore.value = false
     refreshHint.value = false
+    loadMoreError.value = ''
   }
 
   // Exposed for the search watcher / GitCommitList two-way binding
@@ -357,6 +369,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     loading.value = isFirstLoad
     fullReloading.value = !isFirstLoad
     error.value = ''
+    loadMoreError.value = ''
     if (isFirstLoad) commits.value = []
     hasMore.value = false
     selectedSHA.value = null
@@ -446,6 +459,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     loading.value = isFirstLoad
     fullReloading.value = !isFirstLoad
     error.value = ''
+    loadMoreError.value = ''
     if (isFirstLoad) commits.value = []
     selectedSHA.value = null
     isGit.value = true
@@ -512,15 +526,29 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
       // since WT is a frontend-only entry not present in git log output.
       const gitCount = commits.value.filter(c => !c.isWT).length
       const resp = await req(projectHistoryUrl(gitCount))
-      if (!resp.ok) return
+      if (!resp.ok) {
+        // A failed append must surface: silently returning keeps hasMore true
+        // and the sentinel (still in view) re-fires loadMore forever.
+        loadMoreError.value = t('git.history.loadMoreError')
+        return
+      }
       const data = await resp.json()
       commits.value.push(...(data.commits || []))
       hasMore.value = data.hasMore
-    } catch {
-      // ignore
+      loadMoreError.value = ''
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      appLog.w('GitHistory', 'loadMore failed', err)
+      loadMoreError.value = err instanceof GitTimeoutError ? t('git.history.loadTimeout') : t('git.history.loadMoreError')
     } finally {
       loadingMore.value = false
     }
+  }
+
+  /** Retry a failed append page: clear the guard so the next load may run. */
+  async function retryLoadMore(): Promise<void> {
+    loadMoreError.value = ''
+    await loadMoreCommits()
   }
 
   // When searching, auto-load all commits so filtering covers the full history
@@ -805,13 +833,13 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
   }
 
   return {
-    loading, fullReloading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,
+    loading, fullReloading, error, commits, hasMore, searchLoading, loadingMore, loadMoreError, isGit, untracked,
     currentView, selectedSHA, filesLoading, filesRefreshing, files, mergeGroups, selectedFilePath,
     diffState, wtFiles, commitSearch, hasLoadedMore, refreshHint, commitListRef,
     selectedCommit, isWorkingTree, mode, sortedFiles, stagedFiles, unstagedFiles,
     hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
     fileTypeLabel, fileSplit, badgeClass, resetListState,
-    loadProjectHistory, loadFileHistory, loadMoreCommits, onSearch, onRefresh,
+    loadProjectHistory, loadFileHistory, loadMoreCommits, retryLoadMore, onSearch, onRefresh,
     loadCommitFiles, loadDiff, loadWorkingTreeFiles, onFilesRefresh, reloadPreservingDrillDown,
     onCommitSelect, drillBack, drillToFile, navigateToCommit,
   }

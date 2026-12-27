@@ -18,6 +18,7 @@
       :is-git="isGit"
       :has-more="hasMore"
       :loading-more="loadingMore"
+      :load-more-error="loadMoreError"
       :search-loading="searchLoading"
       :loading="false"
       :error="''"
@@ -37,6 +38,7 @@
       @select="onCommitSelect"
       @search="onSearch"
       @load-more="loadMoreCommits"
+      @retry-load-more="retryLoadMore"
       @refresh="onRefreshAll"
       @fetch="onFetch"
       @manage="navigateToManage"
@@ -617,14 +619,14 @@ async function goToCommit(sha, filePath = '') {
 }
 
 const {
-  loading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,
+  loading, error, commits, hasMore, searchLoading, loadingMore, loadMoreError, isGit, untracked,
   currentView, selectedSHA, filesLoading, filesRefreshing, files, mergeGroups,
   selectedFilePath, diffState, hasLoadedMore, refreshHint,
   commitListRef,
   selectedCommit, isWorkingTree, mode, stagedFiles, unstagedFiles,
   hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
   fileTypeLabel, badgeClass, resetListState,
-  loadProjectHistory, loadFileHistory, loadMoreCommits, onSearch, onRefresh,
+  loadProjectHistory, loadFileHistory, loadMoreCommits, retryLoadMore, onSearch, onRefresh,
   loadDiff, onFilesRefresh,
   reloadPreservingDrillDown,
   onCommitSelect, drillBack, drillToFile, navigateToCommit,
