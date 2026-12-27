@@ -199,6 +199,7 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useNotifications, ALL_PROJECTS } from '@/composables/useNotifications'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { useToast } from '@/composables/useToast'
 import { isFeatureEnabled, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { useDialog } from '@/composables/useDialog'
@@ -324,6 +325,12 @@ watch(
   },
   { immediate: true },
 )
+
+// 页签开着时一轮 AI 结束可能产生新的通知（AI 用工具发通知 / 任务完成）：重取。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void load()
+})
 
 function refresh() {
   void load()

@@ -2,12 +2,13 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { h, ref } from 'vue'
+import { bumpDataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, render: () => h('span', { class: `icon-${name}` }) })
-  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Globe']
+  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'CircleCheck', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Globe']
   return Object.fromEntries(names.map((n) => [n, stub(n)]))
 })
 
@@ -77,6 +78,13 @@ vi.mock('@/components/common/ScopeBadge.vue', () => ({
   },
 }))
 vi.mock('@/stores/app', () => ({ store: { state: { projectRoot: '/proj' } } }))
+vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
+  default: {
+    name: 'TaskScriptEditor',
+    template: '<div class="tse-stub" :data-language="language" :data-has-wrap="wrap === \'\' ? \'yes\' : \'no\'" :data-placeholder="placeholder" :data-value="modelValue" />',
+    props: ['modelValue', 'language', 'wrap', 'placeholder'],
+  },
+}))
 
 import TodoPanel from '@/components/todo/TodoPanel.vue'
 
@@ -100,8 +108,8 @@ const todo = (over: Record<string, unknown> = {}) => ({
 })
 
 const mounted: Array<{ unmount: () => void }> = []
-function mountPanel() {
-  const w = mount(TodoPanel, { global: { plugins: [i18n] } })
+function mountPanel(props: Record<string, unknown> = {}) {
+  const w = mount(TodoPanel, { props, global: { plugins: [i18n] } })
   mounted.push(w)
   return w
 }
@@ -165,10 +173,48 @@ describe('TodoPanel', () => {
     expect(w.find('.todo-filters').text()).not.toContain('全部项目')
   })
 
-  it('shows the empty state when there are no todos', async () => {
+  it('shows the shared empty state with a create button when there are no todos', async () => {
     const w = mountPanel()
     await flushPromises()
-    expect(w.find('.todo-empty').text()).toContain('未完成')
+    const empty = w.find('.empty-state')
+    expect(empty.exists()).toBe(true)
+    expect(empty.text()).toContain('还没有待办')
+    await w.find('[data-action="todo-empty-create"]').trigger('click')
+    expect(w.find('#todo-title-input').exists()).toBe(true)
+  })
+
+  it('uses the shared empty state for the done tab and for an empty search', async () => {
+    filterStatus.value = 'done'
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('.empty-state').text()).toContain('还没有已完成的待办')
+    expect(w.find('[data-action="todo-empty-create"]').exists()).toBe(false)
+    w.unmount()
+
+    searchQuery.value = '不存在'
+    const w2 = mountPanel()
+    await flushPromises()
+    expect(w2.find('.empty-state').text()).toContain('没有匹配的待办')
+  })
+
+  it('refetches when a turn ends while the tab is open, and stays quiet when closed', async () => {
+    resetDataRevisionForTest()
+    const w = mountPanel({ active: true })
+    await flushPromises()
+    mockLoadTodos.mockClear()
+
+    bumpDataRevision('project')
+    await flushPromises()
+    expect(mockLoadTodos).toHaveBeenCalledTimes(1)
+    w.unmount()
+
+    const w2 = mountPanel({ active: false })
+    await flushPromises()
+    mockLoadTodos.mockClear()
+    bumpDataRevision('project')
+    await flushPromises()
+    expect(mockLoadTodos).not.toHaveBeenCalled()
+    void w2
   })
 
   it('shows the error message instead of pretending the list is empty', async () => {
@@ -256,5 +302,20 @@ describe('TodoPanel', () => {
     await w.find('.todo-editor .todo-btn.primary').trigger('click')
     await flushPromises()
     expect(mockCreate).toHaveBeenCalledWith({ title: '新待办', detail: '', dueDate: '' })
+  })
+
+  it('edits the detail in a Markdown-highlighted editor instead of a plain textarea', async () => {
+    items.value = [todo()]
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('.todo-actions .icon-btn').trigger('click') // quote
+    await w.find('.todo-actions .icon-btn:nth-child(2)').trigger('click') // edit
+    await flushPromises()
+    expect(w.find('.todo-editor textarea').exists()).toBe(false)
+    const editor = w.find('.todo-detail-editor .tse-stub')
+    expect(editor.exists()).toBe(true)
+    expect(editor.attributes('data-language')).toBe('markdown')
+    expect(editor.attributes('data-has-wrap')).toBe('yes')
+    expect(editor.attributes('data-value')).toBe('## 步骤\n\n- 先确认引用')
   })
 })

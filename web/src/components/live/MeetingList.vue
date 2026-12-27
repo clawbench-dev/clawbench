@@ -293,6 +293,7 @@ import { getNative } from '@/utils/clawbenchNative'
 import { isHttpOrigin } from '@/utils/screenCaptureSupport'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import {
   isLiveRecord,
   meetingQuoteLabel,
@@ -680,6 +681,12 @@ function schedulePoll(): void {
 function reload(): void {
   void history.load().then(() => schedulePoll())
 }
+
+// 页签开着时一轮 AI 结束可能改了会议记录（AI 用工具生成/归档听记）：重取列表。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  reload()
+})
 
 // A row that settles between polls must stop the timer immediately; otherwise
 // one more request fires before schedulePoll notices.

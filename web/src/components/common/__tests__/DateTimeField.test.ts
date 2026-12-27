@@ -21,7 +21,8 @@ async function open(type: 'date' | 'time' | 'datetime-local', modelValue: string
   return wrapper
 }
 const el = (selector: string) => document.body.querySelector<HTMLElement>(selector)!
-const confirm = () => el('.picker-actions:last-child button:last-child').click()
+const confirm = () => el('[data-action="picker-ok"]').click()
+const clear = () => el('[data-action="picker-clear"]')
 const col = (i: number) => document.querySelectorAll<HTMLElement>('.u362-col')[i]
 const wheel = (i: number, deltaY: number) => col(i).dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }))
 
@@ -50,16 +51,17 @@ describe('DateTimeField', () => {
     // date anchors are non-empty values: no Clear button, and an unset date is not confirmable.
     await w.get('input').trigger('keydown', { key: 'Enter' })
     expect(el('.picker-actions button').textContent).not.toBe('Clear')
-    expect(el('.picker-actions:last-child button:last-child').hasAttribute('disabled')).toBe(true)
+    expect(el('[data-action="picker-clear"]')).toBeNull()
+    expect(el('[data-action="picker-ok"]').hasAttribute('disabled')).toBe(true)
   })
 
   it('clears a time editor and hides the empty selection marker', async () => {
     const w = await open('time', '08:30')
-    el('.picker-actions button').click()
+    clear().click()
     expect(w.emitted('update:modelValue')).toEqual([['']])
 
     const w2 = await open('date', '', { clearable: true })
-    expect(el('.picker-actions button').hasAttribute('disabled')).toBe(false)
+    expect(clear()).toBeNull()
     confirm()
     expect(w2.emitted('update:modelValue')).toBeUndefined()
 
@@ -89,6 +91,50 @@ describe('DateTimeField', () => {
     expect(document.activeElement?.getAttribute('data-date')).toBe('2026-03-05')
     expect(el('[aria-selected=true]').dataset.date).toBe('2026-03-05')
     expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('jumps to a typed date and rejects impossible or out-of-range ones', async () => {
+    const w = await open('date', '2024-01-31', { min: '2024-01-01', max: '2025-12-31' })
+    const input = el('.u431-type') as HTMLInputElement
+    const type = (v: string) => {
+      input.value = v
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    }
+    type('2026-02-31')
+    await nextTick()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+
+    type('2024/2/29')
+    await nextTick(); await nextTick()
+    expect(input.getAttribute('aria-invalid')).toBe('false')
+    expect(input.value).toBe('2024-02-29')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2024-02-29')
+
+    // Outside max: the day does not exist in the picker's range.
+    type('2026-01-05')
+    await nextTick()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2024-02-29')
+  })
+
+  it('offers a Today shortcut in the date picker, disabled when out of range', async () => {
+    const w = await open('date', '2020-01-15')
+    const btn = el('[data-action="picker-today"]')
+    expect(btn.hasAttribute('disabled')).toBe(false)
+    btn.click()
+    await nextTick()
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    expect(el('[aria-selected=true]').dataset.date).toBe(today)
+    confirm()
+    expect(w.emitted('update:modelValue')).toEqual([[today]])
+
+    // A range that starts tomorrow: today is not selectable.
+    const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    await open('datetime-local', '2026-01-01T10:00', { min: `${tomorrow}T00:00` })
+    expect(el('[data-action="picker-today"]').hasAttribute('disabled')).toBe(true)
   })
 
   it('labels calendar days with localized full dates', async () => {
@@ -149,7 +195,7 @@ describe('DateTimeField', () => {
     await nextTick()
     wheel(2, -120)
     await nextTick()
-    expect(el('.picker-actions:last-child button:last-child').hasAttribute('disabled')).toBe(true)
+    expect(el('[data-action="picker-ok"]').hasAttribute('disabled')).toBe(true)
     wheel(0, 120)
     await nextTick()
     confirm()

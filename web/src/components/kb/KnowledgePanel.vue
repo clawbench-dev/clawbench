@@ -665,6 +665,7 @@ import {
 } from '@/utils/kbFormat'
 import { appLog } from '@/utils/appLog'
 import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { kbAddFromURL, kbUploadText } from '@/composables/useKnowledgeBase'
 import { useChatBridge } from '@/composables/useChatBridge'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
@@ -1118,6 +1119,13 @@ watch(
   },
   { immediate: true },
 )
+
+// 页签开着时一轮 AI 结束可能改过知识库（AI 用工具往里加文档/建集合）：重取一次。
+// 只在面板可见时拉；刷新本身走 refresh(split)，和切回页签同一条路。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void refresh(split.value)
+})
 
 watch(documents, () => {
   if (

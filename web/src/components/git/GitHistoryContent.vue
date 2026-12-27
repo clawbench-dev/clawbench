@@ -291,6 +291,7 @@ import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { gitFetch, createSeqGuard } from '@/utils/gitApi'
 import { useToast } from '@/composables/useToast'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
@@ -828,6 +829,17 @@ watch(() => props.active, async (nowActive) => {
     }
   }
   lastGitState.value = { ...cur }
+})
+
+// 页签开着时一轮 AI 结束可能改了 git 状态（AI 用工具提交/切分支/改文件）：重取。
+// 已经加载了更多页时只提示、不自动重拉，和切回页签时的口径一致。
+useDataRefresh(['project'], () => {
+  if (!props.active || props.mode !== 'project') return
+  if (hasLoadedMore.value) {
+    refreshHint.value = true
+    return
+  }
+  void reloadPreservingDrillDown()
 })
 
 onMounted(async () => {

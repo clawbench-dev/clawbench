@@ -488,6 +488,7 @@ import { appLog } from '@/utils/appLog'
 import { startQuoteDrag, forgeItemDragPayload, pipelineDragPayload } from '@/utils/quoteDrag'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { cleanupDragGhost } from '@/utils/attachDrag'
+import { useDataRefresh } from '@/composables/useDataRevision'
 
 const TAG = 'ForgePanel'
 const props = defineProps<{
@@ -709,6 +710,13 @@ onMounted(() => {
   // paint, so that frame is already committed.
   void refresh()
   applyPendingForgeTarget()
+})
+
+// 页签开着时一轮 AI 结束可能改了仓库数据（AI 用工具改 issue/PR 状态）：
+// 重取当前可见的子页；refresh() 自己只看可见的那个子页。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void refresh()
 })
 
 // Reload when the project changes or the panel becomes active.

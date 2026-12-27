@@ -361,6 +361,7 @@ import { useDialog } from '@/composables/useDialog'
 import { usePortForward } from '@/composables/usePortForward.ts'
 import { useTabDrawer } from '@/composables/useTabDrawer.ts'
 import { useToast } from '@/composables/useToast.ts'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { usePlatformDetect, isWindowsUA, isMacDesktopUA, isLinuxDesktopUA } from '@/composables/usePlatformDetect.ts'
 import '@/assets/modal-footer-btn.css'
 import { portForwardUnavailable, sshInstallHint } from '@/utils/portForwardUtils.ts'
@@ -1048,6 +1049,13 @@ watch(() => props.active, (isActive) => {
     void loadBridges()
   }
 }, { immediate: true })
+
+// 页签开着时一轮 AI 结束可能改过端口映射（AI 用工具加/删映射）：重取一次。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  refreshPortForward().catch(() => {})
+  void loadBridges()
+})
 
 onMounted(() => {
   // The bridge list drives the type labels and bridge cards even before the

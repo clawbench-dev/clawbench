@@ -35,6 +35,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import { useUsageStats } from '@/composables/useUsageStats'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { useGitCodeStats } from '@/composables/useGitCodeStats'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -154,6 +155,12 @@ function onRefresh() {
     void gitStats.loadGitStats()
   }
 }
+
+// 页签开着时一轮 AI 结束可能改了用量/代码统计：重取当前可见的子页。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  onRefresh()
+})
 </script>
 
 <style scoped>

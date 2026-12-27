@@ -3,6 +3,10 @@
   <div class="u431">
     <div class="u431-hd">
       <b :aria-label="monthLabel">{{ monthLabel }}</b>
+      <input ref="typed" v-model="typedValue" type="text" class="u431-type" inputmode="numeric"
+        autocomplete="off" :placeholder="t('picker.dateFormat')" :aria-label="t('picker.typeDate')"
+        :aria-invalid="typedInvalid" @keydown.enter.stop.prevent="commitTyped" @keydown.esc.stop.prevent="typedValue = ''; typedInvalid = false"
+        @input="typedInvalid = false" />
       <button v-for="dir in [-1, 1]" :key="dir" type="button" class="u431-nav"
         :aria-label="t(dir < 0 ? 'picker.previous' : 'picker.next')" :disabled="!canMove(dir)" @click="shift(dir)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="dir < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'" /></svg>
@@ -24,7 +28,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { readableTextOn } from '@/utils/tagColor'
 import { useI18n } from 'vue-i18n'
 
@@ -110,6 +114,47 @@ function navigate(e: KeyboardEvent) {
   }
   pick(next)
 }
+const typed = ref<HTMLInputElement>()
+const typedValue = ref('')
+const typedInvalid = ref(false)
+/**
+ * Type a date instead of paging month by month: the calendar has no year
+ * jump, so reaching a far-off day meant a dozen clicks. Accepts
+ * YYYY-MM-DD / YYYY/M/D / YYYY.M.D, rejects impossible dates (2026-02-31)
+ * and anything outside min/max. Only the day is picked; the grid follows.
+ */
+function parseTyped(raw: string): string {
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(raw.trim())
+  if (!m) return ''
+  const isoDay = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
+  const d = new Date(`${isoDay}T00:00:00Z`)
+  if (Number.isNaN(d.getTime()) || iso(d) !== isoDay) return ''
+  return valid(isoDay) ? isoDay : ''
+}
+// The parent can move the selection outside the visible month ("今天" button,
+// a typed date): follow it so the selected day is always on screen. A click on
+// a cell is already in the visible month, so this is a no-op there.
+watch(() => props.modelValue, (v) => {
+  if (!v || v.slice(0, 7) === month.value) return
+  slide.value = v > `${month.value}-31` ? 'is-l' : 'is-r'
+  month.value = v.slice(0, 7)
+})
+
+function commitTyped() {
+  const day = parseTyped(typedValue.value)
+  if (!day) {
+    typedInvalid.value = true
+    return
+  }
+  typedInvalid.value = false
+  typedValue.value = day
+  if (!day.startsWith(month.value)) {
+    slide.value = day > (modelValueOrToday()) ? 'is-l' : 'is-r'
+    month.value = day.slice(0, 7)
+  }
+  pick(day)
+}
+const modelValueOrToday = () => props.modelValue || today
 // An accent can be light even on a light theme. Choose the foreground per palette.
 function contrast() {
   const el = marker.value?.parentElement
@@ -140,9 +185,33 @@ onBeforeUnmount(() => observer.disconnect())
   letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
 }
+.u431-type {
+  flex: 0 0 calc(96 * var(--unit));
+  width: calc(96 * var(--unit));
+  min-width: 0;
+  box-sizing: border-box;
+  margin-right: calc(2 * var(--unit));
+  padding: calc(3 * var(--unit)) calc(6 * var(--unit));
+  border: 1px solid var(--ux-line);
+  border-radius: calc(7 * var(--unit));
+  background: none;
+  color: var(--ux-ink);
+  font: inherit;
+  font-size: calc(12 * var(--unit));
+  font-variant-numeric: tabular-nums;
+}
+.u431-type::placeholder {
+  color: var(--ux-ink-3);
+}
+.u431-type:focus {
+  outline: none;
+  border-color: var(--ux-accent);
+}
+.u431-type[aria-invalid="true"] {
+  border-color: #e08a8a;
+}
 .u431-nav {
-  width: calc(30 * var(--unit));
-  height: calc(30 * var(--unit));
+  width: calc(30 * var(--unit));  height: calc(30 * var(--unit));
   padding: 0;
   border: 0;
   border-radius: calc(9 * var(--unit));

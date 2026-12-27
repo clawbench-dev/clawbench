@@ -45,9 +45,30 @@
         <span>{{ error }}</span>
         <button type="button" class="todo-link" @click="refresh">{{ t('todo.retry') }}</button>
       </div>
-      <div v-else-if="items.length === 0" class="todo-empty">
-        {{ query.trim() ? t('todo.noSearchResult', { q: query.trim() }) : (filterStatus === 'open' ? t('todo.emptyOpen') : t('todo.emptyDone')) }}
-      </div>
+      <EmptyState
+        v-else-if="items.length === 0 && query.trim()"
+        :icon="Search"
+        :title="t('todo.emptySearchTitle')"
+        :desc="t('todo.noSearchResult', { q: query.trim() })"
+      />
+      <EmptyState
+        v-else-if="items.length === 0 && filterStatus === 'open'"
+        :icon="ListTodo"
+        :title="t('todo.emptyOpenTitle')"
+        :desc="t('todo.emptyOpen')"
+      >
+        <template #action>
+          <button class="fbtn fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
+            <Plus :size="14" />
+            <span>{{ t('todo.new') }}</span>
+          </button>
+        </template>
+      </EmptyState>
+      <EmptyState
+        v-else-if="items.length === 0"
+        :icon="CircleCheck"
+        :title="t('todo.emptyDone')"
+      />
       <div
         v-for="todo in items"
         :key="todo.id"
@@ -101,11 +122,21 @@
       <div class="todo-editor">
         <label class="todo-field-label" for="todo-title-input">{{ t('todo.fieldTitle') }}</label>
         <input id="todo-title-input" v-model="form.title" type="text" class="todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
-        <label class="todo-field-label" for="todo-detail-input">{{ t('todo.fieldDetail') }}</label>
-        <textarea id="todo-detail-input" v-model="form.detail" class="todo-field-textarea" :placeholder="t('todo.detailPlaceholder')" maxlength="4000"></textarea>
+        <div class="todo-field-label">{{ t('todo.fieldDetail') }}</div>
+        <!-- 说明按 Markdown 编辑：复用现成的 CodeMirror 编辑器（和定时任务脚本、工作流提示词同一套），
+             边写边看语法高亮，代码块里也有高亮。 -->
+        <div id="todo-detail-input" class="todo-detail-editor" data-role="todo-detail-editor">
+          <TaskScriptEditor
+            :model-value="form.detail"
+            language="markdown"
+            wrap
+            :placeholder="t('todo.detailPlaceholder')"
+            @update:model-value="(v: string) => (form.detail = v)"
+          />
+        </div>
         <label class="todo-field-label" for="todo-due-input">{{ t('todo.fieldDue') }}</label>
         <div class="todo-due-row">
-          <input id="todo-due-input" v-model="form.dueDate" type="date" class="todo-field-date">
+          <DateTimeField id="todo-due-input" v-model="form.dueDate" type="date" :label="t('todo.fieldDue')" class="todo-field-date" />
           <button v-if="form.dueDate" type="button" class="todo-due-clear" @click="form.dueDate = ''">{{ t('todo.dueClear') }}</button>
         </div>
         <div class="todo-editor-row">
@@ -120,12 +151,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ListTodo, Plus, Search, X, Check, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
+import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import DateTimeField from '@/components/common/DateTimeField.vue'
+import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { useTodos, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
@@ -139,6 +174,7 @@ import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 
 const { t } = useI18n()
+const props = defineProps<{ active?: boolean }>()
 const toast = useToast()
 const dialog = useDialog()
 const { isWideScreen } = useWideScreenLayout()
@@ -349,6 +385,13 @@ watch(() => store.state.projectRoot, (root) => {
   if (root) void loadTodos()
 })
 
+// 页签开着时，一轮 AI 结束可能改过待办（AI 用工具记一条、改状态），服务端的
+// data_changed 说「这个项目可能变了」——重拉一次；页签没开着就不拉。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void loadTodos()
+})
+
 onMounted(() => {
   todoPanelMounted()
   window.addEventListener('clawbench-todo-focus', onFocusEvent)
@@ -407,8 +450,7 @@ onUnmounted(() => {
 .todo-seg.disabled { opacity: .45; }
 .todo-seg button:disabled { cursor: default; }
 
-.todo-list { flex: 1; overflow-y: auto; padding: 6px 14px 20px; }
-.todo-empty { text-align: center; color: var(--text-muted); padding: 60px 20px; font-size: var(--font-size-md); }
+.todo-list { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 6px 14px 20px; }
 .todo-error { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .todo-row {
   display: flex; gap: 10px; align-items: flex-start;
@@ -453,11 +495,21 @@ onUnmounted(() => {
 
 .todo-editor { padding: 0 16px 16px; }
 .todo-field-label { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); margin: 10px 0 5px; }
-.todo-field-input, .todo-field-textarea, .todo-field-date {
+.todo-field-input, .todo-field-date {
   width: 100%; background: var(--bg-primary); color: var(--text-primary);
   border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--font-size-md); outline: none;
 }
-.todo-field-textarea { resize: vertical; min-height: 80px; }
+/* 说明框比原来那个 textarea 高得多（约 12 行），内容多了在框内滚动。 */
+.todo-detail-editor :deep(.cm-editor) {
+  height: 240px;
+  font-size: var(--font-size-md);
+}
+.todo-detail-editor :deep(.cm-scroller) {
+  overflow: auto;
+}
+.todo-detail-editor :deep(.cm-content) {
+  min-height: 0;
+}
 .todo-due-row { display: flex; align-items: center; gap: 8px; }
 .todo-field-date { width: auto; }
 .todo-due-clear { border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); padding: 3px 9px; font-size: var(--font-size-sm); cursor: pointer; }

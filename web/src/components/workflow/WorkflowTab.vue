@@ -2,6 +2,7 @@
   <div class="workflow-tab" v-show="active">
     <WorkflowList
       v-if="!editing && !snapshotRunId"
+      ref="listRef"
       @open="openEditor"
       @created="onCreated"
     />
@@ -33,6 +34,7 @@
  * same, single piece of state; neither child needs to know the other exists.
  */
 import { inject, ref, watch } from 'vue'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { useNavigationContext } from '@/composables/useNavigationContext'
@@ -55,6 +57,7 @@ const emit = defineEmits<{
 
 const editing = ref<string | null>(null)
 const canvasRef = ref<InstanceType<typeof WorkflowCanvas> | null>(null)
+const listRef = ref<InstanceType<typeof WorkflowList> | null>(null)
 /** 只读快照页：看的是这次运行冻结的图（snapshotRunId 为空 = 不在快照页）。 */
 const snapshotRunId = ref<string | null>(null)
 const snapshotWorkflowId = ref<string>('')
@@ -158,6 +161,13 @@ watch(
 )
 
 // 运行详情点了「查看快照」：直接进只读快照页（页签是懒挂载的，可能先到）。
+// 页签开着时一轮 AI 结束可能改了工作流（AI 用工具新建/修改流程）：重取列表。
+// 只在列表页（没进画布、没在快照页）时拉，画布里的未保存修改不受影响。
+useDataRefresh(['project'], () => {
+  if (!props.active || editing.value || snapshotRunId.value) return
+  void listRef.value?.reload?.()
+})
+
 watch(
   openSnapshotRequest,
   (req) => {

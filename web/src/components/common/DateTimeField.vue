@@ -17,9 +17,14 @@
       <TimeDrums v-if="clock" :minutes-only="minutesOnly" v-model="time" :seconds="seconds" />
       <CalendarGrid v-else v-model="day" :min="min?.slice(0,10)" :max="max?.slice(0,10)" />
       <div class="picker-actions">
-        <button v-if="clearable && allowClear" type="button" :disabled="!modelValue" @click="commit('')">{{ t('picker.clear') }}</button>
-        <button type="button" @click="close">{{ t('common.cancel') }}</button>
-        <button type="button" :disabled="!valid" @click="commit(value)">{{ t('common.ok') }}</button>
+        <div class="picker-actions-side">
+          <button v-if="type !== 'time'" type="button" data-action="picker-today" :disabled="!todayAllowed" @click="pickToday">{{ t('picker.today') }}</button>
+          <button v-if="clearable && allowClear" type="button" data-action="picker-clear" :disabled="!modelValue" @click="commit('')">{{ t('picker.clear') }}</button>
+        </div>
+        <div class="picker-actions-side">
+          <button type="button" data-action="picker-cancel" @click="close">{{ t('common.cancel') }}</button>
+          <button type="button" data-action="picker-ok" :disabled="!valid" @click="commit(value)">{{ t('common.ok') }}</button>
+        </div>
       </div>
     </div>
   </PopupMenu>
@@ -59,6 +64,22 @@ const valid = computed(() => (props.minutesOnly || !!day.value || props.type ===
   && (!props.min || value.value >= props.min) && (!props.max || value.value <= props.max))
 // date editors are stored as non-empty YYYY-MM-DD anchors, so they cannot be cleared.
 const allowClear = computed(() => props.type !== 'date')
+
+/** Today in LOCAL civil date — the picker's calendar works in local dates. */
+function todayStr(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+// Hidden on time-only editors, and disabled when today is outside min/max
+// (a schedule picker that only accepts future times cannot pick today).
+const todayAllowed = computed(() => {
+  const today = todayStr()
+  return (!props.min || today >= props.min.slice(0, 10)) && (!props.max || today <= props.max.slice(0, 10))
+})
+function pickToday() {
+  day.value = todayStr()
+  clock.value = false
+}
 
 function toggle() {
   if (open.value) return close()
@@ -140,6 +161,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
 .picker-actions {
   display: flex;
   justify-content: space-between;
+  gap: var(--space-1);
+}
+.picker-actions-side {
+  display: flex;
   gap: var(--space-1);
 }
 .picker-actions button {
