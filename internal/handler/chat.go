@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -546,8 +547,26 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// Persist user's model selection to session so that subsequent GET requests
 	// return the correct modelId. This ensures the frontend can restore the
 	// user's choice after stream completion instead of resetting to agent default.
+	//
+	// A model CHANGE also re-binds the session's thinking effort, exactly like
+	// the PATCH paths do (session_settings.go / chat_session.go): the levels are
+	// PER MODEL, so the previous model's pick must not survive — OpenCode rejects
+	// a level the new model does not offer ("effort not found"), and the session
+	// would keep reporting a level the agent never accepted. This send path used
+	// to only UPDATE the column, so a model change made by sending a message left
+	// the old pick in place.
+	//
+	// Only on an actual change: the client sends the CURRENT chip value on every
+	// send, and re-deriving the effort for an unchanged model would overwrite the
+	// user's explicit pick with the agent default. "Current" is the resolved
+	// model (the column, else the agent default), the same key the effort pick
+	// was stored under.
 	if req.ModelID != "" {
+		previousModel := currentEffortModelKey(sessionID)
 		service.UpdateSessionModel(sessionID, req.ModelID)
+		if previousModel != req.ModelID {
+			switchSessionEffortToModel(sessionID, req.ModelID, false)
+		}
 	}
 
 	// Persist the mode the turn is ABOUT to run with, for the same reason.
@@ -1219,6 +1238,20 @@ func fillResolvedTurnSelection(agentID, storedModel string, ctxState *service.Co
 	}
 
 	// Thinking effort: same rule, display-only.
+	//
+	// A stored USER PICK belongs to the model it was made under. When the
+	// session's model has since changed, ResolveSessionTurnConfigFrom drops the
+	// pick (resolveTurnSelection compares the pick's ModelID with the model the
+	// turn runs) and falls back to the agent's default — so presenting the stale
+	// pick as the current level is what made the drawer show "low / user picked"
+	// while the next turn really ran "medium". Align with the resolution: the
+	// stale pick is not the current level and is not marked userPicked.
+	if turnModel != "" {
+		if es, ok := st.Effort.(*service.ThinkingEffortPersist); ok && es != nil && es.UserPicked &&
+			es.ModelID != "" && es.ModelID != turnModel {
+			st.Effort = resolvedEffortState(agentID, turnEffort)
+		}
+	}
 	if turnEffort != "" {
 		switch es := st.Effort.(type) {
 		case nil:
@@ -1249,15 +1282,85 @@ func fillResolvedTurnSelection(agentID, storedModel string, ctxState *service.Co
 // an empty picker is worse than no chip).
 //
 // The snapshot reaches this branch only when the agent-level registry knew no
-// modes either (that path already filled st.Mode), so the list here is the one
-// mode the turn runs plus its shared permission level — enough for the chip and
-// for the drawer to highlight the current row.
+// modes either (that path already filled st.Mode), so the list here is what the
+// code itself declares for this backend (model.ModeIDsWithLevel) plus the shared
+// permission level of each row. A backend with no static table (an ACP agent
+// that has not reported its modes yet) falls back to the single mode the turn
+// runs — enough for the chip and for the drawer to highlight the current row.
 func resolvedModeState(agentID, currentModeID string) any {
-	modes := []service.ModeDef{{ID: currentModeID}}
+	var backend string
 	if a := model.GetAgent(agentID); a != nil {
-		modes[0].Level = model.ModeLevel(a.Backend, currentModeID, "")
+		backend = a.Backend
+	}
+	ids := model.ModeIDsWithLevel(backend)
+	if len(ids) == 0 {
+		modes := []service.ModeDef{{ID: currentModeID}}
+		if backend != "" {
+			modes[0].Level = model.ModeLevel(backend, currentModeID, "")
+		}
+		return &service.ModeStatePersist{CurrentModeID: currentModeID, AvailableModes: modes}
+	}
+	// ModeIDsWithLevel returns a map's keys (unordered), so sort them: the picker
+	// must list the rungs in permission order (readOnly → askFirst → autoEdit →
+	// fullAccess), and the off-scale modes after them, each group by id so two
+	// calls produce the same list.
+	ordered := append([]string(nil), ids...)
+	sort.Slice(ordered, func(i, j int) bool {
+		ri, rj := modeLevelRank(model.ModeLevel(backend, ordered[i], "")), modeLevelRank(model.ModeLevel(backend, ordered[j], ""))
+		if ri != rj {
+			return ri < rj
+		}
+		return ordered[i] < ordered[j]
+	})
+	modes := make([]service.ModeDef, 0, len(ordered)+1)
+	seenCurrent := false
+	for _, id := range ordered {
+		modes = append(modes, service.ModeDef{ID: id, Level: model.ModeLevel(backend, id, "")})
+		if id == currentModeID {
+			seenCurrent = true
+		}
+	}
+	if !seenCurrent && currentModeID != "" {
+		// The turn runs a mode this table does not declare (a newer agent mode):
+		// keep it selectable rather than showing a chip with nothing highlighted.
+		modes = append(modes, service.ModeDef{
+			ID: currentModeID, Level: model.ModeLevel(backend, currentModeID, ""),
+		})
 	}
 	return &service.ModeStatePersist{CurrentModeID: currentModeID, AvailableModes: modes}
+}
+
+// modeLevelRank orders the shared permission levels from the narrowest grant to
+// the widest, with the off-scale modes (which state what a mode does rather
+// than how wide it is) after them. Unknown levels go last.
+func modeLevelRank(level string) int {
+	switch level {
+	case model.ModeLevelReadOnly:
+		return 0
+	case model.ModeLevelAskFirst:
+		return 1
+	case model.ModeLevelAutoEdit:
+		return 2
+	case model.ModeLevelFullAccess:
+		return 3
+	case model.ModeLevelUnrestricted:
+		return 4
+	case model.ModeLevelAsk:
+		return 5
+	case model.ModeLevelDontAsk:
+		return 6
+	case model.ModeLevelAuto:
+		return 7
+	case model.ModeLevelAutoReview:
+		return 8
+	case model.ModeLevelGuarded:
+		return 9
+	case model.ModeLevelCompose:
+		return 10
+	case model.ModeLevelBypass:
+		return 11
+	}
+	return 12
 }
 
 // resolvedEffortState builds the thinking-effort state for a session whose
