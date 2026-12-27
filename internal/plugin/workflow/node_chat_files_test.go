@@ -22,10 +22,12 @@ func noopRequest() *http.Request { return httptest.NewRequest(http.MethodPost, "
 // 节点追问（ChatWithNode）与单聊一样收附件：文件路径要落在允许的根目录内
 // 且存在，URL 只收 http(s)，引用原样透传。这里覆盖校验函数本身与路由层。
 func TestValidateNodeChatFiles(t *testing.T) {
-	origRoots := model.RootPaths
-	model.RootPaths = []string{"/"}
-	t.Cleanup(func() { model.RootPaths = origRoots })
 	project := newProjectDir(t)
+	origRoots := model.RootPaths
+	// 生产口径是「整个盘都允许」：Unix 是 "/"，Windows 是当前盘根（C:\）。
+	// 直接写 "/" 在 Windows 上不是任何盘的根，绝对路径会被边界校验判成越界。
+	model.RootPaths = []string{filepath.VolumeName(project) + string(filepath.Separator)}
+	t.Cleanup(func() { model.RootPaths = origRoots })
 	file := filepath.Join(project, "a.txt")
 	require.NoError(t, os.WriteFile(file, []byte("hi"), 0o644))
 
@@ -216,7 +218,7 @@ func TestRoutes_NodeChatWithFiles(t *testing.T) {
 	// 越界附件被拒（403）——用一个真实存在于项目目录之外的文件，并显式把
 	// RootPaths 设成生产值 ["/"]，否则测的只是「roots 为空」。
 	origRoots := model.RootPaths
-	model.RootPaths = []string{"/"}
+	model.RootPaths = []string{filepath.VolumeName(project) + string(filepath.Separator)}
 	t.Cleanup(func() { model.RootPaths = origRoots })
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	require.NoError(t, os.WriteFile(outside, []byte("x"), 0o644))
