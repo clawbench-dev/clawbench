@@ -152,7 +152,7 @@ func TestConnectionDeviceInterfacesAndListenPortsEdgeBranches(t *testing.T) {
 // TestCapabilityLabelCoversAllCapabilities exercises every mapped capability
 // bit plus the unknown-value passthrough.
 func TestCapabilityLabelCoversAllCapabilities(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	for _, capName := range []string{"tcp_probe", "lan_scan", "port_scan", "tcp_stream", "tcp_listen", "serial"} {
 		got := capabilityLabel(req, capName)
 		assert.NotEmpty(t, got)
@@ -342,7 +342,7 @@ func TestWriteLanScanErrorTimeoutAndShutdown(t *testing.T) {
 		{lanscanbroker.ErrShuttingDown, "LanScanShuttingDown"},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodPost, "/api/proxy/lan-scan", nil)
+		req := httptest.NewRequest(http.MethodPost, "/api/proxy/lan-scan", http.NoBody)
 		w := httptest.NewRecorder()
 		writeLanScanError(w, req, tc.err)
 		assert.Equal(t, http.StatusConflict, w.Code)

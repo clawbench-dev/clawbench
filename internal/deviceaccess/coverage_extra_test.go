@@ -119,6 +119,7 @@ func (rowsErrStmt) NumInput() int { return -1 }
 func (rowsErrStmt) Exec([]driver.Value) (driver.Result, error) {
 	return rowsAffectedErrResult{}, nil
 }
+
 func (rowsErrStmt) Query([]driver.Value) (driver.Rows, error) {
 	return nil, errors.New("no rows")
 }
@@ -219,11 +220,17 @@ func TestOpenInboundStreamLimit(t *testing.T) {
 	defer b.Detach(session)
 	session.SetStreamSender(func(StreamFrame) bool { return true })
 
-	for i := 0; i < maxStreamsPerDevice; i++ {
+	ids := make([]string, 0, maxStreamsPerDevice)
+	for i := range maxStreamsPerDevice {
 		s, err := b.OpenInboundStream("dev-cap", fmt.Sprintf("cap-%d", i), ProtoSSH, "127.0.0.1", 22)
 		require.NoError(t, err)
-		defer b.CloseStream(s.id)
+		ids = append(ids, s.id)
 	}
+	t.Cleanup(func() {
+		for _, id := range ids {
+			b.CloseStream(id)
+		}
+	})
 	_, err := b.OpenInboundStream("dev-cap", "cap-overflow", ProtoSSH, "127.0.0.1", 22)
 	require.ErrorIs(t, err, ErrStreamLimit)
 	assert.Equal(t, maxStreamsPerDevice, b.ActiveStreams())

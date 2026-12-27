@@ -216,7 +216,7 @@ func TestListenHandleConnCapClosesConn(t *testing.T) {
 	sock := &fakeDeviceSocket{}
 	st := newStreamsWithSender(sock.send)
 	st.mu.Lock()
-	for i := 0; i < maxBridgeStreams; i++ {
+	for i := range maxBridgeStreams {
 		st.open[fmt.Sprintf("fill-%d", i)] = &connStream{done: make(chan struct{})}
 	}
 	st.mu.Unlock()

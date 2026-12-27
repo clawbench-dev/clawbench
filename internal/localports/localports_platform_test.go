@@ -146,7 +146,7 @@ func TestParseProcNetTCP_UnreadableProc(t *testing.T) {
 func TestResolveInodeToProcess_TruncatesArgs(t *testing.T) {
 	long := make([]byte, 0, 300)
 	long = append(long, "/bin/long\x00"...)
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		long = append(long, 'a', 'b', 'c', 'd', 'e', 0)
 	}
 	files := map[string]string{
@@ -170,7 +170,7 @@ func TestResolveInodeToProcess_TruncatesArgs(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "long", info.Name)
 	assert.True(t, len(info.Args) > 100, "args should be joined")
-	assert.Equal(t, "…", string(info.Args[len(info.Args)-3:]), "long args end with an ellipsis")
+	assert.Equal(t, "…", info.Args[len(info.Args)-3:], "long args end with an ellipsis")
 }
 
 // TestParseLsofOutput: header/garbage lines are skipped, the first process for
