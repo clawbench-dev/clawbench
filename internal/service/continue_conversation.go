@@ -153,6 +153,41 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 		return "", false, err
 	}
 
+	// 工作流执行：源会话是运行会话（调度记录，没有正文），正文在各节点会话里。
+	// 续接要把「运行会话 + 它用过的所有节点会话」整套复制成一条普通单聊，身份
+	// 取最后一步的节点会话（agent / model / backend / external_session_id），
+	// 否则新会话会继承 backend='workflow'、agent_id='' 这种跑不了回合的假配置。
+	isWorkflowRun := IsWorkflowRunSession(sourceSessionID)
+	var workflowSourceIDs []string
+	if isWorkflowRun {
+		workflowSourceIDs = WorkflowRunAggregateSessionIDs(sourceSessionID)
+		if last := lastWorkflowNodeSessionID(sourceSessionID); last != "" {
+			var lb, la, las, lm, lext string
+			if lerr := store.ReadDB().QueryRow(
+				`SELECT backend, agent_id, agent_source, model, external_session_id FROM chat_sessions WHERE id = ?`,
+				last,
+			).Scan(&lb, &la, &las, &lm, &lext); lerr == nil {
+				backend, agentID, agentSource, modelName, externalSessionID = lb, la, las, lm, lext
+			}
+		}
+		// agent_source 的合法取值只有 default / user；工作流节点会话写的是
+		// "workflow"（惰性脏值），普通单聊不能继承它。
+		if agentSource != AgentSourceDefault && agentSource != AgentSourceUser {
+			agentSource = AgentSourceDefault
+		}
+		// 没有节点会话（运行在第一个节点之前就失败/取消了）：退回默认专家，
+		// 至少让续接出来的会话能正常发消息，而不是继承 backend='workflow'。
+		if agentID == "" {
+			if def := model.GetDefaultAgentID(); def != "" {
+				agentID = def
+				if a := model.GetAgent(def); a != nil {
+					backend = a.Backend
+				}
+				externalSessionID = ""
+			}
+		}
+	}
+
 	// 6. Dedup check — if a continued session already exists (even archived), restore it
 	var existingID string
 	var existingArchived int
@@ -215,6 +250,24 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 
 	// 9. Copy chat_history (only streaming=0) and its detail tables.
 	// created_at is deliberately not copied — see copySessionMessages.
+	//
+	// 工作流执行：正文在节点会话里、系统行在运行会话里，按原消息 id（全局递增
+	// = 写入先后）合并成一条时间线复制过来，顺序与运行总览看到的一致。
+	if isWorkflowRun {
+		idMap, err := copyMessagesFromSessions(workflowSourceIDs, newSessionID)
+		if err != nil {
+			return "", false, err
+		}
+		for _, sid := range workflowSourceIDs {
+			if err := copySessionDetailTables(idMap, sid, newSessionID); err != nil {
+				return "", false, err
+			}
+		}
+		// 节点会话的 agent_name / 思考深度等属于节点那一行，普通单聊不继承。
+		// 但续接后的第一条消息要能接着聊：模型、专家已经写进新会话行了。
+		return newSessionID, false, nil
+	}
+
 	idMap, err := copySessionMessages(sourceSessionID, newSessionID, 0)
 	if err != nil {
 		return "", false, err
@@ -225,6 +278,86 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	}
 
 	return newSessionID, false, nil
+}
+
+// lastWorkflowNodeSessionID 返回一次工作流运行最后写入的节点会话 id
+// （按 chat_history 最后一条消息的位置判定：节点会话的 id 是全局递增的，
+// 最后一条消息落在哪条会话里，哪一步就是最后一步）。没有节点会话返回 ""。
+func lastWorkflowNodeSessionID(runSessionID string) string {
+	var sid string
+	err := store.ReadDB().QueryRow(
+		`SELECT h.session_id
+		   FROM chat_history h
+		  WHERE h.session_id IN (
+		        SELECT DISTINCT n.session_id FROM workflow_run_nodes n
+		          JOIN workflow_runs r ON r.id = n.run_id
+		         WHERE r.session_id = ? AND n.session_id != '')
+		  ORDER BY h.id DESC LIMIT 1`,
+		runSessionID,
+	).Scan(&sid)
+	if err != nil {
+		return ""
+	}
+	return sid
+}
+
+// copyMessagesFromSessions copies non-streaming messages from SEVERAL sessions
+// (a workflow run session plus its node sessions) into one target session,
+// keeping the original global message-id order. Returns old id → new id.
+//
+// Every source row's agent_id is cleared: node-session messages carry the hidden
+// node session id as their speaker attribution, which resolves to nothing (and
+// is not a group member) inside a plain conversation.
+func copyMessagesFromSessions(sourceSessionIDs []string, newSessionID string) (map[int64]int64, error) {
+	if len(sourceSessionIDs) == 0 {
+		return map[int64]int64{}, nil
+	}
+	args := make([]any, 0, len(sourceSessionIDs))
+	for _, sid := range sourceSessionIDs {
+		args = append(args, sid)
+	}
+	query := "SELECT id, project_id, role, content, preview, files, backend, source FROM chat_history WHERE streaming = 0 AND session_id IN (" + sqlPlaceholders(len(sourceSessionIDs)) + ") ORDER BY id"
+	rows, err := store.ReadDB().Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query source messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	type sourceMsg struct {
+		id        int64
+		projectID int64
+		role      string
+		content   string
+		preview   string
+		files     sql.NullString
+		backend   string
+		source    string
+	}
+	var messages []sourceMsg
+	for rows.Next() {
+		var m sourceMsg
+		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.source); err != nil {
+			return nil, fmt.Errorf("failed to scan source message: %w", err)
+		}
+		messages = append(messages, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	idMap := make(map[int64]int64, len(messages))
+	for _, m := range messages {
+		result, err := store.WriteExec(
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.source,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to copy message %d: %w", m.id, err)
+		}
+		newID, _ := result.LastInsertId()
+		idMap[m.id] = newID
+	}
+	return idMap, nil
 }
 
 // Fork target kinds. A fork may land on a single chat or on a new group; the

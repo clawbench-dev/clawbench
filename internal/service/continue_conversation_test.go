@@ -1089,3 +1089,129 @@ func TestForkSession_WorkflowNodeToGroup_UsesBackground(t *testing.T) {
 	assert.Contains(t, service.GetForkContext(groupID), "节点的产出")
 	assert.Contains(t, service.GetForkContext(groupID), "handoff")
 }
+
+// ---------- ContinueFromExecution: workflow run ----------
+
+// 工作流定时任务续接：运行会话是调度记录（没有正文），正文在节点会话里。
+// 续接必须把「运行会话 + 它用过的所有节点会话」整套复制成一条普通单聊，
+// 并按原消息 id 顺序合并；身份取最后一步的节点会话（不能继承 backend='workflow'）。
+func TestContinueFromExecution_WorkflowRunCopiesNodeSessions(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS workflow_runs (
+			id TEXT PRIMARY KEY, project_id INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+			id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL,
+			session_id TEXT NOT NULL DEFAULT ''
+		)`)
+	require.NoError(t, err)
+
+	project := "/project"
+	_, err = store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	taskID := helperCreateScheduledTask(t, "爽文", "builtin")
+	runSess, err := service.CreateSession(project, "workflow", "爽文相关", "", "", "workflow", store.SessionTypeWorkflowCron)
+	require.NoError(t, err)
+
+	node1, err := service.CreateSessionWithLockedTitle(project, "builtin", "爽文 · 起草", "builtin", "", "workflow", store.SessionTypeWorkflowNode)
+	require.NoError(t, err)
+	node2, err := service.CreateSessionWithLockedTitle(project, "builtin", "爽文 · 定稿", "builtin", "", "workflow", store.SessionTypeWorkflowNode)
+	require.NoError(t, err)
+
+	// 运行会话：调度系统行；节点会话：提示词 + 正文。
+	_, err = service.AddChatMessage(project, "workflow", runSess, "system", "运行开始", nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "workflow", node1, "user", "写一篇爽文", nil, false, "", node1, service.MessageSourceWorkflowPrompt)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "builtin", node1, "assistant", "草稿正文", nil, false, "", node1)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "workflow", node2, "user", "请定稿", nil, false, "", node2, service.MessageSourceWorkflowPrompt)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "builtin", node2, "assistant", "定稿正文", nil, false, "", node2)
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(project, "workflow", runSess, "system", "运行完成", nil, false, "")
+	require.NoError(t, err)
+
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, project_id, session_id) VALUES ('wfr1', ?, ?)`, store.ProjectIDForTest(t, project), runSess)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_run_nodes (id, run_id, node_id, session_id) VALUES ('n1', 'wfr1', 'a', ?), ('n2', 'wfr1', 'b', ?)`, node1, node2)
+	require.NoError(t, err)
+
+	execID := helperCreateTaskExecution(t, taskID, runSess, "completed")
+	newID, already, err := service.ContinueFromExecution(execID, project)
+	require.NoError(t, err)
+	require.False(t, already)
+	require.Equal(t, "chat", service.GetSessionType(newID))
+
+	// 身份来自最后一步（定稿），不是运行会话的 backend='workflow'。
+	info, err := service.GetSessionInfo(newID)
+	require.NoError(t, err)
+	assert.Equal(t, "builtin", info.Backend)
+	assert.Equal(t, "builtin", info.AgentID)
+
+	msgs, err := store.GetMessagesBySessionIDRaw(newID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 6, "运行会话 + 两条节点会话的全部消息按顺序合并")
+	assert.Equal(t, "运行开始", msgs[0].Content)
+	assert.Equal(t, "写一篇爽文", msgs[1].Content)
+	assert.Equal(t, "草稿正文", msgs[2].Content)
+	assert.Equal(t, "请定稿", msgs[3].Content)
+	assert.Equal(t, "定稿正文", msgs[4].Content)
+	assert.Equal(t, "运行完成", msgs[5].Content)
+	for _, m := range msgs {
+		assert.Empty(t, m.AgentID, "节点会话的发言人 id 不该带进普通单聊")
+	}
+}
+
+// 工作流运行一个节点都没跑（在首个节点前就失败/取消）：续接退回默认专家，
+// 不能继承 backend='workflow'。
+func TestContinueFromExecution_WorkflowRunWithoutNodeSessions(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS workflow_runs (
+			id TEXT PRIMARY KEY, project_id INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+			id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL,
+			session_id TEXT NOT NULL DEFAULT ''
+		)`)
+	require.NoError(t, err)
+	_, err = store.ProjectIDForPath("/project")
+	require.NoError(t, err)
+
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	prevAgent, hadAgent := model.Agents["fallback-agent"]
+	model.Agents["fallback-agent"] = &model.Agent{ID: "fallback-agent", Backend: "fallback-agent"}
+	model.AgentList = append(model.AgentList, model.Agents["fallback-agent"])
+	t.Cleanup(func() {
+		if hadAgent {
+			model.Agents["fallback-agent"] = prevAgent
+		} else {
+			delete(model.Agents, "fallback-agent")
+		}
+		for i, a := range model.AgentList {
+			if a.ID == "fallback-agent" {
+				model.AgentList = append(model.AgentList[:i], model.AgentList[i+1:]...)
+				break
+			}
+		}
+	})
+
+	taskID := helperCreateScheduledTask(t, "爽文", "builtin")
+	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
+	require.NoError(t, err)
+	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
+
+	newID, _, err := service.ContinueFromExecution(execID, "/project")
+	require.NoError(t, err)
+	info, err := service.GetSessionInfo(newID)
+	require.NoError(t, err)
+	assert.NotEqual(t, "workflow", info.Backend, "不能继承 workflow 这个假后端名")
+	assert.Equal(t, "fallback-agent", info.AgentID)
+}
