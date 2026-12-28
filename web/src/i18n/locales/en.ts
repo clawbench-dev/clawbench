@@ -15,6 +15,7 @@ export default {
     clear: 'Clear',
     dateFormat: 'YYYY-MM-DD',
     typeDate: 'Type a date, format YYYY-MM-DD',
+    typeTime: 'Type a time, format {format}',
     am: 'AM',
     pm: 'PM',
     period: 'Period',
@@ -8538,6 +8539,10 @@ export default {
       linkNext: 'Next step',
       linkAfterFail: 'Continued after failure',
       userInput: 'User input',
+      scrollToTop: 'Scroll to top',
+      scrollToPrev: 'Previous step',
+      scrollToNext: 'Next step',
+      scrollToBottom: 'Scroll to bottom',
     },
   },
 } as const

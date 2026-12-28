@@ -15,6 +15,7 @@ export default {
     clear: '清除',
     dateFormat: 'YYYY-MM-DD',
     typeDate: '直接输入日期，格式 YYYY-MM-DD',
+    typeTime: '直接输入时间，格式 {format}',
     am: '上午',
     pm: '下午',
     period: '时段',
@@ -8553,6 +8554,10 @@ export default {
       linkNext: '下一步',
       linkAfterFail: '失败后继续',
       userInput: '用户输入',
+      scrollToTop: '回到顶部',
+      scrollToPrev: '上一步',
+      scrollToNext: '下一步',
+      scrollToBottom: '回到底部',
     },
   },
 } as const
