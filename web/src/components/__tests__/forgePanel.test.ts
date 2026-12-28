@@ -265,8 +265,7 @@ const FilterSelectStub = {
   template: `<div class="filter-select-stub"
     :data-caption="caption"
     :data-value="String(modelValue)"
-    :data-options="(options || []).map(o => o.label).join(',')"
-    :data-active="String(modelValue !== (allValue ?? ''))" />`,
+    :data-options="(options || []).map(o => o.label).join(',')" />`,
 }
 
 /** Labels of the state filter's real options, read off the FilterSelect stub. */
@@ -562,7 +561,7 @@ describe('ForgePanelContent', () => {
     // FilterSelect owns the "All" row (from `all-label`), so the caller only
     // supplies the real choices.
     expect(labels).toEqual(['Failures only', 'Running'])
-    expect(filters[0].attributes('data-caption')).toBe('Read')
+    expect(filters[0].attributes('data-caption')).toBe('State')
     expect(wrapper.text()).not.toContain('Assigned to me')
   })
 
@@ -583,9 +582,8 @@ describe('ForgePanelContent', () => {
     expect(pipelineState.filter.value).toBe('failure')
     const filter = wrapper.find('.filter-select-stub')
     expect(filter.attributes('data-value')).toBe('failure')
-    // Non-default value ⇒ the pill tints (this is the "is this filtering?"
-    // judgement FilterSelect owns; the panel must not re-derive it).
-    expect(filter.attributes('data-active')).toBe('true')
+    // The pill has no active tint any more — the value itself is the state.
+    expect(filter.attributes('data-active')).toBeUndefined()
   })
 
   it('marks only the active type tab', async () => {

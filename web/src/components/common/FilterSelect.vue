@@ -11,13 +11,15 @@
        Everything a consumer has to know lives in the props below — which
        option means "no filter", whether that counts as a filter, and the
        caption. No consumer keeps its own copy of that bookkeeping, which is
-       what made the forge chips and the notification dropdowns drift apart. -->
-  <!-- The wrapper carries the pill's identity classes. They CANNOT ride on
-       MenuSelect itself: a sub-component root that already has a static
-       `class` keeps only that one, and Vue silently drops the incoming
-       `:class` — so `is-active` would never reach the DOM and the tinted
-       state would simply not render (verified in FilterSelect.test.ts). -->
-  <div class="filter-select" :class="{ 'is-active': active }">
+       what made the forge chips and the notification dropdowns drift apart.
+
+       The pill has ONE look in every state: no tinted "active" variant. An
+       earlier version outlined a pill in the accent colour whenever its value
+       differed from "all", but pages whose default is a concrete choice
+       (用量统计's 当前项目/模型/总 Tokens, 代码托管的 开启/未读, 流水线的 仅失败)
+       opened already outlined, so the same control read as "filtering" in one
+       place and "idle" in another. The value itself is the state. -->
+  <div class="filter-select">
     <MenuSelect
       :model-value="modelValue"
       :options="internalOptions"
@@ -56,9 +58,9 @@ const props = withDefaults(defineProps<{
   /** Caption printed before the value ("状态", "类型"). Omit for a bare value. */
   caption?: string
   /** What the dropdown reads when nothing is filtered. Required: it is the
-   *  only way the control can know that `allValue` means "unfiltered". */
+   *  only way the control can know which row is the "all" reset row. */
   allLabel: string
-  /** The option value that means "no filter". Defaults to `''`. */
+  /** The option value that means "no filter" (the reset row's value). Defaults to `''`. */
   allValue?: string | number
   disabled?: boolean
   menuWidth?: number
@@ -139,25 +141,6 @@ const currentLabel = computed(() => {
   return `${sel[0].label} +${sel.length - 1}`
 })
 
-/**
- * Whether the control is filtering anything.
- *
- * This is the "effective state" judgement the callers used to reimplement:
- * the pill tints only when the value is something other than "all", so an
- * untouched filter bar stays visually quiet while a narrowed one announces
- * itself even when the panel is too narrow to show the value in full.
- */
-const active = computed(() => {
-  if (!props.multiple) return props.modelValue !== props.allValue
-  // Several values selected: "filtering" means the selection is narrower than
-  // the full set. The "all" sentinel is excluded from BOTH sides: counting it
-  // made a fresh multi-select (['']) look narrower than the full set, painting
-  // the pill before the user touched anything.
-  const candidates = props.options.filter(o => o.value !== props.allValue)
-  const live = candidates.filter(o => selectedValues.value.includes(o.value))
-  return live.length > 0 && live.length < candidates.length
-})
-
 const triggerTitle = computed(() => {
   const head = props.caption ? `${props.caption}: ` : ''
   return `${head}${currentLabel.value}`
@@ -197,7 +180,7 @@ function onSelect(v: MenuSelectValue) {
 }
 
 @media (hover: hover) {
-  .filter-select:not(.is-active) :deep(.menu-select:not(.is-disabled):hover) {
+  .filter-select :deep(.menu-select:not(.is-disabled):hover) {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
@@ -208,29 +191,7 @@ function onSelect(v: MenuSelectValue) {
   color: var(--text-primary);
 }
 
-/* Effective state: an accent OUTLINE plus accent text — no fill.
-   A translucent accent fill was tried first and rejected on dark themes: the
-   `--selection-bg` token is the accent at ~25% alpha, so an orange accent over
-   a near-black surface composites to a muddy brown (#5e3e24 measured on
-   Gruvbox Dark), which read as "disabled", not "filtering". An outline carries
-   the same meaning at any theme accent and leaves the surface alone, so it
-   cannot turn to mud. */
-.filter-select.is-active :deep(.menu-select) {
-  border-color: var(--accent-color);
-  background: transparent;
-  color: var(--accent-color);
-}
-
-@media (hover: hover) {
-  /* Keep the outline visible while hovering: the neutral hover rule above
-     repaints the background, and a filled pill again reads as a button. */
-  .filter-select.is-active :deep(.menu-select:not(.is-disabled):hover) {
-    background: transparent;
-    color: var(--accent-color);
-  }
-}
-
-.filter-select.is-active :deep(.menu-select:focus-visible) {
+.filter-select :deep(.menu-select:focus-visible) {
   box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 
@@ -249,11 +210,6 @@ function onSelect(v: MenuSelectValue) {
   white-space: nowrap;
 }
 
-.filter-select.is-active .filter-select-caption {
-  color: inherit;
-  opacity: 0.75;
-}
-
 .filter-select-value {
   font-weight: var(--font-weight-medium);
   overflow: hidden;
@@ -265,10 +221,6 @@ function onSelect(v: MenuSelectValue) {
   flex-shrink: 0;
   color: var(--text-muted);
   transition: transform var(--duration-base) ease;
-}
-
-.filter-select.is-active .filter-select-caret {
-  color: inherit;
 }
 
 .filter-select-caret.is-open {

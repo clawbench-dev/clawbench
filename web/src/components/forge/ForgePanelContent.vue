@@ -189,8 +189,9 @@
               <FilterSelect
                 :model-value="pipelines.filter.value"
                 :options="pipelineFilterOptions"
-                :caption="t('forge.filter.read')"
-                :all-label="t('forge.mine.all')"
+                :caption="t('forge.filter.state')"
+                :all-label="t('forge.pipeline.filter.all')"
+                all-value="all"
                 @update:model-value="onPipelineFilterChange"
               />
             </div>
@@ -272,6 +273,7 @@
               :options="stateSelectOptions"
               :caption="t('forge.filter.state')"
               :all-label="t('forge.state.all')"
+              all-value="all"
               @update:model-value="onStateChange"
             />
             <FilterSelect
@@ -279,6 +281,7 @@
               :options="mineSelectOptions"
               :caption="t('forge.filter.mine')"
               :all-label="t('forge.mine.all')"
+              all-value="all"
               @update:model-value="onMineChange"
             />
           </div>
