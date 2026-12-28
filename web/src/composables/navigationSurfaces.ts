@@ -54,6 +54,16 @@ export interface NavigationSurfaceSpec {
    */
   infer?: 'chatPane' | 'panel'
   /**
+   * Tie-break among inferable surfaces: lower wins. `live`/`share` outrank
+   * `chat`, which outranks `task`/`history`/`forge` — the order the old
+   * if-chain used, kept so an un-named jump lands where it always did. (It
+   * matters on a wide screen: the meeting and share panels are left-column
+   * tabs while the chat column may be the one in focus, and the panel with a
+   * record to return to must win over "the chat pane was the last thing
+   * touched".)
+   */
+  inferRank?: number
+  /**
    * Whether an explicit `source` naming this surface may be recorded as a jump
    * origin. False for surfaces that are not jump origins: `file` is the file
    * stack's own business, `browse` opens files as a file-stack push (not a
@@ -65,8 +75,8 @@ export interface NavigationSurfaceSpec {
 }
 
 const NAV_SURFACES = new Map<string, NavigationSurfaceSpec>([
-  ['chat', { tab: 'chat', labelKey: 'file.nav.backToChat', infer: 'chatPane', jumpOrigin: true }],
-  ['task', { tab: 'tasks', labelKey: 'file.nav.backToTask', infer: 'panel', jumpOrigin: true, alias: ['tasks'] }],
+  ['chat', { tab: 'chat', labelKey: 'file.nav.backToChat', infer: 'chatPane', inferRank: 3, jumpOrigin: true }],
+  ['task', { tab: 'tasks', labelKey: 'file.nav.backToTask', infer: 'panel', inferRank: 4, jumpOrigin: true, alias: ['tasks'] }],
   // The file view is a tab, not a jump origin: opening a file from inside the
   // viewer is a push on the file history stack, which Back unwinds first.
   ['file', { tab: 'view', labelKey: 'common.back', alias: ['view'] }],
@@ -74,14 +84,14 @@ const NAV_SURFACES = new Map<string, NavigationSurfaceSpec>([
   // `browse` is neither a jump origin nor inferable — the old inference chain
   // never produced it either.
   ['browse', { tab: 'browse', labelKey: 'file.nav.back' }],
-  ['history', { tab: 'history', labelKey: 'git.history.projectHistory', infer: 'panel', jumpOrigin: true }],
-  ['forge', { tab: 'forge', labelKey: 'file.nav.backToForge', infer: 'panel', jumpOrigin: true }],
+  ['history', { tab: 'history', labelKey: 'git.history.projectHistory', infer: 'panel', inferRank: 5, jumpOrigin: true }],
+  ['forge', { tab: 'forge', labelKey: 'file.nav.backToForge', infer: 'panel', inferRank: 6, jumpOrigin: true }],
   ['terminal', { tab: 'terminal', labelKey: 'file.nav.backToTerminal', jumpOrigin: true }],
   ['settings', { tab: 'settings', labelKey: 'file.nav.backToSettings', jumpOrigin: true }],
   ['proxy', { tab: 'proxy', labelKey: 'file.nav.backToPortForward' }],
   ['notifications', { tab: 'notifications', labelKey: 'file.nav.backToNotifications', jumpOrigin: true }],
-  ['live', { tab: 'live', labelKey: 'file.nav.backToMeeting', infer: 'panel', jumpOrigin: true }],
-  ['share', { tab: 'share', labelKey: 'file.nav.backToShare', infer: 'panel', jumpOrigin: true }],
+  ['live', { tab: 'live', labelKey: 'file.nav.backToMeeting', infer: 'panel', inferRank: 1, jumpOrigin: true }],
+  ['share', { tab: 'share', labelKey: 'file.nav.backToShare', infer: 'panel', inferRank: 2, jumpOrigin: true }],
   // A hosted app's tab id is `app:<id>`, known only to the caller — there is no
   // static tab to record here, and no `panelIsActive` recognises it.
   ['app', { tab: null, labelKey: 'file.nav.backToApp', jumpOrigin: true }],
@@ -119,9 +129,7 @@ export interface SourceSurfaceContext {
   chatPaneActive: boolean
   /** The left column's active tab (wide: left tab, narrow: the active tab). */
   leftPanelActive: string
-}
-
-/**
+}/**
  * Which surface a jump came from.
  *
  * Two rules, in this order:
@@ -129,8 +137,8 @@ export interface SourceSurfaceContext {
  *     inference chain OR-ed the current tab in, so a file opened from the
  *     history panel while the tasks tab happened to be open recorded *tasks*
  *     as the return target and dropped the caller's explicit answer.)
- *  2. no source: the chat column if it is the one in front, else the left
- *     column's active tab if that tab is a surface that may be inferred.
+ *  2. no source: whichever inferable surface matches the layout best, by
+ *     `inferRank` — the same preference order the old if-chain had.
  *
  * `null` means "no origin to record" — the caller falls through to whatever it
  * does for a jump that has nowhere to return to.
@@ -144,14 +152,15 @@ export function resolveSourceSurface(
     return explicit && NAV_SURFACES.get(explicit)?.jumpOrigin ? explicit : null
   }
   if (!ctx) return null
-  if (ctx.chatPaneActive) return 'chat'
-  const panel = normalizeSurface(ctx.leftPanelActive)
-  if (!panel) return null
-  const spec = NAV_SURFACES.get(panel)
-  return spec?.infer === 'panel' ? panel : null
-}
-
-/** Test-only: every surface name in the table. */
-export function _surfaceNames(): string[] {
-  return [...NAV_SURFACES.keys()]
+  let best: { surface: NavigationSurface; rank: number } | null = null
+  for (const [name, spec] of NAV_SURFACES) {
+    if (!spec.infer) continue
+    const matches = spec.infer === 'chatPane'
+      ? ctx.chatPaneActive
+      : spec.tab !== null && spec.tab === ctx.leftPanelActive
+    if (!matches) continue
+    const rank = spec.inferRank ?? 0
+    if (!best || rank < best.rank) best = { surface: name as NavigationSurface, rank }
+  }
+  return best?.surface ?? null
 }

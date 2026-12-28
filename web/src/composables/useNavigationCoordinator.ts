@@ -138,7 +138,7 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
     markdownViewMode,
     requestScrollCapture,
     scrollToLine,
-    i18n: { t, gt },
+    i18n: { gt },
     toast,
   })
 

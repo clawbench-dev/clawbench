@@ -195,7 +195,6 @@ export function useOriginJump(options: OriginJumpOptions) {
     nextDirectoryRequestId,
     currentDirectoryRequestId,
     settleOriginForTab,
-    parkMeetingReturn,
     beginExternalJump,
     returnToOrigin,
   }
