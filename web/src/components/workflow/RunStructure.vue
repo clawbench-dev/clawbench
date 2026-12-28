@@ -465,12 +465,12 @@ function toggleOutput(key: string) {
   gap: var(--space-2);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
+
+/* 顶部错误横幅的淡红底 + 淡红描边与失败卡片同一配方，声明在全局
+   workflow-status.css 里（.wf-structure-error.wf-structure-error 压过 scoped 基规则）。 */
 
 /* 顶部错误横幅：红色只留在这个小 ✕ 上，正文用普通文字色。 */
 .wf-structure-error-mark {

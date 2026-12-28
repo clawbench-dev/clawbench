@@ -78,11 +78,11 @@ describe('executed node status styling', () => {
     expect(css).not.toMatch(/background:\s*color-mix\(in srgb, var\(--color-success[^;]*transparent/)
   })
 
-  // 失败态不再铺红底：中性卡片 + 左侧一条红竖条（整张红底 / 整段红字太刺眼）。
-  it('marks a failed node with a left danger bar instead of a red fill', () => {
-    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?border-left:\s*calc\(3 \* var\(--dp\)\) solid var\(--color-danger/)
-    // 失败不再有红色背景
-    expect(css).not.toMatch(/var\(--color-danger[^;]*\d+%,\s*var\(--bg-secondary\)/)
+  // 失败态跟成功同一配方（淡红底 + 淡红描边），不铺整张红底，也不再加左侧红竖条。
+  it('marks a failed node with a tinted danger fill instead of a left bar', () => {
+    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger[^)]*\)\s*8%,\s*var\(--bg-secondary\)\)/)
+    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?border-color:\s*color-mix\(in srgb, var\(--color-danger[^)]*\)\s*28%,\s*var\(--border-color\)\)/)
+    expect(css).not.toMatch(/\.wf-node\.is-failed\.is-failed[\s\S]*?border-left:/)
   })
 
   it('keeps the failure error text in the ordinary text colour', () => {
@@ -90,8 +90,11 @@ describe('executed node status styling', () => {
     const rowError = style.match(/\.wf-structure-row-error\s*\{[^}]*\}/)?.[0] ?? ''
     expect(rowError).toContain('color: var(--text-secondary)')
     const banner = style.match(/\.wf-structure-error\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(banner).toContain('border-left: calc(3 * var(--dp)) solid var(--color-danger')
     expect(banner).toContain('color: var(--text-secondary)')
+    // 顶部错误横幅的淡红底 + 淡红描边在全局表里声明一次，不再有左侧红竖条
+    expect(css).toMatch(/\.wf-structure-error\.wf-structure-error\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger/)
+    expect(css).toMatch(/\.wf-structure-error\.wf-structure-error\s*\{[\s\S]*?border:\s*1px solid color-mix\(in srgb, var\(--color-danger/)
+    expect(banner).not.toContain('border-left')
   })
 
   it('imports the shared sheet in both components and never re-declares the tint', () => {

@@ -8,9 +8,9 @@
 
    成功：淡色底（color-mix 混进 --bg-secondary，不透明——半透明底在壁纸 /
    浅色主题下会透出底下的颜色，读作两种不同的绿）+ 状态图标。
-   失败：**不铺底色**，卡片保持中性底，只在左边加一条 3dp 红竖条 + 状态图标 /
-   状态字是红的。整张红底 + 整段红字太刺眼（用户反馈「失败卡片颜色太吓人」），
-   红色只留在小标记上。
+   失败：同一种配方，只把颜色换成 danger——淡红底 + 淡红描边 + 红色状态图标 /
+   状态字。不铺整张红底、也不把正文染红（太刺眼），也不再加左侧红竖条
+   （会压住左侧圆角）。
    ========================================================================== */
 
 /* 优先级要压过组件 scoped 里的基规则（`.wf-node[data-v-…] { background: var(--bg-secondary) }`
@@ -23,8 +23,21 @@
 
 .wf-node.is-failed.is-failed,
 .wf-structure-row.wf-structure-row[data-status='failed'] {
-    /* 失败不铺底色：中性卡片 + 左侧一条红竖条。 */
-    border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
+    /* 失败：淡红底 + 淡红描边，跟成功卡片同一配方，不铺整张红底也不加红竖条。 */
+    background: color-mix(in srgb, var(--color-danger, #d33) 8%, var(--bg-secondary));
+    border-color: color-mix(in srgb, var(--color-danger, #d33) 28%, var(--border-color));
+}
+
+/* 带错误信息的画布节点（可能还没落成 failed 状态）：同一套淡红描边，不重述底色。 */
+.wf-node.has-error {
+    border-color: color-mix(in srgb, var(--color-danger, #d33) 28%, var(--border-color));
+}
+
+/* 结构视图顶部的运行错误横幅：与失败卡片同一配方（淡红底 + 淡红描边）。
+   重复一次宿主类压过组件 scoped 基规则，理由同上面那条注释。 */
+.wf-structure-error.wf-structure-error {
+    background: color-mix(in srgb, var(--color-danger, #d33) 8%, var(--bg-secondary));
+    border: 1px solid color-mix(in srgb, var(--color-danger, #d33) 28%, var(--border-color));
 }
 
 /* 跳过的不算「执行过」：保持虚线 + 变淡（各处原有的削弱规则），只补底色区分。 */

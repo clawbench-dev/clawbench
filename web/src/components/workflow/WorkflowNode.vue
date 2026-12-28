@@ -103,11 +103,6 @@ function avatarOf(id: string) {
   box-shadow: 0 0 0 1px var(--accent-color);
 }
 
-.wf-node.has-error {
-  /* 有错误信息：跟失败态同一套——中性边框 + 左侧红竖条，不整圈红。 */
-  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
-}
-
 .wf-node.is-running {
   border-color: var(--color-warning, #e08a00);
 }
@@ -116,8 +111,8 @@ function avatarOf(id: string) {
   border-color: var(--color-success, #2f9e44);
 }
 
-/* 失败态的外形（左侧红竖条）在全局 workflow-status.css 里声明一次；
-   这里不能再写 border-color，否则简写会把它重置回中性色。 */
+/* 失败态与带错误的节点外形（淡红描边 / 淡红底）在全局 workflow-status.css
+   里声明一次；这里不能再写 border-color，否则简写会把它重置回中性色。 */
 
 .wf-node.is-skipped {
   border-style: dashed;
