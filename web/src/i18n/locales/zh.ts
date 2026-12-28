@@ -8508,6 +8508,7 @@ export default {
       stageParallelCount: '这一阶段有 {n} 个并行节点',
       stageParallelShort: '并行 {n} 个',
       stageWaitingHint: '在下面输入框里回复它，运行会接着往下走',
+      stageFollowed: '已交接到下一步：{node}',
       stageViewingOther: '你正在看这一步的会话；引擎现在停在「{node}」',
       openNode: '进入会话',
       viewSnapshot: '查看快照',

@@ -557,6 +557,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
+import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
@@ -1242,7 +1243,12 @@ function applyNodeFollow(run) {
   lastViewedExecStatus = res.state.lastStatus
   if (!res.next) return
   workflowNode.value = res.next
-  void nextTick(() => scrollBottom(true))
+  // 自动跳转的反馈：一句 toast 说明「内容为什么换了」+ 消息区从右滑入。
+  toast.show(t('workflow.run.stageFollowed', { node: res.next.name }), { type: 'info', icon: 'shuffle' })
+  void nextTick(() => {
+    scrollBottom(true)
+    playNodeFollowSlideIn(messageListRef.value?.getMessagesEl?.())
+  })
 }
 
 watch(workflowRun, applyNodeFollow)

@@ -8493,6 +8493,7 @@ export default {
       stageParallelCount: '{n} parallel nodes in this stage',
       stageParallelShort: '{n} in parallel',
       stageWaitingHint: 'Reply in the input box below and the run will continue',
+      stageFollowed: 'Handed off to the next step: {node}',
       stageViewingOther: 'You are viewing this step; the engine is now at “{node}”',
       openNode: 'Open chat',
       viewSnapshot: 'View snapshot',
