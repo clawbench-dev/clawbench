@@ -33,7 +33,11 @@ describe('chat read-only shell wiring', () => {
     expect(panelCode).toContain('@continue="continueFromReadOnly"')
     expect(panelCode).toContain('@back-to-task="backToTaskFromReadOnly"')
     expect(panelCode).toContain('@resume="resumeArchivedSession"')
+    expect(panelCode).toContain('@destroy="destroyArchivedSession"')
+    expect(panelCode).toContain(':destroying="destroyingArchived"')
     expect(panelCode).toContain('@open-session-list="identity.openSessionTab()"')
+    // 归档的「删除」带确认弹窗（不可恢复）
+    expect(panelCode).toContain("t('sessionSearch.destroyConfirm', { title })")
     // 顶栏不再带按钮：ChatReadOnlyBanner 标签块里没有事件监听
     const bannerStart = panelCode.indexOf('<ChatReadOnlyBanner')
     const bannerBlock = panelCode.slice(bannerStart, panelCode.indexOf('/>', bannerStart))

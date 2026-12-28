@@ -8,7 +8,7 @@ vi.mock('vue-i18n', () => ({
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: '<svg />' })
-  return { ArrowLeft: stub('ArrowLeft'), List: stub('List') }
+  return { ArrowLeft: stub('ArrowLeft'), List: stub('List'), Trash2: stub('Trash2') }
 })
 
 // 会话列表胶囊自己隐藏（宽屏侧栏展开）的判据；这两个 composable 在其它
@@ -87,6 +87,29 @@ describe('ChatReadOnlyFooter', () => {
   it('归档会话恢复中：按钮禁用', () => {
     const wrapper = mount(ChatReadOnlyFooter, { props: { mode: 'archived', resuming: true } })
     expect(wrapper.find('[data-action="chat-readonly-resume"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('归档会话：还有「删除」按钮（危险色），点了发 destroy', async () => {
+    const wrapper = mount(ChatReadOnlyFooter, { props: { mode: 'archived' } })
+    const btn = wrapper.find('[data-action="chat-readonly-destroy"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.classes()).toContain('fbtn-danger')
+    await btn.trigger('click')
+    expect(wrapper.emitted('destroy')).toBeTruthy()
+  })
+
+  it('归档会话删除中：按钮禁用并显示加载文案', () => {
+    const wrapper = mount(ChatReadOnlyFooter, { props: { mode: 'archived', destroying: true } })
+    const btn = wrapper.find('[data-action="chat-readonly-destroy"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(btn.text()).toContain('common.loading')
+  })
+
+  it('定时任务执行没有「删除」按钮（删它要回任务里删）', () => {
+    const wrapper = mount(ChatReadOnlyFooter, {
+      props: { mode: 'scheduled', taskId: 7, canContinue: true },
+    })
+    expect(wrapper.find('[data-action="chat-readonly-destroy"]').exists()).toBe(false)
   })
 
   it('宽屏：任务页就在左边，不显示「返回任务」（「继续对话」照常）', () => {

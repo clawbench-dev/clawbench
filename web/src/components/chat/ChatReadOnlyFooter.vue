@@ -42,15 +42,26 @@
           <span>{{ t('chat.readOnly.backToTask') }}</span>
         </button>
       </template>
-      <!-- 归档会话：恢复会话（恢复后输入栏回来）。 -->
-      <button
-        v-else
-        type="button"
-        class="fbtn fbtn-primary"
-        data-action="chat-readonly-resume"
-        :disabled="resuming"
-        @click="emit('resume')"
-      >{{ resuming ? t('common.loading') : t('chat.readOnly.resume') }}</button>
+      <!-- 归档会话：恢复会话（恢复后输入栏回来）+ 删除（不可恢复，带确认）。 -->
+      <template v-else>
+        <button
+          type="button"
+          class="fbtn fbtn-primary"
+          data-action="chat-readonly-resume"
+          :disabled="resuming"
+          @click="emit('resume')"
+        >{{ resuming ? t('common.loading') : t('chat.readOnly.resume') }}</button>
+        <button
+          type="button"
+          class="fbtn fbtn-danger"
+          data-action="chat-readonly-destroy"
+          :disabled="destroying"
+          @click="emit('destroy')"
+        >
+          <Trash2 :size="14" />
+          <span>{{ destroying ? t('common.loading') : t('sessionSearch.destroy') }}</span>
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -65,13 +76,14 @@
  *
  * 两种模式：
  *   - scheduled：定时任务的一次执行 → 「继续对话」+「返回任务」
- *   - archived：归档会话 → 「恢复会话」
+ *   - archived：归档会话 → 「恢复会话」+「删除」（删除不可恢复，确认弹窗由
+ *     宿主 ChatPanelContent 弹）
  *
  * 只管发事件，具体动作（续接、切页签、调恢复接口）在 ChatPanelContent。
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft } from 'lucide-vue-next'
+import { ArrowLeft, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import SessionListPill from '@/components/chat/SessionListPill.vue'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
@@ -87,6 +99,8 @@ const props = defineProps<{
   continuing?: boolean
   /** 恢复请求进行中。 */
   resuming?: boolean
+  /** 删除请求进行中（归档会话的「删除」）。 */
+  destroying?: boolean
   /** 未读会话数（会话列表胶囊的未读小圆点，与聊天输入栏同一份数据）。 */
   chatUnreadCount?: number
   /** 有没有会话正在跑（会话列表胶囊的运行中扫光）。 */
@@ -97,6 +111,7 @@ const emit = defineEmits<{
   continue: []
   'back-to-task': []
   resume: []
+  destroy: []
   'open-session-list': []
 }>()
 

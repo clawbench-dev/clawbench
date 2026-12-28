@@ -376,11 +376,13 @@
       :can-continue="canContinueFromReadOnly"
       :continuing="continuingFromReadOnly"
       :resuming="resumingArchived"
+      :destroying="destroyingArchived"
       :chat-unread-count="store.state.chatUnreadCount"
       :chat-running="identity.runningSessions.value.size > 0"
       @continue="continueFromReadOnly"
       @back-to-task="backToTaskFromReadOnly"
       @resume="resumeArchivedSession"
+      @destroy="destroyArchivedSession"
       @open-session-list="identity.openSessionTab()"
     />
 
@@ -919,6 +921,8 @@ const isReadOnlySession = computed(() => identity.currentSessionReadOnly.value)
 const readOnlyMode = computed(() => (identity.currentSessionArchived.value ? 'archived' : 'scheduled'))
 /** 恢复归档会话的请求进行中（按钮禁用）。 */
 const resumingArchived = ref(false)
+/** 删除归档会话的请求进行中（按钮禁用）。 */
+const destroyingArchived = ref(false)
 /** 续接请求进行中（按钮禁用 + 显示「继续中…」）。 */
 const continuingFromReadOnly = ref(false)
 
@@ -980,6 +984,29 @@ async function resumeArchivedSession() {
     toast.show(msg || t('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
   } finally {
     resumingArchived.value = false
+  }
+}
+/**
+ * 只读壳「删除」（仅归档会话）：确认后 DELETE /api/ai/session/destroy。
+ *
+ * 与会话检索里归档会话的「删除」走同一条路（identity.destroySession →
+ * useChatSession.destroySession）：409「被定时任务占用」时它自己会再弹一次
+ * 确认；删完如果删的是当前会话，leaveGoneSession 会切到替换会话或列表里下一条。
+ */
+async function destroyArchivedSession() {
+  const sid = identity.currentSessionId.value
+  if (!sid || destroyingArchived.value) return
+  const title = identity.currentSessionTitle.value || t('sessionSearch.untitledSession')
+  const confirmed = await dialog.confirm(
+    t('sessionSearch.destroyConfirm', { title }),
+    { dangerous: true, title: t('sessionSearch.destroy'), confirmText: t('common.confirm') },
+  )
+  if (!confirmed) return
+  destroyingArchived.value = true
+  try {
+    await identity.destroySession(sid)
+  } finally {
+    destroyingArchived.value = false
   }
 }
 // 工作流运行是否停在「等你回答」（提问卡片）。
