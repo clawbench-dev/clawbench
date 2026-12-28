@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, X } from 'lucide-vue-next'
+import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -73,6 +73,7 @@ import {
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
+import { autoLayoutVertical } from './autoLayout'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
@@ -879,6 +880,22 @@ async function refreshCanvas() {
   await load()
 }
 
+/**
+ * 「自动重排」：按竖向排版（autoLayout.ts）把当前图的节点重新摆一遍。
+ * 只动坐标，不改结构；算未保存修改（保存后才落库），可以撤销。
+ */
+function relayoutVertical() {
+  if (locked.value) return
+  const g = currentGraph.value
+  const pos = autoLayoutVertical(g.nodes, g.edges)
+  for (const n of nodes.value) {
+    const p = pos[n.id]
+    if (p) n.position = { x: p.x, y: p.y }
+  }
+  markDirty()
+  void nextTick(() => fitView({ padding: 0.2 }))
+}
+
 // ── Leave guard ──
 // Three-way save / discard / cancel goes through the shared confirm dialog's
 // `extraText` slot (the second destructive action behind a two-step click) —
@@ -973,6 +990,18 @@ defineExpose({ requestBack, confirmLeave })
             @click="refreshCanvas"
           >
             <RefreshCw :size="14" />
+          </button>
+          <button
+            v-if="!snapshotMode"
+            type="button"
+            class="header-btn"
+            data-action="workflow-relayout"
+            :disabled="locked"
+            :title="t('workflow.canvas.relayout')"
+            :aria-label="t('workflow.canvas.relayout')"
+            @click="relayoutVertical"
+          >
+            <Wand2 :size="14" />
           </button>
           <button
             v-if="!snapshotMode"

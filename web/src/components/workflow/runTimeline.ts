@@ -61,9 +61,9 @@ function ancestorsOf(graph: WorkflowGraph | undefined, nodeId: string): Set<stri
 
 /**
  * 这条边在图上算不算「回边」——按画布上的位置判，与画布画回边的口径一致
- * （`graphAdapter.isBackEdgeToDraw`）：目标在源的左边（或同列时在上方）才算
- * 往回。只按「目标能走回源」判太松：一个环里的每条边都满足，正常往下的
- * 那条边也会被标成循环。节点没有坐标时退回那个宽松判据。
+ * （`graphAdapter.isBackEdgeToDraw`）：**竖向布局**下目标在源上方（或同一行时在
+ * 左侧）才算往回。只按「目标能走回源」判太松：一个环里的每条边都满足，正常往下
+ * 的那条边也会被标成循环。节点没有坐标时退回那个宽松判据。
  */
 function isBackEdgeDrawn(
   graph: WorkflowGraph | undefined,
@@ -72,12 +72,12 @@ function isBackEdgeDrawn(
   if (edge.from === edge.to) return true
   const from = graph?.nodes.find((n) => n.id === edge.from)
   const to = graph?.nodes.find((n) => n.id === edge.to)
-  if (!from || !to || typeof from.x !== 'number' || typeof to.x !== 'number') {
+  if (!from || !to || typeof from.y !== 'number' || typeof to.y !== 'number') {
     return ancestorsOf(graph, edge.from).has(edge.to)
   }
-  if (to.x < from.x) return true
-  if (to.x > from.x) return false
-  return typeof from.y === 'number' && typeof to.y === 'number' && to.y < from.y
+  if (to.y < from.y) return true
+  if (to.y > from.y) return false
+  return typeof from.x === 'number' && typeof to.x === 'number' && to.x < from.x
 }
 
 function edgeTone(status: string | undefined): TimelineLinkTone {

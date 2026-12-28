@@ -192,10 +192,10 @@ func graphBody(g workflowGraphInput) map[string]any {
 	}
 }
 
-// applyAutoLayout 按拓扑层次给节点填坐标。
+// applyAutoLayout 按拓扑层次给节点填坐标（竖向：入口在上，每往下一层往下 140）。
 //
-// 入口（无入边）在最左，每往下一层右移 220；同层自上而下间隔 160——与内置模板
-// 的间距一致，打开画布时不会挤成一团。成环的节点（Kahn 排不到）顺次排在最后。
+// 同层节点左右并排、整层居中；间距与前端 `autoLayout.ts` 的常量一致，所以 AI 建的
+// 流程与模板新建的流程打开后长得一样。成环的节点（Kahn 排不到）顺次排在最后。
 func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if len(nodes) == 0 {
 		return
@@ -251,14 +251,33 @@ func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) { //n
 			layer[i] = maxLayer
 		}
 	}
+	counts := make([]int, maxLayer+1)
+	for i := range nodes {
+		counts[layer[i]]++
+	}
+	widest := 0
+	for _, c := range counts {
+		if c > widest {
+			widest = c
+		}
+	}
 	row := map[int]int{}
 	for i := range nodes {
 		l := layer[i]
-		nodes[i].X = 40 + float64(l)*220
-		nodes[i].Y = 60 + float64(row[l])*160
+		shift := float64(widest-counts[l]) * autoLayoutRowGap / 2
+		nodes[i].X = autoLayoutOriginX + shift + float64(row[l])*autoLayoutRowGap
+		nodes[i].Y = autoLayoutOriginY + float64(l)*autoLayoutLayerGap
 		row[l]++
 	}
 }
+
+// 竖向排版的间距（与前端 web/src/components/workflow/autoLayout.ts 一致）。
+const (
+	autoLayoutOriginX  = 60.0
+	autoLayoutOriginY  = 40.0
+	autoLayoutRowGap   = 260.0
+	autoLayoutLayerGap = 140.0
+)
 
 // ---------- 注册 ----------
 

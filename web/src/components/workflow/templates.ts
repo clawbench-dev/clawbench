@@ -7,6 +7,7 @@ import type { Component } from 'vue'
 import { FilePlus2, GitFork, SquarePen } from 'lucide-vue-next'
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from './api'
 import { SELF_CHECK_TEMPLATE, defaultAgentIdForNewNode } from './graphAdapter'
+import { autoLayoutVertical } from './autoLayout'
 
 export type TemplateId = 'blank' | 'makerReviewer' | 'parallelReview'
 
@@ -83,23 +84,22 @@ const REVIEW_PROMPT = `只挑问题，不要重写。逐条列出：问题是什
 
 ${SELF_CHECK_TEMPLATE}`
 
-/** 按模板生成一张新图。 */
+/** 按模板生成一张新图（坐标按竖向排版算，见 autoLayout.ts）。 */
 export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
+  let nodes: WorkflowNode[]
+  let edges: WorkflowEdge[]
   switch (id) {
     case 'makerReviewer': {
       const c = nid('n')
       const a = nid('n')
       const b = nid('n')
-      const clarify = agentNode(c, '澄清', 40, 60, CLARIFY_PROMPT, true)
-      return {
-        version: 1,
-        nodes: [
-          clarify,
-          agentNode(a, '执行', 260, 60, `按上一步确认的目标和范围完成任务，给出完整产出。\n\n{{prev}}`),
-          agentNode(b, '评审', 480, 60, REVIEW_PROMPT),
-        ],
-        edges: [edge(c, a), edge(a, b)],
-      }
+      nodes = [
+        agentNode(c, '澄清', 0, 0, CLARIFY_PROMPT, true),
+        agentNode(a, '执行', 0, 0, `按上一步确认的目标和范围完成任务，给出完整产出。\n\n{{prev}}`),
+        agentNode(b, '评审', 0, 0, REVIEW_PROMPT),
+      ]
+      edges = [edge(c, a), edge(a, b)]
+      break
     }
     case 'parallelReview': {
       const c = nid('n')
@@ -108,33 +108,36 @@ export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
       const r2 = nid('n')
       const r3 = nid('n')
       const sum = nid('n')
-      const clarify = agentNode(c, '澄清', 40, 160, CLARIFY_PROMPT, true)
-      return {
-        version: 1,
-        nodes: [
-          clarify,
-          agentNode(prepare, '准备', 220, 160, `按上一步确认的目标整理一份待评审的材料。\n\n{{prev}}`),
-          agentNode(r1, '评审 · 正确性', 400, 20, REVIEW_PROMPT),
-          agentNode(r2, '评审 · 完整性', 400, 160, REVIEW_PROMPT),
-          agentNode(r3, '评审 · 可维护性', 400, 300, REVIEW_PROMPT),
-          agentNode(sum, '汇总意见', 580, 160, `综合下面几路评审意见，给出最终结论和修改清单（按优先级排序）。\n\n{{prev}}`),
-        ],
-        edges: [
-          edge(c, prepare),
-          edge(prepare, r1), edge(prepare, r2), edge(prepare, r3),
-          edge(r1, sum), edge(r2, sum), edge(r3, sum),
-        ],
-      }
+      nodes = [
+        agentNode(c, '澄清', 0, 0, CLARIFY_PROMPT, true),
+        agentNode(prepare, '准备', 0, 0, `按上一步确认的目标整理一份待评审的材料。\n\n{{prev}}`),
+        agentNode(r1, '评审 · 正确性', 0, 0, REVIEW_PROMPT),
+        agentNode(r2, '评审 · 完整性', 0, 0, REVIEW_PROMPT),
+        agentNode(r3, '评审 · 可维护性', 0, 0, REVIEW_PROMPT),
+        agentNode(sum, '汇总意见', 0, 0, `综合下面几路评审意见，给出最终结论和修改清单（按优先级排序）。\n\n{{prev}}`),
+      ]
+      edges = [
+        edge(c, prepare),
+        edge(prepare, r1), edge(prepare, r2), edge(prepare, r3),
+        edge(r1, sum), edge(r2, sum), edge(r3, sum),
+      ]
+      break
     }
     case 'blank':
     default: {
       const a = nid('n')
-      const clarify = agentNode(a, '澄清', 40, 60, CLARIFY_PROMPT, true)
-      return {
-        version: 1,
-        nodes: [clarify],
-        edges: [],
-      }
+      nodes = [agentNode(a, '澄清', 0, 0, CLARIFY_PROMPT, true)]
+      edges = []
+      break
     }
   }
+  const pos = autoLayoutVertical(nodes, edges)
+  for (const n of nodes) {
+    const p = pos[n.id]
+    if (p) {
+      n.x = p.x
+      n.y = p.y
+    }
+  }
+  return { version: 1, nodes, edges }
 }

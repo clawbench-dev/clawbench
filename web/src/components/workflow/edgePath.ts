@@ -1,10 +1,11 @@
 /**
  * 回边（指向上游的边 / 自环）的走线。
  *
- * 普通边是「右侧出、左侧进」，标准 S 形曲线正好。回边则是「右/下出、左侧进」，
- * 两个口的方向相反，标准曲线只能折回来、压在节点上——所有回边都拧成一团。
- * 这里改成一条绕行路线：从源节点底部的 `loop` 句柄出发，落到两个节点下方的
- * 空白通道，横向走到目标节点左侧，再拐进去。
+ * 画布是**竖向**布局：普通边是「底部出、顶部进」，标准 S 形曲线正好。回边则是
+ * 指回上游（目标在源上方），方向正好相反，标准曲线只能折回来、压在节点上。
+ * 这里改成一条绕行路线：从源节点底部出发，下到两个节点下方的空白通道，横向走到
+ * 右侧的竖向通道，往上走到目标节点上方的通道，再横向回到目标正上方，最后向下
+ * 进入目标节点顶部的句柄。
  *
  * 纯函数：输入几何数据、输出 SVG path，方便单测（jsdom 里没有布局）。
  */
@@ -15,26 +16,32 @@ export interface Point {
 }
 
 export interface LoopGeometry {
+  /** 源节点底边中点（起点）。 */
   sourceX: number
   sourceY: number
-  targetX: number
-  targetY: number
-  /** 源 / 目标节点的底边 y（flow 坐标）。 */
+  /** 源节点底边的 y。 */
   sourceBottom: number
-  targetBottom: number
-  /** 目标节点左边缘的 x，走线的竖段落在它左边留出的空隙里。 */
-  targetLeft: number
+  /** 源节点右边缘的 x。 */
+  sourceRight: number
+  /** 目标节点水平中心 x（顶部句柄就在这条竖线上）。 */
+  targetX: number
+  /** 目标节点顶边句柄的 y（= 顶边 y）。 */
+  targetY: number
+  /** 目标节点顶边的 y。 */
+  targetTop: number
+  /** 目标节点右边缘的 x。 */
+  targetRight: number
   /**
    * 这条回边是图里的第几条（0 起）。同一个环里两条回边（例如互指的
    * 评审↔修改）若共用一个通道，两条线会叠成一条、标签也糊在一起；
-   * 按序号把通道往下错开，每条回边各占一道。
+   * 按序号把通道往外错开，每条回边各占一道。
    */
   laneIndex?: number
 }
 
-/** 竖段离目标节点左边缘的横向间隙。 */
+/** 竖向通道离节点右边缘的横向间隙。 */
 export const LOOP_MARGIN = 26
-/** 横向通道离节点底边的纵向间隙。 */
+/** 横向通道离节点顶/底边的纵向间隙。 */
 export const LOOP_LANE_GAP = 30
 /** 拐角圆弧半径。 */
 const CORNER_RADIUS = 16
@@ -121,19 +128,23 @@ export function arrowPoints(tipX: number, tipY: number, direction: EdgeEndDirect
   return `${r(tipX)},${r(tipY)} ${r(bx + px)},${r(by + py)} ${r(bx - px)},${r(by - py)}`
 }
 
-/** 回边绕行：源 →（向下）→ 通道 →（横向）→ 目标左侧 →（向右进入左侧句柄）。 */
+/**
+ * 回边绕行：源底部 →（向下）→ 下方通道 →（向右）→ 右侧竖向通道 →（向上）→
+ * 目标上方通道 →（向左）→ 目标正上方 →（向下进入顶部句柄）。
+ */
 export function loopPath(g: LoopGeometry): LoopPath {
-  // 通道一定落在所有相关点下方，保证竖段方向朝下、横向段不会穿过节点。
-  // 多条回边按序号往下分道（第 0 条贴着节点底，之后每条再往下 LOOP_LANE_GAP）。
-  const lane = Math.max(g.sourceBottom, g.targetBottom, g.sourceY, g.targetY)
-  const laneY = lane + LOOP_LANE_GAP * (1 + (g.laneIndex ?? 0))
-  const leftX = Math.min(g.targetLeft, g.targetX) - LOOP_MARGIN
+  const lane = g.laneIndex ?? 0
+  // 下方通道在源节点底边之下，上方通道在目标顶边之上，保证横段不穿过节点。
+  const dropY = Math.max(g.sourceBottom, g.sourceY) + LOOP_LANE_GAP * (1 + lane)
+  const topY = Math.min(g.targetTop, g.targetY) - LOOP_LANE_GAP * (1 + lane)
+  const laneX = Math.max(g.sourceRight, g.targetRight) + LOOP_MARGIN + lane * LOOP_LANE_GAP
   const path = roundedPolyline([
     { x: g.sourceX, y: g.sourceY },
-    { x: g.sourceX, y: laneY },
-    { x: leftX, y: laneY },
-    { x: leftX, y: g.targetY },
+    { x: g.sourceX, y: dropY },
+    { x: laneX, y: dropY },
+    { x: laneX, y: topY },
+    { x: g.targetX, y: topY },
     { x: g.targetX, y: g.targetY },
   ])
-  return { path, labelX: (g.sourceX + leftX) / 2, labelY: laneY }
+  return { path, labelX: (g.targetX + laneX) / 2, labelY: topY }
 }

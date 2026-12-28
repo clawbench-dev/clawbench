@@ -260,12 +260,12 @@ export function isLoopEdge(
 }
 
 /**
- * 画布上要不要把这条边画成「绕下面回去」的回边：图上算回边，且目标确实在源的
+ * 画布上要不要把这条边画成「绕回去」的回边：图上算回边，且目标确实在源的
  * 上游一侧（自环除外）。
  *
  * 只按图上判据的话，二元互指（动手实现 ⇄ 代码评审）两条边都会绕行、都画虚线，
- * 往下的那条普通连线就被误标成回边。这里按位置挑：目标在源左边（或同列时在
- * 上方）才算往回；否则按普通连线画。
+ * 顺向的那条普通连线就被误标成回边。这里按位置挑：**竖向布局**下目标在源上方
+ * （或同一行时在左侧）才算往回；否则按普通连线画。
  */
 export function isBackEdgeToDraw(
   edges: Array<{ from: string; to: string }>,
@@ -275,11 +275,11 @@ export function isBackEdgeToDraw(
   if (!isLoopEdge(edges, edge.from, edge.to)) return false
   if (edge.from === edge.to) return true
   const { fromX, fromY, toX, toY } = pos
-  if (fromX === undefined || toX === undefined) return true
-  if (toX < fromX) return true
-  if (toX > fromX) return false
   if (fromY === undefined || toY === undefined) return true
-  return toY < fromY
+  if (toY < fromY) return true
+  if (toY > fromY) return false
+  if (fromX === undefined || toX === undefined) return true
+  return toX < fromX
 }
 
 /**

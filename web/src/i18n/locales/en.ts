@@ -8326,6 +8326,7 @@ export default {
       discard: 'Discard',
       fixFirst: 'Fix {n} issue(s) first',
       refresh: 'Refresh',
+      relayout: 'Auto-arrange (top to bottom)',
       autoApprove: 'Auto-approve',
       autoApproveHint: 'When on, agents in this flow auto-approve permission requests instead of waiting',
       duplicateEdge: 'These two nodes are already linked in this direction — click that connection to edit it',

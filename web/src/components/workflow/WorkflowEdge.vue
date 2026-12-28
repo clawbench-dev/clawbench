@@ -27,8 +27,9 @@
  * writes the edges it actually walked (spec 11.2), so a non-traversed edge stays
  * grey — the canvas must never guess which branch "looks" taken.
  *
- * 回边（指回上游 / 自环）不走标准 S 形：源在右边、目标在左边，两个口方向相反，
- * 标准曲线只能折回来压在节点上。回边改成从源节点底部出发的绕行路线，见 edgePath.ts。
+ * 回边（指回上游 / 自环）不走标准 S 形：源在下、目标在上，方向相反，
+ * 标准曲线只能折回来压在节点上。回边改成从源节点底部出发、绕右侧回到目标
+ * 节点顶部的路线，见 edgePath.ts。
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -90,16 +91,18 @@ const pathInfo = computed(() => {
     const sw = s.dimensions?.width ?? 0
     const sh = s.dimensions?.height ?? 0
     const th = tn.dimensions?.height ?? 0
-    if (sw > 0 && sh > 0 && th > 0) {
+    const tw = tn.dimensions?.width ?? 0
+    if (sw > 0 && sh > 0 && th > 0 && tw > 0) {
       return loopPath({
-        // 回边从节点底部中点出发（不从左右句柄走：那两个方向正好相反）。
+        // 竖向布局：回边从源节点底部中点出发，绕到目标节点正上方进入顶部句柄。
         sourceX: s.computedPosition.x + sw / 2,
         sourceY: s.computedPosition.y + sh,
         sourceBottom: s.computedPosition.y + sh,
-        targetX: props.targetX,
-        targetY: props.targetY,
-        targetBottom: tn.computedPosition.y + th,
-        targetLeft: tn.computedPosition.x,
+        sourceRight: s.computedPosition.x + sw,
+        targetX: tn.computedPosition.x + tw / 2,
+        targetY: tn.computedPosition.y,
+        targetTop: tn.computedPosition.y,
+        targetRight: tn.computedPosition.x + tw,
         laneIndex: laneIndex.value,
       })
     }
@@ -115,8 +118,9 @@ const pathInfo = computed(() => {
   })
   return {
     path: d,
-    labelX: px.sourceX + (px.targetX - px.sourceX) / 2 + 16,
-    labelY: px.sourceY + (px.targetY - px.sourceY) / 2,
+    // 竖向布局：标签坐在线的中点上（不再往右偏，左右偏在竖排时会压到线上）。
+    labelX: (px.sourceX + px.targetX) / 2,
+    labelY: (px.sourceY + px.targetY) / 2,
   }
 })
 
