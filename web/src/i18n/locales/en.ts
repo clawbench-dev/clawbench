@@ -2466,6 +2466,8 @@ export default {
     dueToday: 'Today',
     dueTodayTitle: 'Due today',
     dueOverdue: 'Overdue',
+    dueTitleOverdue: 'Due {date} (overdue)',
+    dueTitleToday: 'Due {date} (today)',
     created: 'Created {date}',
     createdTitle: 'Created {time}',
     quote: 'Quote into chat',

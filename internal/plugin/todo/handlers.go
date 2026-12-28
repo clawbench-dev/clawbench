@@ -78,9 +78,9 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 	// scope 缺省 = 项目级（照工作流 / 知识库的新建口径）；global 落 project_id = 0。
 	targetProjectID := projectID
 	if strings.TrimSpace(req.Scope) != "" {
-		pid, err := scopeProjectID(req.Scope, projectID)
-		if err != nil {
-			writeTodoErr(w, r, err)
+		pid, scopeErr := scopeProjectID(req.Scope, projectID)
+		if scopeErr != nil {
+			writeTodoErr(w, r, scopeErr)
 			return
 		}
 		targetProjectID = pid

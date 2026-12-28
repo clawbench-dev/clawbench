@@ -289,8 +289,10 @@ function dueText(todo: TodoItem): string {
 }
 function dueTitle(todo: TodoItem): string {
   const cls = dueClass(todo)
-  const suffix = cls === 'overdue' ? `（${t('todo.dueOverdue')}）` : cls === 'today' ? `（${t('todo.dueTodayTitle')}）` : ''
-  return t('todo.dueTitle', { date: todo.dueDate }) + suffix
+  // 整句走 i18n：括号样式（全角 / 半角）随语言走，不在代码里写死。
+  if (cls === 'overdue') return t('todo.dueTitleOverdue', { date: todo.dueDate })
+  if (cls === 'today') return t('todo.dueTitleToday', { date: todo.dueDate })
+  return t('todo.dueTitle', { date: todo.dueDate })
 }
 /** 创建日期：同一年只写 MM-DD，跨年带年份；完整时间放悬停提示。 */
 function createdLabel(date: string): string {

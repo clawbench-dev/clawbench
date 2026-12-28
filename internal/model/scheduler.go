@@ -96,21 +96,31 @@ type ScheduledTask struct {
 	RunningCount      int                    `json:"runningCount,omitempty"`
 }
 
+// Trigger modes accepted in ScheduledTask.TriggerMode. Single source of truth
+// for the strings: the scheduler validates against them and the plugin package
+// dispatches on them, so a typo in either place is a compile error.
+const (
+	TriggerModeCron    = "cron"
+	TriggerModeEvent   = "event"
+	TriggerModeEmail   = "email"
+	TriggerModeWebhook = "webhook"
+)
+
 // IsEventTriggered reports whether the task runs on forge events rather than a
 // cron schedule.
 func (t *ScheduledTask) IsEventTriggered() bool {
-	return t.TriggerMode == "event"
+	return t.TriggerMode == TriggerModeEvent
 }
 
 // IsEmailTriggered reports whether the task runs when new mail arrives.
 func (t *ScheduledTask) IsEmailTriggered() bool {
-	return t.TriggerMode == "email"
+	return t.TriggerMode == TriggerModeEmail
 }
 
 // IsWebhookTriggered reports whether the task runs when an external caller
 // POSTs to its webhook URL.
 func (t *ScheduledTask) IsWebhookTriggered() bool {
-	return t.TriggerMode == "webhook"
+	return t.TriggerMode == TriggerModeWebhook
 }
 
 // HasEventSource reports whether the task runs on an external event rather than

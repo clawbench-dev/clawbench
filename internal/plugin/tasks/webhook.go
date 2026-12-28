@@ -48,7 +48,7 @@ func ServeTaskWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	task, err := service.GetTaskByWebhookToken(token)
-	if err != nil || task.TriggerMode != "webhook" {
+	if err != nil || task.TriggerMode != model.TriggerModeWebhook {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
@@ -88,7 +88,7 @@ func ServeWebhookTokenRegenerate(w http.ResponseWriter, r *http.Request, taskID 
 		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 		return
 	}
-	if task.TriggerMode != "webhook" {
+	if task.TriggerMode != model.TriggerModeWebhook {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTriggerModeInvalid")
 		return
 	}

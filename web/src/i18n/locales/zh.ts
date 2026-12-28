@@ -2488,6 +2488,8 @@ export default {
     dueToday: '今天',
     dueTodayTitle: '今天到期',
     dueOverdue: '已过期',
+    dueTitleOverdue: '截止日期 {date}（已过期）',
+    dueTitleToday: '截止日期 {date}（今天到期）',
     created: '{date} 创建',
     createdTitle: '创建于 {time}',
     quote: '引用到对话',
