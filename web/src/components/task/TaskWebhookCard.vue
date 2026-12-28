@@ -62,7 +62,7 @@ const webhookUrl = computed(() => {
 .webhook-url {
   display: block;
   word-break: break-all;
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--font-size-xs, 11px);
 }
 .webhook-paused-note {
