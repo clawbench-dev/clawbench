@@ -22,7 +22,7 @@ function nextMenuSeq() {
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { computeMenuStyle } from '@/utils/popupMenuPosition'
 import { measureFixedContainingBlock } from '@/utils/fixedPosition'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { pushEscapeLayer } from '@/utils/escapeStack'
 
 /** Disambiguates several menus that may be open at once (nested pickers). */
@@ -376,13 +376,11 @@ onMounted(() => {
 // usage-meter popover that meant the press was consumed by a page-level handler
 // and the popover stayed on screen, i.e. the only way out was tapping elsewhere.
 //
-// Same tier as the dialogs (`PRIORITY_OVERLAY + 1`) rather than a tier above:
-// equal priorities are resolved by registration order, and every one of these
-// surfaces registers when it OPENS — so the tie-break reproduces open order,
-// which is also paint order (`--z-popover` 9999 > `--z-modal` 3000). Hard-coding
-// a higher number would instead let a menu that was already open outrank a
-// dialog raised on top of it.
-const BACK_PRIORITY = PRIORITY_OVERLAY + 1
+// Same tier as the dialogs rather than a tier above: within a tier the newest
+// registration wins, and every one of these surfaces registers when it OPENS —
+// so the tie-break reproduces open order, which is also paint order
+// (`--z-popover` 9999 > `--z-modal` 3000). Putting menus in a tier above would
+// instead let a menu that was already open outrank a dialog raised on top of it.
 let unregisterBack = null
 
 function registerBackHandlerForMenu() {
@@ -391,7 +389,7 @@ function registerBackHandlerForMenu() {
     id: `popup-menu-${instanceSeq}`,
     canGoBack: () => props.show,
     goBack: () => emit('update:show', false),
-    priority: BACK_PRIORITY,
+    tier: 'dialog',
   })
 }
 

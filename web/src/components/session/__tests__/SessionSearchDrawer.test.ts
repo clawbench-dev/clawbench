@@ -79,7 +79,6 @@ vi.mock('@/composables/useMarkdownRenderer.ts', () => ({
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: () => vi.fn(),
-  PRIORITY_OVERLAY: 1000,
 }))
 
 const mockClear = vi.fn()

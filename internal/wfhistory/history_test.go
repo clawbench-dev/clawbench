@@ -137,3 +137,47 @@ func helperCreateWorkflowRunTables(t *testing.T, runSessionID string, nodeSessio
 		require.NoError(t, err)
 	}
 }
+
+// LastNodeSession 取「最后开始的那次节点执行」的会话：按 workflow_run_nodes
+// 自己的执行顺序判（started_at 升序，同秒按插入顺序），不看 chat_history——
+// 最后一步刚建了会话就被取消（一条消息都没有）时，按最后一条消息找会退回上一步。
+func TestLastNodeSession(t *testing.T) {
+	setupDB(t)
+
+	runSid := helperCreateSessionWithType(t, "workflow")
+	step1 := helperCreateSessionWithType(t, "workflow_node")
+	step2 := helperCreateSessionWithType(t, "workflow_node")
+
+	_, err := store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id)
+		 VALUES ('wfr-last', 'wf-1', '{}', 'succeeded', ?)`, runSid)
+	require.NoError(t, err)
+	// 同一秒里的两步：rowid 在后的那条才是「最后开始」的。
+	for i, nsid := range []string{step1, step2} {
+		_, err = store.WriteExec(
+			`INSERT INTO workflow_run_nodes (id, run_id, node_id, status, session_id, started_at)
+			 VALUES (?, 'wfr-last', 'a', 'succeeded', ?, '2026-01-01 10:00:00')`,
+			"wfn-last-"+strconv.Itoa(i), nsid)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, step2, wfhistory.LastNodeSession(runSid))
+
+	// 有 started_at 更晚的：以时间为准，不以插入顺序。
+	step3 := helperCreateSessionWithType(t, "workflow_node")
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, status, session_id, started_at)
+		 VALUES ('wfn-last-early', 'wfr-last', 'a', 'succeeded', ?, '2026-01-01 09:00:00')`, step3)
+	require.NoError(t, err)
+	assert.Equal(t, step2, wfhistory.LastNodeSession(runSid), "时间更早的行不能顶掉最后一步")
+
+	// 没有会话 id 的节点行（脚本节点）不算。
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, status, session_id, started_at)
+		 VALUES ('wfn-last-script', 'wfr-last', 's', 'succeeded', '', '2026-01-01 11:00:00')`)
+	require.NoError(t, err)
+	assert.Equal(t, step2, wfhistory.LastNodeSession(runSid), "空 session_id 的行不能选中")
+
+	// 空运行会话 id / 不存在的运行：返回空串，不报错。
+	assert.Equal(t, "", wfhistory.LastNodeSession(""))
+	assert.Equal(t, "", wfhistory.LastNodeSession("no-such-run-session"))
+}

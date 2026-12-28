@@ -54,7 +54,7 @@
 import { ref, watch, nextTick, computed, onBeforeUnmount } from 'vue'
 import { X } from 'lucide-vue-next'
 import i18n from '@/i18n'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { pushEscapeLayer } from '@/utils/escapeStack'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
@@ -118,13 +118,11 @@ let releaseEscape = null
 // the web edge-swipe gesture (both dispatch `clawbench-back-press`) close this
 // dialog instead of falling through to a page-level handler / app exit.
 //
-// Priority is `PRIORITY_OVERLAY + 1`: dialogs paint above every BottomSheet
-// drawer (z-index 2100/2500 vs the 1000 band; drawers rank at
-// `PRIORITY_OVERLAY + seq*0.001` ≤ 1000.049), so a dialog opened from inside a
-// drawer must win the back press. A consumer that must intercept back BEFORE
-// the dialog closes (e.g. block dismissal during an in-flight submit) registers
-// its own handler at a still-higher priority.
-const BACK_PRIORITY = PRIORITY_OVERLAY + 1
+// Dialogs are the `dialog` tier: they paint above every BottomSheet drawer
+// (z-index 2100/2500 vs the 1000 band), so a dialog opened from inside a drawer
+// wins the back press. A consumer that must intercept back BEFORE the dialog
+// closes (e.g. block dismissal during an in-flight submit) registers in the
+// same tier with a `rank`.
 
 function registerBack() {
   if (unregisterBack) return
@@ -132,7 +130,7 @@ function registerBack() {
     id: 'modal-dialog',
     canGoBack: () => dialogOpen.value && !leaving.value,
     goBack: () => handleClose(),
-    priority: BACK_PRIORITY,
+    tier: 'dialog',
   })
 }
 

@@ -1,11 +1,11 @@
 import { ref, computed, type ComputedRef } from 'vue'
 import type { FileScrollEntry } from '@/utils/fileScrollCache'
+import type { NavigationSurface } from './navigationSurfaces'
 
-// `terminal` is a jump source: the terminal toolbar can open the shell's current
-// directory in the file manager, and Back must return to the terminal. It needs
-// no SURFACE_TAB entry — surfaceToTab() already resolves it through PANEL_TABS,
-// which lists every panel tab id (terminal included).
-export type NavigationSurface = 'chat' | 'task' | 'file' | 'browse' | 'history' | 'forge' | 'terminal' | 'settings' | 'proxy' | 'notifications' | 'live' | 'share' | 'app' | 'selfimprove'
+// The surface table lives in navigationSurfaces.ts (one row per jumpable
+// place). Re-exported here because every caller already imports its types
+// from this module.
+export type { NavigationSurface }
 
 export interface NavigationOrigin {
   surface: NavigationSurface
@@ -81,70 +81,10 @@ export function resolveJumpOriginTab(
 }
 
 /**
- * Surfaces and tab ids overlap in spelling but never in meaning: a surface
- * describes where a jump came from (`task`, `file`), a tab id describes which
- * panel to activate (`tasks`, `view`). They are kept in two separate tables —
- * one table made it easy to add a surface and silently forget the tab it
- * activates.
+ * The surface → tab mapping lives in navigationSurfaces.ts (one table, one row
+ * per surface). Re-exported so existing callers keep their import.
  */
-const SURFACE_TAB = new Map<NavigationSurface, string>([
-  ['chat', 'chat'],
-  ['task', 'tasks'],
-  ['file', 'view'],
-  ['browse', 'browse'],
-  ['history', 'history'],
-  ['forge', 'forge'],
-  // The settings drawer is a dock tab, so a jump issued from it can record a
-  // return target. Without this entry the origin recorded `activeTab` and Back
-  // landed on whatever panel happened to be behind the drawer.
-  ['settings', 'settings'],
-  // Port mapping is a dock tab too: its header's config button jumps into
-  // settings, and Back must return to the port-mapping panel.
-  ['proxy', 'proxy'],
-  // The notification log is a dock tab, and opening a row jumps to that row's
-  // source. Back must return to the log — without this entry the origin
-  // recorded whatever tab preceded the jump, so the user landed somewhere they
-  // had never been.
-  ['notifications', 'notifications'],
-  // The meeting panel: opening a file/record from its detail must return to
-  // that detail, not to whatever tab happened to precede the jump.
-  ['live', 'live'],
-  // The share centre: its rows open the file/folder/conversation/meeting behind
-  // a link, and Back must land on the share list rather than on an unrelated
-  // panel.
-  ['share', 'share'],
-  // The self-improvement panel: its skill cards open SKILL.md in the viewer,
-  // and Back must land on the skill list rather than on whatever tab preceded
-  // it. The tab id is the dock plugin id, so the map carries it explicitly.
-  ['selfimprove', 'selfimprove'],
-])
-
-/** Tab ids that are already panel identifiers, so they map to themselves. */
-const PANEL_TABS = new Set<string>([
-  'chat',
-  'tasks',
-  'view',
-  'browse',
-  'history',
-  'terminal',
-  'proxy',
-  'stats',
-  'settings',
-  'notifications',
-])
-
-/**
- * Map a navigation surface or panel name to its corresponding tab identifier.
- *
- * Returns `null` for an unknown surface instead of silently falling back to
- * chat — a caller passing a surface we do not know about is a bug, and the
- * fallback used to hide it by dumping the user on an unrelated tab.
- */
-export function surfaceToTab(surface: NavigationSurface | string): string | null {
-  const tab = SURFACE_TAB.get(surface as NavigationSurface)
-  if (tab !== undefined) return tab
-  return PANEL_TABS.has(surface) ? surface : null
-}
+export { surfaceToTab } from './navigationSurfaces'
 
 /** True when both origins describe the same return visit (same surface and tab). */
 export function isSameVisit(a: NavigationOrigin | null, b: NavigationOrigin | null): boolean {

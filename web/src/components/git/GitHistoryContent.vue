@@ -291,7 +291,7 @@ import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
 import { pendingBranch, consumePendingBranchNav } from '@/composables/useBranchNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { useDataRefresh } from '@/composables/useDataRevision'
@@ -733,18 +733,17 @@ function navigateToManage() {
 // Register back handler for git drill-down navigation
 // canGoBack: active tab AND not on the commit list (root view)
 // goBack: pop one level (diff→files in project mode, otherwise →commits)
-useFeatureBackHandler(
-    'git-history',
-    () => props.active && currentView.value !== 'commits',
-    () => {
+usePanelBack('git-history', {
+    active: () => props.active,
+    canGoBack: () => currentView.value !== 'commits',
+    goBack: () => {
         if (currentView.value === 'diff' && props.mode === 'project') {
             drillBack('files')
         } else {
             drillBack('commits')
         }
     },
-    PRIORITY_PAGE,
-)
+})
 
 // GitCommitList manages its own IntersectionObserver lifecycle (created in
 // onMounted, disconnected in onUnmounted), so the parent does not need to

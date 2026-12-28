@@ -34,7 +34,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useUpgrade } from '@/composables/useUpgrade'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 
 const { t } = useI18n()
@@ -78,7 +78,7 @@ watch(visible, (v) => {
       id: 'upgrade-prompt',
       canGoBack: () => visible.value,
       goBack: () => dismiss(),
-      priority: PRIORITY_OVERLAY,
+      tier: 'dialog',
     })
   } else if (unregisterBack) {
     unregisterBack()

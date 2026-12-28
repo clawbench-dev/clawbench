@@ -7,7 +7,6 @@ import { createI18n } from 'vue-i18n'
 const mockRegisterBackHandler = vi.fn((_: unknown) => vi.fn())
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: (arg: unknown) => mockRegisterBackHandler(arg),
-  PRIORITY_OVERLAY: 1000,
 }))
 
 const mockCopyText = vi.fn((_text: string, onSuccess?: () => void) => onSuccess?.())
@@ -167,10 +166,10 @@ describe('TaskCreateHintDialog', () => {
   })
 
   describe('back handler', () => {
-    it('registers an overlay-priority handler while open', () => {
+    it('registers an overlay-tier handler while open', () => {
       mountDialog()
       expect(mockRegisterBackHandler).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'task-create-hint', priority: 1000 }),
+        expect.objectContaining({ id: 'task-create-hint', tier: 'dialog' }),
       )
     })
 

@@ -90,7 +90,7 @@ import { useI18n } from 'vue-i18n'
 import { PackagePlus } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
 import { useAgentInstall, type AgentInstallResponse } from '@/composables/useAgentInstall'
@@ -171,7 +171,7 @@ onMounted(() => {
     // still returned true would swallow the back key on the new tab.
     canGoBack: () => panelActive.value,
     goBack: () => emit('close'),
-    priority: PRIORITY_OVERLAY,
+    tier: 'dialog',
   })
 })
 

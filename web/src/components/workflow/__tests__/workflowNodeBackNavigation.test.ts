@@ -13,8 +13,10 @@ describe('workflow drill-down back navigation', () => {
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
   it('canvas back handler is registered only while the canvas (drill-down) is open', () => {
-    expect(tab).toMatch(/useFeatureBackHandler\(/)
-    expect(tab).toMatch(/useFeatureBackHandler\(\s*'workflow',\s*\(\) => props\.active && \(!!editing\.value \|\| !!snapshotRunId\.value\),/)
+    // usePanelBack folds the visibility check in, so `active` is a separate
+    // callback rather than being hand-written into the predicate.
+    expect(tab).toMatch(/usePanelBack\(/)
+    expect(tab).toMatch(/usePanelBack\('workflow',\s*\{[\s\S]*?active: \(\) => props\.active,[\s\S]*?canGoBack: \(\) => !!editing\.value \|\| !!snapshotRunId\.value,/)
   })
 
   it('canvas back reuses requestBack (the unsaved-changes guard), not a second leave path', () => {
@@ -25,10 +27,17 @@ describe('workflow drill-down back navigation', () => {
   })
 
   it('node chat view registers back to the overview only while it is showing', () => {
-    expect(chat).toMatch(/useFeatureBackHandler\(\s*'workflow-node',\s*\(\) => props\.keyboardActive && isWorkflowSession\.value && !!workflowNode\.value,/)
+    expect(chat).toMatch(/usePanelBack\('workflow-node',\s*\{[\s\S]*?active: \(\) => props\.keyboardActive,[\s\S]*?canGoBack: \(\) => isWorkflowSession\.value && !!workflowNode\.value,/)
   })
 
   it('node back closes the node view through the existing handler', () => {
-    expect(chat).toMatch(/useFeatureBackHandler\([\s\S]{0,300}?closeWorkflowNode\(\)/)
+    expect(chat).toMatch(/usePanelBack\('workflow-node'[\s\S]{0,300}?closeWorkflowNode\(\)/)
+  })
+
+  it('the canvas check list answers the back press before the canvas leaves', () => {
+    // The list floats over the canvas with its own backdrop. Without a handler
+    // the press ran requestBack() and raised the leave-confirmation while the
+    // list was still on screen.
+    expect(canvas).toMatch(/registerBackHandler\(\{\s*id: 'workflow-issues',[\s\S]*?tier: 'inFlow',/)
   })
 })

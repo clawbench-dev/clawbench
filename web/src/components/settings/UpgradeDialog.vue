@@ -153,7 +153,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useUpgrade, ERR_INSTALL_DIR_NOT_WRITABLE, ERR_SELF_PATH_UNRESOLVED, ERR_RESTART_FAILED, ERR_UNVERIFIED_NOT_CONFIRMED } from '@/composables/useUpgrade'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import '@/assets/modal-footer-btn.css'
 
@@ -251,7 +251,7 @@ watch(visible, (v) => {
       id: 'upgrade-dialog',
       canGoBack: () => visible.value && panelActive.value && canClose.value,
       goBack: () => close(),
-      priority: PRIORITY_OVERLAY,
+      tier: 'dialog',
     })
   } else if (unregisterBack) {
     unregisterBack()

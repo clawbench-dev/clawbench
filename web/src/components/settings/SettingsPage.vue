@@ -56,7 +56,7 @@ import '@/assets/modal-footer-btn.css'
 import { useAgents } from '@/composables/useAgents'
 import { useHarnesses } from '@/composables/useHarnesses'
 import { useDialog } from '@/composables/useDialog'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { isSubPageRoute, getSubPageTitleKey, serverFieldToLabelKey } from './settingsFieldMap'
 import { dockCategoryTitleKey } from '@/composables/dockPluginRuntime'
 import { useHostApps } from '@/composables/useHostApps'
@@ -164,13 +164,12 @@ async function handleCrumbNavigate(depth: number) {
   truncateNav(depth)
 }
 
-// Register back handler for settings navigation
-useFeatureBackHandler(
-  'settings',
-  () => !!props.active && navStack.value.length > 0,
-  () => handleBack(),
-  PRIORITY_PAGE,
-)
+// Drill-down back for the settings nav stack.
+usePanelBack('settings', {
+  active: () => !!props.active,
+  canGoBack: () => navStack.value.length > 0,
+  goBack: () => handleBack(),
+})
 
 /**
  * Human-readable label for one nav-stack entry.

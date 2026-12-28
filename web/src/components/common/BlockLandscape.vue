@@ -76,7 +76,7 @@ import {
 } from '@/composables/useBlockLandscape.ts'
 import { gt } from '@/composables/useLocale'
 import { usePlatformDetect } from '@/composables/usePlatformDetect.ts'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 
 /**
  * Clicks on any of these leave the overlay and are replayed onto the original
@@ -398,7 +398,7 @@ watch(state, async (next) => {
       id: 'block-landscape',
       canGoBack: () => state.value !== null,
       goBack: close,
-      priority: PRIORITY_OVERLAY,
+      tier: 'dialog',
     })
     await nextTick()
     closeButton()?.focus({ preventScroll: true })

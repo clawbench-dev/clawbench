@@ -46,6 +46,7 @@ import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import IssuePanel from './IssuePanel.vue'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import WorkflowSnapshotPanel from './WorkflowSnapshotPanel.vue'
 import {
   checkWorkflow,
@@ -755,6 +756,19 @@ function positionIssuePanel() {
   issuePanelTop.value = r.bottom + 4
   issuePanelLeft.value = Math.max(8, Math.min(r.right - 280, window.innerWidth - 288))
 }
+
+/**
+ * The "check" list floats over the canvas with its own backdrop, so a back
+ * press must dismiss it before anything else — the canvas's own back (the
+ * leave-confirmation in requestBack) would otherwise fire while the list is
+ * still on screen. In the `inFlow` tier: below any drawer, above the page.
+ */
+registerBackHandler({
+  id: 'workflow-issues',
+  canGoBack: () => panelActive.value && issuesOpen.value,
+  goBack: () => { issuesOpen.value = false },
+  tier: 'inFlow',
+})
 
 async function toggleIssues() {
   if (issuesOpen.value) {

@@ -37,7 +37,6 @@ vi.mock('@/composables/useAgents', () => ({
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: () => () => {},
-  PRIORITY_OVERLAY: 1000,
 }))
 
 vi.mock('@/composables/usePwaInstall', () => ({

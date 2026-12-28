@@ -63,6 +63,30 @@ func NodeSessions(runSessionID string) []string {
 	return out
 }
 
+// LastNodeSession 返回一次运行最后开始的那次节点执行的会话 id（没有返回 ""）。
+//
+// 按 workflow_run_nodes 自己的执行顺序判定（started_at 升序，同一秒按插入
+// 顺序），不看 chat_history：最后一步建了会话却一条消息都没留下（刚建就被
+// 取消）时，按「最后一条消息落在哪条会话」找会退回到上一步。
+func LastNodeSession(runSessionID string) string {
+	if runSessionID == "" || !store.ReadDBReady() {
+		return ""
+	}
+	var sid string
+	err := store.ReadDB().QueryRow(
+		`SELECT n.session_id
+		   FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE r.session_id = ? AND n.session_id != ''
+		  ORDER BY n.started_at DESC, n.rowid DESC LIMIT 1`,
+		runSessionID,
+	).Scan(&sid)
+	if err != nil {
+		return ""
+	}
+	return sid
+}
+
 // IsWorkflowRunSessionWithHistory reports whether sessionID is a workflow RUN
 // session (the only session type whose history is an aggregate).
 func IsWorkflowRunSessionWithHistory(sessionID string) bool {

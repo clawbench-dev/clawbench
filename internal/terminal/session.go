@@ -355,9 +355,13 @@ func (s *Session) Disconnect(conn *websocket.Conn) {
 func (s *Session) HandleInput(data string) error {
 	s.mu.Lock()
 	be := s.be
+	closed := s.closed
 	s.mu.Unlock()
 
-	if be == nil {
+	// A closed session has no backend to write to. `be` is not cleared by
+	// Close (the reaper still holds it), so without this check the answer
+	// depends on whether the dead PTY happens to reject the write.
+	if closed || be == nil {
 		return fmt.Errorf("session not available")
 	}
 
@@ -369,9 +373,13 @@ func (s *Session) HandleInput(data string) error {
 func (s *Session) HandleResize(cols, rows uint16) error {
 	s.mu.Lock()
 	be := s.be
+	closed := s.closed
 	s.mu.Unlock()
 
-	if be == nil {
+	// Same as HandleInput: a closed session refuses outright instead of
+	// relying on the dead PTY's Setsize to fail (it sometimes does not, which
+	// made this answer depend on timing).
+	if closed || be == nil {
 		return fmt.Errorf("session not available")
 	}
 

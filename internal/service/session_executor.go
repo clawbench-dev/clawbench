@@ -1481,7 +1481,7 @@ func (e *SessionExecutor) flushPendingToolCalls() {
 		}
 		inputJSON, _ := json.Marshal(block.Input)
 		if err := UpsertToolCall(
-			e.cfg.StreamingMessageID, e.timelineSID(),
+			e.cfg.StreamingMessageID, e.persistSID(),
 			block.ID, block.Name, inputJSON,
 			block.Output, block.Status, block.Summary, block.Done, block.DurationMs,
 		); err != nil {

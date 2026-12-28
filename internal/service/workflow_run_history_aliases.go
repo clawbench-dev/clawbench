@@ -32,6 +32,12 @@ func WorkflowRunAggregateSessionIDs(runSessionID string) []string {
 	return wfhistory.WorkflowRunAggregateSessionIDs(runSessionID)
 }
 
+// LastWorkflowNodeSession 返回一次运行最后一步的节点会话 id（没有返回 ""）。
+// 定时任务续接用它决定新会话继承谁的专家/模型（见 ContinueFromExecution）。
+func LastWorkflowNodeSession(runSessionID string) string {
+	return wfhistory.LastNodeSession(runSessionID)
+}
+
 // liveStreamSessionInClause / liveStreamSessionArgs 是订阅补发查询的会话清单：
 // 普通会话就是它自己；工作流运行会话还要带上该运行下所有节点会话（流式行写在
 // 节点会话里）。

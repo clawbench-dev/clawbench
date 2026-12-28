@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, VueWrapper } from '@vue/test-utils'
 import { nextTick, ref, h } from 'vue'
-import { handleBackNavigation, canNavigateBack, _resetHandlers, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { handleBackNavigation, canNavigateBack, _resetHandlers } from '@/composables/useBackHandler'
 import { _resetDrawerStack, _drawerStackSnapshot } from '@/utils/drawerStack'
 
 // BottomSheet imports useBackHandler directly — no mock needed for the core logic.

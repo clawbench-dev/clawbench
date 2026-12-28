@@ -480,7 +480,7 @@ import FilterSelect from '@/components/common/FilterSelect.vue'
 import type { MenuSelectOption } from '@/components/common/MenuSelect.vue'
 import { useForgeBinding, forgeDockIconKind, forgeTabTitleKey } from '@/composables/useForgeBinding'
 import { forgeBrandIcon } from '@/components/forge/forgeBrandIcon'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { fetchForgeRemotes, setForgeBinding, deleteForgeBinding, markForgeRead, type ForgeRemote, type ForgePipelineRun, type ForgeItem, ForgeApiError } from '@/utils/forgeApi'
 import { isOfficialForgeHost, isNonOfficialRemote, forgeRepoWebUrl, forgeSyncErrorText } from '@/utils/forgeHost'
 import { useForgeUnread } from '@/composables/useForgeUnread'
@@ -908,15 +908,14 @@ function onOpenItemPipeline(runId: number) {
   openItemDetail('pipeline', 0, runId)
 }
 
-// Register the drill-down back handler so the edge-swipe gesture and the Android
-// hardware back button close the detail view (same contract as tasks/git).
-// Gated on `active` so an inactive tab never intercepts a back press.
-useFeatureBackHandler(
-  'forge',
-  () => props.active && detailOpen.value,
-  () => closeDetail(),
-  PRIORITY_PAGE,
-)
+// The edge-swipe gesture and the Android hardware back button close the detail
+// view (same contract as tasks/git). Gated on `active` so an inactive tab never
+// intercepts a back press.
+usePanelBack('forge', {
+  active: () => props.active,
+  canGoBack: () => detailOpen.value,
+  goBack: () => closeDetail(),
+})
 
 function onListScroll(e: Event) {
   const el = e.target as HTMLElement

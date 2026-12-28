@@ -91,7 +91,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useDialog } from '@/composables/useDialog'
 import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
 import { appLog } from '@/utils/appLog'
 import { isOverlayScopeAttached } from '@/composables/overlayScope'
@@ -164,7 +164,7 @@ watch(() => dlg.state.value.visible, async (v) => {
     id: 'dialog-overlay',
     canGoBack: () => dlg.state.value.visible,
     goBack: () => handleCancel(),
-    priority: PRIORITY_OVERLAY + 1,
+    tier: 'dialog',
   })
 }, { immediate: true })
 

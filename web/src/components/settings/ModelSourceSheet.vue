@@ -1,5 +1,11 @@
 <template>
-  <BottomSheet :open="open" auto @close="emit('close')">
+  <BottomSheet
+    :open="open"
+    auto
+    :back-event="view !== 'options' ? 'back' : undefined"
+    @close="emit('close')"
+    @back="back"
+  >
     <template #header>
       <button
         v-if="view !== 'options'"

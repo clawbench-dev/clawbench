@@ -11,7 +11,9 @@
     :open="open"
     :title="dialogTitle"
     auto
+    :back-event="view !== 'form' ? 'back' : undefined"
     @close="close"
+    @back="view = 'form'"
   >
     <template #header>
       <button
@@ -317,7 +319,6 @@ import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ProviderPresetPicker, { type PresetOption } from './ProviderPresetPicker.vue'
@@ -636,28 +637,6 @@ watch(() => props.justCreated, (created) => {
   if (created) view.value = 'models'
 }, { immediate: true })
 
-// Android back / edge swipe: inside a picker it returns to the form instead of
-// closing the sheet.
-//
-// Priority: BottomSheet registers its own handler at `PRIORITY_OVERLAY +
-// instanceSeq * 0.001` (see drawerStack.ts — the seq is a module-level counter
-// that grows with every drawer mount), so `+ 0.5` outranks this sheet and any
-// drawer opened from inside it, and stays clear of `PRIORITY_OVERLAY + 1` where
-// PopupMenu, DialogOverlay and the remaining ModalDialogs live.
-let unregisterBack: (() => void) | null = null
-watch(() => props.open, (open) => {
-  if (open && !unregisterBack) {
-    unregisterBack = registerBackHandler({
-      id: 'provider-form-view',
-      canGoBack: () => view.value !== 'form',
-      goBack: () => { view.value = 'form' },
-      priority: PRIORITY_OVERLAY + 0.5,
-    })
-  } else if (!open && unregisterBack) {
-    unregisterBack()
-    unregisterBack = null
-  }
-}, { immediate: true })
 
 /** The three protocols are already their own names. */
 function protocolLabel(p: string): string {

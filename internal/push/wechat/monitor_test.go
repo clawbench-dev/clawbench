@@ -41,11 +41,16 @@ func TestMonitor_ExpiredStopsPromptly(t *testing.T) {
 
 	start := time.Now()
 	require.NoError(t, mgr.Start())
-	require.True(t, mgr.isStarted(), "Start must mark the manager running")
 
 	// The whole point: this must finish in seconds, not after the SDK's 1-hour
 	// sleep. A 30-second budget is generous and still fails loudly if the
 	// cancellation is ever removed.
+	//
+	// Note the started flag is NOT asserted right after Start(): the monitor
+	// goroutine can already have hit -14 and retired before this test gets a
+	// turn (it did on Windows CI), so that assertion measured goroutine
+	// scheduling, not the behavior. Waiting for it to go down is what the
+	// guard is about.
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if !mgr.isStarted() {

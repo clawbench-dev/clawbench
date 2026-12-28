@@ -63,11 +63,11 @@ vi.mock('@/composables/useDialog', () => ({
 // The real composable registers this page's back handler; the test drives the
 // handler directly through the captured callback instead of a swipe gesture.
 const { backCallbacks } = vi.hoisted(() => ({ backCallbacks: [] as Array<{ when: () => boolean; run: () => void }> }))
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: (_id: string, when: () => boolean, run: () => void) => {
-    backCallbacks.push({ when, run })
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: (_id: string, options: { active: () => boolean; canGoBack: () => boolean; goBack: () => void }) => {
+    backCallbacks.push({ when: () => options.active() && options.canGoBack(), run: options.goBack })
   },
-  PRIORITY_PAGE: 100,
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/components/settings/settingsFieldMap', () => ({

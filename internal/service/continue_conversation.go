@@ -92,7 +92,7 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 // In production, DB has MaxOpenConns=1 so all writes are serialized through a single
 // connection — this provides the same atomicity guarantee as BEGIN IMMEDIATE without
 // the risk of connection-pool deadlocks in test environments.
-func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocyclo // multi-step session continuation with dedup
+func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocognit,gocyclo // multi-step session continuation with dedup
 	// 1. Get execution info
 	var sourceSessionID string
 	var taskID int64
@@ -151,6 +151,53 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	}
 	if err != nil {
 		return "", false, err
+	}
+
+	// 工作流执行：源会话是运行会话（调度记录，没有正文），正文在各节点会话里。
+	// 续接要把「运行会话 + 它用过的所有节点会话」整套复制成一条普通单聊，身份
+	// 取最后一步的节点会话（agent / model / backend），否则新会话会继承
+	// backend='workflow'、agent_id='' 这种跑不了回合的假配置。
+	//
+	// external_session_id 刻意不继承（与 ForkSession 同一口径）：合并后的时间线
+	// 在 DB 里，外部后端靠 fork 背景注入拿到完整上下文；继承最后一步的 ext id
+	// 只会让 CLI/ACP 看到最后一步，还会和新会话共用那个 ACP 会话（之后「从节点
+	// 重跑」两个 ClawBench 会话会互相写）。
+	isWorkflowRun := IsWorkflowRunSession(sourceSessionID)
+	var workflowSourceIDs []string
+	var lastNodeSessionID string
+	if isWorkflowRun {
+		workflowSourceIDs = WorkflowRunAggregateSessionIDs(sourceSessionID)
+		lastNodeSessionID = LastWorkflowNodeSession(sourceSessionID)
+		if lastNodeSessionID != "" {
+			var lb, la, las, lm string
+			if lerr := store.ReadDB().QueryRow(
+				`SELECT backend, agent_id, agent_source, model FROM chat_sessions WHERE id = ?`,
+				lastNodeSessionID,
+			).Scan(&lb, &la, &las, &lm); lerr == nil {
+				backend, agentID, agentSource, modelName = lb, la, las, lm
+			}
+		}
+		externalSessionID = ""
+		// agent_source 的合法取值只有 default / user；工作流节点会话写的是
+		// "workflow"（惰性脏值），普通单聊不能继承它。
+		if agentSource != AgentSourceDefault && agentSource != AgentSourceUser {
+			agentSource = AgentSourceDefault
+		}
+		// 没有节点会话（运行在第一个节点之前就失败/取消了），或最后一步的
+		// 专家已经不在：退回项目里可见的默认专家。不能留下 backend='workflow'
+		// 这个假后端名（也没有专家可用时就留空，让发送时如实报错）。
+		if agentID == "" || model.GetAgent(agentID) == nil {
+			if def := resolveContinueDefaultAgent(projectPath); def != "" {
+				agentID = def
+				if a := model.GetAgent(def); a != nil {
+					backend = a.Backend
+				}
+				modelName = ""
+			} else {
+				agentID = ""
+				backend = ""
+			}
+		}
 	}
 
 	// 6. Dedup check — if a continued session already exists (even archived), restore it
@@ -215,16 +262,210 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 
 	// 9. Copy chat_history (only streaming=0) and its detail tables.
 	// created_at is deliberately not copied — see copySessionMessages.
+	//
+	// 工作流执行：正文在节点会话里、系统行在运行会话里，按原消息 id（全局递增
+	// = 写入先后）合并成一条时间线复制过来，顺序与运行总览看到的一致。
+	if isWorkflowRun {
+		idMap, err := copyMessagesFromSessions(workflowSourceIDs, newSessionID)
+		if err != nil {
+			discardContinuedSession(newSessionID)
+			return "", false, err
+		}
+		for _, sid := range workflowSourceIDs {
+			if err := copySessionDetailTables(idMap, sid, newSessionID); err != nil {
+				discardContinuedSession(newSessionID)
+				return "", false, err
+			}
+		}
+		// 最后一步的思考深度 / 模式（存在节点会话的 context_state 里）与流程级
+		// 「自动同意审批」跟着走：续接出来的会话要跟最后一步跑的时候同一套配置。
+		if lastNodeSessionID != "" {
+			inheritLastNodeTurnConfig(lastNodeSessionID, newSessionID)
+		}
+		// 复制过来的历史里有每一步的交接卡（普通单聊没有引擎接收），提醒模型
+		// 别再写交接卡——与节点分叉同款提示。
+		SetForkNote(newSessionID, WorkflowRunContinueNote)
+		return newSessionID, false, nil
+	}
+
 	idMap, err := copySessionMessages(sourceSessionID, newSessionID, 0)
 	if err != nil {
+		discardContinuedSession(newSessionID)
 		return "", false, err
 	}
 
 	if err := copySessionDetailTables(idMap, sourceSessionID, newSessionID); err != nil {
+		discardContinuedSession(newSessionID)
 		return "", false, err
 	}
 
 	return newSessionID, false, nil
+}
+
+// WorkflowRunContinueNote is the first-turn note for a session continued from
+// a workflow execution: the copied timeline contains every step's handoff card,
+// and a plain conversation has no engine to consume one.
+const WorkflowRunContinueNote = "[注意：本会话是从一次工作流运行（定时任务的一次执行）续接出来的普通会话，不再属于任何工作流运行。历史里的交接卡都已失效，请不要再输出 handoff 交接卡片（cb-card handoff）或其他工作流调度信号，像普通对话一样回复即可。]"
+
+// resolveContinueDefaultAgent picks the agent a continued session falls back to
+// when the source has none (a workflow run whose node sessions are gone): the
+// configured default if it is usable in this project, else the first enabled
+// agent visible in the project. Mirrors the handler's resolveDefaultAgentForProject
+// (handler cannot be imported from service); disabled agents are skipped because
+// a brand-new conversation on one would refuse the first message.
+func resolveContinueDefaultAgent(projectPath string) string {
+	visible := func(a *model.Agent) bool {
+		if a == nil || a.Disabled {
+			return false
+		}
+		if a.ProjectID == nil {
+			return true
+		}
+		pid, ok, err := store.ProjectIDByPath(projectPath)
+		return err == nil && ok && *a.ProjectID == pid
+	}
+	if def := model.GetDefaultAgentID(); visible(model.GetAgent(def)) {
+		return def
+	}
+	for _, a := range model.GetAgentList() {
+		if visible(a) {
+			return a.ID
+		}
+	}
+	return ""
+}
+
+// inheritLastNodeTurnConfig copies the last node execution's thinking effort /
+// mode pick (and its process-level auto-approve switch) onto the continued
+// session. Usage / tokenRate / fork_context are deliberately NOT copied: they
+// describe the node session's own context window, not the new conversation's.
+func inheritLastNodeTurnConfig(nodeSessionID, newSessionID string) { //nolint:gocyclo // three optional context-state fields, each with its own nil/empty guard
+	var raw string
+	if err := store.ReadDB().QueryRow(
+		`SELECT COALESCE(context_state, '') FROM chat_sessions WHERE id = ?`, nodeSessionID,
+	).Scan(&raw); err != nil || raw == "" {
+		return
+	}
+	var state ContextState
+	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+		return
+	}
+	patches := map[string]string{}
+	if state.Mode != nil && state.Mode.CurrentModeID != "" {
+		if b, merr := json.Marshal(state.Mode); merr == nil {
+			patches["mode"] = string(b)
+		}
+	}
+	if state.ThinkingEffort != nil && state.ThinkingEffort.CurrentID != "" {
+		if b, merr := json.Marshal(state.ThinkingEffort); merr == nil {
+			patches["thinkingEffort"] = string(b)
+		}
+	}
+	if state.ConfigOptions != nil && len(state.ConfigOptions.Values) > 0 {
+		if b, merr := json.Marshal(state.ConfigOptions); merr == nil {
+			patches["configOptions"] = string(b)
+		}
+	}
+	if len(patches) > 0 {
+		PatchContextStateMerge(newSessionID, patches)
+	}
+	var autoApprove int
+	if err := store.ReadDB().QueryRow(
+		`SELECT auto_approve FROM chat_sessions WHERE id = ?`, nodeSessionID,
+	).Scan(&autoApprove); err == nil && autoApprove == 1 {
+		_ = UpdateSessionAutoApprove(newSessionID, true)
+	}
+}
+
+// discardContinuedSession removes a half-built continued session (its row and
+// every copied child row) after a copy failure. Without it the new row keeps
+// its source_session_id, so the dedup check would forever return the broken
+// session and "continue" could never be retried.
+func discardContinuedSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	for _, q := range []string{
+		"DELETE FROM chat_tool_calls WHERE session_id = ?",
+		"DELETE FROM chat_thinking WHERE session_id = ?",
+		"DELETE FROM card_settlements WHERE session_id = ?",
+		"DELETE FROM btw_questions WHERE session_id = ?",
+		"DELETE FROM chat_history WHERE session_id = ?",
+		"DELETE FROM chat_sessions WHERE id = ?",
+	} {
+		if _, err := store.WriteExec(q, sessionID); err != nil {
+			slog.Warn("discard half-built continued session failed",
+				slog.String("session", sessionID), slog.String("query", q), slog.String("err", err.Error()))
+		}
+	}
+}
+
+// copyMessagesFromSessions copies non-streaming messages from SEVERAL sessions
+// (a workflow run session plus its node sessions) into one target session,
+// keeping the original global message-id order. Returns old id → new id.
+//
+// Every source row's agent_id is cleared: node-session messages carry the hidden
+// node session id as their speaker attribution, which resolves to nothing (and
+// is not a group member) inside a plain conversation.
+func copyMessagesFromSessions(sourceSessionIDs []string, newSessionID string) (map[int64]int64, error) {
+	if len(sourceSessionIDs) == 0 {
+		return map[int64]int64{}, nil
+	}
+	type sourceMsg struct {
+		id        int64
+		projectID int64
+		role      string
+		content   string
+		preview   string
+		files     sql.NullString
+		backend   string
+		source    string
+	}
+	var messages []sourceMsg
+	// 按会话 id 分块查询，避免超 SQLite 的绑定变量上限（见 shareIDChunk）。
+	for start := 0; start < len(sourceSessionIDs); start += shareIDChunk {
+		chunk := sourceSessionIDs[start:min(start+shareIDChunk, len(sourceSessionIDs))]
+		args := make([]any, 0, len(chunk))
+		for _, sid := range chunk {
+			args = append(args, sid)
+		}
+		query := "SELECT id, project_id, role, content, preview, files, backend, source FROM chat_history WHERE streaming = 0 AND session_id IN (" + sqlPlaceholders(len(chunk)) + ") ORDER BY id"
+		// 分块读放进闭包，好让 rows 的关闭走 defer（sqlclosecheck）。
+		readErr := func() error {
+			rows, err := store.ReadDB().Query(query, args...)
+			if err != nil {
+				return fmt.Errorf("failed to query source messages: %w", err)
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var m sourceMsg
+				if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.source); err != nil {
+					return fmt.Errorf("failed to scan source message: %w", err)
+				}
+				messages = append(messages, m)
+			}
+			return rows.Err()
+		}()
+		if readErr != nil {
+			return nil, readErr
+		}
+	}
+	// 各块分别按 id 升序，合并后统一排序还原全局写入顺序。
+	sort.Slice(messages, func(i, j int) bool { return messages[i].id < messages[j].id })
+
+	idMap := make(map[int64]int64, len(messages))
+	for _, m := range messages {
+		result, err := store.WriteExec(
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.source,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to copy message %d: %w", m.id, err)
+		}
+		newID, _ := result.LastInsertId()
+		idMap[m.id] = newID
+	}
+	return idMap, nil
 }
 
 // Fork target kinds. A fork may land on a single chat or on a new group; the
@@ -1072,53 +1313,64 @@ func handoffCardIDs(kept map[string]string) []string {
 // the copied messages, read from the source rows idMap maps. A card block
 // without an id cannot be settled (card_settlements is keyed by it) and is
 // skipped.
-func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) {
+func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) { //nolint:gocognit // chunked query + card JSON extraction; splitting would scatter the shared out map
 	ids := make([]int64, 0, len(idMap))
 	for old := range idMap {
 		ids = append(ids, old)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	placeholders := make([]string, 0, len(ids))
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, sourceSessionID)
-	for _, id := range ids {
-		placeholders = append(placeholders, "?")
-		args = append(args, id)
-	}
-	rows, err := store.ReadDB().Query(
-		"SELECT content FROM chat_history WHERE session_id = ? AND id IN ("+strings.Join(placeholders, ",")+")",
-		args...,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query copied messages: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 	out := make(map[string]string)
-	for rows.Next() {
-		var content string
-		if err := rows.Scan(&content); err != nil {
-			return nil, fmt.Errorf("failed to scan copied message: %w", err)
+	// 分块查询：工作流续接时 idMap 覆盖所有节点会话的全部消息，可能上万条。
+	for start := 0; start < len(ids); start += shareIDChunk {
+		chunk := ids[start:min(start+shareIDChunk, len(ids))]
+		placeholders := make([]string, 0, len(chunk))
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, sourceSessionID)
+		for _, id := range chunk {
+			placeholders = append(placeholders, "?")
+			args = append(args, id)
 		}
-		if !strings.Contains(content, `"type":"`+blockTypeCard+`"`) {
-			continue
-		}
-		var doc struct {
-			Blocks []struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"blocks"`
-		}
-		if err := json.Unmarshal([]byte(content), &doc); err != nil {
-			continue
-		}
-		for _, b := range doc.Blocks {
-			if b.Type == blockTypeCard && b.ID != "" {
-				out[b.ID] = b.Name
+		// 分块读放进闭包，好让 rows 的关闭走 defer（sqlclosecheck）。
+		readErr := func() error {
+			rows, err := store.ReadDB().Query(
+				"SELECT content FROM chat_history WHERE session_id = ? AND id IN ("+strings.Join(placeholders, ",")+")",
+				args...,
+			)
+			if err != nil {
+				return fmt.Errorf("failed to query copied messages: %w", err)
 			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var content string
+				if err := rows.Scan(&content); err != nil {
+					return fmt.Errorf("failed to scan copied message: %w", err)
+				}
+				if !strings.Contains(content, `"type":"`+blockTypeCard+`"`) {
+					continue
+				}
+				var doc struct {
+					Blocks []struct {
+						Type string `json:"type"`
+						ID   string `json:"id"`
+						Name string `json:"name"`
+					} `json:"blocks"`
+				}
+				if err := json.Unmarshal([]byte(content), &doc); err != nil {
+					continue
+				}
+				for _, b := range doc.Blocks {
+					if b.Type == blockTypeCard && b.ID != "" {
+						out[b.ID] = b.Name
+					}
+				}
+			}
+			return rows.Err()
+		}()
+		if readErr != nil {
+			return nil, readErr
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // copySessionBtwQuestions copies a session's /btw records into its fork,

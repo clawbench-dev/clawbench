@@ -71,7 +71,7 @@ import { useWakeLock } from '@/composables/useWakeLock'
 import { useToast } from '@/composables/useToast'
 import { setHostedMeetingToken, setVisibleMeetingToken } from '@/utils/meetingVisibility'
 import { getNative } from '@/utils/clawbenchNative'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { takeMeetingReturn, takeMeetingCreateReturn, clearMeetingView, type MeetingDetailTab } from '@/composables/useMeetingViewState'
 
 const props = defineProps<{ active?: boolean }>()
@@ -239,16 +239,13 @@ watch(
  * What back must NOT do is END the meeting — that is destructive, and the stage
  * keeps it behind an explicit 结束会议 button.
  */
-const canGoBack = computed(() => !!props.active && view.value !== 'list')
-
-useFeatureBackHandler(
-  'meeting',
-  () => canGoBack.value,
-  () => {
+usePanelBack('meeting', {
+  active: () => !!props.active,
+  canGoBack: () => view.value !== 'list',
+  goBack: () => {
     view.value = 'list'
   },
-  PRIORITY_PAGE,
-)
+})
 
 /**
  * Opening a meeting from a quote's "jump to source".

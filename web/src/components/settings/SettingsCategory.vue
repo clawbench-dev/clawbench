@@ -36,11 +36,14 @@
       :size="detailOverlay.size"
       :auto="detailOverlay.auto"
       :maximized="detailOverlay.maximized"
+      :back-event="detailOverlay.backEvent"
       @close="$emit('dismiss')"
+      @back="onDetailBack"
     >
       <component
         :is="detailOverlay.detailComponent"
         :key="categoryId"
+        ref="detailComponentRef"
         v-bind="detailOverlay.detailProps"
         v-on="detailOverlay.detailOn"
       />
@@ -493,6 +496,13 @@ interface DetailOverlay {
   size: 'narrow' | 'wide'
   auto: boolean
   maximized: boolean
+  /**
+   * Set when the detail component has levels of its own: a back press is
+   * handed to it as this event instead of closing the drawer. Only the entries
+   * that really have levels may set it — the shell is shared with the project
+   * and app detail panes, which have none.
+   */
+  backEvent?: string
 }
 
 /**
@@ -500,6 +510,22 @@ interface DetailOverlay {
  * appcenter:<id>). Agent / Harness detail pages are ordinary drill-down pages
  * (breadcrumb back), so they live in `specialPage` below instead.
  */
+const detailComponentRef = ref<{ backStep?: () => Promise<void>; currentStep?: () => number } | null>(null)
+
+/**
+ * Back inside a detail drawer. The wizard steps back while it has a step to
+ * step back to; at its first step (or for any other detail pane) the press
+ * closes the drawer, exactly like the X button.
+ */
+function onDetailBack() {
+  const wizard = detailComponentRef.value
+  if (wizard?.currentStep && wizard.currentStep() > 0) {
+    void wizard.backStep?.()
+    return
+  }
+  emit('dismiss')
+}
+
 const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null => {
   const id = props.categoryId
   const navigate = (cid: string) => emit('navigate', cid)
@@ -527,6 +553,7 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
       size: 'narrow',
       auto: true,
       maximized: false,
+      backEvent: 'back',
     }
   }
 

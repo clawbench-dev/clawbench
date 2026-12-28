@@ -37,7 +37,7 @@
 import { inject, ref, watch } from 'vue'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { useNavigationContext } from '@/composables/useNavigationContext'
 import type { BackReason } from '@/composables/useNavigationStateMachine'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
@@ -64,15 +64,14 @@ const snapshotRunId = ref<string | null>(null)
 const snapshotWorkflowId = ref<string>('')
 
 // 画布是列表页的下钻页：内滑/安卓返回等同点画布左上角的返回箭头（先过未保存守卫）。
-useFeatureBackHandler(
-  'workflow',
-  () => props.active && (!!editing.value || !!snapshotRunId.value),
-  () => {
+usePanelBack('workflow', {
+  active: () => props.active,
+  canGoBack: () => !!editing.value || !!snapshotRunId.value,
+  goBack: () => {
     if (snapshotRunId.value) void closeSnapshot()
     else void canvasRef.value?.requestBack?.()
   },
-  PRIORITY_PAGE,
-)
+})
 
 function openEditor(id: string) {
   editing.value = id

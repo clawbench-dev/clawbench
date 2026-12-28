@@ -1,21 +1,33 @@
 /**
  * Global back navigation handler for drill-down pages.
  *
- * When the user swipes from the right edge (or presses Android back),
- * each feature can register a "can go back" check and a "go back" action.
+ * When the user swipes from the screen edge (or presses Android back), each
+ * feature can register a "can go back" check and a "go back" action.
  *
- * Handlers are sorted by explicit **priority** (higher = checked first).
- * This makes the dispatch order deterministic regardless of component
- * mount timing, which was the root cause of the file-overlay vs browse
- * back-handler bug.
+ * Handlers are dispatched by **tier**, then by registration order:
  *
- * Priority tiers:
- *   1000  — overlays / modals that must intercept back before anything else
- *   100   — normal drill-down pages (settings, git-history, tasks, browse)
+ *   dialog  — modal dialogs, popup menus, the lightbox
+ *   drawer  — a BottomSheet closing itself
+ *   inFlow  — a panel-level overlay drawn inside the page (file search, TOC)
+ *   page    — a drill-down page (settings, git history, tasks…)
+ *
+ * Within one tier the most recently registered handler wins. Dialogs, menus,
+ * drawers and the lightbox all register when they OPEN and unregister when they
+ * close, so registration order IS open order — which is also paint order. That
+ * is why there is no numeric priority left anywhere: a magic number per
+ * component (and the "outrank the drawer shell by 0.001" arithmetic that used
+ * to live in BottomSheet) was how the stacking order drifted apart from the
+ * back order in the first place.
+ *
+ * `rank` exists for the handful of handlers that register at MOUNT time rather
+ * than on open (the file view's in-flow panels), where registration order says
+ * nothing about which one is on top.
  *
  * If no feature handles back, the system back gesture proceeds normally
  * (which on Android would exit the app).
  */
+
+import { onMounted, onBeforeUnmount } from 'vue'
 
 /**
  * Event the platform (Android `onBackPressed`) and the web edge-swipe gesture
@@ -24,6 +36,22 @@
  */
 export const BACK_PRESS_EVENT = 'clawbench-back-press'
 
+/**
+ * Dispatch tiers, highest first.
+ *
+ * A dialog opened from inside a drawer must win the press (it paints above the
+ * drawer), and an in-flow panel inside a page is only reachable once no drawer
+ * absorbed the press (a drawer's scrim covers it).
+ */
+export type BackTier = 'dialog' | 'drawer' | 'inFlow' | 'page'
+
+const TIER_ORDER: Record<BackTier, number> = {
+    dialog: 4,
+    drawer: 3,
+    inFlow: 2,
+    page: 1,
+}
+
 export type BackHandler = {
     /** Unique ID for the handler (e.g., 'file-overlay', 'browse', 'settings') */
     id: string
@@ -31,28 +59,14 @@ export type BackHandler = {
     canGoBack: () => boolean
     /** Perform the back navigation */
     goBack: () => void
+    /** Dispatch tier — see the file header. */
+    tier: BackTier
     /**
-     * Priority — higher value = checked first.
-     * Use the `PRIORITY_*` constants to pick a tier.
+     * Tie-break inside a tier, for handlers registered at mount time rather
+     * than on open. Higher wins; absent = 0.
      */
-    priority: number
+    rank?: number
 }
-
-/**
- * Overlay-level handlers (file overlay, search drawer, etc.)
- *
- * The band right above this constant is already spoken for: BottomSheet claims
- * `PRIORITY_OVERLAY + instanceSeq * 0.001` (one slot per open drawer, see
- * utils/drawerStack.ts) and ModalDialog / PopupMenu / DialogOverlay sit at
- * `+ 1`. A component inside a drawer that must intercept the back press before
- * the drawer closes therefore uses `+ 0.5` — above every drawer, below every
- * dialog. Registering at bare `PRIORITY_OVERLAY` lands on the same value as the
- * first drawer and is decided by registration order.
- */
-export const PRIORITY_OVERLAY = 1000
-
-/** Normal drill-down page handlers (settings, git-history, tasks, browse) */
-export const PRIORITY_PAGE = 100
 
 const handlers: BackHandler[] = []
 
@@ -77,14 +91,18 @@ export function registerBackHandler(handler: BackHandler): () => void {
  * Attempt to handle a back navigation event.
  * Returns true if a handler consumed the event (navigated back).
  *
- * Iterates handlers by priority (highest first). Among handlers with
- * the same priority, the most recently registered one wins.
+ * Iterates handlers by tier (highest first), then rank, then reverse
+ * registration order — the newest registration wins a tie, so an overlay that
+ * was opened last is closed first.
  */
-export function handleBackNavigation(minPriority = 0): boolean {
+export function handleBackNavigation(minTier: BackTier = 'page'): boolean {
+    const floor = TIER_ORDER[minTier]
     const sorted = handlers
-        .filter(h => h.priority >= minPriority)
+        .filter(h => TIER_ORDER[h.tier] >= floor)
         .map((h, idx) => ({ h, idx }))
-        .sort((a, b) => b.h.priority - a.h.priority || b.idx - a.idx)
+        .sort((a, b) => TIER_ORDER[b.h.tier] - TIER_ORDER[a.h.tier]
+            || (b.h.rank ?? 0) - (a.h.rank ?? 0)
+            || b.idx - a.idx)
 
     for (const { h } of sorted) {
         if (h.canGoBack()) {
@@ -96,20 +114,64 @@ export function handleBackNavigation(minPriority = 0): boolean {
 }
 
 /**
- * Check if any registered handler at or above minPriority can navigate back.
+ * Check if any registered handler at or above minTier can navigate back.
  */
-export function canNavigateBack(minPriority = 0): boolean {
-    return handlers.some(h => h.priority >= minPriority && h.canGoBack())
+export function canNavigateBack(minTier: BackTier = 'page'): boolean {
+    const floor = TIER_ORDER[minTier]
+    return handlers.some(h => TIER_ORDER[h.tier] >= floor && h.canGoBack())
 }
 
-/** Check if any overlay-tier handler (priority >= 1000) can navigate back */
+/** Check if any overlay-tier handler (a dialog, a drawer or an in-flow panel) can navigate back */
 export function canNavigateBackOverlay(): boolean {
-    return canNavigateBack(PRIORITY_OVERLAY)
+    return canNavigateBack('inFlow')
 }
 
 /** Attempt to handle back navigation for overlay-tier handlers */
 export function handleBackNavigationOverlay(): boolean {
-    return handleBackNavigation(PRIORITY_OVERLAY)
+    return handleBackNavigation('inFlow')
+}
+
+export interface PanelBackOptions {
+    /**
+     * Whether this page is the one on screen. Panels are kept alive by v-show,
+     * so a handler that skips this would steal a back press from the visible
+     * tab (or claim one while wide-screen shows another column).
+     */
+    active: () => boolean
+    /** Whether the page has a level to go back to. */
+    canGoBack: () => boolean
+    /** Perform the page's own back action (reuse its back button's). */
+    goBack: () => void
+    /** Tie-break inside the page tier; absent = 0. */
+    rank?: number
+}
+
+/**
+ * Register a drill-down page's back handler.
+ *
+ * `active` is folded into the predicate HERE rather than left to each caller:
+ * the visibility check used to be hand-written into eight components, and
+ * forgetting it is invisible until a hidden tab swallows a swipe.
+ */
+export function usePanelBack(id: string, options: PanelBackOptions) {
+    let unregister: (() => void) | null = null
+
+    onMounted(() => {
+        unregister = registerBackHandler({
+            id,
+            canGoBack: () => options.active() && options.canGoBack(),
+            goBack: options.goBack,
+            tier: 'page',
+            rank: options.rank,
+        })
+    })
+
+    onBeforeUnmount(() => {
+        if (unregister) {
+            unregister()
+            unregister = null
+        }
+    })
 }
 
 // --- Exit confirmation (double-back-to-exit) ---

@@ -1034,4 +1034,60 @@ describe('KnowledgePanel', () => {
     expect(h.toast).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  describe('back press on a narrow panel', () => {
+    // The panel splits only when it is wide enough for two panes. The fixture
+    // reports a wide window, so pin the narrow branch by measurement: jsdom
+    // reports 0×0 for every element, and the panel reads that width on mount.
+    function mountNarrowPanel() {
+      // The panel measures its own width on mount, so the stub has to be in
+      // place BEFORE the component is mounted.
+      const original = HTMLElement.prototype.getBoundingClientRect
+      HTMLElement.prototype.getBoundingClientRect = function () {
+        return { width: 320, height: 600, top: 0, left: 0, right: 320, bottom: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      }
+      try {
+        return mountPanel()
+      } finally {
+        HTMLElement.prototype.getBoundingClientRect = original
+      }
+    }
+
+    it('leaves the collection detail pane before the panel does', async () => {
+      const { handleBackNavigation, _resetHandlers } = await import('@/composables/useBackHandler')
+      _resetHandlers()
+      const wrapper = mountNarrowPanel()
+      await flushPromises()
+
+      await wrapper.find('[data-kb-collection="1"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.kb-main').exists()).toBe(true)
+      // 窄屏判定：面板宽度 320 < 190 + 280 + 1，两个面板挤不下。
+      expect(wrapper.find('.kb-rail').isVisible()).toBe(false)
+
+      expect(handleBackNavigation()).toBe(true)
+      await flushPromises()
+      // Back to the collection list, not out of the app: the document rows are
+      // gone and the collection list is back.
+      expect(wrapper.findAll('[data-kb-doc]')).toHaveLength(0)
+      expect(wrapper.find('[data-kb-collection="1"]').exists()).toBe(true)
+      wrapper.unmount()
+      _resetHandlers()
+    })
+
+    it('stays out of the way in split mode, where both panes are on screen', async () => {
+      const { handleBackNavigation, _resetHandlers } = await import('@/composables/useBackHandler')
+      _resetHandlers()
+      const wrapper = mountPanel()
+      await flushPromises()
+
+      await wrapper.find('[data-kb-collection="1"]').trigger('click')
+      await flushPromises()
+
+      // Split mode: there is no "previous level" to go back to.
+      expect(handleBackNavigation()).toBe(false)
+      wrapper.unmount()
+      _resetHandlers()
+    })
+  })
 })

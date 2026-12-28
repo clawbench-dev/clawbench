@@ -351,6 +351,16 @@ async function goBack() {
   if (step.value > 0) step.value--
 }
 
+/**
+ * Back from the drawer shell (edge swipe / Android back).
+ *
+ * A step back while there is one, otherwise let the caller close the wizard.
+ * Without this the shell's own close fired on every press, which also deleted
+ * the agent row created on entering the last step (see onBeforeUnmount) — the
+ * user only meant to go back one step.
+ */
+defineExpose({ backStep: goBack, currentStep: () => step.value })
+
 /** Step 1 → 2 just advances; 2 → 3 creates the row so the drawers can edit it. */
 async function next() {
   if (!canAdvance.value) return

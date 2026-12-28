@@ -8,20 +8,26 @@ import { readWebFile } from '@/testUtils/readWebFile'
  * selector inside it, then swipe in from the screen edge. One swipe appeared to
  * do nothing; two swipes closed *both* drawers.
  *
- * Root cause: App.vue's overlay-closer list is consulted before the
- * priority-ordered handlers that BottomSheet registers for itself. The list
- * enumerated the session drawer but not the agent selector opened inside it, so
- * the first press closed the *lower* drawer — hidden behind the selector's own
- * scrim, hence "nothing happened" — and the second press then closed the
- * selector. The same shadowing silently disabled every drill-down handler that
- * sits above a listed drawer (git history "back to commits", session-search
- * "back to results").
+ * Root cause: App.vue kept an overlay-closer list that was consulted before the
+ * handlers BottomSheet registers for itself. The list enumerated the session
+ * drawer but not the agent selector opened inside it, so the first press closed
+ * the *lower* drawer — hidden behind the selector's own scrim, hence "nothing
+ * happened" — and the second press then closed the selector. The same shadowing
+ * silently disabled every drill-down handler that sits above a listed drawer.
  *
- * The invariant: no BottomSheet is enumerated in App.vue at all. Drawers are
- * dispatched by BottomSheet's own registration, ranked by instance creation
- * order so the topmost one always wins. What remains in App.vue is split into
- * "above the drawers" (share modal) and "below the drawers" (in-flow panels a
- * drawer's scrim covers), so a press always lands on whatever is topmost.
+ * The invariant, now that back dispatch is tiered (dialog > drawer > inFlow >
+ * page, newest registration first inside a tier):
+ *
+ *  1. no BottomSheet is enumerated in App.vue — every drawer is dispatched by
+ *     its own registration, and within the `drawer` tier registration order IS
+ *     open order, so the topmost drawer always wins;
+ *  2. the few App-root overlays that have no component of their own are
+ *     registered in that same table, carrying the tier that expresses where
+ *     they stack (the share dialog is a `dialog`, the two in-flow file panels
+ *     are `inFlow` — below the drawers, since a drawer's scrim covers them);
+ *  3. BottomSheet itself registers in the `drawer` tier and no longer computes
+ *     a per-instance priority number, so its back order cannot drift from the
+ *     z-index order it already keeps in utils/drawerStack.
  *
  * This asserts on the source because App.vue is a single large component with
  * no mount-level test (same approach as projectSwitchPanelGuard.test.ts).
@@ -37,12 +43,29 @@ function stripComments(src: string): string {
     .replace(/\/\/.*$/gm, '')           // line comments, whole-line or trailing
 }
 
-/** Extract the array literal assigned to `name`, by bracket matching. */
+/**
+ * Extract the array literal assigned to `name`, by bracket matching.
+ *
+ * The declaration may carry a type annotation that itself contains `=` and
+ * `=>` (`const appOverlays: Array<{ open: () => boolean }> = [`), so the
+ * assignment is located by walking the declaration at bracket depth 0 instead
+ * of matching `= [` textually.
+ */
 function arrayLiteral(src: string, name: string): string {
-  const at = src.indexOf(`const ${name} = [`)
-  if (at === -1) throw new Error(`${name} not found`)
-  const open = src.indexOf('[', at)
+  const declAt = src.indexOf(`const ${name}`)
+  if (declAt === -1) throw new Error(`${name} not found`)
   let depth = 0
+  let open = -1
+  for (let i = declAt + `const ${name}`.length; i < src.length; i++) {
+    const ch = src[i]
+    // `=>` inside the type annotation is not a closing angle bracket.
+    const arrow = ch === '>' && src[i - 1] === '='
+    if (ch === '{' || ch === '<' || ch === '(') depth++
+    else if ((ch === '}' || ch === '>' || ch === ')') && !arrow) depth--
+    else if (ch === '[' && depth === 0) { open = i; break }
+  }
+  if (open === -1) throw new Error(`${name}: no array literal`)
+  depth = 0
   for (let i = open; i < src.length; i++) {
     if (src[i] === '[') depth++
     else if (src[i] === ']') {
@@ -70,14 +93,12 @@ function functionBody(src: string, name: string): string {
 }
 
 const code = stripComments(APP_VUE)
-const above = arrayLiteral(code, 'overlayClosersAboveDrawers')
-const below = arrayLiteral(code, 'overlayClosersBelowDrawers')
+const appOverlays = arrayLiteral(code, 'appOverlays')
 
 /**
- * Each entry is a BottomSheet that registers its own priority handler in
- * BottomSheet.vue. Enumerating any of them reintroduces the bug: the list is
- * consulted first and closes by array position rather than by which drawer is
- * actually on top.
+ * Each entry is a BottomSheet that registers its own handler in BottomSheet.vue.
+ * Enumerating any of them reintroduces the bug: the list is consulted first and
+ * closes by array position rather than by which drawer is actually on top.
  */
 const bottomSheetDrawers: Array<[string, string]> = [
   ['session drawer', 'sessionDrawer'],
@@ -91,74 +112,71 @@ const bottomSheetDrawers: Array<[string, string]> = [
 describe('no BottomSheet drawer is enumerated in App.vue', () => {
   for (const [label, identifier] of bottomSheetDrawers) {
     it(`leaves the ${label} to its own registration`, () => {
-      expect(above, `${identifier} must not be in the above-drawers list`).not.toContain(identifier)
-      expect(below, `${identifier} must not be in the below-drawers list`).not.toContain(identifier)
+      expect(appOverlays, `${identifier} must not be in the app overlay list`).not.toContain(identifier)
     })
   }
 
-  it('does not close the narrow-screen TOC drawer from either list', () => {
+  it('does not close the narrow-screen TOC drawer from the list', () => {
     // TocDrawer is a BottomSheet: closing it here would shadow its registration
     // exactly like the reported bug.
-    expect(above).not.toContain('tocDrawer')
-    expect(below).not.toContain('tocDrawer')
+    expect(appOverlays).not.toContain('tocDrawer')
   })
 
   it('does not reference the session drawer through sessionIdentity', () => {
     // The original bug enumerated it as
     // `sessionIdentity.sessionDrawer.effectiveOpen.value`.
-    expect(above).not.toContain('sessionIdentity')
-    expect(below).not.toContain('sessionIdentity')
+    expect(appOverlays).not.toContain('sessionIdentity')
   })
 })
 
-describe('what remains is layered around the drawers', () => {
-  it('keeps the share modal above the drawers', () => {
-    // ModalDialog renders at z-index 2500, over the BottomSheet scrim (1000),
-    // so it must absorb the press before any drawer.
-    expect(above).toContain('shareLinkOpen')
+describe('what remains carries the tier that expresses where it stacks', () => {
+  it('registers the share modal as a dialog', () => {
+    // ShareLinkDialog is a ModalDialog (z-index 2500, over the BottomSheet
+    // scrim at 1000), so it must absorb the press before any drawer.
+    expect(appOverlays).toContain('shareLinkOpen')
+    expect(appOverlays).toMatch(/shareLinkOpen[\s\S]*?tier:\s*'dialog'/)
   })
 
-  it('keeps the in-flow file panels below the drawers', () => {
+  it('registers the in-flow file panels in the inFlow tier', () => {
     // The inline search bar / TOC dock live inside the file view content and
     // are covered by an open drawer's scrim. Closing them first would be the
     // same "swipe once does nothing" symptom.
-    expect(below).toContain('viewSearchActive')
-    expect(below).toContain('tocDockPref')
+    expect(appOverlays).toContain('viewSearchActive')
+    expect(appOverlays).toContain('tocDockPref')
+    expect(appOverlays).toMatch(/viewSearchActive[\s\S]*?tier:\s*'inFlow'/)
+    expect(appOverlays).toMatch(/tocDockPref[\s\S]*?tier:\s*'inFlow'/)
   })
 
   it('selects the TOC dock branch only on wide screens', () => {
     // `effectiveTocOpen` is true for both the dock (wide) and the TocDrawer
     // (narrow). Without the isWideScreen guard, closing here would also fire on
     // narrow screens and shadow the TocDrawer's own registration.
-    expect(below).toContain('isWideScreen.value')
+    expect(appOverlays).toContain('isWideScreen.value')
+  })
+
+  it('registers every entry through the shared back-handler table', () => {
+    // One table decides the order — no second dispatch path in App.vue.
+    const body = functionBody(code, 'registerAppOverlays')
+    expect(body).toContain('registerBackHandler')
+    expect(body).toContain('tier:')
   })
 })
 
-describe('the drawer dispatch sits between the two layers', () => {
-  it('hasTopmostOverlay checks above, then drawers, then below', () => {
-    const body = functionBody(code, 'hasTopmostOverlay')
-    const aboveAt = body.indexOf('overlayClosersAboveDrawers')
-    const drawersAt = body.indexOf('canNavigateBackOverlay()')
-    const belowAt = body.indexOf('overlayClosersBelowDrawers')
-    expect(aboveAt, 'above-drawers check missing').toBeGreaterThan(-1)
-    expect(drawersAt, 'registered drawer check missing').toBeGreaterThan(-1)
-    expect(belowAt, 'below-drawers check missing').toBeGreaterThan(-1)
-    // A drawer's scrim covers the in-flow panels, so the drawer check must come
-    // first or the press would close something the user cannot even see.
-    expect(aboveAt).toBeLessThan(drawersAt)
-    expect(drawersAt).toBeLessThan(belowAt)
+describe('App.vue no longer dispatches overlays itself', () => {
+  it('hands the overlay question to the registry', () => {
+    // hasTopmostOverlay / closeTopmostOverlay used to walk the two hand-written
+    // arrays. They now answer from the registry alone, so there is one order
+    // instead of two that can disagree.
+    expect(code).not.toContain('overlayClosersAboveDrawers')
+    expect(code).not.toContain('overlayClosersBelowDrawers')
+    expect(code).not.toMatch(/function hasTopmostOverlay\(/)
+    expect(code).not.toMatch(/function closeTopmostOverlay\(/)
+    expect(code).toContain('hasTopmostOverlay: canNavigateBackOverlay')
+    expect(code).toContain('closeTopmostOverlay: handleBackNavigationOverlay')
   })
 
-  it('closeTopmostOverlay closes in the same order it probes', () => {
-    const body = functionBody(code, 'closeTopmostOverlay')
-    const aboveAt = body.indexOf('overlayClosersAboveDrawers')
-    const drawersAt = body.indexOf('handleBackNavigationOverlay()')
-    const belowAt = body.indexOf('overlayClosersBelowDrawers')
-    expect(aboveAt).toBeGreaterThan(-1)
-    expect(drawersAt, 'must fall through to the priority dispatch').toBeGreaterThan(-1)
-    expect(belowAt).toBeGreaterThan(-1)
-    expect(aboveAt).toBeLessThan(drawersAt)
-    expect(drawersAt).toBeLessThan(belowAt)
+  it('unregisters the app overlays on teardown', () => {
+    expect(code).toContain('unregisterAppOverlayHandlers()')
   })
 })
 
@@ -183,12 +201,14 @@ describe('the drawers the scope rule assumes really are BottomSheet-backed', () 
     })
   }
 
-  it('BottomSheet registers a back handler ordered by instance sequence', () => {
+  it('BottomSheet registers in the drawer tier', () => {
     const src = readWebFile('src/components/common/BottomSheet.vue')
     // The ranking is what makes "topmost drawer wins" work; the scope rule
     // depends on it, so guard the mechanism itself.
     expect(src).toContain('registerDrawerBackHandler')
-    expect(src).toContain('instanceSeq')
-    expect(src).toContain('PRIORITY_OVERLAY')
+    expect(src).toContain("tier: 'drawer'")
+    // The per-instance priority number is gone: registration order (which is
+    // open order) decides inside the tier, matching utils/drawerStack.
+    expect(src).not.toContain('PRIORITY_OVERLAY')
   })
 })

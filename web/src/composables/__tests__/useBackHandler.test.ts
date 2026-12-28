@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { registerBackHandler, handleBackNavigation, canNavigateBack, canNavigateBackOverlay, handleBackNavigationOverlay, _resetHandlers, _resetExitConfirm, requestExitConfirm, PRIORITY_OVERLAY, PRIORITY_PAGE } from '../useBackHandler'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { registerBackHandler, handleBackNavigation, canNavigateBack, canNavigateBackOverlay, handleBackNavigationOverlay, _resetHandlers, _resetExitConfirm, requestExitConfirm } from '../useBackHandler'
 
 describe('useBackHandler', () => {
     beforeEach(() => {
@@ -20,13 +20,13 @@ describe('useBackHandler', () => {
             id: 'test1',
             canGoBack: () => false,
             goBack: goBack1,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
         const unregister2 = registerBackHandler({
             id: 'test2',
             canGoBack: () => true,
             goBack: goBack2,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         const result = handleBackNavigation()
@@ -44,7 +44,7 @@ describe('useBackHandler', () => {
             id: 'test',
             canGoBack: () => false,
             goBack,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         expect(handleBackNavigation()).toBe(false)
@@ -58,7 +58,7 @@ describe('useBackHandler', () => {
             id: 'test',
             canGoBack: () => true,
             goBack: vi.fn(),
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         expect(canNavigateBack()).toBe(true)
@@ -66,34 +66,33 @@ describe('useBackHandler', () => {
         expect(canNavigateBack()).toBe(false)
     })
 
-    it('dispatches by priority — higher priority wins regardless of registration order', () => {
+    it('dispatches by tier — a dialog wins regardless of registration order', () => {
         const pageGoBack = vi.fn()
-        const overlayGoBack = vi.fn()
+        const dialogGoBack = vi.fn()
 
-        // Register overlay AFTER page (simulates the browse-mounts-later bug)
+        // Register the dialog AFTER the page (simulates the browse-mounts-later bug)
         const unregPage = registerBackHandler({
             id: 'page',
             canGoBack: () => true,
             goBack: pageGoBack,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
-        const unregOverlay = registerBackHandler({
-            id: 'overlay',
+        const unregDialog = registerBackHandler({
+            id: 'dialog',
             canGoBack: () => true,
-            goBack: overlayGoBack,
-            priority: PRIORITY_OVERLAY,
+            goBack: dialogGoBack,
+            tier: 'dialog',
         })
 
         handleBackNavigation()
-        // overlay (1000) beats page (100) even though page was registered first
-        expect(overlayGoBack).toHaveBeenCalledTimes(1)
+        expect(dialogGoBack).toHaveBeenCalledTimes(1)
         expect(pageGoBack).not.toHaveBeenCalled()
 
         unregPage()
-        unregOverlay()
+        unregDialog()
     })
 
-    it('among same priority, last registered wins', () => {
+    it('among handlers in the same tier, the last registered wins', () => {
         const goBack1 = vi.fn()
         const goBack2 = vi.fn()
 
@@ -101,13 +100,13 @@ describe('useBackHandler', () => {
             id: 'test1',
             canGoBack: () => true,
             goBack: goBack1,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
         const unreg2 = registerBackHandler({
             id: 'test2',
             canGoBack: () => true,
             goBack: goBack2,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         handleBackNavigation()
@@ -118,18 +117,63 @@ describe('useBackHandler', () => {
         unreg2()
     })
 
+    it('orders the tiers dialog > drawer > inFlow > page', () => {
+        const order: string[] = []
+        // Each handler reports "can go back" exactly once, so the four presses
+        // peel the four tiers one by one instead of re-hitting the top one.
+        const spent = new Set<string>()
+        const reg = (id: string, tier: 'dialog' | 'drawer' | 'inFlow' | 'page') => registerBackHandler({
+            id,
+            canGoBack: () => !spent.has(id),
+            goBack: () => { spent.add(id); order.push(id) },
+            tier,
+        })
+        // Registered in ascending tier order, so registration order cannot
+        // explain the result — only the tiers can.
+        const unregs = [reg('page', 'page'), reg('inFlow', 'inFlow'), reg('drawer', 'drawer'), reg('dialog', 'dialog')]
+
+        for (let i = 0; i < 4; i++) handleBackNavigation()
+        expect(order).toEqual(['dialog', 'drawer', 'inFlow', 'page'])
+        unregs.forEach(u => u())
+    })
+
+    it('rank breaks a tie inside one tier before registration order does', () => {
+        const order: string[] = []
+        // Both register at mount time (in-flow panels), so registration order
+        // says nothing about which is on top — rank has to decide.
+        const unregLow = registerBackHandler({
+            id: 'low',
+            canGoBack: () => true,
+            goBack: () => order.push('low'),
+            tier: 'inFlow',
+            rank: 1,
+        })
+        const unregHigh = registerBackHandler({
+            id: 'high',
+            canGoBack: () => true,
+            goBack: () => order.push('high'),
+            tier: 'inFlow',
+            rank: 2,
+        })
+
+        handleBackNavigation()
+        expect(order).toEqual(['high'])
+        unregLow()
+        unregHigh()
+    })
+
     it('canNavigateBack returns true if any handler can go back', () => {
         const unregister1 = registerBackHandler({
             id: 'test1',
             canGoBack: () => false,
             goBack: vi.fn(),
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
         const unregister2 = registerBackHandler({
             id: 'test2',
             canGoBack: () => true,
             goBack: vi.fn(),
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         expect(canNavigateBack()).toBe(true)
@@ -139,25 +183,22 @@ describe('useBackHandler', () => {
     })
 
     it('reproduces and fixes the file-overlay vs browse bug', () => {
-        // Simulate: browse (PRIORITY_PAGE) registered AFTER file-overlay (PRIORITY_OVERLAY)
-        // Both canGoBack = true. Before the fix, browse would win (reverse iteration).
-        // After the fix, file-overlay wins due to higher priority.
+        // browse (page) registers AFTER file-overlay (drawer/inFlow). Before the
+        // tier split, browse would win (reverse iteration); a higher tier wins.
         const browseGoBack = vi.fn()
         const overlayGoBack = vi.fn()
 
-        // file-overlay registered first (App.vue mounts before FileManagerContent)
         const unregOverlay = registerBackHandler({
             id: 'file-overlay',
             canGoBack: () => true,
             goBack: overlayGoBack,
-            priority: PRIORITY_OVERLAY,
+            tier: 'inFlow',
         })
-        // browse registered later (FileManagerContent mounts when user visits browse tab)
         const unregBrowse = registerBackHandler({
             id: 'browse',
             canGoBack: () => true,
             goBack: browseGoBack,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         handleBackNavigation()
@@ -168,28 +209,26 @@ describe('useBackHandler', () => {
         unregBrowse()
     })
 
-    it('canNavigateBack returns true when only a low-priority handler can go back', () => {
+    it('canNavigateBack returns true when only a low-tier handler can go back', () => {
         const overlayGoBack = vi.fn()
         const browseGoBack = vi.fn()
 
-        // Overlay can't go back, but browse can
+        // The overlay cannot go back, but the page can.
         const unregOverlay = registerBackHandler({
             id: 'file-overlay',
             canGoBack: () => false,
             goBack: overlayGoBack,
-            priority: PRIORITY_OVERLAY,
+            tier: 'inFlow',
         })
         const unregBrowse = registerBackHandler({
             id: 'browse',
             canGoBack: () => true,
             goBack: browseGoBack,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
-        // canNavigateBack should still return true
         expect(canNavigateBack()).toBe(true)
 
-        // handleBackNavigation should dispatch to the low-priority browse handler
         handleBackNavigation()
         expect(browseGoBack).toHaveBeenCalledTimes(1)
         expect(overlayGoBack).not.toHaveBeenCalled()
@@ -198,7 +237,7 @@ describe('useBackHandler', () => {
         unregBrowse()
     })
 
-    it('filters handlers by minPriority and supports overlay helpers', () => {
+    it('filters handlers by minTier and supports the overlay helpers', () => {
         const pageGoBack = vi.fn()
         const overlayGoBack = vi.fn()
 
@@ -206,32 +245,32 @@ describe('useBackHandler', () => {
             id: 'page',
             canGoBack: () => true,
             goBack: pageGoBack,
-            priority: PRIORITY_PAGE,
+            tier: 'page',
         })
 
         const unregOverlay = registerBackHandler({
             id: 'overlay',
             canGoBack: () => true,
             goBack: overlayGoBack,
-            priority: PRIORITY_OVERLAY,
+            tier: 'inFlow',
         })
 
         // Overlay check
-        expect(canNavigateBack(PRIORITY_OVERLAY)).toBe(true)
+        expect(canNavigateBack('inFlow')).toBe(true)
         expect(canNavigateBackOverlay()).toBe(true)
         const handledOverlay = handleBackNavigationOverlay()
         expect(handledOverlay).toBe(true)
         expect(overlayGoBack).toHaveBeenCalledTimes(1)
         expect(pageGoBack).not.toHaveBeenCalled()
 
-        // After overlay is un-registered or cannot go back
+        // After the overlay is un-registered or cannot go back
         unregOverlay()
-        expect(canNavigateBack(PRIORITY_OVERLAY)).toBe(false)
+        expect(canNavigateBack('inFlow')).toBe(false)
         expect(canNavigateBackOverlay()).toBe(false)
-        expect(handleBackNavigation(PRIORITY_OVERLAY)).toBe(false)
+        expect(handleBackNavigation('inFlow')).toBe(false)
         expect(handleBackNavigationOverlay()).toBe(false)
 
-        // Page level handler still works with default/0 minPriority
+        // A page-level handler still works with the default tier floor
         expect(canNavigateBack()).toBe(true)
         expect(handleBackNavigation()).toBe(true)
         expect(pageGoBack).toHaveBeenCalledTimes(1)

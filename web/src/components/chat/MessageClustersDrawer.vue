@@ -1,5 +1,12 @@
 <template>
-  <BottomSheet :open="drawer.effectiveOpen.value" auto size="wide" @close="drawer.close()">
+  <BottomSheet
+    :open="drawer.effectiveOpen.value"
+    auto
+    size="wide"
+    :back-event="drillCluster ? 'back' : undefined"
+    @close="drawer.close()"
+    @back="closeDrill"
+  >
     <template #header>
       <!-- ═══ List view ═══ -->
       <template v-if="!drillCluster">
@@ -199,7 +206,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Sparkles as SparklesIcon,
@@ -222,7 +229,6 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import { useMessageClusters, type MessageCluster } from '@/composables/useMessageClusters'
 import { useToast } from '@/composables/useToast'
 import { useTabDrawer } from '@/composables/useTabDrawer'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { formatDuration, formatRelativeTime } from '@/utils/format'
 
 const { t } = useI18n()
@@ -265,17 +271,6 @@ function openDrill(cluster: MessageCluster) {
 function closeDrill() {
   drillCluster.value = null
 }
-
-// Back (Android hardware key / edge swipe) pops one level before closing the
-// sheet. Priority must exceed BottomSheet's own `PRIORITY_OVERLAY + seq*0.001`
-// handler, which registers later and would otherwise win the tie.
-const unregisterDrillBack = registerBackHandler({
-  id: 'message-clusters-drill',
-  priority: PRIORITY_OVERLAY + 1,
-  canGoBack: () => drillCluster.value !== null,
-  goBack: closeDrill,
-})
-onBeforeUnmount(unregisterDrillBack)
 
 // ── Tab binding (useTabDrawer) ──
 // BottomSheet is teleported to <body>, so it survives v-show tab-panel hiding
