@@ -18,6 +18,19 @@
 | 加动画 | [动效](#动效) |
 | **写 CSS 前** | [七条红线](#七条红线先读这节再写-css) |
 | 提 PR 前自检 | [改动检查清单](#改动检查清单) |
+| **看某个组件长什么样 / 怎么用** | [组件样例库](#组件样例库) |
+
+---
+
+## 组件样例库
+
+`web/gallery.html` + `web/src/gallery/` 是一个真组件样例页（Vite 第三个入口，和 `index.html` / `share.html` 并列）：左边按「设计 token / 基础控件 / 弹层浮层 / 数据与外壳」四段导航，页面里渲染的都是 `web/src/components/` 下的**真实组件**，共用同一份全局样式与 36 套主题，右上角可以切主题、拖缩放——改组件后刷新即见，不会出现文档和代码脱节。
+
+- **写新组件 / 改组件前先打开它看一眼**：`./dev-server.sh` 后访问 `/gallery.html`，或构建后直接开 `.clawbench-web/gallery.html`。
+- **公共组件（`components/common/`）全部有可交互样例**；其余 300+ 个业务组件在页面末尾的「全部组件清单」里按目录列出路径（清单由 `import.meta.glob` 在构建期扫出来，永远与磁盘一致）。
+- **新增一个公共组件**：在 `web/src/gallery/liveSamples.ts` 的 `LIVE_COMMON_COMPONENTS` 里加名字，并在 `web/src/gallery/sections/` 某个 section 里加一张 `DemoCard`。漏了会被 `web/src/gallery/__tests__/galleryCoverage.test.ts` 判红。
+- **样例里的中文不进 i18n**：gallery 是给开发者看的文档页，已在 `internal/service/i18n_hardcoded_guard_test.go` 整目录免检。
+- **全局样式清单与 `index.html` + `App.vue` 保持一致**：`web/src/gallery/main.ts` 里的 CSS import 少了哪条，样例里那个组件就会退回浏览器默认外观。
 
 ---
 
