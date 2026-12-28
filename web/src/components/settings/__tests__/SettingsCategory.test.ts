@@ -1374,6 +1374,64 @@ describe('SettingsCategory', () => {
       await drawer.vm.$emit('close')
       expect(wrapper.emitted('dismiss')).toBeTruthy()
     })
+
+    it('hands a back press to the create-agent wizard instead of closing the drawer', async () => {
+      // The wizard has steps of its own: a back press must step back, not
+      // close the drawer (closing it deletes the agent row created on the last
+      // step — the user only meant to go back one step).
+      const BackStub = defineComponent({
+        name: 'BottomSheet',
+        props: ['open', 'title', 'size', 'auto', 'maximized', 'backEvent'],
+        emits: ['close', 'back'],
+        template: '<div v-if="open" class="drawer-stub"><slot /></div>',
+      })
+      const WizardStub = defineComponent({
+        name: 'CreateAgentWizard',
+        props: ['harnessId'],
+        emits: ['created', 'cancel'],
+        setup() {
+          const step = ref(0)
+          return {
+            step,
+            backStep: async () => { if (step.value > 0) step.value -= 1 },
+            currentStep: () => step.value,
+          }
+        },
+        template: '<div data-test="wizard-stub" />',
+      })
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agents:create' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: BackStub,
+            SettingsAgentsIndex: { template: '<div data-test="agents-list" />' },
+            CreateAgentWizard: WizardStub,
+          },
+        },
+      })
+      await flushPromises()
+
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      // The wizard branch is the only one that asks the shell to forward back.
+      expect(drawer.props('backEvent')).toBe('back')
+
+      // Step 0: nothing to step back to, so the drawer closes.
+      await drawer.vm.$emit('back')
+      await flushPromises()
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+
+      // Step 1: the wizard steps back and the drawer stays open.
+      const wizard = wrapper.findComponent({ name: 'CreateAgentWizard' })
+      ;(wizard.vm as unknown as { step: number }).step = 1
+      wrapper.vm.$forceUpdate()
+      await nextTick()
+      const dismissesBefore = wrapper.emitted('dismiss')!.length
+      await drawer.vm.$emit('back')
+      await flushPromises()
+      expect(wrapper.emitted('dismiss')!.length).toBe(dismissesBefore)
+      expect((wizard.vm as unknown as { step: number }).step).toBe(0)
+    })
   })
 
   describe('tts engine drawer', () => {

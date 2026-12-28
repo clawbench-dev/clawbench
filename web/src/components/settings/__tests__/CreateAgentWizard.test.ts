@@ -361,11 +361,13 @@ describe('CreateAgentWizard', () => {
     expect(mockDeleteAgent).toHaveBeenCalledTimes(1)
   })
 
-  it('reports step 0 so the shell closes the drawer instead of stepping back', async () => {
+  it('reports the step it is on, so the shell can decide whether to step back or close', async () => {
     const wrapper = mountWizard({ harnessId: 'claude' })
     await flushPromises()
 
-    // At the first step there is nothing to step back to — the shell closes.
+    // A preselected harness skips the harness step, so the wizard opens on
+    // index 1 — `currentStep() > 0` is what makes SettingsCategory.onDetailBack
+    // step back (matching the visible 「上一步」 button) instead of closing.
     expect((wrapper.vm as any).currentStep()).toBe(1)
   })
 })

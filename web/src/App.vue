@@ -4134,10 +4134,13 @@ async function handleNavigateDir(path: string) {
 // The TOC dock is wide-screen-only: on narrow screens the TOC is a BottomSheet
 // (TocDrawer) and closes through its own registration, so pairing the dock with
 // isWideScreen selects that branch.
-const appOverlays: Array<{ open: () => boolean; close: () => void; tier: BackTier; rank?: number }> = [
-  { open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false }, tier: 'dialog' },
-  { open: () => viewSearchActive.value, close: () => closeViewSearch(), tier: 'inFlow', rank: 2 },
-  { open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close(), tier: 'inFlow', rank: 1 },
+const appOverlays: Array<{ id: string; open: () => boolean; close: () => void; tier: BackTier; rank?: number }> = [
+  { id: 'share-link', open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false }, tier: 'dialog' },
+  // The search bar lives inside the file view, and `viewSearchActive` is not
+  // cleared on a tab switch — without the visibility gate a back press on
+  // another tab would dismiss a search box the user cannot see.
+  { id: 'view-search', open: () => panelIsActive('view') && viewSearchActive.value, close: () => closeViewSearch(), tier: 'inFlow', rank: 2 },
+  { id: 'toc-dock', open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close(), tier: 'inFlow', rank: 1 },
 ]
 
 let unregisterAppOverlays: Array<() => void> = []
@@ -4145,7 +4148,7 @@ let unregisterAppOverlays: Array<() => void> = []
 function registerAppOverlays() {
   for (const overlay of appOverlays) {
     unregisterAppOverlays.push(registerBackHandler({
-      id: `app-overlay-${overlay.tier}-${overlay.rank ?? 0}`,
+      id: `app-overlay-${overlay.id}`,
       canGoBack: () => overlay.open(),
       goBack: () => overlay.close(),
       tier: overlay.tier,

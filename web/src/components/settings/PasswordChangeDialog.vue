@@ -165,6 +165,10 @@ watch(() => props.open, (v) => {
       // in the parent's setup while the shell registers when it opens, so
       // registration order alone would lose the tie and "block close while
       // submitting" would never run.
+      //
+      // rank is compared across the whole tier, not per-drawer-nesting, so this
+      // dialog must not open a drawer of its own — such a drawer (rank 0) would
+      // lose to this handler and the back press would be eaten here.
       tier: 'drawer',
       rank: 1,
     })

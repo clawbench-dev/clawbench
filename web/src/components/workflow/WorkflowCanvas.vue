@@ -663,6 +663,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  unregisterIssuesBack()
   offRunUpdates()
   clearTimeout(snapshotRefreshTimer)
   clearTimeout(fitTimer)
@@ -762,8 +763,12 @@ function positionIssuePanel() {
  * press must dismiss it before anything else — the canvas's own back (the
  * leave-confirmation in requestBack) would otherwise fire while the list is
  * still on screen. In the `inFlow` tier: below any drawer, above the page.
+ *
+ * Unregistered on unmount: the canvas is remounted per workflow / per snapshot
+ * (`:key` in WorkflowTab), and a leaked `inFlow` handler would outrank the
+ * page-level one and swallow a press on a ref nobody is rendering any more.
  */
-registerBackHandler({
+const unregisterIssuesBack = registerBackHandler({
   id: 'workflow-issues',
   canGoBack: () => panelActive.value && issuesOpen.value,
   goBack: () => { issuesOpen.value = false },
