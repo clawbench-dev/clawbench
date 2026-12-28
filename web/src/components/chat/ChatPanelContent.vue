@@ -534,7 +534,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId } from '@/components/workflow/nodeChat'
+import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
@@ -1140,9 +1140,48 @@ function selectWorkflowExecution(nodeId, name, execId) {
 
 function openWorkflowNode(payload) {
   if (!selectWorkflowExecution(payload.nodeId, payload.name, payload.execId || '')) return false
+  resetNodeFollow()
+  // 用当前已知的运行详情给跟随状态起个头：点进来时它正在跑，之后那次刷新
+  // 里变成成功才算「刚交接走」（点进来已经是成功的是回看历史，不跟随）。
+  lastViewedExecStatus = viewedExecOfRun(workflowRun.value, workflowNode.value)?.status ?? ''
   void nextTick(() => scrollBottom(true))
   return true
 }
+
+// ── 节点视图自动跟随：这一步交接到下一步之后，自动跳到下一步的节点界面 ──
+//
+// 状态机在 nodeChat.ts 的 advanceNodeFollow（纯函数、有单测）：正在看的这次
+// 执行从「运行中 / 等你回答」变成「成功」、且它的出边目标已经有了新的执行
+// 记录，就跳到那一步；下一步连着跑完几步就一路跟到底。用户自己点了别的节点
+// / 返回全景时清掉跟随状态，手动回看历史节点不会被拽走。
+//
+// followCompletedExecId 是「刚交接走、还在等下一步开跑」的那次执行 id。
+let followCompletedExecId = ''
+let lastViewedExecStatus = ''
+
+function resetNodeFollow() {
+  followCompletedExecId = ''
+  lastViewedExecStatus = ''
+}
+
+function applyNodeFollow(run) {
+  const node = workflowNode.value
+  if (!run || !node) {
+    resetNodeFollow()
+    return
+  }
+  const res = advanceNodeFollow(run, node, {
+    armedExecId: followCompletedExecId,
+    lastStatus: lastViewedExecStatus,
+  })
+  followCompletedExecId = res.state.armedExecId
+  lastViewedExecStatus = res.state.lastStatus
+  if (!res.next) return
+  workflowNode.value = res.next
+  void nextTick(() => scrollBottom(true))
+}
+
+watch(workflowRun, applyNodeFollow)
 
 /**
  * 会话列表里的工作流行点了一个「正在执行的节点」子行：切到那条运行会话并
@@ -1239,6 +1278,7 @@ function onOpenSnapshot(payload) {
 }
 
 function closeWorkflowNode() {
+  resetNodeFollow()
   workflowNode.value = null
   void nextTick(() => scrollBottom(true))
 }
