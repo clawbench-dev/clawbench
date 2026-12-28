@@ -102,9 +102,9 @@ export default [
     // listener is only open while at least one meeting exists. 0 disables it;
     // a busy port is logged and the meeting falls back to UDP.
     { type: 'item', spec: { labelKey: 'settings.items.liveTCPPort', descriptionKey: 'settings.items.liveTCPPortDesc', key: 'live.tcp_port', type: 'number', source: 'server', min: 0, max: 65535, step: 1, sectionHeader: 'settings.items.meetingTransportSection' } },
-    // 中继服务 (LiveKit). Installation-wide, so it lives here rather than in the
-    // create form: the relay is deployed once and every meeting that opts in
-    // shares it. The item is a placeholder that only opens the card — the form
+    // 媒体转发服务 (LiveKit). Installation-wide, so it lives here rather than in the
+    // create form: the forwarding server is deployed once and every meeting that
+    // opts in shares it. The item is a placeholder that only opens the card — the form
     // is MeetingRelaySetting, because the credential is write-only and the save
     // is a test-then-store action, neither of which the generic row can do.
     { type: 'item', spec: { labelKey: 'settings.items.meetingRelaySection', key: 'meetingRelay', type: 'info', source: 'server', sectionHeader: 'settings.items.meetingRelaySection', cardBody: { load: () => import('@/components/settings/MeetingRelaySetting.vue') } } },

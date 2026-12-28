@@ -429,17 +429,23 @@ describe('MeetingStage tabs', () => {
     }
   })
 
-  it('keeps 听记, 允许成员发言 and 允许成员共享屏幕 in one switch group', async () => {
+  it('keeps the room switches together as the same pills the create form uses', async () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    // User requirement: the three room-level switches read as one decision, so
-    // they sit together instead of being scattered down the form.
-    const group = wrapper.findAll('.meeting-checks')[0]
-    expect(group.find('[data-role="stage-notes"]').exists()).toBe(true)
-    expect(group.find('[data-role="stage-talk"]').exists()).toBe(true)
-    expect(group.find('[data-role="stage-screen-share"]').exists()).toBe(true)
-    expect(wrapper.findAll('.meeting-checks')).toHaveLength(1)
+    // User requirement: the room-level switches read as one decision, so they
+    // sit together instead of being scattered down the form — and the create
+    // form draws the same four as MeetingChip pills in one 会议选项 card.
+    const groups = wrapper.findAll('.meeting-chips')
+    expect(groups).toHaveLength(1)
+    const group = groups[0]
+    expect(group.findAll('.meeting-chip').map((c) => c.attributes('data-role'))).toEqual([
+      'stage-talk',
+      'stage-screen-share',
+      'stage-notes',
+      'stage-shots',
+    ])
+    expect(wrapper.findAll('.meeting-checks')).toHaveLength(0)
   })
 
   it('counts a chat message as unread while another tab is open, and clears it on the chat tab', async () => {

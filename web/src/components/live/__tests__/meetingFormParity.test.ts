@@ -104,16 +104,25 @@ describe('one meeting form language', () => {
     }
   })
 
-  it('heads the link and the room switches like every other section', () => {
-    // 会议管理 opens on the link, and the three room-level switches sit under
-    // their own heading instead of trailing the device grids unlabelled.
+  it('lays both screens out as the same cards: link, picture & sound, meeting options', () => {
+    // 会议管理 opens on the link, then 画面与声音, then the room switches; the
+    // create form is the same three cards (plus 更多设置). Both use the shared
+    // MeetingCard / MeetingChip components, so one screen's card cannot drift
+    // into a flat section list again.
     const stage = sourceOf(STAGE)
     expect(stage).toMatch(
-      /t\('meeting\.create\.link'\)[\s\S]{0,80}?<ShareAddressList/,
+      /<MeetingCard :title="t\('meeting\.create\.link'\)">[\s\S]{0,120}?<ShareAddressList/,
     )
     for (const file of [CREATE, STAGE]) {
-      expect(sourceOf(file), `${file} must head the switches`).toMatch(
-        /t\('meeting\.create\.other'\)[\s\S]{0,120}?class="meeting-checks"/,
+      const src = sourceOf(file)
+      expect(src, `${file} must draw the picture card`).toMatch(
+        /<MeetingCard :title="t\('meeting\.create\.av'\)">/,
+      )
+      expect(src, `${file} must draw the options card`).toMatch(
+        /<MeetingCard :title="t\('meeting\.create\.options'\)">[\s\S]{0,120}?class="meeting-chips"/,
+      )
+      expect(src, `${file} must draw the option pills with the shared chip`).toMatch(
+        /<MeetingChip\b/,
       )
     }
   })
@@ -131,17 +140,11 @@ describe('one meeting form language', () => {
     )
   })
 
-  it('draws the 听记 switch with the shared checkbox row', () => {
+  it('draws 听记 with the shared option pill, not a screen-local checkbox', () => {
+    // The room switches are MeetingChip pills on both screens now; a second
+    // checkbox look on the stage is the drift this file exists to prevent.
     const stage = sourceOf(STAGE)
-    // The notes checkbox must be INSIDE a `meeting-check` label — that is the
-    // whole point of the shared row. A plain `[\s\S]*?` would also be satisfied
-    // by the camera row above it paired with a `stage-notes` that had been moved
-    // out of any label, which is exactly the regression this guards. The
-    // tempered part refuses to cross a `</label>`, so the match only succeeds
-    // when both ends belong to the same element.
-    expect(stage).toMatch(/<label class="meeting-check">(?:(?!<\/label>)[\s\S])*?data-role="stage-notes"/)
-    // The stage-only row language is gone; two checkbox looks on one screen is
-    // the drift this file exists to prevent.
+    expect(stage).toMatch(/<MeetingChip\b[^>]*data-role="stage-notes"/)
     expect(stage).not.toMatch(/class="live-check"/)
     expect(stage).not.toMatch(/class="live-dialog-section"/)
   })

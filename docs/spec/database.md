@@ -705,9 +705,9 @@ UNIQUE：`UNIQUE(token, owner, path, opened_at)`。
 
 索引：`idx_live_note_shots_token(token, at_ms)`。
 
-### live_sfu_config（会议中继配置，单行）
+### live_sfu_config（会议媒体转发配置，单行）
 
-整个安装一份：一个中继地址 + 一对凭据，所有选择中继的会议共用。`id` 恒为 1（`CHECK (id = 1)`）就是「单行」的保证——没有第二行可言。密钥只写不读：接口只回 `hasSecret`，从不回显。
+整个安装一份：一个转发地址 + 一对凭据，所有选择媒体转发的会议共用。`id` 恒为 1（`CHECK (id = 1)`）就是「单行」的保证——没有第二行可言。密钥只写不读：接口只回 `hasSecret`，从不回显。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|

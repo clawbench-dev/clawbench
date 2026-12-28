@@ -348,25 +348,28 @@ describe('MeetingCreate in a browser', () => {
     expect(wrapper.find('[data-source="browser:screen"]').classes()).toContain('capture-source--on')
   })
 
-  it('offers every axis as cards, leaving 听记 and the permissions as checkboxes', async () => {
+  it('offers every axis as pills, and keeps the rare switches as checkboxes in 更多设置', async () => {
     stubCaptureApi(true)
     const wrapper = mountPanel()
     await flushPromises()
 
     // The old form split "what the host sends" under a heading that only
     // repeated the word sound, and put a checkbox above each device list. The
-    // checkboxes are gone: the off state is a card now.
+    // checkboxes are gone: the off state is a pill now.
     expect(wrapper.text()).not.toContain(enMessages.meeting.create.sound)
     expect(wrapper.text()).toContain(enMessages.meeting.create.av)
     expect(wrapper.findAll('[data-role="device-choice"]')).toHaveLength(2)
-    // 听记, key frames, the two audience permissions and the relay are
-    // room-level yes/no questions, not capture sources, so they stay checkboxes.
+    // 听记, 允许成员发言 and 允许成员共享屏幕 are room-level yes/no questions the
+    // host answers every time, so they are pills on the 会议选项 card — not
+    // checkboxes buried under the device lists.
+    expect(
+      wrapper.findAll('.meeting-chip').map((c) => c.attributes('data-role')),
+    ).toEqual(['meeting-allow-talk', 'meeting-allow-member-screen', 'meeting-notes'])
+    // 区分说话人, 关键画面 and 媒体转发 are the rare ones: they live inside the
+    // 更多设置 fold and stay checkbox rows.
     expect(wrapper.findAll('.meeting-check input').map((i) => i.attributes('data-role'))).toEqual([
-      'meeting-notes',
       'meeting-diarize',
       'meeting-shots',
-      'meeting-allow-talk',
-      'meeting-allow-member-screen',
       'meeting-relay',
     ])
   })
@@ -475,11 +478,12 @@ describe('MeetingCreate in a browser', () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    const talk = wrapper.find('[data-role="meeting-allow-talk"]').element as HTMLInputElement
+    const talk = wrapper.find('[data-role="meeting-allow-talk"]')
     const memberScreen = wrapper.find('[data-role="meeting-allow-member-screen"]')
-      .element as HTMLInputElement
-    expect(talk.checked).toBe(true)
-    expect(memberScreen.checked).toBe(true)
+    expect(talk.classes()).toContain('meeting-chip--on')
+    expect(memberScreen.classes()).toContain('meeting-chip--on')
+    expect(talk.attributes('aria-pressed')).toBe('true')
+    expect(memberScreen.attributes('aria-pressed')).toBe('true')
 
     await wrapper.find('[data-role="meeting-nick"]').setValue('Alex')
     await wrapper.find('[data-action="meeting-start"]').trigger('click')
@@ -490,12 +494,15 @@ describe('MeetingCreate in a browser', () => {
     )
   })
 
-  it('sends a permission the host unticked', async () => {
+  it('sends a permission the host switched off', async () => {
     stubCaptureApi(true)
     const wrapper = mountPanel()
     await flushPromises()
 
-    await wrapper.find('[data-role="meeting-allow-member-screen"]').setValue(false)
+    const memberScreen = wrapper.find('[data-role="meeting-allow-member-screen"]')
+    await memberScreen.trigger('click')
+    expect(memberScreen.classes()).not.toContain('meeting-chip--on')
+    expect(memberScreen.attributes('aria-pressed')).toBe('false')
     await wrapper.find('[data-role="meeting-nick"]').setValue('Alex')
     await wrapper.find('[data-action="meeting-start"]').trigger('click')
     await flushPromises()
@@ -649,7 +656,7 @@ describe('MeetingCreate in a browser', () => {
     // camera", and a missing group reads as a question the form forgot to ask.
     const camera = wrapper.find('[data-role="device-choice"][data-kind="video"]')
     expect(camera.exists()).toBe(true)
-    expect(camera.attributes('data-variant')).toBe('tile')
+    expect(camera.find('.device-choice__thumb').exists()).toBe(false)
     // Only the off card. A "system default" for hardware that is not there
     // would be a lie, and there is no list to ask the browser for either.
     expect(camera.findAll('[data-device]').map((c) => c.attributes('data-device'))).toEqual([
@@ -670,26 +677,83 @@ describe('MeetingCreate in a browser', () => {
     )
   })
 
-  // A camera is a picture, so it is drawn with the screens' frames; a
-  // microphone is not, so it keeps the compact row. One decision, one look.
-  it('draws the camera in the same frames as the screens', async () => {
+  // A camera has no thumbnail, so it is a pill like the microphone: an empty
+  // 16:9 frame would promise a preview it cannot draw. The screen is the only
+  // picture choice that keeps frames (it has real stills).
+  it('draws the camera as pills like the microphone', async () => {
     stubCaptureApi(true)
     videoDevices.list = [{ id: 'cam-a', name: 'FaceTime HD' }]
     const wrapper = mountPanel()
     await flushPromises()
 
     const camera = wrapper.find('[data-role="device-choice"][data-kind="video"]')
-    expect(camera.attributes('data-variant')).toBe('tile')
     expect(camera.findAll('[data-device]').map((c) => c.attributes('data-device'))).toEqual([
       '__off__',
       'default',
       'cam-a',
     ])
-    expect(camera.find('.device-choice__thumb').exists()).toBe(true)
+    expect(camera.find('.device-choice__thumb').exists()).toBe(false)
+    // ...and it is the same pill as the microphone, not a second shape.
+    expect(camera.findAll('.device-choice__card').length).toBe(
+      wrapper.findAll('[data-role="device-choice"][data-kind="audio"] .device-choice__card').length,
+    )
+  })
 
-    const mic = wrapper.find('[data-role="device-choice"][data-kind="audio"]')
-    expect(mic.attributes('data-variant')).toBe('row')
-    expect(mic.find('.device-choice__thumb').exists()).toBe(false)
+  // 更多设置 folds the rare options away so the form fits one screen. The
+  // fold must never hide a value the host changed: the heading then carries
+  // 「已自定义 N 项」 and the section opens on demand.
+  it('folds the rare options into 更多设置, closed by default', async () => {
+    stubCaptureApi(true)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const body = wrapper.find('#meeting-more-body')
+    expect(body.exists()).toBe(true)
+    expect(body.attributes('hidden')).toBeDefined()
+    expect(wrapper.find('[data-action="meeting-more-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-role="meeting-more-badge"]').exists()).toBe(false)
+    // The fold holds 区分说话人 / 关键画面 / 分享链接安全 / 媒体转发 / 传输与画面.
+    for (const role of [
+      'meeting-diarize',
+      'meeting-shots',
+      'share-password-input',
+      'share-ttl-input',
+      'meeting-relay',
+      'meeting-transport-tcp',
+      'meeting-priority-latency',
+    ]) {
+      expect(body.find(`[data-role="${role}"]`).exists(), `${role} belongs in 更多设置`).toBe(true)
+    }
+    // ...and the common ones stay outside.
+    for (const role of ['meeting-title', 'meeting-nick', 'meeting-notes', 'meeting-allow-talk']) {
+      expect(body.find(`[data-role="${role}"]`).exists(), `${role} must stay on the form`).toBe(false)
+    }
+
+    await wrapper.find('[data-action="meeting-more-toggle"]').trigger('click')
+    expect(body.attributes('hidden')).toBeUndefined()
+    expect(wrapper.find('[data-action="meeting-more-toggle"]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('counts the values that differ from their defaults on the folded heading', async () => {
+    stubCaptureApi(true)
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.find('[data-action="meeting-more-toggle"]').trigger('click')
+
+    const badge = () => wrapper.find('[data-role="meeting-more-badge"]')
+    expect(badge().exists()).toBe(false)
+
+    // A relay meeting, a share password and a non-default transport: three.
+    await wrapper.find('[data-role="meeting-relay"]').setValue(true)
+    await wrapper.find('[data-role="share-password-input"]').setValue('1234')
+    await wrapper.find('[data-role="meeting-transport-udp"]').setValue(true)
+    expect(badge().text()).toBe('3 customized')
+
+    // Turning them back to the defaults clears the badge.
+    await wrapper.find('[data-role="meeting-relay"]').setValue(false)
+    await wrapper.find('[data-role="share-password-input"]').setValue('')
+    await wrapper.find('[data-role="meeting-transport-tcp"]').setValue(true)
+    expect(badge().exists()).toBe(false)
   })
 
   // A machine with a headset AND a built-in mic has a real choice to make. It

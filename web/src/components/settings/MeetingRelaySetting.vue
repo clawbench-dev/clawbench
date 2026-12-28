@@ -125,11 +125,11 @@
 
 <script setup lang="ts">
 /**
- * 中继服务 (LiveKit) endpoint + credential, in 设置 → 视频会议.
+ * 媒体转发服务 (LiveKit) endpoint + credential, in 设置 → 视频会议.
  *
  * Installation-wide, so it does not belong in the per-meeting create form: the
- * relay is deployed once and every meeting that opts in shares it. The create
- * form keeps only the per-meeting switch.
+ * forwarding server is deployed once and every meeting that opts in shares it.
+ * The create form keeps only the per-meeting switch.
  *
  * The credential is masked: a stored key/secret shows as dots until the eye
  * asks the server for it (same shape as the provider key field). Nothing is

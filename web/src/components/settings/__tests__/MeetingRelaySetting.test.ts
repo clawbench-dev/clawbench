@@ -7,7 +7,7 @@ import { apiGet, apiPatch, apiPost } from '@/utils/api'
 import MeetingRelaySetting from '@/components/settings/MeetingRelaySetting.vue'
 
 /**
- * 中继服务 (LiveKit), now edited in 设置 → 视频会议 instead of the create form.
+ * 媒体转发服务 (LiveKit), now edited in 设置 → 视频会议 instead of the create form.
  *
  * The rules that matter are the ones the move must not lose: the credential is
  * masked and only travels when the eye asks for it, a blank field is not sent
