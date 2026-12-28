@@ -105,7 +105,7 @@ export class StaticBlockCache {
     const suffix = src.slice(-20)
     // `scope` is last so the msgId/blockIdx/text part stays readable in a
     // debugger. Empty scope keeps the historical key shape for callers that
-    // have no rendering inputs to distinguish (e.g. tests, TaskExecDetail).
+    // have no rendering inputs to distinguish (e.g. tests).
     const scopePart = scope ? `-${scope}` : ''
     return `${msgId}-${blockIdx}-${src.length}-${prefix}${suffix}${scopePart}`
   }

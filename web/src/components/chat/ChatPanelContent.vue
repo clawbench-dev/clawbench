@@ -6,6 +6,19 @@
          Also mirrored by a sticky toast (startBusy) for the elapsed counter. -->
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
+    <!-- 只读壳提示条：这条会话不在会话列表里（定时任务的一次执行 / 归档会话）。
+         没有它，用户就不知道自己看到的是什么、怎么回去。 -->
+    <ChatReadOnlyBanner
+      v-if="isReadOnlySession"
+      :mode="identity.currentSessionArchived.value ? 'archived' : 'scheduled'"
+      :task-name="identity.currentSessionTask.value?.taskName || ''"
+      :task-id="identity.currentSessionTask.value?.taskId || 0"
+      :seq="identity.currentSessionTask.value?.seq || 0"
+      :resuming="resumingArchived"
+      @back-to-task="backToTaskFromReadOnly"
+      @resume="resumeArchivedSession"
+    />
+
     <!-- Messages -->
     <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
          wraps the SAME message list, so node speakers render through the ordinary
@@ -17,6 +30,7 @@
       :active="props.active"
       :enabled="isWorkflowSession"
       :node-chat="workflowNode"
+      :read-only="isReadOnlySession"
       @refresh-history="onWorkflowRunStatusChanged"
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
@@ -33,7 +47,9 @@
       :agents="agentsList"
       :currentAgent="currentAgent"
       :isGroupSession="isGroupSession"
-      :hideSessionActions="isWorkflowSession"
+      :hideSessionActions="isWorkflowSession || isReadOnlySession"
+      :readOnly="isReadOnlySession"
+      :allowLocalActions="isReadOnlySession"
       :allowQuote="nodeViewActive"
       :allowFork="nodeViewActive"
       :groupMembers="props.groupMembers"
@@ -96,7 +112,7 @@
     <!-- Plan progress panel. 工作流运行会话不显示：运行有自己的进度条与状态条，
          节点自己的计划 chip 挤在运行底部提示下面，看着像输入框。 -->
     <PlanPanel
-      v-if="!isWorkflowSession"
+      v-if="!isWorkflowSession && !isReadOnlySession"
       :entries="planEntries"
       :collapsed="planCollapsed"
       :has-update="planHasUpdate"
@@ -104,7 +120,7 @@
     />
 
     <!-- Agent Team roster (CodeBuddy teams) -->
-    <TeamPanel />
+    <TeamPanel v-if="!isReadOnlySession" />
 
     <!-- Group member panel: who is speaking RIGHT NOW, who already answered, and
          a one-tap jump to any member's latest reply. Same collapse pattern as
@@ -113,7 +129,7 @@
          Statuses are derived from the rendered messages — no extra backend
          field, so it can never disagree with the bubbles on screen. -->
     <GroupMemberPanel
-      v-if="isGroupSession"
+      v-if="isGroupSession && !isReadOnlySession"
       :session-id="identity.currentSessionId.value"
       :members="props.groupMembers"
       :messages="messages"
@@ -222,8 +238,10 @@
     <RetryNotice :sessionId="identity.currentSessionId.value" :active="loading" />
 
     <!-- Queued messages — kept OUT of the conversation list; shown and managed
-         here, directly above the input. -->
+         here, directly above the input. 只读壳下不渲染：归档会话 / 任务执行会话
+         没有可发消息的入口。 -->
     <ScheduledMessageBar
+      v-if="!isReadOnlySession"
       :messages="scheduledPending"
       :busy="scheduledBusy"
       @cancel="handleScheduledCancel"
@@ -232,6 +250,7 @@
     />
 
     <QueuedMessageBar
+      v-if="!isReadOnlySession"
       :messages="queuedMessages"
       :midTurnSupported="midTurnSupported"
       :busy="pendingActionBusy"
@@ -246,7 +265,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode) && !isReadOnlySession"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="nodeViewActive ? nodeSessionRunning : loading"
@@ -336,7 +355,7 @@
          继续 / 取消运行。查看快照在时间轴顶部，交互式 / 无人值守在顶部状态条，
          待开始的输入在时间轴顶部卡片。 -->
     <WorkflowRunFooter
-      v-if="isWorkflowSession"
+      v-if="isWorkflowSession && !isReadOnlySession"
       :run="workflowRun"
       :node-chat="workflowNode"
       :chat-unread-count="store.state.chatUnreadCount"
@@ -412,6 +431,7 @@
     :toolOutput="toolDetailOverlay.output"
     :toolCallId="toolDetailOverlay.toolCallId"
     :activeCard="toolDetailOverlay.card"
+    :readOnly="isReadOnlySession"
     @close="closeToolDetailOverlay()"
     @file-open="handleFileOpenInOverlay"
     @send-message="handleToolSendMessage"
@@ -490,7 +510,7 @@
   />
 
   <!-- 需确认卡的弹出层：只弹在所属会话里（关闭不等于拒绝，卡片还在等）。 -->
-  <CardDialogOverlay v-if="identity.currentSessionId.value" :session-id="identity.currentSessionId.value" />
+  <CardDialogOverlay v-if="identity.currentSessionId.value && !isReadOnlySession" :session-id="identity.currentSessionId.value" />
 </template>
 
 <script setup>
@@ -515,6 +535,7 @@ import QuoteDetailDrawer from './QuoteDetailDrawer.vue'
 import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
 import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
+import ChatReadOnlyBanner from './ChatReadOnlyBanner.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
 import ScheduledMessageBar from './ScheduledMessageBar.vue'
@@ -553,6 +574,7 @@ import { formatToolOutput } from '@/utils/renderToolDetail.ts'
 import { useChatStream } from '@/composables/useChatStream.ts'
 import { useChatSession, loadSessionsOnce } from '@/composables/useChatSession.ts'
 import { useSessionIdentity, getSessionId, reconcileModelSelection } from '@/composables/useSessionIdentity.ts'
+import { useTaskTab } from '@/composables/useTaskTab.ts'
 import { useSessionManager } from '@/composables/useSessionManager.ts'
 import { createChatMessageStore } from '@/composables/useChatMessageStore.ts'
 import { useAcpSession } from '@/composables/useAcpSession'
@@ -865,6 +887,47 @@ const isGroupSession = computed(() => identity.currentSessionType.value === 'gro
  *  instead of the composer: the only way to interact is the cards in the stream,
  *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
 const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
+
+/** 只读壳：归档会话，或定时任务的一次执行（session_type='scheduled'，不在会话
+ *  列表里）。两种都只读：不渲染输入栏、队列/计划/群面板与会话菜单，消息气泡
+ *  走 readOnly（复制/查看详情保留）。见 docs/plans/2026-12-27-session-readonly-shell-design.md。 */
+const isReadOnlySession = computed(() => identity.currentSessionReadOnly.value)
+/** 恢复归档会话的请求进行中（按钮禁用）。 */
+const resumingArchived = ref(false)
+
+/** 只读壳「返回任务」：切到任务页签并打开这条任务。 */
+function backToTaskFromReadOnly() {
+  const task = identity.currentSessionTask.value
+  if (!task?.taskId) return
+  const { navigateToTaskSettings } = useTaskTab()
+  navigateToTaskSettings(task.taskId)
+  switchTab('tasks')
+}
+
+/**
+ * 只读壳「恢复会话」：POST /api/ai/session/resume，成功后重载这条会话。
+ *
+ * 重载是关键：`switchSession(同 id)` 会让历史响应带回 archived=false，
+ * 顶部条随之消失、输入栏回来（同步状态全从同一个响应写）。恢复失败（会话数
+ * 上限 409 等）只提示，不改界面。
+ */
+async function resumeArchivedSession() {
+  const sid = identity.currentSessionId.value
+  if (!sid || resumingArchived.value) return
+  resumingArchived.value = true
+  try {
+    await apiPost('/api/ai/session/resume', { session_id: sid })
+    // 重载这条会话：历史响应带回 archived=false，顶部条消失、输入栏回来。
+    await identity.switchSession(sid, undefined, { includeArchived: false })
+    loadSessionsOnce()
+  } catch (err) {
+    appLog.w(TAG, 'resume archived session failed', err)
+    const msg = err instanceof Error ? err.message : ''
+    toast.show(msg || t('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
+  } finally {
+    resumingArchived.value = false
+  }
+}
 // 工作流运行是否停在「等你回答」（提问卡片）。
 const workflowWaiting = ref(false)
 // 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
@@ -1503,6 +1566,9 @@ const notification = useNotification()
 const autoSpeech = useAutoSpeech()
 const freeDialog = useFreeDialog()
 const theme = inject('theme', ref('light'))
+// 只读壳的「返回任务」：切到任务页签并打开该任务详情（任务详情页里的执行行
+// 会再跳回会话）。switchTab 由 App.vue provide。
+const switchTab = inject('switchTab', () => {})
 const { openFilePath } = useFilePathAnnotation()
 const quoteDetail = useQuoteDetail()
 // The message meta bar's 引用问答 button opens the floating quote bar in
@@ -3926,6 +3992,9 @@ function currentWorkflowAnswerTarget() {
  *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
 async function handleToolSendMessage(text) {
     if (!text) return
+    // 只读壳（归档会话 / 任务执行会话）：没有输入栏也没有可写的会话，卡片里的
+    // 「发送」不能真的落到队列里（scheduled 会话是 active 行，后端会放行）。
+    if (isReadOnlySession.value) return
     // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。
     // 返回 false 表示不是卡片答案，照常走下面的聊天发送。
     if (await routeWorkflowAskAnswer(text)) return

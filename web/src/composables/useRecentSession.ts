@@ -60,6 +60,22 @@ export function registerSessionIdRef(ref: Ref<string>) {
   installWatcher()
 }
 
+/**
+ * Predicate answering "should this session be remembered as the last opened?".
+ * Registered by useSessionIdentity. Defaults to remembering everything (the
+ * pre-existing behaviour) when nothing is registered.
+ *
+ * A READ-ONLY session (archived conversation) is not remembered: the restore
+ * path (initSessionFromAPI) fetches `/api/ai/chat?session_id=…` WITHOUT
+ * `include_archived`, so an archived id in localStorage would 404 on the next
+ * page load, be dropped, and take the user's real "last session" with it.
+ */
+let skipSource: ((id: string) => boolean) | null = null
+
+export function registerSkipRecentSessionSource(fn: ((id: string) => boolean) | null): void {
+  skipSource = fn
+}
+
 function installWatcher() {
   if (_watcherInstalled || !_sessionIdRef) return
   _watcherInstalled = true
@@ -69,6 +85,7 @@ function installWatcher() {
       // Skip empty values (resetIdentity / delete-session clears) so a
       // cleared session never overwrites the last remembered session.
       if (!id) return
+      if (skipSource?.(id)) return
       recordRecentSession(id)
     },
     { flush: 'post' },

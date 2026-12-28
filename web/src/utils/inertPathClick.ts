@@ -85,7 +85,7 @@ export function installInertPathClick(): () => void {
  */
 function inferSurface(chip: HTMLElement): NavigationSurface | undefined {
     if (chip.closest('.chat-panel, .chat-panel-content, .chat-message, .chat-messages')) return 'chat'
-    if (chip.closest('.task-panel, .task-overview, .task-exec-detail')) return 'task'
+    if (chip.closest('.task-panel, .task-overview')) return 'task'
     if (chip.closest('.history-panel')) return 'history'
     if (chip.closest('.forge-detail')) return 'forge'
     return undefined

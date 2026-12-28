@@ -116,7 +116,6 @@ const DELEGATES: Array<{ file: string; uses: string }> = [
   { file: 'src/components/task/TaskListPage.vue', uses: '<TaskBreadcrumb' },
   { file: 'src/components/task/TaskDetailPage.vue', uses: '<TaskBreadcrumb' },
   { file: 'src/components/task/TaskFormPage.vue', uses: '<TaskBreadcrumb' },
-  { file: 'src/components/task/TaskExecDetail.vue', uses: '<TaskBreadcrumb' },
   { file: 'src/components/settings/SettingsPage.vue', uses: '<SettingsBreadcrumb' },
   { file: 'src/components/settings/SettingsPage.vue', uses: 'class="panel-header-icon"' },
 ]

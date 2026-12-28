@@ -816,147 +816,6 @@ describe('useTaskTab', () => {
     })
   })
 
-  // ── refreshExecDetail ──
-
-  describe('refreshExecDetail', () => {
-    it('preserves existing content when API returns null content', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-
-      const execData = {
-        id: 100,
-        sessionId: 'session-100',
-        status: 'completed',
-        content: '{"blocks":[{"type":"text","text":"Hello world"}]}',
-        summary: 'Test summary',
-        createdAt: '2026-01-01T00:00:00Z',
-      }
-      openExecDetail('100', execData)
-      expect(selectedExecData.value.content).toBe(execData.content)
-
-      mockFetchOk({
-        executions: [{
-          id: 100,
-          sessionId: 'session-100',
-          status: 'completed',
-          content: null,
-          summary: 'New summary',
-          createdAt: '2026-01-01T00:00:00Z',
-        }],
-      })
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe(execData.content)
-      expect(selectedExecData.value.summary).toBe('New summary')
-    })
-
-    it('updates content when API returns non-null content', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('100', { id: 100, content: 'old', status: 'completed' })
-      expect(selectedExecData.value.content).toBe('old')
-
-      mockFetchOk({
-        executions: [{
-          id: 100,
-          content: 'new content',
-          status: 'completed',
-        }],
-      })
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe('new content')
-    })
-
-    it('does nothing when selectedTaskId or selectedExecId is null', async () => {
-      const { navigateToList, refreshExecDetail } = useTaskTab()
-      navigateToList()
-
-      mockFetchOk({ executions: [] })
-
-      await refreshExecDetail()
-
-      expect(mockFetch).not.toHaveBeenCalled()
-    })
-
-    it('matches execution by sessionId', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('session-abc', { id: 100, sessionId: 'session-abc', content: 'initial' })
-
-      mockFetchOk({
-        executions: [{
-          id: 100,
-          sessionId: 'session-abc',
-          status: 'completed',
-          content: 'updated via session match',
-        }],
-      })
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe('updated via session match')
-    })
-
-    it('does not update when no matching execution is found', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('999', { id: 999, content: 'original' })
-
-      mockFetchOk({
-        executions: [{ id: 100, sessionId: 'other', content: 'different' }],
-      })
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe('original')
-    })
-
-    it('does not crash on API error', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('100', { id: 100, content: 'original' })
-
-      mockFetch.mockRejectedValue(new Error('Network error'))
-
-      await refreshExecDetail()
-      // Should not throw
-    })
-
-    it('does nothing when API response is not ok', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('100', { id: 100, content: 'original' })
-
-      mockFetchNotOk()
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe('original')
-    })
-
-    it('handles empty executions array gracefully', async () => {
-      const { navigateToTaskSettings, openExecDetail, refreshExecDetail, selectedExecData } = useTaskTab()
-
-      navigateToTaskSettings(1)
-      openExecDetail('100', { id: 100, content: 'original' })
-
-      mockFetchOk({ executions: [] })
-
-      await refreshExecDetail()
-
-      expect(selectedExecData.value.content).toBe('original')
-    })
-  })
-
   // ── onTaskEvent ──
 
   describe('onTaskEvent', () => {
@@ -1030,19 +889,15 @@ describe('useTaskTab', () => {
       expect(currentView.value).toBe('settings')
     })
 
-    it('navigateToTaskSettings closes exec detail and form', () => {
-      const { navigateToTaskSettings, openExecDetail, openCreateForm, execDetailOpen, formViewOpen } = useTaskTab()
+    it('navigateToTaskSettings closes the form', () => {
+      const { navigateToTaskSettings, openCreateForm, formViewOpen } = useTaskTab()
 
-      // Open exec detail and form first
       navigateToTaskSettings(5)
-      openExecDetail('exec-1', { id: 'exec-1' })
       openCreateForm()
-      expect(execDetailOpen.value).toBe(true)
       expect(formViewOpen.value).toBe(true)
 
-      // Navigate to settings of another task — should close both
+      // Navigate to settings of another task — should close the form
       navigateToTaskSettings(10)
-      expect(execDetailOpen.value).toBe(false)
       expect(formViewOpen.value).toBe(false)
     })
 
@@ -1074,17 +929,6 @@ describe('useTaskTab', () => {
       expect(selectedTaskId.value).toBeNull()
     })
 
-    it('goBack closes exec detail first, clearing selectedExecId', () => {
-      const { navigateToTaskSettings, openExecDetail, goBack, execDetailOpen, selectedExecId } = useTaskTab()
-      navigateToTaskSettings(5)
-      openExecDetail('exec-1', { id: 'exec-1' })
-      expect(execDetailOpen.value).toBe(true)
-
-      goBack()
-      expect(execDetailOpen.value).toBe(false)
-      expect(selectedExecId.value).toBeNull()
-    })
-
     it('goBack closes form first', () => {
       const { openCreateForm, goBack, formViewOpen } = useTaskTab()
       openCreateForm()
@@ -1095,63 +939,14 @@ describe('useTaskTab', () => {
     })
 
     it('navigateToList resets all navigation state', () => {
-      const { navigateToTaskSettings, navigateToList, currentView, selectedTaskId, formViewOpen, openCreateForm, execDetailOpen, openExecDetail } = useTaskTab()
+      const { navigateToTaskSettings, navigateToList, currentView, selectedTaskId, formViewOpen, openCreateForm } = useTaskTab()
       navigateToTaskSettings(5)
-      openExecDetail('exec-1', { id: 'exec-1' })
       openCreateForm()
 
       navigateToList()
       expect(currentView.value).toBe('list')
       expect(selectedTaskId.value).toBeNull()
       expect(formViewOpen.value).toBe(false)
-      expect(execDetailOpen.value).toBe(false)
-    })
-
-    it('navigateToList clears selectedExecId', () => {
-      const { navigateToTaskSettings, openExecDetail, navigateToList, selectedExecId } = useTaskTab()
-      navigateToTaskSettings(5)
-      openExecDetail('exec-1', { id: 'exec-1' })
-
-      navigateToList()
-      expect(selectedExecId.value).toBeNull()
-    })
-
-    it('openExecDetail sets exec state with execData', () => {
-      const { navigateToTaskSettings, openExecDetail, execDetailOpen, selectedExecId, selectedExecData } = useTaskTab()
-      navigateToTaskSettings(5)
-
-      openExecDetail('exec-1', { id: 'exec-1', status: 'running' })
-      expect(execDetailOpen.value).toBe(true)
-      expect(selectedExecId.value).toBe('exec-1')
-      expect(selectedExecData.value).toEqual({ id: 'exec-1', status: 'running' })
-    })
-
-    it('openExecDetail without execData triggers refreshExecDetail', async () => {
-      const { navigateToTaskSettings, openExecDetail, selectedExecData } = useTaskTab()
-      navigateToTaskSettings(5)
-
-      mockFetchOk({
-        executions: [{ id: 100, sessionId: 'exec-1', status: 'completed', content: 'auto-fetched' }],
-      })
-
-      openExecDetail('exec-1')
-
-      await vi.waitFor(() => {
-        expect(selectedExecData.value).toBeTruthy()
-      })
-
-      expect(selectedExecData.value.content).toBe('auto-fetched')
-    })
-
-    it('closeExecDetail clears exec state', () => {
-      const { navigateToTaskSettings, openExecDetail, closeExecDetail, execDetailOpen, selectedExecId, selectedExecData } = useTaskTab()
-      navigateToTaskSettings(5)
-      openExecDetail('exec-1', { id: 'exec-1' })
-
-      closeExecDetail()
-      expect(execDetailOpen.value).toBe(false)
-      expect(selectedExecId.value).toBeNull()
-      expect(selectedExecData.value).toBeNull()
     })
 
     it('openCreateForm sets form mode to create', () => {
@@ -1184,21 +979,17 @@ describe('useTaskTab', () => {
 
   describe('resetTaskTabState', () => {
     it('resets all navigation state', () => {
-      const { currentView, selectedTaskId, formViewOpen, execDetailOpen, selectedExecId, selectedExecData, formMode } = useTaskTab()
+      const { currentView, selectedTaskId, formViewOpen, formMode } = useTaskTab()
 
       // Set some state first
-      const { navigateToTaskSettings, openExecDetail, openCreateForm } = useTaskTab()
+      const { navigateToTaskSettings, openCreateForm } = useTaskTab()
       navigateToTaskSettings(10)
-      openExecDetail('exec-1', { id: 'exec-1' })
       openCreateForm()
 
       resetTaskTabState()
       expect(currentView.value).toBe('list')
       expect(selectedTaskId.value).toBeNull()
       expect(formViewOpen.value).toBe(false)
-      expect(execDetailOpen.value).toBe(false)
-      expect(selectedExecId.value).toBeNull()
-      expect(selectedExecData.value).toBeNull()
       expect(formMode.value).toBe('create')
     })
   })

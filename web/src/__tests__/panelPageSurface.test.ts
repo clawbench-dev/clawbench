@@ -21,7 +21,6 @@ const PAGE_ROOTS: Array<[file: string, selector: string]> = [
   ['src/components/task/TaskListPage.vue', '.task-list-page'],
   ['src/components/task/TaskDetailPage.vue', '.task-detail-page'],
   ['src/components/task/TaskFormPage.vue', '.task-form-page'],
-  ['src/components/task/TaskExecDetail.vue', '.exec-detail-page'],
   ['src/components/task/TaskOverviewTab.vue', '.task-overview'],
   ['src/components/proxy/ProxyPanelContent.vue', '.proxy-panel-content'],
   ['src/components/stats/StatsTabHost.vue', '.stats-tab-host'],

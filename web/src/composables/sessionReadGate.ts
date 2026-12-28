@@ -34,6 +34,23 @@ import { useAppForeground } from '@/composables/useAppForeground'
 let visibilitySource: (() => boolean) | null = null
 
 /**
+ * Predicate answering "is the session on screen read-only?" (archived, or a
+ * task execution's own `scheduled` session). Registered by useSessionIdentity,
+ * which owns those refs; the gate stays a leaf and keeps no session state.
+ * Fail-closed to false when nothing is registered (tests driving the composable
+ * directly), which keeps their reads working as before.
+ */
+let readOnlySource: (() => boolean) | null = null
+
+export function registerReadOnlySessionSource(fn: (() => boolean) | null): void {
+  readOnlySource = fn
+}
+
+function isReadOnlySession(): boolean {
+  return readOnlySource ? readOnlySource() : false
+}
+
+/**
  * Install the chat-panel visibility predicate.
  *
  * Call unconditionally during setup — a conditional registration silently
@@ -87,6 +104,14 @@ export async function markVisibleSessionRead(
   opts: MarkVisibleSessionReadOptions = {},
 ): Promise<boolean> {
   if (!sessionId) return false
+  // A read-only session (archived conversation, or a task execution's own
+  // conversation) is never marked read: the backend refuses an archived session
+  // (403 AccessDenied, its ownership check filters archived=0), and a scheduled
+  // session is not in the session list at all so there is no badge to clear.
+  // Checked here — the one funnel every inferred read goes through — rather
+  // than per caller: the switch-session path was guarded and the layout watcher
+  // in App.vue still fired the request on every open.
+  if (isReadOnlySession()) return false
   if (opts.replaying) return false
   const { appInForeground } = useAppForeground()
   if (!appInForeground.value) return false

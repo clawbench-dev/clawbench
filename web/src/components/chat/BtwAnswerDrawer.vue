@@ -174,7 +174,7 @@ async function handleContentClick(event) {
 
 /**
  * One synthetic user/assistant message pair per record, shaped like the ones
- * TaskExecDetail builds. `streaming: false` selects the full (non-streaming)
+ * the chat panel renders. `streaming: false` selects the full (non-streaming)
  * render branch — the same one a settled chat message takes.
  *
  * A failed question has no answer. It is rendered with the SAME error block the

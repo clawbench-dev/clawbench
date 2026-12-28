@@ -1070,6 +1070,17 @@ export default {
   },
   chat: {
     webCitation: 'Web source',
+    // Read-only shell (ChatReadOnlyBanner): the strip shown when a session that
+    // is not in the session list is open (a task execution, or an archived chat).
+    readOnly: {
+      taskTitle: 'Scheduled task "{name}"',
+      taskTitleUnnamed: 'Scheduled task run',
+      executionNo: 'Run #{id}',
+      backToTask: 'Back to task',
+      archivedTitle: 'Archived',
+      archivedHint: 'Read-only. Restore it to continue the conversation.',
+      resume: 'Restore',
+    },
     schedule: {
       title: 'Schedule send',
       buttonHint: 'Pick a time — this message is sent automatically then',
@@ -2034,6 +2045,7 @@ export default {
     titleMatch: 'Name match',
     modeTitle: 'Name only',
     resume: 'Resume Session',
+    viewArchived: 'View',
     destroy: 'Delete',
     destroyConfirm: 'Delete session "{title}"? It will disappear from the list and search and cannot be recovered.',
     open: 'Open Session',
@@ -2740,15 +2752,12 @@ export default {
     },
     gateScriptChip: 'Script gate',
     exec: {
-      eventTriggeredFrom: 'Triggered by an event — view source',
-      eventContext: 'Show the triggering context',
       title: 'Execution log',
       noExecutions: 'No executions',
       noExecutionsDesc: 'Runs show up here after the task executes.',
       loadMoreFailed: 'Failed to load more runs',
       noTextOutput: 'No text output',
       skippedHint: 'Gating script did not pass — the agent was not run',
-      startingPreview: 'Connecting preview…',
       manual: 'Manual',
       auto: 'Auto',
       running: 'Running',
@@ -2758,7 +2767,6 @@ export default {
       confirmCancel: 'Cancel this execution?',
       cancelled: 'Execution cancelled',
       alreadyFinished: 'Execution already finished',
-      detail: 'Execution detail',
       statusCancelled: 'Cancelled',
       statusFailed: 'Failed',
       statusSkipped: 'Skipped',
@@ -2766,8 +2774,6 @@ export default {
       // run, not running the AI, and the task list deliberately shows it as
       // not-running.
       statusScriptPhase: 'Preparing (script)',
-      cancelledNotice: 'This execution was cancelled. No output available.',
-      skippedNotice: 'The gating script did not pass (non-zero exit or timeout), so the agent was not run.',
       // Gating-script result card, mirroring the chat's bash tool card.
       scriptTitle: 'Gating script',
       scriptExitCode: 'Exit code',

@@ -34,7 +34,6 @@ const BARS: Array<[string, string]> = [
   ['web/src/assets/modal-card.css', '.modal-footer,'],
   ['web/src/components/common/BottomSheet.vue', '.bs-panel > .bs-footer'],
   ['web/src/components/task/TaskDetailPage.vue', '.detail-actions'],
-  ['web/src/components/task/TaskExecDetail.vue', '.exec-detail-actions'],
   ['web/src/components/task/TaskFormPage.vue', '.form-footer'],
   ['web/src/components/settings/SettingsPage.vue', '.settings-page__footer'],
   ['web/src/components/common/DialogOverlay.vue', '.dlg-actions'],

@@ -138,6 +138,8 @@
         :hostMemberId="hostMemberId"
         :isGroupSession="isGroupSession"
         :hideSessionActions="hideSessionActions"
+        :readOnly="readOnly"
+        :allowLocalActions="allowLocalActions"
         :allowQuote="allowQuote"
         :allowFork="allowFork"
         :userNickname="userNickname"
@@ -341,6 +343,11 @@ const props = defineProps({
    *  aggregation of node sessions — branching or truncating it would break the
    *  run's node bookkeeping. */
   hideSessionActions: { type: Boolean, default: false },
+  /** 只读壳（归档会话 / 定时任务执行）：消息气泡不带引用/分叉/回退/朗读，
+   *  只留复制与查看详情（见 ChatMessageItem 的 allowLocalActions）。 */
+  readOnly: { type: Boolean, default: false },
+  /** 只读时仍保留「复制 / 查看详情」这类不需要会话的动作。 */
+  allowLocalActions: { type: Boolean, default: false },
   /** 工作流节点视图：引用消息放行（回退仍按 hideSessionActions 隐藏）。 */
   allowQuote: { type: Boolean, default: false },
   /** 工作流节点视图：分叉单独放行（回退仍隐藏）。 */

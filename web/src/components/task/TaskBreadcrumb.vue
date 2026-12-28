@@ -23,13 +23,6 @@
       >{{ taskName }}</span>
     </template>
 
-    <template v-if="execDetailOpen">
-      <span class="crumb-sep">›</span>
-
-      <!-- Exec detail crumb -->
-      <span class="crumb current">{{ t('task.exec.detail') }}</span>
-    </template>
-
     <template v-if="formViewOpen">
       <span class="crumb-sep">›</span>
 
@@ -48,7 +41,7 @@ import { store } from '@/stores/app'
 import { onHorizontalWheel } from '@/utils/horizontalWheelScroll'
 
 const { t } = useI18n()
-const { currentView, selectedTaskId, execDetailOpen, formViewOpen, formMode, navigateToList, navigateToTaskSettings } = useTaskTab()
+const { currentView, selectedTaskId, formViewOpen, formMode, navigateToList, navigateToTaskSettings } = useTaskTab()
 
 // Derive task name from store (same pattern as TaskTab)
 const taskName = computed(() => {
@@ -58,7 +51,7 @@ const taskName = computed(() => {
 
 // Derived state
 const isList = computed(() => currentView.value === 'list' && !formViewOpen.value)
-const isSettings = computed(() => currentView.value === 'settings' && !execDetailOpen.value && !formViewOpen.value)
+const isSettings = computed(() => currentView.value === 'settings' && !formViewOpen.value)
 
 // Centralized navigation
 function navigate(target) {

@@ -61,7 +61,7 @@ interface ToolDetailDrawerOptions {
 }
 
 /**
- * Shared tool detail drawer logic for ChatPanelContent and TaskExecDetail.
+ * Shared tool detail drawer logic (used by ChatPanelContent).
  * Uses useTabDrawer so the BottomSheet (teleported to <body>) is visually
  * hidden when the owning tab is deactivated, and auto-restores on return.
  */

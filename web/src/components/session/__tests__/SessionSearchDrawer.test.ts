@@ -345,10 +345,10 @@ describe('SessionSearchDrawer', () => {
     expect(emitted![0][1]).toBe(1) // sampleResult.chunks[0].message_id
   })
 
-  it('hides the chunk jump on an archived session', async () => {
-    // Opening an archived session 404s (the history endpoint filters them out),
-    // and the chat panel's recovery branch then silently opens a DIFFERENT
-    // session. The footer already swaps "Open" for "Resume"; the jump follows.
+  it('keeps the chunk jump on an archived session', async () => {
+    // Archived sessions now open in the read-only chat shell
+    // (GET /api/ai/chat?include_archived=1), so jumping to a match works there
+    // too — the jump is no longer hidden for them.
     const archivedResult = { ...sampleResult, archived: true }
     mockSearchState.mockReturnValue(createState({ query: 'test', results: [archivedResult] }))
     const wrapper = mountDrawer()
@@ -358,7 +358,7 @@ describe('SessionSearchDrawer', () => {
     await flushPromises()
 
     expect(wrapper.find('.detail-chunk').exists()).toBe(true)
-    expect(wrapper.find('.detail-chunk-jump').exists()).toBe(false)
+    expect(wrapper.find('.detail-chunk-jump').exists()).toBe(true)
   })
 
   it('hides the chunk jump for browse previews (not a search hit)', async () => {
@@ -555,21 +555,34 @@ describe('SessionSearchDrawer', () => {
     expect(wrapper.emitted('resume')).toBeFalsy()
   })
 
-  it('emits resume for archived session from detail view', async () => {
+  it('emits open for archived session from detail view (view, not restore)', async () => {
+    // 归档会话的主按钮是「查看」：直接进只读壳，不恢复（恢复是次按钮，见下）。
     const archivedResult = { ...sampleResult, archived: true }
     mockSearchState.mockReturnValue(createState({ query: 'test', results: [archivedResult] }))
 
     const wrapper = mountDrawer()
-    // Drill down via internal ref
     const instance = (wrapper.vm as any).$
     instance.setupState.selectedSession = archivedResult
     instance.update()
     await flushPromises()
 
-    // Click resume button (archived session)
     await wrapper.find('.fbtn-primary').trigger('click')
+    expect(wrapper.emitted('open')).toBeTruthy()
+    expect(wrapper.emitted('resume')).toBeFalsy()
+  })
+
+  it('emits resume for archived session from the secondary button', async () => {
+    const archivedResult = { ...sampleResult, archived: true }
+    mockSearchState.mockReturnValue(createState({ query: 'test', results: [archivedResult] }))
+
+    const wrapper = mountDrawer()
+    const instance = (wrapper.vm as any).$
+    instance.setupState.selectedSession = archivedResult
+    instance.update()
+    await flushPromises()
+
+    await wrapper.find('[data-action="session-search-resume"]').trigger('click')
     expect(wrapper.emitted('resume')).toBeTruthy()
-    expect(wrapper.emitted('open')).toBeFalsy()
   })
 
   it('shows destroy button only for archived session in detail view', async () => {

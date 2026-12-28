@@ -1074,6 +1074,17 @@ export default {
   },
   chat: {
     webCitation: '网页来源',
+    // 只读壳（ChatReadOnlyBanner）：不在会话列表里的会话（定时任务的一次执行、
+    // 归档会话）打开时顶部那条提示。
+    readOnly: {
+      taskTitle: '定时任务「{name}」',
+      taskTitleUnnamed: '定时任务执行',
+      executionNo: '第 {id} 次执行',
+      backToTask: '返回任务',
+      archivedTitle: '已归档',
+      archivedHint: '只读查看，恢复后才能继续对话',
+      resume: '恢复会话',
+    },
     schedule: {
       title: '定时发送',
       buttonHint: '选一个时间，到点自动发出这条消息',
@@ -2057,6 +2068,7 @@ export default {
     titleMatch: '名称匹配',
     modeTitle: '仅名称',
     resume: '恢复会话',
+    viewArchived: '查看',
     destroy: '删除',
     destroyConfirm: '删除会话"{title}"？删除后它会从列表和搜索结果中消失，不能恢复。',
     open: '打开会话',
@@ -2760,15 +2772,12 @@ export default {
     },
     gateScriptChip: '脚本门控',
     exec: {
-      eventTriggeredFrom: '事件触发，查看来源',
-      eventContext: '查看触发时的上下文',
       title: '执行记录',
       noExecutions: '暂无执行记录',
       noExecutionsDesc: '任务运行之后，执行记录会出现在这里。',
       loadMoreFailed: '加载更多执行记录失败',
       noTextOutput: '无文本输出',
       skippedHint: '门控脚本未通过，本次未执行专家',
-      startingPreview: '正在连接预览…',
       manual: '手动',
       auto: '自动',
       running: '执行中',
@@ -2778,7 +2787,6 @@ export default {
       confirmCancel: '确定中止此执行？',
       cancelled: '已中止执行',
       alreadyFinished: '执行已结束',
-      detail: '执行详情',
       statusCancelled: '已取消',
       statusFailed: '失败',
       statusSkipped: '已跳过',
@@ -2786,8 +2794,6 @@ export default {
       // run, not running the AI, and the task list deliberately shows it as
       // not-running.
       statusScriptPhase: '准备中（脚本）',
-      cancelledNotice: '此执行已被取消，无输出内容',
-      skippedNotice: '门控脚本未通过（退出码非 0 或超时），本次未执行专家',
       // Gating-script result card, mirroring the chat's bash tool card.
       scriptTitle: '门控脚本',
       scriptExitCode: '退出码',

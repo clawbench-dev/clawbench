@@ -1380,12 +1380,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     } catch {
       // Proceed anyway — the task list may already be populated
     }
-    switchTab('tasks')
-    navigateToTaskSettings(Number(pendingTaskNav.taskId))
-    if (pendingTaskNav.executionId) {
-      // openExecDetail without execData will auto-fetch from API via refreshExecDetail
-      openExecDetail(pendingTaskNav.executionId)
-    }
+    await jumpToTaskExecution(Number(pendingTaskNav.taskId), pendingTaskNav.executionId)
   } else if (pendingSessionId) {
     // Open the session the cross-project tab targeted. Pass the (now-current)
     // project path so the mark-as-read call can prove ownership — without it
@@ -2087,12 +2082,7 @@ function handleOpenTask(e: Event) {
   const { taskId, executionId, projectPath } = detail
 
   const navigateToTask = () => {
-    switchTab('tasks')
-    navigateToTaskSettings(Number(taskId))
-    if (executionId) {
-      // openExecDetail without execData will auto-fetch from API via refreshExecDetail
-      openExecDetail(executionId)
-    }
+    void jumpToTaskExecution(Number(taskId), executionId)
   }
 
   const crossProject = !!projectPath && projectPath !== store.state.projectRoot
@@ -2265,6 +2255,8 @@ const {
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
 const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow')
+// 只读壳（归档会话 / 定时任务执行）：拖进来的附件与引用没有落点，整列不接。
+const isReadOnlySession = computed(() => sessionIdentity.currentSessionReadOnly.value)
 const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
   sessionIdentity.currentSessionId,
   isWorkflowSession,
@@ -2682,7 +2674,32 @@ watch(featureDisabledDockTabs, (set) => {
   const current = isWideScreen.value ? leftTab.value : activeTab.value
   if (isDockTabId(current) && set.has(current)) switchTab('browse')
 })
-const { navigateToTaskSettings, openExecDetail, loadTasks } = useTaskTab()
+const { navigateToTaskSettings, loadTasks } = useTaskTab()
+
+/**
+ * 深链落到一条任务执行：打开任务详情；有会话就跳到那条会话（没有会话的脚本
+ * 阶段执行只停在任务详情）。
+ *
+ * 执行原本没有独立详情页——它本来就是一条会话（会话内执行 / 每跑一次新建的
+ * ⏰ 会话 / 工作流运行会话），由聊天面板渲染（定时任务会话走只读壳）。执行行
+ * 的 sessionId 要现查：深链只带 taskId + executionId。
+ */
+async function jumpToTaskExecution(taskId: number, executionId?: string) {
+  switchTab('tasks')
+  navigateToTaskSettings(taskId)
+  if (!executionId) return
+  try {
+    const resp = await fetch(`/api/tasks/${taskId}/executions?limit=50`)
+    if (!resp.ok) return
+    const data = await resp.json()
+    const exec = (data.executions || []).find((e: { id: number }) => String(e.id) === String(executionId)) as { sessionId?: string } | undefined
+    if (!exec?.sessionId) return
+    await sessionIdentity.switchSession(exec.sessionId, undefined, { includeArchived: true })
+    sessionIdentity.openChatPanel()
+  } catch (err) {
+    appLog.w(TAG, 'jumpToTaskExecution failed, staying on the task detail', err)
+  }
+}
 registerSwitchTab(switchTab)
 
 // Wire up WS global events
@@ -3352,6 +3369,14 @@ function handleOpenFromSearch(session: SessionSearchResult, messageId?: number) 
   // list while the jump happens in the chat panel behind it.
   if (session.session_id === sessionIdentity.currentSessionId.value) {
     sessionIdentity.sessionDrawer.close()
+    return
+  }
+  // 归档会话：进只读壳（GET /api/ai/chat?include_archived=1），不恢复、不占
+  // 会话名额。恢复是只读壳里（或检索页的「恢复会话」）的另一个动作。
+  if (session.archived) {
+    sessionIdentity.switchSession(session.session_id, undefined, { includeArchived: true })
+    sessionIdentity.sessionDrawer.close()
+    switchTab('chat')
     return
   }
   handleSessionSelect(session.session_id, session.backend)
@@ -4871,8 +4896,8 @@ function onGlobalDragEnd() {
 
 function onChatColDragEnter(e: DragEvent) {
   // 工作流运行会话：节点追问接口只收纯文本，落进来的附件 / 引用都会被丢，
-  // 所以干脆不接这个落点（不亮提示，也不预置附件）。
-  if (isWorkflowSession.value) return
+  // 所以干脆不接这个落点（不亮提示，也不预置附件）。只读壳同理。
+  if (isWorkflowSession.value || isReadOnlySession.value) return
   const internal = hasAttachDragData(e.dataTransfer)
   // 条目：dataTransfer 里认不出来时，还有应用通过 postMessage 交过来的那一份
   // （沙箱 iframe 跨源，自定义 MIME 可能读不到，见 utils/itemDrag.ts）。
@@ -4897,7 +4922,7 @@ function isOSFileDrop(e: DragEvent) {
 }
 
 function onChatColDragOver(e: DragEvent) {
-  if (isWorkflowSession.value) return
+  if (isWorkflowSession.value || isReadOnlySession.value) return
   // Allow the drop for internal attach drags (wide-screen), quote drags, and OS
   // file drops.
   //
@@ -4935,8 +4960,8 @@ function onChatColDragLeave(e: DragEvent) {
 
 function onChatColDrop(e: DragEvent) {
   resetChatDrop()
-  // 工作流运行会话不接拖进来的附件 / 引用（见 onChatColDragEnter）。
-  if (isWorkflowSession.value) return
+  // 工作流运行会话与只读壳不接拖进来的附件 / 引用（见 onChatColDragEnter）。
+  if (isWorkflowSession.value || isReadOnlySession.value) return
   // An item dragged out of a hosted app → one attachment that carries its title,
   // its text AND its pictures. Checked before the attach branch because an item
   // has no path: parsed as an attachment it would contribute an empty path.
@@ -5566,12 +5591,7 @@ onMounted(async () => {
       } catch {
         // Proceed anyway — the task list may already be populated
       }
-      switchTab('tasks')
-      navigateToTaskSettings(Number(navTaskId))
-      if (navExecutionId) {
-        // openExecDetail without execData will auto-fetch from API via refreshExecDetail
-        openExecDetail(navExecutionId)
-      }
+      await jumpToTaskExecution(Number(navTaskId), navExecutionId)
     }
 
     // Check localStorage for pending navigation (cross-project reload)
@@ -5874,7 +5894,7 @@ function handleCtrlG(e: KeyboardEvent) {
      stopLocalLinkGuard = initLocalLinkGuard((href, anchor) => {
          const fromChat = !!anchor?.closest('.chat-panel, .chat-panel-content, .chat-message, .chat-messages')
            || (isWideScreen.value ? activePane.value === PANE_RIGHT : activeTab.value === 'chat')
-         const fromTask = !!anchor?.closest('.task-panel, .task-overview, .task-exec-detail') || panelIsActive('tasks')
+         const fromTask = !!anchor?.closest('.task-panel, .task-overview') || panelIsActive('tasks')
          const fromHistory = !!anchor?.closest('.history-panel') || panelIsActive('history')
          const source = fromChat ? 'chat' : fromTask ? 'task' : fromHistory ? 'history' : undefined
          openFilePath(href, undefined, undefined, source)

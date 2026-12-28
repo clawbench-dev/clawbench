@@ -57,12 +57,11 @@ const durationLabel = computed(() => {
 <style scoped>
 /* Terminal-green accent, matching the chat bash tool card
    (`.chat-tool-call[data-category="bash"]`). */
-/* The scroll container (.exec-detail-content) has vertical padding only, so the
-   horizontal inset has to come from the card — otherwise it runs edge to edge.
-   --space-6 matches the message bubbles' own horizontal padding. */
+/* The card sits inside its host's padded box (任务历史行内展开的 .exec-script-inline),
+   so it carries no outer margin of its own — the host owns the inset. */
 .script-result-card {
   --src-accent: #10b981;
-  margin: 0 var(--space-6) var(--space-5);
+  margin: 0;
   border: 1px solid color-mix(in srgb, var(--src-accent) 25%, var(--border-color));
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--src-accent) 5%, var(--bg-primary));

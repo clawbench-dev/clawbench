@@ -513,10 +513,9 @@ const props = defineProps({
    *  Set by the public share page — a reader can legitimately copy text, read a
    *  message's model/token metadata and pick a reading mode.
    *
-   *  Deliberately SEPARATE from `readOnly` so BtwAnswerDrawer and
-   *  TaskExecDetail (which pass readOnly for the same anonymity reasons but
-   *  have no use for the bar) keep their all-actions-hidden behaviour.
-   *  Ignored when `readOnly` is false. */
+   *  Deliberately SEPARATE from `readOnly` so a host that passes readOnly for
+   *  anonymity reasons but has no use for the bar keeps its all-actions-hidden
+   *  behaviour. Ignored when `readOnly` is false. */
   allowLocalActions: { type: Boolean, default: false },
   /** Resolves a group-chat speaker (msg.agentId = member row id) to
    *  { name, backend, avatar, agentName }. Returns null outside a group / when

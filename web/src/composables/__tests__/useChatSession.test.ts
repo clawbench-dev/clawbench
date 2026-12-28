@@ -188,6 +188,14 @@ vi.mock('@/composables/useSessionIdentity.ts', () => ({
       get value() { return mockIdentity.currentSessionType },
       set value(v) { mockIdentity.currentSessionType = v },
     },
+    currentSessionArchived: {
+      get value() { return mockIdentity.currentSessionArchived ?? false },
+      set value(v) { mockIdentity.currentSessionArchived = v },
+    },
+    currentSessionTask: {
+      get value() { return mockIdentity.currentSessionTask ?? null },
+      set value(v) { mockIdentity.currentSessionTask = v },
+    },
     currentAgentId: {
       get value() { return mockIdentity.currentAgentId },
       set value(v) { mockIdentity.currentAgentId = v },
@@ -296,6 +304,14 @@ vi.mock('@/composables/useSessionIdentity.ts', () => ({
   currentAgentId: {
     get value() { return mockIdentity.currentAgentId },
     set value(v) { mockIdentity.currentAgentId = v },
+  },
+  currentSessionArchived: {
+    get value() { return mockIdentity.currentSessionArchived ?? false },
+    set value(v) { mockIdentity.currentSessionArchived = v },
+  },
+  currentSessionTask: {
+    get value() { return mockIdentity.currentSessionTask ?? null },
+    set value(v) { mockIdentity.currentSessionTask = v },
   },
   updateModeState: vi.fn(),
   updateAvailableModes: vi.fn(),
@@ -2910,6 +2926,35 @@ describe('switchSession', () => {
     // After switching to s2 and recalculating, no unread sessions remain
     expect(mockState.chatUnreadCount).toBe(0)
     // fetch called 3 times: chat history, mark-read, sessions list
+  })
+
+  it('switchSession 带 includeArchived：历史请求带 include_archived=1，且不标已读', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        sessionId: 'arch-1',
+        archived: true,
+        messages: [],
+        total: 0,
+        backend: 'claude',
+        agentId: 'agent1',
+        modelId: '',
+        thinkingEffort: '',
+        running: false,
+      }),
+    })
+
+    const session = createSession()
+    await session.switchSession('arch-1', undefined, { includeArchived: true })
+    await vi.waitFor(() => { expect(globalThis.fetch).toHaveBeenCalled() })
+
+    const urls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]))
+    const historyUrl = urls.find((u) => u.includes('/api/ai/chat?session_id=arch-1'))
+    expect(historyUrl).toContain('include_archived=1')
+    // 归档会话不标已读（MarkChatRead 对归档会话是 403）
+    expect(urls.some((u) => u.includes('/api/ai/chat/read'))).toBe(false)
+    // 历史响应把 archived 写进身份，只读壳据此渲染
+    expect(mockIdentity.currentSessionArchived).toBe(true)
   })
 
   it('marks the switched session read via POST /api/ai/chat/read', async () => {

@@ -12,8 +12,8 @@ import { beginHeavyOp, endHeavyOp, jankMark } from '@/utils/jankMonitor'
 import { reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 
 const TAG = 'ChatSession'
-import { updateAvailableModes, updateCommandState, updateAvailableThinkingEfforts, setConfigOptions, clearUsageStateById, updateUsageState, currentAgentId as _currentAgentId, clearSessionIdentity, reconcileRunningSessions, reconcileThinkingEffort } from '@/composables/useSessionIdentity.ts'
-import { getRecentSession, clearRecentSession } from '@/composables/useRecentSession'
+import { updateAvailableModes, updateCommandState, updateAvailableThinkingEfforts, setConfigOptions, clearUsageStateById, updateUsageState, currentAgentId as _currentAgentId, clearSessionIdentity, reconcileRunningSessions, reconcileThinkingEffort, currentSessionArchived, currentSessionTask } from '@/composables/useSessionIdentity.ts'
+import { getRecentSession, clearRecentSession, registerSkipRecentSessionSource } from '@/composables/useRecentSession'
 import { clearPlanState, updatePlanEntries } from '@/composables/usePlanProgress'
 import { discardPendingMessageNavigation } from '@/composables/useMessageNavigation'
 import { clearTeamState, updateTeamState } from '@/composables/useTeamState'
@@ -309,6 +309,19 @@ export function useChatSession(options: UseChatSessionOptions) {
     }
 
     // ── Change detection ──
+    // The read-only shell's two facts (archived / task attribution) are synced
+    // BEFORE the early return: they are not part of the message snapshot, so a
+    // "content unchanged" refresh would otherwise leave them stale — an archived
+    // session restored elsewhere would keep showing the "已归档" banner.
+    currentSessionArchived.value = sessionData.archived === true
+    currentSessionTask.value = typeof sessionData.taskId === 'number' && sessionData.taskId > 0
+      ? {
+          taskId: sessionData.taskId,
+          taskName: (sessionData.taskName as string) || '',
+          executionId: typeof sessionData.executionId === 'number' ? sessionData.executionId : 0,
+          seq: typeof sessionData.taskExecutionSeq === 'number' ? sessionData.taskExecutionSeq : 0,
+        }
+      : null
     const newSnapshot = buildMessageSnapshot(rawMsgs)
     if (skipIfUnchanged && newSnapshot === lastMessageSnapshot && !isRunning) {
       // No UI refresh needed. The `&& !isRunning` above means this branch only
@@ -568,6 +581,25 @@ export function useChatSession(options: UseChatSessionOptions) {
   // or when a loadHistory reports the session grew (total increased) — a
   // routine refresh of an already-exhausted history keeps the flag set.
   const noMoreHistory = ref(false)
+  // 「这次切换要读归档会话的历史」：只读壳从会话检索里打开归档会话时由
+  // switchSession 的 opts 打开（见 switchSession 的 includeArchived）。首次
+  // 加载时 currentSessionArchived 还没写回来，所以不能只靠它；读回来之后
+  // 两者取或（见 wantArchivedHistory）。
+  const archivedHistoryRequested = ref(false)
+  function wantArchivedHistory(): boolean {
+    return archivedHistoryRequested.value || currentSessionArchived.value
+  }
+  // Don't remember a read-only session as the project's "last opened": the
+  // restore path (initSessionFromAPI) fetches WITHOUT include_archived, so an
+  // archived id in localStorage would 404 on the next load, get dropped, and
+  // take the user's real last session with it. `archivedHistoryRequested`
+  // covers the window before the response lands (clearSessionIdentity has
+  // already reset currentSessionArchived at that point).
+  registerSkipRecentSessionSource(() => wantArchivedHistory() || currentSessionType.value === 'scheduled')
+  /** The session on screen is read-only (archived, or a task execution's own). */
+  function currentSessionReadOnlyNow(): boolean {
+    return currentSessionArchived.value || currentSessionType.value === 'scheduled'
+  }
   // ── Loaded-window state (authoritative pagination cursor) ──
   // The numeric DB id of the OLDEST message currently loaded in the messages
   // array. This is the single source of truth for "how far back have we
@@ -787,7 +819,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       }
       // Load agents in parallel with the main fetch when not in recovery path
       const agentsPromise = agents.value.length === 0 ? loadAgents() : Promise.resolve()
-      const url = `/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${limit}&view=summary`
+      const url = `/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${limit}&view=summary${wantArchivedHistory() ? '&include_archived=1' : ''}`
       const fetchCtrl = new AbortController()
       const fetchTimer = setTimeout(() => fetchCtrl.abort(), 60000)
       let resp: Response
@@ -964,7 +996,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       if (beforeId === null) {
         return
       }
-      const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${pageSize}&before_id=${beforeId}&view=summary`)
+      const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${pageSize}&before_id=${beforeId}&view=summary${wantArchivedHistory() ? '&include_archived=1' : ''}`)
       if (!resp.ok) return
       const data = await resp.json()
       const olderMsgs = parseMessages(data.messages || [], onParseAssistantContent, data.running)
@@ -1161,8 +1193,25 @@ export function useChatSession(options: UseChatSessionOptions) {
     })()
   })
 
-  async function switchSession(sessionId: string, projectPath?: string) {
+  async function switchSession(sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) {
     jankMark('switchSession', sessionId)
+    // 「读归档会话」的标记：只读壳打开归档会话时由调用方传 includeArchived，
+    // 首次加载历史就用它拼 include_archived=1（此时 currentSessionArchived 还没
+    // 从响应写回来）。
+    //
+    // opts 缺省（重开当前会话：安卓回前台、浏览器隐藏后返回、刷新按钮）时
+    // 保留当前会话的归档态：clearSessionIdentity 会立刻把 currentSessionArchived
+    // 清成 false，若此时一并把标记也清掉，接下来的 GET 就不带 include_archived，
+    // 后端按严格规则 404，loadHistory 的 404 分支会把用户从归档会话甩到别的会话。
+    if (opts !== undefined) {
+      archivedHistoryRequested.value = !!opts.includeArchived
+    } else if (sessionId === currentSessionId.value) {
+      // 重开当前会话：保留它的归档态（见上）。
+      archivedHistoryRequested.value = archivedHistoryRequested.value || currentSessionArchived.value
+    } else {
+      // 切到别的会话（不带 opts）：按普通会话处理，不沿用上一次的归档标记。
+      archivedHistoryRequested.value = false
+    }
     // Bump loadHistorySeq so any in-flight loadHistory results are discarded
     // (switchSession takes priority over stale loadHistory responses).
     // loadHistory's own mySeq check handles the actual guard.
@@ -1235,7 +1284,14 @@ export function useChatSession(options: UseChatSessionOptions) {
     // Await before loadSessionsOnce so the session list reflects the cleared
     // unread state (chatUnread) — the backend's UpdateLastRead must complete
     // first or loadSessionsOnce reads a stale unread badge.
-    await markSessionRead(sessionId, projectPath).catch(() => {})
+    //
+    // A READ-ONLY session skips the read call: an archived session is refused
+    // by MarkChatRead (its ownership check filters archived=0), and a task
+    // execution's session is not in the list at all so there is no badge to
+    // clear.
+    if (!currentSessionReadOnlyNow()) {
+      await markSessionRead(sessionId, projectPath).catch(() => {})
+    }
 
     // Recalculate global chatUnread after switching — the backend has already
     // marked this session as read (UpdateLastRead), so the session list will
