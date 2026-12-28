@@ -274,6 +274,7 @@ import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
 import PromptVarList, { type PromptVarRow } from './PromptVarList.vue'
 import PromptVarHelpDialog from './PromptVarHelpDialog.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/workflow-inspector.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
 import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
 import AgentKBDrawer from '@/components/settings/AgentKBDrawer.vue'
@@ -677,22 +678,11 @@ function onAgentChange(v: unknown) {
   color: var(--color-danger, #d33);
 }
 
-.wf-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
+/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
 .wf-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
-}
-
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
 }
 
 .wf-required {

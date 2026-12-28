@@ -1,0 +1,103 @@
+/**
+ * Shared chrome for the Git manage tab's three lists.
+ *
+ * GitBranchList, GitTagList and GitWorktreeList each used to declare their own
+ * copy of `.section-skeleton`, `.section-error` and `.retry-btn` (the first two
+ * verbatim identical, the worktree one differing only in the error block's
+ * horizontal padding), and the branch + worktree lists each declared the same
+ * `.section-header` / `.section-left` / `.section-title` / `.section-count` /
+ * `.section-chevron` / `.section-body` block. That is three sources of truth for
+ * one list shape.
+ *
+ * Global on purpose: these are cross-component primitives, and a `<style scoped>`
+ * copy compiles to `.cls[data-v-x]` (0,2,0) which silently out-ranks this single
+ * class rule — so any geometry left in a component would win without a trace
+ * (see docs/spec/client/design-guide.md red line 2, same as
+ * assets/task-overview-card.css).
+ *
+ * Consumers: GitBranchList, GitTagList, GitWorktreeList. Each keeps only what is
+ * specific to its own rows (`.git-branch-row`, `.tag-row`, `.wt-list-body`, …)
+ * plus the one-line `--panel-skeleton-inset` calibration override, which the
+ * skeleton guard (panelSkeletonInsetCalibration.test.ts) reads out of each file.
+ */
+
+/* ── Collapsible section header (branch + worktree lists) ─────────────────── */
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-5) var(--space-6);
+  cursor: pointer;
+  transition: background var(--duration-base);
+}
+
+@media (hover: hover) {
+  .section-header:hover {
+    background: var(--bg-secondary, #f8f9fa);
+  }
+}
+
+.section-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.section-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary, #1a1a1a);
+}
+
+.section-count {
+  font-weight: var(--font-weight-bold);
+  background: var(--bg-tertiary, #e9ecef);
+  color: var(--text-muted, #999);
+}
+
+.section-chevron {
+  color: var(--text-muted, #999);
+  flex-shrink: 0;
+}
+
+/* The section body takes the free height so the shared empty state can centre
+   itself; rows do not grow, so they still stack from the top. A list whose body
+   scrolls (GitBranchList) adds the overflow in its own scoped block. */
+.section-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Loading / error / retry ──────────────────────────────────────────────── */
+/* Base geometry only: the inset itself is calibrated per list in the component
+   (`--panel-skeleton-inset`), because each list's rows sit at their own inset. */
+.section-skeleton {
+  padding: var(--space-2) 0;
+}
+
+.section-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-6);
+  font-size: var(--font-size-md);
+  color: var(--color-red);
+}
+
+/* GitWorktreeList sits its error row flush (its cards carry their own inset),
+   so it drops the horizontal padding. */
+.section-error--flush {
+  padding: var(--space-4) 0;
+}
+
+.retry-btn {
+  font-size: var(--font-size-sm);
+  padding: calc(3 * var(--dp)) var(--space-5);
+  border: 1px solid var(--accent-color, #4a90d9);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-color, #4a90d9);
+  cursor: pointer;
+}

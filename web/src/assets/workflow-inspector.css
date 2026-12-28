@@ -1,0 +1,27 @@
+/**
+ * Shared field chrome for the workflow inspectors (right-hand panels).
+ *
+ * NodeInspector, EdgeInspector and PromptVarList each declared the same
+ * `.wf-field` / `.wf-label` pair in their own `<style scoped>` block. A field
+ * is a label stacked over its control with a tight gap; the three panels sit
+ * side by side in the same column, so the shape has to be identical.
+ *
+ * Global on purpose (same as assets/task-overview-card.css): a scoped copy
+ * only styles its own component and the three drift apart. See
+ * docs/spec/client/design-guide.md red line 2.
+ *
+ * Consumers: NodeInspector, EdgeInspector, PromptVarList — each imports this
+ * sheet itself, never relying on an ancestor having imported it.
+ */
+
+.wf-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+}
+
+.wf-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}

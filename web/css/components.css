@@ -757,6 +757,69 @@
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
+   Chat attachment card — shared primitive
+
+   Global on purpose: the same card renders on THREE surfaces (input strip
+   `AttachmentTags`, sent bubble `FileAttachmentList`, composer `ChatInputBar`)
+   and every one of them used to declare its own copy of these five rules. A
+   scoped rule compiles to `.cls[data-v-x]` (0,2,0), which would OUTRANK this
+   single-class rule (0,1,0) and let the copies drift again — the three had
+   already diverged (one used `--space-5`, the others `--space-4` plus a right
+   gutter). This is the single declaration; components keep only their own
+   modifiers and the pieces unique to them (close button, upload overlay,
+   pending / item / url chips).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.chat-file-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    border-radius: var(--radius-lg);
+    height: calc(40 * var(--dp));
+    padding: 0 var(--space-4);
+    /* Right gutter reserved for the absolutely-positioned "×". Surfaces that
+       draw no "×" (read-only strip, sent bubble) shrink it back to --space-4. */
+    padding-right: calc(24 * var(--dp));
+    flex-shrink: 0;
+    max-width: calc(150 * var(--dp));
+    position: relative;
+    font-size: var(--font-size-sm);
+    text-decoration: none;
+    cursor: pointer;
+    transition: opacity var(--duration-base);
+    box-sizing: border-box;
+}
+
+.attachment-file-icon {
+    flex-shrink: 0;
+}
+
+.attachment-filename {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+/* Image-only card: square thumbnail, fills the tile edge to edge. */
+.chat-file-attachment.attachment-image-only {
+    width: calc(40 * var(--dp));
+    height: calc(40 * var(--dp));
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+}
+
+.attachment-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
    Quote attachment card (QuoteCard.vue)
 
    Global on purpose: this card renders on TWO surfaces — the chat input
@@ -784,50 +847,21 @@
    attachment is affected.
    ══════════════════════════════════════════════════════════════════════════ */
 
-/* ── Fallback geometry ──
-   The three chat surfaces each declare their own `.chat-file-attachment`
-   metrics (input chip, sent bubble, attachment strip), and those must keep
-   winning. But a NEW host with no such rule — the queued-message bar and its
-   edit sheet — got a card with no height, padding or radius at all, i.e. a bare
-   inline span. That is why those two surfaces used to draw their own chip.
-
-   `:where()` contributes ZERO specificity, so every existing `.chat-file-
-   attachment` rule (0,1,0 or higher) still beats this block. It only fills in
-   where nothing else says anything. */
-:where(.chat-file-attachment.attachment-quote) {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-3);
-    height: calc(40 * var(--dp));
-    padding: 0 var(--space-5);
-    border-radius: var(--radius-lg);
-    max-width: calc(150 * var(--dp));
-    position: relative;
-    box-sizing: border-box;
-    flex-shrink: 0;
-    font-size: var(--font-size-sm);
-    text-decoration: none;
-    transition: opacity var(--duration-base);
+/* Non-removable quote card: no "×" is drawn, so the right gutter the shared
+   base reserves for it is dropped back to the normal padding (same correction
+   the read-only file strip makes). The removable variant keeps the 24dp gutter
+   from the shared base. */
+.chat-file-attachment.attachment-quote:not(.quote-card--removable) {
+    padding-right: var(--space-4);
 }
 
-:where(.chat-file-attachment.attachment-quote) .attachment-filename {
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-}
-
-/* Removable card: leave room for the absolutely-positioned close button, so a
-   long label cannot run underneath it. Same 24px the input chip reserves. */
-:where(.chat-file-attachment.attachment-quote.quote-card--removable) {
-    padding-right: calc(24 * var(--dp));
-}
-
-/* Close button, same shape as the one on a file attachment. Needed here for the
-   same reason as the geometry above: the only other declarations are scoped to
-   the components that render file chips. */
+/* ── Close button fallback ──
+   The file-chip surfaces declare `.attachment-close-btn` in their own scoped
+   blocks, which never reach a button rendered INSIDE QuoteCard (a scoped rule
+   stops at the child component's root). Zero specificity, so any scoped
+   declaration still wins where it exists. Card geometry and the filename rule
+   are NOT restated here any more — they have a single global declaration above
+   (`.chat-file-attachment` / `.attachment-filename`). */
 :where(.chat-file-attachment.attachment-quote) .attachment-close-btn {
     position: absolute;
     top: calc(4 * var(--dp));

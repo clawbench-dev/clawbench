@@ -14,7 +14,7 @@
          same notice the meeting list carries, so the two cannot drift. -->
     <HttpsNotice v-if="desktopInsecure" variant="banner" />
 
-    <div class="meeting-body">
+    <div class="meeting-body meeting-body--form">
       <template v-if="!supported">
         <!-- An insecure origin is not a stale client: the page has no capture
              API at all. Offer the one action that actually fixes it instead of
@@ -369,6 +369,7 @@ import { recallCaptureSources, rememberCaptureSources } from '@/utils/captureSou
 import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/meeting-panel.css'
 // The section / field / hint / checkbox primitives, shared with the running
 // meeting's 会议管理 tab so one form has one look.
 import '@/assets/meeting-form.css'
@@ -800,28 +801,10 @@ watch(
 
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
-.meeting-header {
-  display: flex; align-items: center; gap: var(--space-3);
-  height: var(--header-height); padding: 0 var(--space-5) 0 var(--space-6);
-  border-bottom: 1px solid var(--border-color); flex-shrink: 0;
-}
-.meeting-header__title { font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
-.meeting-header__spacer { flex: 1; }
-.meeting-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: calc(26 * var(--dp)); height: calc(26 * var(--dp));
-  border: none; border-radius: var(--radius-sm); background: transparent;
-  color: var(--text-secondary); cursor: pointer;
-}
-@media (hover: hover) {
-  .meeting-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
 
-.meeting-body {
-  flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
-}
+/* .meeting-header / __title / __spacer / .meeting-icon-btn / .meeting-body /
+   .meeting-footer live in assets/meeting-panel.css (shared by all five meeting
+   screens). This form page only widens the body via `.meeting-body--form`. */
 /* .meeting-section / .meeting-input / .meeting-hint / .meeting-check live in
    assets/meeting-form.css — the running meeting's 会议管理 tab draws the same
    controls and must not grow a second copy. */
@@ -842,11 +825,4 @@ watch(
   gap: var(--space-4);
 }
 
-.meeting-footer {
-  display: flex; flex-wrap: nowrap; justify-content: flex-end;
-  justify-content: safe flex-end; gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color); background: var(--bg-primary); flex-shrink: 0;
-  overflow-x: auto; overflow-y: hidden;
-}
 </style>

@@ -222,7 +222,8 @@ const contextRows = computed(() =>
 
 <style scoped>
 /* Card chrome (.overview-card / .card-title / .card-toggle-btn / .card-chevron)
-   is global — see assets/task-overview-card.css. */
+   and the overview rows (.overview-row / .overview-label / .overview-value /
+   .overview-divider) are global — see assets/task-overview-card.css. */
 
 /* Collapsed body only carries the sample rows + hint; keep them grouped so
    `v-show` hides the whole block rather than leaving a stray hint behind. */
@@ -293,30 +294,6 @@ const contextRows = computed(() =>
   background: var(--bg-tertiary, #f3f4f6);
   border-color: var(--border-color, #e5e5e5);
 }
-
-.overview-divider {
-  height: 1px;
-  background: var(--border-color, #e5e5e5);
-  margin: var(--space-1) 0;
-}
-.overview-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.overview-label {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-.overview-value {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  text-align: right;
-  overflow-wrap: break-word;
-}
-.overview-value.muted { color: var(--text-muted, #999); }
 
 /* ── Context preview ── */
 .sample-badge {

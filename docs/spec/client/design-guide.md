@@ -67,6 +67,12 @@
 
 判断标准：这套样式是**一个原语**（按钮语言、弹窗外壳、刷新动效），且被多个组件用 → 放这里。
 
+**同一个类的声明被抄到 2 份以上，就说明它是共享原语，必须收进这里**（不许留在各组件 scoped 块里）：
+`task-overview-card.css`（任务卡外壳 + `.overview-row*`）、`meeting-panel.css`（会议面板外壳 `.meeting-*`）、`stats-panel.css`（统计卡片/表格 `.stats-*`）、`git-lists.css`（Git 管理列表 `.section-*`）、`git-history.css`（Git 历史加载/空态/文件徽章 `.git-history-*` / `.badge-*`）、`workflow-inspector.css`（检查器字段 `.wf-field/.wf-label`）都是这么来的。
+原因同上：scoped 规则编译成 `.cls[data-v-x]`（0,2,0）会静默压过全局单类（0,1,0），副本一旦分叉谁也拦不住。
+守卫写法参照 `task/__tests__/taskOverviewCard.css.test.ts` 与 `live/__tests__/meetingFooterButtons.test.ts`：断言「共享表里有这条规则」+「任何使用者的 scoped 块里不再声明它」。
+注意有两个逐文件读 `.vue` 的守卫要求某些规则**仍留在组件里**：`panelPageSurface.test.ts`（每个面板根的 `background: var(--panel-page-bg)`）与 `panelSkeletonInsetCalibration.test.ts`（骨架的 `--panel-skeleton-inset`、以及行规则的 padding）。这类「组件自有的数值」留在组件，共享表只放公共几何。
+
 ### 第三层：SFC `<style scoped>` — 组件私有
 
 绝大多数组件样式在这里。**例外只有两种**：① `ChatMessageItem.vue` 里那段**非 scoped** 的 `<style>`（`.chat-message` 相关）——因为聊天正文是 `v-html` 注入的，scoped 规则**永远匹配不到注入的元素**（见[红线 1](#红线-1v-html-注入的内容匹配不到-scoped-规则)）；② 组件里**非 scoped** 的 `<style>` 用来给 `Teleport to="body"` 的弹层写样式。

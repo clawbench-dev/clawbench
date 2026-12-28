@@ -3,6 +3,32 @@ import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import AttachmentTags from '../AttachmentTags.vue'
+import { readWebFile } from '@/testUtils/readWebFile'
+
+/**
+ * The attachment card's BASE declarations now live in the global stylesheet
+ * (`css/components.css`) — it is a primitive shared by three chat surfaces
+ * (AttachmentTags, FileAttachmentList, ChatInputBar), and a scoped copy would
+ * compile to `.cls[data-v-x]` and out-rank it. Tests that assert a computed
+ * style on a mounted card therefore have to inject that global block too, or
+ * they would measure a card with no base rules at all.
+ */
+function attachmentBaseCss(): string {
+  const globalCss = readWebFile('css/components.css')
+  const decls = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const m = globalCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))
+    expect(m, `${selector} must be declared in css/components.css`).not.toBeNull()
+    return `${selector} {${m![1]}}`
+  }
+  return [
+    decls('.chat-file-attachment'),
+    decls('.attachment-file-icon'),
+    decls('.attachment-filename'),
+    decls('.chat-file-attachment.attachment-image-only'),
+    decls('.attachment-thumb-img'),
+  ].join('\n')
+}
 
 // Pass the real module through and override only `useI18n`: the component now
 // reaches `useFileUpload` (the shared batch-terminate implementation), whose
@@ -368,11 +394,15 @@ describe('AttachmentTags (readonly)', () => {
     let styleEl: HTMLStyleElement
 
     beforeEach(() => {
+      // The card's BASE geometry/cursor (`cursor: pointer`, padding, …) now
+      // lives in the global stylesheet (css/components.css) — it is the shared
+      // attachment primitive used by three chat surfaces. Inject it alongside
+      // the component block so the computed cascade matches the real page.
       const src = readFileSync(resolve(__dirname, '../AttachmentTags.vue'), 'utf8')
       const css = src.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? ''
       expect(css, 'the component style block must be found').not.toBe('')
       styleEl = document.createElement('style')
-      styleEl.textContent = css
+      styleEl.textContent = attachmentBaseCss() + css
       document.head.appendChild(styleEl)
     })
 
@@ -440,11 +470,13 @@ describe('AttachmentTags (clickable: false)', () => {
   let styleEl: HTMLStyleElement
 
   beforeEach(() => {
+    // Base card rules come from the global stylesheet now (see
+    // `attachmentBaseCss` above) — inject both so `cursor` cascades as in the app.
     const src = readFileSync(resolve(__dirname, '../AttachmentTags.vue'), 'utf8')
     const css = src.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? ''
     expect(css, 'the component style block must be found').not.toBe('')
     styleEl = document.createElement('style')
-    styleEl.textContent = css
+    styleEl.textContent = attachmentBaseCss() + css
     document.head.appendChild(styleEl)
   })
 

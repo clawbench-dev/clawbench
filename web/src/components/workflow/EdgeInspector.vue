@@ -76,6 +76,7 @@ import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
 import FieldHelp from './FieldHelp.vue'
 import type { EdgeWhen, WorkflowEdge } from './api'
+import '@/assets/workflow-inspector.css'
 
 const props = defineProps<{
   edge: WorkflowEdge
@@ -148,17 +149,7 @@ function onConditionPromptInput(v: string) {
   color: var(--color-danger, #d33);
 }
 
-.wf-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
+/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
 
 /* 分段控件按文字宽收紧，不被 .wf-field 的 column 布局拉满整行. */
 .wf-seg {

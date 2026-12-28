@@ -419,14 +419,16 @@ onUnmounted(() => {
    header row the task / workflow / knowledge panels use (ActionBar's button
    size, colour and hover come from the shared row rules). */
 .list-header-actions { flex: 1 1 auto; }
+/* 尺寸、颜色、hover/active 来自共享的 ActionBar 行规则（css/components.css 的
+   `.ab--header button`）——这里不再声明几何（原先那份 28px 裸 px 的副本会随
+   缩放失效并压过共享规则）。只留 ActionBar 不管的居中（按钮是 <button>，默认
+   inline-block 会把图标顶到基线上）。 */
 .header-btn {
-  border: none; background: transparent; color: var(--text-secondary); cursor: pointer;
-  width: 28px; height: 28px; border-radius: var(--radius-sm);
-  display: flex; align-items: center; justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.header-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.header-btn:disabled { opacity: .5; cursor: not-allowed; }
+.header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 .todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
 .todo-search { position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px; }
 .todo-search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }

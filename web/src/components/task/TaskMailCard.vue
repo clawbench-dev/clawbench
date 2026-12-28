@@ -41,6 +41,7 @@ import { useI18n } from 'vue-i18n'
 import { Mail } from 'lucide-vue-next'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import '@/assets/task-overview-card.css'
 
 const props = defineProps<{ task: Record<string, unknown> }>()
 const { t } = useI18n()
@@ -98,26 +99,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* Row chrome is scoped per card in this folder (the shared part is only the
-   outer .overview-card / .card-title), so it is declared here too. */
-.overview-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.overview-label {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-.overview-value {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  text-align: right;
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
+/* Card chrome and the overview rows (.overview-card / .overview-row /
+   .overview-label / .overview-value) are global — see
+   assets/task-overview-card.css. */
 .mail-card-hint {
   font-size: var(--font-size-xs, 11px);
   line-height: 1.6;

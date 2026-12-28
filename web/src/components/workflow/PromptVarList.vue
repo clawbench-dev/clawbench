@@ -41,6 +41,7 @@
 import { useI18n } from 'vue-i18n'
 import { Check } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/workflow-inspector.css'
 
 export interface PromptVarRow {
   /** 变量的种类（说明弹窗按它选文案）。 */
@@ -65,17 +66,7 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-.wf-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
+/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
 
 /* 与「能力」卡片同一套外壳：浅底 + 描边 + 圆角 */
 .wf-var-card {

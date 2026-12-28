@@ -568,6 +568,9 @@ import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 // The same section / hint / checkbox primitives the create form uses.
 import '@/assets/meeting-form.css'
+// The panel shell (header row, icon button, footer bar) shared by the five
+// meeting screens.
+import '@/assets/meeting-panel.css'
 // The footer's pills: this panel is not inside ModalDialog, so it loads the
 // shared footer-button sheet itself.
 import '@/assets/modal-footer-btn.css'
@@ -2096,21 +2099,9 @@ watch(
    screen uses (design-guide §按钮 — a footer is not a second panel colour).
    Spacer-separated like 记录详情: the destructive action sits at the left edge,
    the tool at the right. It scrolls sideways rather than wrapping, because the
-   left dock can be dragged down to 320px. */
-.meeting-footer {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: safe flex-end;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
+   left dock can be dragged down to 320px.
+   The rule itself lives in assets/meeting-panel.css — shared with the four
+   other meeting screens. */
 .live-panel__body {
   flex: 1;
   min-height: 0;
