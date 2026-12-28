@@ -425,6 +425,9 @@ onUnmounted(() => {
    缩放失效并压过共享规则）。只留 ActionBar 不管的居中（按钮是 <button>，默认
    inline-block 会把图标顶到基线上）。 */
 .header-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
