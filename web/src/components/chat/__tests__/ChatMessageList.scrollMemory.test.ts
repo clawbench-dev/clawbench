@@ -408,6 +408,51 @@ describe('ChatMessageList — restoring a still session position', () => {
     wrapper.unmount()
   })
 
+  it('a force pin from a restored-position hold clears the hold and follows', async () => {
+    saveChatScrollPosition('s2', { scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2 })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2' })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+    const vm = wrapper.vm as unknown as {
+      shouldStayPinned: () => boolean
+      scrollToBottom: (force?: boolean) => void
+    }
+    expect(vm.shouldStayPinned()).toBe(false)
+
+    vm.scrollToBottom(true)
+    await flushRestore()
+
+    expect(vm.shouldStayPinned()).toBe(true)
+    expect(geo.scrollTop).toBeGreaterThan(300)
+    wrapper.unmount()
+  })
+
+  it('the back-to-bottom action clears a restored-position hold', async () => {
+    saveChatScrollPosition('s2', { scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2 })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2' })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+    const vm = wrapper.vm as unknown as {
+      shouldStayPinned: () => boolean
+      scrollToBottomSmooth: () => void
+    }
+    expect(vm.shouldStayPinned()).toBe(false)
+
+    vm.scrollToBottomSmooth()
+    await nextTick()
+
+    expect(vm.shouldStayPinned()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('resumes follow when new output arrives after restoring a mid-history position', async () => {
     // The restore hold is temporary: it keeps the reader at their saved place
     // through async layout settling, but a genuinely new output row means the
@@ -811,6 +856,33 @@ describe('ChatMessageList — follow resumes on explicit live intent', () => {
 
     expect(vm.shouldStayPinned()).toBe(false)
     expect(geo.scrollTop).toBe(300)
+    wrapper.unmount()
+  })
+
+  it('a new streaming turn does not yank while the user is still holding the scroll', async () => {
+    const previous = [
+      { id: 1, role: 'user', content: 'old question' },
+      { id: 2, role: 'assistant', content: 'old answer' },
+    ]
+    const wrapper = mountList({ messages: previous })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 300 })
+    await userScrollAway(wrapper, el, geo)
+    await wrapper.get('.chat-messages').trigger('mousedown')
+    const vm = wrapper.vm as unknown as { shouldStayPinned: () => boolean }
+    expect(vm.shouldStayPinned()).toBe(false)
+
+    await wrapper.setProps({
+      messages: [
+        ...previous,
+        { id: 3, role: 'assistant', streaming: true, content: 'next answer' },
+      ],
+    })
+    await flushRestore()
+
+    // Still dragging: the latched pause must survive this turn boundary.
+    expect(vm.shouldStayPinned()).toBe(false)
+    document.dispatchEvent(new MouseEvent('mouseup'))
     wrapper.unmount()
   })
 
