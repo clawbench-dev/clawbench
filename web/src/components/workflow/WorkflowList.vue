@@ -5,7 +5,7 @@
     <div class="wf-list-header">
       <div class="wf-list-title-line">
         <span class="panel-header-icon" aria-hidden="true"><Network :size="16" /></span>
-        <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
+        <span class="workflow-list-title panel-header-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
       <ActionBar class="wf-list-actions" mode="menu" align="end" size="header" v-tip>
@@ -71,7 +71,11 @@
           v-for="wf in filtered"
           :key="wf.id"
           class="workflow-card"
+          :class="{ draggable: isWideScreen }"
           :data-workflow-id="wf.id"
+          :draggable="isWideScreen"
+          @dragstart="onWorkflowDragStart(wf, $event)"
+          @dragend="cleanupDragGhost()"
           @click="$emit('open', wf.id)"
         >
           <div class="workflow-card-top">
@@ -122,6 +126,14 @@
             <span class="workflow-card-time">
               {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
             </span>
+            <button
+              class="workflow-card-quote"
+              :title="t('file.header.quoteInChat')"
+              :aria-label="t('file.header.quoteInChat')"
+              @click.stop="quoteWorkflow(wf)"
+            >
+              <MessageSquare :size="13" />
+            </button>
           </div>
         </article>
       </div>
@@ -192,7 +204,7 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, GitBranch, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
+import { ChevronRight, GitBranch, MessageSquare, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -224,6 +236,10 @@ import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
+import { startQuoteDrag, workflowDragPayload } from '@/utils/quoteDrag'
+import { cleanupDragGhost } from '@/utils/attachDrag'
 
 const { t } = useI18n()
 const TAG = 'WorkflowList'
@@ -248,6 +264,22 @@ const pickerOpen = ref(false)
 const menu = ref({ visible: false, x: 0, y: 0, target: null as WorkflowSummary | null })
 
 const { getAgent, getAgentBackend, getAgentName } = useAgents()
+const { isWideScreen } = useWideScreenLayout()
+const quoteQuestion = useQuoteQuestion()
+
+/** 拖一张流程卡片到右侧对话区：落点直接生成引用卡（无批注），和定时任务 / 待办同一套。 */
+function onWorkflowDragStart(wf: WorkflowSummary, e: DragEvent) {
+  if (!startQuoteDrag(e, workflowDragPayload(wf))) {
+    e.preventDefault()
+  }
+}
+
+/** 卡片上的引用按钮：同一个 payload，走共享引用浮条（可写批注、可发到别的会话）。 */
+function quoteWorkflow(wf: WorkflowSummary) {
+  const payload = workflowDragPayload(wf)
+  if (!payload) return
+  quoteQuestion.openComposer({ quote: payload, label: payload.filePath })
+}
 const dialog = useDialog()
 const toast = useToast()
 const { serverConfig } = useSettingsConfig()
@@ -653,6 +685,29 @@ defineExpose({ reload: load })
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.workflow-card.draggable { cursor: grab; }
+.workflow-card.draggable:active { cursor: grabbing; }
+
+.workflow-card-quote {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--duration-base), background var(--duration-base);
+}
+
+.workflow-card-quote:hover {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
 }
 
 /* ── 新建流程：模板选择 ── */

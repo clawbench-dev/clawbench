@@ -70,6 +70,9 @@ describe('quote jump registry', () => {
       ['todo', quote({ locators: { todo: '9' }, language: 'todo' }), (c) => {
         expect(c.events).toEqual([{ event: 'clawbench-open-todo', detail: { todoId: 9 } }])
       }],
+      ['workflow', quote({ locators: { workflow: 'wf-9' }, language: 'workflow' }), (c) => {
+        expect(c.events).toEqual([{ event: 'clawbench-open-workflow', detail: { workflowId: 'wf-9' } }])
+      }],
       ['meeting', quote({ locators: { meeting: 'tok-9' } }), (c) => {
         expect(c.events).toEqual([{ event: 'clawbench-open-meeting', detail: { token: 'tok-9' } }])
       }],
@@ -173,6 +176,15 @@ describe('quote jump registry', () => {
     expect(await jumpToQuoteSource(q, todosOff.ctx)).toBe(true)
     expect(todosOff.calls.disabled).toBe(1)
     expect(todosOff.calls.files).toHaveLength(0)
+  })
+
+  it('does not fall through to a file for a workflow quote whose locator was lost', async () => {
+    const { ctx, calls } = makeCtx()
+    const q = quote({ language: 'workflow', filePath: '发布流程' })
+
+    expect(canJumpQuoteToSource(q)).toBe(false)
+    expect(await jumpToQuoteSource(q, ctx)).toBe(false)
+    expect(calls.files).toHaveLength(0)
   })
 })
 

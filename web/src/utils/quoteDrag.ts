@@ -149,6 +149,28 @@ export function todoDragPayload(todo: { id: number; title?: string }): QuoteDrag
 }
 
 /**
+ * Build the payload for a workflow (流程) card.
+ *
+ * `workflow` is the locator (switches to the workflow tab and opens that
+ * flow's canvas). The label is the workflow name, which is what the user
+ * recognises in the list.
+ */
+export function workflowDragPayload(workflow: { id: string; name?: string }): QuoteDragPayload | null {
+  const id = (workflow?.id || '').trim()
+  if (!id) return null
+  const name = (workflow?.name || '').trim()
+  return {
+    text: '',
+    filePath: name || id,
+    language: 'workflow',
+    startLine: 0,
+    endLine: 0,
+    sourceKind: 'selection',
+    locators: { workflow: id },
+  }
+}
+
+/**
  * Build the payload for an issue / pull request.
  *
  * `url` is the locator and also the drawer's jump target (the forge object lives

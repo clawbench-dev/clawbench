@@ -76,6 +76,16 @@ vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({ serverConfig: ref({}) }),
 }))
 
+const mockOpenComposer = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useQuoteQuestion', () => ({
+  useQuoteQuestion: () => ({ openComposer: mockOpenComposer }),
+}))
+vi.mock('@/utils/quoteDrag', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/quoteDrag')>()
+  return { ...actual, startQuoteDrag: vi.fn(() => true) }
+})
+vi.mock('@/utils/attachDrag', () => ({ cleanupDragGhost: vi.fn() }))
+
 function summary(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
   return {
     id: 'wf-1',
@@ -316,6 +326,38 @@ describe('WorkflowList', () => {
     await flushPromises()
     expect(wrapper.find('.wf-app-badge').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-scope-toggle"]').exists()).toBe(false)
+  })
+
+  it('quotes a workflow card through the shared composer with its id as locator', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-9', name: '发布流程' })])
+    const wrapper = mountList()
+    await flushPromises()
+
+    await wrapper.find('.workflow-card-quote').trigger('click')
+    expect(mockOpenComposer).toHaveBeenCalledWith(expect.objectContaining({
+      quote: expect.objectContaining({
+        filePath: '发布流程',
+        language: 'workflow',
+        locators: { workflow: 'wf-9' },
+      }),
+      label: '发布流程',
+    }))
+    // 引用按钮不能顺带打开画布。
+    expect(wrapper.emitted('open')).toBeUndefined()
+  })
+
+  it('starts a quote drag when a card is dragged', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-3', name: '巡检' })])
+    const wrapper = mountList()
+    await flushPromises()
+    const card = wrapper.find('.workflow-card')
+    expect(card.classes()).toContain('draggable')
+    await card.trigger('dragstart')
+    const { startQuoteDrag } = await import('@/utils/quoteDrag')
+    expect(startQuoteDrag).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      language: 'workflow',
+      locators: { workflow: 'wf-3' },
+    }))
   })
 
 })

@@ -212,6 +212,7 @@ var locatorKeyOrder = []string{
 	"commit",
 	"task",
 	"todo",
+	"workflow",
 	"session",
 	"message",
 	"execution",

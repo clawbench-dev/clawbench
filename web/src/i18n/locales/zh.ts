@@ -3913,6 +3913,7 @@ export default {
     typeMail: '邮件',
     typeTask: '计划任务',
     typeTodo: '待办',
+    typeWorkflow: '工作流',
     typeExec: '任务执行',
     typeDiff: 'Git 差异',
     typePipeline: 'CI 运行',
@@ -8231,6 +8232,7 @@ export default {
   },
 
   workflow: {
+    tabHidden: '工作流已从左侧栏隐藏，可在「功能编排」里重新打开。',
     handoff: {
       title: '交接',
       submit: '提交到下一步',

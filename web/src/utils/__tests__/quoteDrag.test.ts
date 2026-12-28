@@ -7,6 +7,7 @@ import {
   commitDragPayload,
   taskDragPayload,
   todoDragPayload,
+  workflowDragPayload,
   forgeItemDragPayload,
   pipelineDragPayload,
   forgeUnreadDragPayload,
@@ -138,6 +139,24 @@ describe('todoDragPayload', () => {
 
   it('refuses a todo with no id', () => {
     expect(todoDragPayload({ id: 0, title: 'x' })).toBeNull()
+  })
+})
+
+describe('workflowDragPayload', () => {
+  it('carries the workflow id as the locator', () => {
+    const p = workflowDragPayload({ id: 'wf-9', name: '发布流程' })!
+    expect(p.locators?.workflow).toBe('wf-9')
+    expect(p.filePath).toBe('发布流程')
+    expect(p.language).toBe('workflow')
+    expect(resolveQuoteType(p)).toBe('workflow')
+  })
+
+  it('falls back to the id when the workflow has no name', () => {
+    expect(workflowDragPayload({ id: 'wf-7' })!.filePath).toBe('wf-7')
+  })
+
+  it('refuses a workflow with no id', () => {
+    expect(workflowDragPayload({ id: '', name: 'x' })).toBeNull()
   })
 })
 

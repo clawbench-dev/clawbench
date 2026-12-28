@@ -92,6 +92,7 @@ describe('draggable item rows', () => {
   const ROWS: [string, string][] = [
     ['src/components/git/GitCommitList.vue', 'commit'],
     ['src/components/task/TaskListPage.vue', 'task'],
+    ['src/components/workflow/WorkflowList.vue', 'workflow'],
     ['src/components/forge/ForgePanelContent.vue', 'forge issue/PR + pipeline'],
     ['src/components/forge/ForgeOverviewList.vue', 'forge activity'],
   ]

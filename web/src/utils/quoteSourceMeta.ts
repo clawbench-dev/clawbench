@@ -12,6 +12,7 @@ import {
   CircleDot,
   FileCode,
   Mail,
+  Network,
 } from 'lucide-vue-next'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import type { QuoteDisplayType } from '@/utils/quoteItem'
@@ -34,6 +35,7 @@ import type { QuoteDisplayType } from '@/utils/quoteItem'
 export const QUOTE_TYPE_ICON: Record<QuoteDisplayType, unknown> = {
   task: Clock,
   todo: ListTodo,
+  workflow: Network,
   exec: ListChecks,
   diff: GitCommit,
   pipeline: PlayCircle,
@@ -58,6 +60,7 @@ export const QUOTE_TYPE_ICON: Record<QuoteDisplayType, unknown> = {
 export const QUOTE_TYPE_LABEL_KEY: Record<QuoteDisplayType, string> = {
   task: 'quoteBar.typeTask',
   todo: 'quoteBar.typeTodo',
+  workflow: 'quoteBar.typeWorkflow',
   exec: 'quoteBar.typeExec',
   diff: 'quoteBar.typeDiff',
   pipeline: 'quoteBar.typePipeline',

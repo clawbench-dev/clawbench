@@ -3897,6 +3897,7 @@ export default {
     typeMail: 'Email',
     typeTask: 'Scheduled task',
     typeTodo: 'Todo',
+    typeWorkflow: 'Workflow',
     typeExec: 'Task run',
     typeDiff: 'Git diff',
     typePipeline: 'CI run',
@@ -8216,6 +8217,7 @@ export default {
 
 
   workflow: {
+    tabHidden: 'Workflows are hidden from the dock. Turn them back on in Feature Layout.',
     handoff: {
       title: 'Handoff',
       submit: 'Submit to next step',
