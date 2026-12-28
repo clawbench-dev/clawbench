@@ -14,8 +14,9 @@
  * scoped copy would only style its own component and silently diverge. See
  * docs/spec/client/design-guide.md red line 2.
  *
- * Consumers: TaskOverviewTab, TaskScheduleCard, TaskEventCard, TaskScriptCard.
- * They keep only their own layout (e.g. the prompt body), never this shape.
+ * Consumers: TaskOverviewTab, TaskScheduleCard, TaskEventCard, TaskMailCard,
+ * TaskScriptCard. They keep only their own layout (e.g. the prompt body), never
+ * this shape.
  */
 
 /* The card shell: secondary surface, hairline border, and the shared card
@@ -93,4 +94,70 @@
 
 .card-chevron.is-collapsed {
   transform: rotate(-90deg);
+}
+
+/* ── Overview rows ──────────────────────────────────────────────────────────
+   Label/value rows inside the cards. Four cards had their own copy of these
+   (TaskEventCard, TaskMailCard, TaskScheduleCard, TaskOverviewTab), which is
+   how the highlight tint stayed a hard-coded light-theme blue while the rest
+   of the page followed the theme. */
+.overview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+/* The one row worth looking at (the next run): a tint of the accent colour,
+   bled slightly outside the card padding so it reads as a band. */
+.overview-row.highlight {
+  background: color-mix(in srgb, var(--accent-color) 5%, transparent);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm, 6px);
+  margin: calc(-2 * var(--dp)) calc(-6 * var(--dp));
+}
+
+.overview-row.highlight .overview-value {
+  color: var(--accent-color, #0066cc);
+  font-weight: var(--font-weight-medium);
+}
+
+.overview-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary, #666);
+  flex-shrink: 0;
+}
+
+.overview-value {
+  font-size: var(--font-size-md);
+  color: var(--text-primary, #1a1a1a);
+  text-align: right;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.overview-value.muted {
+  color: var(--text-muted, #999);
+}
+
+/* A value rendered as a code chip (the cron expression). */
+.overview-value.font-mono {
+  font-family: var(--font-mono);
+  background: var(--bg-primary, #fff);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-color, #e5e5e5);
+  font-size: var(--font-size-sm);
+}
+
+/* The plain-language gloss sitting beside a value (humanized cron). */
+.overview-subtext {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #999);
+}
+
+.overview-divider {
+  height: 1px;
+  background: var(--border-color, #e5e5e5);
+  margin: var(--space-1) 0;
 }

@@ -123,7 +123,7 @@
                          group row uses: the agents its graph runs. The run's identity is
                          the flow, not an agent, so the single-agent chip below is skipped
                          for workflow rows. -->
-                    <span v-if="row.session.sessionType === 'workflow'" class="session-item-group">
+                    <span v-if="(row.session.sessionType === 'workflow' || row.session.sessionType === 'workflow_cron')" class="session-item-group">
                       <Network :size="12" />
                       <AvatarStack v-if="workflowStackMembers(row.session.id).length" class="group-member-stack" :members="workflowStackMembers(row.session.id)" size="sm" :max="4" />
                     </span>
@@ -144,7 +144,7 @@
                       <Users :size="12" />
                       <GroupMemberStack :members="row.session.groupMembers || []" />
                     </span>
-                    <span v-else-if="row.session.sessionType !== 'workflow'" class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
+                    <span v-else-if="(row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
                     <!-- Group mode: an independent tag with its own glyph, so it
                          reads as metadata about the group rather than a suffix
                          of the member stack. Omitted when the mode is unknowable
@@ -156,7 +156,7 @@
                     <!-- A group's `model` is the HOST's model, not a property of
                          the group; showing it beside the member stack reads as
                          "the group runs on one model". Suppressed for groups. -->
-                    <span v-if="row.session.model && row.session.sessionType !== 'group' && row.session.sessionType !== 'workflow'" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
+                    <span v-if="row.session.model && row.session.sessionType !== 'group' && (row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
                   </div>
                   <!-- Fork-group toggle, inlined on the anchor row itself.
                        A separate header row made the group read as "a session,
@@ -772,7 +772,7 @@ async function refreshWorkflowRows(onlySessionIds) {
   const seq = ++workflowFetchSeq
   const only = onlySessionIds && onlySessionIds.length > 0 ? new Set(onlySessionIds) : null
   const ids = sessions.value
-    .filter((s) => s.sessionType === 'workflow' && (!only || only.has(s.id)))
+    .filter((s) => (s.sessionType === 'workflow' || s.sessionType === 'workflow_cron') && (!only || only.has(s.id)))
     .map((s) => s.id)
   // A run that finished (or vanished) must not keep a stale progress chip.
   const next = {}
@@ -1343,7 +1343,7 @@ const moveDialog = reactive({ open: false, sessionId: '', currentPath: '' })
 const canMoveFromMenu = computed(() => {
   const s = findSession(contextMenu.sessionId)
   const type = s?.sessionType || 'chat'
-  return type === 'chat' || type === 'group' || type === 'workflow'
+  return type === 'chat' || type === 'group' || type === 'workflow' || type === 'workflow_cron'
 })
 
 // 工作流运行会话不支持分享：它的时间线是跨会话聚合出来的，分享快照只读一条
@@ -1351,7 +1351,7 @@ const canMoveFromMenu = computed(() => {
 // 移动项目 / 归档 / 删除）对运行会话都成立，跟普通会话一样给。
 const canShareFromMenu = computed(() => {
   const s = findSession(contextMenu.sessionId)
-  return (s?.sessionType || 'chat') !== 'workflow'
+  return (s?.sessionType || 'chat') !== 'workflow' && (s?.sessionType || 'chat') !== 'workflow_cron'
 })
 
 function openMoveDialogFromMenu(sessionId) {

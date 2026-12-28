@@ -5,7 +5,7 @@ import { usePlatformDetect } from '@/composables/usePlatformDetect.ts'
 /**
  * Composable for table row expand modal.
  * Provides modal state, navigation, drag guard, and a unified click handler.
- * Used by ChatMessageList, ToolDetailDrawer, TaskExecDetail, and MarkdownPreview.
+ * Used by ChatMessageList, ToolDetailDrawer, and MarkdownPreview.
  *
  * The row viewer is a mobile/touch feature: it only opens on non-PC devices.
  * On PC, table images open the lightbox directly via their expand icon instead.

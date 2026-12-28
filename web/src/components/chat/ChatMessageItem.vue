@@ -513,10 +513,9 @@ const props = defineProps({
    *  Set by the public share page — a reader can legitimately copy text, read a
    *  message's model/token metadata and pick a reading mode.
    *
-   *  Deliberately SEPARATE from `readOnly` so BtwAnswerDrawer and
-   *  TaskExecDetail (which pass readOnly for the same anonymity reasons but
-   *  have no use for the bar) keep their all-actions-hidden behaviour.
-   *  Ignored when `readOnly` is false. */
+   *  Deliberately SEPARATE from `readOnly` so a host that passes readOnly for
+   *  anonymity reasons but has no use for the bar keeps its all-actions-hidden
+   *  behaviour. Ignored when `readOnly` is false. */
   allowLocalActions: { type: Boolean, default: false },
   /** Resolves a group-chat speaker (msg.agentId = member row id) to
    *  { name, backend, avatar, agentName }. Returns null outside a group / when
@@ -2072,7 +2071,8 @@ onBeforeUnmount(() => {
 
 .chat-system-row--prompt:hover {
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  /* background-color（不是 background）：简写会把只读壳的斜纹 background-image 抹掉。 */
+  background-color: color-mix(in srgb, var(--text-muted) 18%, transparent);
 }
 
 .chat-system-chevron {
@@ -2100,5 +2100,66 @@ onBeforeUnmount(() => {
 
 .prompt-detail-md > :last-child {
   margin-bottom: 0;
+}
+
+/* ── 只读壳的纹理（docs/plans/2026-12-27-session-readonly-shell-design.md）──
+   助手气泡、系统行与用户气泡都铺纹理（不是面板背景：气泡是不透明实底，画在
+   面板上会被挡掉大半）。色相跟主题的 --accent-color 走，归档会话换成主题的
+   中性灰 --text-muted —— 36 套主题各自协调，不再写死琥珀。
+
+   两种只读用**不同的纹理**，不只靠颜色区分（颜色对色弱用户不管用）：
+     - 定时任务执行（scheduled / workflow_cron）= 点阵（radial-gradient 画 1px
+       圆点、8px 间距）——比斜纹轻，铺在气泡上不抢文字注意力。
+     - 归档会话（archived）= 45° 斜纹（「冻结」感）。
+
+   两处配方不同，因为两种气泡的底色明度差很远：
+     - 助手气泡 / 系统行底色浅（--bg-tertiary）：色相直接混 12%。
+     - 用户气泡底色深（--user-msg-color 在 36 套主题里都是深蓝 / 深绿 / 深棕）：
+       色相先混 20% 白提亮，再以 16% 铺上去 —— 直接混色相在深底上对比度 1.0，
+       肉眼看不见（实测跨主题 1.195–1.496）。
+   放在全局样式块：.msg-card 是 v-html 之外本组件渲染的节点，scoped 也能中，
+   但按祖先 .chat-readonly-shell 收口，任何宿主挂了这层壳都生效。 */
+.chat-readonly-shell {
+  --readonly-stripe-hue: var(--accent-color, #4a90d9);
+  /* 用户气泡专用：先提亮再铺（见上）。 */
+  --readonly-stripe-on-user: color-mix(in srgb, var(--readonly-stripe-hue) 20%, white);
+  /* 定时任务 = 点阵；归档在下面换成斜纹（同一组变量，一处覆盖）。 */
+  --readonly-texture: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--readonly-stripe-hue) 12%, transparent) 1px,
+    transparent 1px
+  );
+  --readonly-texture-on-user: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--readonly-stripe-on-user) 16%, transparent) 1px,
+    transparent 1px
+  );
+  --readonly-texture-size: 8px 8px;
+}
+
+.chat-readonly-shell[data-readonly-mode="archived"] {
+  --readonly-stripe-hue: var(--text-muted, #6c757d);
+  --readonly-texture: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--readonly-stripe-hue) 12%, transparent) 6px 12px
+  );
+  --readonly-texture-on-user: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--readonly-stripe-on-user) 16%, transparent) 6px 12px
+  );
+  --readonly-texture-size: auto;
+}
+
+.chat-readonly-shell .chat-message.assistant .msg-card,
+.chat-readonly-shell .chat-system-row {
+  background-image: var(--readonly-texture);
+  background-size: var(--readonly-texture-size);
+}
+
+.chat-readonly-shell .chat-message.user .msg-card {
+  background-image: var(--readonly-texture-on-user);
+  background-size: var(--readonly-texture-size);
 }
 </style>

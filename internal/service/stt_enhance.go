@@ -449,7 +449,7 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 	sttEnhanceMu.Unlock()
 
 	if ok && e.File == fileName && e.Size == size && e.ModTime == modTime && e.Model == modelKey {
-		sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey, e)
+		sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey)
 		return e
 	}
 
@@ -468,7 +468,7 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 	sttEnhanceSaveLocked()
 	sttEnhanceMu.Unlock()
 
-	sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey, entry)
+	sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey)
 	return entry
 }
 
@@ -492,24 +492,21 @@ func sttSummaryModelKey() string {
 
 // sttEnhanceSummarizeInBackground starts at most one summary for a project whose
 // cached context is still the document extract.
-func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, modTime int64, modelKey string, e sttEnhanceEntry) {
-	// No model configured, or already summarized: nothing to do. Without this
-	// guard a config with no summary model would start a doomed call on every
-	// microphone open.
-	if modelKey == "" || e.Enriched {
-		return
-	}
-	if e.TriedAt != 0 && time.Since(time.Unix(e.TriedAt, 0)) < sttEnhanceRetryAfter {
+//
+// The entry is re-read under the lock instead of trusting the caller's snapshot:
+// a summary that lands between sttEnhanceCached's read and this call leaves the
+// caller holding Enriched=false, and the in-flight guard is cleared by then — so
+// a stale snapshot starts a second model call for the same document.
+func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, modTime int64, modelKey string) {
+	if modelKey == "" { // no model configured: a call would be doomed on every open
 		return
 	}
 
 	sttEnhanceMu.Lock()
-	sttEnhanceLoadLocked()
-	if sttEnhanceInFlight[projectPath] {
+	if !sttEnhanceStartSummaryLocked(projectPath, fileName, size, modTime, modelKey) {
 		sttEnhanceMu.Unlock()
 		return
 	}
-	sttEnhanceInFlight[projectPath] = true
 	sttEnhanceMu.Unlock()
 
 	go func() {
@@ -543,6 +540,30 @@ func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, mo
 		sttEnhanceMap[projectPath] = cur
 		sttEnhanceSaveLocked()
 	}()
+}
+
+// sttEnhanceStartSummaryLocked decides, with the cache lock held, whether this
+// open may start a summary — and claims the in-flight slot when it may.
+//
+// Reading the entry here rather than trusting the caller's snapshot is the
+// point: a summary that lands between sttEnhanceCached's read and its call
+// leaves the caller holding Enriched=false after the in-flight slot was already
+// released, so a stale snapshot starts a second model call for one document.
+func sttEnhanceStartSummaryLocked(projectPath, fileName string, size, modTime int64, modelKey string) bool {
+	sttEnhanceLoadLocked()
+	cur, ok := sttEnhanceMap[projectPath]
+	if !ok || cur.File != fileName || cur.Size != size || cur.ModTime != modTime || cur.Model != modelKey {
+		return false // the document changed before the summary started
+	}
+	// Already summarized, or a failed attempt is still cooling down.
+	if cur.Enriched || (cur.TriedAt != 0 && time.Since(time.Unix(cur.TriedAt, 0)) < sttEnhanceRetryAfter) {
+		return false
+	}
+	if sttEnhanceInFlight[projectPath] {
+		return false
+	}
+	sttEnhanceInFlight[projectPath] = true
+	return true
 }
 
 // sttEnrichDocument runs the model call under the time budget.

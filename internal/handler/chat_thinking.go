@@ -46,12 +46,10 @@ func ServeThinkingDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if service.GetSessionBackend(record.SessionID) == "" {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
-		return
-	}
-	if sessionProject := service.GetSessionProjectPath(record.SessionID); sessionProject != projectPath {
-		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+	// Read-only endpoint: an ARCHIVED session must still resolve (the read-only
+	// chat shell shows archived conversations without restoring them). A
+	// soft-deleted row is still 404.
+	if !requireSessionOwnershipAny(w, r, record.SessionID, projectPath) {
 		return
 	}
 

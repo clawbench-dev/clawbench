@@ -14,7 +14,7 @@
          same notice the meeting list carries, so the two cannot drift. -->
     <HttpsNotice v-if="desktopInsecure" variant="banner" />
 
-    <div class="meeting-body">
+    <div class="meeting-body meeting-body--form">
       <template v-if="!supported">
         <!-- An insecure origin is not a stale client: the page has no capture
              API at all. Offer the one action that actually fixes it instead of
@@ -24,287 +24,324 @@
       </template>
 
       <template v-else>
-        <!-- Name first: it is optional (an unnamed meeting is named after its
-             start time), so the required field is the one the host fills in
-             last and sees the reason for — the footer button is disabled until
-             then. -->
-        <div class="meeting-section">{{ t('meeting.create.name') }}</div>
-        <input
-          v-model="title"
-          class="meeting-input"
-          type="text"
-          maxlength="80"
-          data-role="meeting-title"
-          :placeholder="t('meeting.create.namePlaceholder')"
-          @keydown.enter="start"
-        />
-
-        <!-- Identity second, and the only required field. Pre-filled from
-             参会称呼 (meeting.attendee_name) when set — NOT from the account
-             nickname agents use in a chat; the two are independent. Empty is a
-             blocked state, not a silent one: the hint under the field says why
-             the footer button is disabled. -->
-        <div class="meeting-section">{{ t('meeting.join.nick') }}</div>
-        <input
-          v-model="nickname"
-          class="meeting-input"
-          type="text"
-          :maxlength="MEETING_NICK_MAX"
-          data-role="meeting-nick"
-          :placeholder="t('meeting.join.nickPlaceholder')"
-          :aria-invalid="!nicknameValid"
-        />
-        <!-- The only line the field needs: why the footer button is disabled.
-             Nothing explains what a 称谓 is — the placeholder already does, and
-             a filled-in field needs no commentary at all. -->
-        <div
-          v-if="!nicknameValid"
-          class="meeting-hint meeting-hint--required"
-          data-role="meeting-nick-hint"
-        >
-          {{ t('meeting.create.nickRequired') }}
-        </div>
+        <!-- 开场信息: the two fields the host fills in every time, one row each.
+             Name is optional (an unnamed meeting is named after its start
+             time); 参会称呼 is the only required field and is pre-filled from
+             meeting.attendee_name when set — NOT from the account nickname
+             agents use in a chat. Empty is a blocked state, not a silent one:
+             the hint under the field says why the footer button is disabled. -->
+        <MeetingCard>
+          <div class="meeting-field-row">
+            <label for="meeting-title-input">{{ t('meeting.create.name') }}</label>
+            <input
+              id="meeting-title-input"
+              v-model="title"
+              class="meeting-field-input"
+              type="text"
+              maxlength="80"
+              data-role="meeting-title"
+              :placeholder="t('meeting.create.namePlaceholder')"
+              @keydown.enter="start"
+            />
+          </div>
+          <div class="meeting-field-row">
+            <label for="meeting-nick-input">{{ t('meeting.join.nick') }}</label>
+            <input
+              id="meeting-nick-input"
+              v-model="nickname"
+              class="meeting-field-input"
+              type="text"
+              :maxlength="MEETING_NICK_MAX"
+              data-role="meeting-nick"
+              :placeholder="t('meeting.join.nickPlaceholder')"
+              :aria-invalid="!nicknameValid"
+            />
+          </div>
+          <!-- The only line the field needs: why the footer button is disabled.
+               Nothing explains what a 称谓 is — the placeholder already does. -->
+          <div
+            v-if="!nicknameValid"
+            class="meeting-hint meeting-hint--required"
+            data-role="meeting-nick-hint"
+          >
+            {{ t('meeting.create.nickRequired') }}
+          </div>
+        </MeetingCard>
 
         <!-- No meeting type: the picture is a CHOICE between "nothing" and the
              actual screens/windows, so it is a grid of frames rather than a
              checkbox followed by a list. Camera, microphone and 听记 are the
              independent parts of the same setup and share one group. -->
-        <div class="meeting-section">{{ t('meeting.create.av') }}</div>
-        <div class="meeting-subsection">{{ t('meeting.create.picture') }}</div>
-        <CaptureSourceGrid
-          compact
-          allow-off
-          :sources="sources"
-          :selected-id="screenChoice"
-          :pick-label="pickLabel"
-          :pick-busy="loadingSources"
-          @select="screenChoice = $event"
-          @pick="loadSources"
-        />
-        <div v-if="sourceHint" class="meeting-hint" data-role="meeting-sources">
-          {{ sourceHint }}
-        </div>
+        <MeetingCard :title="t('meeting.create.av')">
+          <div class="meeting-subsection">{{ t('meeting.create.picture') }}</div>
+          <CaptureSourceGrid
+            compact
+            allow-off
+            :sources="sources"
+            :selected-id="screenChoice"
+            :pick-label="pickLabel"
+            :pick-busy="loadingSources"
+            @select="screenChoice = $event"
+            @pick="loadSources"
+          />
+          <div v-if="sourceHint" class="meeting-hint" data-role="meeting-sources">
+            {{ sourceHint }}
+          </div>
 
-        <!-- Camera and microphone are card choices too, with the off state as
-             the first card: one control per decision instead of a checkbox plus
-             a list underneath. -->
-        <!-- Camera, in the same frames as the screens above: it is a picture
-             too. The group stays on screen with no camera at all — 「不共享摄像头」
-             is still the answer to "which camera", and a missing group reads as
-             a question the form forgot to ask. -->
-        <DeviceChoiceGrid
-          kind="video"
-          variant="tile"
-          :available="cameraAvailable"
-          :label="t('meeting.create.cameraDevices')"
-          :off-label="t('meeting.create.cameraOffCard')"
-          :selected-id="cameraChoice"
-          @select="cameraChoice = $event"
-        />
+          <!-- Camera and microphone are one-line pill choices: the off state is
+               the first pill, so one control answers the question instead of a
+               checkbox plus a list underneath. A camera has no thumbnail, so an
+               empty 16:9 frame would only promise a preview it cannot draw. The
+               camera group stays on screen with no camera at all — 「不共享摄像头」
+               is still the answer to "which camera". -->
+          <DeviceChoiceGrid
+            kind="video"
+            :available="cameraAvailable"
+            :label="t('meeting.create.cameraDevices')"
+            :off-label="t('meeting.create.cameraOffCard')"
+            :selected-id="cameraChoice"
+            @select="cameraChoice = $event"
+          />
 
-        <div v-if="pictureHint" class="meeting-hint" data-role="meeting-picture">
-          {{ pictureHint }}
-        </div>
+          <div v-if="pictureHint" class="meeting-hint" data-role="meeting-picture">
+            {{ pictureHint }}
+          </div>
 
-        <DeviceChoiceGrid
-          kind="audio"
-          :label="t('meeting.create.micDevices')"
-          :off-label="t('meeting.create.micOffCard')"
-          :selected-id="micChoice"
-          @select="micChoice = $event"
-        />
+          <DeviceChoiceGrid
+            kind="audio"
+            :label="t('meeting.create.micDevices')"
+            :off-label="t('meeting.create.micOffCard')"
+            :selected-id="micChoice"
+            @select="micChoice = $event"
+          />
+        </MeetingCard>
 
-        <!-- The room-level switches, under their own heading: they are not
-             part of "which picture / which microphone", they are what the
-             meeting allows. -->
-        <div class="meeting-section">{{ t('meeting.create.other') }}</div>
-        <div class="meeting-checks">
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="notes"
+        <!-- The room-level switches the host decides for THIS meeting: they are
+             not part of "which picture / which microphone", they are what the
+             meeting allows. One pill per decision, on one line. -->
+        <MeetingCard :title="t('meeting.create.options')">
+          <div class="meeting-chips">
+            <MeetingChip
+              :on="allowTalk"
+              data-role="meeting-allow-talk"
+              @toggle="allowTalk = !allowTalk"
+            >
+              <Mic :size="13" />
+              {{ t('liveShare.allowTalking') }}
+            </MeetingChip>
+            <MeetingChip
+              :on="allowMemberScreen"
+              data-role="meeting-allow-member-screen"
+              @toggle="allowMemberScreen = !allowMemberScreen"
+            >
+              <component :is="MEETING_ICON" :size="13" />
+              {{ t('liveShare.allowScreenShare') }}
+            </MeetingChip>
+            <!-- 听记 needs `MediaRecorder`, which not every engine has. The
+                 switch is shown disabled with the reason rather than left on:
+                 an enabled switch that produces no transcript is worse than an
+                 honest "not here". -->
+            <MeetingChip
+              :on="notes"
               :disabled="!notesSupported"
               data-role="meeting-notes"
-              @change="setNotes(($event.target as HTMLInputElement).checked)"
-            />
-            <span class="meeting-check__icon"><NotebookPen :size="13" /></span>
-            {{ t('meeting.create.notes') }}
-            <span v-if="!notesSupported" class="meeting-check__note">
-              {{ t('meeting.create.notesUnsupported') }}
-            </span>
-          </label>
-          <!-- Per meeting: split a shared microphone into separate speakers
-               after the meeting. Always visible so the option is discoverable,
-               but unusable until the models are installed — a switch that can
-               only fail must not look available. -->
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="diarize && notes && diarizeReady"
-              :disabled="!notes || !diarizeReady"
-              data-role="meeting-diarize"
-              @change="diarize = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="meeting-check__icon"><AudioLines :size="13" /></span>
-            {{ t('meeting.create.diarize') }}
-            <span v-if="!notes" class="meeting-check__note">
-              {{ t('meeting.create.diarizeNeedsNotes') }}
-            </span>
-            <span v-else-if="!diarizeReady" class="meeting-check__note">
-              {{ t('meeting.create.diarizeNeedsModel') }}
-            </span>
-          </label>
-          <!-- Pictures are independent of the transcript: they are a persistent
-               artifact of this machine, and wanting one does not imply wanting
-               the other. Always shown, including for a voice meeting — somebody
-               can share a screen later and the frames should follow. -->
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="shots"
-              data-role="meeting-shots"
-              @change="shots = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="meeting-check__icon"><ImageIcon :size="13" /></span>
-            {{ t('meeting.create.shots') }}
-          </label>
-          <!-- Audience permissions start ON. They are the same two room-level
-               switches the 会议管理 tab shows during the meeting, so they travel
-               with the create request: a meeting where nobody may speak and
-               nobody may share would otherwise need the host to hunt for two
-               switches mid-call. -->
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="allowTalk"
-              data-role="meeting-allow-talk"
-              @change="allowTalk = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="meeting-check__icon"><Mic :size="13" /></span>
-            {{ t('liveShare.allowTalking') }}
-          </label>
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="allowMemberScreen"
-              data-role="meeting-allow-member-screen"
-              @change="allowMemberScreen = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="meeting-check__icon"><component :is="MEETING_ICON" :size="13" /></span>
-            {{ t('liveShare.allowScreenShare') }}
-          </label>
-        </div>
+              @toggle="setNotes(!notes)"
+            >
+              <NotebookPen :size="13" />
+              {{ t('meeting.create.notes') }}
+            </MeetingChip>
+          </div>
+          <div v-if="!notesSupported" class="meeting-hint">
+            {{ t('meeting.create.notesUnsupported') }}
+          </div>
+        </MeetingCard>
 
-        <div class="meeting-section">{{ t('meeting.create.shareSecurity') }}</div>
-        <ShareSecurityFields
-          v-model:password="sharePassword"
-          v-model:ttl-days="shareTtlDays"
-          mode="create"
-          :default-ttl-days="defaultTtlDays"
-        />
-
-        <!-- 中继服务: the only option here that needs a second deployment.
-             Only the per-meeting switch lives on this form — the endpoint and
-             credential are installation-wide and edited in 设置 → 视频会议
-             (MeetingRelaySetting), because three inputs that apply to every
-             meeting do not belong in a form about this one. The action in the
-             heading row goes there instead of making the user find the page:
-             it records the meeting panel as the jump origin, so Back (edge
-             swipe / Android back) returns to this half-filled form. -->
-        <div class="meeting-section meeting-relay-head" data-role="meeting-relay-section">
-          <span>{{ t('meeting.create.relay') }}</span>
+        <!-- 更多设置: everything that is set once in a while and then left
+             alone. Collapsed by default so the form is one screen; when any
+             value differs from its default the heading carries the count, so a
+             collapsed section never hides a change the host made. -->
+        <section class="meeting-card meeting-more" data-role="meeting-more">
           <button
-            class="meeting-text-btn"
+            class="meeting-more__head"
             type="button"
-            data-action="meeting-relay-settings"
-            @click="emit('relaySettings')"
+            data-action="meeting-more-toggle"
+            :aria-expanded="moreOpenEffective"
+            aria-controls="meeting-more-body"
+            @click="moreOpen = !moreOpen"
           >
-            {{ t('meeting.create.relaySettings') }}
+            <span class="meeting-more__chev" aria-hidden="true"><ChevronRight :size="14" /></span>
+            {{ t('meeting.create.more') }}
+            <span class="meeting-more__spacer" />
+            <span
+              v-if="customizedCount > 0"
+              class="meeting-more__badge"
+              data-role="meeting-more-badge"
+            >
+              {{ t('meeting.create.moreCustomized', { n: customizedCount }) }}
+            </span>
           </button>
-        </div>
-        <div class="meeting-hint">{{ t('meeting.create.relayHint') }}</div>
-        <div class="meeting-checks">
-          <label class="meeting-check">
-            <input
-              type="checkbox"
-              :checked="useRelay"
-              data-role="meeting-relay"
-              @change="useRelay = ($event.target as HTMLInputElement).checked"
-            />
-            <span class="meeting-check__icon"><Radio :size="13" /></span>
-            {{ t('meeting.create.relayEnable') }}
-          </label>
-        </div>
-        <!-- Not configured yet: the switch can be flipped (the choice is still
-             a choice), but starting is blocked, and this is the only place that
-             can say where the missing half is edited. -->
-        <div
-          v-if="useRelay && !relayReady"
-          class="meeting-hint meeting-hint--required"
-          data-role="meeting-relay-missing"
-        >
-          {{ t('meeting.create.relayNotConfigured') }}
-        </div>
 
-        <!-- 传输与画面: two single-choice groups fixed for the life of the room.
-             Transport picks which path to try first (TCP relay or UDP/direct);
-             priority picks what to sacrifice when the link is tight. -->
-        <div class="meeting-section" data-role="meeting-transport-section">
-          {{ t('meeting.create.transportSection') }}
-        </div>
-        <div class="meeting-subsection">{{ t('meeting.create.transportMode') }}</div>
-        <div class="meeting-radio-group" role="radiogroup" data-role="meeting-transport">
-          <label class="meeting-radio">
-            <input
-              type="radio"
-              name="meeting-transport"
-              value="tcp"
-              :checked="transportMode === 'tcp'"
-              data-role="meeting-transport-tcp"
-              @change="transportMode = 'tcp'"
-            />
-            {{ t('meeting.create.transportTcp') }}
-          </label>
-          <label class="meeting-radio">
-            <input
-              type="radio"
-              name="meeting-transport"
-              value="udp"
-              :checked="transportMode === 'udp'"
-              data-role="meeting-transport-udp"
-              @change="transportMode = 'udp'"
-            />
-            {{ t('meeting.create.transportUdp') }}
-          </label>
-        </div>
-        <div class="meeting-hint">{{ t('meeting.create.transportHint') }}</div>
+          <div id="meeting-more-body" class="meeting-more__body" :hidden="!moreOpenEffective">
+            <!-- Per meeting: split a shared microphone into separate speakers
+                 after the meeting. Always visible so the option is discoverable,
+                 but unusable until the models are installed — a switch that can
+                 only fail must not look available. -->
+            <label class="meeting-check">
+              <input
+                class="settings-item__choice"
+                type="checkbox"
+                :checked="diarize && notes && diarizeReady"
+                :disabled="!notes || !diarizeReady"
+                data-role="meeting-diarize"
+                @change="diarize = ($event.target as HTMLInputElement).checked"
+              />
+              <span class="meeting-check__icon"><AudioLines :size="13" /></span>
+              {{ t('meeting.create.diarize') }}
+              <span v-if="!notes" class="meeting-check__note">
+                {{ t('meeting.create.diarizeNeedsNotes') }}
+              </span>
+              <span v-else-if="!diarizeReady" class="meeting-check__note">
+                {{ t('meeting.create.diarizeNeedsModel') }}
+              </span>
+            </label>
+            <!-- Pictures are independent of the transcript: they are a persistent
+                 artifact of this machine, and wanting one does not imply wanting
+                 the other. Always shown, including for a voice meeting. -->
+            <label class="meeting-check">
+              <input
+                class="settings-item__choice"
+                type="checkbox"
+                :checked="shots"
+                data-role="meeting-shots"
+                @change="shots = ($event.target as HTMLInputElement).checked"
+              />
+              <span class="meeting-check__icon"><ImageIcon :size="13" /></span>
+              {{ t('meeting.create.shots') }}
+            </label>
 
-        <div class="meeting-subsection">{{ t('meeting.create.priorityMode') }}</div>
-        <div class="meeting-radio-group" role="radiogroup" data-role="meeting-priority">
-          <label class="meeting-radio">
-            <input
-              type="radio"
-              name="meeting-priority"
-              value="latency"
-              :checked="priorityMode === 'latency'"
-              data-role="meeting-priority-latency"
-              @change="priorityMode = 'latency'"
+            <div class="meeting-more__divider" />
+
+            <div class="meeting-subsection">{{ t('meeting.create.shareSecurity') }}</div>
+            <ShareSecurityFields
+              v-model:password="sharePassword"
+              v-model:ttl-days="shareTtlDays"
+              mode="create"
+              layout="row"
+              :default-ttl-days="defaultTtlDays"
             />
-            {{ t('meeting.create.priorityLatency') }}
-          </label>
-          <label class="meeting-radio">
-            <input
-              type="radio"
-              name="meeting-priority"
-              value="quality"
-              :checked="priorityMode === 'quality'"
-              data-role="meeting-priority-quality"
-              @change="priorityMode = 'quality'"
-            />
-            {{ t('meeting.create.priorityQuality') }}
-          </label>
-        </div>
-        <div class="meeting-hint">{{ t('meeting.create.priorityHint') }}</div>
+
+            <div class="meeting-more__divider" />
+
+            <!-- 媒体转发服务: the only option here that needs a second deployment.
+                 Only the per-meeting switch lives on this form — the endpoint and
+                 credential are installation-wide and edited in 设置 → 视频会议
+                 (MeetingRelaySetting). The action in the heading row goes there
+                 instead of making the user find the page: it records the meeting
+                 panel as the jump origin, so Back (edge swipe / Android back)
+                 returns to this half-filled form. -->
+            <div class="meeting-more__row" data-role="meeting-relay-section">
+              <span class="meeting-subsection">{{ t('meeting.create.relay') }}</span>
+              <button
+                class="meeting-text-btn"
+                type="button"
+                data-action="meeting-relay-settings"
+                @click="emit('relaySettings')"
+              >
+                {{ t('meeting.create.relaySettings') }}
+              </button>
+            </div>
+            <div class="meeting-hint">{{ t('meeting.create.relayHint') }}</div>
+            <div class="meeting-checks">
+              <label class="meeting-check">
+                <input
+                  class="settings-item__choice"
+                  type="checkbox"
+                  :checked="useRelay"
+                  data-role="meeting-relay"
+                  @change="useRelay = ($event.target as HTMLInputElement).checked"
+                />
+                <span class="meeting-check__icon"><Radio :size="13" /></span>
+                {{ t('meeting.create.relayEnable') }}
+              </label>
+            </div>
+            <!-- Not configured yet: the switch can be flipped (the choice is still
+                 a choice), but starting is blocked, and this is the only place that
+                 can say where the missing half is edited. -->
+            <div
+              v-if="useRelay && !relayReady"
+              class="meeting-hint meeting-hint--required"
+              data-role="meeting-relay-missing"
+            >
+              {{ t('meeting.create.relayNotConfigured') }}
+            </div>
+
+            <div class="meeting-more__divider" />
+
+            <!-- 传输与画面: two single-choice groups fixed for the life of the room.
+                 Transport picks which path to try first (TCP relay or UDP/direct);
+                 priority picks what to sacrifice when the link is tight. -->
+            <div class="meeting-subsection" data-role="meeting-transport-section">
+              {{ t('meeting.create.transportSection') }}
+            </div>
+            <div class="meeting-subsection meeting-more__label">{{ t('meeting.create.transportMode') }}</div>
+            <div class="meeting-radio-group" role="radiogroup" data-role="meeting-transport">
+              <label class="meeting-radio">
+                <input
+                  class="settings-item__choice"
+                  type="radio"
+                  name="meeting-transport"
+                  value="tcp"
+                  :checked="transportMode === 'tcp'"
+                  data-role="meeting-transport-tcp"
+                  @change="transportMode = 'tcp'"
+                />
+                {{ t('meeting.create.transportTcp') }}
+              </label>
+              <label class="meeting-radio">
+                <input
+                  class="settings-item__choice"
+                  type="radio"
+                  name="meeting-transport"
+                  value="udp"
+                  :checked="transportMode === 'udp'"
+                  data-role="meeting-transport-udp"
+                  @change="transportMode = 'udp'"
+                />
+                {{ t('meeting.create.transportUdp') }}
+              </label>
+            </div>
+            <div class="meeting-hint">{{ t('meeting.create.transportHint') }}</div>
+
+            <div class="meeting-subsection meeting-more__label">{{ t('meeting.create.priorityMode') }}</div>
+            <div class="meeting-radio-group" role="radiogroup" data-role="meeting-priority">
+              <label class="meeting-radio">
+                <input
+                  class="settings-item__choice"
+                  type="radio"
+                  name="meeting-priority"
+                  value="latency"
+                  :checked="priorityMode === 'latency'"
+                  data-role="meeting-priority-latency"
+                  @change="priorityMode = 'latency'"
+                />
+                {{ t('meeting.create.priorityLatency') }}
+              </label>
+              <label class="meeting-radio">
+                <input
+                  class="settings-item__choice"
+                  type="radio"
+                  name="meeting-priority"
+                  value="quality"
+                  :checked="priorityMode === 'quality'"
+                  data-role="meeting-priority-quality"
+                  @change="priorityMode = 'quality'"
+                />
+                {{ t('meeting.create.priorityQuality') }}
+              </label>
+            </div>
+            <div class="meeting-hint">{{ t('meeting.create.priorityHint') }}</div>
+          </div>
+        </section>
       </template>
     </div>
 
@@ -337,9 +374,11 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, AudioLines, ImageIcon, Mic, NotebookPen, Radio } from 'lucide-vue-next'
+import { ArrowLeft, AudioLines, ChevronRight, ImageIcon, Mic, NotebookPen, Radio } from 'lucide-vue-next'
 import CaptureSourceGrid from '@/components/live/CaptureSourceGrid.vue'
 import DeviceChoiceGrid from '@/components/live/DeviceChoiceGrid.vue'
+import MeetingCard from '@/components/live/MeetingCard.vue'
+import MeetingChip from '@/components/live/MeetingChip.vue'
 import HttpsNotice from '@/components/live/HttpsNotice.vue'
 import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import { useToast } from '@/composables/useToast'
@@ -369,10 +408,11 @@ import { recallCaptureSources, rememberCaptureSources } from '@/utils/captureSou
 import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/meeting-panel.css'
 // The section / field / hint / checkbox primitives, shared with the running
 // meeting's 会议管理 tab so one form has one look.
 import '@/assets/meeting-form.css'
-// The relay heading's word-level action (配置中继服务) — the meeting views'
+// The relay heading's word-level action (配置媒体转发服务) — the meeting views'
 // shared inline text button.
 import '@/assets/meeting-text-btn.css'
 
@@ -478,7 +518,7 @@ const autoMinutes = computed(() => {
 })
 
 /**
- * 中继服务: a per-meeting choice backed by installation-wide credentials.
+ * 媒体转发服务: a per-meeting choice backed by installation-wide credentials.
  *
  * The switch is what decides the topology (and with it the viewer ceiling).
  * The endpoint and credential are NOT edited here — they are shared by every
@@ -489,6 +529,25 @@ const useRelay = ref(false)
 const { state: relayState, load: loadRelay } = useLiveSFUConfig()
 /** The relay can only be selected once a working endpoint is stored. */
 const relayReady = computed(() => relayState.value.configured)
+
+/**
+ * 更多设置: closed by default; the heading carries a badge when anything inside
+ * differs from its default, so a collapsed section never hides a change the
+ * host made (a relay meeting, a password, a different transport).
+ */
+const moreOpen = ref(false)
+/** Whether any value inside the fold differs from its default. */
+const customizedCount = computed(() => {
+  let n = 0
+  if (shots.value !== true) n += 1
+  if (sharePassword.value !== '') n += 1
+  if (shareTtlDays.value.trim() !== '') n += 1
+  if (useRelay.value) n += 1
+  if (transportMode.value !== transportDefaults.transport) n += 1
+  if (priorityMode.value !== transportDefaults.priority) n += 1
+  return n
+})
+const moreOpenEffective = computed(() => moreOpen.value)
 
 const hasNativeCapture = computed(() => Boolean(getNative()?.listCaptureSources))
 const browserCapture = browserScreenCaptureAvailable()
@@ -800,53 +859,19 @@ watch(
 
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
-.meeting-header {
-  display: flex; align-items: center; gap: var(--space-3);
-  height: var(--header-height); padding: 0 var(--space-5) 0 var(--space-6);
-  border-bottom: 1px solid var(--border-color); flex-shrink: 0;
-}
-.meeting-header__title { font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
-.meeting-header__spacer { flex: 1; }
-.meeting-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: calc(26 * var(--dp)); height: calc(26 * var(--dp));
-  border: none; border-radius: var(--radius-sm); background: transparent;
-  color: var(--text-secondary); cursor: pointer;
-}
-@media (hover: hover) {
-  .meeting-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
 
-.meeting-body {
-  flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
-}
-/* .meeting-section / .meeting-input / .meeting-hint / .meeting-check live in
-   assets/meeting-form.css — the running meeting's 会议管理 tab draws the same
-   controls and must not grow a second copy. */
+/* .meeting-header / __title / __spacer / .meeting-icon-btn / .meeting-body /
+   .meeting-footer live in assets/meeting-panel.css (shared by all five meeting
+   screens). This form page only widens the body via `.meeting-body--form`. */
+/* .meeting-section / .meeting-input / .meeting-hint / .meeting-check /
+   .meeting-subsection / .meeting-radio / .meeting-card / .meeting-field-row /
+   .meeting-chip / .meeting-more live in assets/meeting-form.css — the running
+   meeting's 会议管理 tab draws the same controls and must not grow a second
+   copy. Nothing layout-related is left here. */
 .meeting-warn {
   padding: var(--space-4) var(--space-5); border-radius: var(--radius-md);
   background: var(--bg-tertiary); color: var(--text-muted);
   font-size: var(--font-size-sm); line-height: 1.6;
 }
 
-/* 中继服务 heading row: section title on the left, the jump to its
-   configuration on the right. The action is a word-level link
-   (.meeting-text-btn) — the form's primary action is the footer's 开始会议, and
-   a second filled button up here would compete with it. */
-.meeting-relay-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.meeting-footer {
-  display: flex; flex-wrap: nowrap; justify-content: flex-end;
-  justify-content: safe flex-end; gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color); background: var(--bg-primary); flex-shrink: 0;
-  overflow-x: auto; overflow-y: hidden;
-}
 </style>

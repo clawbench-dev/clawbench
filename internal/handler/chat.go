@@ -159,6 +159,11 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		// Check if a specific session is requested
 		requestedSessionID := r.URL.Query().Get("session_id")
+		// include_archived=1 lets the read-only chat shell look at an ARCHIVED
+		// conversation without restoring it first (same idea as the public
+		// share page: archiving keeps every message). It never unlocks a write
+		// — POST still goes through the strict ownership check.
+		includeArchived := r.URL.Query().Get("include_archived") == "1"
 
 		var sessionID string
 		var sessionBackend string
@@ -167,7 +172,16 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if requestedSessionID != "" {
 			// Use the requested session — single query to get backend + project_path + metadata
 			sessionID = requestedSessionID
-			cachedSessionInfo = service.GetSessionFullInfo(sessionID)
+			if includeArchived {
+				cachedSessionInfo = service.GetSessionFullInfoAny(sessionID)
+				// A soft-deleted row is gone for the user; delete is not an
+				// archive and must stay unreadable.
+				if cachedSessionInfo != nil && cachedSessionInfo.Deleted {
+					cachedSessionInfo = nil
+				}
+			} else {
+				cachedSessionInfo = service.GetSessionFullInfo(sessionID)
+			}
 			if cachedSessionInfo == nil {
 				writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 				return
@@ -192,7 +206,12 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// session's own id; writing it into the cookie would make every later
 		// request that falls back to the cookie (send, mark-read, quote note)
 		// address a hidden session instead of the run the user is viewing.
-		if !service.IsWorkflowNodeSession(sessionID) {
+		//
+		// An ARCHIVED session is skipped for the same reason: it is not in the
+		// session list, so a later request that falls back to the cookie would
+		// land on a row the user cannot see.
+		archivedSession := cachedSessionInfo != nil && cachedSessionInfo.Archived
+		if !service.IsWorkflowNodeSession(sessionID) && !archivedSession {
 			setSessionID(w, r, sessionID)
 		}
 
@@ -280,6 +299,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			sessionTransport = a.DeriveTransport()
 		}
 		sessionType := service.GetSessionType(sessionID)
+		// 只读壳要的归属信息：这条会话是哪条定时任务的哪一次执行（scheduled 会话
+		// 与定时触发的工作流运行会话 workflow_cron 都不在会话列表里，用户是从任务
+		// 详情点进来的，顶部条要能「返回任务」）。普通会话查不到就是 nil，响应里
+		// 不带这几个键。
+		var taskExec *service.TaskExecutionBySession
+		if sessionType == "scheduled" || sessionType == "workflow_cron" {
+			taskExec = service.FindTaskExecutionBySession(sessionID)
+		}
 		// Auto-cruise switch (both group and single chat): read from the
 		// session's context_state so the frontend's toggle reflects the persisted
 		// truth on load.
@@ -311,10 +338,25 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}, "queue": queue, "running": running, "sessionId": sessionID, "sessionTitle": sessionTitle, jsonBackend: sessionBackend, jsonAgentID: sessionAgentID, "modelId": sessionModelID, jsonTransport: sessionTransport, "sessionType": sessionType, "autoApprove": sessionAutoApprove, "cruise": sessionCruise, "total": totalCount, "modeState": modeState, "thinkingEffortState": thinkingEffortState, "configOptions": configOptions, "commands": commands, "modelListState": modelListState, "planState": planState, "teamState": teamState, "usageState": usageState, "replayPending": replayPending})
-			return
+			messages = []model.ChatMessage{}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"messages": messages, "queue": queue, "running": running, "sessionId": sessionID, "sessionTitle": sessionTitle, jsonBackend: sessionBackend, jsonAgentID: sessionAgentID, "modelId": sessionModelID, jsonTransport: sessionTransport, "sessionType": sessionType, "autoApprove": sessionAutoApprove, "cruise": sessionCruise, "total": totalCount, "modeState": modeState, "thinkingEffortState": thinkingEffortState, "configOptions": configOptions, "commands": commands, "modelListState": modelListState, "planState": planState, "teamState": teamState, "usageState": usageState, "replayPending": replayPending})
+		resp := map[string]any{
+			"messages": messages, "queue": queue, "running": running, "sessionId": sessionID,
+			"sessionTitle": sessionTitle, jsonBackend: sessionBackend, jsonAgentID: sessionAgentID,
+			"modelId": sessionModelID, jsonTransport: sessionTransport, "sessionType": sessionType,
+			"archived": archivedSession, "autoApprove": sessionAutoApprove, "cruise": sessionCruise,
+			"total": totalCount, "modeState": modeState, "thinkingEffortState": thinkingEffortState,
+			"configOptions": configOptions, "commands": commands, "modelListState": modelListState,
+			"planState": planState, "teamState": teamState, "usageState": usageState,
+			"replayPending": replayPending,
+		}
+		if taskExec != nil {
+			resp["taskId"] = taskExec.TaskID
+			resp["taskName"] = taskExec.TaskName
+			resp["executionId"] = taskExec.ExecutionID
+			resp["taskExecutionAt"] = taskExec.CreatedAt
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -1046,7 +1088,7 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 			// stores "", which would find nothing — resolve the agent's default,
 			// the model its first turn will actually run. Same rule as
 			// sessionOffersThinkingEffort.
-			effortModel := service.GetSessionModel(sessionID)
+			effortModel := service.GetSessionModelAny(sessionID)
 			if effortModel == "" {
 				if a := model.GetAgent(sessionAgentID); a != nil {
 					effortModel = a.DefaultModelID()
@@ -1109,7 +1151,7 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	// The built-in agent always consults context_state: its registry answer
 	// carries a derived default selection, which would otherwise look like a
 	// real per-session choice and mask the one the user persisted.
-	ctxState := service.GetContextState(sessionID)
+	ctxState := service.GetContextStateAny(sessionID)
 	if st.Mode == nil || modeStateHasNoSelection(st.Mode) || st.Effort == nil || st.Usage == nil ||
 		st.ConfigOptions != nil || isBuiltinAgent(sessionAgentID) {
 		if ctxState != nil {
@@ -1163,7 +1205,7 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	if ctxState != nil {
 		st.Effort = restoreSessionViewEffort(sessionID, sessionAgentID, st.Effort, ctxState.ThinkingEffort)
 	}
-	fillResolvedTurnSelection(sessionAgentID, service.GetSessionModel(sessionID), ctxState, &st)
+	fillResolvedTurnSelection(sessionAgentID, service.GetSessionModelAny(sessionID), ctxState, &st)
 	return st
 }
 

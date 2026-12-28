@@ -21,7 +21,6 @@ const PAGE_ROOTS: Array<[file: string, selector: string]> = [
   ['src/components/task/TaskListPage.vue', '.task-list-page'],
   ['src/components/task/TaskDetailPage.vue', '.task-detail-page'],
   ['src/components/task/TaskFormPage.vue', '.task-form-page'],
-  ['src/components/task/TaskExecDetail.vue', '.exec-detail-page'],
   ['src/components/task/TaskOverviewTab.vue', '.task-overview'],
   ['src/components/proxy/ProxyPanelContent.vue', '.proxy-panel-content'],
   ['src/components/stats/StatsTabHost.vue', '.stats-tab-host'],
@@ -59,7 +58,10 @@ const CARD_SURFACES: Array<[file: string, selector: string]> = [
   ['src/components/task/TaskListPage.vue', '.task-item'],
   ['src/components/task/TaskFormPage.vue', '.form-section'],
   ['src/components/proxy/ProxyPortItem.vue', '.proxy-port-item'],
-  ['src/components/stats/UsageStatsPanel.vue', '.stats-card-panel'],
+  // The stats card primitive moved to the shared sheet (assets/stats-panel.css):
+  // Cloc / Git / Usage all render it, so it is declared once there rather than
+  // in each panel's scoped block.
+  ['src/assets/stats-panel.css', '.stats-card-panel'],
   ['src/components/forge/ForgeDetail.vue', '.forge-comment'],
   ['src/components/forge/ForgePanelContent.vue', '.forge-remote-row'],
   ['src/components/live/MeetingList.vue', '.meeting-row'],

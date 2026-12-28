@@ -6,7 +6,7 @@
         <ArrowLeft :size="14" />
       </button>
       <span
-        class="meeting-header__title"
+        class="meeting-header__title meeting-header__title--ellipsis"
         :draggable="isWideScreen && Boolean(record)"
         :title="t('meeting.detail.dragHint')"
         @dragstart="onDragStart"
@@ -467,6 +467,7 @@ import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/meeting-panel.css'
 
 const props = defineProps<{ token: string; initialTab?: MeetingDetailTab }>()
 const emit = defineEmits<{ back: []; quote: [token: string]; 'tab-change': [tab: MeetingDetailTab] }>()
@@ -1398,21 +1399,11 @@ onMounted(() => {
 
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
+/* The header's row geometry comes from assets/meeting-panel.css; this only adds
+   the query container: on a narrow pane the when/duration is dropped entirely
+   instead of squeezing the title out. */
 .meeting-header {
-  display: flex; align-items: center; gap: var(--space-3);
-  height: var(--header-height); padding: 0 var(--space-5) 0 var(--space-6);
-  border-bottom: 1px solid var(--border-color); flex-shrink: 0;
-  /* Query container for the meta line: on a narrow pane the when/duration is
-     dropped entirely instead of squeezing the title out. */
   container-type: inline-size;
-}
-.meeting-header__title {
-  font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary);
-  /* A flex item defaults to its min-content width, which for nowrap text is the
-     whole title — it would push the meta and the trailing buttons out of the
-     bar instead of ellipsizing. */
-  min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .meeting-header__meta {
   flex-shrink: 0; font-size: var(--font-size-xs); color: var(--text-muted);
@@ -1420,26 +1411,6 @@ onMounted(() => {
 }
 @container (max-width: 420px) {
   .meeting-header__meta { display: none; }
-}
-.meeting-header__spacer { flex: 1; }
-.meeting-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none;
-  /* Needed by the back/rename buttons, which sit in the header row OUTSIDE the
-     ActionBar and so do not get the shared transparent background. */
-  background: transparent;
-  /* …nor the shared colour: a <button> does not inherit text colour, so without
-     this the two header icons fall back to the UA button colour — pure white in
-     a dark color-scheme, which reads colder than every themed element around
-     them. Same value as the ActionBar row so the header is one colour family. */
-  color: var(--text-secondary);
-  cursor: pointer; flex-shrink: 0;
-}
-@media (hover: hover) {
-  .meeting-icon-btn:hover:not(:disabled) {
-    color: var(--text-primary);
-    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-  }
 }
 
 .meeting-tabs {
@@ -1520,12 +1491,6 @@ onMounted(() => {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
 
-.meeting-body {
-  flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: var(--space-5);
-  padding: var(--panel-body-pad, var(--space-5, 10px));
-}
-
 .meeting-md {
   font-size: var(--font-size-sm); line-height: 1.75; color: var(--text-primary);
   flex: 0 0 auto; overflow: visible; padding: 0;
@@ -1550,11 +1515,5 @@ onMounted(() => {
 }
 .meeting-link { border: none; background: none; color: var(--accent-color); cursor: pointer; font-size: inherit; padding: 0; }
 
-.meeting-footer {
-  display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end;
-  justify-content: safe flex-end; gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color); background: var(--bg-primary); flex-shrink: 0;
-  overflow-x: auto; overflow-y: hidden;
-}
+/* .meeting-body / .meeting-footer come from assets/meeting-panel.css. */
 </style>

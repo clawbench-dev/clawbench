@@ -21,7 +21,8 @@ func TestProjectAliasesAndSessionReads(t *testing.T) {
 		CREATE TABLE chat_sessions (
 			id TEXT PRIMARY KEY, backend TEXT, project_id INTEGER, title TEXT,
 			agent_id TEXT, model TEXT, auto_approve INTEGER DEFAULT 0,
-			session_type TEXT, archived INTEGER DEFAULT 0
+			session_type TEXT, archived INTEGER DEFAULT 0,
+			deleted_at DATETIME
 		);
 		CREATE TABLE chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, indexed INTEGER DEFAULT 0,
@@ -86,6 +87,10 @@ func TestProjectAliasesAndSessionReads(t *testing.T) {
 	_, exists := GetSessionProjectPathAny("s1")
 	assert.True(t, exists)
 	assert.Equal(t, "a1", GetSessionAgentID("s1"))
+	// GetSessionAgentIDAny 不筛 archived：只读壳与设置抽屉要能读到归档会话的专家。
+	assert.Equal(t, "a2", GetSessionAgentIDAny("s2"))
+	assert.Equal(t, "a1", GetSessionAgentIDAny("s1"))
+	assert.Equal(t, "", GetSessionAgentIDAny("nope"))
 	title, err := GetSessionTitle("s1")
 	require.NoError(t, err)
 	assert.Equal(t, "标题", title)

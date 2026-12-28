@@ -76,7 +76,7 @@ test('relay: late member sees the earlier chat', async ({ page }) => {
     // `canPublishData: false` there, so from this moment on every member's chat
     // (and their history request) vanished silently.
     await page.locator('[data-live-tab="basic"]').click()
-    await page.locator('[data-role="stage-talk"]').uncheck()
+    await page.locator('[data-role="stage-talk"]').click()
     await page.locator('[data-live-tab="chat"]').click()
     await aInput.fill('成员A：关掉发言之后还能聊')
     await aInput.press('Enter')

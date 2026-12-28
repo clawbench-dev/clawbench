@@ -1,5 +1,5 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { useSessionIdentity, getSessionId, getSessionTitle } from '@/composables/useSessionIdentity.ts'
+import { useSessionIdentity, getSessionId, getSessionTitle, currentSessionReadOnly } from '@/composables/useSessionIdentity.ts'
 import { closestElement, getLineInfo, getFileInfo, getQuoteSource, messageIdFromKey } from '@/utils/quoteQuestionUtils.ts'
 import { buildMessageQuote } from '@/utils/quoteItem.ts'
 import { useChatContext } from '@/composables/useChatContext.ts'
@@ -392,6 +392,21 @@ function evaluateSelection() {
       // A different, non-quotable selection supersedes the snapshot — without
       // this, tapping the Android menu item here would quote the PREVIOUS
       // selection's text.
+      lastSelectionQuote.value = null
+    }
+    return
+  }
+
+  // A READ-ONLY session (archived conversation, or a task execution's own
+  // scheduled session) has no composer: quoting would either fail (archived →
+  // 403) or silently write a message into a session the user cannot type in
+  // (scheduled is an active row, so the queue endpoint accepts it). No bar.
+  if (currentSessionReadOnly.value) {
+    suppressedSelectionText = null
+    if (!barPinned.value && !composerContext.value) {
+      barVisible.value = false
+      barSource.value = null
+      anchorRect.value = null
       lastSelectionQuote.value = null
     }
     return

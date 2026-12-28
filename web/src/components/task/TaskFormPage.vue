@@ -356,14 +356,7 @@
                is local, per the design guide's rule that components keep
                layout while the shared shape stays global. -->
           <label class="script-switch-row">
-            <span class="settings-item__switch">
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                v-model="scriptEnabled"
-              />
-              <span class="settings-item__switch-track"></span>
-            </span>
+            <SwitchControl v-model="scriptEnabled" />
             <span class="script-switch-label">{{ t('task.form.scriptEnabled') }}</span>
           </label>
           <div class="form-hint">{{ t('task.form.scriptHint') }}</div>
@@ -493,6 +486,8 @@ import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEvent
 import { gateScriptVarsFor } from '@/utils/gateScriptVars'
 import { humanizeCron } from '@/utils/format.ts'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 const { t, locale } = useI18n()
 
@@ -1084,43 +1079,8 @@ onMounted(() => {
   color: var(--text-primary, #1a1a1a);
 }
 
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .prompt-group {
   flex: 1;
-}
-
-.form-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary, #4b5563);
-}
-
-.required {
-  color: #ef4444;
-}
-
-.form-input,
-.form-textarea {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #d1d5db);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  box-sizing: border-box;
-  outline: none;
-  transition: all var(--duration-slow) ease;
-  font-family: inherit;
-}
-
-.form-input.font-mono {
-  font-family: var(--font-mono);
 }
 
 /* Gating-script switch row. Layout only: the switch's shape (44x26, thumb,
@@ -1240,18 +1200,6 @@ onMounted(() => {
   color: var(--text-secondary, #666);
 }
 
-.form-input:focus,
-.form-select:focus,
-.form-textarea:focus {
-  border-color: var(--accent-color, #0066cc);
-  box-shadow: 0 0 0 calc(3 * var(--dp)) rgba(0, 102, 204, 0.1);
-}
-
-.form-input::placeholder,
-.form-textarea::placeholder {
-  color: var(--text-muted, #9ca3af);
-}
-
 /* Agent display button */
 .agent-display {
   display: flex;
@@ -1336,11 +1284,6 @@ onMounted(() => {
   color: var(--text-muted, #9ca3af);
 }
 
-.form-textarea {
-  resize: vertical;
-  min-height: calc(80 * var(--dp));
-}
-
 .prompt-textarea {
   height: 100%;
   min-height: calc(280 * var(--dp));
@@ -1354,15 +1297,6 @@ onMounted(() => {
 .mail-attach-check {
   margin-top: var(--space-2, 4px);
 }
-.form-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #6b7280);
-}
-
-.form-hint.warning {
-  color: #ca8a04;
-}
-
 /* Read-only display of the project's bound repository. */
 .event-repo-readonly {
   display: flex;
@@ -1392,14 +1326,6 @@ onMounted(() => {
   border: 1px solid color-mix(in srgb, var(--color-yellow, #eab308) 35%, transparent);
   color: var(--color-yellow, #a16207);
   font-size: var(--font-size-xs);
-}
-
-.form-error {
-  font-size: var(--font-size-xs);
-  color: #ef4444;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .form-error-general {

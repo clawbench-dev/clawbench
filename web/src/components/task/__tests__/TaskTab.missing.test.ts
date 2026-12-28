@@ -27,9 +27,6 @@ vi.mock('@/components/task/TaskListPage.vue', () => ({
 vi.mock('@/components/task/TaskDetailPage.vue', () => ({
   default: { name: 'TaskDetailPage', template: '<div class="stub-detail" />' },
 }))
-vi.mock('@/components/task/TaskExecDetail.vue', () => ({
-  default: { name: 'TaskExecDetail', template: '<div class="stub-exec" />' },
-}))
 vi.mock('@/components/task/TaskFormPage.vue', () => ({
   default: { name: 'TaskFormPage', template: '<div class="stub-form" />' },
 }))
@@ -44,7 +41,6 @@ const nav = vi.hoisted(() => ({
   currentView: null as unknown,
   selectedTaskId: null as unknown,
   tasksLoaded: null as unknown,
-  execDetailOpen: null as unknown,
   navigateToList: vi.fn(),
 }))
 
@@ -53,20 +49,16 @@ vi.mock('@/composables/useTaskTab', async () => {
   nav.currentView = ref('list')
   nav.selectedTaskId = ref(null)
   nav.tasksLoaded = ref(false)
-  nav.execDetailOpen = ref(false)
   return {
     useTaskTab: () => ({
       currentView: nav.currentView,
       selectedTaskId: nav.selectedTaskId,
-      selectedExecData: ref(null),
-      execDetailOpen: nav.execDetailOpen,
       formViewOpen: ref(false),
       formMode: ref('create'),
       tasksLoaded: nav.tasksLoaded,
       goBack: vi.fn(),
       navigateToTaskSettings: vi.fn(),
       navigateToList: nav.navigateToList,
-      closeExecDetail: vi.fn(),
       openCreateForm: vi.fn(),
       openEditForm: vi.fn(),
       closeForm: vi.fn(),
@@ -108,7 +100,6 @@ beforeEach(() => {
   ;(nav.currentView as { value: string }).value = 'list'
   ;(nav.selectedTaskId as { value: number | null }).value = null
   ;(nav.tasksLoaded as { value: boolean }).value = false
-  ;(nav.execDetailOpen as { value: boolean }).value = false
   nav.navigateToList.mockClear()
 })
 
@@ -195,27 +186,22 @@ describe('TaskTab — task no longer exists', () => {
     ;(nav.currentView as { value: string }).value = 'settings'
     ;(nav.selectedTaskId as { value: number | null }).value = 43
     ;(nav.tasksLoaded as { value: boolean }).value = true
-    ;(nav.execDetailOpen as { value: boolean }).value = true
     setTasks([])
 
     const wrapper = mountTab()
 
     expect(wrapper.find('.task-missing').exists()).toBe(true)
-    expect(wrapper.find('.stub-exec').exists()).toBe(false)
   })
 
-  it('still shows the exec detail when the task exists', () => {
-    // Guards the ordering fix from over-reaching: a live task's run detail is
-    // unaffected.
+  it('shows the task detail when the task exists', () => {
     ;(nav.currentView as { value: string }).value = 'settings'
     ;(nav.selectedTaskId as { value: number | null }).value = 7
     ;(nav.tasksLoaded as { value: boolean }).value = true
-    ;(nav.execDetailOpen as { value: boolean }).value = true
     setTasks([{ id: 7, name: 'Live task' }])
 
     const wrapper = mountTab()
 
-    expect(wrapper.find('.stub-exec').exists()).toBe(true)
+    expect(wrapper.find('.stub-detail').exists()).toBe(true)
     expect(wrapper.find('.task-missing').exists()).toBe(false)
   })
 })

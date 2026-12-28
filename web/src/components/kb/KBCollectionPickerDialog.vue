@@ -10,7 +10,7 @@
       <template v-else>
         <label class="kb-pick-field">
           <span class="kb-pick-label">{{ t('kb.pickCollection') }}</span>
-          <select v-model="selected" class="kb-pick-select" data-role="kb-pick-collection">
+          <select v-model="selected" class="form-select kb-pick-select" data-role="kb-pick-collection">
             <option v-for="c in collections" :key="c.id" :value="c.id">{{ c.name }}</option>
             <option v-if="allowCreate" value="__new__">{{ t('kb.pickNew') }}</option>
           </select>
@@ -22,7 +22,7 @@
           <span class="kb-pick-label">{{ t('kb.nameLabel') }}</span>
           <input
             v-model="newName"
-            class="kb-pick-input"
+            class="form-input kb-pick-input"
             data-role="kb-pick-name"
             maxlength="100"
             :placeholder="t('kb.namePlaceholder')"
@@ -53,6 +53,7 @@ import {
 } from '@/composables/useKnowledgeBase'
 import { apiGet } from '@/utils/api'
 import { store } from '@/stores/app'
+import '@/assets/form-controls.css'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -160,17 +161,7 @@ async function confirm(): Promise<void> {
   font-size: var(--font-size-xs);
 }
 
-.kb-pick-select,
-.kb-pick-input {
-  width: 100%;
-  height: calc(34 * var(--dp));
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-}
+/* .kb-pick-select / .kb-pick-input 的外观交给共享的 .form-select / .form-input。 */
 
 .kb-pick-error {
   color: var(--color-red);

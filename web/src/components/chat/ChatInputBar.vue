@@ -3826,37 +3826,13 @@ defineExpose({
   }
 }
 
-/* Base attachment card styles */
-.chat-file-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  border-radius: var(--radius-lg);
-  height: calc(40 * var(--dp));
-  padding: 0 var(--space-4);
-  padding-right: calc(24 * var(--dp));
-  flex-shrink: 0;
-  max-width: calc(150 * var(--dp));
-  position: relative;
-  font-size: var(--font-size-sm);
-  text-decoration: none;
-  cursor: pointer;
-  transition: opacity var(--duration-base);
-  box-sizing: border-box;
-}
-
-.attachment-file-icon {
-  flex-shrink: 0;
-}
-
-.attachment-filename {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
+/* Attachment card geometry/typography is the shared primitive — its single
+   declaration is in the GLOBAL sheet (`css/components.css`, loaded by
+   index.html): `.chat-file-attachment`, `.attachment-file-icon`,
+   `.attachment-filename`, `.chat-file-attachment.attachment-image-only`,
+   `.attachment-thumb-img`. A scoped copy would compile to `.cls[data-v-x]` and
+   out-rank the global rule, which is how the three chat surfaces drifted apart.
+   Only the pieces unique to the composer stay here. */
 
 .attachment-filesize {
   font-size: var(--font-size-2xs);
@@ -3864,22 +3840,6 @@ defineExpose({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Image-only card: square thumbnail */
-.chat-file-attachment.attachment-image-only {
-  width: calc(40 * var(--dp));
-  height: calc(40 * var(--dp));
-  padding: 0;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-}
-
-.attachment-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
 }
 
 /* Quote icon */

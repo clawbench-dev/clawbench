@@ -93,7 +93,7 @@
               <div class="summary-manual">
                 <input
                   v-model="manualDraft[group.provider.id]"
-                  class="summary-manual-input"
+                  class="form-input form-input--compact summary-manual-input"
                   type="text"
                   autocomplete="off"
                   :placeholder="t('settings.items.providerModelsCustom')"
@@ -123,6 +123,7 @@ import { Check, Sparkles } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
+import '@/assets/form-controls.css'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -447,14 +448,6 @@ function close() {
 .summary-manual-input {
   flex: 1;
   min-width: 0;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  outline: none;
 }
 .summary-manual-use {
   flex-shrink: 0;

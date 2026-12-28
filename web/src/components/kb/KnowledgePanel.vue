@@ -11,7 +11,7 @@
     <div class="kb-header">
       <div class="kb-title-line">
         <span class="panel-header-icon" aria-hidden="true"><BookOpen :size="16" /></span>
-        <span class="kb-title">{{ t('nav.knowledgeBase') }}</span>
+        <span class="kb-title panel-header-title">{{ t('nav.knowledgeBase') }}</span>
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>
       <ActionBar class="kb-header-actions" mode="menu" align="end" size="header" v-tip>
@@ -58,11 +58,11 @@
           <!-- Filters + submit travel as one block: if the row wraps they
                move together instead of leaving the button alone. -->
           <div class="kb-search-controls">
-            <select v-model="searchScope" class="kb-select" :title="t('kb.searchScopeTitle')" @change="rerunSearch">
+            <select v-model="searchScope" class="form-select form-select--compact kb-select" :title="t('kb.searchScopeTitle')" @change="rerunSearch">
               <option value="current" :disabled="selectedId == null">{{ t('kb.searchThis') }}</option>
               <option value="all">{{ t('kb.searchAll') }}</option>
             </select>
-            <select v-model="searchMode" class="kb-select" @change="rerunSearch">
+            <select v-model="searchMode" class="form-select form-select--compact kb-select" @change="rerunSearch">
               <option value="hybrid">{{ t('kb.modeHybrid') }}</option>
               <option value="fts">{{ t('kb.modeFts') }}</option>
             </select>
@@ -118,7 +118,7 @@
                   class="kb-col-search"
                   :placeholder="t('kb.filterCollections')"
                 />
-                <select v-model="collectionSort" class="kb-select kb-col-sort" :title="t('kb.sortBy')">
+                <select v-model="collectionSort" class="form-select form-select--compact kb-select kb-col-sort" :title="t('kb.sortBy')">
                   <option value="recent">{{ t('kb.sortRecent') }}</option>
                   <option value="name">{{ t('kb.sortName') }}</option>
                 </select>
@@ -331,7 +331,7 @@
                   {{ t('kb.filterClear') }}
                 </button>
                 <span class="kb-health-spacer" />
-                <select v-model="docType" class="kb-select kb-health-select" :title="t('kb.filterType')">
+                <select v-model="docType" class="form-select form-select--compact kb-select kb-health-select" :title="t('kb.filterType')">
                   <option value="all">{{ t('kb.typeAll') }}</option>
                   <option value="pdf">PDF</option>
                   <option value="word">{{ t('kb.typeWord') }}</option>
@@ -339,13 +339,13 @@
                   <option value="ppt">{{ t('kb.typePpt') }}</option>
                   <option value="text">{{ t('kb.typeText') }}</option>
                 </select>
-                <select v-model="docSort" class="kb-select kb-health-select" :title="t('kb.sortBy')">
+                <select v-model="docSort" class="form-select form-select--compact kb-select kb-health-select" :title="t('kb.sortBy')">
                   <option value="recent">{{ t('kb.sortRecent') }}</option>
                   <option value="name">{{ t('kb.sortName') }}</option>
                 </select>
                 <input
                   v-model="docTagQuery"
-                  class="kb-select kb-health-select kb-health-tag"
+                  class="form-input form-input--compact kb-select kb-health-select kb-health-tag"
                   :placeholder="t('kb.filterTags')"
                 />
               </div>
@@ -476,7 +476,7 @@
           <span class="kb-label">{{ t('kb.nameLabel') }}</span>
           <input
             v-model="formName"
-            class="kb-input"
+            class="form-input kb-input"
             data-role="kb-name"
             :placeholder="t('kb.namePlaceholder')"
             maxlength="100"
@@ -487,7 +487,7 @@
           <span class="kb-label">{{ t('kb.descriptionLabel') }}</span>
           <textarea
             v-model="formDescription"
-            class="kb-input kb-textarea"
+            class="form-input form-textarea kb-input kb-textarea"
             data-role="kb-description"
             :placeholder="t('kb.descriptionPlaceholder')"
             rows="3"
@@ -508,7 +508,7 @@
             />
           </div>
         </div>
-        <div v-if="formError" class="kb-form-error" role="alert">{{ formError }}</div>
+        <div v-if="formError" class="form-error kb-form-error" role="alert">{{ formError }}</div>
       </div>
 
       <template #footer>
@@ -532,7 +532,7 @@
           <span class="kb-label">{{ t('kb.pasteNameLabel') }}</span>
           <input
             v-model="textTitle"
-            class="kb-input"
+            class="form-input kb-input"
             data-role="kb-text-title"
             maxlength="100"
             :placeholder="t('kb.pasteNamePlaceholder')"
@@ -542,13 +542,13 @@
           <span class="kb-label">{{ t('kb.pasteBodyLabel') }}</span>
           <textarea
             v-model="textBody"
-            class="kb-input kb-textarea kb-paste-body"
+            class="form-input form-textarea kb-input kb-textarea kb-paste-body"
             data-role="kb-text-body"
             rows="10"
             :placeholder="t('kb.pastePlaceholder')"
           />
         </label>
-        <div v-if="textError" class="kb-form-error" role="alert">{{ textError }}</div>
+        <div v-if="textError" class="form-error kb-form-error" role="alert">{{ textError }}</div>
       </div>
       <template #footer>
         <button class="fbtn" type="button" @click="textOpen = false">{{ t('common.cancel') }}</button>
@@ -675,6 +675,7 @@ import { DEFAULT_KB_SPLIT_RATIO, layoutEpoch, readPanelState, writePanelState } 
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer.ts'
 import { highlightTermsInElement, termsFromRunePositions } from '@/utils/searchHighlight'
 import KbIndexProgress from './KbIndexProgress.vue'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{ active?: boolean }>()
 
@@ -2142,11 +2143,7 @@ defineExpose({
   flex: 1 1 auto;
 }
 
-.kb-health-select {
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-1);
-  font-size: var(--font-size-2xs);
-}
+/* .kb-health-select 的控件外观已交给共享的 .form-select--compact。 */
 
 .kb-load-more {
   display: block;
@@ -2181,14 +2178,10 @@ defineExpose({
   flex: 0 0 auto;
 }
 
+/* .kb-select 的控件外观交给共享的 .form-select--compact；这里只保留「按内容
+   宽度」这条布局（共享表是 width: 100%，工具条里的下拉不该被拉满）。 */
 .kb-select {
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
+  width: auto;
 }
 
 /* ── Result / document bodies ── */
@@ -2659,39 +2652,8 @@ defineExpose({
   font-weight: var(--font-weight-medium);
 }
 
-.kb-input {
-  width: 100%;
-  box-sizing: border-box;
-  height: calc(34 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-  outline: none;
-  transition: border-color var(--duration-base);
-}
-
-.kb-input:focus {
-  border-color: var(--accent-color);
-}
-
-.kb-input::placeholder {
-  color: var(--text-muted);
-}
-
 .kb-paste-body {
   min-height: calc(160 * var(--dp));
-  resize: vertical;
-}
-
-.kb-textarea {
-  height: auto;
-  min-height: calc(76 * var(--dp));
-  padding: var(--space-4) var(--space-5);
-  line-height: var(--line-height-normal);
   resize: vertical;
 }
 
@@ -2700,9 +2662,6 @@ defineExpose({
   align-items: center;
 }
 
-.kb-form-error {
-  color: var(--color-red);
-  font-size: var(--font-size-sm);
-}
+/* .kb-form-error 的样式在共享的 .form-error（form-controls.css）里。 */
 
 </style>

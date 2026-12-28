@@ -294,7 +294,7 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 | **摘要被输出上限截断不落库** | `getSummarizationFailure`（stopReason=length 直接报错） | `streamSummary` 看 `KindDone.Truncated`，截断就报错；`compactOnce` 不写坏摘要，保留旧摘要 |
 | **`/compact 后面的话`当摘要重点** | `customInstructions` → `Additional focus: …` | `ai.CompactCommandInstructions` 解析 `/compact` 后的文字，经 `ChatRequest.CompactInstructions` → `SummaryRequest.Focus` 进摘要提示 |
 | **压缩本身的 token 记进账本** | `CompactionResult.usage` | `Summarize` 返回 `SummaryResult{Text, Usage}`，`runner.summarize` 把它 `addUsage` 进本回合用量 |
-| **压缩参数可调** | `enabled` / `reserveTokens` / `keepRecentTokens` | `chat.compaction.{enabled,reserve_tokens,keep_recent_tokens}` 配置 + 设置页「上下文」卡片；`compaction.Settings` 决定阈值（窗口 75% 与 窗口-预留 取早；预留超过窗口 1/4 时退回 75%，防小窗口每句都触发）和保留预算 |
+| **压缩参数可调** | `enabled` / `reserveTokens` / `keepRecentTokens` | `chat.compaction.{enabled,reserve_tokens,keep_recent_tokens}` 配置 + 智能体运行框架详情页的「上下文压缩」卡片；`compaction.Settings` 决定阈值（窗口 75% 与 窗口-预留 取早；预留超过窗口 1/4 时退回 75%，防小窗口每句都触发）和保留预算 |
 | **轮内切分（split turn）** | `isSplitTurn` + `TURN_PREFIX_SUMMARIZATION_PROMPT` | `compaction.FindTurnSplit` 在最新一轮内部找消息边界切；前半段用 `TurnPrefixSummaryPrompt` 单独总结，拼在历史摘要后 |
 | **截断在输出上限以下 → 压缩再续** | `isRecoverableLength` | `runner.recoverTruncatedByCompacting`：`outputTokens < MaxOutputTokens` 的截断判为上下文压力，压一次再续写（每回合最多一次） |
 | **摘要请求断流重试** | `retryAssistantCall` | `llm.ErrIncomplete` 哨兵 + `streamSummary` 重试 3 次（只重试断流/瞬时 HTTP 错误，不重试取消） |

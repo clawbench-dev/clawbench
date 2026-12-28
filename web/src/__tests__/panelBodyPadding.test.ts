@@ -30,8 +30,9 @@ function rule(rel: string, selector: string): string {
 }
 
 const PANELS: Array<[file: string, selector: string]> = [
-  ['src/components/live/MeetingList.vue', '.meeting-body'],
-  ['src/components/live/MeetingDetail.vue', '.meeting-body'],
+  // The meeting screens share one shell now — the body rule lives in the
+  // meeting-panel sheet, so the token is spent once for all of them.
+  ['src/assets/meeting-panel.css', '.meeting-body'],
   ['src/components/task/TaskListPage.vue', '.task-list-body'],
   ['src/components/share/ShareCenterPanel.vue', '.share-body'],
   ['src/components/notifications/NotificationsPanelContent.vue', '.notif-body'],

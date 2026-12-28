@@ -714,7 +714,7 @@ const chatRender = useChatRender({
 })
 const { expandedTools, blockTasks, staticBlockCache, toggleToolDetail } = chatRender
 
-// ── Provides mirrored from TaskExecDetail (the other standalone chat host) ──
+// ── Provides a standalone chat host needs (the chat panel provides the same) ──
 // getAgentBackend/getAgentName are synthesized from the snapshot instead of
 // useAgents(), which would call the authenticated /api/agents endpoint.
 function getAgentBackend(): string {

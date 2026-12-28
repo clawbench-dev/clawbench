@@ -25,6 +25,7 @@ import { computed } from 'vue'
 import { Plus, Minus } from 'lucide-vue-next'
 import FileIcon from '@/components/common/FileIcon.vue'
 import { splitGitFilePath } from '@/utils/gitFileHistory'
+import '@/assets/git-history.css'
 
 /**
  * One row in the changed-file list, shared by BOTH the tree and flat modes so
@@ -88,21 +89,8 @@ const displayDir = computed(() => parts.value.dir)
   color: var(--text-muted, #999);
 }
 
-.git-file-type-badge {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-bold);
-  padding: var(--space-1) calc(5 * var(--dp));
-  border-radius: var(--radius-xs);
-  flex-shrink: 0;
-  letter-spacing: 0.02em;
-}
-
-.badge-A { background: color-mix(in srgb, var(--color-green, #16a34a) 15%, transparent); color: var(--color-green, #16a34a); }
-.badge-M { background: color-mix(in srgb, var(--color-yellow, #a16207) 15%, transparent); color: var(--color-yellow, #a16207); }
-.badge-D { background: color-mix(in srgb, var(--color-red, #dc2626) 15%, transparent); color: var(--color-red, #dc2626); }
-.badge-R { background: color-mix(in srgb, var(--color-purple, #7c3aed) 15%, transparent); color: var(--color-purple, #7c3aed); }
-.badge-U { background: var(--bg-tertiary, #f0f0f0); color: var(--text-muted, #999); }
-.badge-staged { border: 1px solid var(--accent-color, #4a90d9); }
+/* The badge shape and its status colours (.badge-A/M/D/R/U, .badge-staged) are
+   shared across the git-history surfaces — see assets/git-history.css. */
 
 .git-file-row.is-selected {
   background: color-mix(in srgb, var(--accent-color, #4a90d9) 12%, transparent);

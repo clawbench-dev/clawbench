@@ -265,7 +265,7 @@ describe('MeetingPanel state machine', () => {
   })
 
   /**
-   * 创建会议 carries the jump into 设置 → 中继服务, because the relay is
+   * 创建会议 carries the jump into 设置 → 媒体转发服务, because the relay is
    * installation-wide and the form only holds the per-meeting switch. Coming
    * back must land on the half-filled form — the panel's normal rule is to drop
    * a 创建/加入 page on re-entry, which is exactly wrong for a jump taken FROM

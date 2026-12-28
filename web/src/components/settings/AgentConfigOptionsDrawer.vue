@@ -25,7 +25,7 @@
         <span v-if="opt.description" class="cfg-opt__desc">{{ opt.description }}</span>
       </span>
       <select
-        class="cfg-opt__select"
+        class="form-select cfg-opt__select"
         :value="picks[opt.configId] || ''"
         :disabled="saving"
         :aria-label="opt.name || opt.configId"
@@ -50,6 +50,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import '@/assets/form-controls.css'
 import { useI18n } from 'vue-i18n'
 import { SlidersHorizontal } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
@@ -147,16 +148,6 @@ function onChange(configId: string, event: Event) {
 .cfg-opt__select {
   flex: none;
   max-width: calc(150 * var(--dp));
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-
-.cfg-opt__select:disabled {
-  opacity: var(--opacity-disabled);
 }
 
 .cfg-opt__empty {

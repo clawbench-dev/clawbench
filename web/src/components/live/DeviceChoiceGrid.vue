@@ -3,74 +3,13 @@
     class="device-choice"
     data-role="device-choice"
     :data-kind="kind"
-    :data-variant="variant"
   >
     <div class="meeting-subsection device-choice__label">{{ label }}</div>
 
-    <!-- Frames, for the camera. A camera is a PICTURE source, so it is drawn
-         with the same 16:9 cards as the screens next to it: one look for every
-         "what goes on the air" choice. The off card keeps the dashed frame —
-         「不共享摄像头」 is the absence of a picture, not one of the devices — and
-         it is always on screen, even on a machine with no camera at all: the
-         answer to "which camera" is still "none", and hiding the group would
-         make the form look like the question was never asked. -->
-    <div v-if="variant === 'tile'" class="device-choice__grid device-choice__grid--tile">
-      <button
-        class="device-choice__card device-choice__card--tile device-choice__card--off"
-        :class="{ 'device-choice__card--on': selectedId === '' }"
-        type="button"
-        :disabled="disabled"
-        data-device="__off__"
-        @click="emit('select', '')"
-      >
-        <span class="device-choice__thumb">
-          <component :is="offIcon" :size="20" />
-          <span v-if="selectedId === ''" class="device-choice__thumb-check">
-            <Check :size="10" />
-          </span>
-        </span>
-        <span class="device-choice__name">{{ offLabel }}</span>
-      </button>
-
-      <button
-        v-for="d in tileDevices"
-        :key="d.id"
-        class="device-choice__card device-choice__card--tile"
-        :class="{ 'device-choice__card--on': selectedId === d.id }"
-        type="button"
-        :disabled="disabled"
-        :data-device="d.id"
-        @click="emit('select', d.id)"
-      >
-        <span class="device-choice__thumb">
-          <component :is="onIcon" :size="20" />
-          <span v-if="selectedId === d.id" class="device-choice__thumb-check">
-            <Check :size="10" />
-          </span>
-        </span>
-        <span class="device-choice__name" :title="d.name">{{ d.name }}</span>
-      </button>
-
-      <button
-        v-if="showAsk"
-        class="device-choice__card device-choice__card--tile device-choice__card--prime"
-        type="button"
-        :disabled="priming || disabled"
-        data-action="device-list-ask"
-        @click="prime"
-      >
-        <span class="device-choice__thumb device-choice__thumb--ask">
-          <component :is="onIcon" :size="20" />
-        </span>
-        <span class="device-choice__name">
-          {{ priming ? t('meeting.create.listingDevices') : t('meeting.create.listDevices') }}
-        </span>
-      </button>
-    </div>
-
-    <!-- Rows, for the microphone: sound is not a picture, so a 16:9 frame would
-         promise a preview that can never be drawn. -->
-    <div v-else class="device-choice__grid">
+    <!-- One line of pills. A camera has no thumbnail either, so it is drawn the
+         same way as the microphone: an empty 16:9 frame would only promise a
+         preview that cannot be drawn. -->
+    <div class="device-choice__grid">
       <!-- "Nothing on this axis" is a card like any other, which is what
            replaces the old on/off checkbox: the host compares "muted" against
            the actual devices side by side instead of reading a tick first. -->
@@ -90,7 +29,7 @@
       </button>
 
       <button
-        v-for="d in devices"
+        v-for="d in rowDevices"
         :key="d.id"
         class="device-choice__card"
         :class="{ 'device-choice__card--on': selectedId === d.id }"
@@ -144,10 +83,10 @@
  * first card IS the off switch: `''` means muted / no camera, `'default'` means
  * the system default device, anything else is a `deviceId`.
  *
- * Two shapes, because the two axes answer different questions. A camera is a
- * picture, so it uses the same 16:9 frame as the screens (`tile`); a microphone
- * is not, so it stays a compact row (`row`). Both share the listing, priming and
- * "nothing on this axis" behavior.
+ * One shape for both axes: a pill (icon + name). A camera has no thumbnail, so
+ * the 16:9 frame it used to have only promised a preview that could never be
+ * drawn; the screen grid keeps the frames because it has real stills. Both
+ * axes share the listing, priming and "nothing on this axis" behavior.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -166,10 +105,8 @@ const props = withDefaults(
     label: string
     /** Label of the first card — "静音" / "不共享摄像头". */
     offLabel: string
-    /** `''` for the off card, `'default'` for the system default, else an id. */
+    /** `''` for the off pill, `'default'` for the system default, else an id. */
     selectedId: string
-    /** Frame cards (pictures) or compact rows (sound). */
-    variant?: 'row' | 'tile'
     /**
      * Whether this machine has such hardware at all.
      *
@@ -180,7 +117,7 @@ const props = withDefaults(
     available?: boolean
     disabled?: boolean
   }>(),
-  { variant: 'row', available: true, disabled: false },
+  { available: true, disabled: false },
 )
 
 const emit = defineEmits<{ select: [id: string] }>()
@@ -196,14 +133,17 @@ const unnamed = ref(false)
 const priming = ref(false)
 
 /**
- * What the frame grid offers.
+ * What the pill row offers.
  *
  * `devices` always starts with the synthetic "system default" entry, which is
- * right when there IS hardware to fall back to. With no camera at all it would
- * offer a device that cannot exist — the honest answer is the off card alone
- * (plus the "ask for the list" card while access is still withheld).
+ * right when there IS hardware to fall back to. With no hardware at all
+ * (`available === false`, the camera on a machine without one) it would offer
+ * a device that cannot exist — the honest answer is the off pill alone (plus
+ * the "ask for the list" pill while access is still withheld).
  */
-const tileDevices = computed(() => (devices.value.length > 1 ? devices.value : []))
+const rowDevices = computed(() =>
+  props.available || devices.value.length > 1 ? devices.value : [],
+)
 /** Ask for the device list — only when there is hardware whose list is withheld. */
 const showAsk = computed(() => unnamed.value && props.available)
 
@@ -262,91 +202,38 @@ onBeforeUnmount(() => {
    local, so it sits 8px above the cards like every other sub-heading. */
 .device-choice__label { margin-bottom: var(--space-2); }
 .device-choice__grid {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3);
+  display: flex; flex-wrap: wrap; gap: var(--space-2);
 }
+/* The pill: one line, one choice. It is what an icon + a name needs — a
+   2-column grid of boxed cards made a one-word choice look like a tile. */
 .device-choice__card {
-  display: flex; align-items: center; gap: var(--space-2); min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color); border-radius: var(--radius-md);
-  background: var(--bg-secondary); color: var(--text-secondary);
+  display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%;
+  height: calc(28 * var(--dp)); padding: 0 var(--space-5);
+  border: 1px solid var(--border-color); border-radius: var(--radius-full);
+  background: var(--bg-primary); color: var(--text-secondary);
   font-size: var(--font-size-xs); font-family: inherit; text-align: left;
   cursor: pointer;
 }
 .device-choice__card:hover { border-color: var(--accent-color); }
 .device-choice__card:disabled { cursor: default; opacity: 0.6; }
 .device-choice__card--on {
-  border-color: var(--accent-color); box-shadow: 0 0 0 1px var(--accent-color);
-  color: var(--text-primary);
+  border-color: var(--accent-color); color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
 }
-/* The off card keeps a dashed outline, like "不共享屏幕" on the screen grid: it
-   is the absence of a device, not one of them. Frame cards carry the dash on
-   the thumb instead (the card itself stays a solid frame, exactly like the
-   screen tiles), so this only applies to the row shape. */
+/* The off pill keeps a dashed outline, like "不共享屏幕" on the screen grid: it
+   is the absence of a device, not one of them. */
 .device-choice__card--off { border-style: dashed; }
 .device-choice__card--off.device-choice__card--on { border-style: solid; }
-.device-choice__card--tile.device-choice__card--off { border-style: solid; }
 .device-choice__icon {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-  width: calc(22 * var(--dp)); height: calc(22 * var(--dp));
-  border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-muted);
+  color: var(--text-muted);
 }
 .device-choice__card--on .device-choice__icon { color: var(--accent-color); }
 .device-choice__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.device-choice__check { margin-left: auto; flex-shrink: 0; color: var(--accent-color); }
+.device-choice__check { flex-shrink: 0; color: var(--accent-color); }
 .device-choice__card--prime .device-choice__name { color: var(--accent-color); }
 .device-choice__hint {
   font-size: var(--font-size-2xs); line-height: 1.6; color: var(--text-muted);
 }
 
-/* ── Frame variant ──────────────────────────────────────────────────────────
-   The camera's cards are the SCREEN's cards: same 16:9 thumb, same dashed
-   "nothing" frame, same check badge in the corner. The numbers below are the
-   ones in CaptureSourceGrid (compact); the two must be changed together or the
-   picture and camera rows stop lining up. */
-.device-choice__grid--tile {
-  grid-template-columns: repeat(auto-fill, minmax(calc(120 * var(--dp)), 1fr));
-  gap: var(--space-4);
-}
-.device-choice__card--tile {
-  flex-direction: column; align-items: stretch; gap: var(--space-2);
-  padding: var(--space-3);
-}
-.device-choice__thumb {
-  position: relative;
-  display: flex; align-items: center; justify-content: center;
-  width: 100%; aspect-ratio: 16 / 9;
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary); color: var(--text-hint);
-  overflow: hidden;
-}
-/* An empty dashed frame reads as "no picture" without a word of explanation. */
-.device-choice__card--off .device-choice__thumb {
-  border: 1px dashed var(--border-color);
-  background: transparent;
-}
-/* Same selected "nothing" language as the screen grid: a soft accent wash, not
-   a solid outline on an empty box (that would nest a second frame inside the
-   card's own ring). The dashed frame stays neutral. */
-.device-choice__card--off.device-choice__card--on .device-choice__thumb {
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-  color: var(--accent-color);
-}
-.device-choice__card--on.device-choice__card--tile .device-choice__thumb { color: var(--accent-color); }
-.device-choice__thumb--ask {
-  border: 1px dashed var(--border-color);
-  background: transparent;
-  color: var(--text-muted);
-}
-.device-choice__card--prime:hover .device-choice__thumb--ask { color: var(--accent-color); }
-.device-choice__thumb-check {
-  position: absolute; top: calc(4 * var(--dp)); right: calc(4 * var(--dp));
-  display: inline-flex; align-items: center; justify-content: center;
-  width: calc(15 * var(--dp)); height: calc(15 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--accent-color); color: var(--bg-secondary);
-  box-shadow: 0 0 0 1.5px var(--bg-secondary);
-}
-.device-choice__card--tile .device-choice__name { color: var(--text-secondary); }
-.device-choice__card--tile.device-choice__card--on .device-choice__name { color: var(--text-primary); }
-.device-choice__card--prime.device-choice__card--tile .device-choice__name { color: var(--accent-color); }
 </style>

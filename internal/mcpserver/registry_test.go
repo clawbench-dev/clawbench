@@ -97,11 +97,15 @@ func TestCatalogShape(t *testing.T) {
 	require.True(t, isReadOnly("query_usage"))
 	require.True(t, isReadOnly("list_task_executions"))
 	require.True(t, isReadOnly("get_forge_binding"))
-	// 新加的三个浏览器只读工具：「只选只读」要带上它们。
-	for _, name := range []string{"browser_cookies", "browser_network_requests", "browser_network_request"} {
+	// 新加的三个浏览器工具里，两个网络工具是只读；cookies 不是（交出的
+	// HttpOnly 会话 Cookie 能顶替登录，与 browser_evaluate 同一口径，「只选只读」
+	// 不该把它放出去）。
+	for _, name := range []string{"browser_network_requests", "browser_network_request"} {
 		require.True(t, isReadOnly(name), "%s 应为只读工具", name)
 		require.False(t, toolMetas[name].NeedsConfirm, "%s 只读，不该需要确认", name)
 	}
+	require.False(t, isReadOnly("browser_cookies"), "browser_cookies 交出的 HttpOnly 会话 Cookie 能顶替登录，不能进只读集合")
+	require.False(t, toolMetas["browser_cookies"].NeedsConfirm, "browser_cookies 靠工具开关控制，不走确认闸")
 	for _, name := range []string{
 		"delete_task", "delete_agent", "update_mcp_servers", "update_agent_mcp_policy", "update_agent",
 		"create_kb_collection", "delete_kb_collection", "add_kb_document", "delete_kb_document", "reindex_kb_collection",

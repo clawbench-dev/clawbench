@@ -1,10 +1,10 @@
 <template>
-  <div class="share-security-fields">
+  <div class="share-security-fields" :class="{ 'share-security-fields--row': layout === 'row' }">
     <label class="share-security-field">
       <span class="share-security-label">{{ t('shareSecurity.password') }}</span>
       <div class="share-security-row">
         <input
-          class="share-security-input"
+          class="form-input form-input--compact share-security-input"
           type="password"
           autocomplete="new-password"
           data-role="share-password-input"
@@ -31,7 +31,7 @@
           {{ t('shareSecurity.undoClear') }}
         </button>
       </div>
-      <span class="share-security-hint">
+      <span v-if="layout === 'stack'" class="share-security-hint">
         {{ clearPassword ? t('shareSecurity.willClear') : t('shareSecurity.passwordHint') }}
       </span>
     </label>
@@ -39,7 +39,7 @@
     <label class="share-security-field">
       <span class="share-security-label">{{ t('shareSecurity.ttl') }}</span>
       <input
-        class="share-security-input"
+        class="form-input form-input--compact share-security-input"
         type="number"
         min="0"
         step="1"
@@ -49,7 +49,7 @@
         :placeholder="ttlPlaceholder"
         @input="emit('update:ttlDays', ($event.target as HTMLInputElement).value)"
       />
-      <span class="share-security-hint">{{ t('shareSecurity.ttlHint') }}</span>
+      <span v-if="layout === 'stack'" class="share-security-hint">{{ t('shareSecurity.ttlHint') }}</span>
     </label>
   </div>
 </template>
@@ -58,16 +58,28 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 // 「清除 / 撤销」走共享的 .fbtn 药丸：形状与配色都在这张表里，组件不再自己画一份。
+import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
 
-const props = defineProps<{
-  password: string
-  ttlDays: string
-  clearPassword?: boolean
-  mode?: 'create' | 'edit'
-  hasPassword?: boolean
-  defaultTtlDays?: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    password: string
+    ttlDays: string
+    clearPassword?: boolean
+    mode?: 'create' | 'edit'
+    hasPassword?: boolean
+    defaultTtlDays?: number
+    /**
+     * `stack` (default) puts the label above the input, with its hint line — the
+     * share dialogs read as a form. `row` puts label and input on one line, for
+     * the create-meeting form's compact card where two extra label lines would
+     * be half the card; the placeholder carries what the hint said, so the hint
+     * lines are left out there.
+     */
+    layout?: 'stack' | 'row'
+  }>(),
+  { layout: 'stack' },
+)
 
 const emit = defineEmits<{
   (e: 'update:password', value: string): void
@@ -118,26 +130,11 @@ const ttlPlaceholder = computed(() => {
   gap: var(--space-2, 4px);
 }
 
+/* 控件外观走共享的 .form-input--compact（assets/form-controls.css），
+   这里只留行内布局。 */
 .share-security-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-4, 8px);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs, 12px);
-  font-family: inherit;
-}
-
-.share-security-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-}
-
-.share-security-input:disabled {
-  opacity: 0.55;
 }
 
 .share-security-clear {
@@ -148,5 +145,23 @@ const ttlPlaceholder = computed(() => {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   line-height: 1.4;
+}
+
+/* Row layout (create-meeting form): label and input on one line. The label is
+   a fixed column so the two inputs line up. */
+.share-security-fields--row .share-security-field {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-4);
+}
+.share-security-fields--row .share-security-label {
+  flex: 0 0 auto;
+  min-width: calc(56 * var(--dp));
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+.share-security-fields--row .share-security-row {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 </style>

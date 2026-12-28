@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
@@ -504,12 +506,42 @@ describe('MCPSetting layout guard', () => {
     // `flex` (shorthand) or `flex-basis` on the shared class is the bug.
     expect(/(^|[\s;])flex\s*:/.test(body), '.mcp-input must not set `flex`').toBe(false)
     expect(/(^|[\s;])flex-basis\s*:/.test(body)).toBe(false)
-    // height is the thing being protected. Expressed in design px now, so it
-    // scales with the rest of the UI; the invariant is the 24, not the unit.
+    // 高度不再是这条私有规则的事：外观归一到了共享的 .form-input--compact
+    // （24dp）。这里改钉「模板确实挂上了那个共享类 + 共享表里它真是 24dp」。
+    expect(css, '.mcp-input must wear the shared compact form-input class').toMatch(
+      /class="form-input form-input--compact mcp-input"/,
+    )
+    expect(css, '.mcp-input must not re-declare its own height').not.toMatch(
+      /\.mcp-input\s*\{[^}]*height\s*:/,
+    )
+  })
+
+  it('the compact control height comes from the shared sheet, not this file', () => {
+    // jsdom 没有 CSS 引擎，共享表在 web/src/assets（vitest 源根之外按相对路径读盘），
+    // 两个候选根都试（裸 vitest 在 web/，scripts/vitest-run.sh 在仓库根）。
+    const readWeb = (rel: string): string => {
+      for (const base of [process.cwd(), join(process.cwd(), 'web')]) {
+        try {
+          return readFileSync(join(base, rel), 'utf8')
+        } catch {
+          // try the next candidate root
+        }
+      }
+      return ''
+    }
+    const shared = readWeb('src/assets/form-controls.css')
+    expect(shared, 'form-controls.css must be readable').not.toBe('')
+    const compact = shared.match(/\.form-input--compact[^{]*\{([^}]*)\}/)
+    expect(compact, '.form-input--compact rule must exist').not.toBeNull()
     expect(
-      /height\s*:\s*calc\(\s*24\s*\*\s*var\(--dp\)\s*\)/.test(body),
-      '.mcp-input must keep a 24 design-px height',
+      /height\s*:\s*var\(--form-control-height-compact\)/.test(compact![1]),
+      '.form-input--compact must take the compact height token',
     ).toBe(true)
+    const variables = readWeb('css/variables.css')
+    expect(
+      variables,
+      '--form-control-height-compact must be 24 design-px',
+    ).toMatch(/--form-control-height-compact\s*:\s*calc\(\s*24\s*\*\s*var\(--dp\)\s*\)/)
   })
 
   it('sizes row children and column children separately', () => {
@@ -524,9 +556,15 @@ describe('MCPSetting layout guard', () => {
 
   it('keeps the textarea height automatic', () => {
     // A textarea has no intrinsic control height; stretching it vertically would
-    // make `rows` meaningless and force it to fill the column.
+    // make `rows` meaningless and force it to fill the column. That height:auto
+    // now comes from the shared .form-textarea (form-controls.css); the local
+    // hook must not put a fixed height back.
+    expect(css, 'the textarea must wear the shared .form-textarea').toMatch(
+      /class="form-input form-input--compact form-textarea form-input--mono mcp-textarea"/,
+    )
     const body = ruleBody('.mcp-textarea')
-    expect(/height\s*:\s*auto/.test(body)).toBe(true)
+    expect(body, '.mcp-textarea rule must exist').not.toBe('')
+    expect(/height\s*:\s*(?!auto)/.test(body), '.mcp-textarea must not fix its height').toBe(false)
   })
 
   it('lets the server row head wrap instead of pushing buttons out of the card', () => {

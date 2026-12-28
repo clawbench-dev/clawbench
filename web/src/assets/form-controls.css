@@ -1,0 +1,162 @@
+/**
+ * 全站表单原语（Form controls）。
+ *
+ * 唯一的表单控件样式表：标签 / 分组 / 输入框 / 文本域 / 提示 / 错误 / 勾选行。
+ * 以前这套类散在 `assets/item-edit-form.css`（只给两个编辑弹窗用）与
+ * `TaskFormPage.vue` 的 scoped 块里，还有十几处各写一份 `.xxx-input` 的私有
+ * 输入框（`.mail-input` / `.provider-input` / `.ms-input` / `.st-input` /
+ * `.wf-input` / `.meeting-input` …，高度从 24 到 38dp 不等）。
+ *
+ * 为什么是全局文件而不是 scoped：scoped 规则编译成 `.foo[data-v-x]`（0,2,0），
+ * 会静默压过这里的单类规则（0,1,0）——副本一旦分叉谁也拦不住。组件只留自己的
+ * 布局（flex / margin / 宽度），外观全部交给本表。见
+ * docs/spec/client/design-guide.md「表单控件」与
+ * src/assets/__tests__/formControls.css.test.ts。
+ *
+ * 使用者必须自己 `import '@/assets/form-controls.css'`（不能依赖祖先恰好导过）。
+ *
+ * 两档密度（用户定的）：
+ *   - 默认（宽松）：高度 `--form-control-height`（32dp），用于表单页、弹窗里
+ *     的字段、工作流检查器。
+ *   - 紧凑（`--compact`）：高度 `--form-control-height-compact`（24dp），对齐
+ *     `.fbtn` / 开关 / `.seg` 的 24dp 控件基准，用于设置行、工具条旁的字段。
+ */
+
+/* ── 弹窗正文的纵向排布（快捷发送 / 快捷指令两个编辑弹窗共用） ───────────── */
+.qse-edit-content,
+.qce-edit-content {
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* ── 字段分组：标签在上、控件在下、提示 / 错误在最下 ─────────────────────── */
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 紧凑档：字段内部的间距也收一档（24dp 高的字段不需要 4dp 的标签间距）。 */
+.form-group--compact {
+  gap: var(--space-1);
+}
+
+.form-label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  /* 标签是行内元素，长标签要能折行而不是把控件撑宽 */
+  min-width: 0;
+}
+
+/* 必填星号。以前两个文件各写一份 `#e53e3e` / `#ef4444`，都改成主题色 token。 */
+.form-label .required,
+.required {
+  color: var(--color-red);
+}
+
+/* ── 输入框 / 下拉框：默认宽松档 ──────────────────────────────────────────
+   高度写死成 token 而不是 padding 撑：同一个表单里并排的 input / select /
+   原生日期框必须是同一个高度，否则一行里三个控件高低不齐。 */
+.form-input,
+.form-select {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--form-control-height);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  font-family: inherit;
+  line-height: var(--input-line-height);
+  outline: none;
+  transition: border-color var(--duration-base);
+}
+
+.form-input::placeholder {
+  color: var(--text-muted);
+}
+
+.form-input:focus,
+.form-select:focus {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
+}
+
+.form-input:disabled,
+.form-select:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* 紧凑档：24dp，对齐 `.fbtn` / 开关 / `.seg` 的控件基准。 */
+.form-input--compact,
+.form-select--compact {
+  height: var(--form-control-height-compact);
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-sm);
+}
+
+/* 等宽字体（脚本、cron、路径）。 */
+.form-input.font-mono,
+.form-input--mono {
+  font-family: var(--font-mono);
+}
+
+/* 文本域：高度由 rows / min-height 决定，不套固定高度 token。 */
+.form-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: calc(80 * var(--dp));
+  padding: var(--space-4) var(--space-5);
+  resize: vertical;
+  line-height: var(--line-height-normal);
+  font-family: inherit;
+}
+
+/* ── 提示 / 错误 ──────────────────────────────────────────────────────────
+   提示是「解释这个字段」，错误是「这个字段没通过」。以前 `.form-hint` 有一份
+   带 `padding-left: 24dp`（为了给勾选框缩进），在普通输入框下面会莫名右移，
+   已去掉——缩进由宿主自己给。 */
+.form-hint {
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  color: var(--text-muted);
+}
+
+.form-hint.warning {
+  color: var(--color-yellow);
+}
+
+.form-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-red);
+}
+
+/* ── 勾选行：只负责「一行」，方框归共享的 .settings-item__choice ──────────
+   方框的尺寸 / margin 0 / accent-color 只有一份，在 web/css/components.css 的
+   `.settings-item__choice`。这里曾经又写了一遍 `.form-checkbox input[...]`
+   的 16dp 方框（同规格的第二份实现）——已删。改挂共享类后两者外观完全一致。
+   组件版见 components/common/CheckboxRow.vue。 */
+.form-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.form-checkbox:has(input:disabled) {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}

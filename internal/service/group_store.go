@@ -1822,7 +1822,8 @@ func IsGroupMemberSession(sessionID string) bool {
 // by its run — model/mode/rename/archive/fork/rewind/scheduling have no meaning
 // on it and would break the run's node bookkeeping, so handlers refuse them.
 func IsWorkflowRunSession(sessionID string) bool {
-	return GetSessionType(sessionID) == store.SessionTypeWorkflow
+	t := GetSessionType(sessionID)
+	return t == store.SessionTypeWorkflow || t == store.SessionTypeWorkflowCron
 }
 
 // IsWorkflowNodeSession reports whether sessionID is a workflow NODE session

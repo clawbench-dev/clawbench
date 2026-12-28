@@ -98,6 +98,12 @@ register('todo', 'todo item', (q, ctx) => {
   return true
 })
 
+// Workflow: switch to the workflow tab and open that flow's canvas.
+register('workflow', 'workflow canvas', (q, ctx) => {
+  ctx.dispatch('clawbench-open-workflow', { workflowId: locatorOf(q, 'workflow') })
+  return true
+})
+
 // Meeting: the 会议 tab owns its own view state, so the request travels as an
 // event rather than a prop.
 register('meeting', 'meeting record', (q, ctx) => {
@@ -158,6 +164,8 @@ register(null, 'project file at a line range', async (q, ctx) => {
   if (q.sourceKind === 'meeting' || q.sourceKind === 'mail' || q.sourceKind === 'url') return false
   // A todo quote whose locator was lost: its label is not a file path.
   if (q.language === 'todo') return false
+  // Same for a workflow quote: its label is the flow name, not a path.
+  if (q.language === 'workflow') return false
   if (!q.filePath) return false
   await ctx.openFile(q.filePath, q.startLine, q.endLine)
   return true
@@ -206,6 +214,9 @@ export function canJumpQuoteToSource(q: QuoteItem): boolean {
   if (q.sourceKind === 'message') return false
   if (q.sourceKind === 'selection') return false
   if (q.sourceKind === 'url') return false
+  // A todo / workflow quote whose locator was lost: its label is a name, not a
+  // path, so the file fallback must not claim it.
+  if (q.language === 'todo' || q.language === 'workflow') return false
   return !!q.filePath
 }
 

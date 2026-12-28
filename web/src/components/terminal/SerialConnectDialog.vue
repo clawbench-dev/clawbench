@@ -12,8 +12,8 @@
     </template>
 
     <div class="ssh-connect-form">
-      <div v-if="loading" class="ssh-hint">{{ t('terminal.serialLoading') }}</div>
-      <div v-else-if="items.length === 0" class="ssh-hint" data-role="serial-none">{{ t('terminal.serialNone') }}</div>
+      <div v-if="loading" class="form-hint ssh-hint">{{ t('terminal.serialLoading') }}</div>
+      <div v-else-if="items.length === 0" class="form-hint ssh-hint" data-role="serial-none">{{ t('terminal.serialNone') }}</div>
       <template v-else>
         <div class="form-group">
           <label class="form-label" for="serial-mapping">{{ t('terminal.serialPick') }}</label>
@@ -26,7 +26,7 @@
         </div>
       </template>
 
-      <div v-if="errorText" class="ssh-error" role="alert" data-role="error">{{ errorText }}</div>
+      <div v-if="errorText" class="form-error" role="alert" data-role="error">{{ errorText }}</div>
     </div>
 
     <template #footer>
@@ -47,7 +47,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { Cable } from 'lucide-vue-next'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{
@@ -180,13 +180,5 @@ async function submit() {
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-}
-.ssh-hint {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-.ssh-error {
-  color: #e53e3e;
-  font-size: 0.85rem;
 }
 </style>

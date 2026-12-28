@@ -48,6 +48,7 @@ import { useI18n } from 'vue-i18n'
 import { Tag, Trash2 } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import '@/assets/git-lists.css'
 
 const { t } = useI18n()
 
@@ -93,29 +94,12 @@ function shortDate(dateStr: string) {
   flex-direction: column;
 }
 
+/* Skeleton base, error row and retry button are the shared list primitives —
+   see assets/git-lists.css. */
+
+/* 12dp is `.tag-row`'s inset. */
 .section-skeleton {
-  /* 12dp is `.tag-row`'s inset. */
   --panel-skeleton-inset: calc(12 * var(--dp));
-  padding: var(--space-2) 0;
-}
-
-.section-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-4) var(--space-6);
-  font-size: var(--font-size-md);
-  color: var(--color-red);
-}
-
-.retry-btn {
-  font-size: var(--font-size-sm);
-  padding: calc(3 * var(--dp)) var(--space-5);
-  border: 1px solid var(--accent-color, #4a90d9);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--accent-color, #4a90d9);
-  cursor: pointer;
 }
 
 .tag-row {

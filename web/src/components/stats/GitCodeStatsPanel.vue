@@ -218,6 +218,7 @@
 </template>
 
 <script setup lang="ts">
+import '@/assets/stats-panel.css'
 import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -501,30 +502,7 @@ onMounted(() => {
   min-height: 0;
 }
 
-/* ── Shared card/chip/table vocabulary — mirror of UsageStatsPanel's scoped
-   rules so both panels render identically. ── */
-.stats-card-panel {
-  background: var(--bg-secondary, #f8f9fa);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-md);
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.stats-card-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  margin: 0;
-}
-.stats-card-title-icon {
-  color: var(--text-secondary);
-  flex-shrink: 0;
-}
+/* Shared card/totals/table primitives live in assets/stats-panel.css (global). */
 .stats-count-chip {
   margin-left: auto;
   font-weight: var(--font-weight-medium);
@@ -577,42 +555,6 @@ onMounted(() => {
   gap: var(--space-4);
   min-width: 0;
 }
-.stats-total {
-  background: var(--bg-elevated, var(--bg-primary));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: var(--space-4) var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.stats-total-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.stats-total-label-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.stats-total-icon {
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-.stats-total-value {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-  word-break: break-all;
-}
 .git-val-pos {
   color: var(--color-green, #16a34a) !important;
 }
@@ -629,60 +571,6 @@ onMounted(() => {
 }
 .git-eff-hint-muted {
   color: var(--text-muted);
-}
-
-/* ── Error / loading / empty ── */
-.stats-error {
-  padding: calc(9 * var(--dp)) var(--space-6);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-red, #ef4444) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-red, #ef4444) 30%, transparent);
-  color: var(--color-red, #ef4444);
-  font-size: var(--font-size-md);
-}
-/* ── Detail table ── */
-.stats-table-wrap {
-  overflow-x: auto;
-  margin: 0 calc(-10 * var(--dp));
-  padding: 0 var(--space-5);
-}
-.stats-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
-}
-.stats-table th,
-.stats-table td {
-  padding: calc(7 * var(--dp)) var(--space-4);
-  border-bottom: 1px solid var(--border-color);
-  text-align: right;
-  white-space: nowrap;
-}
-.stats-table .stats-th-dim,
-.stats-table .stats-td-dim {
-  text-align: left;
-}
-.stats-table th {
-  color: var(--text-secondary);
-  font-weight: var(--font-weight-medium);
-  background: var(--bg-secondary, var(--bg-primary));
-  cursor: pointer;
-  user-select: none;
-}
-.stats-table tbody tr:last-child td {
-  border-bottom: none;
-}
-.stats-th-inner {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(3 * var(--dp));
-}
-.stats-sort-arrow {
-  font-size: var(--font-size-xs);
-}
-.stats-td-num {
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
 }
 
 /* ── Chart ── */

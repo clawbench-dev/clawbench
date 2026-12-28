@@ -254,7 +254,10 @@ func serveGroupMembersList(w http.ResponseWriter, r *http.Request, projectPath s
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	if !requireSessionOwnership(w, r, groupID, projectPath) {
+	// Read-only list: an ARCHIVED group must still resolve so the read-only chat
+	// shell can attribute its speakers (names/avatars come from this roster).
+	// Membership changes (POST/PATCH/DELETE) keep the strict check.
+	if !requireSessionOwnershipAny(w, r, groupID, projectPath) {
 		return
 	}
 	members, err := service.ListGroupMembersIncludingRemoved(groupID)

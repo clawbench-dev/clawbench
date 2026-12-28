@@ -158,13 +158,16 @@ describe('ProxyPortItem', () => {
     expect(w.emitted('open')![0]).toEqual([5173])
   })
 
-  it('emits toggleEnabled with the inverted value', async () => {
+  it('emits toggleEnabled with the new value', async () => {
+    // The switch is the shared `SwitchControl` (`.settings-item__switch*`); its
+    // `<input>` is the control, so drive it rather than the label (jsdom does
+    // not forward a label click into the checkbox).
     const w = mountItem({ localPort: 8080, enabled: true })
-    await w.find('.toggle-switch').trigger('click')
+    await w.find('.toggle-switch input').setValue(false)
     expect(w.emitted('toggleEnabled')![0]).toEqual([8080, false])
 
     const off = mountItem({ localPort: 8080, enabled: false })
-    await off.find('.toggle-switch').trigger('click')
+    await off.find('.toggle-switch input').setValue(true)
     expect(off.emitted('toggleEnabled')![0]).toEqual([8080, true])
   })
 

@@ -6,7 +6,7 @@
     <div class="share-header">
       <div class="share-breadcrumb">
         <span class="panel-header-icon" aria-hidden="true"><Share2 :size="16" /></span>
-        <span>{{ t('nav.share') }}</span>
+        <span class="panel-header-title">{{ t('nav.share') }}</span>
         <span v-if="items.length > 0" class="share-count">{{ t('shareCenter.count', { count: items.length }) }}</span>
       </div>
       <ActionBar class="share-header-actions" mode="menu" align="end" size="header" v-tip>

@@ -7,7 +7,7 @@
     <ActionBar class="proxy-header" mode="menu" size="header" v-tip>
       <div class="proxy-header-leading">
         <span class="panel-header-icon" aria-hidden="true"><PortForwardIcon :size="16" /></span>
-        <span class="proxy-header-title">{{ t('nav.portForward') }}</span>
+        <span class="proxy-header-title panel-header-title">{{ t('nav.portForward') }}</span>
         <!-- Current transport. Server-configured (`port_forward.transport`).
              Tunnel-dependent, so it hides when neither wire can carry forwards.
              A small pill after the title so it reads as a status tag, not part

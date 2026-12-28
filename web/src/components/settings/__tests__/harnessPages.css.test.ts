@@ -14,7 +14,7 @@ import { join } from 'node:path'
  *    智能体运行框架」对话框：设置里所有弹层都是 `BottomSheet`（宽屏自动居中卡片、跟随
  *    页签隐藏、按打开顺序叠放），自造的遮罩既盖不住页签切换，也不会被返回键关掉；
  *  - 输入框/表单字段用自己发明的 `--input` / `-field` 类而不是共享的
- *    `item-edit-form.css`（`.form-group` / `.form-label` / `.form-input`）；
+ *    `form-controls.css`（`.form-group` / `.form-label` / `.form-input`）；
  *  - 用了一堆 variables.css 里根本不存在的令牌（`--border` / `--accent` /
  *    `--danger` / `--warning`），在 36 套主题下全部落回继承值；
  *  - 主按钮写成 `fbtn--primary`（双横线）而不是 `.fbtn-primary`，等于没有主按钮。
@@ -96,7 +96,7 @@ describe('Harness pages use the shared dialog shell, not a hand-rolled overlay',
   })
 
   it.each(HARNESS_FILES)('%s imports the shared form primitives', (file) => {
-    expect(source(file)).toContain("import '@/assets/item-edit-form.css'")
+    expect(source(file)).toContain("import '@/assets/form-controls.css'")
   })
 
   it.each(HARNESS_FILES)('%s uses .form-group / .form-label / .form-input', (file) => {

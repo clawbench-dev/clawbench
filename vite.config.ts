@@ -280,6 +280,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'web/index.html'),
         share: resolve(__dirname, 'web/share.html'),
+        gallery: resolve(__dirname, 'web/gallery.html'),
       },
       output: {
         entryFileNames: '[name]-[hash].js',

@@ -86,16 +86,11 @@
         <!-- 进程守护：这一行直接回答"它挂了会不会自己起来"。 -->
         <dt>{{ t('appCenter.detail.restartOnFailure') }}</dt>
         <dd class="acd-switch-cell">
-          <label class="settings-item__switch">
-            <input
-              type="checkbox"
-              class="settings-item__switch-input"
-              :checked="detail.restartOnFailure"
-              :disabled="busy"
-              @change="toggleRestart(($event.target as HTMLInputElement).checked)"
-            />
-            <span class="settings-item__switch-track"></span>
-          </label>
+          <SwitchControl
+            :model-value="detail.restartOnFailure"
+            :disabled="busy"
+            @update:model-value="toggleRestart"
+          />
           <span class="acd-dim">{{ detail.restartOnFailure ? t('appCenter.detail.on') : t('appCenter.detail.off') }}</span>
         </dd>
       </dl>
@@ -234,18 +229,17 @@
             <code class="acd-carditem__tag">{{ tr.server }} / {{ rendererToolsLabel(tr) }}</code>
             <span class="acd-carditem__presentation">{{ presentationLabel(tr.presentation) }}</span>
             <span v-if="tr.entry" class="acd-carditem__entry">{{ tr.entry }}</span>
-            <label class="settings-item__switch acd-switch-cell acd-renderer__switch">
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                :checked="rendererEnabled(tr)"
+            <!-- SwitchControl 把 $attrs 全部交给里面的 input，所以布局类要挂在
+                 外层包装上，而不是组件上。 -->
+            <span class="acd-switch-cell acd-renderer__switch">
+              <SwitchControl
+                :model-value="rendererEnabled(tr)"
                 :title="t('appCenter.detail.rendererSwitch')"
                 :aria-label="t('appCenter.detail.rendererSwitch')"
                 :data-renderer-switch="rendererRowKey(tr)"
-                @change="toggleRenderer(tr, ($event.target as HTMLInputElement).checked)"
+                @update:model-value="toggleRenderer(tr, $event)"
               />
-              <span class="settings-item__switch-track"></span>
-            </label>
+            </span>
           </div>
         </div>
       </div>
@@ -332,6 +326,7 @@ import { ArrowLeft, Boxes, ChevronRight, Network } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import CardDemoPreview from './CardDemoPreview.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { showDockTab } from '@/composables/useWideScreenLayout'

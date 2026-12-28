@@ -1604,6 +1604,32 @@ func LookupSessionProjectPathActive(sessionID string) (string, SessionLookupOutc
 	}
 }
 
+// LookupSessionProjectPathAny is LookupSessionProjectPathActive WITHOUT the
+// archived filter — for READ-ONLY endpoints that must describe an archived
+// session (the read-only shell in the chat panel, tool/thinking details, the
+// group roster of an archived group).
+//
+// A soft-deleted row (deleted_at set) is still SessionMissing: delete is not a
+// reversible archive, and the retention purge owns those rows until they are
+// gone. Writes must keep using LookupSessionProjectPathActive — an archived
+// session takes no new messages or settings changes.
+func LookupSessionProjectPathAny(sessionID string) (string, SessionLookupOutcome) {
+	var projectPath string
+	err := store.ReadDB().QueryRow(
+		`SELECT COALESCE(p.path, '') FROM chat_sessions s
+		   LEFT JOIN projects p ON p.id = s.project_id
+		  WHERE s.id = ? AND s.deleted_at IS NULL`, sessionID,
+	).Scan(&projectPath)
+	switch {
+	case err == nil:
+		return projectPath, SessionFound
+	case errors.Is(err, sql.ErrNoRows):
+		return "", SessionMissing
+	default:
+		return "", SessionLookupError
+	}
+}
+
 // GetLatestSessionID returns the ID and backend of the most recently updated chat session
 // for a project. Returns sql.ErrNoRows if no sessions exist.
 func GetLatestSessionID(projectPath string) (sessionID, backend string, err error) {
@@ -1622,8 +1648,22 @@ func GetLatestSessionID(projectPath string) (sessionID, backend string, err erro
 
 // GetSessionModel returns the model ID of a session, or empty string if not found or archived.
 func GetSessionModel(sessionID string) string {
+	return sessionModelQuery(sessionID, false)
+}
+
+// GetSessionModelAny is GetSessionModel WITHOUT the archived filter — for the
+// read-only chat shell, which describes an archived conversation's chips.
+func GetSessionModelAny(sessionID string) string {
+	return sessionModelQuery(sessionID, true)
+}
+
+func sessionModelQuery(sessionID string, includeArchived bool) string {
 	var modelID string
-	err := store.ReadDB().QueryRow("SELECT model FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&modelID)
+	q := "SELECT model FROM chat_sessions WHERE id = ?"
+	if !includeArchived {
+		q += " AND archived = 0"
+	}
+	err := store.ReadDB().QueryRow(q, sessionID).Scan(&modelID)
 	if err != nil {
 		return ""
 	}
@@ -3094,8 +3134,23 @@ func mergeModePatchIntoDB(sessionID string, patches map[string]string, rawMode s
 // GetContextState reads and parses the context_state JSON for a session.
 // Returns nil if the column is empty or parsing fails.
 func GetContextState(sessionID string) *ContextState {
+	return contextStateQuery(sessionID, false)
+}
+
+// GetContextStateAny is GetContextState WITHOUT the archived filter — for the
+// read-only chat shell (its chips must not go blank the moment a session is
+// archived) and GET /api/ai/session/settings on an archived session.
+func GetContextStateAny(sessionID string) *ContextState {
+	return contextStateQuery(sessionID, true)
+}
+
+func contextStateQuery(sessionID string, includeArchived bool) *ContextState {
 	var raw string
-	if err := store.ReadDB().QueryRow("SELECT COALESCE(context_state, '') FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&raw); err != nil || raw == "" {
+	q := "SELECT COALESCE(context_state, '') FROM chat_sessions WHERE id = ?"
+	if !includeArchived {
+		q += " AND archived = 0"
+	}
+	if err := store.ReadDB().QueryRow(q, sessionID).Scan(&raw); err != nil || raw == "" {
 		return nil
 	}
 	var state ContextState
@@ -3679,7 +3734,7 @@ func IsWorkflowRunSessionRunning(runSessionID string) bool {
 	if runSessionID == "" || !store.ReadDBReady() {
 		return false
 	}
-	if GetSessionType(runSessionID) != "workflow" {
+	if t := GetSessionType(runSessionID); t != store.SessionTypeWorkflow && t != store.SessionTypeWorkflowCron {
 		return false
 	}
 	rows, err := store.ReadDB().Query(

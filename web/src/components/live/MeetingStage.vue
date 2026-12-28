@@ -20,7 +20,7 @@
       >
         <ArrowLeft :size="14" />
       </button>
-      <span class="live-panel__title">{{ t('nav.meeting') }}</span>
+      <span class="live-panel__title panel-header-title">{{ t('nav.meeting') }}</span>
       <span v-if="isLive" class="live-panel__live" data-role="live-badge">
         <span class="live-panel__dot" />
         {{ t('liveShare.live') }}
@@ -121,148 +121,137 @@
           <!-- Every address the server is reachable on, primary first. A
                machine with Wi-Fi + Ethernet + Docker needs this: the address
                this browser used is not necessarily one a colleague can reach. -->
-          <div class="meeting-section">{{ t('meeting.create.link') }}</div>
-          <ShareAddressList :links="share.shareLinks.value" />
+          <MeetingCard :title="t('meeting.create.link')">
+            <ShareAddressList :links="share.shareLinks.value" />
+          </MeetingCard>
 
-          <!-- 画面与声音: the SAME heading and the SAME controls as 创建会议.
+          <!-- 画面与声音: the SAME card and the SAME controls as 创建会议.
                The picture is a choice between "nothing" and the actual
                screens/windows — clicking a tile starts or swaps the capture,
-               clicking 不共享 stops it. The checkbox that used to live here was
-               the same decision split into two controls, and the "切换共享源"
-               button opened a second copy of a grid the create page shows
-               outright. -->
-          <div class="meeting-section">{{ t('meeting.create.av') }}</div>
-          <!-- A member's picture owns a row of its own, above the grid: it is
-               not one of the host's sources, it is what is already going out.
-               No selected state on it — the accent ring belongs to the host's
-               own choice below, and two highlighted boxes would fight. -->
-          <div v-if="share.screenSharer.value" class="meeting-subsection">
-            {{ t('meeting.create.memberShare') }}
-          </div>
-          <MemberScreenCard
-            v-if="share.screenSharer.value"
-            :name="sharerName"
-            :stream="share.remoteScreenStream.value"
-            :window-available="screenWindowAvailable"
-            :window-open="screenWindowOpen"
-            @fullscreen="openScreenFullscreen"
-            @window="openScreenWindow"
-            @stop="share.revokeScreen(share.screenSharer.value)"
-          />
-          <div
-            v-if="share.screenSharer.value && screenWindowOpen"
-            class="meeting-hint"
-            data-role="screen-in-window"
-          >
-            {{ t('liveShare.screenInWindow') }}
-          </div>
-          <div class="meeting-subsection">{{ t('meeting.create.picture') }}</div>
-          <CaptureSourceGrid
-            compact
-            allow-off
-            :sources="captureSources"
-            :selected-id="screenSelected"
-            :pick-label="pickLabel"
-            :pick-busy="loadingSources"
-            :disabled="screenBusy"
-            @select="onSelectSource"
-            @pick="loadSources"
-          />
-          <div v-if="sourceHint" class="meeting-hint" data-role="stage-sources">
-            {{ sourceHint }}
-          </div>
-
-          <!-- Camera. The self-view is mirrored, like every other video tool:
-               you are looking in a mirror, not a photo. Same frames as the
-               create form, and the group stays on screen with no camera at all
-               — the off card is still an answer. -->
-          <div v-if="share.previewCameraStream.value" class="live-camera-self">
-            <video
-              ref="selfCameraRef"
-              class="live-camera-self__video"
-              :class="{ 'live-camera-self__video--off': !share.cameraEnabled.value }"
-              autoplay
-              playsinline
-              muted
-              data-role="camera-self"
+               clicking 不共享 stops it. -->
+          <MeetingCard :title="t('meeting.create.av')">
+            <!-- A member's picture owns a row of its own, above the grid: it is
+                 not one of the host's sources, it is what is already going out.
+                 No selected state on it — the accent ring belongs to the host's
+                 own choice below, and two highlighted boxes would fight. -->
+            <div v-if="share.screenSharer.value" class="meeting-subsection">
+              {{ t('meeting.create.memberShare') }}
+            </div>
+            <MemberScreenCard
+              v-if="share.screenSharer.value"
+              :name="sharerName"
+              :stream="share.remoteScreenStream.value"
+              :window-available="screenWindowAvailable"
+              :window-open="screenWindowOpen"
+              @fullscreen="openScreenFullscreen"
+              @window="openScreenWindow"
+              @stop="share.revokeScreen(share.screenSharer.value)"
             />
-          </div>
-          <DeviceChoiceGrid
-            kind="video"
-            variant="tile"
-            :available="cameraAvailable"
-            :label="t('meeting.create.cameraDevices')"
-            :off-label="t('meeting.create.cameraOffCard')"
-            :selected-id="cameraSelected"
-            @select="onSelectCamera"
-          />
-          <div v-if="pictureHint" class="meeting-hint" data-role="stage-picture">
-            {{ pictureHint }}
-          </div>
+            <div
+              v-if="share.screenSharer.value && screenWindowOpen"
+              class="meeting-hint"
+              data-role="screen-in-window"
+            >
+              {{ t('liveShare.screenInWindow') }}
+            </div>
+            <div class="meeting-subsection">{{ t('meeting.create.picture') }}</div>
+            <CaptureSourceGrid
+              compact
+              allow-off
+              :sources="captureSources"
+              :selected-id="screenSelected"
+              :pick-label="pickLabel"
+              :pick-busy="loadingSources"
+              :disabled="screenBusy"
+              @select="onSelectSource"
+              @pick="loadSources"
+            />
+            <div v-if="sourceHint" class="meeting-hint" data-role="stage-sources">
+              {{ sourceHint }}
+            </div>
 
-          <!-- Same cards as the create form, live: putting a headset on mid-call
-               should not require ending the meeting, and muting is the first
-               card rather than a checkbox above the list. -->
-          <DeviceChoiceGrid
-            kind="audio"
-            :label="t('meeting.create.micDevices')"
-            :off-label="t('meeting.create.micOffCard')"
-            :selected-id="micSelected"
-            @select="onSelectMic"
-          />
+            <!-- Camera. The self-view is mirrored, like every other video tool:
+                 you are looking in a mirror, not a photo. Same pills as the
+                 create form, and the group stays on screen with no camera at
+                 all — the off pill is still an answer. -->
+            <div v-if="share.previewCameraStream.value" class="live-camera-self">
+              <video
+                ref="selfCameraRef"
+                class="live-camera-self__video"
+                :class="{ 'live-camera-self__video--off': !share.cameraEnabled.value }"
+                autoplay
+                playsinline
+                muted
+                data-role="camera-self"
+              />
+            </div>
+            <DeviceChoiceGrid
+              kind="video"
+              :available="cameraAvailable"
+              :label="t('meeting.create.cameraDevices')"
+              :off-label="t('meeting.create.cameraOffCard')"
+              :selected-id="cameraSelected"
+              @select="onSelectCamera"
+            />
+            <div v-if="pictureHint" class="meeting-hint" data-role="stage-picture">
+              {{ pictureHint }}
+            </div>
 
-          <!-- What the room allows, in one group: 听记, audience speech and
-               audience screen sharing are the same kind of decision ("what may
-               happen in this meeting"), so they sit together instead of being
-               scattered between the device grids and the audience list. -->
-          <div class="meeting-section">{{ t('meeting.create.other') }}</div>
-          <div class="meeting-checks">
-            <label class="meeting-check">
-              <input type="checkbox" :checked="notesOn" data-role="stage-notes"
-                @change="onToggleNotes(($event.target as HTMLInputElement).checked)" />
-              <span class="meeting-check__icon"><NotebookPen :size="13" /></span>
-              {{ t('meeting.create.notes') }}
-            </label>
-            <!-- Key frames are a separate decision from the transcript: the
-                 pictures are stored in this project, and a host may want one
-                 without the other. -->
-            <label class="meeting-check">
-              <input type="checkbox" :checked="shotsOn" data-role="stage-shots"
-                @change="onToggleShots(($event.target as HTMLInputElement).checked)" />
-              <span class="meeting-check__icon"><ImageIcon :size="13" /></span>
-              {{ t('meeting.create.shots') }}
-            </label>
-            <label class="meeting-check">
-              <input
-                type="checkbox"
-                :checked="share.talkEnabled.value"
+            <!-- Same pills as the create form, live: putting a headset on mid-call
+                 should not require ending the meeting. -->
+            <DeviceChoiceGrid
+              kind="audio"
+              :label="t('meeting.create.micDevices')"
+              :off-label="t('meeting.create.micOffCard')"
+              :selected-id="micSelected"
+              @select="onSelectMic"
+            />
+          </MeetingCard>
+
+          <!-- What the room allows, as the same pill row the create form uses:
+               听记, audience speech, audience screen sharing and key frames are
+               the same kind of decision ("what may happen in this meeting"). -->
+          <MeetingCard :title="t('meeting.create.options')">
+            <div class="meeting-chips">
+              <MeetingChip
+                :on="share.talkEnabled.value"
                 data-role="stage-talk"
-                @change="onToggleTalk(($event.target as HTMLInputElement).checked)"
-              />
-              <span class="meeting-check__icon"><Mic :size="13" /></span>
-              {{ t('liveShare.allowTalking') }}
-            </label>
-            <!-- Off by default: the token is a read credential, and a screen is
-                 a much bigger thing to hand out than a microphone. -->
-            <label class="meeting-check">
-              <input
-                type="checkbox"
-                :checked="share.screenEnabled.value"
+                @toggle="onToggleTalk(!share.talkEnabled.value)"
+              >
+                <Mic :size="13" />
+                {{ t('liveShare.allowTalking') }}
+              </MeetingChip>
+              <!-- Off by default: the token is a read credential, and a screen is
+                   a much bigger thing to hand out than a microphone. -->
+              <MeetingChip
+                :on="share.screenEnabled.value"
                 data-role="stage-screen-share"
-                @change="onToggleScreen(($event.target as HTMLInputElement).checked)"
-              />
-              <span class="meeting-check__icon"><component :is="MEETING_ICON" :size="13" /></span>
-              {{ t('liveShare.allowScreenShare') }}
-            </label>
-          </div>
-          <button
-            v-if="share.talkEnabled.value && hasTalkers"
-            class="live-btn live-btn--danger"
-            type="button"
-            @click="share.muteAll()"
-          >
-            {{ t('liveShare.muteAll') }}
-          </button>
+                @toggle="onToggleScreen(!share.screenEnabled.value)"
+              >
+                <component :is="MEETING_ICON" :size="13" />
+                {{ t('liveShare.allowScreenShare') }}
+              </MeetingChip>
+              <MeetingChip :on="notesOn" data-role="stage-notes" @toggle="onToggleNotes(!notesOn)">
+                <NotebookPen :size="13" />
+                {{ t('meeting.create.notes') }}
+              </MeetingChip>
+              <!-- Key frames are a separate decision from the transcript: the
+                   pictures are stored in this project, and a host may want one
+                   without the other. -->
+              <MeetingChip :on="shotsOn" data-role="stage-shots" @toggle="onToggleShots(!shotsOn)">
+                <ImageIcon :size="13" />
+                {{ t('meeting.create.shots') }}
+              </MeetingChip>
+            </div>
+            <button
+              v-if="share.talkEnabled.value && hasTalkers"
+              class="live-btn live-btn--danger"
+              type="button"
+              @click="share.muteAll()"
+            >
+              {{ t('liveShare.muteAll') }}
+            </button>
+          </MeetingCard>
         </template>
 
         <!-- 参会者: managing people is a different task from setting the meeting
@@ -513,6 +502,8 @@ import { useI18n } from 'vue-i18n'
 import CaptureSourceGrid from '@/components/live/CaptureSourceGrid.vue'
 import MemberScreenCard from '@/components/live/MemberScreenCard.vue'
 import DeviceChoiceGrid from '@/components/live/DeviceChoiceGrid.vue'
+import MeetingCard from '@/components/live/MeetingCard.vue'
+import MeetingChip from '@/components/live/MeetingChip.vue'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
 import TranscriptList from '@/components/live/TranscriptList.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -568,6 +559,9 @@ import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 // The same section / hint / checkbox primitives the create form uses.
 import '@/assets/meeting-form.css'
+// The panel shell (header row, icon button, footer bar) shared by the five
+// meeting screens.
+import '@/assets/meeting-panel.css'
 // The footer's pills: this panel is not inside ModalDialog, so it loads the
 // shared footer-button sheet itself.
 import '@/assets/modal-footer-btn.css'
@@ -1720,7 +1714,10 @@ watch(
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-6) var(--space-7);
+  /* Same left/right inset as every other meeting screen (the record detail's
+     cards spend --panel-body-pad): a card must not sit further in on one tab
+     than on another. */
+  padding: var(--panel-body-pad, var(--space-5, 10px));
   /* A floor on the height keeps the card from jumping when the body switches
      between "pick a source" and the (shorter) publishing view. */
   min-height: calc(210 * var(--dp));
@@ -2096,21 +2093,9 @@ watch(
    screen uses (design-guide §按钮 — a footer is not a second panel colour).
    Spacer-separated like 记录详情: the destructive action sits at the left edge,
    the tool at the right. It scrolls sideways rather than wrapping, because the
-   left dock can be dragged down to 320px. */
-.meeting-footer {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: safe flex-end;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
+   left dock can be dragged down to 320px.
+   The rule itself lives in assets/meeting-panel.css — shared with the four
+   other meeting screens. */
 .live-panel__body {
   flex: 1;
   min-height: 0;
@@ -2169,9 +2154,10 @@ watch(
 
 /* Full width on purpose: the meeting tabs are a workspace, and a centred
    760px column left the rest of a wide dock empty while the transcript and the
-   source tiles scrolled inside it. The panel's own padding is the only inset. */
+   source tiles scrolled inside it. The panel's own padding is the only inset —
+   and it is the shared one, matching the record detail's cards. */
 .live-panel__body.live-dialog {
-  padding: var(--space-6) var(--space-7);
+  padding: var(--panel-body-pad, var(--space-5, 10px));
   min-height: 0;
 }
 

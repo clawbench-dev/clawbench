@@ -55,6 +55,11 @@ func GetSessionAgentID(sessionID string) string {
 	return store.GetSessionAgentID(sessionID)
 }
 
+// GetSessionAgentIDAny is GetSessionAgentID without the archived filter.
+func GetSessionAgentIDAny(sessionID string) string {
+	return store.GetSessionAgentIDAny(sessionID)
+}
+
 // GetSessionTitle returns the title of an active session.
 func GetSessionTitle(sessionID string) (string, error) {
 	return store.GetSessionTitle(sessionID)

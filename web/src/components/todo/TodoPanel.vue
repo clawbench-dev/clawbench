@@ -3,7 +3,7 @@
     <div class="list-header">
       <div class="todo-breadcrumb">
         <span class="panel-header-icon" aria-hidden="true"><ListTodo :size="16" /></span>
-        <span>{{ t('nav.todos') }}</span>
+        <span class="panel-header-title">{{ t('nav.todos') }}</span>
       </div>
       <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
@@ -121,7 +121,7 @@
     <BottomSheet :open="editorOpen" auto :title="editingId ? t('todo.editTitle') : t('todo.newTitle')" @close="closeEditor">
       <div class="todo-editor">
         <label class="todo-field-label" for="todo-title-input">{{ t('todo.fieldTitle') }}</label>
-        <input id="todo-title-input" v-model="form.title" type="text" class="todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
+        <input id="todo-title-input" v-model="form.title" type="text" class="form-input todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
         <div class="todo-field-label">{{ t('todo.fieldDetail') }}</div>
         <!-- 说明按 Markdown 编辑：复用现成的 CodeMirror 编辑器（和定时任务脚本、工作流提示词同一套），
              边写边看语法高亮，代码块里也有高亮。 -->
@@ -153,6 +153,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
+import '@/assets/form-controls.css'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
@@ -419,14 +420,19 @@ onUnmounted(() => {
    header row the task / workflow / knowledge panels use (ActionBar's button
    size, colour and hover come from the shared row rules). */
 .list-header-actions { flex: 1 1 auto; }
+/* 尺寸、颜色、hover/active 来自共享的 ActionBar 行规则（css/components.css 的
+   `.ab--header button`）——这里不再声明几何（原先那份 28px 裸 px 的副本会随
+   缩放失效并压过共享规则）。只留 ActionBar 不管的居中（按钮是 <button>，默认
+   inline-block 会把图标顶到基线上）。 */
 .header-btn {
-  border: none; background: transparent; color: var(--text-secondary); cursor: pointer;
-  width: 28px; height: 28px; border-radius: var(--radius-sm);
-  display: flex; align-items: center; justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+  border: none;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.header-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.header-btn:disabled { opacity: .5; cursor: not-allowed; }
+.header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 .todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
 .todo-search { position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px; }
 .todo-search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
@@ -495,10 +501,6 @@ onUnmounted(() => {
 
 .todo-editor { padding: 0 16px 16px; }
 .todo-field-label { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); margin: 10px 0 5px; }
-.todo-field-input, .todo-field-date {
-  width: 100%; background: var(--bg-primary); color: var(--text-primary);
-  border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--font-size-md); outline: none;
-}
 /* 说明框比原来那个 textarea 高得多（约 12 行），内容多了在框内滚动。 */
 .todo-detail-editor :deep(.cm-editor) {
   height: 240px;

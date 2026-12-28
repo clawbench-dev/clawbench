@@ -394,6 +394,7 @@
 </template>
 
 <script setup>
+import '@/assets/git-history.css'
 import { FileText, GitBranch, GitCommitHorizontal, Filter, FilterX, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -1484,26 +1485,15 @@ defineExpose({ observeList, unobserveList, commitSearch })
   min-width: 0;
 }
 
+/* Row geometry only — the shared row shape (flex, cursor, border, hover) lives
+   in assets/git-history.css. The padding stays here because the skeleton
+   calibration guard reads the row inset out of this rule
+   (panelSkeletonInsetCalibration.test.ts). */
 .drilldown-item {
-  display: flex;
-  align-items: center;
   padding: var(--space-5) calc(14 * var(--dp));
-  cursor: pointer;
-  transition: background var(--duration-base);
-  border-bottom: 1px solid var(--border-color, #dee2e6);
   height: calc(64 * var(--dp));
   box-sizing: border-box;
   overflow: hidden;
-}
-
-@media (hover: hover) {
-  .drilldown-item:hover {
-    background: var(--bg-secondary, #f8f9fa);
-  }
-}
-
-.drilldown-item:active {
-  background: var(--bg-tertiary, #e9ecef);
 }
 
 .git-commit-info {
@@ -1616,31 +1606,14 @@ defineExpose({ observeList, unobserveList, commitSearch })
   cursor: pointer;
 }
 
-.git-history-loading {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+/* Loading skeleton base, error and empty blocks come from the shared history
+   primitives — see assets/git-history.css. */
 
-/* A skeleton must fill the body and align with the real rows; centring it
-   would shrink it to its content and float a narrow column in the middle. */
+/* 14dp is `.drilldown-item`'s inset — the rows this placeholder previews.
+   Kept per surface because the skeleton calibration guard reads it from this
+   file (panelSkeletonInsetCalibration.test.ts). */
 .git-history-loading--skeleton {
-  align-items: stretch;
-  justify-content: flex-start;
-  min-width: 0;
-  /* 14dp is `.drilldown-item`'s inset — the rows this placeholder previews. */
   --panel-skeleton-inset: calc(14 * var(--dp));
-}
-
-.git-history-error,
-.git-history-empty {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted, #999);
-    font-size: var(--font-size-lg);
 }
 
 .empty-state-hint {

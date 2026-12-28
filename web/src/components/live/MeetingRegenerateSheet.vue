@@ -27,6 +27,7 @@
 
           <label v-if="target !== 'minutes'" class="regen-check">
             <input
+              class="settings-item__choice"
               type="checkbox"
               :checked="includeDownstream"
               data-role="regen-downstream"
@@ -230,7 +231,6 @@ function onDownstreamChange(event: Event): void {
   margin-top: var(--space-2);
   cursor: pointer;
 }
-.regen-check input { accent-color: var(--accent-color); }
 .regen-hint {
   color: var(--text-muted);
   font-size: var(--font-size-xs);

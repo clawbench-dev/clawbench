@@ -10,6 +10,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -553,9 +554,9 @@ func TestServeSessionSettings_ResolvesEffectiveTransport(t *testing.T) {
 		"the effective transport must be resolved from the agent, not echoed as empty")
 }
 
-// An ARCHIVED session must still be describable: the drawer is read-only, and
-// refusing to describe it would blank every chip the moment the user archived
-// the conversation.
+// An ARCHIVED session must still be describable WITH its values: the drawer
+// is read-only, and refusing to describe it (or describing it empty) would
+// blank every chip the moment the user archived the conversation.
 func TestServeSessionSettings_ArchivedSessionStillDescribed(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -564,12 +565,35 @@ func TestServeSessionSettings_ArchivedSessionStillDescribed(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, service.ArchiveSession(env.ProjectDir, "codebuddy", sid))
 
-	// An archived session is not owned by the ACTIVE session set, so the
-	// ownership guard rejects it — this pins the guard, not the description.
 	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/session/settings?session_id="+sid, nil), env.ProjectDir)
 	w := callHandlerWithAuth(ServeSessionSettings, req)
-	assert.NotEqual(t, http.StatusInternalServerError, w.Code,
-		"an archived session must produce a client error, not a server error")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var got struct {
+		AgentID   string `json:"agentId"`
+		Backend   string `json:"backend"`
+		SessionTy string `json:"sessionType"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "codebuddy", got.AgentID, "an archived session must still name its agent")
+	assert.Equal(t, "codebuddy", got.Backend)
+	assert.Equal(t, "chat", got.SessionTy)
+}
+
+// A soft-deleted session is gone for the user: delete is not a reversible
+// archive, so even the read-only settings endpoint must 404 it.
+func TestServeSessionSettings_DeletedSessionIs404(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "codebuddy", "Deleted", "codebuddy", "", "user", "chat")
+	require.NoError(t, err)
+	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, sid)
+	require.NoError(t, err)
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/session/settings?session_id="+sid, nil), env.ProjectDir)
+	w := callHandlerWithAuth(ServeSessionSettings, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 // A member whose COMPACTION is in flight must be refused as well: compaction

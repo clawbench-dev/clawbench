@@ -7,6 +7,7 @@ import { useChatContext } from '@/composables/useChatContext'
 import { buildSendPayload } from '@/utils/fileAttachmentUtils'
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import { getRecentSession, clearRecentSession, registerSessionIdRef } from '@/composables/useRecentSession'
+import { registerReadOnlySessionSource } from '@/composables/sessionReadGate'
 import { store } from '@/stores/app.ts'
 import { apiPost } from '@/utils/api'
 import type { ForkTarget } from '@/composables/useChatSession.ts'
@@ -55,6 +56,27 @@ const currentBackend = ref('')
 // useGroupMembers clears on any fetch failure (a network blip would otherwise
 // make a group render as a single chat — fork/rewind/model chrome reappearing).
 const currentSessionType = ref('')
+// Whether the CURRENT session is ARCHIVED (archived=1). Such a session is not
+// in the session list; it is opened read-only from the session search drawer
+// (GET /api/ai/chat?include_archived=1) and gets the read-only shell instead of
+// the composer. Written from the history response's `archived` field.
+export const currentSessionArchived = ref(false)
+/**
+ * The scheduled task execution the current session belongs to, when it is one
+ * (session_type='scheduled' — one task run's own conversation, never in the
+ * session list). Drives the read-only shell's "⏰ 任务名 · 返回任务" header.
+ * Null for every ordinary conversation.
+ */
+export const currentSessionTask = ref<{ taskId: number; taskName: string; executionId: number; at: string } | null>(null)
+/** The current session is read-only: archived, or a task-execution session
+ *  (a prompt task's `scheduled` session, or a cron-triggered workflow run's
+ *  `workflow_cron` session — both are reached from the task detail, never from
+ *  the session list). */
+export const currentSessionReadOnly = computed(
+  () => currentSessionArchived.value ||
+    currentSessionType.value === 'scheduled' ||
+    currentSessionType.value === 'workflow_cron',
+)
 export const currentAgentId = ref('')
 export const currentModelId = ref('')
 const currentModelName = ref('')
@@ -279,6 +301,12 @@ export function getSessionTitle(): string {
 // session switching occurs.
 registerSessionIdRef(currentSessionId)
 
+// Tell the read gate (sessionReadGate) which sessions are read-only, so it can
+// skip the mark-as-read request for an archived conversation (the backend 403s
+// it) and for a task execution's own `scheduled` session (not in the list).
+registerReadOnlySessionSource(() => currentSessionReadOnly.value)
+
+
 /** Clear session identity refs for a session switch — resets all displayed
  *  state (agent/model/mode/usage) but keeps action callbacks and
  *  the session drawer intact. Use resetIdentity() for full teardown (project
@@ -288,6 +316,8 @@ export function clearSessionIdentity(upcomingSessionId?: string): void {
   currentSessionTitle.value = ''
   currentBackend.value = ''
   currentSessionType.value = ''
+  currentSessionArchived.value = false
+  currentSessionTask.value = null
   currentAgentId.value = ''
   currentModelId.value = ''
   currentModelName.value = ''
@@ -304,6 +334,8 @@ export function resetIdentity(): void {
   currentSessionTitle.value = ''
   currentBackend.value = ''
   currentSessionType.value = ''
+  currentSessionArchived.value = false
+  currentSessionTask.value = null
   currentAgentId.value = ''
   currentModelId.value = ''
   currentModelName.value = ''
@@ -774,7 +806,7 @@ export async function generateSessionTitle(sessionId: string): Promise<string | 
 // proxies, which delegate to ChatPanel's implementation.
 // ───────────────────────────────────────────────────────────
 
-let _switchSession: ((sessionId: string, projectPath?: string) => Promise<void>) | null = null
+let _switchSession: ((sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) => Promise<void>) | null = null
 let _createSession: ((agentId?: string) => Promise<void>) | null = null
 let _archiveSession: ((sessionId: string, backend?: string) => Promise<void>) | null = null
 let _destroySession: ((sessionId: string) => Promise<void>) | null = null
@@ -821,7 +853,7 @@ export function refreshGroupRosterIfRegistered(groupId: string): void {
 }
 
 export interface SessionActions {
-  switchSession: (sessionId: string, projectPath?: string) => Promise<void>
+  switchSession: (sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) => Promise<void>
   createSession: (agentId?: string) => Promise<void>
   archiveSession: (sessionId: string, backend?: string) => Promise<void>
   destroySession: (sessionId: string) => Promise<void>
@@ -943,6 +975,15 @@ export async function initSessionFromAPI(preferredSessionId?: string | null) {
         currentSessionTitle.value = data.sessionTitle || ''
         currentBackend.value = data.backend || ''
         currentSessionType.value = data.sessionType || ''
+        currentSessionArchived.value = data.archived === true
+        currentSessionTask.value = typeof data.taskId === 'number' && data.taskId > 0
+          ? {
+              taskId: data.taskId,
+              taskName: data.taskName || '',
+              executionId: typeof data.executionId === 'number' ? data.executionId : 0,
+              at: typeof data.taskExecutionAt === 'string' ? data.taskExecutionAt : '',
+            }
+          : null
         currentAgentId.value = data.agentId || ''
         // Slash commands are now populated from /api/agents acpStates (via loadAgents)
         // and from the chat response below — no separate prefetch request needed.
@@ -1076,10 +1117,12 @@ export function useSessionIdentity() {
    * opens so mark-as-read can prove ownership instead of falling back to the
    * cookie project (which 403s and leaves the unread badge stuck).
    */
-  async function switchSession(sessionId: string, projectPath?: string) {
-    if (_switchSession) {
-      await _switchSession(sessionId, projectPath)
-    }
+  async function switchSession(sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) {
+    if (!_switchSession) return
+    // 只在确实带了 opts 时才传第三个参数：老调用方 / 测试断言的是
+    // 「(sessionId, projectPath)」两参数形状。
+    if (opts === undefined) await _switchSession(sessionId, projectPath)
+    else await _switchSession(sessionId, projectPath, opts)
   }
 
   /**
@@ -1343,6 +1386,9 @@ export function useSessionIdentity() {
     currentSessionTitle,
     currentBackend,
     currentSessionType,
+    currentSessionArchived,
+    currentSessionTask,
+    currentSessionReadOnly,
     currentAgentId,
     currentModelId,
     currentModelName,

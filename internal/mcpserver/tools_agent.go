@@ -458,11 +458,22 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		var updated agentRecord
-		if len(body) == 1 { // 只有 id：预算已经写进框架，专家这一层没改
-			if args.ToolBudgets == nil {
-				return nil, nil, fmt.Errorf("没有要修改的字段")
+		// 预算的框架 PATCH 先算好（只读：取当前值合并、本地校验），等专家这一层
+		// 写成功再发。以前是在 buildAgentPatch 里就发出去，专家 PATCH 被拒
+		// （用户点拒绝确认卡 / 400）时预算已经写进框架了——调用方看到失败，
+		// 配置却改了一半。
+		var harnessPatch map[string]any
+		if args.ToolBudgets != nil {
+			harnessPatch, err = planToolBudgetsPatch(ctx, gw, args)
+			if err != nil {
+				return nil, nil, err
 			}
+		}
+		if len(body) == 1 && harnessPatch == nil {
+			return nil, nil, fmt.Errorf("没有要修改的字段")
+		}
+		var updated agentRecord
+		if len(body) == 1 { // 只有 id：预算写框架，专家这一层没改
 			r, ferr := fetchAgentByID(ctx, gw, args.AgentID)
 			if ferr != nil {
 				return nil, nil, ferr
@@ -470,6 +481,11 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 			updated = r
 		} else if patchErr := gw.Patch(ctx, "/api/agents", body, &updated); patchErr != nil {
 			return nil, nil, patchErr
+		}
+		if harnessPatch != nil {
+			if hErr := gw.Patch(ctx, "/api/harnesses", harnessPatch, nil); hErr != nil {
+				return nil, nil, fmt.Errorf("专家这一层已改，但工具预算没写进智能体运行框架（%w）", hErr)
+			}
 		}
 		if h, herr := fetchHarnessByID(ctx, gw, updated.HarnessID); herr == nil {
 			updated.HarnessToolBudgets = h.ToolBudgets
@@ -502,9 +518,6 @@ func buildAgentPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) (ma
 		body["skill_unpicked"] = *args.SkillUnpicked
 	}
 	if err := applyToolPolicyPatch(ctx, gw, body, args); err != nil {
-		return nil, err
-	}
-	if err := applyToolBudgetsPatch(ctx, gw, args); err != nil {
 		return nil, err
 	}
 	if err := applyProviderPatch(body, args.ProviderID); err != nil {
@@ -570,37 +583,32 @@ func applyToolPolicyPatch(ctx context.Context, gw *Gateway, body map[string]any,
 	return nil
 }
 
-// applyToolBudgetsPatch 把预算写到专家所在的智能体运行框架上。
+// planToolBudgetsPatch 把预算写成「框架 PATCH 的 body」（只读，不发请求）。
 //
 // 预算是框架级的（同一框架下所有专家共用）：并发上限是模型端点的限流，
 // 命令超时是机器的。先读 harness 当前值再合并，与工具授权同样的理由——整份
-// 替换会把没传的字段清零。
-func applyToolBudgetsPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) error {
-	if args.ToolBudgets == nil {
-		return nil
-	}
+// 替换会把没传的字段清零。真正发出去由调用方在专家 PATCH 成功之后做（见
+// toolUpdateAgent）：先发这里的话，专家那一层被拒时预算已经改了。
+func planToolBudgetsPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) (map[string]any, error) {
 	agent, err := fetchAgentByID(ctx, gw, args.AgentID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if strings.TrimSpace(agent.HarnessID) == "" {
-		return fmt.Errorf("专家 %s 没有智能体运行框架，无法设置工具预算", args.AgentID)
+		return nil, fmt.Errorf("专家 %s 没有智能体运行框架，无法设置工具预算", args.AgentID)
 	}
 	h, err := fetchHarnessByID(ctx, gw, agent.HarnessID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	merged, err := mergeToolBudgets(h.ToolBudgets, *args.ToolBudgets)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := gw.Patch(ctx, "/api/harnesses", map[string]any{
+	return map[string]any{
 		"id":           agent.HarnessID,
 		"tool_budgets": merged,
-	}, nil); err != nil {
-		return err
-	}
-	return nil
+	}, nil
 }
 
 // applyProviderPatch 处理提供商绑定：0 = 解绑（发 null），正数 = 绑定。
@@ -661,7 +669,10 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 	}, nil
 }
 
-// mergeToolBudgets 用当前值补齐没传的预算字段，并校验负数。
+// mergeToolBudgets 用当前值补齐没传的预算字段，并校验范围（负数与超时上限）。
+//
+// 上限与主进程的 model.ValidateToolBudgets 同一口径：超了主进程会 400，但
+// 模型拿到的是笼统的「请求非法」，不如本地直接说清是哪一个字段、上限多少。
 func mergeToolBudgets(cur ToolBudgetsView, patch ToolBudgetsPatch) (map[string]any, error) {
 	maxRounds := pickInt(patch.MaxRounds, cur.MaxRounds)
 	maxToolCalls := pickInt(patch.MaxToolCalls, cur.MaxToolCalls)
@@ -676,6 +687,9 @@ func mergeToolBudgets(cur ToolBudgetsView, patch ToolBudgetsPatch) (map[string]a
 		if v < 0 {
 			return nil, fmt.Errorf("tool_budgets.%s 不能为负数", name)
 		}
+	}
+	if bashTimeoutSec > model.MaxBashTimeoutSec {
+		return nil, fmt.Errorf("tool_budgets.bashTimeoutSec 不能超过 %d 秒", model.MaxBashTimeoutSec)
 	}
 	return map[string]any{
 		"maxRounds":            maxRounds,

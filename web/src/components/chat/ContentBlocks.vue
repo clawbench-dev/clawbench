@@ -794,6 +794,12 @@ function isExpandCard(block: any): boolean {
  * so the stream draws nothing until it is closed.
  */
 function isDialogCard(block: any): boolean {
+  // A read-only host has no session to answer against (and a dialog card's
+  // overlay is not rendered there either): fall through to the plain CardHost,
+  // which renders the stored text. Otherwise the closed-card pill would still
+  // open the detail drawer, whose card module answers via POST /api/cards/answer
+  // — an archived session is allowed there.
+  if (props.readOnly) return false
   const declared = cardDeclFor(block)?.presentation
   return (block?.presentation || declared) === 'dialog'
 }

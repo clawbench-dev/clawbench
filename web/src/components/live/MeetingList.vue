@@ -13,7 +13,7 @@
          does it (git history, forge, file manager). -->
     <div class="meeting-header">
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
-      <span class="meeting-header__title">{{ t('nav.meeting') }}</span>
+      <span class="meeting-header__title panel-header-title">{{ t('nav.meeting') }}</span>
       <span class="meeting-header__count count-badge">{{ t('meeting.list.count', { n: sessions.length }) }}</span>
       <span class="meeting-header__spacer" />
       <ActionBar class="meeting-actions" mode="menu" size="bar" v-tip>
@@ -305,6 +305,7 @@ import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { cleanupDragGhost } from '@/utils/attachDrag'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/meeting-panel.css'
 
 const props = defineProps<{ active?: boolean; liveToken?: string }>()
 const emit = defineEmits<{
@@ -784,21 +785,6 @@ onMounted(() => {
   background: var(--panel-page-bg);
 }
 
-.meeting-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3, 6px);
-  height: var(--header-height);
-  padding: 0 var(--space-5, 10px) 0 var(--space-6, 12px);
-  border-bottom: 1px solid var(--border-color, #e5e5e5);
-  flex-shrink: 0;
-}
-
-.meeting-header__title {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-}
 /* Shape and geometry come from the shared .count-badge; only the colour is
    local so the pill matches this tab's muted header. */
 .meeting-header__count {
@@ -806,22 +792,11 @@ onMounted(() => {
   color: var(--text-muted);
   font-weight: var(--font-weight-bold);
 }
-.meeting-header__spacer { flex: 1; }
 /* Press feedback matches the other panel headers' refresh buttons (the shared
    .drilldown-refresh-btn / .forge-header-btn scale). The spin + green check
    come from RefreshButton itself. */
 .meeting-refresh-btn {
   transition: background var(--duration-slow) ease, color var(--duration-slow) ease;
-}
-
-.meeting-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5, 10px);
-  padding: var(--panel-body-pad, var(--space-5, 10px));
 }
 
 .meeting-list { display: flex; flex-direction: column; gap: var(--space-4, 8px); }
@@ -1067,31 +1042,8 @@ onMounted(() => {
   color: var(--color-red);
   font-size: var(--font-size-sm);
 }
-/* Size, radius, colour and hover come from the shared ActionBar row rules
-   (size="bar"). Only the disabled treatment is this panel's own. */
-.meeting-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.meeting-icon-btn:disabled { opacity: 0.5; cursor: default; }
-
-.meeting-footer {
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  justify-content: safe flex-end;
-  gap: var(--space-3, 6px);
-  padding: var(--space-3, 6px) var(--space-4, 8px);
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
+/* The icon button, the header and the footer are shared chrome — see
+   assets/meeting-panel.css. Nothing local here. */
 
 /* ── Import a dropped recording ─────────────────────────────────────────── */
 

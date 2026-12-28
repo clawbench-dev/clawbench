@@ -10,26 +10,21 @@
 
     <div v-for="(row, idx) in rows" :key="row.dir + idx" class="skills-dir">
       <input
-        class="skills-input"
+        class="form-input form-input--compact skills-input"
         :value="row.dir"
         @change="onDirChange(row, ($event.target as HTMLInputElement).value)"
       />
       <!-- Scope switch. Both directions are allowed: it is the only way to
            change a row's scope, and a one-way switch turns a wrong choice into
            an unfixable one. -->
-      <label class="skills-scope" :title="t('settings.items.skillsDirProjectOnlyDesc')">
-        <span class="settings-item__switch">
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="row.projectOnly"
-            :disabled="!canScopeToProject || dirsSaving || projectDirsSaving"
-            @change="onScopeChange(row, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="settings-item__switch-track"></span>
-        </span>
+      <span class="skills-scope" :title="t('settings.items.skillsDirProjectOnlyDesc')">
+        <SwitchControl
+          :model-value="row.projectOnly"
+          :disabled="!canScopeToProject || dirsSaving || projectDirsSaving"
+          @update:model-value="onScopeChange(row, $event)"
+        />
         <span class="skills-scope-label">{{ t('settings.items.skillsDirProjectOnly') }}</span>
-      </label>
+      </span>
       <button class="fbtn" @click="removeRow(row)">
         <Trash2 :size="14" />
         {{ t('settings.items.skillsRepoRemove') }}
@@ -43,10 +38,10 @@
     <div class="skills-dir-add">
       <input
         v-model="newDir"
-        class="skills-input"
+        class="form-input form-input--compact skills-input"
         :placeholder="t('settings.items.skillsDirPlaceholder')"
       />
-      <label
+      <span
         class="skills-scope"
         :title="
           canScopeToProject
@@ -54,17 +49,9 @@
             : t('settings.items.skillsDirProjectOnlyNoProject')
         "
       >
-        <span class="settings-item__switch">
-          <input
-            v-model="newDirProjectOnly"
-            type="checkbox"
-            class="settings-item__switch-input"
-            :disabled="!canScopeToProject"
-          />
-          <span class="settings-item__switch-track"></span>
-        </span>
+        <SwitchControl v-model="newDirProjectOnly" :disabled="!canScopeToProject" />
         <span class="skills-scope-label">{{ t('settings.items.skillsDirProjectOnly') }}</span>
-      </label>
+      </span>
       <button
         class="fbtn fbtn-primary"
         :disabled="!newDir.trim() || dirsSaving || projectDirsSaving"
@@ -91,7 +78,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Trash2 } from 'lucide-vue-next'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import {
   useSkillsState,
@@ -259,19 +248,6 @@ onMounted(load)
 .skills-input {
   flex: 1;
   min-width: calc(150 * var(--dp));
-  box-sizing: border-box;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-.skills-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 /* Scope switch. Geometry comes from the shared .settings-item__switch input
    rules; this only lays the label beside it. */

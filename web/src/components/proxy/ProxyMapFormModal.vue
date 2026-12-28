@@ -6,7 +6,7 @@
     </template>
 
     <div ref="formRoot" class="map-form">
-      <div v-if="error" class="map-form-error" role="alert" data-role="form-error">{{ error }}</div>
+      <div v-if="error" class="form-error map-form-error" role="alert" data-role="form-error">{{ error }}</div>
 
       <!-- 0. Name (first: naming comes first) -->
       <div class="map-field">
@@ -15,7 +15,7 @@
           id="map-name"
           v-model="form.name"
           type="text"
-          class="map-input"
+          class="form-input map-input"
           data-role="name"
           :placeholder="t('proxy.formNamePlaceholder')"
         />
@@ -32,7 +32,7 @@
             @click="examplesOpen = true"
           >{{ t('proxy.formDirectionExamples') }}</button>
         </div>
-        <select id="map-direction" v-model="form.direction" class="map-select" data-role="direction" :disabled="isEdit">
+        <select id="map-direction" v-model="form.direction" class="form-select map-select" data-role="direction" :disabled="isEdit">
           <option value="forward">{{ t('proxy.formDirectionForward') }}</option>
           <option value="reverse">{{ t('proxy.formDirectionReverse') }}</option>
         </select>
@@ -94,7 +94,7 @@
       <!-- 3. Target picker (a device mapping can reuse a known target) -->
       <div v-if="useBridge && !isEdit && targetOptions.length > 0" class="map-field">
         <label class="map-label" for="map-target">{{ t('proxy.formTargetPick') }}</label>
-        <select id="map-target" v-model="form.targetPick" class="map-select" data-role="target">
+        <select id="map-target" v-model="form.targetPick" class="form-select map-select" data-role="target">
           <option value="__manual">{{ t('proxy.formTargetManual') }}</option>
           <option v-for="opt in targetOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
         </select>
@@ -104,7 +104,7 @@
       <!-- 4. Protocol -->
       <div class="map-field">
         <label class="map-label" for="map-protocol">{{ t('proxy.formProtocol') }}</label>
-        <select id="map-protocol" v-model="form.protocol" class="map-select" data-role="protocol">
+        <select id="map-protocol" v-model="form.protocol" class="form-select map-select" data-role="protocol">
           <option value="tcp">TCP — {{ t('proxy.formProtoTcpHint') }}</option>
           <option value="serial" :disabled="!serialAllowed">serial — {{ t('proxy.formProtoSerialHint') }}</option>
         </select>
@@ -114,7 +114,7 @@
       <template v-if="!isSerial && showHostPort">
         <div class="map-field">
           <label class="map-label" for="map-host">{{ t('proxy.formTargetHost') }}</label>
-          <input id="map-host" v-model="form.host" type="text" class="map-input" data-role="host" placeholder="127.0.0.1" />
+          <input id="map-host" v-model="form.host" type="text" class="form-input map-input" data-role="host" placeholder="127.0.0.1" />
           <div class="map-info-banner" data-role="host-banner" role="note">
             <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
             <span>{{ form.direction === 'reverse' ? t('proxy.formTargetHostHint') : t('proxy.formTargetHostHintForward') }}</span>
@@ -122,7 +122,7 @@
         </div>
         <div class="map-field">
           <label class="map-label" for="map-port">{{ t('proxy.formTargetPort') }}</label>
-          <input id="map-port" v-model="form.port" type="number" min="1" max="65535" class="map-input" data-role="port" placeholder="1–65535" />
+          <input id="map-port" v-model="form.port" type="number" min="1" max="65535" class="form-input map-input" data-role="port" placeholder="1–65535" />
           <div class="map-info-banner" data-role="port-banner" role="note">
             <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
             <span>{{ form.direction === 'reverse' ? t('proxy.formTargetPortHint') : t('proxy.formTargetPortHintForward') }}</span>
@@ -139,20 +139,20 @@
               id="map-serial-port"
               v-model="form.serialPort"
               type="text"
-              class="map-input"
+              class="form-input map-input"
               data-role="serial-port"
               :placeholder="t('proxy.formSerialPortPlaceholder')"
             />
           </div>
           <div class="map-field">
             <label class="map-label" for="map-baud">{{ t('proxy.formBaud') }}</label>
-            <input id="map-baud" v-model="form.baud" type="number" class="map-input" data-role="baud" />
+            <input id="map-baud" v-model="form.baud" type="number" class="form-input map-input" data-role="baud" />
           </div>
         </div>
         <div class="map-grid-3">
           <div class="map-field">
             <label class="map-label" for="map-databits">{{ t('proxy.formDataBits') }}</label>
-            <select id="map-databits" v-model="form.dataBits" class="map-select" data-role="data-bits">
+            <select id="map-databits" v-model="form.dataBits" class="form-select map-select" data-role="data-bits">
               <option value="8">8</option>
               <option value="7">7</option>
               <option value="6">6</option>
@@ -161,7 +161,7 @@
           </div>
           <div class="map-field">
             <label class="map-label" for="map-parity">{{ t('proxy.formParity') }}</label>
-            <select id="map-parity" v-model="form.parity" class="map-select" data-role="parity">
+            <select id="map-parity" v-model="form.parity" class="form-select map-select" data-role="parity">
               <option value="none">none</option>
               <option value="even">even</option>
               <option value="odd">odd</option>
@@ -169,7 +169,7 @@
           </div>
           <div class="map-field">
             <label class="map-label" for="map-stopbits">{{ t('proxy.formStopBits') }}</label>
-            <select id="map-stopbits" v-model="form.stopBits" class="map-select" data-role="stop-bits">
+            <select id="map-stopbits" v-model="form.stopBits" class="form-select map-select" data-role="stop-bits">
               <option value="1">1</option>
               <option value="2">2</option>
             </select>
@@ -178,7 +178,7 @@
         <div class="map-grid-2">
           <div class="map-field">
             <label class="map-label" for="map-flow">{{ t('proxy.formFlow') }}</label>
-            <select id="map-flow" v-model="form.flow" class="map-select" data-role="flow">
+            <select id="map-flow" v-model="form.flow" class="form-select map-select" data-role="flow">
               <option value="none">none</option>
               <option value="rtscts">rtscts</option>
               <option value="xonxoff">xonxoff</option>
@@ -186,7 +186,7 @@
           </div>
           <div class="map-field">
             <label class="map-label" for="map-keep">{{ t('proxy.formKeepSecs') }}</label>
-            <input id="map-keep" v-model="form.keepSecs" type="number" min="0" class="map-input" data-role="keep-secs" />
+            <input id="map-keep" v-model="form.keepSecs" type="number" min="0" class="form-input map-input" data-role="keep-secs" />
           </div>
         </div>
         <div class="map-serial-warn">
@@ -207,7 +207,7 @@
           type="number"
           min="1"
           max="65535"
-          class="map-input"
+          class="form-input map-input"
           data-role="local-port"
           :disabled="isEdit"
           :placeholder="t('proxy.formLocalPortPlaceholder')"
@@ -240,6 +240,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import '@/assets/form-controls.css'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import ProxyDirectionExamplesModal from './ProxyDirectionExamplesModal.vue'
 import { AlertTriangle, Check, ChevronDown, Info, Server } from 'lucide-vue-next'
@@ -601,31 +602,7 @@ function handleClose() {
   opacity: 0.8;
 }
 
-.map-input,
-.map-select {
-  width: 100%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  box-sizing: border-box;
-}
-
-.map-input:focus,
-.map-select:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
-
-.map-input:disabled,
-.map-select:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-  background: var(--bg-tertiary, #f5f5f5);
-}
+/* .map-input / .map-select 的控件外观交给共享的 .form-input / .form-select。 */
 
 .map-hint {
   font-size: var(--font-size-2xs);
@@ -703,13 +680,7 @@ function handleClose() {
   color: var(--accent-color, #0066cc);
 }
 
-.map-form-error {
-  font-size: var(--font-size-sm);
-  color: var(--color-red, #dc2626);
-  background: rgba(239, 68, 68, 0.08);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-xs);
-}
+/* .map-form-error 的样式在共享的 .form-error（form-controls.css）里。 */
 
 .map-grid-2 {
   display: grid;

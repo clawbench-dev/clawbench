@@ -156,13 +156,12 @@ describe('session-search jump wiring', () => {
     expect(drawer).toContain('!isBrowseMode && !selectedSession?.title_only')
   })
 
-  it('the drawer hides the jump on ARCHIVED sessions', () => {
-    // The history endpoint filters archived rows out, so opening one 404s and
-    // the chat panel's recovery branch silently opens a DIFFERENT session. The
-    // footer already swaps "Open" for "Resume" for this exact reason; the jump
-    // button must follow the same rule.
+  it('the drawer keeps the jump on ARCHIVED sessions (they open read-only now)', () => {
+    // Archived sessions open in the read-only chat shell
+    // (GET /api/ai/chat?include_archived=1), so jumping to a match works there
+    // too — the jump is no longer gated on `archived`.
     const btn = drawer.slice(drawer.indexOf('class="detail-chunk-jump"') - 700)
     const cond = btn.slice(0, btn.indexOf('type="button"'))
-    expect(cond).toContain('!selectedSession?.archived')
+    expect(cond).not.toContain('!selectedSession?.archived')
   })
 })

@@ -7,34 +7,17 @@
     <div class="ent-panel__row">
       <div class="ent-panel__row-text">
         <span class="ent-panel__label">{{ t('settings.items.enterpriseEnabled') }}</span>
-        <span class="ent-panel__hint">{{ t('settings.items.enterpriseEnabledHint') }}</span>
+        <span class="form-hint ent-panel__hint">{{ t('settings.items.enterpriseEnabledHint') }}</span>
       </div>
-      <label class="settings-item__switch ent-panel__switch">
-        <input
-          v-model="form.enabled"
-          type="checkbox"
-          class="settings-item__switch-input"
-          data-role="ent-enabled"
-        >
-        <span class="settings-item__switch-track"></span>
-      </label>
+      <SwitchControl v-model="form.enabled" class="ent-panel__switch" data-role="ent-enabled" />
     </div>
 
     <div class="ent-panel__row">
       <div class="ent-panel__row-text">
         <span class="ent-panel__label">{{ t('settings.items.enterpriseDefault') }}</span>
-        <span class="ent-panel__hint">{{ t('settings.items.enterpriseDefaultHint') }}</span>
+        <span class="form-hint ent-panel__hint">{{ t('settings.items.enterpriseDefaultHint') }}</span>
       </div>
-      <label class="settings-item__switch ent-panel__switch">
-        <input
-          v-model="form.default"
-          type="checkbox"
-          class="settings-item__switch-input"
-          :disabled="!form.enabled"
-          data-role="ent-default"
-        >
-        <span class="settings-item__switch-track"></span>
-      </label>
+      <SwitchControl v-model="form.default" class="ent-panel__switch" :disabled="!form.enabled" data-role="ent-default" />
     </div>
 
     <div class="ent-panel__field">
@@ -65,39 +48,33 @@
     <template v-if="form.kind === 'ldap'">
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-ldap-url">{{ t('settings.items.entLdapUrl') }}</label>
-        <input id="ent-ldap-url" v-model="form.ldap.url" class="ent-panel__input" type="text" spellcheck="false" placeholder="ldaps://ad.corp.example:636">
-        <span class="ent-panel__hint">{{ t('settings.items.entLdapUrlHint') }}</span>
+        <input id="ent-ldap-url" v-model="form.ldap.url" class="form-input ent-panel__input" type="text" spellcheck="false" placeholder="ldaps://ad.corp.example:636">
+        <span class="form-hint ent-panel__hint">{{ t('settings.items.entLdapUrlHint') }}</span>
       </div>
       <div class="ent-panel__row">
         <div class="ent-panel__row-text">
           <span class="ent-panel__label">{{ t('settings.items.entLdapStartTls') }}</span>
-          <span class="ent-panel__hint">{{ t('settings.items.entLdapStartTlsHint') }}</span>
+          <span class="form-hint ent-panel__hint">{{ t('settings.items.entLdapStartTlsHint') }}</span>
         </div>
-        <label class="settings-item__switch ent-panel__switch">
-          <input v-model="form.ldap.start_tls" type="checkbox" class="settings-item__switch-input">
-          <span class="settings-item__switch-track"></span>
-        </label>
+        <SwitchControl v-model="form.ldap.start_tls" class="ent-panel__switch" />
       </div>
       <div class="ent-panel__row">
         <div class="ent-panel__row-text">
           <span class="ent-panel__label">{{ t('settings.items.entLdapInsecure') }}</span>
-          <span class="ent-panel__hint">{{ t('settings.items.entLdapInsecureHint') }}</span>
+          <span class="form-hint ent-panel__hint">{{ t('settings.items.entLdapInsecureHint') }}</span>
         </div>
-        <label class="settings-item__switch ent-panel__switch">
-          <input v-model="form.ldap.insecure_skip_verify" type="checkbox" class="settings-item__switch-input">
-          <span class="settings-item__switch-track"></span>
-        </label>
+        <SwitchControl v-model="form.ldap.insecure_skip_verify" class="ent-panel__switch" />
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-ldap-binddn">{{ t('settings.items.entLdapBindDn') }}</label>
-        <input id="ent-ldap-binddn" v-model="form.ldap.bind_dn" class="ent-panel__input" type="text" spellcheck="false">
+        <input id="ent-ldap-binddn" v-model="form.ldap.bind_dn" class="form-input ent-panel__input" type="text" spellcheck="false">
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-ldap-bindpw">{{ t('settings.items.entLdapBindPassword') }}</label>
         <input
           id="ent-ldap-bindpw"
           v-model="form.ldap.bind_password"
-          class="ent-panel__input"
+          class="form-input ent-panel__input"
           type="password"
           autocomplete="new-password"
           :placeholder="saved.ldap.bind_password_set ? t('settings.items.entSecretSaved') : ''"
@@ -105,12 +82,12 @@
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-ldap-basedn">{{ t('settings.items.entLdapBaseDn') }}</label>
-        <input id="ent-ldap-basedn" v-model="form.ldap.base_dn" class="ent-panel__input" type="text" spellcheck="false" placeholder="dc=corp,dc=example">
+        <input id="ent-ldap-basedn" v-model="form.ldap.base_dn" class="form-input ent-panel__input" type="text" spellcheck="false" placeholder="dc=corp,dc=example">
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-ldap-filter">{{ t('settings.items.entLdapFilter') }}</label>
-        <input id="ent-ldap-filter" v-model="form.ldap.user_filter" class="ent-panel__input" type="text" spellcheck="false">
-        <span class="ent-panel__hint">{{ t('settings.items.entLdapFilterHint', { f: FILTER_SAMPLE }) }}</span>
+        <input id="ent-ldap-filter" v-model="form.ldap.user_filter" class="form-input ent-panel__input" type="text" spellcheck="false">
+        <span class="form-hint ent-panel__hint">{{ t('settings.items.entLdapFilterHint', { f: FILTER_SAMPLE }) }}</span>
       </div>
 
       <details class="ent-panel__advanced">
@@ -118,7 +95,7 @@
         <div class="ent-grid">
           <label v-for="f in ldapAttrFields" :key="f.key" class="ent-panel__field">
             <span class="ent-panel__label">{{ t(f.label) }}</span>
-            <input v-model="form.ldap[f.key]" class="ent-panel__input" type="text" spellcheck="false">
+            <input v-model="form.ldap[f.key]" class="form-input ent-panel__input" type="text" spellcheck="false">
           </label>
         </div>
       </details>
@@ -128,18 +105,18 @@
     <template v-else>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-oidc-issuer">{{ t('settings.items.entOidcIssuer') }}</label>
-        <input id="ent-oidc-issuer" v-model="form.oidc.issuer" class="ent-panel__input" type="text" spellcheck="false" placeholder="https://login.corp.example">
+        <input id="ent-oidc-issuer" v-model="form.oidc.issuer" class="form-input ent-panel__input" type="text" spellcheck="false" placeholder="https://login.corp.example">
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-oidc-client">{{ t('settings.items.entOidcClientId') }}</label>
-        <input id="ent-oidc-client" v-model="form.oidc.client_id" class="ent-panel__input" type="text" spellcheck="false">
+        <input id="ent-oidc-client" v-model="form.oidc.client_id" class="form-input ent-panel__input" type="text" spellcheck="false">
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-oidc-secret">{{ t('settings.items.entOidcSecret') }}</label>
         <input
           id="ent-oidc-secret"
           v-model="form.oidc.client_secret"
-          class="ent-panel__input"
+          class="form-input ent-panel__input"
           type="password"
           autocomplete="new-password"
           :placeholder="saved.oidc.client_secret_set ? t('settings.items.entSecretSaved') : ''"
@@ -150,23 +127,23 @@
         <input
           id="ent-oidc-redirect"
           v-model="form.oidc.redirect_url"
-          class="ent-panel__input"
+          class="form-input ent-panel__input"
           type="text"
           spellcheck="false"
           :placeholder="suggestedRedirect"
         >
-        <span class="ent-panel__hint">{{ t('settings.items.entOidcRedirectHint') }}</span>
+        <span class="form-hint ent-panel__hint">{{ t('settings.items.entOidcRedirectHint') }}</span>
       </div>
       <div class="ent-panel__field">
         <label class="ent-panel__label" for="ent-oidc-scopes">{{ t('settings.items.entOidcScopes') }}</label>
-        <input id="ent-oidc-scopes" v-model="form.oidc.scopes" class="ent-panel__input" type="text" spellcheck="false">
+        <input id="ent-oidc-scopes" v-model="form.oidc.scopes" class="form-input ent-panel__input" type="text" spellcheck="false">
       </div>
       <details class="ent-panel__advanced">
         <summary>{{ t('settings.items.entAdvanced') }}</summary>
         <div class="ent-grid">
           <label v-for="f in oidcClaimFields" :key="f.key" class="ent-panel__field">
             <span class="ent-panel__label">{{ t(f.label) }}</span>
-            <input v-model="form.oidc[f.key]" class="ent-panel__input" type="text" spellcheck="false">
+            <input v-model="form.oidc[f.key]" class="form-input ent-panel__input" type="text" spellcheck="false">
           </label>
         </div>
       </details>
@@ -174,8 +151,8 @@
 
     <div class="ent-panel__field">
       <label class="ent-panel__label" for="ent-grace">{{ t('settings.items.enterpriseGrace') }}</label>
-      <input id="ent-grace" v-model.number="form.offline_grace_days" class="ent-panel__input ent-panel__input--narrow" type="number" min="-1" max="90">
-      <span class="ent-panel__hint">{{ t('settings.items.enterpriseGraceHint') }}</span>
+      <input id="ent-grace" v-model.number="form.offline_grace_days" class="form-input ent-panel__input ent-panel__input--narrow" type="number" min="-1" max="90">
+      <span class="form-hint ent-panel__hint">{{ t('settings.items.enterpriseGraceHint') }}</span>
     </div>
 
     <!-- What the last successful login said the user is. -->
@@ -197,7 +174,7 @@
     </div>
     <div v-if="testSample && form.kind === 'ldap'" class="ent-panel__field">
       <label class="ent-panel__label" for="ent-sample">{{ t('settings.items.entTestSample') }}</label>
-      <input id="ent-sample" v-model="testSample" class="ent-panel__input" type="text" spellcheck="false">
+      <input id="ent-sample" v-model="testSample" class="form-input ent-panel__input" type="text" spellcheck="false">
     </div>
 
     <div v-if="message" class="ent-msg" :class="`ent-msg--${message.kind}`" data-role="ent-message">
@@ -212,6 +189,8 @@ import { useI18n } from 'vue-i18n'
 import { apiGet, apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 interface LdapForm {
   url: string
@@ -452,8 +431,7 @@ onMounted(load)
   font-size: var(--font-size-md);
 }
 
-.ent-panel__desc,
-.ent-panel__hint {
+.ent-panel__desc {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
   line-height: 1.5;
@@ -492,13 +470,6 @@ onMounted(load)
 
 .ent-panel__input {
   width: 100%;
-  box-sizing: border-box;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
 }
 
 .ent-panel__input--narrow {

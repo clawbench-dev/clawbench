@@ -76,34 +76,34 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 大标题区：状态徽章 + 节点名 + 第几阶段 + 并行数 + 正在看的那个高亮。
+  // 当前节点那一行：状态 + 节点名 + 第几阶段 + 并行数 + 正在看的那个高亮。
   it('shows the viewed step status, stage index and parallel count', () => {
     const w = mountHeader(makeRun())
     expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeRunning')
     expect(w.find('[data-role="workflow-stage-name"]').text()).toBe('评审·论据')
-    expect(w.text()).toContain('workflow.run.stageOf:{"n":2,"total":3}')
-    expect(w.text()).toContain('workflow.run.stageParallelCount:{"n":2}')
+    expect(w.text()).toContain('workflow.run.stageCompact:{"n":2,"total":3}')
+    expect(w.text()).toContain('workflow.run.stageParallelShort:{"n":2}')
     expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
     w.unmount()
   })
 
-  // 没走的分支留在原位划掉并标「未走」；还没轮到的虚线（data-status=pending）。
+  // 没走的分支留在原位划掉（data-status=skipped，名字走删除线）；还没轮到的是 pending。
   it('keeps skipped branches in place and marks pending nodes', () => {
     const w = mountHeader(makeRun({ nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'skipped', n4: 'pending' } }))
     const skipped = w.find('.wf-stage-chip[data-node-id="n3"]')
     expect(skipped.attributes('data-status')).toBe('skipped')
-    expect(skipped.text()).toContain('workflow.run.stageNotTaken')
+    expect(skipped.find('.wf-stage-chip-name').text()).toBe('评审·文风')
     expect(w.find('.wf-stage-chip[data-node-id="n4"]').attributes('data-status')).toBe('pending')
     w.unmount()
   })
 
-  // 你正在看旧节点、引擎已经走到下一步：标题下多一行说明，那格挂「现在」。
+  // 你正在看旧节点、引擎已经走到下一步：下面多一行说明（当前格已经是黄色 + 圆点）。
   it('explains when the engine has moved on from the viewed step', () => {
     const w = mountHeader(makeRun(), { nodeId: 'n1', name: '起草', execId: 'x1', sessionId: 's-n1' })
     const hint = w.find('[data-role="workflow-stage-hint"]')
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toContain('workflow.run.stageViewingOther')
-    expect(w.find('.wf-stage-tag.is-now').exists()).toBe(true)
+    expect(w.find('.wf-stage-chip[data-node-id="n2"]').attributes('data-status')).toBe('running')
     w.unmount()
   })
 
@@ -134,23 +134,39 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 阶段之间的连线：<path> 必须是模板渲染出来的（scoped 样式靠 data-v 属性命中，
-  // JS 里 createElementNS 造的元素没有它，fill:none / stroke 全失效，会被填成黑块）。
-  it('renders the wires through the template so scoped styles apply', async () => {
-    const rect = { x: 0, y: 0, left: 0, top: 0, right: 80, bottom: 26, width: 80, height: 26, toJSON: () => ({}) }
-    const spy = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockReturnValue(rect as DOMRect)
-    const w = mountHeader(makeRun())
-    await w.vm.$nextTick()
-    await w.vm.$nextTick()
-    const paths = w.findAll('.wf-stage-wires path')
-    expect(paths.length).toBe(4)
-    // 模板渲染的元素带 scoped 的 data-v 属性，scoped 样式才能命中。
-    expect(Object.keys(paths[0].attributes()).some((k) => k.startsWith('data-v-'))).toBe(true)
-    expect(paths[0].attributes('data-tone')).toBeTruthy()
+  // 回边（循环）不画线：只在阶段条尾部挂一行小字，跑过的那条变黄。
+  it('lists loop back edges as a short line at the end of the strip', () => {
+    const loopGraph: WorkflowGraph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
+        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
+      ],
+      edges: [
+        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
+        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, label: '不通过', maxLoops: 3 },
+      ],
+    }
+    const w = mountHeader(
+      makeRun({
+        graph: loopGraph,
+        nodes: [
+          { id: 'y1', runId: 'r1', nodeId: 'a', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-a1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:00Z', finishedAt: '' },
+          { id: 'y2', runId: 'r1', nodeId: 'b', nodeName: '评审', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-b1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:01Z', finishedAt: '' },
+          { id: 'y3', runId: 'r1', nodeId: 'a', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 1, attempt: 0, execSeq: 0, status: 'running', sessionId: 's-a2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:02Z', finishedAt: '' },
+        ],
+        nodeStatuses: { a: 'running', b: 'succeeded' },
+      }),
+      { nodeId: 'a', name: '起草', execId: 'y3', sessionId: 's-a2' },
+    )
+    const loops = w.findAll('[data-role="workflow-stage-loop"]')
+    expect(loops).toHaveLength(1)
+    expect(loops[0].text()).toContain('workflow.run.stageLoopBack:{"node":"起草"}')
+    // 起草已经跑到第 2 轮 → 这条回边走过了。
+    expect(loops[0].classes()).toContain('is-fired')
+    // 跑过不止一轮的格挂「第 N 轮」。
+    expect(w.find('.wf-stage-chip[data-node-id="a"] .wf-stage-tag').text()).toBe('workflow.run.round:{"n":2}')
     w.unmount()
-    spy.mockRestore()
   })
 
   // 窄栏那一行：点一下展开竖着的阶段列表（每阶段一行），再点收起。

@@ -272,6 +272,7 @@
 
 <script setup>
 import { ChevronUp, ChevronDown, FileText, List, FolderTree } from 'lucide-vue-next'
+import '@/assets/git-history.css'
 import GitFileTree from './GitFileTree.vue'
 import GitFileRow from './GitFileRow.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -926,30 +927,15 @@ onMounted(async () => {
   background: var(--panel-page-bg);
 }
 
-.git-history-loading {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+/* Loading/error/empty blocks, the drill-down row shape, the file badge and its
+   colours, the file-group labels are the shared history primitives — see
+   assets/git-history.css. */
 
-/* A skeleton must fill the body and align with the real rows; centring it
-   would shrink it to its content and float a narrow column in the middle. */
+/* 14dp is `.drilldown-item`'s inset — the rows this placeholder previews.
+   Kept per surface because the skeleton calibration guard reads it from this
+   file (panelSkeletonInsetCalibration.test.ts). */
 .git-history-loading--skeleton {
-  align-items: stretch;
-  justify-content: flex-start;
-  min-width: 0;
-  /* 14dp is `.drilldown-item`'s inset — the rows this placeholder previews. */
   --panel-skeleton-inset: calc(14 * var(--dp));
-}
-
-.git-history-error {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-lg);
 }
 
 /* ─── Drill-down shared ──────────────────────────────────────────────────
@@ -1138,100 +1124,11 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-.drilldown-list {
-  padding: var(--space-3) 0;
-}
-
+/* Row geometry only — the shared row shape lives in assets/git-history.css.
+   The padding stays here because the skeleton calibration guard reads the row
+   inset out of this rule (panelSkeletonInsetCalibration.test.ts). */
 .drilldown-item {
-  display: flex;
-  align-items: center;
   gap: var(--space-4);
   padding: calc(11 * var(--dp)) calc(14 * var(--dp));
-  cursor: pointer;
-  transition: background var(--duration-base);
-  border-bottom: 1px solid var(--border-color, #dee2e6);
-}
-
-@media (hover: hover) {
-  .drilldown-item:hover {
-    background: var(--bg-secondary, #f8f9fa);
-  }
-}
-
-.drilldown-item:active {
-  background: var(--bg-tertiary, #e9ecef);
-}
-
-.git-history-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-lg);
-}
-
-/* ─── File list (project mode) ────────────────────────────────────────── */
-
-.git-file-icon {
-  flex-shrink: 0;
-  color: var(--text-muted, #999);
-  display: flex;
-  align-items: center;
-}
-
-.git-file-type-badge {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-bold);
-  padding: var(--space-1) calc(5 * var(--dp));
-  border-radius: var(--radius-xs);
-  flex-shrink: 0;
-  letter-spacing: 0.02em;
-}
-
-.badge-A { background: color-mix(in srgb, var(--color-green, #16a34a) 15%, transparent); color: var(--color-green, #16a34a); }
-.badge-M { background: color-mix(in srgb, var(--color-yellow, #a16207) 15%, transparent); color: var(--color-yellow, #a16207); }
-.badge-D { background: color-mix(in srgb, var(--color-red, #dc2626) 15%, transparent); color: var(--color-red, #dc2626); }
-.badge-R { background: color-mix(in srgb, var(--color-purple, #7c3aed) 15%, transparent); color: var(--color-purple, #7c3aed); }
-.badge-U { background: var(--bg-tertiary, #f0f0f0); color: var(--text-muted, #999); }
-.badge-staged { border: 1px solid var(--accent-color, #4a90d9); }
-
-.git-file-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.git-file-name {
-  color: var(--text-primary, #212529);
-  font-size: var(--font-size-md);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.git-file-dir {
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-xs);
-  opacity: var(--opacity-hover);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-group-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-muted, #999);
-  padding: var(--space-4) calc(14 * var(--dp)) var(--space-2);
-  letter-spacing: 0.03em;
-}
-
-.merge-group + .merge-group {
-  border-top: 1px solid var(--border-color, #dee2e6);
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
 }
 </style>

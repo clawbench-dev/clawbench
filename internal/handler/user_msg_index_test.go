@@ -112,6 +112,25 @@ func TestServeConversationIndex_WrongProject(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
+func TestServeConversationIndex_ArchivedSessionReadable(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Test", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	// An archived session is still readable: the read-only chat shell shows it
+	// without restoring it first (the conversation-index rail is part of that).
+	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1 WHERE id = ?`, sessionID)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/chat/user-messages?session_id="+sessionID, nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeConversationIndex, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
 func TestServeConversationIndex_DeletedSession(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -119,8 +138,9 @@ func TestServeConversationIndex_DeletedSession(t *testing.T) {
 	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Test", "claude", "", "default", "chat")
 	require.NoError(t, err)
 
-	// Archive the session
-	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1 WHERE id = ?`, sessionID)
+	// A soft-deleted row (deleted_at set) is gone for the user — delete is not
+	// a reversible archive, so even the read-only lookup must 404 it.
+	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, sessionID)
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/ai/chat/user-messages?session_id="+sessionID, nil)

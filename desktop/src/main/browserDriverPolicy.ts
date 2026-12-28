@@ -262,16 +262,55 @@ export function failRequest(sink: NetworkSink, params: unknown): void {
   e.finished = true
 }
 
+/** 状态那一栏的写法（列表与详情共用一份，免得两处措辞漂开）。 */
+export function formatNetworkStatus(e: Pick<NetworkEntry, 'status' | 'failed'>): string {
+  if (e.failed) return e.failed === '(canceled)' ? e.failed : `FAILED ${e.failed}`
+  return e.status === undefined ? '(pending)' : String(e.status)
+}
+
 /** 把网络请求列表排成模型读的文字（一行一条，带 1 起的编号）。 */
 export function formatNetwork(list: NetworkEntry[]): string {
   if (!list.length) return '（还没抓到网络请求；先让页面加载或做一次动作）'
   const lines = list.map((e, i) => {
-    const status = e.failed ? (e.failed === '(canceled)' ? e.failed : `FAILED ${e.failed}`) : e.status === undefined ? '(pending)' : String(e.status)
+    const status = formatNetworkStatus(e)
     const url = e.url.length > NETWORK_URL_MAX ? e.url.slice(0, NETWORK_URL_MAX) + '…' : e.url
     return `  #${i + 1}  ${e.method}  ${status}  ${url}`
   })
   const body = joinCappedLines(lines, NETWORK_TEXT_MAX, list.length)
   return `network requests (${list.length}):\n${body}\n（编号就是列表里的顺序；再来新请求会把它挤后，取详情请紧挨着列完就取）`
+}
+
+/** 详情里单条 header 值的封顶（Set-Cookie / Authorization 可以很长）。 */
+export const NETWORK_HEADER_MAX = 1000
+
+/** 详情输出的总字符上限（URL + 两边 header + body 一起算）。 */
+export const NETWORK_DETAIL_MAX = 12000
+
+/**
+ * 一条网络请求的详情（方法 / 状态 / 两边 header / 响应体）排成模型读的文字。
+ *
+ * 每一块都有封顶：URL 按 NETWORK_URL_MAX 截断、单条 header 值按
+ * NETWORK_HEADER_MAX 截断、响应体用 clipBody、整份按 NETWORK_DETAIL_MAX 截断
+ * 并写明截了多少。不封顶的话一个 data: URL 或一份超长 Set-Cookie 能把上下文
+ * 撑满。
+ */
+export function formatNetworkDetail(e: NetworkEntry, bodyText: string | undefined, index: number): string {
+  const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) + '…' : s)
+  const parts: string[] = [
+    `#${index} ${e.method} ${clip(e.url, NETWORK_URL_MAX)}`,
+    `status: ${formatNetworkStatus(e)}`,
+  ]
+  if (e.mimeType) parts.push(`content-type: ${e.mimeType}`)
+  const headerLines = (headers: Record<string, string>): string[] =>
+    Object.entries(headers).map(([k, v]) => `  ${k}: ${clip(v, NETWORK_HEADER_MAX)}`)
+  const reqHeaders = headerLines(e.requestHeaders)
+  if (reqHeaders.length) parts.push('request headers:', ...reqHeaders)
+  const resHeaders = headerLines(e.responseHeaders)
+  if (resHeaders.length) parts.push('response headers:', ...resHeaders)
+  if (bodyText !== undefined) parts.push('response body:', clipBody(bodyText))
+  const text = parts.join('\n')
+  if (text.length <= NETWORK_DETAIL_MAX) return text
+  return `${text.slice(0, NETWORK_DETAIL_MAX)}\n…（详情太长，已截断 ${text.length - NETWORK_DETAIL_MAX} 个字符，共 ${text.length} 字符）`
 }
 
 /** 响应体文本的截断（带说明，不能静默截断——模型会把截断的 JSON 当完整内容解析）。 */
@@ -306,6 +345,25 @@ export function cookieDomainMatches(cookieDomain: string | undefined, want: stri
   const w = want.replace(/^\./, '').toLowerCase()
   const d = (cookieDomain || '').replace(/^\./, '').toLowerCase()
   return d === w || d.endsWith('.' + w)
+}
+
+/**
+ * 这条 Cookie 会不会被浏览器带给这个站点（当前页面的 hostname）。
+ *
+ * 方向与 cookieDomainMatches 相反，也是浏览器真正的规则：Cookie 的域是
+ * `.example.com` 时，`www.example.com` 的页面也算同一个站点（这是全站共用
+ * 登录 Cookie 的常见写法）。以前这里用的是 cookieDomainMatches(c.domain, host)
+ * ——只认「Cookie 域是页面 host 的子域」，于是 `www.*` 站点读不到 `.example.com`
+ * 的会话 Cookie。
+ *
+ * 方括号（IPv6 字面量 hostname 带 `[::1]`）去掉再比：Electron 存的 Cookie 域
+ * 不带方括号。
+ */
+export function cookieMatchesHost(cookieDomain: string | undefined, host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').replace(/^\./, '').toLowerCase()
+  const d = (cookieDomain || '').replace(/^\./, '').toLowerCase()
+  if (!h || !d) return false
+  return h === d || h.endsWith('.' + d)
 }
 
 /** Cookie 的 SameSite 显示名（Electron 给的 unspecified / no_restriction / lax / strict）。 */

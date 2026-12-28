@@ -180,6 +180,23 @@ watch(() => props.files.length, (len) => {
   display: none;
 }
 
+/* `.chat-file-attachment` / `.attachment-file-icon` / `.attachment-filename` /
+   `.attachment-image-only` / `.attachment-thumb-img` are the shared attachment
+   card primitive — their single declaration lives in the GLOBAL stylesheet
+   (`css/components.css`, loaded by index.html). A scoped copy would compile to
+   `.cls[data-v-x]` and out-rank the global one, which is how the three chat
+   surfaces drifted apart in the first place (this one had drifted to
+   `--space-5` with no right gutter). Only this strip's own modifiers stay. */
+
+/* Sent bubble: nothing here ever draws a "×", so the right gutter the shared
+   base reserves for it is dropped — otherwise it reads as an unexplained gap
+   at the card's right (same correction the composer strip's read-only mode
+   makes). Image-only tiles are excluded: they are a fixed 40dp square whose
+   thumbnail must fill it edge to edge. Item cards keep their own padding. */
+.chat-files .chat-file-attachment:not(.attachment-image-only):not(.attachment-item) {
+  padding-right: var(--space-4);
+}
+
 /* Item card: picture slot + two text lines. Carries `attachment-ref` like the
    other cards, so it gets the same translucent chip surface on a bubble and
    reads as an attachment rather than as a new kind of bubble content. */
@@ -190,10 +207,11 @@ watch(() => props.files.length, (len) => {
   max-width: calc(220 * var(--dp));
 }
 
-/* Two classes on purpose: `.attachment-thumb-img` (below, shared with the
-   square image tiles) is `width/height: 100%` and comes LATER in this sheet, so
-   a single-class selector here would lose the tie and the picture would fill the
-   whole card. Higher specificity wins regardless of order. */
+/* Two classes on purpose: the shared `.attachment-thumb-img` rule (now in the
+   global sheet, `css/components.css`) is `width/height: 100%` and comes LATER
+   in the cascade (global sheet before scoped styles), so a single-class selector
+   here would lose the tie and the picture would fill the whole card. Higher
+   specificity wins regardless of order. */
 .attachment-thumb-img.attachment-item-thumb {
   width: calc(30 * var(--dp));
   height: calc(30 * var(--dp));
@@ -239,51 +257,12 @@ watch(() => props.files.length, (len) => {
   white-space: nowrap;
 }
 
-/* Non-image file card: filename pill */
-.chat-file-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  border-radius: var(--radius-lg);
-  height: calc(40 * var(--dp));
-  padding: 0 var(--space-5);
-  max-width: calc(150 * var(--dp));
-  font-size: var(--font-size-sm);
-  text-decoration: none;
-  cursor: pointer;
-  transition: opacity var(--duration-base);
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-
-.attachment-file-icon {
-  flex-shrink: 0;
-}
-
-.attachment-filename {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-/* Image card: square thumbnail */
-.chat-file-attachment.attachment-image-only {
-  width: calc(40 * var(--dp));
-  height: calc(40 * var(--dp));
-  padding: 0;
-  overflow: hidden;
-  border-radius: var(--radius-md);
-}
-
-.attachment-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
+/* `.chat-file-attachment` / `.attachment-file-icon` / `.attachment-filename` /
+   `.attachment-image-only` / `.attachment-thumb-img` are the shared attachment
+   card primitive — their single declaration is in the GLOBAL sheet
+   (`css/components.css`). A scoped copy would compile to `.cls[data-v-x]` and
+   out-rank it, which is how the three chat surfaces drifted apart (this one
+   had drifted to `--space-5`). Only the bubble-side modifiers stay. */
 
 .attachment-upload,
 .attachment-ref {

@@ -352,7 +352,7 @@ UNIQUE：`(message_id)`
 
 ### harnesses（智能体运行框架）
 
-一个 **智能体运行框架** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。
+一个 **智能体运行框架** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照与工具预算。
 
 两种来源：扫描按 PATH 探测，**一个厂商一行**（id 就是厂商 id）；手动添加的是自己写启动命令的那种（id 为 `custom-acp-<8hex>`，`vendor = custom-acp`）。
 
@@ -381,6 +381,7 @@ UNIQUE：`(message_id)`
 | acp_delete_session_confirmed | INTEGER | NOT NULL | `0` | `session/delete` 确实可用（即使未声明） |
 | acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
 | acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
+| tool_budgets | TEXT | NOT NULL | `'{}'` | 每轮工具预算 JSON（`model.ToolBudgets`：maxRounds / maxToolCalls / maxSubagents / maxParallelSubagents / bashTimeoutSec；同一框架下所有专家共用） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
@@ -704,9 +705,9 @@ UNIQUE：`UNIQUE(token, owner, path, opened_at)`。
 
 索引：`idx_live_note_shots_token(token, at_ms)`。
 
-### live_sfu_config（会议中继配置，单行）
+### live_sfu_config（会议媒体转发配置，单行）
 
-整个安装一份：一个中继地址 + 一对凭据，所有选择中继的会议共用。`id` 恒为 1（`CHECK (id = 1)`）就是「单行」的保证——没有第二行可言。密钥只写不读：接口只回 `hasSecret`，从不回显。
+整个安装一份：一个转发地址 + 一对凭据，所有选择媒体转发的会议共用。`id` 恒为 1（`CHECK (id = 1)`）就是「单行」的保证——没有第二行可言。密钥只写不读：接口只回 `hasSecret`，从不回显。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|

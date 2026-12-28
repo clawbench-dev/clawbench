@@ -12,15 +12,13 @@
         :aria-label="statusText"
       ></span>
       <span class="port-name" :class="{ 'is-placeholder': !name }">{{ name || t('proxy.unnamedMapping') }}</span>
-      <button
+      <SwitchControl
         class="toggle-switch"
-        :class="{ on: enabled }"
+        :model-value="enabled"
         :disabled="toggling"
         :title="enabled ? t('proxy.disable') : t('proxy.enable')"
-        @click.stop="$emit('toggleEnabled', localPort, !enabled)"
-      >
-        <span class="toggle-thumb" />
-      </button>
+        @update:model-value="(v) => $emit('toggleEnabled', localPort, v)"
+      />
     </div>
 
     <!-- Who listens → where it leads -->
@@ -134,6 +132,7 @@ import { ArrowRight, Cable, CircleAlert, Monitor, Pencil, PlugZap, Router, Serve
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CopyButton from '@/components/common/CopyButton.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { buildServerAddress } from '@/utils/portForwardUtils.ts'
 
@@ -380,45 +379,6 @@ const statusText = computed(() => {
 .port-status.offline,
 .port-status.tunnel-down {
   background: var(--color-red, #ef4444);
-}
-
-/* Toggle switch */
-.toggle-switch {
-  width: calc(38 * var(--dp));
-  height: calc(20 * var(--dp));
-  border-radius: var(--radius-md);
-  border: none;
-  background: var(--bg-tertiary, #e9ecef);
-  position: relative;
-  cursor: pointer;
-  transition: background var(--duration-slow) ease;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.toggle-switch.on {
-  background: var(--accent-color, #0066cc);
-}
-
-.toggle-switch:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
-.toggle-thumb {
-  position: absolute;
-  top: calc(2 * var(--dp));
-  left: calc(2 * var(--dp));
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px calc(2 * var(--dp)) rgba(0, 0, 0, 0.25);
-  transition: transform var(--duration-slow) ease;
-}
-
-.toggle-switch.on .toggle-thumb {
-  transform: translateX(calc(18 * var(--dp)));
 }
 
 /* Core: listener → target */

@@ -563,6 +563,16 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		"components/workflow/graphAdapter.ts": "default self-check AI prompt for a new agent node",
 	}
 
+	// 组件样例库（web/src/gallery + web/gallery.html）是给开发者看的文档页，
+	// 不是应用界面：它的标题、说明与代码片段本来就是中文写的，和 design-guide
+	// 一样不属于「用户可见文案」的 i18n 范围。整个 gallery 目录与它自己的 HTML
+	// 入口一并免检，其余文件仍照常扫描。
+	// `rel` is ToSlash'd above, so the prefix must be too — filepath.Separator
+	// is a backslash on Windows and would never match, leaving the whole
+	// gallery directory flagged there.
+	galleryPrefix := "gallery/"
+	isGallery := func(rel string) bool { return strings.HasPrefix(rel, galleryPrefix) }
+
 	var offenders []string
 	_ = filepath.Walk(srcRoot, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -592,6 +602,9 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		rel, _ := filepath.Rel(srcRoot, path)
 		rel = filepath.ToSlash(rel)
 		if _, ok := allow[rel]; ok {
+			return nil
+		}
+		if isGallery(rel) {
 			return nil
 		}
 		b, err := os.ReadFile(path)

@@ -45,6 +45,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import GitBranchRow from './GitBranchRow.vue'
 import { layoutEpoch, readPanelState, writePanelState } from '@/utils/panelState'
+import '@/assets/git-lists.css'
 
 const { t } = useI18n()
 
@@ -117,84 +118,24 @@ const sortedBranches = computed(() => {
   overflow-y: auto;
 }
 
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-5) var(--space-6);
-  cursor: pointer;
-  transition: background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .section-header:hover {
-    background: var(--bg-secondary, #f8f9fa);
-  }
-}
-
-.section-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.section-title {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-}
-
-.section-count {
-  font-weight: var(--font-weight-bold);
-  background: var(--bg-tertiary, #e9ecef);
-  color: var(--text-muted, #999);
-}
+/* Section header, count badge, skeleton base, error row and retry button are
+   the shared list primitives — see assets/git-lists.css. */
 
 .stash-badge {
   font-size: var(--font-size-xs);
   color: var(--text-muted, #999);
 }
 
-.section-chevron {
-  color: var(--text-muted, #999);
-  flex-shrink: 0;
-}
-
+/* The branch list is the whole pane, so its body scrolls (the shared
+   .section-body only lays it out as a column). */
 .section-body {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  /* Takes the free height in the manage tab (the list is the whole pane) so the
-     empty state can centre itself; in the collapsible variant the parent is
-     auto-height and this simply resolves to the content height. */
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
+/* 12dp is the row's inset (GitBranchRow). */
 .section-skeleton {
-  /* 12dp is the row's inset (GitBranchRow). */
   --panel-skeleton-inset: calc(12 * var(--dp));
-  padding: var(--space-2) 0;
-}
-
-.section-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-4) var(--space-6);
-  font-size: var(--font-size-md);
-  color: var(--color-red);
-}
-
-.retry-btn {
-  font-size: var(--font-size-sm);
-  padding: calc(3 * var(--dp)) var(--space-5);
-  border: 1px solid var(--accent-color, #4a90d9);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--accent-color, #4a90d9);
-  cursor: pointer;
 }
 
 </style>

@@ -250,12 +250,11 @@
                matches carry a message_id; browse/title-only previews are the
                session's first message fetched for display, not a search hit, so
                offering the jump there would be misleading.
-               Archived sessions are excluded for the same reason their footer
-               shows "Resume" instead of "Open": the history endpoint filters
-               archived rows out, so opening one 404s and the chat panel's
-               recovery branch silently switches to a DIFFERENT session. -->
+               Archived sessions are allowed: they open in the read-only chat
+               shell (GET /api/ai/chat?include_archived=1), so jumping to a
+               match works there too. -->
           <button
-            v-if="!isBrowseMode && !selectedSession?.title_only && !selectedSession?.archived && chunk.message_id"
+            v-if="!isBrowseMode && !selectedSession?.title_only && chunk.message_id"
             type="button"
             class="detail-chunk-jump"
             :title="t('sessionSearch.jumpToMatch')"
@@ -276,13 +275,19 @@
     <!-- Detail view footer (uses BottomSheet's footer slot — fixed at bottom) -->
     <template v-if="selectedSession" #footer>
       <div class="detail-footer-row">
-        <button v-if="selectedSession.archived" class="fbtn fbtn-primary detail-resume-btn" @click="emit('resume', selectedSession)">
-          <RotateCcw :size="14" />
-          {{ t('sessionSearch.resume') }}
+        <!-- 归档会话：主按钮是「查看」（进只读壳，不恢复），「恢复会话」是次按钮。
+             以前只有「恢复会话」——要看得先恢复，恢复又会占一个会话名额。 -->
+        <button v-if="selectedSession.archived" class="fbtn fbtn-primary detail-view-btn" data-action="session-search-view-archived" @click="emit('open', selectedSession)">
+          <MessageSquare :size="14" />
+          {{ t('sessionSearch.viewArchived') }}
         </button>
         <button v-else class="fbtn fbtn-primary detail-resume-btn" @click="emit('open', selectedSession)">
           <MessageSquare :size="14" />
           {{ t('sessionSearch.openSession') }}
+        </button>
+        <button v-if="selectedSession.archived" class="fbtn detail-resume-btn" data-action="session-search-resume" @click="emit('resume', selectedSession)">
+          <RotateCcw :size="14" />
+          {{ t('sessionSearch.resume') }}
         </button>
         <button v-if="selectedSession.archived" class="fbtn fbtn-danger detail-destroy-btn" @click="emit('destroy', selectedSession)">
           <Trash2 :size="14" />
@@ -1328,8 +1333,7 @@ defineExpose({ focusSearchInput })
   overflow-y: hidden;
 }
 
-/* Override BottomSheet's default footer padding/border to stay compact
-   (matches the task-exec-detail bottom action bar). */
+/* Override BottomSheet's default footer padding/border to stay compact. */
 :deep(.bs-footer) {
   padding: var(--space-3) var(--space-4);
   border-top: none;

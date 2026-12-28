@@ -27,7 +27,7 @@
           aria-hidden="true"
         />
         <span v-else class="panel-header-icon" aria-hidden="true"><Boxes :size="16" /></span>
-        <span class="host-app-heading-name" :title="app.name">{{ app.name }}</span>
+        <span class="host-app-heading-name panel-header-title" :title="app.name">{{ app.name }}</span>
       </div>
     </ActionBar>
 

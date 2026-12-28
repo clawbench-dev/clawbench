@@ -351,7 +351,6 @@ describe('worktree jumps go through hotSwitchProject, not a direct setProject', 
   const sites = [
     ['chat', 'ToolDetailDrawer.vue'],
     ['task', 'TaskOverviewTab.vue'],
-    ['task', 'TaskExecDetail.vue'],
   ] as const
 
   for (const [dir, file] of sites) {

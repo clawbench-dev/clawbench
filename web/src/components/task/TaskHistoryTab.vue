@@ -76,6 +76,17 @@
             </button>
           </template>
         </div>
+        <!-- 无会话的执行（脚本阶段 skipped / cancelled）：点开不跳会话，就在这一行
+             下面展开脚本结果（退出码 + 两个输出流）。 -->
+        <div
+          v-if="(!exec.sessionId || isScriptPhase(exec) || String(exec.sessionId).startsWith('script-')) && expandedScriptExecId === exec.id"
+          class="exec-script-inline"
+          data-role="task-exec-script-inline"
+          @click.stop
+        >
+          <TaskScriptResultCard v-if="exec.script" :script="exec.script" />
+          <div v-else class="exec-script-inline-empty">{{ t('task.exec.noTextOutput') }}</div>
+        </div>
       </div>
       <!-- Infinite scroll sentinel -->
       <div ref="sentinelRef" class="history-list-sentinel"></div>
@@ -110,6 +121,7 @@ import { formatCompactCount } from '@/utils/usageFormat.ts'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import TaskScriptResultCard from '@/components/task/TaskScriptResultCard.vue'
 
 const props = defineProps({
   task: Object,
@@ -145,6 +157,7 @@ const {
   deleteAllExecutions,
   markAllRead,
   openDetail,
+  expandedScriptExecId,
   isUnreadDisplay,
   onTaskChange,
 } = useTaskHistory({ task: computed(() => props.task) })
@@ -420,6 +433,17 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+/* 行内展开的脚本结果（无会话的执行）：与卡片同宽，上方一条分隔线。 */
+.exec-script-inline {
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border-color);
+}
+
+.exec-script-inline-empty {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 
 .execution-item {

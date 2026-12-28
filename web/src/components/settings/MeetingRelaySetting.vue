@@ -27,7 +27,7 @@
       <input
         id="meeting-relay-url"
         v-model="url"
-        class="relay-panel__input"
+        class="form-input form-input--compact form-input--mono relay-panel__input"
         type="text"
         spellcheck="false"
         data-role="relay-url"
@@ -44,7 +44,7 @@
           id="meeting-relay-key"
           :value="keyValue"
           :type="showKey ? 'text' : 'password'"
-          class="relay-panel__input"
+          class="form-input form-input--compact form-input--mono relay-panel__input"
           spellcheck="false"
           autocomplete="off"
           data-role="relay-key"
@@ -74,7 +74,7 @@
           id="meeting-relay-secret"
           :value="secretValue"
           :type="showSecret ? 'text' : 'password'"
-          class="relay-panel__input"
+          class="form-input form-input--compact form-input--mono relay-panel__input"
           spellcheck="false"
           autocomplete="new-password"
           data-role="relay-secret"
@@ -125,11 +125,11 @@
 
 <script setup lang="ts">
 /**
- * 中继服务 (LiveKit) endpoint + credential, in 设置 → 视频会议.
+ * 媒体转发服务 (LiveKit) endpoint + credential, in 设置 → 视频会议.
  *
  * Installation-wide, so it does not belong in the per-meeting create form: the
- * relay is deployed once and every meeting that opts in shares it. The create
- * form keeps only the per-meeting switch.
+ * forwarding server is deployed once and every meeting that opts in shares it.
+ * The create form keeps only the per-meeting switch.
  *
  * The credential is masked: a stored key/secret shows as dots until the eye
  * asks the server for it (same shape as the provider key field). Nothing is
@@ -141,6 +141,7 @@ import { useI18n } from 'vue-i18n'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import { useLiveSFUConfig } from '@/composables/useLiveSFUConfig'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 
 const { t } = useI18n()
 const { state, busy, load, reveal, saveAndTest } = useLiveSFUConfig()
@@ -365,23 +366,6 @@ onMounted(async () => {
 .relay-panel__eye:disabled {
   cursor: default;
   opacity: var(--opacity-disabled);
-}
-
-.relay-panel__input {
-  box-sizing: border-box;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: var(--font-mono);
-}
-.relay-panel__input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 
 .relay-panel__actions {

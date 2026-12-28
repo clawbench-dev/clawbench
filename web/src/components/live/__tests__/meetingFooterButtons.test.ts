@@ -9,12 +9,16 @@ import { join } from 'node:path'
  *
  * jsdom applies no stylesheets, so a component test cannot see this drift —
  * and the drift is invisible to type checking too (both are just class names).
- * This reads the sources instead: the five meeting screens each declare their
- * own scoped `.meeting-footer`, so the bar is compared against the task bar
- * declaration by declaration, and the markup is checked for stray classes.
+ * This reads the sources instead: the footer bar is now declared ONCE, in the
+ * shared sheet `src/assets/meeting-panel.css` (the five meeting screens each
+ * import it and keep no copy of their own), so the bar is compared against the
+ * task bar declaration by declaration, the markup is checked for stray classes,
+ * and every screen is checked to still load the sheet itself.
  */
 
 const ROOT = join(__dirname, '..', '..', '..', '..', '..')
+
+const SHARED_SHEET = 'web/src/assets/meeting-panel.css'
 
 const MEETING_SCREENS = [
   'MeetingList.vue',
@@ -24,12 +28,32 @@ const MEETING_SCREENS = [
   'MeetingDetail.vue',
 ]
 
+/**
+ * The shell classes that now live in the shared sheet. A scoped copy of any of
+ * these would compile to `.cls[data-v-x]` and silently outrank the shared rule.
+ * `.meeting-panel` is deliberately NOT in the list — it is the per-screen page
+ * root, pinned in each file by panelPageSurface.test.ts.
+ */
+const SHARED_SHELL = [
+  'meeting-header',
+  'meeting-header__title',
+  'meeting-header__spacer',
+  'meeting-body',
+  'meeting-icon-btn',
+  'meeting-footer',
+]
+
 function source(relative: string): string {
   return readFileSync(join(ROOT, relative), 'utf8')
 }
 
 function meetingSource(file: string): string {
   return source(join('web/src/components/live', file))
+}
+
+/** The shared shell sheet, the one place the footer bar is declared now. */
+function sharedSheet(): string {
+  return source(SHARED_SHEET)
 }
 
 /** `var(--x, 6px)` and `var(--x)` are the same decision — only the token counts. */
@@ -60,6 +84,7 @@ function styleOf(relative: string): string {
   return src.slice(start)
 }
 
+/** The scoped `<style>` block of one meeting screen. */
 function meetingStyleOf(file: string): string {
   return styleOf(join('web/src/components/live', file))
 }
@@ -84,9 +109,11 @@ function footerButtonClasses(file: string): string[][] {
 describe('meeting footer actions use the shared .fbtn language', () => {
   // The task tab's fixed action bar is the reference the meeting footers follow.
   const taskBar = ruleDecls(styleOf('web/src/components/task/TaskDetailPage.vue'), '.detail-actions')
+  // The footer bar is declared ONCE, in the shared shell sheet — not in any of
+  // the five scoped blocks.
+  const footer = ruleDecls(sharedSheet(), '.meeting-footer')
 
-  it.each(MEETING_SCREENS)('%s draws its footer bar like the task action bar', (file) => {
-    const footer = ruleDecls(meetingStyleOf(file), '.meeting-footer')
+  it.each(MEETING_SCREENS)('%s draws its footer bar like the task action bar', () => {
     // Only the shape/colour declarations: alignment and overflow are per-screen
     // decisions (the detail footer pins 删除 to the left with a spacer).
     expect(footer).toMatchObject({
@@ -98,16 +125,46 @@ describe('meeting footer actions use the shared .fbtn language', () => {
     })
   })
 
-  it.each(MEETING_SCREENS)('%s scrolls instead of wrapping a narrow panel', (file) => {
+  it.each(MEETING_SCREENS)('%s scrolls instead of wrapping a narrow panel', () => {
     // The left dock column can be dragged down to 320px. Three 30px pills plus
     // a 复制全部 label do not fit there, so the row scrolls horizontally. It
     // must not wrap (the footer would grow into the content) and it must not
     // clip: `safe flex-end` falls back to the start when the row overflows, so
     // the leftmost action (删除) stays reachable.
-    const footer = ruleDecls(meetingStyleOf(file), '.meeting-footer')
     expect(footer['flex-wrap']).toBe('nowrap')
     expect(footer['overflow-x']).toBe('auto')
     expect(footer['justify-content']).toBe('safe flex-end')
+  })
+
+  it.each(MEETING_SCREENS)('%s imports the shared shell stylesheet itself', (file) => {
+    // The shell rules (header, body, icon button, footer) moved to the shared
+    // sheet; a component that relies on an ancestor happening to import it is
+    // not a contract.
+    expect(meetingSource(file)).toContain("import '@/assets/meeting-panel.css'")
+  })
+
+  it.each(MEETING_SCREENS)('%s keeps no copy of the shared shell in its scoped block', (file) => {
+    // A scoped declaration compiles to `.cls[data-v-x]` and silently outranks the
+    // global rule, so a leftover copy would quietly win over the shared shell.
+    // The one allowed exception is an ADDITIVE rule: the detail header only adds
+    // `container-type` (it is the query container for its meta line) and leaves
+    // the row geometry to the shared rule.
+    const scoped = meetingStyleOf(file).replace(/\/\*[\s\S]*?\*\//g, '')
+    const offenders: string[] = []
+    for (const cls of SHARED_SHELL) {
+      const m = scoped.match(new RegExp(`(?:^|[},])\\s*\\.${cls}\\s*\\{([^}]*)\\}`))
+      if (!m) continue
+      const props = m[1]
+        .split(';')
+        .map((d) => d.split(':')[0].trim())
+        .filter(Boolean)
+      const additive = cls === 'meeting-header' && props.every((p) => p === 'container-type')
+      if (!additive) offenders.push(cls)
+    }
+    expect(
+      offenders,
+      `${file} re-declares shared shell chrome in its scoped block: ${offenders.join(', ')}`,
+    ).toEqual([])
   })
 
   it.each(MEETING_SCREENS)('%s puts only .fbtn pills in the footer', (file) => {

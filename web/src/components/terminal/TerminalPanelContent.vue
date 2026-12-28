@@ -9,7 +9,7 @@
          session exists — never both, so the one-row rule still holds. -->
     <div v-if="platformUnsupported || tabs.length === 0" class="terminal-empty-header">
       <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
-      <span class="terminal-empty-title">{{ t('terminal.title') }}</span>
+      <span class="terminal-empty-title panel-header-title">{{ t('terminal.title') }}</span>
       <span class="terminal-empty-spacer"></span>
       <!-- Same two icons the tab bar carries (new tab + connection list), so
            the empty state's header is not missing the way to create a

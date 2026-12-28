@@ -202,6 +202,10 @@ async function onRefresh() {
   gap: var(--space-3);
 }
 
+.detail-header .refresh-btn {
+  margin-left: auto;
+}
+
 .header-btn {
   width: calc(28 * var(--dp));
   height: calc(28 * var(--dp));

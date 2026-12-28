@@ -900,3 +900,46 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	require.Equal(t, "等你回答", done.WaitReason)
 	require.Equal(t, "a", done.CurrentNode)
 }
+
+// 定时触发（trigger=cron）的运行会话是隐藏的 workflow_cron 类型（不在会话
+// 列表白名单里）；手动运行仍是可见的 workflow。两者的「是不是工作流运行会话」
+// 判定都要认（service.IsWorkflowRunSession）。
+func TestCreateRun_CronSessionTypeIsHidden(t *testing.T) {
+	useWorkflowRunDB(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_st", ProjectID: projectID, Name: "定时流", Graph: agentGraph("a")}))
+
+	manual, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_st"})
+	require.NoError(t, err)
+	cron, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_st", Trigger: TriggerCron})
+	require.NoError(t, err)
+
+	require.Equal(t, store.SessionTypeWorkflow, sessionTypeOf(t, manual.SessionID))
+	require.Equal(t, store.SessionTypeWorkflowCron, sessionTypeOf(t, cron.SessionID))
+
+	// 隐藏类型不在可见白名单里（会话列表/计数/检索都靠这个白名单）。
+	require.NotContains(t, store.VisibleSessionTypeInClause, "'"+store.SessionTypeWorkflowCron+"'")
+	require.NotContains(t, store.SessionTypeFilterTypes("all"), store.SessionTypeWorkflowCron)
+}
+
+// 标题去重（workflowSessionTitles）两种类型一起看：定时运行与手动运行同名时
+// 仍要排「名字 2」，否则两条会话在列表/历史里重名。
+func TestWorkflowSessionTitles_CoversCronSessions(t *testing.T) {
+	useWorkflowRunDB(t)
+	_, err := writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, archived) VALUES ('s_wf', 1, 'workflow', '流程', 'workflow', 0)`)
+	require.NoError(t, err)
+	_, err = writeExec(`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, archived) VALUES ('s_cron', 1, 'workflow', '流程', 'workflow_cron', 0)`)
+	require.NoError(t, err)
+
+	taken := workflowSessionTitles(1, nil)
+	require.True(t, taken["流程"], "cron 运行的会话标题也要参与判重")
+}
+
+func sessionTypeOf(t *testing.T, sessionID string) string {
+	t.Helper()
+	var st string
+	require.NoError(t, readDB().QueryRow("SELECT session_type FROM chat_sessions WHERE id = ?", sessionID).Scan(&st))
+	return st
+}

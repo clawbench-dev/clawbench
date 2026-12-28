@@ -28,6 +28,12 @@ export interface ChatScrollEntry {
   /** scrollTop / maxScroll, for when the restored content is a different
    *  height than what the user left (lazy-loaded history). 0 when maxScroll<=0. */
   ratio: number
+  /** Id of the newest message when the position was saved. On return, a
+   *  different tail means new messages arrived while the user was away — the
+   *  session should land at the bottom instead of silently restoring a stale
+   *  mid-history position (issue #870). Optional so entries written by older
+   *  callers/tests without it still restore by position. */
+  tailId?: string
 }
 
 const memory = new Map<string, ChatScrollEntry>()

@@ -12,17 +12,13 @@
         <div class="tools-screenshot-desc">{{ t(row.descKey) }}</div>
       </div>
       <div class="tools-screenshot-ctl">
-        <label v-if="row.key === 'screenshotHotkeyEnabled'" class="settings-item__switch">
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="!!localConfig.screenshotHotkeyEnabled"
-            :disabled="!available"
-            :data-setting-key="row.key"
-            @change="onToggle(row.key, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="settings-item__switch-track"></span>
-        </label>
+        <SwitchControl
+          v-if="row.key === 'screenshotHotkeyEnabled'"
+          :model-value="!!localConfig.screenshotHotkeyEnabled"
+          :disabled="!available"
+          :data-setting-key="row.key"
+          @update:model-value="onToggle(row.key, $event)"
+        />
         <!-- 浏览器里也能按：把按键记下来（和使用中显示的值一致），只是不生效。
              置灰而不是隐藏 —— 藏起来用户只会以为这功能没了。 -->
         <input
@@ -48,6 +44,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { getNative } from '@/utils/clawbenchNative'
 

@@ -373,60 +373,9 @@ async function handlePromptClick(event: MouseEvent) {
   white-space: nowrap;
 }
 
-/* Card chrome (.overview-card / .card-title / .card-toggle-btn / .card-chevron)
-   is global — see assets/task-overview-card.css. */
-
-.overview-divider {
-  height: 1px;
-  background: var(--border-color, #e5e5e5);
-  margin: var(--space-1) 0;
-}
-
-.overview-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.overview-row.highlight {
-  background: rgba(0, 102, 204, 0.05);
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  margin: calc(-2 * var(--dp)) calc(-6 * var(--dp));
-}
-
-.overview-row.highlight .overview-value {
-  color: var(--accent-color, #0066cc);
-  font-weight: var(--font-weight-medium);
-}
-
-.overview-label {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.overview-value {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  text-align: right;
-  overflow-wrap: break-word;
-}
-
-.overview-value.font-mono {
-  font-family: var(--font-mono);
-  background: var(--bg-primary, #fff);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-color, #e5e5e5);
-  font-size: var(--font-size-sm);
-}
-
-.overview-subtext {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
-}
+/* Card chrome and overview rows (.overview-card / .card-title / .overview-row
+   / .overview-label / .overview-value) are global — see
+   assets/task-overview-card.css. */
 
 /* Prompt card */
 /* Use global .markdown-body styles */

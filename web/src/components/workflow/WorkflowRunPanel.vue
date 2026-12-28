@@ -12,6 +12,7 @@
     >
       <template #mode-chip>
         <WorkflowModeChip
+          v-if="!readOnly"
           :unattended="unattended"
           :disabled="modeBusy || !canToggleMode"
           :title="modeTitle"
@@ -54,7 +55,7 @@
         <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
              同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
         <WorkflowModeChip
-          v-if="run"
+          v-if="run && !readOnly"
           :unattended="unattended"
           :disabled="modeBusy || !canToggleMode"
           :title="modeTitle"
@@ -67,7 +68,7 @@
     <template v-if="enabled && !nodeChat">
       <!-- 待开始：初始输入卡片在时间轴最上方（概览页不再挂聊天输入栏）。 -->
       <WorkflowRunStartCard
-        v-if="run && run.status === 'pending'"
+        v-if="run && run.status === 'pending' && !readOnly"
         :run="run"
         @refresh="reload(true)"
       />
@@ -146,6 +147,13 @@ const props = defineProps<{
     /** 那次执行的节点会话 id（消息的 speaker）。 */
     sessionId?: string
   } | null
+  /**
+   * 只读壳（归档的工作流运行会话）：不画任何可写控件——模式 chip（会 POST
+   * unattended）、待开始的输入卡片（会 POST start）、底部命令栏（由宿主
+   * WorkflowRunFooter 自己按这个 prop 隐藏）。只读信息（状态条、结构视图、
+   * 消息）照常渲染。
+   */
+  readOnly?: boolean
 }>()
 
 /**

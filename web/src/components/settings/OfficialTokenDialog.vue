@@ -50,7 +50,7 @@
         <span class="ot-label">{{ t('settings.items.providerName') }}</span>
         <input
           v-model="draft.name"
-          class="ot-input"
+          class="form-input ot-input"
           data-role="account-name"
           :placeholder="defaultName"
         />
@@ -58,7 +58,7 @@
 
       <label v-if="deployments.length" class="ot-field">
         <span class="ot-label">{{ t('settings.items.codebuddyProtocolType') }}</span>
-        <select v-model="draft.deployment" class="ot-input ot-select" data-role="account-deployment">
+        <select v-model="draft.deployment" class="form-select ot-select" data-role="account-deployment">
           <option v-for="d in deployments" :key="d.value" :value="d.value">{{ deploymentLabel(d.value, t) }}</option>
         </select>
         <span class="ot-hint">{{ t('settings.items.codebuddyDeploymentHint') }}</span>
@@ -71,7 +71,7 @@
         <span class="ot-label">{{ t('settings.items.codebuddyDomain') }}</span>
         <input
           v-model="draft.baseUrl"
-          class="ot-input"
+          class="form-input ot-input"
           data-role="account-domain"
           inputmode="url"
           autocapitalize="off"
@@ -92,7 +92,7 @@
           <input
             v-model="draft.apiKey"
             :type="showKey ? 'text' : 'password'"
-            class="ot-input"
+            class="form-input ot-input"
             data-role="account-key"
             autocomplete="off"
             :placeholder="provider ? t('settings.items.codebuddyKeyKeep') : t('settings.items.providerKey')"
@@ -109,7 +109,7 @@
         </div>
       </div>
 
-      <p v-if="error" class="ot-error" data-role="account-error">{{ error }}</p>
+      <p v-if="error" class="form-error ot-error" data-role="account-error">{{ error }}</p>
     </div>
 
     <template #footer>
@@ -157,6 +157,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import { apiPost, apiPut } from '@/utils/api'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
@@ -449,22 +450,7 @@ async function save() {
   color: var(--text-secondary);
 }
 .ot-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: calc(34 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-lg);
-  font-family: inherit;
   min-width: 0;
-}
-.ot-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .ot-select {
   cursor: pointer;
@@ -509,8 +495,6 @@ async function save() {
 }
 .ot-error {
   margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-red);
 }
 .ot-spacer {
   flex: 1;

@@ -309,7 +309,9 @@ defineExpose({ close })
   gap: calc(6 * var(--dp));
   padding: calc(8 * var(--dp)) calc(10 * var(--dp));
   border: 1px solid var(--border-color, #d1d5db);
-  border-radius: 0;
+  /* 与表单输入框同一档圆角（.form-input 的 --radius-sm）：表单里并排的下拉框
+     与输入框必须同一个形状。筛选胶囊 / 邮件栏等要别的圆角时自己覆盖。 */
+  border-radius: var(--radius-sm);
   background: var(--bg-primary, #fff);
   color: var(--text-primary, #1a1a1a);
   font-size: var(--font-size-md);

@@ -32,6 +32,9 @@ vi.mock('@/composables/useSessionIdentity', async () => {
     }),
     getSessionId: () => mockSessionState.sessionId,
     getSessionTitle: () => mockSessionState.sessionTitle,
+    // The quote bar is suppressed in a read-only session (archived / task
+    // execution); these tests run against a writable one.
+    currentSessionReadOnly: { value: false },
   }
 })
 

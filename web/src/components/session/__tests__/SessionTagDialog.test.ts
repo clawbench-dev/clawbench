@@ -422,11 +422,20 @@ describe('SessionTagDialog', () => {
     it.each([
       ['.st-input', 'the text field'],
     ])('%s (%s) declares border, background and padding', (selector) => {
-      const rule = ruleFor(selector)
-      expect(rule, `${selector} rule must exist`).not.toBe('')
-      expect(rule).toMatch(/border:/)
-      expect(rule).toMatch(/background:/)
-      expect(rule).toMatch(/padding:/)
+      // 外观归一到了共享的 .form-input（assets/form-controls.css）：私有类只留
+      // 布局，所以这里改钉「模板挂上了共享类 + 共享表里确实声明了表面」。
+      expect(src, `${selector} must wear the shared .form-input`).toMatch(
+        /class="form-input st-input"/,
+      )
+      const shared = readWebFile('src/assets/form-controls.css')
+      const sharedRule = /\.form-input,\s*\.form-select\s*\{([^}]*)\}/.exec(shared)?.[1] ?? ''
+      expect(sharedRule, 'the shared .form-input rule must exist').not.toBe('')
+      expect(sharedRule).toMatch(/border:/)
+      expect(sharedRule).toMatch(/background:/)
+      expect(sharedRule).toMatch(/padding:/)
+      expect(ruleFor(selector), `${selector} must not re-declare its surface`).not.toMatch(
+        /(?:border|background|padding):/,
+      )
     })
 
     it('.st-add-btn declares a button surface, not just layout', () => {

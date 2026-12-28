@@ -4,6 +4,7 @@ import { cancelExecution as cancelExecutionAction } from '@/utils/taskExecUtils.
 import { useToast } from '@/composables/useToast.ts'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useTaskTab } from '@/composables/useTaskTab.ts'
+import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { gt } from '@/composables/useLocale'
 import { appLog } from '@/utils/appLog'
@@ -49,7 +50,8 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
   const { task } = options
   const toast = useToast()
   const dialog = useDialog()
-  const { openExecDetail, loadTasks } = useTaskTab()
+  const { loadTasks } = useTaskTab()
+  const identity = useSessionIdentity()
 
   const chatRender = useChatRender({ messages: ref([]), theme: ref('light'), currentSessionId: ref('') })
 
@@ -142,6 +144,8 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     }
     justCompletedTimers.clear()
     justCompletedIds.clear()
+    // 行内展开的脚本结果属于上一个任务的行，切任务时清掉，否则可能命中同 id 的行。
+    expandedScriptExecId.value = null
   }
 
   function isUnreadDisplay(exec: TaskExecution): boolean {
@@ -383,12 +387,31 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     }
   }
 
-  function openDetail(exec: TaskExecution): void {
+  /** 当前在行内展开脚本结果的那次执行（只有无会话的执行会用到）。 */
+  const expandedScriptExecId = ref<number | null>(null)
+
+  /**
+   * 一次执行原本没有独立的「执行详情页」——它就是一条会话（会话内执行绑定到
+   * 用户的对话、独立执行是每跑一次新建的 ⏰ 会话、工作流执行挂在运行会话上）。
+   * 所以点开 = 切到那条会话，由聊天面板渲染（定时任务会话与归档会话走只读壳）。
+   *
+   * 脚本阶段 skipped / cancelled 的执行没有会话（脚本没通过门控，AI 从没跑）：
+   * 这类没有可跳的目标，改为在行内展开脚本结果（退出码 + stdout/stderr）。
+   */
+  async function openDetail(exec: TaskExecution): Promise<void> {
     if (exec.isUnread && !locallyReadIds.has(exec.id)) {
       locallyReadIds.add(exec.id)
       markExecRead(String(exec.id))
     }
-    openExecDetail(String(exec.id), exec)
+    // 脚本阶段：完成的 skipped/cancelled 行没有 sessionId，运行中的那一行则把
+    // `script-<taskID>` 当 sessionId 填着（见 allExecutions）——它不是会话，拿去
+    // 切会话会 404，loadHistory 的 404 分支会把用户甩到别的会话。一律走行内展开。
+    if (!exec.sessionId || isScriptPhase(exec) || String(exec.sessionId).startsWith('script-')) {
+      expandedScriptExecId.value = expandedScriptExecId.value === exec.id ? null : exec.id
+      return
+    }
+    await identity.switchSession(exec.sessionId, undefined, { includeArchived: true })
+    identity.openChatPanel()
   }
 
   /** Extract a short preview string for the execution list. */
@@ -432,6 +455,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     markAllRead,
     markExecRead,
     openDetail,
+    expandedScriptExecId,
     isUnreadDisplay,
     getSignal,
     onTaskChange,

@@ -37,6 +37,7 @@
         :key="cardKey"
         :block="activeCard.block"
         :session-id="activeCard.sessionId"
+        :read-only="readOnly"
         :task-entry="activeCard.taskEntry"
         :get-agent-backend="activeCard.getAgentBackend"
         :get-agent-name="activeCard.getAgentName"
@@ -141,6 +142,8 @@ const props = defineProps({
   toolInput: { type: Object, default: () => ({}) },
   toolOutput: { type: String, default: '' },
   toolCallId: { type: String, default: '' },
+  /** 只读壳（归档会话 / 任务执行会话）：卡片模块按纯文本渲染，正文点击动作不发。 */
+  readOnly: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['close', 'file-open', 'send-message', 'task-card-click', 'open-app'])
@@ -256,6 +259,15 @@ const hotSwitchProject = inject('hotSwitchProject', null)
 async function handleBodyClick(event) {
   // Handle tool content header clicks (copy + wrap toggle) — highest priority
   if (handleToolContentHeaderClick(event)) return
+
+  // A read-only host (archived conversation / task execution) takes no actions
+  // out of the body: a renderer's onAction, a worktree switch, a commit popover
+  // would either 403 or jump the user away from a conversation they cannot
+  // type in. Copy / wrap toggle above are local and stay.
+  if (props.readOnly) {
+    event.stopPropagation()
+    return
+  }
 
   if (props.toolName && handleToolAction(props.toolName, event, emit)) return
 

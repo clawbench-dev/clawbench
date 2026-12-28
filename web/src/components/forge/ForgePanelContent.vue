@@ -10,7 +10,7 @@
     >
       <span class="forge-header-title">
         <span class="panel-header-icon" aria-hidden="true"><component :is="forgeHeaderIcon" :size="16" /></span>
-        <span>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
+        <span class="panel-header-title">{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
       </span>
     </div>
 
@@ -102,7 +102,7 @@
               <span class="forge-repo-name">{{ items.binding.value.slug }}</span>
               <ChevronDown :size="12" />
             </button>
-            <span v-else>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
+            <span v-else class="panel-header-title">{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
           </span>
           <ActionBar class="forge-header-actions" mode="menu" align="end" size="header" v-tip>
             <button
@@ -189,8 +189,9 @@
               <FilterSelect
                 :model-value="pipelines.filter.value"
                 :options="pipelineFilterOptions"
-                :caption="t('forge.filter.read')"
-                :all-label="t('forge.mine.all')"
+                :caption="t('forge.filter.state')"
+                :all-label="t('forge.pipeline.filter.all')"
+                all-value="all"
                 @update:model-value="onPipelineFilterChange"
               />
             </div>
@@ -272,6 +273,7 @@
               :options="stateSelectOptions"
               :caption="t('forge.filter.state')"
               :all-label="t('forge.state.all')"
+              all-value="all"
               @update:model-value="onStateChange"
             />
             <FilterSelect
@@ -279,6 +281,7 @@
               :options="mineSelectOptions"
               :caption="t('forge.filter.mine')"
               :all-label="t('forge.mine.all')"
+              all-value="all"
               @update:model-value="onMineChange"
             />
           </div>
@@ -378,7 +381,7 @@
              as GitLab whichever way the user got here. -->
         <div class="forge-bind-section">
           <div class="forge-bind-label">{{ t('forge.bind.platform') }}</div>
-          <select v-model="manualPlatform" class="forge-select">
+          <select v-model="manualPlatform" class="form-select forge-select">
             <option value="">{{ t('forge.bind.platformAuto') }}</option>
             <option value="github">GitHub</option>
             <option value="gitlab">GitLab</option>
@@ -425,7 +428,7 @@
           <div class="forge-bind-label">{{ t('forge.bind.manual') }}</div>
           <input
             v-model="manualUrl"
-            class="forge-input"
+            class="form-input forge-input"
             :placeholder="t('forge.bind.urlPlaceholder')"
             @keyup.enter="manualUrl && bindFromUrl()"
           />
@@ -466,6 +469,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import '@/assets/form-controls.css'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ForgeDetail from '@/components/forge/ForgeDetail.vue'
@@ -1428,31 +1432,9 @@ function formatTime(iso: string): string {
   background: var(--border-color);
   margin: calc(-2 * var(--dp)) 0;
 }
-/* The URL field and the platform picker share one box so the dialog reads as a
-   single form. The picker keeps the native arrow: it is a choice, not free
-   text. */
-.forge-input,
+/* .forge-input / .forge-select 的控件外观交给共享的 .form-input / .form-select
+   （assets/form-controls.css）；这里只留「这是选择框」的指针。 */
 .forge-select {
-  width: 100%;
-  box-sizing: border-box;
-  padding: calc(9 * var(--dp)) var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-.forge-input::placeholder {
-  color: var(--text-muted);
-}
-.forge-input:focus,
-.forge-select:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
-}
-.forge-select {
-  font-family: inherit;
   cursor: pointer;
 }
 .forge-bind-error {

@@ -28,7 +28,7 @@
     <template v-if="tab === 'basic'">
       <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.name') }}</label>
-        <input v-model="node.name" class="wf-input" :disabled="readonly" :placeholder="t('workflow.node.namePlaceholder')" />
+        <input v-model="node.name" class="form-input wf-input" :disabled="readonly" :placeholder="t('workflow.node.namePlaceholder')" />
       </div>
 
       <div class="wf-field">
@@ -89,19 +89,15 @@
       </div>
 
       <div class="wf-field">
-        <label class="wf-switch-row">
-          <span class="wf-switch">
-            <input
-              :checked="node.allowQuestion !== false"
-              type="checkbox"
-              :disabled="readonly"
-              data-role="workflow-allow-question"
-              @change="(e: Event) => (node.allowQuestion = (e.target as HTMLInputElement).checked)"
-            />
-            <span class="wf-switch-track"></span>
-          </span>
+        <div class="wf-switch-row">
+          <SwitchControl
+            :model-value="node.allowQuestion !== false"
+            :disabled="readonly"
+            data-role="workflow-allow-question"
+            @update:model-value="(v) => (node.allowQuestion = v)"
+          />
           <span class="wf-switch-label">{{ t('workflow.node.allowQuestion') }}</span>
-        </label>
+        </div>
         <div class="wf-info-banner" role="note">
           <Info :size="14" class="wf-info-banner-icon" aria-hidden="true" />
           <span>{{ t('workflow.node.allowQuestionHint') }}</span>
@@ -109,19 +105,15 @@
       </div>
 
       <div class="wf-field">
-        <label class="wf-switch-row">
-          <span class="wf-switch">
-            <input
-              :checked="node.confirmBeforeHandoff === true"
-              type="checkbox"
-              :disabled="readonly"
-              data-role="workflow-confirm-before-handoff"
-              @change="(e: Event) => (node.confirmBeforeHandoff = (e.target as HTMLInputElement).checked)"
-            />
-            <span class="wf-switch-track"></span>
-          </span>
+        <div class="wf-switch-row">
+          <SwitchControl
+            :model-value="node.confirmBeforeHandoff === true"
+            :disabled="readonly"
+            data-role="workflow-confirm-before-handoff"
+            @update:model-value="(v) => (node.confirmBeforeHandoff = v)"
+          />
           <span class="wf-switch-label">{{ t('workflow.node.confirmBeforeHandoff') }}</span>
-        </label>
+        </div>
         <div class="wf-info-banner" role="note">
           <Info :size="14" class="wf-info-banner-icon" aria-hidden="true" />
           <span>{{ t('workflow.node.confirmBeforeHandoffHint') }}</span>
@@ -185,15 +177,15 @@
       <div class="wf-grid-2">
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.timeoutSec') }}</label>
-          <input v-model.number="node.timeoutSec" type="number" class="wf-input" min="60" max="7200" :disabled="readonly" />
+          <input v-model.number="node.timeoutSec" type="number" class="form-input wf-input" min="60" max="7200" :disabled="readonly" />
         </div>
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.maxRetries') }}</label>
-          <input v-model.number="node.maxRetries" type="number" class="wf-input" min="0" max="5" :disabled="readonly" />
+          <input v-model.number="node.maxRetries" type="number" class="form-input wf-input" min="0" max="5" :disabled="readonly" />
         </div>
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.retryDelaySec') }}</label>
-          <input v-model.number="node.retryDelaySec" type="number" class="wf-input" min="0" max="60" :disabled="readonly" />
+          <input v-model.number="node.retryDelaySec" type="number" class="form-input wf-input" min="0" max="60" :disabled="readonly" />
         </div>
       </div>
     </template>
@@ -267,6 +259,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bot, Check, Info, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import DefaultableSelect from './DefaultableSelect.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
@@ -274,6 +267,8 @@ import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
 import PromptVarList, { type PromptVarRow } from './PromptVarList.vue'
 import PromptVarHelpDialog from './PromptVarHelpDialog.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
+import '@/assets/workflow-inspector.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
 import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
 import AgentKBDrawer from '@/components/settings/AgentKBDrawer.vue'
@@ -677,64 +672,24 @@ function onAgentChange(v: unknown) {
   color: var(--color-danger, #d33);
 }
 
-.wf-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
+/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
 .wf-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
 }
 
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
 .wf-required {
   color: var(--color-danger, #d33);
 }
 
-/* 与 MenuSelect 同一套尺寸（字号 md、内边距 8/10、圆角 sm），否则同一个
-   面板里的输入框和下拉框并排看着像两套控件。 */
-.wf-input,
-.wf-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-size-md);
-  padding: calc(8 * var(--dp)) calc(10 * var(--dp));
-}
-
-.wf-input {
-  line-height: var(--input-line-height);
-}
+/* .wf-input 的外观归全局 form-controls.css（.form-input），这里不留任何外观声明。 */
 
 /* 下拉框与输入框同高同圆角（MenuSelect 默认是直角、高度随文字浮动），
    否则同一个面板里并排的两个控件不像一套。 */
 .wf-inspector :deep(.menu-select) {
   min-height: calc(36 * var(--dp));
   border-radius: var(--radius-sm);
-}
-
-.wf-input:focus-visible,
-.wf-textarea:focus-visible {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(3 * var(--dp)) rgba(0, 102, 204, 0.1);
-}
-
-.wf-textarea {
-  resize: vertical;
-  line-height: var(--line-height-normal);
 }
 
 /* 字段里的下拉框永远是全宽，和输入框、文本域对齐成一条线（无论浮层有没有
@@ -821,49 +776,6 @@ function onAgentChange(v: unknown) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.wf-switch {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-
-.wf-switch input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  margin: 0;
-  cursor: pointer;
-}
-
-.wf-switch-track {
-  width: calc(30 * var(--dp));
-  height: calc(17 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--border-color);
-  position: relative;
-  transition: background var(--duration-base);
-}
-
-.wf-switch-track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(13 * var(--dp));
-  height: calc(13 * var(--dp));
-  border-radius: 50%;
-  background: #fff;
-  transition: transform var(--duration-base);
-}
-
-.wf-switch input:checked + .wf-switch-track {
-  background: var(--accent-color);
-}
-
-.wf-switch input:checked + .wf-switch-track::after {
-  transform: translateX(calc(13 * var(--dp)));
 }
 
 .wf-switch-label {

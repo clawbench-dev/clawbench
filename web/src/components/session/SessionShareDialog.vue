@@ -97,7 +97,7 @@
             <input
               v-if="!readOnly"
               type="checkbox"
-              class="session-share-dialog-check"
+              class="session-share-dialog-check settings-item__choice"
               :checked="selectedIds.has(m.id)"
               :disabled="!isSelectable(m)"
               @change="toggleOne(m)"
@@ -577,50 +577,13 @@ watch(() => props.open, (isOpen) => {
   font-style: italic;
 }
 
-/* ── Checkbox ──
-   Native checkbox chrome is drawn by the OS and ignores the theme entirely, so
-   it is replaced with the app's standard custom box (same construction as
-   QuickCommandEditModal / the settings toggles). */
+/* The tick box is the shared `.settings-item__choice` (css/components.css):
+   16dp, margin 0, themed accent-color. This file used to draw its own 15dp
+   `appearance: none` box (same construction as the old QuickCommandEditModal
+   copy) — a second implementation of the same control. Only the flex-shrink
+   that keeps it from being squeezed by the row stays here. */
 .session-share-dialog-check {
   flex-shrink: 0;
-  -webkit-appearance: none;
-  appearance: none;
-  width: calc(15 * var(--dp));
-  height: calc(15 * var(--dp));
-  margin: 0;
-  border: 1.5px solid color-mix(in srgb, var(--text-secondary) 55%, transparent);
-  border-radius: var(--radius-xs);
-  background: var(--bg-primary);
-  cursor: pointer;
-  position: relative;
-  transition: background var(--duration-base), border-color var(--duration-base);
-}
-
-.session-share-dialog-check:checked {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-}
-
-.session-share-dialog-check:checked::after {
-  content: '';
-  position: absolute;
-  left: calc(3.5 * var(--dp));
-  top: 0.5px;
-  width: calc(4 * var(--dp));
-  height: calc(8 * var(--dp));
-  border: solid #fff;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
-.session-share-dialog-check:disabled {
-  cursor: default;
-  opacity: var(--opacity-muted);
-}
-
-.session-share-dialog-check:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 
 /* ── Role tag ──

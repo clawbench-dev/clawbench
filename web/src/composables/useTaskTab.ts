@@ -14,19 +14,9 @@ interface TaskItem {
   runCount: number
 }
 
-interface TaskExecData {
-  id: number
-  sessionId?: string
-  content?: string
-  [key: string]: unknown
-}
-
 // Module-level singleton refs (shared across all consumers)
 const currentView = ref<'list' | 'settings'>('list')
 const selectedTaskId = ref<number | null>(null)
-const selectedExecId = ref<string | null>(null)
-const selectedExecData = ref<TaskExecData | null>(null)
-const execDetailOpen = ref(false)
 const formViewOpen = ref(false)
 const formMode = ref<'create' | 'edit'>('create')
 
@@ -71,9 +61,6 @@ export function registerSwitchTab(cb: (tab: string) => void) {
 export function resetTaskTabState() {
     currentView.value = 'list'
     selectedTaskId.value = null
-    selectedExecId.value = null
-    selectedExecData.value = null
-    execDetailOpen.value = false
     formViewOpen.value = false
     formMode.value = 'create'
     tasksLoaded.value = false
@@ -278,7 +265,6 @@ export function useTaskTab() {
     function navigateToTaskSettings(taskId: number) {
         selectedTaskId.value = taskId
         currentView.value = 'settings'
-        execDetailOpen.value = false
         formViewOpen.value = false
         // Opening a task deliberately does NOT clear its unread history. Unread
         // is per execution: opening one run marks that run read. Clearing the
@@ -289,9 +275,6 @@ export function useTaskTab() {
     function goBack() {
         if (formViewOpen.value) {
             formViewOpen.value = false
-        } else if (execDetailOpen.value) {
-            execDetailOpen.value = false
-            selectedExecId.value = null
         } else {
             currentView.value = 'list'
             selectedTaskId.value = null
@@ -300,50 +283,8 @@ export function useTaskTab() {
 
     function navigateToList() {
         formViewOpen.value = false
-        execDetailOpen.value = false
-        selectedExecId.value = null
         currentView.value = 'list'
         selectedTaskId.value = null
-    }
-
-    function openExecDetail(execId: string, execData?: unknown) {
-        selectedExecId.value = execId
-        selectedExecData.value = (execData as TaskExecData | null) ?? null
-        execDetailOpen.value = true
-        // Always refresh from API — the list data may lack content/sessionId,
-        // and running executions need the latest content for live preview
-        refreshExecDetail()
-    }
-
-    function closeExecDetail() {
-        execDetailOpen.value = false
-        selectedExecId.value = null
-        selectedExecData.value = null
-    }
-
-    /** Refresh the currently-viewed execution detail by re-fetching from API */
-    async function refreshExecDetail() {
-        if (!selectedTaskId.value || !selectedExecId.value) return
-        try {
-            const resp = await fetch(`/api/tasks/${selectedTaskId.value}/executions?limit=50`)
-            if (!resp.ok) return
-            const data = await resp.json() as { executions: TaskExecData[] }
-            const exec = (data.executions || []).find(e => String(e.id) === String(selectedExecId.value) || String(e.sessionId) === String(selectedExecId.value))
-            if (exec) {
-                // Preserve existing content/blocks/metadata/preview if API returns null
-                // (LEFT JOIN may return null content when chat_history has no matching row)
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                const { content: _execContent, ...safeFields } = exec
-                const merged = { ...selectedExecData.value, ...safeFields }
-                // Only overwrite content if API returned a non-null value
-                if (exec.content != null) merged.content = exec.content
-                // Only set messageId if it's a valid DB ID (Go int64 zero-value = 0 is invalid)
-                if (!exec.messageId) delete merged.messageId
-                selectedExecData.value = merged
-            }
-        } catch {
-            // Silently ignore
-        }
     }
 
     function openCreateForm() {
@@ -364,9 +305,6 @@ export function useTaskTab() {
         // Navigation state
         currentView: currentView as Ref<'list' | 'settings'>,
         selectedTaskId,
-        selectedExecId,
-        selectedExecData,
-        execDetailOpen,
         formViewOpen,
         formMode: formMode as Ref<'create' | 'edit'>,
         // True once the list has loaded successfully for the current project —
@@ -377,9 +315,6 @@ export function useTaskTab() {
         navigateToTaskSettings,
         navigateToList,
         goBack,
-        openExecDetail,
-        closeExecDetail,
-        refreshExecDetail,
         openCreateForm,
         openEditForm,
         closeForm,

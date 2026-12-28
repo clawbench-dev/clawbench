@@ -644,7 +644,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 			"is no site to scope to. This is the browser tab's OWN storage partition, not ClawBench's own login " +
 			"session (that one is not reachable from here). Returns name=value with domain, path and flags " +
 			"(HttpOnly / Secure / SameSite), capped in length. Pass domain to narrow the current site's cookies " +
-			"to one domain (subdomains included). Desktop only: Android cannot read them. Read-only.",
+			"to one domain (subdomains included). Desktop only: Android cannot read them.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserCookiesArgs) (*mcp.CallToolResult, any, error) {
 		payload := map[string]any{}
 		if args.Domain != "" {

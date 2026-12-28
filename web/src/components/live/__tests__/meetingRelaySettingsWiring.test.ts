@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * 创建会议 → 中继服务配置 的跳转接线。
+ * 创建会议 → 媒体转发服务配置 的跳转接线。
  *
  * The relay is installation-wide, so its form lives in 设置 → 会议; the create
  * page only carries the jump. Two things make that jump usable, and both live

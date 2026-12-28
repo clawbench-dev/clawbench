@@ -9,7 +9,7 @@
       <span class="meeting-header__spacer" />
     </div>
 
-    <div class="meeting-body">
+    <div class="meeting-body meeting-body--form">
       <div class="meeting-section">{{ t('meeting.join.nick') }}</div>
       <input
         v-model="nickname"
@@ -63,6 +63,7 @@ import { useToast } from '@/composables/useToast'
 import { useMeetingNickname } from '@/composables/useMeetingNickname'
 import { MEETING_NICK_MAX, saveMeetingNick } from '@/share/meetingNickname'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/meeting-panel.css'
 // Same section / field / hint primitives as 创建会议 and the running meeting.
 import '@/assets/meeting-form.css'
 
@@ -111,40 +112,15 @@ async function join(): Promise<void> {
 
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
-.meeting-header {
-  display: flex; align-items: center; gap: var(--space-3);
-  height: var(--header-height); padding: 0 var(--space-5) 0 var(--space-6);
-  border-bottom: 1px solid var(--border-color); flex-shrink: 0;
-}
-.meeting-header__title { font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
-.meeting-header__spacer { flex: 1; }
-.meeting-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: calc(26 * var(--dp)); height: calc(26 * var(--dp));
-  border: none; border-radius: var(--radius-sm); background: transparent;
-  color: var(--text-secondary); cursor: pointer;
-}
-@media (hover: hover) {
-  .meeting-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
 
-.meeting-body {
-  flex: 1; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
-}
+/* .meeting-header / __title / __spacer / .meeting-icon-btn / .meeting-body /
+   .meeting-footer live in assets/meeting-panel.css (shared by all five meeting
+   screens). This form page only widens the body via `.meeting-body--form`. */
 /* .meeting-section / .meeting-input / .meeting-hint live in
    assets/meeting-form.css, shared with 创建会议 and the running meeting. */
 .meeting-error {
   padding: var(--space-4) var(--space-5); border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-red) 10%, transparent);
   color: var(--color-red); font-size: var(--font-size-sm);
-}
-.meeting-footer {
-  display: flex; flex-wrap: nowrap; justify-content: flex-end;
-  justify-content: safe flex-end; gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-color); background: var(--bg-primary); flex-shrink: 0;
-  overflow-x: auto; overflow-y: hidden;
 }
 </style>

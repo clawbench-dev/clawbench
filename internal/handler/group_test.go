@@ -1371,3 +1371,28 @@ func TestGroupMutations_OtherProjectIsForbidden(t *testing.T) {
 	}
 	assert.True(t, found, "the member must still be in the group")
 }
+
+// 只读壳：归档的群聊仍要能读成员名单（消息里的发言人名字/头像来自它）。
+// 成员增删仍走严格校验，归档群改不了成员。
+func TestServeGroupMembersList_ArchivedGroupReadable(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	groupID, _, err := service.CreateGroup(env.ProjectDir, "archived-group", "codebuddy", "codebuddy", "Host")
+	require.NoError(t, err)
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "codebuddy", groupID))
+
+	req := newRequest(t, http.MethodGet, "/api/group/members?groupId="+groupID, nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeGroupMembers, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// A membership write on the archived group is still refused (404 from the
+	// strict ownership check).
+	req = newRequest(t, http.MethodPost, "/api/group/members", map[string]any{
+		"groupId": groupID, "agentIds": []string{"claude"},
+	})
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeGroupMembers, req)
+	assert.Equal(t, http.StatusNotFound, w.Code, "an archived group takes no membership changes")
+}

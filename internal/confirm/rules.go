@@ -109,6 +109,11 @@ var confirmRules = []Rule{
 	// 一目了然）；只拦「改已有专家的配置」。
 	{Method: http.MethodPatch, Path: "/api/agents", Title: "修改专家配置"},
 	{Method: http.MethodPatch, Path: "/api/agents/", Title: "修改专家配置"},
+	// 智能体运行框架的配置：工具预算（轮数 / 工具调用 / 子任务 / 并发 / 命令
+	// 超时）写在框架上、同一框架下所有专家共用，改它等于放开所有人的上限。
+	// update_agent 的 tool_budgets 只发这一条路由，不登记就是「AI 一次静默调用
+	// 就能把并发和超时放开」。
+	{Method: http.MethodPatch, Path: "/api/harnesses", Title: "修改智能体运行框架配置"},
 }
 
 // Match 判断 method + path 是否命中需确认动作清单。

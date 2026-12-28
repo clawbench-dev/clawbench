@@ -29,6 +29,7 @@ vi.mock('@/composables/useAppForeground', () => ({
 import {
   markVisibleSessionRead,
   registerChatPanelVisibility,
+  registerReadOnlySessionSource,
   isChatPanelOnScreen,
   _resetChatPanelVisibilityForTest,
 } from '@/composables/sessionReadGate'
@@ -38,10 +39,33 @@ describe('sessionReadGate', () => {
     readMock.mockReset().mockResolvedValue(undefined)
     foreground.value = true
     _resetChatPanelVisibilityForTest()
+    registerReadOnlySessionSource(null)
   })
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('skips the read for a read-only session (archived, or a task execution)', async () => {
+    // The backend 403s an archived session (its ownership check filters
+    // archived=0), and a scheduled session is not in the session list at all.
+    // The gate is the one funnel every inferred read goes through, so the
+    // guard lives here rather than per caller.
+    registerChatPanelVisibility(() => true)
+    registerReadOnlySessionSource(() => true)
+
+    const onMarked = vi.fn()
+    const issued = await markVisibleSessionRead('sess-1', { onMarked })
+
+    expect(issued).toBe(false)
+    expect(readMock).not.toHaveBeenCalled()
+    expect(onMarked).not.toHaveBeenCalled()
+  })
+
+  it('still reads when the source says the session is writable', async () => {
+    registerChatPanelVisibility(() => true)
+    registerReadOnlySessionSource(() => false)
+    expect(await markVisibleSessionRead('sess-1')).toBe(true)
   })
 
   it('marks read when the panel is on screen and the app is in the foreground', async () => {

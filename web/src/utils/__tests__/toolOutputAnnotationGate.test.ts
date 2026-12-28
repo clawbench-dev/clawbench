@@ -21,7 +21,6 @@ import { readWebFile } from '@/testUtils/readWebFile'
  */
 const STREAMING_CALL_SITES: Array<[string, string]> = [
   ['ChatPanelContent.vue', 'web/src/components/chat/ChatPanelContent.vue'],
-  ['TaskExecDetail.vue', 'web/src/components/task/TaskExecDetail.vue'],
 ]
 
 describe('streaming tool-output call sites disable annotation', () => {

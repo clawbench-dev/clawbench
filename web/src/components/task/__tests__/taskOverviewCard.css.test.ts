@@ -31,6 +31,13 @@ const SHARED_SELECTORS = [
   '.card-title-text',
   '.card-toggle-btn',
   '.card-chevron',
+  // The label/value rows were copied into four cards (TaskEventCard,
+  // TaskMailCard, TaskScheduleCard, TaskOverviewTab); they live in the shared
+  // sheet now so the highlight tint follows the theme instead of a fixed blue.
+  '.overview-row',
+  '.overview-label',
+  '.overview-value',
+  '.overview-divider',
 ]
 
 function scopedBlocks(source: string): string[] {
@@ -83,7 +90,7 @@ describe('task overview card chrome is global', () => {
     // mention the path in a comment, and a bare `toContain('assets/…')` is
     // satisfied by that comment even after the real import is deleted.
     const importRe = /^\s*import\s+['"]@\/assets\/task-overview-card\.css['"]\s*$/m
-    const cards = ['TaskOverviewTab.vue', 'TaskScheduleCard.vue', 'TaskEventCard.vue', 'TaskScriptCard.vue']
+    const cards = ['TaskOverviewTab.vue', 'TaskScheduleCard.vue', 'TaskEventCard.vue', 'TaskScriptCard.vue', 'TaskMailCard.vue']
     for (const file of cards) {
       const source = readFileSync(resolve(taskDir, file), 'utf8')
       expect(importRe.test(source), `${file} must import the shared card stylesheet`).toBe(true)

@@ -104,6 +104,10 @@ func Describe(rule Rule, r *http.Request) string { //nolint:gocyclo // many inde
 		if agent := peekAgent(r); agent != nil {
 			parts = append(parts, "专家「"+agent.Name+"」")
 		}
+	case r.URL.Path == "/api/harnesses":
+		if d := describeHarness(r); d != "" {
+			parts = append(parts, d)
+		}
 	case r.URL.Path == "/api/mail/send":
 		parts = append(parts, describeMailSend(r)...)
 	case r.URL.Path == "/api/config":
@@ -257,6 +261,45 @@ func peekAgent(r *http.Request) *model.Agent {
 		return nil
 	}
 	return model.GetAgent(req.ID)
+}
+
+// describeHarness 说清这次 PATCH 改的是哪个智能体运行框架、动了哪几样。
+//
+// 弹窗只写「AI 想修改智能体运行框架配置」等于没说：改的是哪一台、改的是预算
+// 还是启动命令，用户点「允许」前必须看得到。查不到名字退回 id（与 peekAgent
+// 同理：查不到只是描述不够好，绝不挡住弹窗）。
+func describeHarness(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		ID          string             `json:"id"`
+		Name        *string            `json:"name"`
+		AcpCmd      *string            `json:"acp_command"`
+		ToolBudgets *model.ToolBudgets `json:"tool_budgets"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+		return ""
+	}
+	label := "智能体运行框架 #" + req.ID
+	if h := model.GetHarness(req.ID); h != nil && h.Name != "" {
+		label = "智能体运行框架「" + h.Name + "」"
+	}
+	var what []string
+	if req.Name != nil {
+		what = append(what, "名称")
+	}
+	if req.AcpCmd != nil {
+		what = append(what, "启动命令")
+	}
+	if req.ToolBudgets != nil {
+		what = append(what, "工具预算（同一框架下所有专家共用）")
+	}
+	if len(what) == 0 {
+		return label
+	}
+	return label + "：" + strings.Join(what, "、")
 }
 
 // describeConfig 在改配置时列出具体改的是哪一段。
