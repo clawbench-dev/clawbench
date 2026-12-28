@@ -148,7 +148,10 @@ type ChatStreamData struct {
 	// event type carries it, including the internal ones whose payload is empty.
 	// The client notices a missing stretch from it (a gap between two received
 	// events) and fetches history instead of rendering a reply whose middle is
-	// silently absent.
+	// silently absent. Subscribe-time recovery events (state / replayed
+	// user_message / replayed stream_start) carry no StreamSeq: they are not
+	// part of the producing turn's stream and must not participate in the gap
+	// check.
 	StreamSeq int64 `json:"stream_seq,omitempty"`
 }
 

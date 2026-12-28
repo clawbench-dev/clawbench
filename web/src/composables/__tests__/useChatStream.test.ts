@@ -4339,6 +4339,29 @@ describe('useChatStream — stream sequence gaps', () => {
     expect(options.onLoadHistory).not.toHaveBeenCalled()
   })
 
+  it('does NOT fetch history when unnumbered subscribe-time recovery events arrive before stream_start', async () => {
+    const options = createOptions()
+    const { connectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('stream_start', { message_id: 1 }, 'test-session-1', 1, 1000)
+    simulateWsEvent('content', { content: 'a' }, 'test-session-1', 1, 1001)
+    await flush()
+    options.onLoadHistory.mockClear()
+
+    // Re-subscribe recovery emits state + the question bubble before
+    // stream_start. They have no stream_seq (not part of the turn's stream),
+    // so the gap check must skip them instead of comparing against 1001.
+    simulateWsEvent('usage_update', { tokens: 1 }, 'test-session-1')
+    simulateWsEvent('user_message', { messageId: 10, content: 'question' }, 'test-session-1')
+    simulateWsEvent('stream_start', { message_id: 11 }, 'test-session-1', 11)
+    // The live turn's next event is inside the same lane — no gap.
+    simulateWsEvent('content', { content: 'b' }, 'test-session-1', 11, 1002)
+    await flush()
+
+    expect(options.onLoadHistory).not.toHaveBeenCalled()
+  })
+
   it('does not report a gap for the normal coalesced jump', async () => {
     const options = createOptions()
     const { connectStream } = useChatStream(options)

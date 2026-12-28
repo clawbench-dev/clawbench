@@ -1482,6 +1482,41 @@ func TestStreamHub_EmitLiveRunState_QuestionBeforeStreamStart(t *testing.T) {
 	assert.Equal(t, int64(51660), secondPayload["message_id"])
 }
 
+// Subscribe-time recovery events render an existing run/state for a client
+// that just subscribed. They are NOT part of the producing turn's continuous
+// stream, so they must carry no stream_seq: stamping them with a fabricated
+// number makes the client compare that number with the live turn's last one,
+// wrongly detect a huge hole, and silently refetch the whole history on every
+// window switch / reconnect.
+func TestStreamHub_RecoveryEventsCarryNoStreamSeq(t *testing.T) {
+	mgr, hub := newTestStreamHub()
+
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "client-recovery", "")
+	hub.Subscribe("client-recovery", "session-recovery")
+
+	// A cached ACP state event (mode/usage/...) emitted on subscribe.
+	hub.emitStateEvent("client-recovery", "session-recovery", "usage_update", map[string]any{"tokens": 1})
+
+	// The live-run recovery: question bubble, then stream_start.
+	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
+		return []LiveStreamState{{
+			MessageID: 51660,
+			Question:  &ai.UserMessageData{MessageID: 51659, Content: "hello"},
+		}}
+	})
+	hub.EmitLiveRunStateToClient("client-recovery", "session-recovery")
+
+	buffered := sub.GetBufferedEvents()
+	require.Len(t, buffered, 3, "expected state event + question + stream_start")
+	for i, ev := range buffered {
+		data, ok := ev.Data.(ChatStreamData)
+		require.True(t, ok)
+		assert.Zero(t, data.StreamSeq,
+			"recovery event %d (%s) must not carry a live-stream seq", i, data.EventType)
+	}
+}
+
 // TestStreamHub_EmitLiveRunState_NoQuestion covers a run with no preceding user
 // row (some scheduled runs): nothing to anchor to, so only stream_start is
 // emitted (and no error).

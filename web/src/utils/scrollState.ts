@@ -45,6 +45,13 @@ export interface ScrollStateInput {
    * older content must never be yanked back to the bottom.
    */
   userLeftBottom?: boolean
+  /**
+   * True while a restored reading position is being held. Unlike
+   * userLeftBottom this is NOT a user intent: it only prevents the restore from
+   * being overwritten by async layout settling until a real new output arrives
+   * or the user takes the viewport back.
+   */
+  restoreHold?: boolean
 }
 
 /**
@@ -168,8 +175,8 @@ export function shouldShowStreamPill(s: StreamPillInput): boolean {
  *   the "left the bottom" latch, so every notch bounces. Force pins still run:
  *   they are explicit user actions (send / answer card / session switch) and
  *   must not be deferred to a signal that may never arrive.
- * - A non-force pin is suppressed while the user is away from the bottom; a
- *   force pin overrides that — the user took an action and expects the bottom.
+ * - A non-force pin is suppressed while the user is away or a restored
+ *   position is temporarily held; a force pin overrides both.
  * - Everything else pins unconditionally: if the user never left, content
  *   growing at any time keeps the view glued to the bottom.
  */
@@ -177,5 +184,6 @@ export function shouldPin(s: ScrollStateInput, force: boolean): boolean {
   if (s.userTouching) return false
   if (!force && (s.wheelActive || s.mouseDownActive)) return false
   if (s.userLeftBottom && !force) return false
+  if (s.restoreHold && !force) return false
   return true
 }
