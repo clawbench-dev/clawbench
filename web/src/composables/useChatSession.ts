@@ -330,6 +330,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       // return is precisely the path that would otherwise skip the assignment
       // below. (A "still running" response falls through to the main path.)
       lastAuthoritativeRunning = isRunning
+      authoritativeRunning.value = isRunning
       return { synced: false, keepInputDisabled: false } // no change, skip UI refresh
     }
     lastMessageSnapshot = newSnapshot
@@ -342,6 +343,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // down" rather than as "finished". Set only AFTER the identity guard above:
     // a stale response for another session must not pollute it.
     lastAuthoritativeRunning = isRunning
+    authoritativeRunning.value = isRunning
 
     // ── Message replacement ──
     const prevCount = messages.value.length
@@ -665,6 +667,11 @@ export function useChatSession(options: UseChatSessionOptions) {
   // Tearing a stream down on `null` would be acting on no information at all, so
   // the cleanup path requires an explicit `false`.
   let lastAuthoritativeRunning: boolean | null = null
+  // Reactive mirror of the same authoritative `running` flag, for the message
+  // list's scroll-restore decision (issue #870). Unlike `loading`, this is false
+  // during ACP replayPending — replaying old events is not a live turn, so a
+  // still session must keep its remembered reading position.
+  const authoritativeRunning = ref(false)
 
   // Pending reload: when loadHistory is called while a load is already in-flight,
   // we record the requested parameters and execute one more load after the current
@@ -2223,6 +2230,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     loadingMore,
     oldestLoadedId,
     switching,
+    authoritativeRunning,
     // Operations
     loadHistory,
     loadMoreMessages,

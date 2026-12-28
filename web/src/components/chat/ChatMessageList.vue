@@ -318,6 +318,12 @@ const props = defineProps({
   loadingMore: Boolean,
   /** True while a session switch is in flight (old messages cleared, new history loading). */
   switching: { type: Boolean, default: false },
+  /** Parent's authoritative "a turn is running" state (from the history
+   *  response's `running`, NOT replayPending). Used when deciding whether an
+   *  armed scroll restore may run: a session that is streaming must land at the
+   *  bottom even if the session-list cache had not caught up when switchSession
+   *  armed the restore (issue #870). */
+  generating: { type: Boolean, default: false },
   totalMessages: { type: Number, default: 0 },
   staticBlockCache: Object,
   active: { type: Boolean, default: true },
@@ -1730,6 +1736,53 @@ function getNearestMessageId() {
 // the array in between) and can never identify the session being left.
 let pendingRestoreSessionId = null
 
+/**
+ * Tail message id of the session currently on screen, retained across the
+ * switch's clear so saveCurrentPosition can record it. In the real switch the
+ * store clears `messages` BEFORE `currentSessionId` changes, so by the time the
+ * session watcher saves the old position `props.messages` is already empty —
+ * reading the tail from props there would always record '' and disable the
+ * "new messages arrived while away" check below.
+ */
+const tailIdBySession = new Map()
+watch(
+  () => tailIdOf(props.messages),
+  (id) => {
+    const sid = props.currentSessionId || ''
+    if (!id || !sid) return
+    // Keep the newest entry last so the cap evicts the oldest session.
+    tailIdBySession.delete(sid)
+    tailIdBySession.set(sid, id)
+    if (tailIdBySession.size > 100) {
+      const oldest = tailIdBySession.keys().next().value
+      if (oldest !== undefined) tailIdBySession.delete(oldest)
+    }
+  },
+  { immediate: true },
+)
+
+/** Tail id recorded for `sid`, preferring the snapshot captured while that
+ *  session was on screen (props.messages may already hold the incoming
+ *  session when the session-switch watcher runs). */
+function knownTailIdFor(sid) {
+  if (tailIdBySession.has(sid)) return tailIdBySession.get(sid)
+  return props.currentSessionId === sid ? tailIdOf(props.messages) : ''
+}
+
+/**
+ * Whether an armed restore is no longer valid and the session must land at the
+ * bottom instead (issue #870):
+ * - the session is running / streaming (its output is the point), or
+ * - messages were appended while the user was away (tail id changed).
+ */
+function isRestoreStale(entry) {
+  if (props.generating || isStreamingNow.value) return true
+  const savedTail = entry.tailId || ''
+  if (!savedTail) return false
+  const currentTail = tailIdOf(props.messages)
+  return currentTail !== '' && currentTail !== savedTail
+}
+
 /** rAF attempts for a restore that has not landed yet (content still growing). */
 const MAX_RESTORE_TRIES = 60
 
@@ -1798,6 +1851,7 @@ function saveCurrentPosition(sid) {
     anchorKey: anchor.key,
     anchorOffset: anchor.offset,
     ratio: max > 0 ? el.scrollTop / max : 0,
+    tailId: knownTailIdFor(sid),
   })
 }
 
@@ -1932,6 +1986,14 @@ function applyRestore(sid, entry) {
     const el = messagesRef.value
     // The user switched away again mid-restore → abandon, they are elsewhere.
     if (!el || props.currentSessionId !== sid) return
+    // The session started streaming, or new messages arrived while the restore
+    // was retrying: the newest content is the point now — drop the stale
+    // reading position and follow the bottom (issue #870).
+    if (isRestoreStale(entry)) {
+      clearChatScrollPosition(sid)
+      scrollToBottom(true)
+      return
+    }
     // The user took the viewport back while the restore was still retrying
     // (the chain runs up to MAX_RESTORE_TRIES frames, ~1s of layout settling).
     // Writing scrollTop now would yank them from wherever they just scrolled
@@ -2013,6 +2075,11 @@ watch(() => props.messages, (newMsgs, oldMsgs) => {
     pendingRestoreSessionId = null
     const entry = getChatScrollPosition(sid)
     if (entry) {
+      if (isRestoreStale(entry)) {
+        clearChatScrollPosition(sid)
+        scrollToBottom(true)
+        return
+      }
       nextTick(() => { requestAnimationFrame(() => applyRestore(sid, entry)) })
       return
     }

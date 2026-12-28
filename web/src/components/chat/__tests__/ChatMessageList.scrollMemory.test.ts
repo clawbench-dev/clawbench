@@ -476,6 +476,119 @@ describe('ChatMessageList — restoring a still session position', () => {
   })
 })
 
+describe('ChatMessageList — new output while away lands at the bottom (issue #870)', () => {
+  it('does not restore a stale mid-list position when messages arrived while away', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2' })
+    // The session was still when left, but grew while the user was elsewhere.
+    await wrapper.setProps({ messages: msgs(1, 2, 3) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(2000)
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('still restores when the tail message is unchanged', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2' })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(300)
+    wrapper.unmount()
+  })
+
+  it('lands at the bottom when the parent reports the session is generating', async () => {
+    // The session-list cache can lag behind the authoritative history response:
+    // switchSession armed a restore before it learned the session is running.
+    // The list must trust the live generating state and show the newest output.
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2', generating: true })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(2000)
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('remembers the tail even when the store clears messages before the id changes', async () => {
+    // The real switch sequence clears the array BEFORE currentSessionId changes,
+    // so the session watcher cannot read the tail from props.messages — it must
+    // use the last known tail captured while the old session was still shown.
+    const wrapper = mountList({ messages: msgs(1, 2) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 300 })
+
+    // clear + switch in the same flush
+    await wrapper.setProps({ currentSessionId: 's2', messages: [] })
+    expect(getChatScrollPosition('s1')?.tailId).toBe('2')
+
+    // returning later to s1 with a new tail must land at the bottom
+    await wrapper.setProps({ currentSessionId: 's1' })
+    await wrapper.setProps({ messages: msgs(1, 2, 3) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(2000)
+    wrapper.unmount()
+  })
+
+  it('scopes the remembered tail to its own session on a same-flush switch', async () => {
+    // Node view → run view changes both messages and currentSessionId in one
+    // flush; the saved tail for the session being left must come from that
+    // session, never from the incoming one.
+    const wrapper = mountList({ messages: msgs(1, 2) })
+    const el = containerOf(wrapper)
+    fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 300 })
+
+    await wrapper.setProps({ currentSessionId: 's2', messages: msgs(10, 20) })
+    expect(getChatScrollPosition('s1')?.tailId).toBe('2')
+    wrapper.unmount()
+  })
+
+  it('abandons an in-flight restore when a new message arrives while retrying', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 1200, anchorKey: '', anchorOffset: 0, ratio: 0.6, tailId: '2',
+    })
+    const wrapper = mountList({ messages: msgs(1) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 700, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ currentSessionId: 's2' })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    // Content too short for 1200 → restore keeps retrying.
+    await flushRestore(2)
+    expect(geo.scrollTop).toBe(0)
+
+    // A new message lands mid-retry: stop restoring and follow the newest row.
+    await wrapper.setProps({ messages: msgs(1, 2, 3) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(700)
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('ChatMessageList — "new messages" hint is not fooled by prepends', () => {
   it('does not re-show the jump-to-bottom FAB when older history is prepended', async () => {
     // load-more prepends older messages to the HEAD, so the array length grows

@@ -62,6 +62,7 @@
       :hasMore="nodeViewActive ? nodeHistoryHasMore.value : session.hasMore.value"
       :loadingMore="nodeViewActive ? nodeHistoryLoadingMore.value : session.loadingMore.value"
       :switching="session.switching.value"
+      :generating="nodeViewActive ? nodeSessionRunning : session.authoritativeRunning.value"
       :totalMessages="nodeViewActive ? nodeViewTotalMessages : session.totalMessages.value"
       :active="props.active"
       :btwAnchors="btwAnchors"
