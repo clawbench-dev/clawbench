@@ -8341,7 +8341,7 @@ export default {
       discard: '放弃修改',
       fixFirst: '先修复 {n} 个问题',
       refresh: '刷新',
-      relayout: '自动重排（从上到下）',
+      relayout: '自动重排',
       autoApprove: '自动同意审批',
       autoApproveHint: '打开后，流程里的专家遇到权限申请会自动同意，不再卡在审批上',
       duplicateEdge: '这两个节点之间已经有同方向的连线了，要改就去点那条线',

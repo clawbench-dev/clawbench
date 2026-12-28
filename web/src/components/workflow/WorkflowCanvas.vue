@@ -1024,7 +1024,8 @@ defineExpose({ requestBack, confirmLeave })
             data-role="workflow-auto-approve"
             :disabled="locked"
             :aria-pressed="autoApprove"
-            :title="t('workflow.canvas.autoApproveHint')"
+            :title="t('workflow.canvas.autoApprove')"
+            :data-tip="t('workflow.canvas.autoApproveHint')"
             :aria-label="t('workflow.canvas.autoApprove')"
             @click="toggleAutoApprove"
           >
