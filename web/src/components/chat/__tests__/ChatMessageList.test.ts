@@ -427,7 +427,9 @@ describe('ChatMessageList — stream-follow persistence', () => {
     const fnEnd = source.indexOf('\n}', fnStart)
     const fnBody = source.slice(fnStart, fnEnd)
     expect(fnBody).toMatch(/if \(force\) userLeftBottom = false/)
-    expect(fnBody).not.toMatch(/userLeftBottom = false[\s\S]*?if \(force\)/)
+    // No unconditional clear: there must be exactly one assignment to the latch
+    // in the whole function (the force-gated one).
+    expect(fnBody.match(/userLeftBottom = false/g)).toHaveLength(1)
   })
 
   it('a real user scroll during a stream releases programmatic ownership so the FAB can appear', async () => {
@@ -622,9 +624,11 @@ describe('ChatMessageList — session switch scroll memory', () => {
     expect(consumeIdx).toBeGreaterThan(-1)
     expect(guardIdx).toBeGreaterThan(consumeIdx)
     expect(source).toContain('applyRestore(sid, entry)')
-    // Restoring into the middle must KEEP the follow latch, or the next stream
-    // token yanks the reader back to the bottom.
-    expect(source).toMatch(/function applyRestore\(sid, entry\)[\s\S]*?userLeftBottom = dist > NEAR_BOTTOM_PX/)
+    // Restoring into the middle arms the TEMPORARY hold (not the user-intent
+    // latch), so async settling cannot yank the reader while a real new output
+    // later resumes follow.
+    expect(source).toMatch(/function applyRestore\(sid, entry\)[\s\S]*?restoreHold = away/)
+    expect(source).toMatch(/function applyRestore\(sid, entry\)[\s\S]*?userLeftBottom = false/)
   })
 
   it('exposes savePositionNow for the project switch and saves on unmount', async () => {

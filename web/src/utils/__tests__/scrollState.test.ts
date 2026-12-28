@@ -97,6 +97,17 @@ describe('shouldPin', () => {
   it('a force pin overrides the away latch', () => {
     expect(shouldPin(baseInput({ userLeftBottom: true }), true)).toBe(true)
   })
+
+  it('a non-force pin is suppressed while a restored position is held', () => {
+    // Restoring a mid-history position must survive async layout growth of the
+    // restored transcript (images, lazy original text, prepends) until a real
+    // new output or a user gesture releases the hold.
+    expect(shouldPin(baseInput({ restoreHold: true }), false)).toBe(false)
+  })
+
+  it('a force pin overrides the restored-position hold', () => {
+    expect(shouldPin(baseInput({ restoreHold: true }), true)).toBe(true)
+  })
 })
 
 describe('shouldLoadOlderHistory', () => {
