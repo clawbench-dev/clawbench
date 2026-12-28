@@ -5,6 +5,10 @@ import {
   waitForTarget,
   cookieQueryHost,
   cookieDomainMatches,
+  cookieMatchesHost,
+  formatNetworkStatus,
+  formatNetworkDetail,
+  NETWORK_DETAIL_MAX,
   formatCookies,
   formatNetwork,
   clipBody,
@@ -169,6 +173,29 @@ describe('cookieDomainMatches', () => {
   it('does not match a suffix that is not a subdomain boundary', () => {
     expect(cookieDomainMatches('notexample.com', 'example.com')).toBe(false)
     expect(cookieDomainMatches('example.com', 'other.com')).toBe(false)
+  })
+})
+
+describe('cookieMatchesHost', () => {
+  it('keeps a parent-domain cookie on a subdomain page', () => {
+    // The common case for a site-wide login cookie: the page is www.example.com
+    // and the cookie is scoped to .example.com. The old filter (cookieDomainMatches
+    // with the arguments the wrong way round) dropped exactly this.
+    expect(cookieMatchesHost('.example.com', 'www.example.com')).toBe(true)
+    expect(cookieMatchesHost('example.com', 'www.example.com')).toBe(true)
+    expect(cookieMatchesHost('.example.com', 'example.com')).toBe(true)
+    expect(cookieMatchesHost('www.example.com', 'www.example.com')).toBe(true)
+  })
+
+  it('drops a cookie for an unrelated site', () => {
+    expect(cookieMatchesHost('.other.com', 'www.example.com')).toBe(false)
+    expect(cookieMatchesHost('notexample.com', 'example.com')).toBe(false)
+  })
+
+  it('strips the brackets off an IPv6 hostname', () => {
+    // new URL('http://[::1]:3000/').hostname is '[::1]'; Electron stores the
+    // cookie domain without brackets.
+    expect(cookieMatchesHost('::1', '[::1]')).toBe(true)
   })
 })
 
@@ -388,5 +415,46 @@ describe('validNetworkIndex', () => {
     for (const v of [0, -1, 1.5, NaN, undefined, null, '1', Infinity]) {
       expect(validNetworkIndex(v)).toBeNull()
     }
+  })
+})
+
+describe('formatNetworkStatus', () => {
+  it('writes failed, canceled and pending the same way in list and detail', () => {
+    expect(formatNetworkStatus({ status: 200 })).toBe('200')
+    expect(formatNetworkStatus({ status: undefined })).toBe('(pending)')
+    expect(formatNetworkStatus({ status: 500, failed: 'net::ERR_FAILED' })).toBe('FAILED net::ERR_FAILED')
+    expect(formatNetworkStatus({ status: undefined, failed: '(canceled)' })).toBe('(canceled)')
+  })
+})
+
+describe('formatNetworkDetail', () => {
+  const base: NetworkEntry = {
+    id: 'r1', method: 'POST', url: 'https://x.test/api', status: 500, mimeType: 'application/json',
+    finished: true, requestHeaders: { Authorization: 'Bearer ' + 'a'.repeat(3000) }, responseHeaders: { 'Set-Cookie': 's=' + 'b'.repeat(3000) },
+  }
+
+  it('caps the url, each header value and the whole output', () => {
+    const many: Record<string, string> = {}
+    for (let i = 0; i < 30; i++) many[`X-H-${i}`] = 'v'.repeat(1000)
+    const out = formatNetworkDetail(
+      { ...base, url: 'https://x.test/' + 'q'.repeat(5000), requestHeaders: { Authorization: 'Bearer ' + 'a'.repeat(3000), ...many }, responseHeaders: { 'Set-Cookie': 's=' + 'b'.repeat(3000) } },
+      'x'.repeat(9000), 1,
+    )
+    expect(out).toContain('#1 POST https://x.test/')
+    expect(out).toContain('…')
+    // No header value may survive in full.
+    expect(out).not.toContain('a'.repeat(3000))
+    expect(out).not.toContain('b'.repeat(3000))
+    // The whole output says how much was cut.
+    expect(out).toMatch(/详情太长，已截断 \d+ 个字符/)
+    expect(out.length).toBeLessThan(NETWORK_DETAIL_MAX + 200)
+  })
+
+  it('says so when the body could not be read instead of omitting the section', () => {
+    const out = formatNetworkDetail(base, '(响应体没取到：已被浏览器回收，或这次请求没有响应体)', 2)
+    expect(out).toContain('#2 POST')
+    expect(out).toContain('status: 500')
+    expect(out).toContain('response body:')
+    expect(out).toContain('响应体没取到')
   })
 })

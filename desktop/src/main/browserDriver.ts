@@ -15,13 +15,14 @@
 import { ipcMain, webContents, type WebContents } from 'electron'
 import type { BrowserAction, BrowserActionOutcome } from './browserDriverPolicy'
 import {
-  clipBody,
   cookieDomainMatches,
+  cookieMatchesHost,
   cookieQueryHost,
   failRequest,
   finishRequest,
   formatCookies,
   formatNetwork,
+  formatNetworkDetail,
   recordRequest,
   recordResponse,
   validNetworkIndex,
@@ -188,27 +189,20 @@ async function networkDetail(id: number, index: number): Promise<BrowserActionOu
   if (!e) {
     return { ok: false, text: '', error: `没有编号为 #${idx} 的请求（先用 browser_network_requests 看看有哪些）` }
   }
-  const parts: string[] = [
-    `#${idx} ${e.method} ${e.url}`,
-    `status: ${e.failed ? (e.failed === '(canceled)' ? '(canceled)' : 'FAILED ' + e.failed) : e.status === undefined ? '(pending)' : e.status}`,
-  ]
-  if (e.mimeType) parts.push(`content-type: ${e.mimeType}`)
-  const reqHeaders = Object.entries(e.requestHeaders)
-  if (reqHeaders.length) parts.push('request headers:', ...reqHeaders.map(([k, v]) => `  ${k}: ${v}`))
-  const resHeaders = Object.entries(e.responseHeaders)
-  if (resHeaders.length) parts.push('response headers:', ...resHeaders.map(([k, v]) => `  ${k}: ${v}`))
+  let bodyText: string | undefined
   if (e.finished && !e.failed) {
     try {
       const body = (await send(id, 'Network.getResponseBody', { requestId: e.id })) as { body?: string; base64Encoded?: boolean }
       if (body?.body) {
-        const text = body.base64Encoded ? '(二进制内容，未展示)' : clipBody(body.body)
-        parts.push('response body:', text)
+        bodyText = body.base64Encoded ? '(二进制内容，未展示)' : body.body
       }
     } catch {
-      // 响应体拿不到（已被浏览器回收 / 重定向）：头信息已经够看了。
+      // 响应体拿不到（已被浏览器回收 / 重定向）。说一句，别让模型把「只有头
+      // 没有 body」当成这个接口本来就没返回内容。
+      bodyText = '(响应体没取到：已被浏览器回收，或这次请求没有响应体)'
     }
   }
-  return { ok: true, text: parts.join('\n'), error: '' }
+  return { ok: true, text: formatNetworkDetail(e, bodyText, idx), error: '' }
 }
 
 /**
@@ -238,10 +232,12 @@ async function readCookies(id: number, domain?: string): Promise<BrowserActionOu
       error: '当前页面不是 http/https 页面，没有可读的站点 Cookie（先用 browser_navigate 打开要看的页面）',
     }
   }
-  let cookies = await s.wc.session.cookies.get({ domain: host })
-  // cookies.get({domain}) 按 Electron 的口径会带子域；再按同一规则收一遍，
-  // 只留真正属于这个站点（含其父域 / 子域）的。
-  cookies = cookies.filter((c) => cookieDomainMatches(c.domain, host))
+  let cookies = await s.wc.session.cookies.get({})
+  // 先按浏览器的规则筛出「这个站点的 Cookie」：页面 host 等于 Cookie 域，或
+  // 是其子域（`.example.com` 的 Cookie 在 `www.example.com` 上也有效）。
+  // 不能直接 cookies.get({domain: host})：Electron 那边是按「域名或它的子域」
+  // 匹配，反方向——`www.*` 站点就拿不到 `.example.com` 的登录 Cookie。
+  cookies = cookies.filter((c) => cookieMatchesHost(c.domain, host))
   if (domain) cookies = cookies.filter((c) => cookieDomainMatches(c.domain, domain))
   if (!cookies.length) {
     const what = domain ? `匹配 ${domain} 的 Cookie` : 'Cookie'
@@ -654,8 +650,17 @@ async function runActionInner(
         })
         return outcome
       }
-      default:
-        return { ok: false, text: '', error: `不认识的动作 ${(action as { kind?: string }).kind ?? ''}` }
+      default: {
+        // 新版前端配旧版桌面壳时会发来它还不认识的动作（cookies / network /
+        // network_detail 是后加的）。说一句「升级桌面客户端」，别让模型以为
+        // 自己传错了参数。
+        const kind = (action as { kind?: string }).kind ?? ''
+        const newer: string[] = ['cookies', 'network', 'network_detail']
+        const hint = newer.includes(kind)
+          ? `（这个动作需要新版桌面客户端，请升级桌面客户端后再试）`
+          : ''
+        return { ok: false, text: '', error: `不认识的动作 ${kind}${hint}` }
+      }
     }
   } catch (err) {
     return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) }

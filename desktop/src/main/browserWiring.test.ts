@@ -171,6 +171,18 @@ describe('the CDP driver is wired end to end', () => {
     expect(src).toContain("sendCommand('Network.enable')")
   })
 
+  it('every Network.* event is forwarded to the recorder, and the body is fetched', () => {
+    // Network.enable alone is not enough: drop one of these four lines and the
+    // list quietly loses that kind of request (or the detail loses the body)
+    // while the state machine's own tests stay green.
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain("'Network.requestWillBeSent'")
+    expect(src).toContain("'Network.responseReceived'")
+    expect(src).toContain("'Network.loadingFinished'")
+    expect(src).toContain("'Network.loadingFailed'")
+    expect(src).toContain("send(id, 'Network.getResponseBody'")
+  })
+
   it('a dialog raised mid-action ends the action instead of hanging', () => {
     // mouseReleased does not return until the dialog is answered, so the action
     // must be raced against the dialog event.

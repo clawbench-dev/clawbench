@@ -371,11 +371,14 @@ var toolMetas = map[string]toolMeta{
 	// （用户在设置里不勾它就不暴露），没有单开接口路径。
 	"browser_evaluate": {Label: "在浏览器里执行脚本", Group: GroupBrowser},
 	// 下面三个只有桌面端能做（HttpOnly Cookie、网络请求状态码与响应体，
-	// browser_evaluate 都拿不到）。都标只读：它们不改页面、不发请求。
-	// 注意 browser_cookies 交出的 HttpOnly 会话 Cookie 与 evaluate 同级敏感
-	// ——evaluate 被排除在「只选只读」外是因为它能改页面 / 用登录态发请求，
-	// 而 cookies 只是读、不写也不发，所以留在只读里；想更保守就别勾它。
-	"browser_cookies":          {Label: "读取浏览器当前站点的 Cookie", Group: GroupBrowser, ReadOnly: true},
+	// browser_evaluate 都拿不到）。
+	//
+	// network_requests / network_request 是只读的：只看请求清单与详情，不改
+	// 页面、不拿登录态、不发请求。browser_cookies 不标只读，与 browser_evaluate
+	// 同一口径：它交出的 HttpOnly 会话 Cookie 能直接顶替用户登录（复制到别处
+	// 即可），「只选只读」这个按钮的用途正是「只给不会碰登录态的工具」，把
+	// 会话 Cookie 放进只读集合等于让这道口径失效。
+	"browser_cookies":          {Label: "读取浏览器当前站点的 Cookie", Group: GroupBrowser},
 	"browser_network_requests": {Label: "列出浏览器页面发出的网络请求", Group: GroupBrowser, ReadOnly: true},
 	"browser_network_request":  {Label: "查看一条网络请求的详情", Group: GroupBrowser, ReadOnly: true},
 }
