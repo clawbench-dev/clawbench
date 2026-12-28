@@ -1,5 +1,10 @@
 <template>
-  <div class="chat-panel-content" ref="panelEl">
+  <div
+    class="chat-panel-content"
+    :class="{ 'chat-readonly-shell': isReadOnlySession }"
+    :data-readonly-mode="isReadOnlySession ? readOnlyMode : null"
+    ref="panelEl"
+  >
     <!-- Long-action feedback. Absolute at the panel's top edge so it is visible
          regardless of scroll position or viewport width — the button that was
          clicked may be scrolled out of the horizontally-scrollable action bar.
@@ -7,16 +12,12 @@
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
     <!-- 只读壳提示条：这条会话不在会话列表里（定时任务的一次执行 / 归档会话）。
-         没有它，用户就不知道自己看到的是什么、怎么回去。 -->
+         只回答「这是什么」，动作按钮在底部的 ChatReadOnlyFooter。 -->
     <ChatReadOnlyBanner
       v-if="isReadOnlySession"
-      :mode="identity.currentSessionArchived.value ? 'archived' : 'scheduled'"
+      :mode="readOnlyMode"
       :task-name="identity.currentSessionTask.value?.taskName || ''"
-      :task-id="identity.currentSessionTask.value?.taskId || 0"
       :seq="identity.currentSessionTask.value?.seq || 0"
-      :resuming="resumingArchived"
-      @back-to-task="backToTaskFromReadOnly"
-      @resume="resumeArchivedSession"
     />
 
     <!-- Messages -->
@@ -365,6 +366,24 @@
       @refresh="onWorkflowFooterRefresh"
     />
 
+    <!-- 只读壳的底部命令栏：整块面板最底部，照 WorkflowRunFooter 同一套布局。
+         左边会话列表胶囊（窄屏上这就是唯一的会话列表入口），右边是命令
+         （继续对话 / 返回任务 / 恢复会话）。输入栏只读时不渲染。 -->
+    <ChatReadOnlyFooter
+      v-if="isReadOnlySession"
+      :mode="readOnlyMode"
+      :task-id="identity.currentSessionTask.value?.taskId || 0"
+      :can-continue="canContinueFromReadOnly"
+      :continuing="continuingFromReadOnly"
+      :resuming="resumingArchived"
+      :chat-unread-count="store.state.chatUnreadCount"
+      :chat-running="identity.runningSessions.value.size > 0"
+      @continue="continueFromReadOnly"
+      @back-to-task="backToTaskFromReadOnly"
+      @resume="resumeArchivedSession"
+      @open-session-list="identity.openSessionTab()"
+    />
+
     <!-- Conversation index as an always-visible numbered rail.
          Mounted HERE rather than inside ChatMessageList: it has to run the full
          height of the pane (not just the message scroller) so the axis still
@@ -537,6 +556,7 @@ import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
 import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
 import ChatReadOnlyBanner from './ChatReadOnlyBanner.vue'
+import ChatReadOnlyFooter from './ChatReadOnlyFooter.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
 import ScheduledMessageBar from './ScheduledMessageBar.vue'
@@ -888,14 +908,46 @@ const isGroupSession = computed(() => identity.currentSessionType.value === 'gro
 /** A workflow RUN session (`session_type = 'workflow'`). It renders the run panel
  *  instead of the composer: the only way to interact is the cards in the stream,
  *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
-const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
+const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow' || identity.currentSessionType.value === 'workflow_cron')
 
 /** 只读壳：归档会话，或定时任务的一次执行（session_type='scheduled'，不在会话
  *  列表里）。两种都只读：不渲染输入栏、队列/计划/群面板与会话菜单，消息气泡
  *  走 readOnly（复制/查看详情保留）。见 docs/plans/2026-12-27-session-readonly-shell-design.md。 */
 const isReadOnlySession = computed(() => identity.currentSessionReadOnly.value)
+/** 只读壳的两种模式：归档会话 = archived，定时任务执行（含定时触发的工作流
+ *  运行会话）= scheduled。 */
+const readOnlyMode = computed(() => (identity.currentSessionArchived.value ? 'archived' : 'scheduled'))
 /** 恢复归档会话的请求进行中（按钮禁用）。 */
 const resumingArchived = ref(false)
+/** 续接请求进行中（按钮禁用 + 显示「继续中…」）。 */
+const continuingFromReadOnly = ref(false)
+
+/** 定时任务执行会话能否「继续对话」：有执行行且它已结束（执行中没什么可续接
+ *  的，服务端也会拒绝）。 */
+const canContinueFromReadOnly = computed(() => {
+  const task = identity.currentSessionTask.value
+  if (!task?.taskId || !task.executionId) return false
+  return !identity.runningSessions.value.has(identity.currentSessionId.value)
+})
+
+/**
+ * 只读壳「继续对话」：把这次执行续接成一条普通会话，然后切过去。
+ *
+ * 走现成的 continueFromExecution：GET 查重（已续接过就打开那条）→ POST 新建
+ * （复制源会话的消息与 external_session_id，标题「⏰ [MM-DD HH:MM] 任务名」）→
+ * switchSession + 切 chat 页签。定时触发的工作流运行会话也走这条——它是一条
+ * 独立的运行会话，续接出来的是普通 chat 会话（复制它的时间线）。
+ */
+async function continueFromReadOnly() {
+  const task = identity.currentSessionTask.value
+  if (!task?.taskId || !task.executionId || continuingFromReadOnly.value) return
+  continuingFromReadOnly.value = true
+  try {
+    await identity.continueFromExecution(task.taskId, task.executionId, switchTab)
+  } finally {
+    continuingFromReadOnly.value = false
+  }
+}
 
 /** 只读壳「返回任务」：切到任务页签并打开这条任务。 */
 function backToTaskFromReadOnly() {
@@ -4588,6 +4640,32 @@ defineExpose({
 :root[data-webview-mode] .chat-panel-content {
   will-change: transform;
   contain: paint;
+}
+
+/* ── 只读壳的整片视觉（docs/plans/2026-12-27-session-readonly-shell-design.md）──
+   只靠顶部一条横条，滚到长对话中间就看不见了；整片消息区跟着变色，随时
+   知道自己在只读页。两种只读靠色系区分，与 ChatReadOnlyBanner 共用同一组
+   --readonly-* 变量：
+     - 定时任务执行（scheduled）= 琥珀（color-warning）淡底 + 左缘琥珀色条
+     - 归档会话（archived）= 中性灰淡底 + 极淡 45° 斜纹（「冻结」感）+ 灰左缘
+   颜色全部混主题 token，36 套主题（含暗色）都成立，不写死色值。 */
+.chat-readonly-shell {
+  --readonly-accent: var(--color-warning, #e08a00);
+  --readonly-tint: color-mix(in srgb, var(--readonly-accent) 4%, var(--bg-primary));
+  --readonly-edge: color-mix(in srgb, var(--readonly-accent) 70%, transparent);
+  background-color: var(--readonly-tint);
+  box-shadow: inset 3px 0 0 var(--readonly-edge);
+}
+
+.chat-readonly-shell[data-readonly-mode="archived"] {
+  --readonly-accent: var(--text-muted);
+  --readonly-tint: color-mix(in srgb, var(--text-primary) 3%, var(--bg-primary));
+  --readonly-edge: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--text-primary) 2.5%, transparent) 6px 12px
+  );
 }
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

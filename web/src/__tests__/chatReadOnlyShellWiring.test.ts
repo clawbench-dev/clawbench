@@ -27,6 +27,31 @@ describe('chat read-only shell wiring', () => {
     expect(panelCode).toContain(':task-name="identity.currentSessionTask.value?.taskName || \'\'"')
   })
 
+  it('只读壳的按钮在底部命令栏里（继续对话 / 返回任务 / 恢复会话），顶栏只留文案', () => {
+    expect(panelCode).toContain('<ChatReadOnlyFooter')
+    expect(panelCode).toContain(':can-continue="canContinueFromReadOnly"')
+    expect(panelCode).toContain('@continue="continueFromReadOnly"')
+    expect(panelCode).toContain('@back-to-task="backToTaskFromReadOnly"')
+    expect(panelCode).toContain('@resume="resumeArchivedSession"')
+    expect(panelCode).toContain('@open-session-list="identity.openSessionTab()"')
+    // 顶栏不再带按钮：ChatReadOnlyBanner 标签块里没有事件监听
+    const bannerStart = panelCode.indexOf('<ChatReadOnlyBanner')
+    const bannerBlock = panelCode.slice(bannerStart, panelCode.indexOf('/>', bannerStart))
+    expect(bannerBlock).not.toContain('@back-to-task')
+    expect(bannerBlock).not.toContain('@resume')
+    expect(bannerBlock).not.toContain('@continue')
+    // 底栏在输入栏之后（整块面板最底部）
+    expect(panelCode.indexOf('<ChatReadOnlyFooter')).toBeGreaterThan(panelCode.indexOf('<ChatInputBar'))
+  })
+
+  it('只读壳整片视觉：根节点带 chat-readonly-shell 与 data-readonly-mode', () => {
+    expect(panelCode).toContain("'chat-readonly-shell': isReadOnlySession")
+    expect(panelCode).toContain(':data-readonly-mode="isReadOnlySession ? readOnlyMode : null"')
+    // 两种只读两套色系（定时任务 = 琥珀，归档 = 中性灰 + 斜纹）
+    expect(panelCode).toContain('.chat-readonly-shell[data-readonly-mode="archived"]')
+    expect(panelCode).toContain('repeating-linear-gradient')
+  })
+
   it('只读会话不渲染输入栏、队列条、计划/团队/群面板', () => {
     expect(panelCode).toMatch(/<ChatInputBar[^>]*v-if="agentsList\.length > 0[^"]*&& !isReadOnlySession"/)
     expect(panelCode).toMatch(/<ScheduledMessageBar\s+v-if="!isReadOnlySession"/)

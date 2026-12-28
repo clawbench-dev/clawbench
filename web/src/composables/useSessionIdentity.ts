@@ -68,9 +68,14 @@ export const currentSessionArchived = ref(false)
  * Null for every ordinary conversation.
  */
 export const currentSessionTask = ref<{ taskId: number; taskName: string; executionId: number; seq: number } | null>(null)
-/** The current session is read-only: archived, or a task-execution session. */
+/** The current session is read-only: archived, or a task-execution session
+ *  (a prompt task's `scheduled` session, or a cron-triggered workflow run's
+ *  `workflow_cron` session — both are reached from the task detail, never from
+ *  the session list). */
 export const currentSessionReadOnly = computed(
-  () => currentSessionArchived.value || currentSessionType.value === 'scheduled',
+  () => currentSessionArchived.value ||
+    currentSessionType.value === 'scheduled' ||
+    currentSessionType.value === 'workflow_cron',
 )
 export const currentAgentId = ref('')
 export const currentModelId = ref('')

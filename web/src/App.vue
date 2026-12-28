@@ -2254,7 +2254,7 @@ const {
   refresh: refreshGroupMembers,
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
-const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow')
+const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow' || sessionIdentity.currentSessionType.value === 'workflow_cron')
 // 只读壳（归档会话 / 定时任务执行）：拖进来的附件与引用没有落点，整列不接。
 const isReadOnlySession = computed(() => sessionIdentity.currentSessionReadOnly.value)
 const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
