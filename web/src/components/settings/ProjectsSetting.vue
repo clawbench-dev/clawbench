@@ -4,11 +4,9 @@
     <!-- Search box: the registry can hold many projects, so filtering is the
          primary way to find one. -->
     <div class="projects-search">
-      <Search :size="15" class="projects-search__icon" />
-      <input
+      <SearchInput
         v-model="query"
-        class="projects-search__input"
-        type="text"
+        class="projects-search__box"
         :placeholder="t('settings.items.projectListSearchPlaceholder')"
       />
     </div>
@@ -48,8 +46,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, Search } from 'lucide-vue-next'
+import { ChevronRight } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import { store } from '@/stores/app'
 import { useToast } from '@/composables/useToast'
@@ -153,26 +152,12 @@ onMounted(load)
 }
 
 .projects-search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
   padding: var(--space-4) var(--space-7);
   border-bottom: 1px solid var(--border-color);
 }
 
-.projects-search__icon {
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
-.projects-search__input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
+.projects-search__box {
+  width: 100%;
 }
 
 .projects-empty {

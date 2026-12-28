@@ -62,16 +62,12 @@
             <div class="welcome-toolbar">
               <SegmentedTabs v-model="filter" class="welcome-filter" :options="filterOptions" />
               <div class="welcome-toolbar-right">
-                <label class="welcome-search">
-                  <Search :size="14" class="welcome-search-icon" />
-                  <input
+                <div class="welcome-search">
+                  <SearchInput
                     v-model="query"
-                    type="search"
-                    class="welcome-search-input"
                     :placeholder="t('welcomeInfo.searchPlaceholder')"
-                    :aria-label="t('welcomeInfo.searchPlaceholder')"
                   />
-                </label>
+                </div>
                 <button
                   class="btn-rescan refresh-spin"
                   :class="{ 'refresh-spin--active': rescanning }"
@@ -264,7 +260,6 @@ import {
   Monitor,
   MonitorSmartphone,
   RefreshCw,
-  Search,
   SlidersHorizontal,
   Smartphone,
   X,
@@ -288,6 +283,7 @@ import IosInstallDrawer from './common/IosInstallDrawer.vue'
 import AgentInstallDialog from './AgentInstallDialog.vue'
 import AgentIcon from './common/AgentIcon.vue'
 import LoadingIndicator from './common/LoadingIndicator.vue'
+import SearchInput from './common/SearchInput.vue'
 import SegmentedTabs from './common/SegmentedTabs.vue'
 import { appLog } from '@/utils/appLog'
 import { downloadByUrl } from '@/utils/download'
@@ -1018,38 +1014,7 @@ defineExpose({ show, forceShow, visible })
 }
 
 .welcome-search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  transition: border-color var(--duration-base);
-}
-
-.welcome-search:focus-within {
-  border-color: var(--accent-color);
-}
-
-.welcome-search-icon {
-  flex-shrink: 0;
-}
-
-.welcome-search-input {
-  width: calc(150 * var(--dp));
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-}
-
-.welcome-search-input::placeholder {
-  color: var(--text-muted);
+  width: calc(180 * var(--dp));
 }
 
 .btn-rescan {
@@ -1633,11 +1598,8 @@ defineExpose({ show, forceShow, visible })
 
   .welcome-search {
     flex: 1;
+    width: auto;
     min-width: 0;
-  }
-
-  .welcome-search-input {
-    width: 100%;
   }
 
   .btn-rescan {

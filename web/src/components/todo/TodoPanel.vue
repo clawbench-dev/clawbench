@@ -14,19 +14,12 @@
     </div>
 
     <div class="todo-filters">
-      <div class="todo-search">
-        <Search :size="14" class="todo-search-icon" />
-        <input
-          v-model="searchInput"
-          type="text"
-          class="todo-search-input"
-          :placeholder="t('todo.searchPlaceholder')"
-          @input="onSearchInput"
-        >
-        <button v-if="searchInput" type="button" class="todo-search-clear" :title="t('todo.searchClear')" @click="clearSearch">
-          <X :size="12" />
-        </button>
-      </div>
+      <SearchInput
+        v-model="searchInput"
+        class="todo-search"
+        :placeholder="t('todo.searchPlaceholder')"
+        @update:model-value="onSearchInput"
+      />
 
       <div class="todo-seg" :class="{ disabled: !!query.trim() }">
         <button type="button" :class="{ on: filterStatus === 'open' }" :disabled="!!query.trim()" @click="onStatusChange('open')">
@@ -177,10 +170,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2, Calendar } from 'lucide-vue-next'
+import { ListTodo, Plus, Search, Check, CircleCheck, MessageSquare, Pencil, Trash2, Calendar } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/form-controls.css'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -220,7 +214,8 @@ function onStatusChange(s: 'open' | 'done') {
   setStatus(s)
 }
 let searchTimer: ReturnType<typeof setTimeout> | null = null
-function onSearchInput() {
+function onSearchInput(value: string) {
+  searchInput.value = value
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => setSearch(searchInput.value), 200)
 }
@@ -480,20 +475,7 @@ onUnmounted(() => {
 }
 .header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 .todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
-.todo-search { position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px; }
-.todo-search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
-.todo-search-input {
-  width: 100%; background: var(--bg-secondary); color: var(--text-primary);
-  border: 1px solid var(--border-color); border-radius: var(--radius-full);
-  padding: 5px 28px 5px 28px; font-size: var(--font-size-sm); outline: none;
-}
-.todo-search-input:focus { border-color: var(--accent-color); }
-.todo-search-clear {
-  position: absolute; right: 6px; width: 18px; height: 18px; padding: 0; border: 0;
-  border-radius: 50%; background: transparent; color: var(--text-muted);
-  display: grid; place-items: center; cursor: pointer;
-}
-.todo-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
+.todo-search { flex: 0 1 260px; min-width: 150px; }
 .todo-search-hint { font-size: var(--font-size-sm); color: var(--text-muted); }
 .todo-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: var(--radius-full); overflow: hidden; }
 .todo-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; font-size: var(--font-size-sm); cursor: pointer; }
