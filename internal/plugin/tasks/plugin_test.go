@@ -25,12 +25,15 @@ func TestRegister(t *testing.T) {
 }
 
 func TestMountTasksRoutes(t *testing.T) {
-	var auth []string
+	var auth, public []string
 	MountTasksRoutes(plugins.Mount{
 		Auth:   func(pattern string, _ http.HandlerFunc) { auth = append(auth, pattern) },
-		Public: func(pattern string, _ http.HandlerFunc) { t.Fatalf("tasks has no public route: %s", pattern) },
+		Public: func(pattern string, _ http.HandlerFunc) { public = append(public, pattern) },
 	})
 	assert.Equal(t, []string{"/api/tasks", "/api/tasks/"}, auth)
+	// The webhook receiver is the one intentionally-public route: the per-task
+	// token in the URL path is the credential.
+	assert.Equal(t, []string{"/api/webhook/tasks/"}, public)
 }
 
 func TestTasksSwitchEffect(t *testing.T) {

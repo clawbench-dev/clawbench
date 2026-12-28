@@ -138,9 +138,10 @@ const taskRunningCount = computed(() => props.task.runningCount as number)
 // existed carry no field). Same reading as TaskListPage / TaskOverviewTab.
 const isEventTriggered = computed(() => {
   const mode = props.task.triggerMode as string
-  // An email task is also event-driven: it has no schedule and a manual run
-  // would carry no mail context, so the "run now" button is hidden for both.
-  return mode === 'event' || mode === 'email'
+  // Email and webhook tasks are event-driven too: they have no schedule and a
+  // manual run would carry no trigger context, so "run now" is hidden for all
+  // of them.
+  return mode === 'event' || mode === 'email' || mode === 'webhook'
 })
 
 const refreshing = ref(false)

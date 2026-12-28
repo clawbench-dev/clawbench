@@ -42,6 +42,7 @@ func setupInChatTaskTables(t *testing.T, db *sql.DB) {
 			mail_subject TEXT NOT NULL DEFAULT '',
 			mail_body TEXT NOT NULL DEFAULT '',
 			mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+			webhook_token TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,

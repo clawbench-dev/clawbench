@@ -19,6 +19,7 @@
                 <span class="exec-unread-dot"></span>
               </template>
               <span v-if="exec.triggerType === 'manual'" class="exec-trigger-type manual">{{ t('task.exec.manual') }}</span>
+              <span v-else-if="exec.triggerType === 'webhook'" class="exec-trigger-type auto">{{ t('task.exec.webhook') }}</span>
               <span v-else class="exec-trigger-type auto">{{ t('task.exec.auto') }}</span>
               <template v-if="isRunning(exec)">
                 <span class="exec-status-badge running">

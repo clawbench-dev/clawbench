@@ -11783,6 +11783,51 @@ paths:
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 
   # ── Tasks ─────────────────────────────────────────────────────────────────
+  /api/webhook/tasks/{token}:
+    post:
+      tags: [Tasks]
+      summary: Webhook 触发任务（免登录）
+      operationId: taskWebhookTrigger
+      security: []
+      description: |
+        外部发送方向任务的 Webhook 地址 POST 一段内容，触发该任务执行一次。
+
+        - 地址里的 `token` 就是凭证（与分享链接同一模型）：每个 webhook 任务一把
+          随机令牌，由创建任务时生成，可重新生成（旧地址立即失效）。
+        - **免登录**：外部调用方没有会话 cookie，令牌本身决定能触发哪个任务。
+        - 请求体（最多 1 MB）连同 Content-Type、收到时间会**自动前置**到任务的
+          `prompt` 之前；门控脚本能从环境变量（`CLAWBENCH_WEBHOOK_*`）与标准输入
+          读到请求内容。
+        - 任务处于暂停 / 已完成状态返回 409 `TaskWebhookPaused`；任务正在执行
+          返回 429 `TaskWebhookBusy`（调用方可稍后重试）；未知令牌一律 404，
+          不区分"令牌不存在"与"任务已删除"。
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: 任务的 webhook 令牌。
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 任意 JSON 内容；作为请求体原样注入到任务提示词之前。
+          text/plain:
+            schema:
+              type: string
+      responses:
+        "200":
+          description: 已触发（执行在后台进行）
+        "404":
+          description: 令牌不存在或任务已删除（`NotFound`）
+        "409":
+          description: 任务已暂停（`TaskWebhookPaused`）或任务功能已关闭（`TasksDisabled`）
+        "429":
+          description: 任务正在执行中（`TaskWebhookBusy`），稍后重试
+
   /api/tasks:
     get:
       tags: [Tasks]
@@ -11817,6 +11862,20 @@ paths:
         - 触发时邮件上下文（账号、文件夹、发件人、收件人、主题、时间、正文摘要）会
           **自动前置**到 `prompt` 之前；prompt 里也可以用 `{{mailSubject}}`、`{{mailFrom}}`、
           `{{mailTo}}`、`{{mailDate}}`、`{{mailBody}}`、`{{mailFolder}}` 占位符。
+
+        **`trigger_mode=webhook` 的语义**：
+
+        - 创建时服务端自动生成一个令牌并返回在 `webhookToken` 里，任务地址是
+          `POST /api/webhook/tasks/{token}`。该地址**免登录**，令牌就是凭证；
+          可用 `PUT /api/tasks/{id}` 的 `action: "regenerateWebhookToken"` 换一把
+          （旧地址立即失效）。
+        - 每次 POST 触发一次执行：请求体（最多 1 MB，截断后）连同 Content-Type、
+          收到时间一起**自动前置**到 `prompt` 之前；提示词里也可以用
+          `{{webhookBody}}`、`{{webhookContentType}}`、`{{webhookReceivedAt}}`。
+        - 暂停的任务返回 409 `TaskWebhookPaused`；正在执行的任务返回 429
+          `TaskWebhookBusy`（调用方稍后重试）；未知令牌返回 404。
+        - 与 event / email 一样，没有 cron 计划、不支持手动执行（409
+          `TaskEventTriggerUnsupported`），`repeat_mode` / `max_runs` 被忽略。
 
         `event_types` 合法取值：`issue.opened`、`issue.closed`、`issue.reopened`、
         `issue.commented`、`pr.opened`、`pr.closed`、`pr.merged`、`pr.reopened`、
@@ -11877,8 +11936,8 @@ paths:
                   description: 预留字段，当前不生效。
                 trigger_mode:
                   type: string
-                  enum: [cron, event, email]
-                  description: 触发模式，默认 `cron`。
+                  enum: [cron, event, email, webhook]
+                  description: 触发模式，默认 `cron`。`webhook` 由外部 POST 任务的 Webhook 地址触发。
                 event_types:
                   type: string
                   description: 逗号分隔的事件订阅，`trigger_mode=event` 时必填。
@@ -11976,7 +12035,7 @@ paths:
               properties:
                 action:
                   type: string
-                  enum: [update, pause, resume, read, trigger, cancel, stop, deleteExecution, deleteAllExecutions]
+                  enum: [update, pause, resume, read, trigger, cancel, stop, deleteExecution, deleteAllExecutions, regenerateWebhookToken]
                 executionId:
                   type: string
                   description: 仅 `cancel` / `deleteExecution` 需要（字符串形式）。`stop` 不需要。

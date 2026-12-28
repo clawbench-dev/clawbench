@@ -59,7 +59,7 @@ func TestExecuteTask_CountsPreTurnWindow(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "manual", nil, nil)
+		s.executeTask(task, task.ProjectPath, "manual", nil, nil, nil)
 	}()
 
 	// Well inside the script's 1s window: no session, no turn, and executeTask

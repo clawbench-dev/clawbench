@@ -1,7 +1,7 @@
 <template>
   <div
     class="scheduled-task-card"
-    :class="{ deleted, 'is-event': isEventTask }"
+    :class="{ deleted, 'is-event': isEventTask, 'is-webhook': isWebhookTask }"
     :data-quote-source="quoteSourceLabel"
     :data-quote-task-id="taskIdAttr"
     data-quote-language="task"
@@ -14,6 +14,7 @@
            (a bolt). A single Clock icon told an event task's user it has a
            schedule, which it never does. -->
       <Zap v-else-if="isEventTask" :size="14" class="stask-icon" />
+      <Webhook v-else-if="isWebhookTask" :size="14" class="stask-icon" />
       <Clock v-else :size="14" class="stask-icon" />
       <template v-if="deleted">{{ t('chat.contentBlocks.taskDeleted') }}</template>
       <template v-else-if="loading">{{ t('chat.contentBlocks.loading') }}</template>
@@ -51,6 +52,17 @@
             <span v-if="!chips.length" class="stask-chips-none">{{ t('task.form.eventTypesNone') }}</span>
           </span>
         </div>
+        <div class="stask-row"><strong>{{ t('chat.contentBlocks.executor') }}</strong><AgentIcon :backend="getAgentBackend(task!.agentId as string)" :name="getAgentName(task!.agentId as string)" :avatar="getAgentAvatar(task!.agentId as string)" size="sm" class="stask-agent-icon" /> {{ getAgentName(task!.agentId as string) }}</div>
+        <div class="stask-row"><strong>{{ t('chat.contentBlocks.status') }}</strong><span class="stask-status-dot" :class="statusClassOf(task!)"></span>{{ statusLabelOf(task!) }}</div>
+        <div v-if="task!.lastRunAt" class="stask-row"><strong>{{ t('chat.contentBlocks.lastRun') }}</strong>{{ formatRelativeTime(task!.lastRunAt as string) }}</div>
+      </template>
+
+      <!-- ── Webhook / email trigger ──
+           Neither has a schedule: a webhook task fires on an external POST and
+           an email task on a matching new message. Rendering the cron block
+           would print an empty frequency and a fabricated repeat mode. -->
+      <template v-else-if="isWebhookTask || isEmailTask">
+        <div class="stask-row"><strong>{{ t('task.form.triggerMode') }}</strong>{{ isWebhookTask ? t('task.form.triggerWebhook') : t('task.form.triggerEmail') }}</div>
         <div class="stask-row"><strong>{{ t('chat.contentBlocks.executor') }}</strong><AgentIcon :backend="getAgentBackend(task!.agentId as string)" :name="getAgentName(task!.agentId as string)" :avatar="getAgentAvatar(task!.agentId as string)" size="sm" class="stask-agent-icon" /> {{ getAgentName(task!.agentId as string) }}</div>
         <div class="stask-row"><strong>{{ t('chat.contentBlocks.status') }}</strong><span class="stask-status-dot" :class="statusClassOf(task!)"></span>{{ statusLabelOf(task!) }}</div>
         <div v-if="task!.lastRunAt" class="stask-row"><strong>{{ t('chat.contentBlocks.lastRun') }}</strong>{{ formatRelativeTime(task!.lastRunAt as string) }}</div>
@@ -102,7 +114,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, Archive, Clock, Zap } from 'lucide-vue-next'
+import { AlertTriangle, Archive, Clock, Webhook, Zap } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { humanizeCron, repeatLabel, formatRelativeTime, stripMarkdownPreview } from '@/utils/format'
 import { statusClass, statusLabel } from '@/utils/contentBlocks.ts'
@@ -132,6 +144,8 @@ const emit = defineEmits(['select'])
 // An absent triggerMode is the cron default (tasks created before event mode
 // existed), matching TaskDetailPage / TaskListPage.
 const isEventTask = computed(() => (props.task?.triggerMode as string) === 'event')
+const isWebhookTask = computed(() => (props.task?.triggerMode as string) === 'webhook')
+const isEmailTask = computed(() => (props.task?.triggerMode as string) === 'email')
 
 const chips = computed(() => eventChips(props.task?.eventTypes as string))
 
@@ -233,6 +247,19 @@ function statusLabelOf(task: Record<string, unknown>) { return statusLabel(task 
   .scheduled-task-card.is-event:hover {
     border-color: color-mix(in srgb, var(--color-purple, #7c3aed) 50%, var(--border-color, #dee2e6));
     box-shadow: 0 calc(2 * var(--dp)) calc(8 * var(--dp)) color-mix(in srgb, var(--color-purple, #7c3aed) 15%, transparent);
+  }
+}
+
+/* A webhook task carries the webhook accent, matching the task list badge. */
+.scheduled-task-card.is-webhook {
+  border-color: color-mix(in srgb, var(--color-warning, #d97706) 30%, var(--border-color, #dee2e6));
+  background: color-mix(in srgb, var(--color-warning, #d97706) 6%, var(--bg-primary, #fff));
+}
+
+@media (hover: hover) {
+  .scheduled-task-card.is-webhook:hover {
+    border-color: color-mix(in srgb, var(--color-warning, #d97706) 50%, var(--border-color, #dee2e6));
+    box-shadow: 0 calc(2 * var(--dp)) calc(8 * var(--dp)) color-mix(in srgb, var(--color-warning, #d97706) 15%, transparent);
   }
 }
 

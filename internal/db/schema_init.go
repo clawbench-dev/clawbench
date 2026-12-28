@@ -1752,6 +1752,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
 		{"target_kind", "ALTER TABLE scheduled_tasks ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'prompt'"},
 		{"workflow_id", "ALTER TABLE scheduled_tasks ADD COLUMN workflow_id TEXT NOT NULL DEFAULT ''"},
+		// Webhook-triggered tasks: the per-task secret carried in the public
+		// webhook URL. Empty for every other trigger mode, and empty for rows
+		// created before this column existed (they were never webhook tasks).
+		{"webhook_token", "ALTER TABLE scheduled_tasks ADD COLUMN webhook_token TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)
@@ -1760,6 +1764,16 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 				return fmt.Errorf("failed to add scheduled_tasks.%s column: %w", col.name, err)
 			}
 		}
+	}
+
+	// Webhook lookup by token: the public endpoint resolves a task from the
+	// token in the URL alone (there is no project cookie). Created after the
+	// column migration above, because a fresh database gets the column from the
+	// ALTER loop rather than the base DDL.
+	if _, err := store.WriteExec(
+		"CREATE INDEX IF NOT EXISTS idx_tasks_webhook_token ON scheduled_tasks(webhook_token) WHERE webhook_token <> ''",
+	); err != nil {
+		return fmt.Errorf("failed to create idx_tasks_webhook_token: %w", err)
 	}
 
 	// Message source (in-chat scheduled runs) and the execution that posted the

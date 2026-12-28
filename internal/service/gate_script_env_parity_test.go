@@ -26,9 +26,10 @@ func TestGateScriptVarsMatchFrontendRegistry(t *testing.T) {
 	require.Len(t, matches, len(gateScriptVars), "the frontend registry lists a different number of variables")
 
 	scopes := map[gateScriptScope]string{
-		gateScriptCommon: "common",
-		gateScriptMail:   "mail",
-		gateScriptEvent:  "event",
+		gateScriptCommon:  "common",
+		gateScriptMail:    "mail",
+		gateScriptEvent:   "event",
+		gateScriptWebhook: "webhook",
 	}
 	for i, m := range matches {
 		be := gateScriptVars[i]

@@ -38,8 +38,11 @@ export function useTaskForm(options: UseTaskFormOptions) {
     prompt: '',
     repeatMode: 'unlimited',
     maxRuns: 0,
-    // Trigger mode: 'cron' (default), 'event' or 'email'.
+    // Trigger mode: 'cron' (default), 'event', 'email' or 'webhook'.
     triggerMode: 'cron',
+    // The per-task webhook token (webhook mode). Read-only here: the server
+    // generates it on create and the regenerate action rotates it.
+    webhookToken: '',
     // Comma-separated forge event subscription (event mode). The watched
     // repository is always the project's binding, so it is not form state.
     eventTypes: '',
@@ -88,6 +91,7 @@ export function useTaskForm(options: UseTaskFormOptions) {
         repeatMode: (taskData.repeatMode as string) || 'unlimited',
         maxRuns: (taskData.maxRuns as number) || 0,
         triggerMode: (taskData.triggerMode as string) || 'cron',
+        webhookToken: (taskData.webhookToken as string) || '',
         eventTypes: (taskData.eventTypes as string) || '',
         mailAccountId: (taskData.mailAccountId as number) || 0,
         mailFolder: (taskData.mailFolder as string) || '',
@@ -113,6 +117,7 @@ export function useTaskForm(options: UseTaskFormOptions) {
         repeatMode: 'unlimited',
         maxRuns: 0,
         triggerMode: 'cron',
+        webhookToken: '',
         eventTypes: '',
         mailAccountId: 0,
         mailFolder: '',
@@ -161,11 +166,12 @@ export function useTaskForm(options: UseTaskFormOptions) {
 
     const isEvent = form.value.triggerMode === 'event'
     const isEmail = form.value.triggerMode === 'email'
+    const isWebhook = form.value.triggerMode === 'webhook'
     const payload = {
       name: form.value.name,
       // An event task has no cron schedule; send an empty expression so the
       // server does not synthesize a meaningless one.
-      cron_expr: isEvent || isEmail ? '' : (form.value.cronExpr || '0 9 * * *'),
+      cron_expr: isEvent || isEmail || isWebhook ? '' : (form.value.cronExpr || '0 9 * * *'),
       agent_id: form.value.targetKind === 'workflow' ? '' : form.value.agentId,
       prompt: form.value.prompt,
       target_kind: form.value.targetKind,
