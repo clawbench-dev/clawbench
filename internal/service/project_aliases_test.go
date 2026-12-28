@@ -21,7 +21,8 @@ func TestProjectAliasesAndSessionReads(t *testing.T) {
 		CREATE TABLE chat_sessions (
 			id TEXT PRIMARY KEY, backend TEXT, project_id INTEGER, title TEXT,
 			agent_id TEXT, model TEXT, auto_approve INTEGER DEFAULT 0,
-			session_type TEXT, archived INTEGER DEFAULT 0
+			session_type TEXT, archived INTEGER DEFAULT 0,
+			deleted_at DATETIME
 		);
 		CREATE TABLE chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, indexed INTEGER DEFAULT 0,

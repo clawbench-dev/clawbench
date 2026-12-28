@@ -56,22 +56,22 @@ func ServeSessionSettings(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
 		return
 	}
-	if !requireSessionOwnership(w, r, sessionID, projectPath) {
+	// Read-only GET: an ARCHIVED session must still resolve — the drawer is
+	// read-only, and refusing to describe an archived session would blank every
+	// chip the moment it is archived (and the read-only chat shell reads its
+	// chips from here). Writes (PATCH, below) keep the strict check.
+	if !requireSessionOwnershipAny(w, r, sessionID, projectPath) {
 		return
 	}
 
-	// GetSessionProjectPathAny (not GetSessionFullInfo) so an archived session
-	// still resolves: the drawer is read-only, and refusing to describe an
-	// archived session would blank every chip the moment it is archived.
-	info := service.GetSessionFullInfo(sessionID)
-	if info == nil {
-		// Archived: fall back to the any-path lookup for existence, then answer
-		// with what the DB still holds. The drawer shows the values; switching
-		// is rejected by the write endpoints on their own.
-		if _, found := service.GetSessionProjectPathAny(sessionID); !found {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
-			return
-		}
+	// GetSessionFullInfoAny (not GetSessionFullInfo) so an archived session
+	// still resolves WITH its values: the drawer is read-only, and refusing to
+	// describe an archived session would blank every chip the moment it is
+	// archived. A soft-deleted row is still 404.
+	info := service.GetSessionFullInfoAny(sessionID)
+	if info == nil || info.Deleted {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return
 	}
 
 	sessionType := service.GetSessionType(sessionID)
@@ -86,7 +86,7 @@ func ServeSessionSettings(w http.ResponseWriter, r *http.Request) {
 		autoApprove = info.AutoApprove
 	}
 	if agentID == "" {
-		agentID = service.GetSessionAgentID(sessionID)
+		agentID = service.GetSessionAgentIDAny(sessionID)
 	}
 	// Transport is derived from the agent's command; there is no per-session
 	// override any more.

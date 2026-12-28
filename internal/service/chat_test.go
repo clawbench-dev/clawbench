@@ -7238,6 +7238,69 @@ func TestLookupSessionProjectPathActive_ArchivedIsMissing(t *testing.T) {
 		"the active-only lookup must treat an archived session as absent")
 }
 
+func TestLookupSessionProjectPathAny_ArchivedIsFound(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "Test")
+	_, err := store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1 WHERE id = ?`, sid)
+	require.NoError(t, err)
+
+	path, outcome := service.LookupSessionProjectPathAny(sid)
+	assert.Equal(t, service.SessionFound, outcome,
+		"the read-only lookup must still resolve an archived session")
+	assert.Equal(t, "/project", path)
+}
+
+func TestLookupSessionProjectPathAny_SoftDeletedIsMissing(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "Test")
+	_, err := store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, sid)
+	require.NoError(t, err)
+
+	_, outcome := service.LookupSessionProjectPathAny(sid)
+	assert.Equal(t, service.SessionMissing, outcome,
+		"delete is not a reversible archive: a soft-deleted row stays missing")
+}
+
+func TestLookupSessionProjectPathAny_OrphanedSessionIsFound(t *testing.T) {
+	setupDB(t)
+	_, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, archived)
+		 VALUES ('orphan-any', 0, 'claude', 'orphan', '', 'default', '', 'chat', 0)`,
+	)
+	require.NoError(t, err)
+
+	path, outcome := service.LookupSessionProjectPathAny("orphan-any")
+	assert.Equal(t, service.SessionFound, outcome)
+	assert.Equal(t, "", path)
+}
+
+func TestLookupSessionProjectPathAny_DBError(t *testing.T) {
+	setupDB(t)
+
+	closedDB, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	closedDB.Close()
+	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)
+	defer cleanup()
+
+	_, outcome := service.LookupSessionProjectPathAny("any")
+	assert.Equal(t, service.SessionLookupError, outcome)
+}
+
+func TestGetContextStateAny_ReadsArchivedSession(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "Test")
+	_, err := store.UnsafeDBForTest().Exec(
+		`UPDATE chat_sessions SET archived = 1, context_state = '{"mode":{"currentModeId":"plan"}}' WHERE id = ?`, sid)
+	require.NoError(t, err)
+
+	assert.Nil(t, service.GetContextState(sid), "the active-only reader must not see an archived row")
+	any := service.GetContextStateAny(sid)
+	require.NotNil(t, any, "the read-only reader must still describe an archived session")
+	assert.NotNil(t, any.Mode)
+	assert.Equal(t, "plan", any.Mode.CurrentModeID)
+}
+
 func TestLookupSessionProjectPathActive_DBError(t *testing.T) {
 	setupDB(t)
 

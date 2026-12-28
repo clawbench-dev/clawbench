@@ -23,14 +23,10 @@ func ServeConversationIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Verify session is not archived (GetSessionBackend filters archived=0)
-	if service.GetSessionBackend(sessionID) == "" {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
-		return
-	}
-	// Verify the session belongs to the requesting project
-	if sessionProject := service.GetSessionProjectPath(sessionID); sessionProject != projectPath {
-		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+	// Read-only endpoint: an ARCHIVED session must still resolve (the read-only
+	// chat shell shows archived conversations without restoring them). A
+	// soft-deleted row is still 404.
+	if !requireSessionOwnershipAny(w, r, sessionID, projectPath) {
 		return
 	}
 	messages, err := service.GetConversationIndex(sessionID)
@@ -84,13 +80,10 @@ func ServeToolCallDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Verify session is not archived, then check project ownership
-	if service.GetSessionBackend(record.SessionID) == "" {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
-		return
-	}
-	if sessionProject := service.GetSessionProjectPath(record.SessionID); sessionProject != projectPath {
-		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+	// Read-only endpoint: an ARCHIVED session must still resolve (the read-only
+	// chat shell shows archived conversations without restoring them). A
+	// soft-deleted row is still 404.
+	if !requireSessionOwnershipAny(w, r, record.SessionID, projectPath) {
 		return
 	}
 

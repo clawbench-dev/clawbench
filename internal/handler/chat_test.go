@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -5113,4 +5114,152 @@ func TestBuildChatRequestFromQueue_BindsMaterializedMessage(t *testing.T) {
 		assert.NotEqual(t, "queued question", h.Text,
 			"the queued message's own row must be excluded from the replayed history")
 	}
+}
+
+// ── 只读壳：归档会话的读取 ────────────────────────────────────────────
+
+// An ARCHIVED session is readable with include_archived=1 (the read-only chat
+// shell looks at it without restoring it first), and the response says so.
+// Without the flag the same request stays a 404 — the session list's own
+// recovery path relies on that to detect "gone".
+func TestAIChat_Get_ArchivedSessionReadableWithIncludeArchived(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Archived chat", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "assistant",
+		`{"blocks":[{"type":"text","text":"kept"}]}`, nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sessionID))
+
+	// Without include_archived: still 404 (unchanged behaviour).
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID, nil), env.ProjectDir)
+	w := callHandler(AIChat, req)
+	assert.Equal(t, http.StatusNotFound, w.Code, "an archived session stays invisible to the normal path")
+
+	// With include_archived=1: 200 + archived:true + the messages.
+	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID+"&include_archived=1", nil), env.ProjectDir)
+	w = callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		Archived bool  `json:"archived"`
+		Messages []any `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.Archived, "the response must tell the shell it is archived")
+	assert.Len(t, resp.Messages, 1)
+	// The archived session must NOT become the cookie's current session: a
+	// later request falling back to the cookie would land on a row the user
+	// cannot see in the list.
+	found := false
+	for _, c := range w.Result().Cookies() {
+		if c.Name == model.ScopedCookieName("chat_session_id") {
+			found = true
+		}
+	}
+	assert.False(t, found, "reading an archived session must not write the session cookie")
+}
+
+// A soft-deleted row (deleted_at set) is NOT an archive: delete is not
+// reversible, so even include_archived=1 must 404 it.
+func TestAIChat_Get_DeletedSessionStill404WithIncludeArchived(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Deleted", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, sessionID)
+	require.NoError(t, err)
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID+"&include_archived=1", nil), env.ProjectDir)
+	w := callHandler(AIChat, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// include_archived=1 does not widen project isolation.
+func TestAIChat_Get_ArchivedSessionCrossProjectStillForbidden(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Archived", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sessionID))
+
+	otherDir := env.WatchDir + "/other-project"
+	require.NoError(t, os.MkdirAll(otherDir, 0o755))
+	req := newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID+"&include_archived=1", nil)
+	req.AddCookie(&http.Cookie{Name: model.ScopedCookieName("clawbench_project"), Value: url.QueryEscape(otherDir)})
+	w := callHandler(AIChat, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+// A scheduled session (one task execution) carries the task it belongs to, so
+// the read-only shell can offer "back to the task". A plain chat carries none.
+func TestAIChat_Get_ScheduledSessionCarriesTaskInfo(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSessionWithLockedTitle(env.ProjectDir, "claude", "⏰ 每日备份", "claude", "", "default", "scheduled")
+	require.NoError(t, err)
+
+	db := store.UnsafeDBForTest()
+	projectID := store.ProjectIDForTest(t, env.ProjectDir)
+	res, err := db.Exec(`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt) VALUES (?, ?, '0 3 * * *', 'claude', 'x')`, projectID, "每日备份")
+	require.NoError(t, err)
+	taskID, err := res.LastInsertId()
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (?, ?, 'auto', 'completed')`, taskID, sessionID)
+	require.NoError(t, err)
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID, nil), env.ProjectDir)
+	w := callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		SessionType string `json:"sessionType"`
+		TaskID      int64  `json:"taskId"`
+		TaskName    string `json:"taskName"`
+		ExecutionID int64  `json:"executionId"`
+		Seq         int    `json:"taskExecutionSeq"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "scheduled", resp.SessionType)
+	assert.Equal(t, taskID, resp.TaskID)
+	assert.Equal(t, "每日备份", resp.TaskName)
+	assert.Greater(t, resp.ExecutionID, int64(0))
+	// The ordinal is per TASK, not the global task_executions primary key: a
+	// task's first run must read "第 1 次执行" no matter how many other tasks
+	// ran before it.
+	assert.Equal(t, 1, resp.Seq, "the first run of a task is ordinal 1")
+
+	// A second execution of the SAME task bumps the ordinal, and the newest
+	// execution wins when a session has several.
+	secondSid, err := service.CreateSessionWithLockedTitle(env.ProjectDir, "claude", "⏰ 每日备份 2", "claude", "", "default", "scheduled")
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (?, ?, 'auto', 'completed')`, taskID, secondSid)
+	require.NoError(t, err)
+	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+secondSid, nil), env.ProjectDir)
+	w = callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, 2, resp.Seq, "the second run of the task is ordinal 2")
+
+	// An unrelated task's execution must not shift this task's ordinals.
+	otherRes, err := db.Exec(`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt) VALUES (?, ?, '0 4 * * *', 'claude', 'y')`, projectID, "另一条")
+	require.NoError(t, err)
+	otherTaskID, err := otherRes.LastInsertId()
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (?, '', 'auto', 'skipped')`, otherTaskID)
+	require.NoError(t, err)
+
+	// A plain chat session must NOT carry task keys.
+	plainID, err := service.CreateSession(env.ProjectDir, "claude", "Plain", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+plainID, nil), env.ProjectDir)
+	w = callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var plain map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &plain))
+	assert.NotContains(t, plain, "taskId")
+	assert.NotContains(t, plain, "taskName")
 }

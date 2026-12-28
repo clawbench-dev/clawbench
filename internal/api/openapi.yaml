@@ -3467,6 +3467,16 @@ paths:
           description: 时间戳游标（legacy，兼容旧客户端；优先用 `before_id`）。
           schema:
             type: string
+        - name: include_archived
+          in: query
+          description: |
+            `1` 时允许读取**已归档**会话的历史（只读壳：会话检索里点「查看」直接看，
+            不必先恢复）。归档会话本来对普通读取是 404；软删除（`deleted_at` 非空）的行
+            即使带这个参数也仍然 404。带这个参数读取归档会话**不会**把它写进
+            `chat_session_id` Cookie，也不会标已读。写入接口（POST）仍按原规则拒绝。
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "200":
           description: |
@@ -3510,6 +3520,16 @@ paths:
             （`{type, teamName, isAutoTeam, hasLiveMembers, members}`）。`team_update`
             是纯实时事件（只在团队变化时推送），中途打开或重连的客户端拿不到，团队
             面板就会永远不出现；这里随历史响应补发缓存快照，与 `planState` 同一处理。
+
+            `archived`（布尔）：该会话当前是否已归档。只读壳据此显示「已归档 +
+            恢复会话」，并在只读模式下隐藏输入栏与会话菜单。
+
+            `taskId` / `taskName` / `executionId` / `taskExecutionSeq`（仅
+            `sessionType = scheduled` 的会话出现）：这条会话是哪条定时任务的哪一次
+            执行。定时任务独立执行的会话不在会话列表里，只读壳据此显示「⏰ 任务名 ·
+            返回任务」。`executionId` 是 `task_executions` 的主键，`taskExecutionSeq`
+            才是该任务内的执行序号（1-based，第几次跑）——界面显示的是后者。普通会话
+            不带这几个键。
 
     post:
       tags: [Chat]
@@ -3686,7 +3706,9 @@ paths:
     get:
       tags: [Chat]
       summary: 工具调用详情
-      description: 按 tool_id + message_id 取完整输入输出；失败时可用 session_id 回退查找。
+      description: |
+        按 tool_id + message_id 取完整输入输出；失败时可用 session_id 回退查找。
+        只读接口：已归档会话的工具详情也能取（只读壳会展开它）；软删除的行仍 404。
       operationId: chatToolCall
       parameters:
         - name: tool_id
@@ -3713,6 +3735,9 @@ paths:
     get:
       tags: [Chat]
       summary: 思考内容详情
+      description: |
+        按 think_id + message_id 取思考全文；失败时可用 session_id 回退查找。
+        只读接口：已归档会话的思考内容也能取（只读壳会展开它）；软删除的行仍 404。
       operationId: chatThinking
       parameters:
         - name: think_id

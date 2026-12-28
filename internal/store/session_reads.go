@@ -33,6 +33,14 @@ type SessionInfo struct {
 	// same snapshot as the rest so a caller that must branch on it does not need
 	// a second query — and cannot see a different row between the two reads.
 	SessionType string
+	// Archived is chat_sessions.archived (archived=1 AND deleted_at NULL is an
+	// archive; deleted_at set is a soft delete). Only the includeArchived
+	// lookup can see such a row, so it is the only place this is non-zero.
+	Archived bool
+	// Deleted is chat_sessions.deleted_at IS NOT NULL: a soft-deleted row is
+	// NOT readable even by the includeArchived lookup (delete is not a
+	// reversible archive).
+	Deleted bool
 }
 
 // GetSessionFullInfo returns one active (non-archived) session's metadata, or
@@ -55,18 +63,22 @@ func GetSessionFullInfoAny(sessionID string) *SessionInfo {
 // GetSessionFullInfoAny.
 func SessionFullInfo(sessionID string, includeArchived bool) *SessionInfo {
 	info := &SessionInfo{}
-	query := `SELECT s.backend, COALESCE(p.path, ''), s.title, s.agent_id, s.model, s.auto_approve, COALESCE(s.session_type, '')
+	query := `SELECT s.backend, COALESCE(p.path, ''), s.title, s.agent_id, s.model, s.auto_approve, COALESCE(s.session_type, ''),
+		             COALESCE(s.archived, 0), (s.deleted_at IS NOT NULL)
 		   FROM chat_sessions s
 		   LEFT JOIN projects p ON p.id = s.project_id
 		  WHERE s.id = ?`
 	if !includeArchived {
 		query += " AND s.archived = 0"
 	}
+	var archived, deleted int
 	err := ReadDB().QueryRow(query, sessionID).
-		Scan(&info.Backend, &info.ProjectPath, &info.Title, &info.AgentID, &info.Model, &info.AutoApprove, &info.SessionType)
+		Scan(&info.Backend, &info.ProjectPath, &info.Title, &info.AgentID, &info.Model, &info.AutoApprove, &info.SessionType, &archived, &deleted)
 	if err != nil {
 		return nil
 	}
+	info.Archived = archived != 0
+	info.Deleted = deleted != 0
 	return info
 }
 
@@ -133,10 +145,24 @@ func GetSessionProjectPathAny(sessionID string) (string, bool) {
 
 // GetSessionAgentID returns the agent_id of an active (non-archived) session.
 func GetSessionAgentID(sessionID string) string {
+	return sessionAgentIDQuery(sessionID, false)
+}
+
+// GetSessionAgentIDAny is GetSessionAgentID WITHOUT the archived filter — for
+// the read-only chat shell / session settings on an archived session.
+func GetSessionAgentIDAny(sessionID string) string {
+	return sessionAgentIDQuery(sessionID, true)
+}
+
+func sessionAgentIDQuery(sessionID string, includeArchived bool) string {
 	var agentID string
 	// A miss leaves agentID empty, which is the answer for a session that is
 	// gone or archived — same shape as the other lookups here.
-	_ = ReadDB().QueryRow("SELECT agent_id FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&agentID)
+	q := "SELECT agent_id FROM chat_sessions WHERE id = ?"
+	if !includeArchived {
+		q += " AND archived = 0"
+	}
+	_ = ReadDB().QueryRow(q, sessionID).Scan(&agentID)
 	return agentID
 }
 

@@ -99,10 +99,42 @@ func checkSessionOwnership(sessionID, projectPath string) sessionOwnership {
 	return ownershipOK
 }
 
+// checkSessionOwnershipAny is checkSessionOwnership that also accepts an
+// ARCHIVED session (soft-deleted rows are still "missing"). It is for
+// READ-ONLY endpoints only — the read-only chat shell, tool/thinking details,
+// the group roster — so an archived conversation can be looked at without
+// being restored first. Writes keep using checkSessionOwnership: an archived
+// session takes no messages, settings or archive/delete changes.
+func checkSessionOwnershipAny(sessionID, projectPath string) sessionOwnership {
+	path, outcome := service.LookupSessionProjectPathAny(sessionID)
+	switch outcome {
+	case service.SessionMissing:
+		return ownershipNoSession
+	case service.SessionLookupError:
+		return ownershipLookupFailed
+	}
+	if path != projectPath {
+		return ownershipForbidden
+	}
+	return ownershipOK
+}
+
+// requireSessionOwnershipAny is requireSessionOwnership backed by
+// checkSessionOwnershipAny (read-only endpoints only, see above).
+func requireSessionOwnershipAny(w http.ResponseWriter, r *http.Request, sessionID, projectPath string) bool {
+	return writeOwnershipFailure(w, r, checkSessionOwnershipAny(sessionID, projectPath))
+}
+
 // requireSessionOwnership writes the appropriate error for a failed ownership
 // check and reports whether the request may proceed.
 func requireSessionOwnership(w http.ResponseWriter, r *http.Request, sessionID, projectPath string) bool {
-	switch checkSessionOwnership(sessionID, projectPath) {
+	return writeOwnershipFailure(w, r, checkSessionOwnership(sessionID, projectPath))
+}
+
+// writeOwnershipFailure writes the error a failed ownership check deserves and
+// reports whether the check passed (true = proceed).
+func writeOwnershipFailure(w http.ResponseWriter, r *http.Request, res sessionOwnership) bool {
+	switch res {
 	case ownershipOK:
 		return true
 	case ownershipNoSession:

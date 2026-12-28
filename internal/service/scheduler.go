@@ -2424,6 +2424,42 @@ func pinExecutionReply(executionID, messageID int64, blocks []model.ContentBlock
 	}
 }
 
+// TaskExecutionBySession 是一次执行按会话反查出来的归属：哪条任务、第几次执行。
+type TaskExecutionBySession struct {
+	TaskID      int64
+	TaskName    string
+	ExecutionID int64
+	// Seq is the run's ordinal WITHIN its task (1-based): how many executions of
+	// this task exist up to and including this one. ExecutionID is the global
+	// task_executions primary key, so showing it as "第 N 次执行" would read as
+	// "第 42 次执行" for a task's very first run.
+	Seq int
+}
+
+// FindTaskExecutionBySession 按会话 id 找「哪条任务的哪一次执行」。
+//
+// 只读壳要在顶部条上写「定时任务「xxx」· 第 N 次执行 / 返回任务」，而
+// GET /api/ai/chat 的响应里没有这层关系。同一会话可能对应多条执行（会话内执行
+// 绑定到一条普通对话，每次跑都记一行），取最新那条。普通会话返回 nil。
+func FindTaskExecutionBySession(sessionID string) *TaskExecutionBySession {
+	if sessionID == "" {
+		return nil
+	}
+	var out TaskExecutionBySession
+	err := store.ReadDB().QueryRow(
+		`SELECT te.id, te.task_id, COALESCE(t.name, ''),
+		        (SELECT COUNT(*) FROM task_executions e WHERE e.task_id = te.task_id AND e.id <= te.id)
+		   FROM task_executions te
+		   LEFT JOIN scheduled_tasks t ON t.id = te.task_id
+		  WHERE te.session_id = ?
+		  ORDER BY te.id DESC LIMIT 1`, sessionID,
+	).Scan(&out.ExecutionID, &out.TaskID, &out.TaskName, &out.Seq)
+	if err != nil {
+		return nil
+	}
+	return &out
+}
+
 // SetTaskExecutionEventPayload records the forge event that triggered an
 // execution, so a notification can deep-link back to the originating item and
 // the run can be traced to its cause.

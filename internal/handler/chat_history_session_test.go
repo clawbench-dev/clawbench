@@ -13,6 +13,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -992,4 +993,46 @@ func TestServeAISessionUpdate_ReturnsNewModelsThinkingLevelsWithoutConn(t *testi
 		ids = append(ids, l.ID)
 	}
 	assert.Equal(t, []string{"low", "high", "max"}, ids)
+}
+
+// --- 只读壳：归档会话的工具详情 / 思考详情 ---
+
+// An archived session's tool call is still readable (the read-only chat shell
+// expands tool details of an archived conversation). A soft-deleted row is not.
+func TestServeToolCallDetail_ArchivedSessionReadable(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Test", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	msgID, err := service.AddChatMessage(env.ProjectDir, "claude", sessionID, "assistant", `{"blocks":[]}`, nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpsertToolCall(msgID, sessionID, "toolu_arc01", "Read", json.RawMessage(`{}`), "out", "success", "", true, 0))
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sessionID))
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat/tool-call?tool_id=toolu_arc01&message_id="+fmt.Sprintf("%d", msgID), nil), env.ProjectDir)
+	w := callHandler(ServeToolCallDetail, req)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// Soft-deleted: still 404.
+	_, err = store.UnsafeDBForTest().Exec(`UPDATE chat_sessions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, sessionID)
+	require.NoError(t, err)
+	w = callHandler(ServeToolCallDetail, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestServeThinkingDetail_ArchivedSessionReadable(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Test", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	msgID, err := service.AddChatMessage(env.ProjectDir, "claude", sessionID, "assistant", `{"blocks":[]}`, nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpsertThinking(msgID, sessionID, "th_arc01", "deep reasoning"))
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sessionID))
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat/thinking?think_id=th_arc01&message_id="+fmt.Sprintf("%d", msgID), nil), env.ProjectDir)
+	w := callHandler(ServeThinkingDetail, req)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
