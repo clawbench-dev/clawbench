@@ -44,7 +44,7 @@ describe('chat read-only shell wiring', () => {
     expect(panelCode.indexOf('<ChatReadOnlyFooter')).toBeGreaterThan(panelCode.indexOf('<ChatInputBar'))
   })
 
-  it('只读壳的斜纹铺在助手气泡 + 系统行 + 用户气泡上，色相跟主题 accent 走', () => {
+  it('只读壳的纹理铺在助手气泡 + 系统行 + 用户气泡上：定时任务 = 点阵、归档 = 斜纹，色相跟主题走', () => {
     // 面板根节点只留钩子（类 + data-readonly-mode），斜纹不在面板背景上
     expect(panelCode).toContain("'chat-readonly-shell': isReadOnlySession")
     expect(panelCode).toContain(':data-readonly-mode="isReadOnlySession ? readOnlyMode : null"')
@@ -64,7 +64,15 @@ describe('chat read-only shell wiring', () => {
     expect(itemCode).not.toContain('--color-warning')
     // 用户气泡底色深：色相先混白提亮再铺，否则对比度 1.0 看不见
     expect(itemCode).toContain('--readonly-stripe-on-user: color-mix(in srgb, var(--readonly-stripe-hue) 20%, white)')
+    // 两种只读用不同纹理（不只靠颜色）：定时任务 = 点阵，归档 = 斜纹
+    expect(itemCode).toContain('radial-gradient(')
+    expect(itemCode).toContain('--readonly-texture-size: 8px 8px')
     expect(itemCode).toContain('repeating-linear-gradient')
+    // 顶部条不带纹理：只有色条 + 淡底
+    const bannerCode = stripComments(readWebFile('src/components/chat/ChatReadOnlyBanner.vue'))
+    expect(bannerCode).not.toContain('repeating-linear-gradient')
+    expect(bannerCode).not.toContain('radial-gradient')
+    expect(bannerCode).toContain('box-shadow: inset 3px 0 0 var(--readonly-edge)')
   })
 
   it('只读会话不渲染输入栏、队列条、计划/团队/群面板', () => {
