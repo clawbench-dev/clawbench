@@ -26,7 +26,7 @@ describe('workflow initial input lives in the run session', () => {
   it('the overview never mounts the chat composer; the start card posts the input to /start', () => {
     expect(PANEL).not.toContain('workflowAwaitingInput')
     expect(PANEL).not.toContain('sendWorkflowInput')
-    expect(PANEL).toMatch(/v-if="agentsList\.length > 0 && \(!isWorkflowSession \|\| workflowNode\)"/)
+    expect(PANEL).toMatch(/v-if="agentsList\.length > 0 && \(!isWorkflowSession \|\| workflowNode\) && !isReadOnlySession"/)
     expect(START_CARD).toContain("data-action=\"workflow-run-start\"")
     expect(START_CARD).toMatch(/async function start\(input = text\.value\.trim\(\)\)/)
     expect(START_CARD).toMatch(/await startPendingRun\(props\.run\.id, input\)/)
