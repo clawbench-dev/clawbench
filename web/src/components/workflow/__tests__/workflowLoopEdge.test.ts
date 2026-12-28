@@ -180,6 +180,25 @@ describe('back-edge classification feeding the router', () => {
     // b→a 目标在上方（上游）→ 回边走绕行。
     expect(isBackEdgeToDraw(pair, { from: 'b', to: 'a' }, { fromX: 100, fromY: 400, toX: 100, toY: 100 })).toBe(true)
   })
+
+  it('breaks the tie on the horizontal axis when both nodes share a row', () => {
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    // 同一行：往左走的那条才算往回（竖向布局下同层的节点是左右并排的）。
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 200, fromY: 100, toX: 100, toY: 100 })).toBe(true)
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 100, fromY: 100, toX: 200, toY: 100 })).toBe(false)
+  })
+
+  it('draws the loop edge when the vertical position is unknown', () => {
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    // 没量到纵坐标（节点还没测量）：无法判断往不往回，按回边画。
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 100, toX: 100 })).toBe(true)
+  })
 })
 
 describe('strict back-edge test (loop limit / isBackEdge)', () => {
