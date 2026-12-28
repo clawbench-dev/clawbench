@@ -3085,3 +3085,70 @@ func (s *Scheduler) recordWorkflowTriggerFailure(task *model.ScheduledTask, trig
 	slog.Error("workflow task not started", slog.Int64("task_id", task.ID), slog.String("reason", msg))
 	s.advanceTaskAfterRun(task, true)
 }
+
+// GetTaskByWebhookToken resolves the task a public webhook call addresses.
+//
+// An unknown or empty token yields an error; callers must answer 404 without
+// distinguishing "no such token" from "token belongs to a deleted task" so the
+// endpoint cannot be used to probe for valid tokens.
+//
+// Lives here (not in webhook_task_trigger_aliases.go) because it reads
+// taskFullColumns / scanScheduledTask, which are this file's.
+func GetTaskByWebhookToken(token string) (*model.ScheduledTask, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("webhook token is empty")
+	}
+	var t model.ScheduledTask
+	row := store.ReadDB().QueryRow(
+		`SELECT `+taskFullColumns+`
+		FROM scheduled_tasks s
+		LEFT JOIN projects p ON p.id = s.project_id
+		WHERE s.webhook_token = ?`,
+		token,
+	)
+	if err := scanScheduledTask(&t, row.Scan); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// RegenerateWebhookToken issues a fresh token for a webhook task, invalidating
+// the old URL. Returns the new token.
+func RegenerateWebhookToken(taskID int64) (string, error) {
+	token, err := GenerateWebhookToken()
+	if err != nil {
+		return "", err
+	}
+	if _, err := store.WriteExec(
+		"UPDATE scheduled_tasks SET webhook_token = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		token, taskID,
+	); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// TriggerTaskWithWebhookContext starts one webhook-triggered run in the
+// background.
+//
+// Like the mail path it does NOT block: the HTTP caller is waiting for a quick
+// answer and a run takes minutes. It returns false when the task is already
+// running, so the endpoint can answer "busy" instead of silently dropping the
+// call.
+func (s *Scheduler) TriggerTaskWithWebhookContext(id int64, wc WebhookEventContext) bool {
+	if s.TasksDisabled() {
+		slog.Debug("webhook task suppressed: tasks are disabled", slog.Int64("task_id", id))
+		return true
+	}
+	task, err := GetTaskByID(id)
+	if err != nil {
+		slog.Warn("webhook task not found", slog.Int64("task_id", id), slog.String("err", err.Error()))
+		return true
+	}
+	if _, loaded := s.taskRunning.LoadOrStore(id, struct{}{}); loaded {
+		slog.Info("webhook task deferred: already running", slog.Int64("task_id", id))
+		return false
+	}
+	go s.executeTask(task, task.ProjectPath, "webhook", nil, nil, &wc)
+	return true
+}
