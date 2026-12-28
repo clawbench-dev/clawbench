@@ -1714,7 +1714,10 @@ watch(
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-6) var(--space-7);
+  /* Same left/right inset as every other meeting screen (the record detail's
+     cards spend --panel-body-pad): a card must not sit further in on one tab
+     than on another. */
+  padding: var(--panel-body-pad, var(--space-5, 10px));
   /* A floor on the height keeps the card from jumping when the body switches
      between "pick a source" and the (shorter) publishing view. */
   min-height: calc(210 * var(--dp));
@@ -2151,9 +2154,10 @@ watch(
 
 /* Full width on purpose: the meeting tabs are a workspace, and a centred
    760px column left the rest of a wide dock empty while the transcript and the
-   source tiles scrolled inside it. The panel's own padding is the only inset. */
+   source tiles scrolled inside it. The panel's own padding is the only inset —
+   and it is the shared one, matching the record detail's cards. */
 .live-panel__body.live-dialog {
-  padding: var(--space-6) var(--space-7);
+  padding: var(--panel-body-pad, var(--space-5, 10px));
   min-height: 0;
 }
 

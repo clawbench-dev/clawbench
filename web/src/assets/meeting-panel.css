@@ -54,8 +54,9 @@
 
 .meeting-header__spacer { flex: 1; }
 
-/* Scroll body under the header. List/detail spend the shared panel body inset;
-   the two form screens widen it with `.meeting-body--form`. */
+/* Scroll body under the header. Every meeting screen spends the shared panel
+   body inset — list, detail, the two form screens and the running meeting —
+   so a card sits on the same left/right edge whichever view you are on. */
 .meeting-body {
   flex: 1;
   min-height: 0;
@@ -66,10 +67,10 @@
   padding: var(--panel-body-pad, var(--space-5, 10px));
 }
 
-/* 创建会议 / 加入会议: a form page, roomier than the list and detail panes. */
+/* 创建会议 / 加入会议: a form page, a little tighter between rows, same inset. */
 .meeting-body--form {
   gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
+  padding: var(--panel-body-pad, var(--space-5, 10px));
 }
 
 /* Header icon button: one 26dp square, transparent, muted until hover.
