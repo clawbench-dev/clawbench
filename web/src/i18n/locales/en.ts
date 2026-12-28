@@ -2591,8 +2591,9 @@ export default {
       webhookCopy: 'Copy',
       webhookRegenerate: 'Regenerate',
       webhookUrlHint: 'Paste this URL into the sender: a POST to it fires this task. The token in the URL is the credential — keep it private; regenerating it invalidates the old URL immediately.',
-      webhookUrlPending: 'The webhook URL appears here after you save the task.',
-      webhookHint: 'Every POST starts one run: the request body is prepended to the prompt, and you can also use the webhookBody, webhookContentType and webhookReceivedAt placeholders in the prompt.',
+      webhookUrlPending: 'After you save the task, the URL is shown on the task detail page.',
+      webhookRegenerateFailed: 'Failed to regenerate the webhook URL',
+      webhookHint: "Every POST starts one run: the request body is prepended to the prompt, and you can also use the {'{{'}webhookBody{'}}'}, {'{{'}webhookContentType{'}}'} and {'{{'}webhookReceivedAt{'}}'} placeholders in the prompt.",
       mailAccount: 'Mailbox',
       mailAccountPlaceholder: 'Select a mailbox',
       mailAccountEmpty: 'No mailbox yet — add one in the Mail tab first',
@@ -2689,7 +2690,7 @@ export default {
       gateSection: 'Pre-run check',
       script: 'Gating script',
       scriptEnabled: 'Enable gating script',
-      scriptHint: 'The script runs before the agent: a scheduled task when its time comes, an email task after the sender / subject / body conditions pass, an event task after a subscribed event matches. The agent runs only when the script exits 0.',
+      scriptHint: 'The script runs before the agent: a scheduled task when its time comes, an email task after the sender / subject / body conditions pass, an event task after a subscribed event matches, a webhook task after a request arrives. The agent runs only when the script exits 0.',
       // The full explanation lives in the dedicated guide panels (below); the
       // placeholder stays a one-liner. The tokens themselves are built in the
       // component from plain strings, so no i18n brace escaping is needed here.
@@ -2700,7 +2701,7 @@ export default {
       // The opposite direction: what the script can read. Collapsed by default.
       scriptContextTitle: 'What the script can read ({n})',
       scriptContextIntro: 'These arrive as environment variables; read them in the script as $CLAWBENCH_...',
-      scriptContextStdin: 'The text this trigger is about (mail body / event description or comment) arrives on stdin; read it with cat.',
+      scriptContextStdin: 'The text this trigger is about (mail body / event description or comment / webhook request body) arrives on stdin; read it with cat.',
       scriptVarTrigger: 'Trigger kind: cron / email / event / webhook',
       scriptVarTaskId: 'Task id',
       scriptVarTaskName: 'Task name',

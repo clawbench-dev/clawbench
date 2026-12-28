@@ -147,7 +147,7 @@ type rawExecution struct {
 type executionSummary struct {
 	ID           int64  `json:"id" jsonschema:"执行记录 id"`
 	Status       string `json:"status" jsonschema:"运行状态：running / success / failed / cancelled / skipped"`
-	TriggerType  string `json:"trigger_type" jsonschema:"触发来源：auto / manual"`
+	TriggerType  string `json:"trigger_type" jsonschema:"触发来源：auto / manual / webhook"`
 	CreatedAt    string `json:"created_at" jsonschema:"开始时间"`
 	SessionID    string `json:"session_id,omitempty" jsonschema:"这次执行对应的会话 id"`
 	EventSummary string `json:"event_summary,omitempty" jsonschema:"触发它的仓库事件"`
@@ -208,7 +208,7 @@ func toolsTask(srv *mcp.Server, gw *Gateway) {
 func registerListTasks(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name:        "list_tasks",
-		Description: "列出当前项目的定时任务（cron / event / email），返回精简字段。",
+		Description: "列出当前项目的定时任务（cron / event / email / webhook），返回精简字段。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listTasksArgs) (*mcp.CallToolResult, any, error) {
 		var resp struct {
 			Tasks     []rawTask `json:"tasks"`
@@ -280,7 +280,7 @@ func registerCreateTask(srv *mcp.Server, gw *Gateway) {
 	example := cardkit.FormatExample(builtinTaskCardSpec())
 	addTool(srv, &mcp.Tool{
 		Name: "create_task",
-		Description: "新建一个定时任务（cron / event / email）。\n" +
+		Description: "新建一个定时任务（cron / event / email / webhook）。\n" +
 			"- event：创建前必须先调用 get_forge_binding；未绑定仓库的事件任务永远不会触发，此时让用户先绑定而不是创建一个不跑的任务。事件任务忽略 repeat_mode / max_runs。\n" +
 			"- cron：不要建 `* * * * *` 这类极高频任务，除非用户确认。\n" +
 			"- email：只对配置之后新到的邮件生效。\n" +
@@ -342,7 +342,7 @@ type updateTaskArgs struct {
 	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行专家 id；空串视为不修改"`
 	Prompt        *string `json:"prompt,omitempty" jsonschema:"新的提示词；空串视为不修改"`
 	CronExpr      *string `json:"cron_expr,omitempty" jsonschema:"新的 5 段式 cron 表达式；空串视为不修改"`
-	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email；空串视为不修改"`
+	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email / webhook；空串视为不修改"`
 	EventTypes    *string `json:"event_types,omitempty" jsonschema:"新的逗号分隔仓库事件；空串视为不修改（不能借此取消全部订阅）"`
 	RepeatMode    *string `json:"repeat_mode,omitempty" jsonschema:"新的重复模式：once / limited / unlimited；空串视为不修改"`
 	MaxRuns       *int    `json:"max_runs,omitempty" jsonschema:"新的最大执行次数；不传视为不修改"`

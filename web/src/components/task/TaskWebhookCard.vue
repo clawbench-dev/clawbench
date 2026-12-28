@@ -15,8 +15,12 @@
 
     <div class="overview-row">
       <div class="overview-label">{{ t('task.webhook.url') }}</div>
-      <div class="overview-value webhook-url-value">
-        <code class="webhook-url">{{ webhookUrl }}</code>
+      <div class="overview-value">
+        <!-- Every address the server is reachable on (same widget the share
+             dialogs use): the browser's own origin is often localhost, which
+             the sender cannot reach. -->
+        <ShareAddressList v-if="links.length" :links="links" />
+        <span v-else class="muted">—</span>
       </div>
     </div>
     <div class="overview-row">
@@ -35,9 +39,11 @@
  * from each other: almost no field is shared. A cron card here would show an
  * empty schedule and "next run: none", neither of which describes the task.
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Webhook } from 'lucide-vue-next'
+import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import { buildShareLinks, type ShareLink } from '@/composables/useShareLinks'
 import '@/assets/task-overview-card.css'
 
 const props = defineProps<{ task: Record<string, unknown> }>()
@@ -45,12 +51,19 @@ const { t } = useI18n()
 
 const paused = computed(() => (props.task.status as string) === 'paused')
 
-const webhookUrl = computed(() => {
-  const token = (props.task.webhookToken as string) || ''
-  if (!token) return '—'
-  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
-  return `${origin}/api/webhook/tasks/${token}`
-})
+const links = ref<ShareLink[]>([])
+
+watch(
+  () => props.task.webhookToken as string,
+  async (token) => {
+    if (!token) {
+      links.value = []
+      return
+    }
+    links.value = await buildShareLinks(`/api/webhook/tasks/${token}`)
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>
@@ -58,12 +71,6 @@ const webhookUrl = computed(() => {
   font-size: var(--font-size-xs, 11px);
   line-height: 1.6;
   color: var(--text-hint);
-}
-.webhook-url {
-  display: block;
-  word-break: break-all;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs, 11px);
 }
 .webhook-paused-note {
   display: flex;

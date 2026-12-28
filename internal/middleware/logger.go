@@ -85,6 +85,17 @@ func redactPathToken(path string) string {
 		return "/share/" + maskToken(token) + tailSuffix(tail, hasTail)
 	}
 
+	// Webhook receiver: /api/webhook/tasks/{token}. The token is the task's
+	// sole credential (it lets anyone trigger a run in the project directory),
+	// so it must never reach a log line.
+	if rest, ok := strings.CutPrefix(path, "/api/webhook/tasks/"); ok {
+		token, tail, hasTail := strings.Cut(rest, "/")
+		if token == "" {
+			return path
+		}
+		return "/api/webhook/tasks/" + maskToken(token) + tailSuffix(tail, hasTail)
+	}
+
 	return path
 }
 

@@ -46,6 +46,10 @@ const i18n = createI18n({
           eventPausedNote: 'This task is disabled, so no event will trigger a run',
         },
         form: {
+          triggerMode: 'Trigger',
+          triggerEvent: 'Event',
+          triggerEmail: 'Email',
+          triggerWebhook: 'Webhook',
           eventTypes: 'Events to watch',
           eventTypesNone: 'No events configured',
           eventKindIssue: 'Issues',
@@ -83,6 +87,7 @@ function mountCard(props: Record<string, unknown> = {}) {
         ChevronRight: LucideStub,
         Clock: LucideStub,
         Zap: LucideStub,
+        Webhook: LucideStub,
       },
     },
   })
@@ -136,6 +141,38 @@ describe('TaskChatCard', () => {
       const wrapper = mountCard({ task: cronTask })
       expect(wrapper.findAll('.stask-chip')).toHaveLength(0)
       expect(wrapper.text()).not.toContain('Events to watch')
+    })
+  })
+
+  describe('webhook tasks', () => {
+    const webhookTask = {
+      id: 51,
+      name: 'From hook',
+      status: 'active',
+      triggerMode: 'webhook',
+      cronExpr: '',
+      agentId: 'a1',
+      repeatMode: 'unlimited',
+      maxRuns: 0,
+      runCount: 0,
+      prompt: 'Handle the request',
+      lastRunAt: '',
+      nextRunAt: '',
+    }
+
+    it('shows the trigger kind instead of a blank schedule', () => {
+      const wrapper = mountCard({ task: webhookTask })
+      const rows = wrapper.findAll('.stask-row').map(r => r.text())
+      expect(rows.some(r => r.includes('Trigger'))).toBe(true)
+      expect(rows.some(r => r.includes('Webhook'))).toBe(true)
+      // A webhook task has no schedule and its repeat mode is inert.
+      expect(rows.some(r => r.includes('Frequency'))).toBe(false)
+      expect(rows.some(r => r.includes('Next run'))).toBe(false)
+    })
+
+    it('carries the webhook accent class', () => {
+      expect(mountCard({ task: webhookTask }).classes()).toContain('is-webhook')
+      expect(mountCard({ task: webhookTask }).classes()).not.toContain('is-event')
     })
   })
 

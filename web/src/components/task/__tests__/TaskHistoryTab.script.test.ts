@@ -89,6 +89,25 @@ afterEach(() => {
   mockCancelExecution.mockClear()
 })
 
+describe('TaskHistoryTab trigger type label', () => {
+  it('labels a webhook-triggered run as Webhook, not auto', () => {
+    const w = mountWith([
+      {
+        id: 21,
+        status: 'completed',
+        createdAt: '2026-08-23T02:00:00Z',
+        sessionId: 'sess-1',
+        content: '',
+        preview: 'done',
+        isUnread: false,
+        triggerType: 'webhook',
+      },
+    ])
+    expect(w.find('.exec-trigger-type').text()).toBe('task.exec.webhook')
+    expect(w.find('.exec-trigger-type').text()).not.toBe('task.exec.auto')
+  })
+})
+
 describe('TaskHistoryTab skipped execution', () => {
   it('shows the skipped badge instead of "no text output"', () => {
     // A skip produced no AI output by design, so the row must say so rather

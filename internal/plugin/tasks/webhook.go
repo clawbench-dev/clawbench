@@ -35,11 +35,6 @@ func ServeTaskWebhook(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	// The feature gate does not run in front of public routes, so the tasks
-	// master switch is checked here: a disabled feature must not start runs.
-	if rejectIfTasksDisabled(w, r) {
-		return
-	}
 	token := strings.TrimPrefix(r.URL.Path, webhookPathPrefix)
 	token = strings.TrimRight(token, "/")
 	if token == "" || strings.Contains(token, "/") {
@@ -47,9 +42,16 @@ func ServeTaskWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Token first, feature switch after: an unknown token must always answer
+	// 404, never reveal whether the tasks feature is on (same order the share
+	// endpoints use). The feature gate does not run in front of public routes,
+	// so the master switch is checked here.
 	task, err := service.GetTaskByWebhookToken(token)
 	if err != nil || task.TriggerMode != model.TriggerModeWebhook {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	if rejectIfTasksDisabled(w, r) {
 		return
 	}
 	if task.Status != "active" {
@@ -69,8 +71,14 @@ func ServeTaskWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wc := service.NewWebhookBodyContext(r.Header.Get("Content-Type"), body, time.Now())
-	if !service.GlobalScheduler.TriggerTaskWithWebhookContext(task.ID, wc) {
+	switch service.GlobalScheduler.TriggerTaskWithWebhookContext(task.ID, wc) {
+	case service.WebhookTriggerBusy:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusTooManyRequests, "TaskWebhookBusy")
+		return
+	case service.WebhookTriggerDropped:
+		// The task disappeared (or the switch went off) between the lookup and
+		// the trigger: say so instead of reporting a run that never started.
+		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "taskId": task.ID})

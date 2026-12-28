@@ -40,6 +40,7 @@ vi.mock('lucide-vue-next', () => {
     Zap: stub('Zap'),
     // Rendered by the expanded row's execution detail.
     MessageSquare: stub('MessageSquare'),
+    Webhook: stub('Webhook'),
   }
 })
 
@@ -162,6 +163,26 @@ describe('TaskListPage — trigger-type distinction', () => {
     const badge = wrapper.find('.task-trigger-badge')
     expect(badge.classes()).toContain('is-cron')
     expect(badge.classes()).not.toContain('is-event')
+  })
+
+  it('badges a webhook task with its own colour and no schedule line', async () => {
+    const wrapper = await mountWith([
+      makeTask({ id: 1, triggerMode: 'webhook', cronExpr: '' }),
+    ])
+
+    const badge = wrapper.find('.task-trigger-badge')
+    expect(badge.classes()).toContain('is-webhook')
+    expect(badge.text()).toBe('task.form.triggerWebhook')
+
+    // No cron / repeat line: a webhook task has no schedule and its repeat
+    // mode is inert, exactly like an event or email task.
+    expect(wrapper.find('.task-item-meta').exists()).toBe(false)
+
+    // The summary line names the trigger with the webhook icon, not a clock.
+    const summary = wrapper.find('.task-item-next')
+    expect(summary.findComponent({ name: 'Webhook' }).exists()).toBe(true)
+    expect(summary.findComponent({ name: 'Clock' }).exists()).toBe(false)
+    expect(summary.text()).toContain('task.form.triggerWebhook')
   })
 
   // The regression this guards: a Clock was rendered unconditionally on the

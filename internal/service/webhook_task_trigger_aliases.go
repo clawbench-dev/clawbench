@@ -19,6 +19,21 @@ import (
 // that caused it.
 type WebhookEventContext = webhooktask.EventContext
 
+// WebhookTriggerOutcome is what a webhook call did, so the HTTP layer can answer
+// honestly instead of reporting success for a run that never started.
+type WebhookTriggerOutcome int
+
+const (
+	// WebhookTriggered means a run was started (or queued) for the task.
+	WebhookTriggered WebhookTriggerOutcome = iota
+	// WebhookTriggerBusy means the task already has a run in flight; the caller
+	// may retry (the endpoint answers 429).
+	WebhookTriggerBusy
+	// WebhookTriggerDropped means nothing was started and retrying will not
+	// help: the task vanished, or the tasks master switch is off.
+	WebhookTriggerDropped
+)
+
 // RenderWebhookEventContext renders the block prepended to the task prompt.
 func RenderWebhookEventContext(wc WebhookEventContext) string {
 	return webhooktask.RenderEventContext(wc)

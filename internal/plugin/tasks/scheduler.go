@@ -471,8 +471,12 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			// a real one. Refuse instead of producing it.
 			// Same reasoning for a webhook task: its prompt is written against
 			// the request body injected at trigger time.
-			if task.IsEventTriggered() || task.IsWebhookTriggered() {
+			if task.IsEventTriggered() {
 				httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "TaskEventTriggerUnsupported")
+				return
+			}
+			if task.IsWebhookTriggered() {
+				httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "TaskWebhookTriggerUnsupported")
 				return
 			}
 			if err := service.GlobalScheduler.TriggerTask(taskID); err != nil {
@@ -605,7 +609,20 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		// switching modes leaves the other mode's fields untouched so a user can
 		// switch back without retyping (validated below).
 		if req.TriggerMode != "" {
+			prevMode := task.TriggerMode
 			task.TriggerMode = req.TriggerMode
+			// Re-entering webhook mode mints a fresh token: the old one may have
+			// been leaked (that is why the user switched away), and reviving it
+			// would make the old URL work again. Staying in webhook mode keeps
+			// the token so a prompt edit does not break the sender's config.
+			if req.TriggerMode == "webhook" && prevMode != "webhook" {
+				token, terr := service.GenerateWebhookToken()
+				if terr != nil {
+					model.WriteError(w, model.Internal(fmt.Errorf("failed to update task: %w", terr)))
+					return
+				}
+				task.WebhookToken = token
+			}
 		}
 		if req.EventTypes != "" {
 			task.EventTypes = req.EventTypes
@@ -713,9 +730,9 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			}
 		}
 
-		// Switching an existing task into webhook mode needs a token: the URL is
-		// the task's only address, and an empty one would make the endpoint
-		// unreachable while the task looked configured.
+		// A webhook task must always carry a token: the URL is its only address,
+		// and an empty one would make the endpoint unreachable while the task
+		// looked configured. Normally the mode switch above already minted one.
 		if task.TriggerMode == model.TriggerModeWebhook && strings.TrimSpace(task.WebhookToken) == "" {
 			token, terr := service.GenerateWebhookToken()
 			if terr != nil {

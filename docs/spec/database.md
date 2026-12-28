@@ -202,6 +202,8 @@ UNIQUE：`(message_id)`
 | mail_has_attachment | INTEGER | NOT NULL | `0` | 是否要求带附件 |
 | webhook_token | TEXT | NOT NULL | `''` | Webhook 触发令牌（`/api/webhook/tasks/{token}` 的凭证），仅 webhook 模式使用 |
 
+索引：`idx_tasks_project(project_id, created_at DESC)`、`idx_tasks_webhook_token(webhook_token) WHERE webhook_token <> ''`（公开 webhook 接口按令牌查任务）
+
 索引：`idx_tasks_project(project_id, created_at DESC)`
 
 ### mail_task_triggers（邮件触发的去重台账）

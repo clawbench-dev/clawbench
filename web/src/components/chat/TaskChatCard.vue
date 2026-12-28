@@ -263,6 +263,13 @@ function statusLabelOf(task: Record<string, unknown>) { return statusLabel(task 
   }
 }
 
+/* Header strip follows the same accent as the border, matching .is-event. */
+.scheduled-task-card.is-webhook .stask-header {
+  background: color-mix(in srgb, var(--color-warning, #d97706) 12%, transparent);
+  color: var(--color-warning, #d97706);
+  border-bottom-color: color-mix(in srgb, var(--color-warning, #d97706) 15%, var(--border-color, #dee2e6));
+}
+
 .scheduled-task-card.deleted {
   opacity: var(--opacity-muted);
   border-color: var(--border-color, #dee2e6);

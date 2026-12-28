@@ -11821,10 +11821,14 @@ paths:
       responses:
         "200":
           description: 已触发（执行在后台进行）
+        "400":
+          description: 请求体读取失败（`InvalidRequestBody`）
         "404":
           description: 令牌不存在或任务已删除（`NotFound`）
         "409":
-          description: 任务已暂停（`TaskWebhookPaused`）或任务功能已关闭（`TasksDisabled`）
+          description: 任务已暂停或已完成（`TaskWebhookPaused`），或任务功能已关闭（`TasksDisabled`）
+        "413":
+          description: 请求体超过 1 MB（`TaskWebhookBodyTooLarge`）
         "429":
           description: 任务正在执行中（`TaskWebhookBusy`），稍后重试
 
@@ -11841,7 +11845,7 @@ paths:
       summary: 新建任务
       operationId: tasksCreate
       description: |
-        创建任务。三种触发模式由 `trigger_mode` 决定：
+        创建任务。四种触发模式由 `trigger_mode` 决定：
 
         - `cron`（默认）：由 `cron_expr` 驱动，必填。
         - `event`：由 Forge（GitHub/GitLab）事件驱动，不需要 `cron_expr`，
@@ -11962,7 +11966,7 @@ paths:
                 script:
                   type: string
                   description: |
-                    可选门控脚本（三种触发方式都支持），AI 调用前执行，工作目录为项目路径。
+                    可选门控脚本（四种触发方式都支持），AI 调用前执行，工作目录为项目路径。
                     定时任务到点先跑；邮件任务在账号 / 文件夹 / 子串 / 附件条件通过后跑；
                     事件任务在匹配到订阅的事件后跑。
                     退出码 0 放行并调用 AI；非 0 / 超时关闭门控，跳过本次 AI（不建会话、不发通知）。
@@ -12008,21 +12012,24 @@ paths:
       summary: 更新任务 / 删除执行记录
       description: |
         更新任务字段，并承载多种动作（`action`）：`update`、`pause`、`resume`、
-        `read`、`trigger`、`cancel`、`stop`、`deleteExecution`、`deleteAllExecutions`。
+        `read`、`trigger`、`cancel`、`stop`、`deleteExecution`、`deleteAllExecutions`、
+        `regenerateWebhookToken`（webhook 任务换一把令牌，旧地址立即失效）。
         `cancel` 按执行实例中止（需 `executionId`）；`stop` 是任务级中止，终止该任务
         当前所有运行中的执行，无需 `executionId`，且幂等（无运行中的执行时也返回成功）。
         删除执行记录走 `action: "deleteExecution"` + `executionId`（字符串）删除单条，
         或 `action: "deleteAllExecutions"` 清空该任务执行历史。
-        **注意**：`trigger`（手动立即执行一次）对 `trigger_mode=event` 的任务不适用，
-        返回 409 `TaskEventTriggerUnsupported`——事件任务的 prompt 依赖触发时注入的
-        事件上下文（标题、链接、作者等字段），手动执行没有事件可注入，只会跑出
-        字段未替换的无意义结果。事件任务需等待匹配的 Forge 事件触发。
+        **注意**：`trigger`（手动立即执行一次）对 `trigger_mode=event` 与
+        `trigger_mode=webhook` 的任务不适用：前者返回 409 `TaskEventTriggerUnsupported`，
+        后者返回 409 `TaskWebhookTriggerUnsupported`——它们的 prompt 依赖触发时注入的
+        上下文（事件字段 / 请求内容），手动执行没有内容可注入，只会跑出字段未替换的
+        无意义结果。事件任务需等待匹配的 Forge 事件触发；webhook 任务请往它的
+        Webhook 地址 POST。
         **注意**：子路径不会被父资源兜底。对 `/api/tasks/{id}/executions` 发 PUT
         返回 405，未知子路径（如 `/api/tasks/{id}/bogus`）返回 404，均不会更新任务。
 
-        任务功能关闭（`tasks.enabled=false`）时，`resume`、`trigger` 与完整更新
-        （`action=update` / 缺省）返回 `409` `TasksDisabled`；`read`、`pause`、`cancel`、
-        `stop`、`deleteExecution`、`deleteAllExecutions` 仍可用（查看与清理）。
+        任务功能关闭（`tasks.enabled=false`）时，`resume`、`trigger`、`regenerateWebhookToken`
+        与完整更新（`action=update` / 缺省）返回 `409` `TasksDisabled`；`read`、`pause`、
+        `cancel`、`stop`、`deleteExecution`、`deleteAllExecutions` 仍可用（查看与清理）。
       operationId: taskUpdate
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -12042,7 +12049,7 @@ paths:
                 script:
                   type: string
                   description: |
-                    可选门控脚本（三种触发方式都支持）。`action=update` 时生效。
+                    可选门控脚本（四种触发方式都支持）。`action=update` 时生效。
                     退出码 0 放行 AI，非 0 / 超时跳过 AI；脚本结果可在提示词中以模板变量引用。
                     触发信息以 `CLAWBENCH_*` 环境变量传入，正文走标准输入。
                     **省略该字段表示保持不变**（与 `name` / `prompt` 等一致的部分更新语义）；

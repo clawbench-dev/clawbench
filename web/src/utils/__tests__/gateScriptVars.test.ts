@@ -33,6 +33,18 @@ describe('gateScriptVars', () => {
         expect(cron).not.toContain('CLAWBENCH_EVENT_TYPE')
     })
 
+    it('scopes webhook variables to webhook mode', () => {
+        const webhook = gateScriptVarsFor('webhook').map((v) => v.name)
+        expect(webhook).toContain('CLAWBENCH_WEBHOOK_CONTENT_TYPE')
+        expect(webhook).toContain('CLAWBENCH_WEBHOOK_RECEIVED_AT')
+        expect(webhook).toContain('CLAWBENCH_TRIGGER')
+        expect(webhook).not.toContain('CLAWBENCH_MAIL_SUBJECT')
+        expect(webhook).not.toContain('CLAWBENCH_EVENT_TYPE')
+
+        const cron = gateScriptVarsFor('cron').map((v) => v.name)
+        expect(cron).not.toContain('CLAWBENCH_WEBHOOK_CONTENT_TYPE')
+    })
+
     it('falls back to the common set for an unknown mode', () => {
         // The backend derives the trigger from the task's mode and falls back
         // to cron; the form must show the same set rather than nothing.

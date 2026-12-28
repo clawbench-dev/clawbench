@@ -159,15 +159,24 @@
           <div class="form-group">
             <label class="form-label">{{ t('task.form.webhookUrl') }}</label>
             <template v-if="form.webhookToken">
-              <div class="webhook-url-row">
-                <input class="form-input webhook-url-input" type="text" readonly :value="webhookUrl" @focus="selectWebhookUrl" />
-                <button type="button" class="preset-btn" :title="t('task.form.webhookCopy')" @click="copyWebhookUrl">
-                  {{ t('task.form.webhookCopy') }}
-                </button>
-                <button type="button" class="preset-btn" :title="t('task.form.webhookRegenerate')" @click="regenerateWebhookToken">
-                  {{ t('task.form.webhookRegenerate') }}
-                </button>
-              </div>
+              <!-- Every address the server is reachable on, same widget the
+                   share dialogs use: copying the browser's own origin (often
+                   localhost) gives the sender a URL it cannot reach. -->
+              <ShareAddressList :links="webhookLinks">
+                <template #trailing>
+                  <button
+                    type="button"
+                    class="webhook-regen-btn"
+                    :title="t('task.form.webhookRegenerate')"
+                    :aria-label="t('task.form.webhookRegenerate')"
+                    :disabled="regenerating"
+                    @click="regenerateWebhookToken"
+                  >
+                    <LoadingIndicator v-if="regenerating" size="sm" inline />
+                    <RefreshCw v-else :size="14" />
+                  </button>
+                </template>
+              </ShareAddressList>
               <div class="form-hint">{{ t('task.form.webhookUrlHint') }}</div>
             </template>
             <div v-else class="form-hint">{{ t('task.form.webhookUrlPending') }}</div>
@@ -494,7 +503,7 @@
 import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronDown, GitBranch, Info, Save } from 'lucide-vue-next'
+import { AlertTriangle, ChevronDown, GitBranch, Info, RefreshCw, Save } from 'lucide-vue-next'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import TaskBreadcrumb from '@/components/task/TaskBreadcrumb.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -510,13 +519,18 @@ import { useForgeBinding } from '@/composables/useForgeBinding'
 import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, splitEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
 import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEventContextVars'
 import { gateScriptVarsFor } from '@/utils/gateScriptVars'
-import { copyText } from '@/utils/clipboard.ts'
 import { humanizeCron } from '@/utils/format.ts'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import SwitchControl from '@/components/common/SwitchControl.vue'
+import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import { buildShareLinks } from '@/composables/useShareLinks'
+import { useTaskTab } from '@/composables/useTaskTab'
+import { useToast } from '@/composables/useToast'
 
 const { t, locale } = useI18n()
+const { loadTasks } = useTaskTab()
+const toast = useToast()
 
 const props = defineProps({
   mode: { type: String, default: 'create' },  // 'create' | 'edit'
@@ -727,31 +741,41 @@ watch(
 )
 
 // ── Webhook trigger configuration ──
-// The token is generated server-side on create. The URL is built from the
-// browser's own origin so it always matches the address the caller must use.
-const webhookUrl = computed(() => {
-  const token = form.value.webhookToken
-  if (!token) return ''
-  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
-  return `${origin}/api/webhook/tasks/${token}`
-})
+// The token is generated server-side on create. The URL list is built by the
+// shared share-address helper (every reachable address, browser origin first),
+// so a URL copied on a localhost tab is not the only one offered.
+const webhookLinks = ref([])
+const regenerating = ref(false)
 
-function selectWebhookUrl(event) {
-  event?.target?.select?.()
-}
-
-function copyWebhookUrl() {
-  if (webhookUrl.value) copyText(webhookUrl.value)
-}
+watch(
+  () => form.value.webhookToken,
+  async (token) => {
+    if (!token) {
+      webhookLinks.value = []
+      return
+    }
+    webhookLinks.value = await buildShareLinks(`/api/webhook/tasks/${token}`)
+  },
+  { immediate: true },
+)
 
 async function regenerateWebhookToken() {
-  if (!form.value.id) return
+  if (!form.value.id || regenerating.value) return
+  regenerating.value = true
   try {
     const res = await apiPut(`/api/tasks/${form.value.id}`, { action: 'regenerateWebhookToken' })
     const token = res?.webhookToken
-    if (token) form.value.webhookToken = token
+    if (token) {
+      form.value.webhookToken = token
+      // The detail card reads the task from the store; refresh it so the new
+      // URL shows up there too (the old one is dead the moment it rotates).
+      await loadTasks()
+    }
   } catch (e) {
     appLog.w('TaskForm', 'regenerate webhook token failed', e)
+    toast.show(t('task.form.webhookRegenerateFailed'), { icon: 'warning', type: 'error' })
+  } finally {
+    regenerating.value = false
   }
 }
 
@@ -1395,17 +1419,25 @@ onMounted(() => {
 }
 
 /* Preset buttons */
-.webhook-url-row {
-  display: flex;
+.webhook-regen-btn {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--text-secondary, #666);
+  cursor: pointer;
 }
-.webhook-url-input {
-  flex: 1;
-  min-width: 200px;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs, 11px);
+.webhook-regen-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary, #eef1f4);
+  color: var(--accent-color, #0066cc);
+}
+.webhook-regen-btn:disabled {
+  opacity: var(--opacity-muted, 0.5);
+  cursor: not-allowed;
 }
 
 .preset-buttons {

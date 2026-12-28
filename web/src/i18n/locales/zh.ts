@@ -2613,8 +2613,9 @@ export default {
       webhookCopy: '复制',
       webhookRegenerate: '重新生成',
       webhookUrlHint: '把这个地址填到发送方，往它 POST 就会触发本任务。地址里的令牌就是凭证，别外泄；重新生成后旧地址立即失效。',
-      webhookUrlPending: '保存任务后这里会显示 Webhook 地址。',
-      webhookHint: '每次 POST 都会触发一次执行：请求内容自动前置到提示词之前，提示词里也可以用 webhookBody、webhookContentType、webhookReceivedAt 占位符。',
+      webhookUrlPending: '保存任务后，地址会显示在任务详情页。',
+      webhookRegenerateFailed: '重新生成 Webhook 地址失败',
+      webhookHint: "每次 POST 都会触发一次执行：请求内容自动前置到提示词之前，提示词里也可以用 {'{{'}webhookBody{'}}'}、{'{{'}webhookContentType{'}}'}、{'{{'}webhookReceivedAt{'}}'} 占位符。",
       mailAccount: '邮箱账号',
       mailAccountPlaceholder: '请选择邮箱',
       mailAccountEmpty: '还没有配置邮箱，先到「邮件」页签添加一个',
@@ -2709,7 +2710,7 @@ export default {
       gateSection: '执行前检查',
       script: '门控脚本',
       scriptEnabled: '启用门控脚本',
-      scriptHint: '脚本在专家执行前运行：定时任务到点先跑，邮件任务在发件人 / 主题 / 正文条件通过后跑，事件任务在匹配到订阅的事件后跑。退出码 0 才会执行专家。',
+      scriptHint: '脚本在专家执行前运行：定时任务到点先跑，邮件任务在发件人 / 主题 / 正文条件通过后跑，事件任务在匹配到订阅的事件后跑，Webhook 任务在收到请求后跑。退出码 0 才会执行专家。',
       // The full explanation lives in the dedicated guide panels (below); the
       // placeholder stays a one-liner. The tokens themselves are built in the
       // component from plain strings, so no i18n brace escaping is needed here.
@@ -2720,7 +2721,7 @@ export default {
       // The opposite direction: what the script can read. Collapsed by default.
       scriptContextTitle: '脚本能读到的触发信息（{n} 项）',
       scriptContextIntro: '这些值以环境变量传入，脚本里可以直接用 $CLAWBENCH_... 读取。',
-      scriptContextStdin: '本次触发的正文（邮件正文 / 事件描述或评论）通过标准输入传入，脚本里用 cat 读取。',
+      scriptContextStdin: '本次触发的正文（邮件正文 / 事件描述或评论 / Webhook 请求体）通过标准输入传入，脚本里用 cat 读取。',
       scriptVarTrigger: '触发方式：cron / email / event / webhook',
       scriptVarTaskId: '任务 id',
       scriptVarTaskName: '任务名称',
