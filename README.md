@@ -13,7 +13,7 @@
 
 ## Kimi Code
 
-本版本使用 Kimi Code 的 ACP 入口 `kimi acp`。本地已验证 ACP 初始化、新建会话，以及模式、思考档位和模型配置的读取。Kimi Code 2.11.1 的配置根目录由 `KIMI_CODE_HOME` 控制。当前本地实际发起模型 prompt 仍返回 `Connection error`，所以 Kimi 的完整委派模型调用还没有宣告通过。
+本版本使用 Kimi Code 的 ACP 入口 `kimi acp`。本地已验证 ACP 初始化、新建会话，以及模式、思考档位和模型配置的读取。Kimi Code 2.11.1 的配置根目录由 `KIMI_CODE_HOME` 控制。在当前 HTTPS 证书环境下，Windows 用户环境需要保留 `NODE_OPTIONS=--use-system-ca`。设置后已完成真实的 `session/new → session/prompt` 测试，委派提示收到正常的 `end_turn` 和文本回传。
 
 ## 代码来源
 

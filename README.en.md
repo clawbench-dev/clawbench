@@ -13,7 +13,7 @@ This is a personal build based on the [ClawBench upstream repository](https://gi
 
 ## Kimi Code
 
-This build uses Kimi Code through `kimi acp`. ClawBench has been verified to initialize ACP, create sessions, read modes, thinking levels, model lists, and commands, and receive content streams. Kimi Code 2.11.1 uses `KIMI_CODE_HOME` as its configuration root.
+This build uses Kimi Code through `kimi acp`. ClawBench has been verified to initialize ACP, create sessions, read modes, thinking levels, model lists, and commands, and receive content streams. Kimi Code 2.11.1 uses `KIMI_CODE_HOME` as its configuration root. In the current HTTPS certificate setup, the Windows user environment must retain `NODE_OPTIONS=--use-system-ca`. With that setting, a real `session/new → session/prompt` delegation probe completed with `end_turn` and streamed text.
 
 ## Repositories
 
