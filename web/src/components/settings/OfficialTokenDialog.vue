@@ -9,7 +9,14 @@
        One shell, two views: the backend list (create only) and the form. The
        list is built from the server catalogue, so a backend that starts
        accepting tokens shows up without a client change. -->
-  <BottomSheet :open="open" :title="title" auto @close="close">
+  <BottomSheet
+    :open="open"
+    :title="title"
+    auto
+    :back-event="canGoBack ? 'back' : undefined"
+    @close="close"
+    @back="view = 'pick'"
+  >
     <template #header>
       <button
         v-if="canGoBack"

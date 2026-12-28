@@ -523,6 +523,7 @@ import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import {
   claimBrowser,
   installBrowserListeners,
@@ -1269,25 +1270,7 @@ function onPanelKeydown(e: KeyboardEvent): void {
     // 清浏览数据的确认框 / 列表弹窗开着时，Escape 归它们各自那一层
     // （全站的确认框 / ModalDialog 自己的 escapeStack），这里不再多关一层。
     if (confirmOpen.value || listKind.value) return
-    if (findOpen.value) {
-      e.preventDefault()
-      closeFind()
-      return
-    }
-    if (tabSwitcherOpen.value) {
-      e.preventDefault()
-      closeTabSwitcher()
-      return
-    }
-    if (menuOpen.value) {
-      e.preventDefault()
-      closeMenu()
-      return
-    }
-    if (tabSearchOpen.value) {
-      e.preventDefault()
-      closeTabSearch()
-    }
+    if (closeTopmostPanelOverlay()) e.preventDefault()
   }
 }
 
@@ -1488,6 +1471,49 @@ function closeTabSearch(): void {
   tabFilter.value = ''
 }
 
+/**
+ * The panel's own overlays, topmost first — one order for both the Escape key
+ * and the platform back press (edge swipe / Android back).
+ *
+ * The Android shell's browser already peels these in exactly this order
+ * (BrowserActivity#onBackPressed); the web panel only wired the keyboard, so a
+ * back press inside the tab switcher or the menu fell through to "swipe again
+ * to exit the app".
+ */
+function hasPanelOverlay(): boolean {
+  return !!(findOpen.value || tabSwitcherOpen.value || menuOpen.value || tabSearchOpen.value)
+}
+
+function closeTopmostPanelOverlay(): boolean {
+  if (findOpen.value) {
+    closeFind()
+    return true
+  }
+  if (tabSwitcherOpen.value) {
+    closeTabSwitcher()
+    return true
+  }
+  if (menuOpen.value) {
+    closeMenu()
+    return true
+  }
+  if (tabSearchOpen.value) {
+    closeTabSearch()
+    return true
+  }
+  return false
+}
+
+// Registered at mount (not on open) like the other in-flow overlays, so it sits
+// in the `inFlow` tier: below any drawer, above the page-level handlers. The
+// predicate is pure — Android reads the verdict synchronously.
+const unregisterPanelOverlayBack = registerBackHandler({
+  id: 'browser-panel-overlay',
+  canGoBack: () => !!props.active && hasPanelOverlay(),
+  goBack: () => { closeTopmostPanelOverlay() },
+  tier: 'inFlow',
+})
+
 let uninstallListeners: (() => void) | null = null
 
 let uninstallAndroidResultHook: (() => void) | null = null
@@ -1674,6 +1700,7 @@ function openParkedUrl(): void {
 }
 
 onBeforeUnmount(() => {
+  unregisterPanelOverlayBack()
   document.removeEventListener('keydown', onPanelKeydown)
   window.removeEventListener('clawbench-reconnect', onReconnectClaim)
   window.removeEventListener('pagehide', onPageHide)

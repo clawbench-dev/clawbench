@@ -641,6 +641,7 @@ import UploadProgressBar from '@/components/common/UploadProgressBar.vue'
 import AttachmentPicker from '@/components/attach/AttachmentPicker.vue'
 import KBDocumentDrawer from '@/components/kb/KBDocumentDrawer.vue'
 import { useDialog } from '@/composables/useDialog'
+import { usePanelBack } from '@/composables/useBackHandler'
 import {
   useKnowledgeBase,
   type KBCollection,
@@ -1037,6 +1038,25 @@ const split = computed(() => {
   // so tests and the first desktop frame behave like a wide panel.
   const width = panelWidth.value || (isWideScreen.value ? 900 : 0)
   return width >= SPLIT_MIN_PANEL * uiScale.value
+})
+
+/**
+ * Back on a narrow panel: leave the detail pane, or the search results layer
+ * above it, before anything else happens.
+ *
+ * The `.kb-back` button (and the search "close" link) have always been there —
+ * this is the same action wired to the edge swipe / Android back key, which
+ * had no handler at all: a press inside a collection fell through to "swipe
+ * again to exit the app". In split mode both panes are on screen, so there is
+ * nothing to go back to and the panel must stay out of the way.
+ */
+usePanelBack('kb', {
+  active: () => !!props.active && !split.value,
+  canGoBack: () => searchActive.value || selectedId.value != null,
+  goBack: () => {
+    if (searchActive.value) clearSearch()
+    else backToCollections()
+  },
 })
 
 const splitRatio = ref(clampSplitRatio(readPanelState('kbSplitRatio')))

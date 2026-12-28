@@ -1293,3 +1293,50 @@ describe('site icons in the list dialog', () => {
       .toBe('https://again.test/favicon.ico')
   })
 })
+
+describe('platform back press (edge swipe / Android back)', () => {
+  it('closes the panel overlays in the same order as Escape', async () => {
+    const { handleBackNavigation, _resetHandlers } = await import('@/composables/useBackHandler')
+    _resetHandlers()
+    const wrapper = await mountPanelWithPage('https://back.test/')
+    await nextTick()
+
+    // 打开「更多」菜单（打开标签切换器时菜单会自己先关掉，所以是两段）。
+    await openMenu(wrapper)
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(true)
+
+    // 第一次返回：关掉菜单。
+    expect(handleBackNavigation()).toBe(true)
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+
+    // 再打开标签切换器，返回同样能关掉它。
+    await openMenu(wrapper)
+    await wrapper.find('[data-action="menu-tabs"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-tab-switcher"]').exists()).toBe(true)
+    expect(handleBackNavigation()).toBe(true)
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-tab-switcher"]').exists()).toBe(false)
+
+    // 没有浮层了：返回键不再被面板吞掉。
+    expect(handleBackNavigation()).toBe(false)
+    _resetHandlers()
+  })
+
+  it('stays out of the way when the tab is not the visible one', async () => {
+    const { handleBackNavigation, _resetHandlers } = await import('@/composables/useBackHandler')
+    _resetHandlers()
+    const wrapper = mount(BrowserPanel, {
+      props: { active: false },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    await nextTick()
+    await openMenu(wrapper)
+
+    // 页签隐藏时常驻挂载仍在，但绝不能吞掉别的页签的返回。
+    expect(handleBackNavigation()).toBe(false)
+    _resetHandlers()
+  })
+})

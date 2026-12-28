@@ -57,6 +57,25 @@ export function registerSwitchTab(cb: (tab: string) => void) {
     switchTabCallback = cb
 }
 
+// Callback registered by App.vue to record the task panel as a jump origin.
+// A task execution opens a chat session, which on a narrow screen switches the
+// tab away from the task — without this the return target was never recorded
+// and Back fell through to "swipe again to exit the app".
+let recordTaskJumpCallback: (() => void) | null = null
+
+/** Register the jump-origin recorder from App.vue (see useOriginJump). */
+export function registerTaskJumpOrigin(cb: () => void) {
+    recordTaskJumpCallback = cb
+}
+
+/**
+ * Record the task panel as where the user came from, right before leaving it
+ * for a session. A no-op until App.vue has registered the callback.
+ */
+export function recordTaskJumpOrigin() {
+    recordTaskJumpCallback?.()
+}
+
 /** Reset all task tab navigation state (for project switch) */
 export function resetTaskTabState() {
     currentView.value = 'list'

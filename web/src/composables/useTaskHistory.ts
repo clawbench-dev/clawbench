@@ -3,11 +3,12 @@ import { apiGet, apiPut } from '@/utils/api'
 import { cancelExecution as cancelExecutionAction } from '@/utils/taskExecUtils.ts'
 import { useToast } from '@/composables/useToast.ts'
 import { useDialog } from '@/composables/useDialog.ts'
-import { useTaskTab } from '@/composables/useTaskTab.ts'
+import { useTaskTab, recordTaskJumpOrigin } from '@/composables/useTaskTab.ts'
 import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { gt } from '@/composables/useLocale'
 import { appLog } from '@/utils/appLog'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
 
 const TAG = 'TaskHistory'
 
@@ -52,6 +53,7 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
   const dialog = useDialog()
   const { loadTasks } = useTaskTab()
   const identity = useSessionIdentity()
+  const { isWideScreen } = useWideScreenLayout()
 
   const chatRender = useChatRender({ messages: ref([]), theme: ref('light'), currentSessionId: ref('') })
 
@@ -410,6 +412,13 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
       expandedScriptExecId.value = expandedScriptExecId.value === exec.id ? null : exec.id
       return
     }
+    // The session opens in the chat panel, which on a narrow screen switches
+    // the tab away from the task detail — record the task panel as the origin
+    // so Back returns there instead of falling through to "swipe again to
+    // exit". On a wide screen the task panel stays in the left column, where
+    // its own back handler already unwinds a level: recording there would only
+    // make returnToOrigin() a no-op that eats a press.
+    if (!isWideScreen.value) recordTaskJumpOrigin()
     await identity.switchSession(exec.sessionId, undefined, { includeArchived: true })
     identity.openChatPanel()
   }
