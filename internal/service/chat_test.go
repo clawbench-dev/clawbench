@@ -7247,7 +7247,9 @@ func TestLookupSessionProjectPathAny_ArchivedIsFound(t *testing.T) {
 	path, outcome := service.LookupSessionProjectPathAny(sid)
 	assert.Equal(t, service.SessionFound, outcome,
 		"the read-only lookup must still resolve an archived session")
-	assert.Equal(t, "/project", path)
+	// Normalized on the way in: the stored path is rewritten per OS (D:\project
+	// on Windows), so compare against the same normalization.
+	assert.Equal(t, store.NormalizeProjectPath("/project"), path)
 }
 
 func TestLookupSessionProjectPathAny_SoftDeletedIsMissing(t *testing.T) {

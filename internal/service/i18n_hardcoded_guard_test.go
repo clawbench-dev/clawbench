@@ -567,7 +567,10 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// 不是应用界面：它的标题、说明与代码片段本来就是中文写的，和 design-guide
 	// 一样不属于「用户可见文案」的 i18n 范围。整个 gallery 目录与它自己的 HTML
 	// 入口一并免检，其余文件仍照常扫描。
-	galleryPrefix := "gallery" + string(filepath.Separator)
+	// `rel` is ToSlash'd above, so the prefix must be too — filepath.Separator
+	// is a backslash on Windows and would never match, leaving the whole
+	// gallery directory flagged there.
+	galleryPrefix := "gallery/"
 	isGallery := func(rel string) bool { return strings.HasPrefix(rel, galleryPrefix) }
 
 	var offenders []string
