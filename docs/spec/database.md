@@ -120,6 +120,80 @@ UNIQUE：`(backend, id)`
 
 索引：`idx_chat_metadata_created(created_at)`、`idx_chat_metadata_model(model)`、`idx_chat_metadata_project_created(project_id, created_at)`
 
+### delegate_groups（委派分组）
+
+委派分组定义，按项目保存名称与配置快照。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 分组 ID |
+| project_id | INTEGER | NOT NULL | — | 所属项目 |
+| name | TEXT | NOT NULL, UNIQUE(project_id, name) | — | 分组名称 |
+| config_json | TEXT | NOT NULL | — | 分组配置 JSON |
+| created_at / updated_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | 创建与更新时间 |
+
+### delegate_sessions（委派会话快照）
+
+每个委派主持会话一行，冻结创建时使用的分组与成员配置。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 主持会话 ID |
+| group_id | TEXT | NOT NULL | — | 分组 ID |
+| group_name | TEXT | NOT NULL | — | 分组名称快照 |
+| snapshot_json | TEXT | NOT NULL | — | 成员配置快照 |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+
+### delegate_pauses（委派暂停状态）
+
+记录主持会话是否需要在委派完成后恢复。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| lead_session_id | TEXT | PRIMARY KEY | — | 委派主持会话 ID |
+| resume_lead | INTEGER | NOT NULL | `0` | 是否恢复主持会话 |
+
+### delegate_members（委派成员）
+
+把主持会话与成员会话关联起来。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 成员会话 ID |
+| lead_session_id | TEXT | NOT NULL | — | 委派主持会话 ID |
+| member_id | TEXT | NOT NULL, UNIQUE(lead_session_id, member_id) | — | 成员标识 |
+
+### delegate_batches（委派批次）
+
+一次委派请求产生的任务批次。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 批次 ID |
+| lead_session_id | TEXT | NOT NULL | — | 委派主持会话 ID |
+| state | TEXT | NOT NULL | `'open'` | 批次状态 |
+| queue_id | TEXT | NOT NULL | — | 对应队列消息 ID |
+| created_at | TEXT | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+
+### delegate_tasks（委派任务）
+
+批次中的成员任务及其执行结果。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 任务 ID |
+| batch_id | TEXT | NOT NULL | — | 所属批次 |
+| lead_session_id | TEXT | NOT NULL | — | 委派主持会话 ID |
+| member_id / member_name | TEXT | NOT NULL | — | 成员标识与名称 |
+| kind | TEXT | NOT NULL | — | 任务类型 |
+| task | TEXT | NOT NULL | — | 任务内容 |
+| acceptance | TEXT | NOT NULL | `''` | 验收标准 |
+| status | TEXT | NOT NULL | `'queued'` | queued / running / completed / failed |
+| result / error / warning | TEXT | NOT NULL | `''` | 结果、错误与警告 |
+| created_at / started_at / finished_at | TEXT | NOT NULL | CURRENT_TIMESTAMP / `''` / `''` | 生命周期时间 |
+
+索引：`idx_delegate_tasks_lead(lead_session_id, created_at)`、`idx_delegate_tasks_batch(batch_id, status)`
+
 ### chat_tool_calls（工具调用）
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |

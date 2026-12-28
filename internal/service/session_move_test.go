@@ -114,7 +114,7 @@ func setupMoveTest(t *testing.T) (srcPath, dstPath string, srcID, dstID int64) {
 			id TEXT PRIMARY KEY,
 			run_id TEXT NOT NULL,
 			session_id TEXT NOT NULL DEFAULT ''
-		)` + dbschema.DelegateDDL)
+		);` + dbschema.DelegateDDL)
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)
@@ -661,7 +661,7 @@ func TestMoveSessionToProject_MovesDelegateMembers(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = store.WriteExec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json)
-		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"scoped"}]}'}`)
+		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"scoped"}]}')`)
 	require.NoError(t, err)
 
 	// A member whose agent cannot follow blocks the whole move.
@@ -705,7 +705,7 @@ func TestMoveSessionToProject_RefusesUnstartedScopedMemberAndQueuedTask(t *testi
 	}
 	exec("INSERT INTO chat_sessions (id, project_id, title, agent_id, session_type) VALUES ('lead', ?, 'lead', 'global', 'chat')", srcID)
 	exec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json)
-		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"global"},{"agentId":"scoped"}]}'}`)
+		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"global"},{"agentId":"scoped"}]}')`)
 	_, err := MoveSessionToProject("lead", dstPath, dstID)
 	var unavailable *MoveAgentUnavailableError
 	require.ErrorAs(t, err, &unavailable)
