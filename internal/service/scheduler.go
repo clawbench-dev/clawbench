@@ -2424,21 +2424,22 @@ func pinExecutionReply(executionID, messageID int64, blocks []model.ContentBlock
 	}
 }
 
-// TaskExecutionBySession 是一次执行按会话反查出来的归属：哪条任务、第几次执行。
+// TaskExecutionBySession 是一次执行按会话反查出来的归属：哪条任务、哪一次执行。
 type TaskExecutionBySession struct {
 	TaskID      int64
 	TaskName    string
 	ExecutionID int64
-	// Seq is the run's ordinal WITHIN its task (1-based): how many executions of
-	// this task exist up to and including this one. ExecutionID is the global
-	// task_executions primary key, so showing it as "第 N 次执行" would read as
-	// "第 42 次执行" for a task's very first run.
-	Seq int
+	// CreatedAt is when this execution ran (task_executions.created_at, SQLite's
+	// "YYYY-MM-DD HH:MM:SS" text). The read-only shell's top strip shows it as
+	// the run's actual execution time — "第 N 次执行" was an ordinal the user
+	// cannot relate to anything, while the time is what they see in the task's
+	// execution log.
+	CreatedAt string
 }
 
 // FindTaskExecutionBySession 按会话 id 找「哪条任务的哪一次执行」。
 //
-// 只读壳要在顶部条上写「定时任务「xxx」· 第 N 次执行 / 返回任务」，而
+// 只读壳要在顶部条上写「定时任务「xxx」· 执行时间」，而
 // GET /api/ai/chat 的响应里没有这层关系。同一会话可能对应多条执行（会话内执行
 // 绑定到一条普通对话，每次跑都记一行），取最新那条。普通会话返回 nil。
 func FindTaskExecutionBySession(sessionID string) *TaskExecutionBySession {
@@ -2447,13 +2448,12 @@ func FindTaskExecutionBySession(sessionID string) *TaskExecutionBySession {
 	}
 	var out TaskExecutionBySession
 	err := store.ReadDB().QueryRow(
-		`SELECT te.id, te.task_id, COALESCE(t.name, ''),
-		        (SELECT COUNT(*) FROM task_executions e WHERE e.task_id = te.task_id AND e.id <= te.id)
+		`SELECT te.id, te.task_id, COALESCE(t.name, ''), COALESCE(te.created_at, '')
 		   FROM task_executions te
 		   LEFT JOIN scheduled_tasks t ON t.id = te.task_id
 		  WHERE te.session_id = ?
 		  ORDER BY te.id DESC LIMIT 1`, sessionID,
-	).Scan(&out.ExecutionID, &out.TaskID, &out.TaskName, &out.Seq)
+	).Scan(&out.ExecutionID, &out.TaskID, &out.TaskName, &out.CreatedAt)
 	if err != nil {
 		return nil
 	}

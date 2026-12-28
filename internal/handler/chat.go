@@ -354,7 +354,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			resp["taskId"] = taskExec.TaskID
 			resp["taskName"] = taskExec.TaskName
 			resp["executionId"] = taskExec.ExecutionID
-			resp["taskExecutionSeq"] = taskExec.Seq
+			resp["taskExecutionAt"] = taskExec.CreatedAt
 		}
 		writeJSON(w, http.StatusOK, resp)
 		return

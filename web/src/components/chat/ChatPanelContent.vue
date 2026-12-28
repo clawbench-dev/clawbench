@@ -17,7 +17,7 @@
       v-if="isReadOnlySession"
       :mode="readOnlyMode"
       :task-name="identity.currentSessionTask.value?.taskName || ''"
-      :seq="identity.currentSessionTask.value?.seq || 0"
+      :at="identity.currentSessionTask.value?.at || ''"
     />
 
     <!-- Messages -->
@@ -4640,25 +4640,6 @@ defineExpose({
 :root[data-webview-mode] .chat-panel-content {
   will-change: transform;
   contain: paint;
-}
-
-/* ── 只读壳的斜纹底（docs/plans/2026-12-27-session-readonly-shell-design.md）──
-   消息区只铺斜纹、不加左缘竖线（竖线只在顶部条上）：滚到长对话中间也能看出
-   这不是普通对话。两种只读的条纹只是颜色不同：
-     - 定时任务执行（scheduled）= 琥珀（color-warning）
-     - 归档会话（archived）= 中性灰
-   颜色全部混主题 token，36 套主题（含暗色）都成立。 */
-.chat-readonly-shell {
-  --readonly-stripe: color-mix(in srgb, var(--color-warning, #e08a00) 5%, transparent);
-  background-image: repeating-linear-gradient(
-    45deg,
-    transparent 0 6px,
-    var(--readonly-stripe) 6px 12px
-  );
-}
-
-.chat-readonly-shell[data-readonly-mode="archived"] {
-  --readonly-stripe: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

@@ -1075,7 +1075,6 @@ export default {
     readOnly: {
       taskTitle: 'Scheduled task "{name}"',
       taskTitleUnnamed: 'Scheduled task run',
-      executionNo: 'Run #{id}',
       backToTask: 'Back to task',
       archivedTitle: 'Archived',
       archivedHint: 'Read-only. Restore it to continue the conversation.',

@@ -3524,12 +3524,13 @@ paths:
             `archived`（布尔）：该会话当前是否已归档。只读壳据此显示「已归档 +
             恢复会话」，并在只读模式下隐藏输入栏与会话菜单。
 
-            `taskId` / `taskName` / `executionId` / `taskExecutionSeq`（仅
-            `sessionType = scheduled` 的会话出现）：这条会话是哪条定时任务的哪一次
-            执行。定时任务独立执行的会话不在会话列表里，只读壳据此显示「⏰ 任务名 ·
-            返回任务」。`executionId` 是 `task_executions` 的主键，`taskExecutionSeq`
-            才是该任务内的执行序号（1-based，第几次跑）——界面显示的是后者。普通会话
-            不带这几个键。
+            `taskId` / `taskName` / `executionId` / `taskExecutionAt`（仅
+            `sessionType = scheduled` 或定时触发的工作流运行会话 `workflow_cron`
+            出现）：这条会话是哪条定时任务的哪一次执行。定时任务独立执行的会话不在
+            会话列表里，只读壳据此显示「⏰ 任务名 · 执行时间」。`executionId` 是
+            `task_executions` 的主键；`taskExecutionAt` 是该次执行的 `created_at`
+            （SQLite 文本 `YYYY-MM-DD HH:MM:SS`），界面显示的是它。普通会话不带这
+            几个键。
 
     post:
       tags: [Chat]

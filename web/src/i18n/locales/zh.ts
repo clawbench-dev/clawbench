@@ -1079,7 +1079,6 @@ export default {
     readOnly: {
       taskTitle: '定时任务「{name}」',
       taskTitleUnnamed: '定时任务执行',
-      executionNo: '第 {id} 次执行',
       backToTask: '返回任务',
       archivedTitle: '已归档',
       archivedHint: '只读查看，恢复后才能继续对话',

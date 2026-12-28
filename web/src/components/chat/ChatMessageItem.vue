@@ -2100,4 +2100,26 @@ onBeforeUnmount(() => {
 .prompt-detail-md > :last-child {
   margin-bottom: 0;
 }
+
+/* ── 只读壳的斜纹（docs/plans/2026-12-27-session-readonly-shell-design.md）──
+   铺在 AI 气泡与系统行上（不是面板背景）：气泡是不透明实底，画在面板上会被
+   气泡挡掉大半，只剩气泡之间的空隙看得到。用户气泡不铺——纯蓝底上 5% 的淡条
+   纹看不出来还显脏。两种只读只换条纹颜色：定时任务 = 琥珀，归档 = 中性灰。
+   颜色全混主题 token，36 套主题（含暗色）都成立。
+   放在全局样式块：.msg-card 是 v-html 之外本组件渲染的节点，scoped 也能中，
+   但按祖先 .chat-readonly-shell 收口，任何宿主挂了这层壳都生效。 */
+.chat-readonly-shell .chat-message.assistant .msg-card,
+.chat-readonly-shell .chat-system-row {
+  --readonly-stripe: color-mix(in srgb, var(--color-warning, #e08a00) 6%, transparent);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    var(--readonly-stripe) 6px 12px
+  );
+}
+
+.chat-readonly-shell[data-readonly-mode="archived"] .chat-message.assistant .msg-card,
+.chat-readonly-shell[data-readonly-mode="archived"] .chat-system-row {
+  --readonly-stripe: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
 </style>

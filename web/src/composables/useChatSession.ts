@@ -319,7 +319,7 @@ export function useChatSession(options: UseChatSessionOptions) {
           taskId: sessionData.taskId,
           taskName: (sessionData.taskName as string) || '',
           executionId: typeof sessionData.executionId === 'number' ? sessionData.executionId : 0,
-          seq: typeof sessionData.taskExecutionSeq === 'number' ? sessionData.taskExecutionSeq : 0,
+          at: typeof sessionData.taskExecutionAt === 'string' ? sessionData.taskExecutionAt : '',
         }
       : null
     const newSnapshot = buildMessageSnapshot(rawMsgs)

@@ -5266,31 +5266,31 @@ func TestAIChat_Get_ScheduledSessionCarriesTaskInfo(t *testing.T) {
 		TaskID      int64  `json:"taskId"`
 		TaskName    string `json:"taskName"`
 		ExecutionID int64  `json:"executionId"`
-		Seq         int    `json:"taskExecutionSeq"`
+		At          string `json:"taskExecutionAt"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "scheduled", resp.SessionType)
 	assert.Equal(t, taskID, resp.TaskID)
 	assert.Equal(t, "每日备份", resp.TaskName)
 	assert.Greater(t, resp.ExecutionID, int64(0))
-	// The ordinal is per TASK, not the global task_executions primary key: a
-	// task's first run must read "第 1 次执行" no matter how many other tasks
-	// ran before it.
-	assert.Equal(t, 1, resp.Seq, "the first run of a task is ordinal 1")
+	// The strip shows the run's actual execution time, not an ordinal.
+	assert.NotEmpty(t, resp.At, "taskExecutionAt carries the execution's created_at")
+	assert.Contains(t, resp.At, " ", "SQLite text timestamp (YYYY-MM-DD HH:MM:SS)")
+	assert.NotContains(t, resp.At, "T", "not RFC3339 — the value is task_executions.created_at verbatim")
 
-	// A second execution of the SAME task bumps the ordinal, and the newest
-	// execution wins when a session has several.
+	// A second execution of the SAME task: the newest execution wins when a
+	// session has several, and each one reports its OWN created_at.
 	secondSid, err := service.CreateSessionWithLockedTitle(env.ProjectDir, "claude", "⏰ 每日备份 2", "claude", "", "default", "scheduled")
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (?, ?, 'auto', 'completed')`, taskID, secondSid)
+	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status, created_at) VALUES (?, ?, 'auto', 'completed', '2026-12-01 09:30:00')`, taskID, secondSid)
 	require.NoError(t, err)
 	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+secondSid, nil), env.ProjectDir)
 	w = callHandler(AIChat, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, 2, resp.Seq, "the second run of the task is ordinal 2")
+	assert.Equal(t, "2026-12-01 09:30:00", resp.At, "the execution's own created_at")
 
-	// An unrelated task's execution must not shift this task's ordinals.
+	// An unrelated task's execution must not shift this task's answer.
 	otherRes, err := db.Exec(`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt) VALUES (?, ?, '0 4 * * *', 'claude', 'y')`, projectID, "另一条")
 	require.NoError(t, err)
 	otherTaskID, err := otherRes.LastInsertId()

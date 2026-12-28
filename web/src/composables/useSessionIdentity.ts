@@ -67,7 +67,7 @@ export const currentSessionArchived = ref(false)
  * session list). Drives the read-only shell's "⏰ 任务名 · 返回任务" header.
  * Null for every ordinary conversation.
  */
-export const currentSessionTask = ref<{ taskId: number; taskName: string; executionId: number; seq: number } | null>(null)
+export const currentSessionTask = ref<{ taskId: number; taskName: string; executionId: number; at: string } | null>(null)
 /** The current session is read-only: archived, or a task-execution session
  *  (a prompt task's `scheduled` session, or a cron-triggered workflow run's
  *  `workflow_cron` session — both are reached from the task detail, never from
@@ -981,7 +981,7 @@ export async function initSessionFromAPI(preferredSessionId?: string | null) {
               taskId: data.taskId,
               taskName: data.taskName || '',
               executionId: typeof data.executionId === 'number' ? data.executionId : 0,
-              seq: typeof data.taskExecutionSeq === 'number' ? data.taskExecutionSeq : 0,
+              at: typeof data.taskExecutionAt === 'string' ? data.taskExecutionAt : '',
             }
           : null
         currentAgentId.value = data.agentId || ''

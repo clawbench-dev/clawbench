@@ -140,7 +140,7 @@ Props：`mode: 'scheduled' | 'archived'`、`taskName?`、`executionId?`、`busy?
 Emits：`back-to-task(taskId, executionId?)`、`resume`。
 
 - `archived`：左侧「已归档」徽标 + 右侧「恢复会话」主按钮（`POST /api/ai/session/resume` → `loadSessionsOnce()` → 重新 `switchSession(sessionId)`）。
-- `scheduled`：左侧「⏰ 定时任务「任务名」」+「第 N 次执行」；右侧「返回任务」→ `switchTab('tasks')` + `navigateToTaskSettings(taskId)` + `openExecDetail(executionId)`（如果还要保留任务详情页里的执行行）。
+- `scheduled`：左侧「⏰ 定时任务「任务名」」+「实际执行时间」；右侧「返回任务」→ `switchTab('tasks')` + `navigateToTaskSettings(taskId)` + `openExecDetail(executionId)`（如果还要保留任务详情页里的执行行）。
 - 样式：一条浅色条，高度与 `.wf-run-statusbar` 同档；不加圆角卡片，避免与消息区割裂。
 
 #### 3.3.4 只读时隐藏的东西（`ChatPanelContent.vue`）

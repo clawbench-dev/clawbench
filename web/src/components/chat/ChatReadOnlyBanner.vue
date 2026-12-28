@@ -5,9 +5,9 @@
         它只回答「这是什么」，动作按钮（继续对话 / 返回任务 / 恢复会话）全在底部
         的 ChatReadOnlyFooter —— 与工作流运行概览「状态在顶、命令在底」同一套。
 
-        两种只读靠色系区分：定时任务 = 琥珀（color-warning），归档 = 中性灰 +
-        淡斜纹（「冻结」感）。消息区的淡底与左缘色条由 ChatPanelContent 挂在
-        .chat-readonly-shell 上，两处共用同一组 --readonly-* 变量。 -->
+        两种只读靠色系区分：定时任务 = 琥珀（color-warning），归档 = 中性灰。
+        顶部条自己带淡底 + 左缘 3px 竖线；消息区（AI 气泡与系统行）的斜纹由
+        ChatMessageItem 的全局样式按 .chat-readonly-shell 祖先收口，颜色同色系。 -->
   <div
     class="chat-readonly-banner"
     data-role="chat-readonly-banner"
@@ -20,7 +20,7 @@
       </span>
       <template v-if="mode === 'scheduled'">
         <span class="chat-readonly-title" data-role="chat-readonly-title">{{ taskTitle }}</span>
-        <span v-if="seq" class="chat-readonly-meta">{{ t('chat.readOnly.executionNo', { id: seq }) }}</span>
+        <span v-if="at" class="chat-readonly-meta" data-role="chat-readonly-time">{{ formatDateTime(at) }}</span>
       </template>
       <template v-else>
         <span class="chat-readonly-title">{{ t('chat.readOnly.archivedTitle') }}</span>
@@ -36,7 +36,7 @@
  *
  * 两种会话共用它，区别只在文案与色系：
  *   - scheduled：定时任务的一次执行（会话类型 scheduled / workflow_cron，本来
- *     就不在会话列表里）→ 琥珀色，「⏰ 任务名 · 第 N 次执行」
+ *     就不在会话列表里）→ 琥珀色，「⏰ 任务名 · 实际执行时间」
  *   - archived：归档会话（在会话检索里搜到，点「查看」进来的）
  *     → 中性灰 + 淡斜纹，「已归档 · 只读查看，恢复后才能继续对话」
  *
@@ -45,13 +45,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Archive, Clock } from 'lucide-vue-next'
+import { formatDateTime } from '@/utils/format.ts'
 
 const props = defineProps<{
   mode: 'scheduled' | 'archived'
   /** 定时任务名（mode='scheduled' 时用）。 */
   taskName?: string
-  /** 这次执行在该任务内的序号（1-based）。不是 task_executions 的主键。 */
-  seq?: number
+  /** 这次实际执行的时间（task_executions.created_at，SQLite 文本）。 */
+  at?: string
 }>()
 
 const { t } = useI18n()
