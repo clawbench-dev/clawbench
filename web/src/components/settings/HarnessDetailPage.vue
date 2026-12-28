@@ -108,8 +108,10 @@
           :description="f.descText"
           type="number"
           :min="0"
+          :max="f.max"
+          :placeholder="f.placeholder"
           :model-value="harness.toolBudgets?.[f.key] || 0"
-          :display-transform="(v: unknown) => (Number(v) > 0 ? v : t('settings.items.toolPolicyUnlimited'))"
+          :display-transform="f.display"
           @update:model-value="(v: unknown) => saveBudget(f.key, v)"
         />
       </SettingsCard>
@@ -226,39 +228,59 @@ const compactionFields = computed<ItemSpec[]>(() =>
 
 /**
  * 工具预算那五行：文案与顺序都来自 i18n，字段名对应 model.ToolBudgets。
- * 0 / 留空 = 不限（并发那一项 0 = 默认 4，与后端 DefaultParallelSubagents 一致）。
+ *
+ * 0 的含义分两种（与后端一致）：轮数 / 工具调用 / 子任务 0 = 不限；并发 0 =
+ * 默认 4 个、命令超时 0 = 默认 120 秒。所以后两项空着时不能显示「不限」，要
+ * 显示那个默认值（与搬走之前的专家面板一致）。
  */
 type BudgetKey = 'maxRounds' | 'maxToolCalls' | 'maxSubagents' | 'maxParallelSubagents' | 'bashTimeoutSec'
-const budgetFields = computed<{ key: BudgetKey; labelKey: string; descText: string; placeholder: string }[]>(() => [
+const BASH_TIMEOUT_MAX_SEC = 3600
+interface BudgetField {
+  key: BudgetKey
+  labelKey: string
+  descText: string
+  placeholder: string
+  max?: number
+  display: (v: unknown) => unknown
+}
+const unlimitedDisplay = (v: unknown) => (Number(v) > 0 ? v : t('settings.items.toolPolicyUnlimited'))
+const defaultDisplay = (fallback: string) => (v: unknown) => (Number(v) > 0 ? v : fallback)
+const budgetFields = computed<BudgetField[]>(() => [
   {
     key: 'maxRounds',
     labelKey: 'settings.items.toolPolicyMaxRounds',
     descText: t('settings.items.toolPolicyMaxRoundsDesc'),
     placeholder: t('settings.items.toolPolicyUnlimited'),
+    display: unlimitedDisplay,
   },
   {
     key: 'maxToolCalls',
     labelKey: 'settings.items.toolPolicyMaxToolCalls',
     descText: t('settings.items.toolPolicyMaxToolCallsDesc'),
     placeholder: t('settings.items.toolPolicyUnlimited'),
+    display: unlimitedDisplay,
   },
   {
     key: 'maxSubagents',
     labelKey: 'settings.items.toolPolicyMaxSubagents',
     descText: t('settings.items.toolPolicyMaxSubagentsDesc'),
     placeholder: t('settings.items.toolPolicyUnlimited'),
+    display: unlimitedDisplay,
   },
   {
     key: 'maxParallelSubagents',
     labelKey: 'settings.items.toolPolicyMaxParallelSubagents',
     descText: t('settings.items.toolPolicyMaxParallelSubagentsDesc', { n: DEFAULT_PARALLEL_SUBAGENTS }),
     placeholder: String(DEFAULT_PARALLEL_SUBAGENTS),
+    display: defaultDisplay(String(DEFAULT_PARALLEL_SUBAGENTS)),
   },
   {
     key: 'bashTimeoutSec',
     labelKey: 'settings.items.toolPolicyBashTimeout',
     descText: t('settings.items.toolPolicyBashTimeoutDesc'),
     placeholder: '120',
+    max: BASH_TIMEOUT_MAX_SEC,
+    display: defaultDisplay('120'),
   },
 ])
 
@@ -266,7 +288,10 @@ async function saveBudget(key: BudgetKey, value: unknown) {
   const h = harness.value
   if (!h) return
   const num = Number(value)
-  const clamped = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
+  let clamped = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
+  // 后端把命令超时限制在 0..3600（超了 400）；在这里先夹住，别让用户填完才
+  // 弹一句笼统的「保存失败」。
+  if (key === 'bashTimeoutSec' && clamped > BASH_TIMEOUT_MAX_SEC) clamped = BASH_TIMEOUT_MAX_SEC
   try {
     await patchHarness(h.id, {
       toolBudgets: { ...(h.toolBudgets ?? {}), [key]: clamped },

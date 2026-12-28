@@ -145,6 +145,7 @@
           :min="min"
           :max="max"
           :step="step"
+          :placeholder="placeholder"
           @input="editValue = ($event.target as HTMLInputElement).value"
           @keydown.enter="confirmEdit"
         />

@@ -9809,15 +9809,17 @@ paths:
         规则，清单里的 `mcp` 只是初始勾选，应用升级时按清单覆盖。
 
         `tool_policy` 是工具授权
-        `{"allow":["fs.read"|"fs.write"|"exec"],"maxRounds":N,"maxToolCalls":N,"maxSubagents":N,"maxParallelSubagents":N,"bashTimeoutSec":N}`，
+        `{"allow":["fs.read"|"fs.write"|"exec"],"restrictToWorkDir":bool}`，
         **只对内置专家（`backend=builtin`）有意义**：它的工具由 ClawBench 自己实现，
         未授权的工具根本不会声明给模型。外部 CLI 的工具在其进程内，本字段对它无效。
         服务端会把授权集按蕴含关系闭包后存储（`exec` ⇒ `fs.write` ⇒ `fs.read`），
         因为 `exec` 本身就能写文件，允许「禁止写但允许跑命令」会让设置页说谎。
-        `allow` 为空表示不开放任何工具（只能对话）。预算字段 `0` 表示不限制；
-        `maxSubagents` 是一回合最多派几个子专家，`0` = 不限制；
-        `maxParallelSubagents` 是同一时刻最多几个子专家在跑，超出的排队等着（不拒绝），`0` = 默认 4；
-        `maxRounds`/`maxToolCalls`/`maxSubagents`/`maxParallelSubagents` 为负、或 `bashTimeoutSec` 超出 `0..3600` 返回 `400`。
+        `allow` 为空表示不开放任何工具（只能对话）。`restrictToWorkDir` 是文件工具的
+        工作目录栅栏（`true` = 只能读写工作目录内的文件）。请求体里若还带着旧的预算
+        字段（`maxRounds` / `maxToolCalls` / `maxSubagents` / `maxParallelSubagents` /
+        `bashTimeoutSec`），**它们会被忽略**（只做合法性校验：负数或 `bashTimeoutSec`
+        超出 `0..3600` 仍返回 `400`）：工具预算已搬到智能体运行框架
+        （`PATCH /api/harnesses` 的 `tool_budgets`，同一框架下所有专家共用）。
 
         `skip_project_context` 为布尔值：`true` 表示**不再**把项目的
         `AGENTS.md` / `CLAUDE.md` 注入该专家的系统提示词，`false` 恢复注入

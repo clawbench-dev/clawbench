@@ -381,6 +381,7 @@ UNIQUE：`(message_id)`
 | acp_delete_session_confirmed | INTEGER | NOT NULL | `0` | `session/delete` 确实可用（即使未声明） |
 | acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
 | acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
+| tool_budgets | TEXT | NOT NULL | `'{}'` | 每轮工具预算 JSON（`model.ToolBudgets`：maxRounds / maxToolCalls / maxSubagents / maxParallelSubagents / bashTimeoutSec；同一框架下所有专家共用） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 

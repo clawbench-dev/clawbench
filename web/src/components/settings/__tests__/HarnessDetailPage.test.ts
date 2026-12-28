@@ -341,6 +341,34 @@ describe('HarnessDetailPage', () => {
     })
   })
 
+  // 0 的含义分两种：轮数 / 工具调用 / 子任务 = 不限；并发 0 = 默认 4 个、
+  // 命令超时 0 = 默认 120 秒。后两项空着时不能显示「不限」（搬走之前的专家
+  // 面板就是显示默认值的）。
+  it('shows the default (not 不限) for the two fields whose 0 is a default', () => {
+    const wrapper = mountPage('builtin')
+    const text = (key: string) => wrapper.find(`[data-settings-key="${key}"]`).text()
+    // maxRounds = 30 in the fixture; bashTimeoutSec = 60.
+    expect(text('maxRounds')).toContain('30')
+    expect(text('bashTimeoutSec')).toContain('60')
+    // 并发没设（0）→ 显示默认 4，不是「不限」。
+    expect(text('maxParallelSubagents')).toContain('4')
+    expect(text('maxParallelSubagents')).not.toContain('不限')
+  })
+
+  it('clamps the command timeout to the backend cap before saving', async () => {
+    mockPatchHarness.mockClear()
+    const wrapper = mountPage('builtin')
+    await wrapper.find('[data-settings-key="bashTimeoutSec"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    const input = wrapper.find('.settings-item__editor input[type="number"]')
+    await input.setValue('99999')
+    await wrapper.find('.settings-item__editor-confirm').trigger('click')
+    await flushPromises()
+    expect(mockPatchHarness).toHaveBeenCalledWith('builtin', {
+      toolBudgets: { maxRounds: 30, bashTimeoutSec: 3600 },
+    })
+  })
+
   // 开关关着时两个数值行置灰（disableUnless）。
   it('disables the compaction knobs while the switch is off', async () => {
     mockServerValues['chat.compaction.enabled'] = false
