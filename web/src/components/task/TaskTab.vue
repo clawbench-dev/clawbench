@@ -52,7 +52,7 @@ import TaskCreateHintDialog from '@/components/task/TaskCreateHintDialog.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import { useTaskTab } from '@/composables/useTaskTab'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { isTaskCreateHintDismissed } from '@/composables/useTaskCreateHint'
 import { store } from '@/stores/app'
 import '@/assets/modal-footer-btn.css'
@@ -65,14 +65,12 @@ const props = defineProps<{
 
 const { currentView, selectedTaskId, formViewOpen, formMode, tasksLoaded, goBack, navigateToTaskSettings, navigateToList, openCreateForm, openEditForm, closeForm, loadTasks } = useTaskTab()
 
-// Register back handler for task drill-down navigation
-// canGoBack checks: only when this tab is active AND has a drill-down view
-useFeatureBackHandler(
-  'tasks',
-  () => props.active && (currentView.value !== 'list' || formViewOpen.value),
-  () => goBack(),
-  PRIORITY_PAGE,
-)
+// Drill-down back: the tab must be the visible one AND have somewhere to go.
+usePanelBack('tasks', {
+  active: () => props.active,
+  canGoBack: () => currentView.value !== 'list' || formViewOpen.value,
+  goBack: () => goBack(),
+})
 
 // Read from store directly — NOT from listPageRef (Vue refs don't expose internal computed)
 const selectedTaskData = computed(() =>

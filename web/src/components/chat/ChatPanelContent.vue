@@ -583,7 +583,7 @@ import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
@@ -1434,12 +1434,11 @@ function closeWorkflowNode() {
 
 // 节点会话是全景图的下钻页：内滑 / 安卓返回退回全景。只在聊天栏是当前在用的栏
 // 时拦（宽屏左侧也能返回时，谁的栏在前谁先响应），并有节点视图才拦。
-useFeatureBackHandler(
-  'workflow-node',
-  () => props.keyboardActive && isWorkflowSession.value && !!workflowNode.value,
-  () => closeWorkflowNode(),
-  PRIORITY_PAGE,
-)
+usePanelBack('workflow-node', {
+  active: () => props.keyboardActive,
+  canGoBack: () => isWorkflowSession.value && !!workflowNode.value,
+  goBack: () => closeWorkflowNode(),
+})
 
 // 切换会话时清掉节点视图与运行缓存。
 watch(

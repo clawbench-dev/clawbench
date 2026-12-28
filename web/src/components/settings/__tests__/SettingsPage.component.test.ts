@@ -100,11 +100,11 @@ vi.mock('@/composables/useDialog', () => ({
 }))
 
 const { capturedBackHandler } = vi.hoisted(() => ({ capturedBackHandler: { current: null as (() => void) | null } }))
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn((_id: string, _enabled: () => boolean, handler: () => void) => {
-    capturedBackHandler.current = handler
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: vi.fn((_id: string, options: { active: () => boolean; canGoBack: () => boolean; goBack: () => void }) => {
+    capturedBackHandler.current = () => { if (options.active() && options.canGoBack()) options.goBack() }
   }),
-  PRIORITY_PAGE: 100,
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/components/settings/settingsFieldMap', () => ({
@@ -332,7 +332,7 @@ describe('SettingsPage — active toggle and back gesture', () => {
   })
 
   it('back gesture pops nav immediately when all guards pass', async () => {
-    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    mountPage({ active: true }, { navStack: ['general'], currentCategory: 'general' })
     capturedBackHandler.current!()
     await flushPromises()
     expect(popNav).toHaveBeenCalled()
@@ -342,7 +342,7 @@ describe('SettingsPage — active toggle and back gesture', () => {
   it('back gesture asks for confirmation when guards fail and cancels on dismiss', async () => {
     checkAllGuards.mockReturnValueOnce(false)
     mockDialogConfirm.mockResolvedValueOnce(false)
-    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    mountPage({ active: true }, { navStack: ['general'], currentCategory: 'general' })
     capturedBackHandler.current!()
     await flushPromises()
     expect(mockDialogConfirm).toHaveBeenCalled()
@@ -352,7 +352,7 @@ describe('SettingsPage — active toggle and back gesture', () => {
   it('back gesture pops nav when the user confirms discarding edits', async () => {
     checkAllGuards.mockReturnValueOnce(false)
     mockDialogConfirm.mockResolvedValueOnce(true)
-    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    mountPage({ active: true }, { navStack: ['general'], currentCategory: 'general' })
     capturedBackHandler.current!()
     await flushPromises()
     expect(mockDialogConfirm).toHaveBeenCalled()

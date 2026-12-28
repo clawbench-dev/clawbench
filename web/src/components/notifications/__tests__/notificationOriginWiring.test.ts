@@ -56,6 +56,7 @@ const PLUGIN_SOURCES = Object.entries(
 ).map(([path, src]) => ({ path, src: stripComments(src) }))
 const appRaw = readWebFile('src/App.vue')
 const coordinatorRaw = readWebFile('src/composables/useNavigationCoordinator.ts')
+const surfacesRaw = readWebFile('src/composables/navigationSurfaces.ts')
 
 /**
  * Strip `//` line comments and `/* *​/` blocks before matching.
@@ -74,6 +75,7 @@ const panel = stripComments(panelRaw)
 const kinds = stripComments(kindsRaw)
 const app = stripComments(appRaw)
 const coordinator = stripComments(coordinatorRaw)
+const surfaces = stripComments(surfacesRaw)
 
 describe('notification navigation origin wiring', () => {
   it('every jump goes through the single flagged dispatcher', () => {
@@ -206,7 +208,9 @@ describe('notification navigation origin wiring', () => {
 
   it('gives the jump origin a Back label of its own', () => {
     // A surface with no label falls through to the generic "Back", which tells
-    // the user nothing about where Back goes.
-    expect(coordinator).toMatch(/surface === 'notifications'\) return t\('file\.nav\.backToNotifications'\)/)
+    // the user nothing about where Back goes. The keys now live in the surface
+    // table (navigationSurfaces.ts) instead of an if-chain in the coordinator.
+    expect(coordinator).toMatch(/surfaceLabelKey\(surface\)/)
+    expect(surfaces).toMatch(/\['notifications', \{[^}]*labelKey: 'file\.nav\.backToNotifications'/)
   })
 })

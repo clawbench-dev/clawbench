@@ -131,7 +131,7 @@ import MailCompose from './MailCompose.vue'
 import { useMailAccounts } from '@/composables/useMailAccounts'
 import { useMailMessages } from '@/composables/useMailMessages'
 import { refreshMailUnread } from '@/composables/useMailUnread'
-import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
+import { usePanelBack } from '@/composables/useBackHandler'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useToast } from '@/composables/useToast'
@@ -431,17 +431,14 @@ function onMessageUpdated(msg: MailMessage): void {
  * must answer the gesture. Compose returns to wherever it was opened from —
  * a reply goes back to the message, a new mail goes back to the list.
  */
-const canGoBack = computed(() => !!props.active && view.value !== 'list')
-
-useFeatureBackHandler(
-  'mail',
-  () => canGoBack.value,
-  () => {
+usePanelBack('mail', {
+  active: () => !!props.active,
+  canGoBack: () => view.value !== 'list',
+  goBack: () => {
     if (view.value === 'compose') closeCompose()
     else void backToList()
   },
-  PRIORITY_PAGE,
-)
+})
 
 function openCompose(): void {
   composeInitial.value = {}

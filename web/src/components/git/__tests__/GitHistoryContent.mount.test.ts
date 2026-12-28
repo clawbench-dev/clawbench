@@ -123,9 +123,9 @@ vi.mock('lucide-vue-next', () => ({
   FolderTree: { template: '<svg />' },
   List: { template: '<svg />' },
 }))
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
-  PRIORITY_PAGE: 2,
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: vi.fn(),
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 vi.mock('@/composables/useCommitNavigation', () => ({
   useCommitNavigation: () => ({

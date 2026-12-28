@@ -63,9 +63,9 @@ vi.mock('@/composables/useTerminalStatus', () => ({
   useTerminalStatus: () => ({ terminalRuntimeEnabled: { value: false }, platformSupported: { value: true } }),
 }))
 
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
-  PRIORITY_PAGE: 0,
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: vi.fn(),
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/composables/useFileUpload', () => ({

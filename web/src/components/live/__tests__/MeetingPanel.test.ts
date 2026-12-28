@@ -33,11 +33,11 @@ vi.mock('@/composables/useLiveShare', () => ({
 
 /** The back handler the shell registers via useFeatureBackHandler. */
 let backHandler: { enabled: () => boolean; goBack: () => void } | null = null
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn((_id: string, enabled: () => boolean, goBack: () => void) => {
-    backHandler = { enabled, goBack }
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: vi.fn((_id: string, options: { active: () => boolean; canGoBack: () => boolean; goBack: () => void }) => {
+    backHandler = { enabled: () => options.active() && options.canGoBack(), goBack: options.goBack }
   }),
-  PRIORITY_PAGE: 100,
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 
 /**

@@ -123,7 +123,7 @@ describe('settings header has no back button', () => {
   it('still wires the back gesture through the unsaved-changes guard', () => {
     // Removing the button must not remove the guard: the edge-swipe / system
     // back path still calls handleBack.
-    expect(settingsPage).toMatch(/useFeatureBackHandler\(/)
+    expect(settingsPage).toMatch(/usePanelBack\('settings'/)
     expect(settingsPage).toMatch(/handleBack/)
     expect(settingsPage).toMatch(/confirmDiscardIfDirty/)
   })

@@ -60,9 +60,9 @@ vi.mock('@/composables/useTaskTab', async () => {
   }
 })
 
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
-  PRIORITY_PAGE: 100,
+vi.mock('@/composables/useBackHandler', () => ({
+  usePanelBack: vi.fn(),
+  registerBackHandler: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/stores/app', () => ({ store: { state: { tasks: [] } } }))

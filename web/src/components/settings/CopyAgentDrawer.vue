@@ -41,10 +41,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -66,7 +65,6 @@ const { t } = useI18n()
 const newName = ref('')
 const error = ref('')
 const nameInputRef = ref<HTMLInputElement | null>(null)
-let unregisterBack: (() => void) | null = null
 
 // Show the parent-supplied server error (e.g. a name collision). The parent
 // keeps the dialog open so the user can correct the name and retry.
@@ -80,24 +78,8 @@ watch(() => props.open, (open) => {
     error.value = props.errorMessage ?? ''
     newName.value = props.sourceName ? `${props.sourceName} (${t('settings.items.agentCopy')})` : ''
     nextTick(() => nameInputRef.value?.focus())
-    unregisterBack = registerBackHandler({
-      id: 'copy-agent-dialog',
-      canGoBack: () => true,
-      goBack: () => handleClose(),
-      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
-      // 0.001`, see drawerStack.ts). Equal priority would be decided by
-      // registration order and the back press could do nothing.
-      priority: PRIORITY_OVERLAY + 0.5,
-    })
-  } else if (unregisterBack) {
-    unregisterBack()
-    unregisterBack = null
   }
 }, { immediate: true })
-
-onBeforeUnmount(() => {
-  if (unregisterBack) { unregisterBack(); unregisterBack = null }
-})
 
 function submit() {
   const trimmed = newName.value.trim()

@@ -126,11 +126,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { loadAvatarKit, type AvatarKit } from '@/utils/lazyAvatar'
 import { avatarToSrc } from '@/utils/avatarSrc'
 import {
@@ -180,7 +179,6 @@ const uploading = ref(false)
 const uploadError = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
-let unregisterBack: (() => void) | null = null
 
 /** The seed every tile is rendered with. Shared by the grid, the upload
  *  background and the saved provenance so all three agree. */
@@ -369,25 +367,9 @@ watch(() => props.open, (open) => {
     uploadError.value = ''
     // Prefer a stable seed so re-opening shows the same avatars; fall back to name.
     seed.value = props.agentName || 'agent'
-    unregisterBack = registerBackHandler({
-      id: 'agent-avatar-picker',
-      canGoBack: () => true,
-      goBack: () => handleClose(),
-      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
-      // 0.001`, see drawerStack.ts). Equal priority would be decided by
-      // registration order and the back press could do nothing.
-      priority: PRIORITY_OVERLAY + 0.5,
-    })
     void initLib()
-  } else if (unregisterBack) {
-    unregisterBack()
-    unregisterBack = null
   }
 }, { immediate: true })
-
-onBeforeUnmount(() => {
-  if (unregisterBack) { unregisterBack(); unregisterBack = null }
-})
 </script>
 
 <style scoped>

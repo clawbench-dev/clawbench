@@ -116,17 +116,16 @@ describe('PasswordChangeDialog', () => {
     expect($('.password-dialog__input')).toBeTruthy()
   })
 
-  // The dialog's own back handler has to outrank BottomSheet's, which registers
-  // at `PRIORITY_OVERLAY + seq * 0.001` (one slot per mounted drawer) *after*
-  // this component's own watcher has already run — BottomSheet is a child, so
-  // its setup runs later. At bare PRIORITY_OVERLAY the two values are equal and
-  // useBackHandler settles ties by registration order, which means the shell
-  // always won and this dialog's "block close while submitting" rule never ran.
+  // The dialog's own back handler has to outrank the shared drawer shell's.
+  // Both are in the `drawer` tier, and the shell registers when it OPENS (a
+  // child setup runs after this component's watcher), so registration order
+  // alone would let the shell win and "block close while submitting" would
+  // never run. The dialog therefore carries an explicit rank above it.
   it('registers its back handler above the shared drawer shell', async () => {
     const mod = await import('@/composables/useBackHandler')
-    const seen: Array<{ id: string; priority: number }> = []
+    const seen: Array<{ id: string; tier: string; rank?: number }> = []
     const spy = vi.spyOn(mod, 'registerBackHandler').mockImplementation((h) => {
-      seen.push({ id: h.id, priority: h.priority })
+      seen.push({ id: h.id, tier: h.tier, rank: h.rank })
       return () => {}
     })
 
@@ -137,10 +136,12 @@ describe('PasswordChangeDialog', () => {
     const shell = seen.find((h) => h.id.startsWith('bs-drawer-'))
     expect(own).toBeTruthy()
     expect(shell).toBeTruthy()
-    // Strictly above the shell, and still below the dialog tier (+1) so a real
-    // ModalDialog opened from inside this drawer keeps winning.
-    expect(own!.priority).toBeGreaterThan(shell!.priority)
-    expect(own!.priority).toBeLessThan(mod.PRIORITY_OVERLAY + 1)
+    // Same tier as the shell, ranked above it.
+    expect(own!.tier).toBe(shell!.tier)
+    expect(own!.rank ?? 0).toBeGreaterThan(shell!.rank ?? 0)
+    // Still in the drawer tier: a real ModalDialog opened from inside this
+    // drawer is a `dialog` and keeps winning.
+    expect(own!.tier).not.toBe('dialog')
     spy.mockRestore()
   })
 

@@ -1,5 +1,12 @@
 <template>
-  <BottomSheet ref="bottomSheetRef" :open="open" size="wide" @close="handleClose">
+  <BottomSheet
+    ref="bottomSheetRef"
+    :open="open"
+    size="wide"
+    :back-event="currentView !== 'commits' ? 'back' : undefined"
+    @close="handleClose"
+    @back="onDrawerBack"
+  >
     <template #header>
       <GitBranch :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ mode === 'file' ? t('git.history.fileHistory') : t('git.history.projectHistory') }}</span>
@@ -179,7 +186,6 @@ import GitBreadcrumb from './GitBreadcrumb.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav } from '@/composables/useCommitNavigation.ts'
-import { useFeatureBackHandler, PRIORITY_OVERLAY } from '@/composables/useEdgeSwipeBack'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
 import { gitFetch } from '@/utils/gitApi'
@@ -300,28 +306,28 @@ function handleClose() {
   emit('close')
 }
 
-// Register back handler for drill-down navigation inside the drawer.
-// Priority: PRIORITY_OVERLAY + 1 so it wins over BottomSheet's own close handler,
-// allowing us to pop one view level before the sheet closes on the final back.
-useFeatureBackHandler(
-    'git-history-drawer',
-    () => props.open && currentView.value !== 'commits',
-    () => {
-        // Browse is a transient picker, not a drill-down level: leaving it must
-        // only flip the view back (same as closeBrowse), not run drillBack(),
-        // which clears the diff/selection state and fires the commit-nav hook.
-        if (currentView.value === 'browse') {
-            closeBrowse()
-            return
-        }
-        if (currentView.value === 'diff' && props.mode === 'project') {
-            drillBack('files')
-        } else {
-            drillBack('commits')
-        }
-    },
-    PRIORITY_OVERLAY + 1,
-)
+/**
+ * Back inside the drawer: pop one view level, or let the sheet close itself
+ * when there is nothing left to pop.
+ *
+ * Handled through BottomSheet's `back-event` (see the template): the drawer
+ * shell owns the back press while it is open, so a drill-down drawer does not
+ * need a handler of its own — nor a numeric priority to outrank the shell's.
+ */
+function onDrawerBack() {
+    // Browse is a transient picker, not a drill-down level: leaving it must
+    // only flip the view back (same as closeBrowse), not run drillBack(),
+    // which clears the diff/selection state and fires the commit-nav hook.
+    if (currentView.value === 'browse') {
+        closeBrowse()
+        return
+    }
+    if (currentView.value === 'diff' && props.mode === 'project') {
+        drillBack('files')
+        return
+    }
+    drillBack('commits')
+}
 
 watch(() => props.open, async (val) => {
   if (!val) {

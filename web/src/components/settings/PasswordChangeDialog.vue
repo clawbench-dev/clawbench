@@ -110,7 +110,7 @@ import { apiPost } from '@/utils/api'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import '@/assets/modal-footer-btn.css'
 
@@ -161,10 +161,12 @@ watch(() => props.open, (v) => {
       id: 'password-change-dialog',
       canGoBack: () => panelActive.value && !submitting.value,
       goBack: () => handleClose(),
-      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
-      // 0.001`, see drawerStack.ts). Equal priority would be decided by
-      // registration order and the back press could do nothing.
-      priority: PRIORITY_OVERLAY + 0.5,
+      // Same tier as the drawer shell, but ranked above it: this watcher runs
+      // in the parent's setup while the shell registers when it opens, so
+      // registration order alone would lose the tie and "block close while
+      // submitting" would never run.
+      tier: 'drawer',
+      rank: 1,
     })
   } else if (unregisterBack) {
     unregisterBack()

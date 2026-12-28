@@ -21,9 +21,6 @@ const { mockGitFetch, mockNavigateToCommit, mockHandleDrillBackToCommits, mockRe
   mockNavigateToCommit: vi.fn(),
   mockHandleDrillBackToCommits: vi.fn(),
   mockRevealInFileManager: vi.fn(),
-  // Captures the registered back callback so tests can simulate a hardware /
-  // edge-swipe Back press while in the transient browse view.
-  mockBackHandler: { canHandle: vi.fn(), run: vi.fn() },
 }))
 
 // Spy on the origin-recording reveal helper: the host's job is to call it with
@@ -55,14 +52,6 @@ vi.mock('@/stores/app.ts', () => ({
   store: { state: { projectRoot: '/proj', currentDir: '', dirEntries: [] } },
 }))
 
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: (_id: string, canHandle: () => boolean, run: () => void) => {
-    mockBackHandler.canHandle = canHandle
-    mockBackHandler.run = run
-  },
-  PRIORITY_OVERLAY: 50,
-}))
-
 vi.mock('@/composables/useCommitNavigation.ts', () => ({
   useCommitNavigation: () => ({
     navigateToCommit: mockNavigateToCommit,
@@ -90,8 +79,8 @@ vi.mock('@/utils/gitFileHistory.ts', () => ({
 vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: defineComponent({
     name: 'BottomSheet',
-    props: ['open', 'title'],
-    emits: ['close'],
+    props: ['open', 'title', 'backEvent'],
+    emits: ['close', 'back'],
     template: `<div class="bs-stub" :data-open="String(open)">
       <div class="bs-stub-header"><slot name="header" /></div>
       <div class="bs-stub-body"><slot /></div>
@@ -676,13 +665,16 @@ describe('GitHistoryDrawer — file browse view', () => {
     await vm.openBrowse()
     await flushPromises()
     expect(vm.currentView).toBe('browse')
-    expect(mockBackHandler.canHandle()).toBe(true)
+    // The drawer asks the shell for a `back` instead of closing itself while it
+    // has a level to pop.
+    const sheet = wrapper.findComponent({ name: 'BottomSheet' })
+    expect(sheet.props('backEvent')).toBe('back')
 
     // Back while browsing must behave exactly like closeBrowse(): only flip
     // the view. It must NOT call drillBack('commits'), which would wipe the
     // selected SHA/path and fire the commit-nav hook.
     mockHandleDrillBackToCommits.mockClear()
-    mockBackHandler.run()
+    sheet.vm.$emit('back')
     expect(vm.currentView).toBe('commits')
     expect(vm.selectedSHA).toBe('abc123')
     expect(vm.selectedFilePath).toBe('README.md')

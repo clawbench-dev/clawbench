@@ -18,7 +18,6 @@ vi.mock('vue-i18n', async (importOriginal) => {
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: () => () => {},
-  PRIORITY_OVERLAY: 100,
 }))
 
 import AgentAvatarDrawer from '@/components/settings/AgentAvatarDrawer.vue'

@@ -1,5 +1,13 @@
 <template>
-  <BottomSheet :open="open" auto size="wide" panel-class="session-search-sheet" @close="handleClose">
+  <BottomSheet
+    :open="open"
+    auto
+    size="wide"
+    panel-class="session-search-sheet"
+    :back-event="selectedSession ? 'back' : undefined"
+    @close="handleClose"
+    @back="selectSession(null)"
+  >
     <template #header>
       <!-- Search results list view -->
       <template v-if="!selectedSession">
@@ -300,7 +308,7 @@
 
 <script setup lang="ts">
 import DateTimeField from '@/components/common/DateTimeField.vue'
-import { ref, computed, watch, nextTick, onBeforeUpdate, onBeforeUnmount, onUnmounted, type ComponentPublicInstance } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUpdate, onBeforeUnmount, type ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, ChevronLeft, ChevronDown, Check, User, Bot, RotateCcw, Import, MessageSquare, Trash2, Crown, AtSign, CornerDownRight } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -316,7 +324,6 @@ import { useListKeys } from '@/composables/useListKeys'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer.ts'
 import { highlightTermsInElement, termsFromRunePositions } from '@/utils/searchHighlight'
 import { highlightTextByPositions } from '@/utils/searchUtils'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { escapeHtml } from '@/utils/html.ts'
 import { formatRelativeTime } from '@/utils/format'
 
@@ -611,15 +618,6 @@ const detailChunks = computed<ChunkHit[]>(() =>
     ? lazyChunks.value
     : (selectedSession.value?.chunks ?? [])
 )
-
-// ── Back handler for drilldown ──
-const unregisterBack = registerBackHandler({
-  id: 'session-search-detail',
-  priority: PRIORITY_OVERLAY + 1,
-  canGoBack: () => selectedSession.value !== null,
-  goBack: () => { selectSession(null) },
-})
-onUnmounted(unregisterBack)
 
 // ── Chunk DOM refs for highlight application ──
 const chunkRefs = new Map<number, HTMLElement>()

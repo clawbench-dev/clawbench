@@ -13,14 +13,14 @@ interface Captured {
   id: string
   canGoBack: () => boolean
   goBack: () => void
-  priority: number
+  tier: string
 }
 let captured: Captured | null = null
 
-vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  PRIORITY_PAGE: 100,
-  useFeatureBackHandler: (id: string, canGoBack: () => boolean, goBack: () => void, priority: number) => {
-    captured = { id, canGoBack, goBack, priority }
+vi.mock('@/composables/useBackHandler', () => ({
+  registerBackHandler: vi.fn(() => () => {}),
+  usePanelBack: (id: string, options: { active: () => boolean; canGoBack: () => boolean; goBack: () => void }) => {
+    captured = { id, canGoBack: () => options.active() && options.canGoBack(), goBack: options.goBack, tier: 'page' }
   },
 }))
 
@@ -91,7 +91,7 @@ describe('MailPanel back navigation', () => {
     mountPanel()
     await flushPromises()
     expect(captured?.id).toBe('mail')
-    expect(captured?.priority).toBe(100)
+    expect(captured?.tier).toBe('page')
     // At the list there is nothing to go back to.
     expect(captured?.canGoBack()).toBe(false)
   })
