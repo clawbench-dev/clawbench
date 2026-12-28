@@ -1471,9 +1471,14 @@ func TestSessionExecutor_Finalize_WithBlocks_Timeout(t *testing.T) {
 	defer func() { model.Agents = nil }()
 
 	sid := setupExecutorSession(t, "test-agent")
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
+	// The deadline must be OBSERVED before the executor is built. A 1ns timeout
+	// plus a 1ms sleep is not enough on Windows, where the timer granularity is
+	// ~15ms: the sleep returns with ctx.Err() still nil, so no timeout block is
+	// ever appended and the test fails there and nowhere else.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
-	time.Sleep(time.Millisecond)
+	<-ctx.Done()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 
 	cfg := RunConfig{
 		Mode:        ModeInteractive,
