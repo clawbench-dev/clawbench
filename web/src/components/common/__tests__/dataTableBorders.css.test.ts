@@ -164,6 +164,15 @@ describe('DataTable 单元格边框（不许叠成 2px）', () => {
     expect(decl(ruleFor('.dt .dt-grid'), 'font-size')).toBe('var(--font-size-sm)')
   })
 
+  it('普通表字号跟正文一致（--font-size-md），不比段落大一号', () => {
+    // 同一选择器有两条规则（collapse 与字号），按属性挑出带 font-size 的那条。
+    const withSize = RULES.find(
+      r => r.selectors.includes('.markdown-body table') && /font-size\s*:/.test(r.decls),
+    )
+    expect(withSize, 'missing .markdown-body table font-size rule').toBeDefined()
+    expect(decl(withSize!, 'font-size')).toBe('var(--font-size-md)')
+  })
+
   it('数据表自己声明合并方式，不受聊天里 collapse 规则影响', () => {
     const grid = ruleFor('.dt.is-data .dt-grid')
     expect(decl(grid, 'border-collapse')).toBe('separate')

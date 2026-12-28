@@ -299,7 +299,8 @@
 }
 
 .markdown-body table {
-    font-size: var(--font-size-lg);
+    /* 跟正文同一个字号：表格里的一行字不该比它上下的段落大一号。 */
+    font-size: var(--font-size-md);
 }
 
 .markdown-body th,
@@ -489,7 +490,7 @@
    ========================================================================== */
 
 /* 选择器带 `.dt` 不是多余的：`.markdown-body table`（0,1,1）比裸 `.dt-grid`
-   （0,1,0）更具体，会把字号抢走——预览里的表格因此从 12px 变成 14px。 */
+   （0,1,0）更具体，会把字号抢走——预览里的表格字号就会跟着正文走。 */
 .dt .dt-grid {
     width: max-content;
     min-width: 100%;
