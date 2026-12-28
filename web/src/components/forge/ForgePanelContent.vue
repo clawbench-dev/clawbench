@@ -10,7 +10,7 @@
     >
       <span class="forge-header-title">
         <span class="panel-header-icon" aria-hidden="true"><component :is="forgeHeaderIcon" :size="16" /></span>
-        <span>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
+        <span class="panel-header-title">{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
       </span>
     </div>
 
@@ -102,7 +102,7 @@
               <span class="forge-repo-name">{{ items.binding.value.slug }}</span>
               <ChevronDown :size="12" />
             </button>
-            <span v-else>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
+            <span v-else class="panel-header-title">{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
           </span>
           <ActionBar class="forge-header-actions" mode="menu" align="end" size="header" v-tip>
             <button

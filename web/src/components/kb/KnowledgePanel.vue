@@ -11,7 +11,7 @@
     <div class="kb-header">
       <div class="kb-title-line">
         <span class="panel-header-icon" aria-hidden="true"><BookOpen :size="16" /></span>
-        <span class="kb-title">{{ t('nav.knowledgeBase') }}</span>
+        <span class="kb-title panel-header-title">{{ t('nav.knowledgeBase') }}</span>
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>
       <ActionBar class="kb-header-actions" mode="menu" align="end" size="header" v-tip>

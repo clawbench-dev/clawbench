@@ -5,7 +5,7 @@
          页头里的图标会被全局规则隐藏（见 css/components.css 的 panel-header-icon）。 -->
     <div v-if="initialLoading || accounts.length === 0" class="mail-empty-header">
       <span class="panel-header-icon" aria-hidden="true"><Mail :size="16" /></span>
-      <span class="mail-empty-title">{{ t('nav.mail') }}</span>
+      <span class="mail-empty-title panel-header-title">{{ t('nav.mail') }}</span>
     </div>
 
     <div v-if="initialLoading" class="mail-panel__loading">

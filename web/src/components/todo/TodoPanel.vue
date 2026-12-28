@@ -3,7 +3,7 @@
     <div class="list-header">
       <div class="todo-breadcrumb">
         <span class="panel-header-icon" aria-hidden="true"><ListTodo :size="16" /></span>
-        <span>{{ t('nav.todos') }}</span>
+        <span class="panel-header-title">{{ t('nav.todos') }}</span>
       </div>
       <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />

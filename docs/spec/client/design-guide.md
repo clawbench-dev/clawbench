@@ -1081,6 +1081,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/skillsCardsStyles.css.test.ts` | 技能设置页两张卡的 chrome 全局唯一（scoped 不得重复） |
 | `components/chat/__tests__/permissionResultChip.css.test.ts` | 权限审批卡片：label 吸附命令框、按钮一体化、结果芯片（自动批准徽标与「已批准」同规格） |
 | `components/settings/__tests__/settingsHeaderAlignment.css.test.ts` | 设置页头部对齐 |
+| `__tests__/panelHeaderTitle.test.ts` | 页头里那份「页签名」宽屏隐藏（`.panel-header-title`，规则只此一条且限定 `.main-content.wide-screen .col-left .tab-panel`）；每个面板页头的名字 span 都带该类；任务面包屑根只在列表页加（下钻页是返回入口） |
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |

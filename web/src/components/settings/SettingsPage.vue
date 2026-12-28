@@ -9,7 +9,7 @@
       <SettingsBreadcrumb v-if="navStack.length > 0" :crumbs="breadcrumbs" @navigate="handleCrumbNavigate" />
       <template v-else>
         <span class="panel-header-icon" aria-hidden="true"><Settings :size="16" /></span>
-        <span class="settings-page__title">{{ t('nav.settings') }}</span>
+        <span class="settings-page__title panel-header-title">{{ t('nav.settings') }}</span>
         <span v-if="serverVersion" class="settings-page__version">{{ serverVersion }}</span>
       </template>
     </header>

@@ -20,7 +20,7 @@
       >
         <ArrowLeft :size="14" />
       </button>
-      <span class="live-panel__title">{{ t('nav.meeting') }}</span>
+      <span class="live-panel__title panel-header-title">{{ t('nav.meeting') }}</span>
       <span v-if="isLive" class="live-panel__live" data-role="live-badge">
         <span class="live-panel__dot" />
         {{ t('liveShare.live') }}

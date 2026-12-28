@@ -5,7 +5,7 @@
          (same rule as the git history and forge headers). -->
     <span
       class="crumb"
-      :class="{ current: isList, clickable: !isList }"
+      :class="{ current: isList, clickable: !isList, 'panel-header-title': isList }"
       @click="!isList && navigate('list')"
     >
       <span class="panel-header-icon" aria-hidden="true"><Clock :size="16" /></span>

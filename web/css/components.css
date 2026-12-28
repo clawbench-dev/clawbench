@@ -2114,3 +2114,15 @@
 .main-content.wide-screen .col-left .tab-panel .host-app-heading-icon {
     display: none;
 }
+
+/* The header's own copy of the tab's NAME — the same duplicate the glyph rule
+   above removes: on a wide screen `PanelTitleBar` already centres the tab's
+   name, so a panel header that prints it again says the same thing twice
+   (todo / kb / workflow / proxy / share / notifications / self-improve /
+   meeting / mail empty / terminal empty / settings root / hosted app). Hidden
+   only under the same wide-screen flag, so a narrow screen (no title bar)
+   keeps it. Breadcrumb roots that double as the way back (task detail, git
+   drill-down, settings drill-down) are NOT marked with this class. */
+.main-content.wide-screen .col-left .tab-panel .panel-header-title {
+    display: none;
+}

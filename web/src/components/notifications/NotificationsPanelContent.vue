@@ -4,7 +4,7 @@
     <ActionBar class="list-header" mode="menu" size="header" v-tip>
       <div class="notif-breadcrumb">
         <span class="panel-header-icon" aria-hidden="true"><Inbox :size="16" /></span>
-        <span>{{ t('nav.notifications') }}</span>
+        <span class="panel-header-title">{{ t('nav.notifications') }}</span>
       </div>
       <RefreshButton
         :size="16"
