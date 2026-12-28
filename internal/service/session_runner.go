@@ -93,7 +93,6 @@ func submitRunner(sessionID string) (ctx context.Context, created bool) {
 	registry[sessionID] = &sessionRunner{sessionID: sessionID, ctx: c, cancel: func() { cancel(nil) }, pause: cancel}
 	terminalPushDone.Delete(sessionID)
 	return c, true
-
 }
 
 func registerRunnerLocked(sessionID string) context.Context {
@@ -470,7 +469,6 @@ func stopRunner(sessionID string, resume func(string) bool) (*sessionRunner, boo
 		delete(registry, sessionID)
 	}
 	return r, true
-
 }
 
 func takeRunner(sessionID string, cancelled bool) (*sessionRunner, bool) {
