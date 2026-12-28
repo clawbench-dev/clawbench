@@ -268,11 +268,11 @@
                        overwritten silently. -->
                   <div v-if="nameEditable" class="market-section">
                     <div class="market-section__label">{{ t('settings.items.marketMcpName') }}</div>
-                    <input v-model="installName" class="market-input" data-install-name />
+                    <input v-model="installName" class="form-input form-input--compact market-input" data-install-name />
                     <div v-if="conflict" class="market-conflict" data-name-conflict>
                       <span>{{ t('settings.items.marketNameConflict', { name: conflict }) }}</span>
                       <label class="market-conflict__opt">
-                        <input v-model="replaceExisting" type="checkbox" data-install-replace />
+                        <input v-model="replaceExisting" type="checkbox" class="settings-item__choice" data-install-replace />
                         {{ t('settings.items.marketReplace') }}
                       </label>
                     </div>
@@ -287,7 +287,7 @@
                       </span>
                       <input
                         v-model="envValues[f.name]"
-                        class="market-input"
+                        class="form-input form-input--compact market-input"
                         :type="f.secret ? 'password' : 'text'"
                         :placeholder="f.description || (f.secret ? t('settings.items.marketPasteSecret') : '')"
                         autocomplete="off"
@@ -357,7 +357,7 @@
                   <div class="market-src-row__main">
                     <div class="market-src-row__name">
                       <template v-if="editingId === s.id">
-                        <input v-model="editName" class="market-input market-src-row__input" data-source-edit-name />
+                        <input v-model="editName" class="form-input form-input--compact market-input market-src-row__input" data-source-edit-name />
                       </template>
                       <template v-else>
                         {{ s.name }}
@@ -367,10 +367,10 @@
                       </template>
                     </div>
                     <template v-if="editingId === s.id">
-                      <input v-model="editUrl" class="market-input market-src-row__input" data-source-edit-url />
+                      <input v-model="editUrl" class="form-input form-input--compact market-input market-src-row__input" data-source-edit-url />
                       <input
                         v-model="editToken"
-                        class="market-input market-src-row__input"
+                        class="form-input form-input--compact market-input market-src-row__input"
                         type="password"
                         :placeholder="s.has_token ? t('settings.items.marketTokenKeep') : t('settings.items.marketTokenPlaceholder')"
                         autocomplete="off"
@@ -394,20 +394,14 @@
                            field server-side (PATCH enabled:false DELETES it), so
                            only built-ins get it — deleting is the explicit
                            trash button below. -->
-                      <label
+                      <SwitchControl
                         v-if="s.builtin"
-                        class="market-switch"
+                        :model-value="s.enabled"
+                        :disabled="sourcesBusy"
                         :title="s.enabled ? t('settings.items.marketDisable') : t('settings.items.marketEnable')"
-                      >
-                        <input
-                          type="checkbox"
-                          :checked="s.enabled"
-                          :disabled="sourcesBusy"
-                          :data-source-toggle="s.id"
-                          @change="toggleSource(s, ($event.target as HTMLInputElement).checked)"
-                        />
-                        <span class="market-switch__track" />
-                      </label>
+                        :data-source-toggle="s.id"
+                        @update:model-value="(v: boolean) => toggleSource(s, v)"
+                      />
                       <!-- Built-ins reject name/url/token edits, so their pencil
                            would only ever fail. -->
                       <button
@@ -444,22 +438,22 @@
                 <div class="market-section__label">{{ t('settings.items.marketAddSourceTitle') }}</div>
                 <input
                   v-model="newName"
-                  class="market-input"
+                  class="form-input form-input--compact market-input"
                   :placeholder="t('settings.items.marketSourceNamePlaceholder')"
                   data-new-source-name
                 />
-                <select v-model="newType" class="market-input market-input--select" data-new-source-type>
+                <select v-model="newType" class="form-select form-select--compact market-input--select" data-new-source-type>
                   <option v-for="tp in sourceTypes" :key="tp.value" :value="tp.value">{{ tp.label }}</option>
                 </select>
                 <input
                   v-model="newUrl"
-                  class="market-input"
+                  class="form-input form-input--compact market-input"
                   :placeholder="urlPlaceholder"
                   data-new-source-url
                 />
                 <input
                   v-model="newToken"
-                  class="market-input"
+                  class="form-input form-input--compact market-input"
                   type="password"
                   :placeholder="t('settings.items.marketTokenPlaceholder')"
                   autocomplete="off"
@@ -510,6 +504,8 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import MarketItemRow from '@/components/market/MarketItemRow.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
+import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
 import { getWideScreenState } from '@/composables/useWideScreenLayout'
 import { useToast } from '@/composables/useToast'
@@ -1583,25 +1579,7 @@ watch(() => props.open, (open) => {
 .market-field__req {
   color: var(--color-red);
 }
-.market-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-.market-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
-}
-.market-input--select {
-  padding: 0 var(--space-2);
-}
+/* .market-input 的控件外观交给共享的 .form-input--compact。 */
 .market-conflict {
   display: flex;
   flex-wrap: wrap;
@@ -1663,9 +1641,6 @@ watch(() => props.open, (open) => {
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
-.market-src-row__input {
-  height: calc(28 * var(--dp));
-}
 .market-src-row__actions {
   flex: none;
   display: flex;
@@ -1695,48 +1670,6 @@ watch(() => props.open, (open) => {
 .market-icon-btn:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
-}
-.market-switch {
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
-.market-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.market-switch__track {
-  position: relative;
-  width: calc(34 * var(--dp));
-  height: calc(20 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  transition: background var(--duration-base);
-}
-.market-switch__track::after {
-  content: '';
-  position: absolute;
-  top: calc(2 * var(--dp));
-  left: calc(2 * var(--dp));
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  border-radius: 50%;
-  background: var(--bg-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform var(--duration-base);
-}
-.market-switch input:checked + .market-switch__track {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-}
-.market-switch input:checked + .market-switch__track::after {
-  transform: translateX(calc(14 * var(--dp)));
-}
-.market-switch input:focus-visible + .market-switch__track {
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .market-add-source {
   display: flex;

@@ -53,7 +53,7 @@
           :aria-label="t('chat.schedule.amountLabel')"
           @input="onAmountInput"
         />
-        <select v-model="unit" class="schedule-unit" :aria-label="t('chat.schedule.unitLabel')">
+        <select v-model="unit" class="form-select schedule-unit" :aria-label="t('chat.schedule.unitLabel')">
           <option value="minute">{{ t('chat.schedule.unitMinute') }}</option>
           <option value="hour">{{ t('chat.schedule.unitHour') }}</option>
           <option value="day">{{ t('chat.schedule.unitDay') }}</option>
@@ -102,6 +102,7 @@ import DateTimeField from '@/components/common/DateTimeField.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PopupMenu from '@/components/common/PopupMenu.vue'
+import '@/assets/form-controls.css'
 import { formatDateTimeWithYear } from '@/utils/format'
 
 const props = defineProps({
@@ -356,24 +357,15 @@ function confirm() {
 }
 
 .schedule-amount:focus,
-:deep(.schedule-input):focus,
-.schedule-unit:focus {
+:deep(.schedule-input):focus {
   outline: none;
   border-color: var(--accent-color, #0066cc);
 }
 
+/* 外观归全局 form-controls.css（.form-select），这里只留布局。 */
 .schedule-unit {
   flex: 1;
   min-width: 0;
-  box-sizing: border-box;
-  padding: calc(6 * var(--dp)) var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.28));
-  background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-  min-height: calc(24 * var(--dp));
 }
 
 :deep(.schedule-input) {

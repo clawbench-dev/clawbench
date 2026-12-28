@@ -8,17 +8,7 @@
         </div>
       </div>
       <div class="settings-item__right">
-        <label class="settings-item__switch">
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="enabled"
-            :disabled="busy"
-            @change="onEnabledChange"
-            @click.stop
-          />
-          <span class="settings-item__switch-track"></span>
-        </label>
+        <SwitchControl :model-value="enabled" :disabled="busy" @update:model-value="onEnabledChange" />
       </div>
       <div class="settings-item__desc">{{ t('settings.items.wallpaperEnableDesc') }}</div>
     </div>
@@ -152,17 +142,11 @@
             </div>
           </div>
           <div class="settings-item__right">
-            <label class="settings-item__switch">
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                :checked="styleParamValue(p.key) === true"
-                :disabled="!enabled"
-                @change="onStyleSwitchChange(p, $event)"
-                @click.stop
-              />
-              <span class="settings-item__switch-track"></span>
-            </label>
+            <SwitchControl
+              :model-value="styleParamValue(p.key) === true"
+              :disabled="!enabled"
+              @update:model-value="onStyleSwitchChange(p, $event)"
+            />
           </div>
           <div v-if="p.descriptionKey" class="settings-item__desc">{{ t(p.descriptionKey) }}</div>
         </div>
@@ -373,17 +357,11 @@
           </div>
         </div>
         <div class="settings-item__right">
-          <label class="settings-item__switch">
-            <input
-              type="checkbox"
-              class="settings-item__switch-input"
-              :checked="!!wallpaperEdgeFade"
-              :disabled="!hasImageWallpaper"
-              @change="onEdgeFadeChange"
-              @click.stop
-            />
-            <span class="settings-item__switch-track"></span>
-          </label>
+          <SwitchControl
+            :model-value="!!wallpaperEdgeFade"
+            :disabled="!hasImageWallpaper"
+            @update:model-value="onEdgeFadeChange"
+          />
         </div>
         <div class="settings-item__desc">{{ t('settings.items.wallpaperEdgeFadeDesc') }}</div>
       </div>
@@ -398,6 +376,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, inject, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { useToast } from '@/composables/useToast'
 import {
   uploadGalleryImages,
@@ -612,9 +591,8 @@ function onStyleParamInput(p: ParamSpec, e: Event) {
   setAnimatedStyleParam(animatedStyleId.value, p.key, clamped)
 }
 
-function onStyleSwitchChange(p: ParamSpec, e: Event) {
+function onStyleSwitchChange(p: ParamSpec, checked: boolean) {
   if (p.kind !== 'switch') return
-  const checked = (e.target as HTMLInputElement).checked
   styleParamsDraft[p.key] = checked
   setAnimatedStyleParam(animatedStyleId.value, p.key, checked)
 }
@@ -783,8 +761,7 @@ async function followBingFetch() {
 }
 
 /** Toggling the wallpaper is now a purely local choice for this device. */
-function onEnabledChange(e: Event) {
-  const checked = (e.target as HTMLInputElement).checked
+function onEnabledChange(checked: boolean) {
   setLocalConfig('wallpaperEnabled', checked)
   refreshEffect()
 }
@@ -903,8 +880,7 @@ function resetBlur() {
   if (blurSaveTimer) clearTimeout(blurSaveTimer)
 }
 
-function onEdgeFadeChange(e: Event) {
-  const checked = (e.target as HTMLInputElement).checked
+function onEdgeFadeChange(checked: boolean) {
   setLocalConfig('wallpaperEdgeFade', checked)
 }
 

@@ -97,7 +97,7 @@
           <label class="field__label" for="secret-name-input">{{ t('settings.secrets.nameLabel') }}</label>
           <input
             id="secret-name-input"
-            class="field__input field__input--mono"
+            class="form-input form-input--mono field__input field__input--mono"
             type="text"
             autocomplete="off"
             spellcheck="false"
@@ -105,7 +105,7 @@
             :value="form.name"
             @input="onNameInput"
           />
-          <span class="field__hint">
+          <span class="form-hint field__hint">
             {{ editorMode === 'add' ? t('settings.secrets.nameHintAdd') : t('settings.secrets.nameHintEdit') }}
           </span>
           <span v-if="errors.name" class="field__error">
@@ -119,12 +119,12 @@
           <input
             id="secret-desc-input"
             v-model="form.description"
-            class="field__input"
+            class="form-input field__input"
             type="text"
             autocomplete="off"
             :placeholder="t('settings.secrets.descPlaceholder')"
           />
-          <span v-if="editorMode === 'add'" class="field__hint">{{ t('settings.secrets.descHint') }}</span>
+          <span v-if="editorMode === 'add'" class="form-hint field__hint">{{ t('settings.secrets.descHint') }}</span>
         </div>
 
         <template v-if="editorMode === 'edit'">
@@ -138,7 +138,7 @@
             <input
               id="secret-value-input"
               v-model="form.value"
-              class="field__input"
+              class="form-input field__input"
               :type="showValue ? 'text' : 'password'"
               autocomplete="new-password"
               :placeholder="editorMode === 'add' ? t('settings.secrets.valuePlaceholderAdd') : t('settings.secrets.valuePlaceholderEdit')"
@@ -155,7 +155,7 @@
               <Eye v-else :size="14" />
             </button>
           </div>
-          <span class="field__hint">
+          <span class="form-hint field__hint">
             {{ editorMode === 'add' ? t('settings.secrets.valueHintAdd') : t('settings.secrets.valueHintEdit') }}
           </span>
           <span v-if="errors.value" class="field__error">
@@ -176,6 +176,7 @@
 
 <script setup lang="ts">
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
@@ -619,28 +620,10 @@ onMounted(() => {
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
 }
-.field__hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  line-height: var(--line-height-normal);
-}
 .field__input {
   width: 100%;
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-6);
-  font-size: var(--font-size-md);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  outline: none;
-}
-.field__input:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 20%, transparent);
 }
 .field__input--mono {
-  font-family: var(--font-mono);
   text-transform: uppercase;
 }
 .field--invalid .field__input {

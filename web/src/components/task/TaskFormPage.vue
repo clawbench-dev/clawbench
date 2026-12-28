@@ -356,14 +356,7 @@
                is local, per the design guide's rule that components keep
                layout while the shared shape stays global. -->
           <label class="script-switch-row">
-            <span class="settings-item__switch">
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                v-model="scriptEnabled"
-              />
-              <span class="settings-item__switch-track"></span>
-            </span>
+            <SwitchControl v-model="scriptEnabled" />
             <span class="script-switch-label">{{ t('task.form.scriptEnabled') }}</span>
           </label>
           <div class="form-hint">{{ t('task.form.scriptHint') }}</div>
@@ -494,6 +487,7 @@ import { gateScriptVarsFor } from '@/utils/gateScriptVars'
 import { humanizeCron } from '@/utils/format.ts'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 const { t, locale } = useI18n()
 

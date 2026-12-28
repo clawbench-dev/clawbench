@@ -150,7 +150,7 @@
       </div>
     </div>
 
-    <div v-if="error" class="mcp-error">
+    <div v-if="error" class="form-error mcp-error">
       <CircleAlert :size="13" />
       <span>{{ error }}</span>
     </div>
@@ -169,8 +169,8 @@
 
       <div class="mcp-add">
         <div class="mcp-add-grid">
-          <input v-model="draft.name" class="mcp-input" :placeholder="t('settings.items.mcpName')" />
-          <select v-model="draft.transport" class="mcp-input mcp-select">
+          <input v-model="draft.name" class="form-input form-input--compact mcp-input" :placeholder="t('settings.items.mcpName')" />
+          <select v-model="draft.transport" class="form-select form-select--compact mcp-select">
             <option value="stdio">stdio</option>
             <option value="http">http</option>
             <option value="sse">sse</option>
@@ -178,26 +178,26 @@
         </div>
 
         <template v-if="draft.transport === 'stdio'">
-          <input v-model="draft.command" class="mcp-input" :placeholder="t('settings.items.mcpCommand')" />
-          <input v-model="draft.args" class="mcp-input" :placeholder="t('settings.items.mcpArgs')" />
+          <input v-model="draft.command" class="form-input form-input--compact mcp-input" :placeholder="t('settings.items.mcpCommand')" />
+          <input v-model="draft.args" class="form-input form-input--compact mcp-input" :placeholder="t('settings.items.mcpArgs')" />
           <textarea
             v-model="draft.env"
-            class="mcp-input mcp-textarea"
+            class="form-input form-input--compact form-textarea form-input--mono mcp-textarea"
             rows="2"
             :placeholder="t('settings.items.mcpEnv')"
           />
         </template>
         <template v-else>
-          <input v-model="draft.url" class="mcp-input" :placeholder="t('settings.items.mcpUrl')" />
+          <input v-model="draft.url" class="form-input form-input--compact mcp-input" :placeholder="t('settings.items.mcpUrl')" />
           <textarea
             v-model="draft.headers"
-            class="mcp-input mcp-textarea"
+            class="form-input form-input--compact form-textarea form-input--mono mcp-textarea"
             rows="2"
             :placeholder="t('settings.items.mcpHeaders')"
           />
         </template>
 
-        <div v-if="error" class="mcp-error">
+        <div v-if="error" class="form-error mcp-error">
           <CircleAlert :size="13" />
           <span>{{ error }}</span>
         </div>
@@ -233,6 +233,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
@@ -830,14 +831,8 @@ onMounted(() => {
  * So: never put a bare `flex` on the shared class; set it on the row's children.
  */
 .mcp-input {
-  box-sizing: border-box;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
+  /* 外观全部来自共享的 .form-input / .form-input--compact（24dp、圆角、焦点环）；
+     这里只留布局钩子，供下面两条容器规则选子元素。 */
 }
 /* Row children share the width: the name field grows, the select is fixed. */
 .mcp-add-grid > .mcp-input:not(.mcp-select) {
@@ -851,26 +846,14 @@ onMounted(() => {
 }
 .mcp-select {
   flex: 0 0 calc(100 * var(--dp));
-  padding: 0 var(--space-3);
 }
-/* A textarea has no intrinsic control height: it keeps height:auto so its rows
- * attribute decides, and must not be stretched on the vertical axis. */
+/* A textarea has no intrinsic control height: `.form-textarea` keeps height:auto
+ * so its rows attribute decides, and it must not be stretched on the vertical
+ * axis. Layout hook only. */
 .mcp-textarea {
-  height: auto;
-  padding: var(--space-2) var(--space-6);
-  font-family: var(--font-mono);
   resize: vertical;
 }
-.mcp-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
-}
 .mcp-error {
-  display: flex;
-  align-items: center;
   gap: var(--space-3);
-  color: var(--color-red);
-  font-size: var(--font-size-sm);
 }
 </style>

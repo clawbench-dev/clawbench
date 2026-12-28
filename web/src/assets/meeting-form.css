@@ -100,10 +100,6 @@
   color: var(--text-primary);
   cursor: pointer;
 }
-.meeting-check input {
-  margin: 0;
-  accent-color: var(--accent-color);
-}
 .meeting-check__icon {
   display: inline-flex;
   color: var(--text-muted);
@@ -138,10 +134,6 @@
   font-size: var(--font-size-sm);
   color: var(--text-primary);
   cursor: pointer;
-}
-.meeting-radio input {
-  margin: 0;
-  accent-color: var(--accent-color);
 }
 
 /* ── Card groups ───────────────────────────────────────────────────────────

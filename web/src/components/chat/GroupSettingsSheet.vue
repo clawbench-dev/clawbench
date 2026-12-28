@@ -152,16 +152,11 @@
           <label class="gm-setting-label" for="group-parallel">{{ t('group.parallelLabel') }}</label>
           <span class="gm-setting-desc">{{ t('group.parallelHint') }}</span>
         </div>
-        <label class="settings-item__switch">
-          <input
-            id="group-parallel"
-            class="settings-item__switch-input"
-            type="checkbox"
-            :checked="parallelDefault"
-            @change="onToggleParallel"
-          />
-          <span class="settings-item__switch-track" />
-        </label>
+        <SwitchControl
+          id="group-parallel"
+          :model-value="parallelDefault"
+          @update:model-value="onToggleParallel"
+        />
       </div>
 
       <!-- Settings: auto-approve. Group sessions have no per-agent model/mode
@@ -175,16 +170,11 @@
           <label class="gm-setting-label" for="group-auto-approve">{{ t('chat.autoApprove.title') }}</label>
           <span class="gm-setting-desc">{{ t('group.autoApproveHint') }}</span>
         </div>
-        <label class="settings-item__switch">
-          <input
-            id="group-auto-approve"
-            class="settings-item__switch-input"
-            type="checkbox"
-            :checked="autoApprove"
-            @change="onToggleAutoApprove"
-          />
-          <span class="settings-item__switch-track" />
-        </label>
+        <SwitchControl
+          id="group-auto-approve"
+          :model-value="autoApprove"
+          @update:model-value="onToggleAutoApprove"
+        />
       </div>
 
       <!-- Settings: auto-cruise. Available in BOTH modes: it changes only WHEN
@@ -198,16 +188,11 @@
           <label class="gm-setting-label" for="group-cruise">{{ t('group.cruiseLabel') }}</label>
           <span class="gm-setting-desc">{{ mode === 'free' ? t('group.cruiseHintFree') : t('group.cruiseHintHost') }}</span>
         </div>
-        <label class="settings-item__switch">
-          <input
-            id="group-cruise"
-            class="settings-item__switch-input"
-            type="checkbox"
-            :checked="cruise"
-            @change="onToggleCruise"
-          />
-          <span class="settings-item__switch-track" />
-        </label>
+        <SwitchControl
+          id="group-cruise"
+          :model-value="cruise"
+          @update:model-value="onToggleCruise"
+        />
       </div>
     </div>
 
@@ -237,6 +222,7 @@ import RealAgentNameTag from '@/components/common/RealAgentNameTag.vue'
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import SessionDrawer from '@/components/chat/SessionDrawer.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { getAgentAvatar, useAgents } from '@/composables/useAgents'
 import { addGroupMembers, generateMemberAvatars, removeGroupMember, setGroupHost, setGroupMemberDisabled, setGroupParallelDefault, setGroupCruise, type GroupMemberInfo } from '@/composables/useGroupChat'
 import { toggleAutoApprove, applyCruiseAutoApproveDefault } from '@/composables/useSessionIdentity'
@@ -535,15 +521,14 @@ function modelTitle(m: GroupMemberInfo): string {
 // the backend fans the flag out to every member row. We deliberately do NOT
 // keep local state — the parent passes the server value back down, so the
 // checkbox reflects the persisted truth (and reverts if the request fails).
-function onToggleAutoApprove(e: Event) {
-  toggleAutoApprove((e.target as HTMLInputElement).checked)
+function onToggleAutoApprove(checked: boolean) {
+  toggleAutoApprove(checked)
 }
 
 // Persist the free-mode concurrency switch, then refresh the roster so the
 // switch reflects the SERVER value (server-authoritative, same contract as
 // auto-approve: a failed PATCH reverts the checkbox on the next read-back).
-async function onToggleParallel(e: Event) {
-  const enabled = (e.target as HTMLInputElement).checked
+async function onToggleParallel(enabled: boolean) {
   try {
     await setGroupParallelDefault(props.groupId, enabled)
     emit('changed')
@@ -552,8 +537,7 @@ async function onToggleParallel(e: Event) {
 
 // Persist the auto-cruise switch, then refresh so the checkbox reflects the
 // SERVER value (same server-authoritative contract as the other switches).
-async function onToggleCruise(e: Event) {
-  const enabled = (e.target as HTMLInputElement).checked
+async function onToggleCruise(enabled: boolean) {
   try {
     await setGroupCruise(props.groupId, enabled)
     // Hard default: enabling cruise forces auto-approve on (the backend does the

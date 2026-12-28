@@ -103,18 +103,12 @@
               >
                 <SettingsIcon :size="16" />
               </button>
-              <label
-                class="settings-item__switch plugin-switch"
+              <SwitchControl
+                class="plugin-switch"
                 :title="t('settings.dockPlugins.switchVisible')"
-              >
-                <input
-                  type="checkbox"
-                  class="settings-item__switch-input"
-                  :checked="!isAppHidden(row.app.id)"
-                  @change="toggleApp(row.app.id)"
-                />
-                <span class="settings-item__switch-track"></span>
-              </label>
+                :model-value="!isAppHidden(row.app.id)"
+                @update:model-value="toggleApp(row.app.id)"
+              />
             </div>
           </div>
         </template>
@@ -197,6 +191,7 @@ import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/dock-plugin-rows.css'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 const TAG = 'DockPluginSetting'
 

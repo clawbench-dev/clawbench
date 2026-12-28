@@ -12,15 +12,10 @@
       <div class="group-panel__enable-left">
         <span class="group-panel__enable-label">{{ t(config.enableLabelKey!) }}</span>
       </div>
-      <label class="settings-item__switch" @click.stop>
-        <input
-          type="checkbox"
-          class="settings-item__switch-input"
-          :checked="!!localValues[config.enableKey]"
-          @change="onEnableToggle"
-        />
-        <span class="settings-item__switch-track"></span>
-      </label>
+      <SwitchControl
+        :model-value="!!localValues[config.enableKey]"
+        @update:model-value="onEnableToggle"
+      />
     </div>
 
     <!-- Entry selector row.
@@ -307,6 +302,7 @@ import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, ListChecks, RotateCcw } from 'lucide-vue-next'
 import SettingsItem from './SettingsItem.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import { engineVoiceOptions, isDependsOnMet, type ItemSpec, type GroupPanelConfig } from './settingsFieldMap'
 import { panelSearchKeys } from './settingsSearch'
@@ -539,8 +535,7 @@ function isFieldDisabled(field: ItemSpec): boolean {
   return false
 }
 
-function onEnableToggle(e: Event) {
-  const checked = (e.target as HTMLInputElement).checked
+function onEnableToggle(checked: boolean) {
   if (props.config.enableKey) {
     localValues[props.config.enableKey] = checked
   }

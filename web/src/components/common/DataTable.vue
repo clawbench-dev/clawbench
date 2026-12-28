@@ -269,6 +269,7 @@
             <label v-for="item in visibleValues" :key="item.value" class="dt-pop-check">
               <input
                 type="checkbox"
+                class="settings-item__choice"
                 :checked="isValueChecked(item.value)"
                 @change="toggleValue(item.value)"
               />
@@ -343,6 +344,7 @@
             <label v-for="option in headerOptions" :key="option.index" class="dt-pop-check">
               <input
                 type="checkbox"
+                class="settings-item__choice"
                 :checked="!hidden.has(option.index)"
                 @change="toggleColumn(option.index, ($event.target as HTMLInputElement).checked)"
               />
@@ -1625,10 +1627,9 @@ defineExpose({ focusSearch, closeSearch })
   background: var(--bg-hover);
 }
 
+/* 方框几何归共享的 .settings-item__choice（css/components.css），这里只留布局。 */
 .dt-pop-check input {
   flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--accent-color);
 }
 
 .dt-pop-value {

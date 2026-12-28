@@ -87,38 +87,24 @@
     </DemoCard>
 
     <DemoCard
-      title="勾选行 .form-checkbox"
-      file="web/src/assets/form-controls.css"
-      desc="一行一个原生 16dp 方框 + accent-color（与设置页 .settings-item__choice 同一尺寸与配色）。真/假开关用 .settings-item__switch，三档以上用 .seg，多选清单用勾选行。"
-      code="<label class=&quot;form-checkbox&quot;>
-  <input type=&quot;checkbox&quot; v-model=&quot;onlyProject&quot; />
-  <span>只在这个项目里可用</span>
-</label>"
+      title="CheckboxRow 勾选行（方框 = .settings-item__choice）"
+      file="web/src/components/common/CheckboxRow.vue"
+      desc="一行 = 方框 + 文字，点整行都能切换。方框只有一份样式：.settings-item__choice（web/css/components.css，16dp / margin 0 / accent-color）——.form-checkbox 只管这一行的排布，不再自己画方框。真/假开关用 SwitchControl，三档以上用 .seg，多选清单用 CheckboxRow 或直接把 .settings-item__choice 挂在 input 上。"
+      code="<CheckboxRow v-model=&quot;onlyProject&quot;>只在这个项目里可用</CheckboxRow>
+<CheckboxRow v-model=&quot;autoRun&quot; disabled>禁用（不参与）</CheckboxRow>"
     >
-      <label class="form-checkbox">
-        <input type="checkbox" v-model="onlyProject" />
-        <span>只在这个项目里可用</span>
-      </label>
-      <label class="form-checkbox">
-        <input type="checkbox" v-model="autoRun" />
-        <span>自动执行</span>
-      </label>
-      <label class="form-checkbox">
-        <input type="checkbox" disabled />
-        <span>禁用（不参与）</span>
-      </label>
+      <CheckboxRow v-model="onlyProject">只在这个项目里可用</CheckboxRow>
+      <CheckboxRow v-model="autoRun">自动执行</CheckboxRow>
+      <CheckboxRow :model-value="false" disabled>禁用（不参与）</CheckboxRow>
     </DemoCard>
 
     <DemoCard
       title="其它字段控件去哪找"
       file="docs/spec/client/design-guide.md"
-      desc="表单里不是所有字段都是 input：下拉用 MenuSelect、筛选条用 FilterSelect、日期时间用 DateTimeField、真/假开关用 .settings-item__switch、二选一用 .seg、提交与取消用 .fbtn。各自在上面的基础控件段与弹层段有样例，不要另写一份。"
+      desc="表单里不是所有字段都是 input：下拉用 MenuSelect、筛选条用 FilterSelect、日期时间用 DateTimeField、真/假开关用 SwitchControl、勾选行用 CheckboxRow、二选一用 .seg、提交与取消用 .fbtn。各自在上面的基础控件段与弹层段有样例，不要另写一份。"
       code="<MenuSelect v-model=&quot;model&quot; :options=&quot;options&quot; block match-trigger-width />
 <DateTimeField v-model=&quot;when&quot; type=&quot;datetime-local&quot; label=&quot;时间&quot; />
-<label class=&quot;settings-item__switch&quot;>
-  <input type=&quot;checkbox&quot; class=&quot;settings-item__switch-input&quot; />
-  <span class=&quot;settings-item__switch-track&quot;></span>
-</label>"
+<SwitchControl v-model=&quot;switchOn&quot; />"
     >
       <div class="form-grid">
         <div class="form-group">
@@ -130,11 +116,8 @@
           <DateTimeField v-model="when" type="datetime-local" label="时间" />
         </div>
         <div class="form-group">
-          <span class="form-label">.settings-item__switch（真/假）</span>
-          <label class="settings-item__switch">
-            <input type="checkbox" class="settings-item__switch-input" v-model="switchOn" />
-            <span class="settings-item__switch-track"></span>
-          </label>
+          <span class="form-label">SwitchControl（真/假）</span>
+          <SwitchControl v-model="switchOn" />
         </div>
         <div class="form-group">
           <span class="form-label">.seg（二选一）</span>
@@ -159,6 +142,8 @@ import '@/assets/form-controls.css'
 import FormField from '@/components/common/FormField.vue'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import DateTimeField from '@/components/common/DateTimeField.vue'
+import CheckboxRow from '@/components/common/CheckboxRow.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 const onlyProject = ref(true)
 const autoRun = ref(false)

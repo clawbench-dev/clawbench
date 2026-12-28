@@ -20,7 +20,7 @@
             :key="inputEpoch"
             ref="inputRef"
             v-model="inputVal"
-            class="dlg-input"
+            class="form-input dlg-input"
             :placeholder="dlg.state.value.placeholder"
             @keydown.enter.prevent="handleConfirm"
             @beforeinput="onBeforeInput"
@@ -31,7 +31,7 @@
             :key="inputEpoch"
             ref="inputRef"
             v-model="inputVal"
-            class="dlg-input dlg-textarea"
+            class="form-input form-textarea dlg-input dlg-textarea"
             :placeholder="dlg.state.value.placeholder"
             rows="3"
             @keydown.enter="handleTextareaEnter"
@@ -89,6 +89,7 @@ import { useI18n } from 'vue-i18n'
 import { Info, MessageSquareText, Sparkles } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useDialog } from '@/composables/useDialog'
+import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
@@ -311,30 +312,16 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
+/* 控件外观走共享的 .form-input / .form-textarea（assets/form-controls.css）；
+   这里只留布局与 textarea 的行为覆盖。 */
 .dlg-input {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  outline: none;
   margin-bottom: calc(14 * var(--dp));
-  transition: border-color var(--duration-base);
 }
 
 .dlg-textarea {
   resize: none;
-  min-height: calc(84 * var(--dp));
-  line-height: var(--line-height-normal);
   white-space: pre-wrap;
   overflow-wrap: break-word;
-}
-
-.dlg-input:focus {
-  border-color: var(--accent-color, #0066cc);
 }
 
 .dlg-hint {

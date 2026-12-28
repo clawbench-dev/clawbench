@@ -138,3 +138,29 @@ describe('two control densities, one pair of tokens', () => {
     expect(vars).toMatch(/--toolbar-btn-size:\s*calc\(24 \* var\(--dp\)\);/)
   })
 })
+
+describe('the tick box has ONE geometry: .settings-item__choice', () => {
+  const sheet = stripComments(read(SHARED))
+  const components = stripComments(read('css/components.css'))
+
+  it('.form-checkbox no longer sizes the box (only the row)', () => {
+    // 以前 `.form-checkbox input[type=checkbox]` 又写了一遍 16dp + margin 0 +
+    // accent-color，和设置页 `.settings-item__choice` 是同规格的第二份实现。
+    const rule = sheet.match(/\.form-checkbox\s+input[^\{]*\{([^}]*)\}/)
+    expect(rule, 'a `.form-checkbox input[…]` rule would be a second box geometry').toBeNull()
+    // 行本身仍在（flex + gap + 光标），否则 CheckboxRow 就只剩一个裸 input。
+    const row = sheet.match(/\.form-checkbox\s*\{([^}]*)\}/)
+    expect(row, '.form-checkbox row rule must exist').not.toBeNull()
+    expect(row![1]).toMatch(/display:\s*flex/)
+    expect(row![1]).toMatch(/gap:/)
+  })
+
+  it('.settings-item__choice is the one box geometry', () => {
+    const rule = components.match(/\.settings-item__choice\s*\{([^}]*)\}/)
+    expect(rule, '.settings-item__choice must exist in css/components.css').not.toBeNull()
+    expect(rule![1]).toMatch(/width:\s*calc\(\s*16\s*\*\s*var\(--dp\)\s*\)/)
+    expect(rule![1]).toMatch(/height:\s*calc\(\s*16\s*\*\s*var\(--dp\)\s*\)/)
+    expect(rule![1]).toMatch(/margin:\s*0/)
+    expect(rule![1]).toMatch(/accent-color:\s*var\(--accent-color\)/)
+  })
+})

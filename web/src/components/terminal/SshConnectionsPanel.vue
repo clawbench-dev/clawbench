@@ -135,12 +135,12 @@
         <div v-if="draft.auth === 'password'" class="form-group">
           <label class="form-label" for="sshconn-password">{{ t('settings.items.sshConnPassword') }}</label>
           <input id="sshconn-password" v-model="draft.password" type="password" class="form-input" data-role="password" autocomplete="off" :disabled="saving" />
-          <div v-if="editing && editing.has_secret" class="sshconn-form-hint">{{ t('settings.items.sshConnCredentialKeptHint') }}</div>
+          <div v-if="editing && editing.has_secret" class="form-hint">{{ t('settings.items.sshConnCredentialKeptHint') }}</div>
         </div>
         <div v-else class="form-group">
           <label class="form-label" for="sshconn-privkey">{{ t('settings.items.sshConnPrivateKey') }}</label>
           <textarea id="sshconn-privkey" v-model="draft.privateKey" class="form-input form-textarea sshconn-keyarea" rows="4" data-role="private-key" spellcheck="false" :disabled="saving" />
-          <div v-if="editing && editing.has_secret" class="sshconn-form-hint">{{ t('settings.items.sshConnCredentialKeptHint') }}</div>
+          <div v-if="editing && editing.has_secret" class="form-hint">{{ t('settings.items.sshConnCredentialKeptHint') }}</div>
         </div>
         <div class="form-group">
           <label class="form-label" for="sshconn-identity-file">{{ t('settings.items.sshConnIdentityFile') }}</label>
@@ -156,7 +156,7 @@
               {{ m.localPort }} · {{ m.name || t('proxy.unnamedMapping') }}
             </option>
           </select>
-          <div class="sshconn-form-hint">{{ t('settings.items.sshConnViaMappingHint') }}</div>
+          <div class="form-hint">{{ t('settings.items.sshConnViaMappingHint') }}</div>
         </div>
         <div v-if="formError" class="guest-form-error form-error" role="alert" data-role="form-error">{{ formError }}</div>
       </div>
@@ -694,7 +694,6 @@ onMounted(load)
 .sshconn-grow { flex: 1; min-width: 0; }
 .sshconn-port { width: 96px; flex: none; }
 .sshconn-keyarea { font-family: var(--font-mono); font-size: var(--font-size-xs); resize: vertical; }
-.sshconn-form-hint { font-size: var(--font-size-xs); color: var(--text-muted); }
 .sshconn-auth-toggle { display: flex; gap: var(--space-2); }
 .sshconn-auth-btn {
   flex: 1;

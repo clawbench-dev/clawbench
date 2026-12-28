@@ -12,13 +12,13 @@
           @update:model-value="onPresetChange"
         />
       </div>
-      <p v-if="activeHint" class="mail-hint">{{ activeHint }}</p>
+      <p v-if="activeHint" class="form-hint">{{ activeHint }}</p>
 
       <label class="mail-field">
         <span class="mail-label">{{ t('mail.setup.email') }}</span>
         <input
           v-model.trim="form.email"
-          class="mail-input"
+          class="form-input mail-input"
           type="email"
           autocomplete="username"
           :placeholder="t('mail.setup.emailPlaceholder')"
@@ -30,7 +30,7 @@
         <span class="mail-label">{{ t('mail.setup.password') }}</span>
         <input
           v-model="form.password"
-          class="mail-input"
+          class="form-input mail-input"
           type="password"
           autocomplete="current-password"
           :placeholder="editing ? t('mail.setup.passwordKeep') : t('mail.setup.passwordPlaceholder')"
@@ -41,7 +41,7 @@
         <span class="mail-label">{{ t('mail.setup.displayName') }}</span>
         <input
           v-model.trim="form.name"
-          class="mail-input"
+          class="form-input mail-input"
           type="text"
           :placeholder="t('mail.setup.displayNamePlaceholder')"
         />
@@ -60,8 +60,8 @@
         <div class="mail-field">
           <span class="mail-label">{{ t('mail.setup.imapHost') }}</span>
           <div class="mail-field-row">
-            <input v-model.trim="form.imapHost" class="mail-input" type="text" placeholder="imap.example.com" />
-            <input v-model.number="form.imapPort" class="mail-input mail-input--port" type="number" />
+            <input v-model.trim="form.imapHost" class="form-input mail-input" type="text" placeholder="imap.example.com" />
+            <input v-model.number="form.imapPort" class="form-input mail-input mail-input--port" type="number" />
           </div>
         </div>
         <div class="mail-field">
@@ -77,8 +77,8 @@
         <div class="mail-field">
           <span class="mail-label">{{ t('mail.setup.smtpHost') }}</span>
           <div class="mail-field-row">
-            <input v-model.trim="form.smtpHost" class="mail-input" type="text" placeholder="smtp.example.com" />
-            <input v-model.number="form.smtpPort" class="mail-input mail-input--port" type="number" />
+            <input v-model.trim="form.smtpHost" class="form-input mail-input" type="text" placeholder="smtp.example.com" />
+            <input v-model.number="form.smtpPort" class="form-input mail-input mail-input--port" type="number" />
           </div>
         </div>
         <div class="mail-field">
@@ -92,16 +92,16 @@
         </div>
 
         <label class="mail-check">
-          <input v-model="form.insecureTls" type="checkbox" />
+          <input v-model="form.insecureTls" class="settings-item__choice" type="checkbox" />
           <span>{{ t('mail.setup.insecureTls') }}</span>
         </label>
-        <p class="mail-hint">{{ t('mail.setup.insecureTlsHint') }}</p>
+        <p class="form-hint">{{ t('mail.setup.insecureTlsHint') }}</p>
       </template>
-      <p v-else-if="serverSummary" class="mail-hint">{{ serverSummary }}</p>
+      <p v-else-if="serverSummary" class="form-hint">{{ serverSummary }}</p>
     </section>
 
-    <p v-if="error" class="mail-error">{{ error }}</p>
-    <p v-if="testOk" class="mail-ok">{{ t('mail.setup.testOk') }}</p>
+    <p v-if="error" class="form-error">{{ error }}</p>
+    <p v-if="testOk" class="form-hint mail-ok">{{ t('mail.setup.testOk') }}</p>
 
     <div class="mail-actions">
       <button v-if="showCancel" class="fbtn" :disabled="saving" @click="emit('cancel')">
@@ -136,6 +136,7 @@ import {
 } from '@/utils/mailTypes'
 import { useMailAccounts } from '@/composables/useMailAccounts'
 import { refreshMailUnread } from '@/composables/useMailUnread'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{
   account?: MailAccount | null
@@ -319,22 +320,7 @@ async function save(): Promise<void> {
   color: var(--text-secondary);
 }
 .mail-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: calc(34 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-lg);
-  font-family: inherit;
   min-width: 0;
-}
-.mail-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .mail-input--port {
   width: calc(96 * var(--dp));
@@ -347,20 +333,7 @@ async function save(): Promise<void> {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
 }
-.mail-hint {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-  color: var(--text-muted);
-}
-.mail-error {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-red);
-}
 .mail-ok {
-  margin: 0;
-  font-size: var(--font-size-sm);
   color: var(--color-green);
 }
 .mail-actions {

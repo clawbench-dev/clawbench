@@ -63,7 +63,7 @@
 
 ### 第二层：`web/src/assets/*.css` — 全局但按需引入
 
-组件里 `import '@/assets/x.css'` 或 `@import`，**不加 scoped**，所以同样是全局作用域。放的是**成组的基础设施样式**：`modal-card.css`、`modal-footer-btn.css`（`.fbtn`）、**`form-controls.css`（全站表单原语：`.form-group` / `.form-label` / `.form-input` / `.form-select` / `.form-textarea` / `.form-hint` / `.form-error` / `.form-checkbox`，两档高度）**、`refresh-spin.css`、`search-bar.css`、`theme-picker.css`、`resize-divider.css`、`code-link-preview.css` 等。
+组件里 `import '@/assets/x.css'` 或 `@import`，**不加 scoped**，所以同样是全局作用域。放的是**成组的基础设施样式**：`modal-card.css`、`modal-footer-btn.css`（`.fbtn`）、**`form-controls.css`（全站表单原语：`.form-group` / `.form-label` / `.form-input` / `.form-select` / `.form-textarea` / `.form-hint` / `.form-error` / `.form-checkbox`，两档高度；开关与勾选框的几何在 `components.css` 的 `.settings-item__switch*` / `.settings-item__choice`）**、`refresh-spin.css`、`search-bar.css`、`theme-picker.css`、`resize-divider.css`、`code-link-preview.css` 等。
 
 **`dock.css`**（Dock 按钮 `.dock-btn` / 角标 `.dock-badge*` / 溢出菜单行 `.dock-overflow-*`）也在这里，而不是留在 App.vue 的 scoped 块里：Dock 按钮已经抽成 `components/dock/DockTabButton.vue`，scoped 规则**只能到子组件的根元素**，图标与角标在它内部会静默丢样式。状态类（`has-unread` / `has-running` / `just-completed`）由按钮按插件自己声明的 `appearance` 谓词挂上，样式仍留在本文件。
 
@@ -395,8 +395,8 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 | 下拉选择 | `MenuSelect.vue`（筛选条用 `FilterSelect.vue`） | 基础控件 · MenuSelect / FilterSelect |
 | 日期时间 | `DateTimeField.vue`（内含 `CalendarGrid` / `TimeDrums`） | 基础控件 · DateTimeField |
 | **表单字段（标签/输入/提示/错误）** | `assets/form-controls.css` + `FormField.vue` | **表单控件** |
-| 真/假开关 | `.settings-item__switch` | 表单控件 · 其它字段控件 |
-| 多选一 / 勾选清单 | `.settings-item__choice`（表单页可用 `.form-checkbox`） | 表单控件 · 勾选行 |
+| 真/假开关 | `SwitchControl.vue` | 表单控件 · 其它字段控件 |
+| 多选一 / 勾选清单 | `CheckboxRow.vue`（方框是 `.settings-item__choice`） | 表单控件 · CheckboxRow |
 | 滑块 | `.settings-item__slider*` | 设置面板控件 |
 | 复制按钮 | `CopyButton.vue` | 基础控件 · CopyButton |
 | 刷新按钮 | `RefreshButton.vue` | 基础控件 · RefreshButton |
@@ -430,13 +430,35 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 表单控件
 
-全站唯一的表单控件样式表：**`web/src/assets/form-controls.css`**（全局，使用者自己 `import`）。以前这套散在 `item-edit-form.css`（只给两个编辑弹窗）、`TaskFormPage.vue` 的 scoped 块和十几份私有输入框（`.mail-input` / `.provider-input` / `.ms-input` / `.st-input` / `.wf-input` / `.meeting-input` …，高度 24~38dp 不等）里。**新表单只写 `.form-*`，不要再造 `.xxx-input`。**
+全站唯一的表单控件样式表：**`web/src/assets/form-controls.css`**（全局，使用者自己 `import`）。**新表单只写 `.form-*`，不要再造 `.xxx-input` / `.xxx-hint` / `.xxx-error`。**
 
-- **两档高度，只有这两档**：默认（宽松）`--form-control-height` = 32dp，加 `--compact` 修饰类是 `--form-control-height-compact` = 24dp（对齐 `.fbtn` / 开关 / `.seg` 的控件基准，用于设置行、工具条旁的字段）。同一个表单里并排的 `input` / `select` / 原生日期框必须同高。
-- 类：`.form-group`（字段外壳，纵向）/ `.form-label`（标签）/ `.required`（必填星号）/ `.form-input`、`.form-select`（输入框、下拉）/ `.form-textarea`（文本域，高度由 `rows` / `min-height` 决定）/ `.form-hint`（说明）/ `.form-error`（校验失败）/ `.form-checkbox`（勾选行，原生 16dp 方框 + `accent-color`，与设置页 `.settings-item__choice` 同规格）。
-- **字段那一层用组件 `components/common/FormField.vue`**：标签、必填星号、提示 / 错误、以及 label 与控件的 `id` 关联都在这里（以前每个页面自己拼，`for`/`id` 大多没连上，点标签聚焦不到输入框）。控件仍由调用方写在插槽里，所以外观与直接写 `<input class="form-input">` 的旧代码完全一样，可以一处一处迁移。错误存在时不显示提示。
-- **不是所有字段都是 input**：下拉 `MenuSelect`、日期 `DateTimeField`、真假开关 `.settings-item__switch`、二选一 `.seg`——见「表单控件」样例末卡。
-- 守卫：`web/src/assets/__tests__/formControls.css.test.ts`（原语只在共享表声明、用了 `.form-*` 的组件必须自己 import、两档 token 各声明一次）。
+**类**：`.form-group`（字段外壳，纵向）/ `.form-group--compact` / `.form-label` / `.required`（必填星号）/ `.form-input`、`.form-select`（输入框、下拉）/ `.form-input--compact`、`.form-select--compact` / `.form-input--mono`（等宽）/ `.form-textarea` / `.form-hint`（说明）、`.form-hint.warning` / `.form-error`（校验失败）/ `.form-checkbox`（**只管「一行」的排布**——方框归 `.settings-item__choice`）。
+
+**两档高度，只有这两档**：默认（宽松）`--form-control-height` = 32dp，加 `--compact` 修饰类是 `--form-control-height-compact` = 24dp（对齐 `.fbtn` / 开关 / `.seg` 的控件基准，用于设置行、工具条旁的字段）。同一个表单里并排的 `input` / `select` / 原生日期框必须同高。**组件 scoped 块里只留布局**（`flex` / `min-width` / `width` / `margin` / `resize`）——旧私有类名可以当布局钩子留着，但不得再声明高度 / padding / 边框 / 圆角 / 底色 / 字号 / 焦点环。
+
+**四个组件**（`components/common/`）：
+
+| 组件 | 干什么 | 不干什么 |
+|---|---|---|
+| `FormField.vue` | 字段外壳：标签、必填星号、提示 / 错误、label 与控件的 `id` 关联（插槽把 `id` / `describedBy` / `invalid` / `required` 交给控件） | 不渲染控件本身；错误存在时不显示提示 |
+| `SwitchControl.vue` | 开关的 `label > input + track` 三件套（17 处手抄 + 4 份手画副本收编于此） | 不管行布局（标签在左还是右由调用方摆）；`class` / `title` 留在 `<label>` 上，其余属性（`id` / `data-role` / `aria-label`）透传给 `<input>` |
+| `CheckboxRow.vue` | 一行勾选 / 单选：`.form-checkbox` 行 + `.settings-item__choice` 方框 + 文字插槽 | 不做富内容行（会议创建页的 `.meeting-check`、表格筛选的 `.dt-pop-check` 直接把 `.settings-item__choice` 挂在 `<input>` 上） |
+| `MenuSelect` / `DateTimeField` / `FilterSelect` | 下拉 / 日期时间 / 筛选胶囊 | 见各自小节 |
+
+**方框只有一份**：`.settings-item__choice`（`web/css/components.css`，16dp / `margin: 0` / `accent-color`）。`.form-checkbox` 曾自己又写一遍 `.form-checkbox input[…]` 的 16dp 方框（同规格的第二份实现），已删。**每个原生 checkbox / radio 都要挂 `.settings-item__choice`**（`SwitchControl` 内部那个挂 `.settings-item__switch-input`）；scoped 块里不得再声明它的 `width` / `height` / `margin` / `accent-color`。
+
+**刻意不归一**（别再想着统一它们）：
+
+| 东西 | 为什么 |
+|---|---|
+| `.settings-item__text-input` / `__number-input` / `__textarea-input`、`.copy-agent-dialog__input`、`.password-dialog__input` | 字号被 `settingsRowTypography.css.test.ts` 钉住「不得小于 lg(14)」，紧凑档是 sm(12)；是设置行内联编辑（`--bg-secondary` 底） |
+| `.meeting-input`（38dp）、`.meeting-field-input`（30dp） | 38dp 有守卫钉「≥36 且 `flex-shrink: 0`」（手机竖屏被压扁的坑）；30dp 是会议创建页专用密度 |
+| `.chat-textarea` / `.qq-textarea` / `.mail-compose__input` / `.ti-textarea` / `.dt-filter-input` / `.welcome-search-input` | 无边框：边框与底色由外层容器画（输入岛 / 引用条 / 表格表头） |
+| `.vp-select` / `.server-url-input` / `.browser-find-input` / `.code-preview-search-input` / `.share-addr-input` / `.kb-drawer-tag-input` | 与周边控件成对的形态（药丸 / 登录页大框 / 工具栏查找框 / 等宽只读地址 / 28dp 标签输入） |
+| `.qd-note-input` / `.qme-textarea` / `.wf-start-input` / `.dlg-textarea` / `.prompt-textarea` | 圆角 / 字号 / 多行高度各自不同 |
+| `.kb-hint`（空态）、`.dlg-hint`（确认框的 tinted 条）、`.share-dialog-*`、`.stats-error`、`.git-history-error`、`.todo-error` | 不是字段的说明 / 校验错误，是列表空态、提示条、页面级错误 |
+
+守卫：`web/src/assets/__tests__/formControls.css.test.ts`（原语只在共享表声明、用了 `.form-*` 的组件必须自己 import、两档 token 各声明一次、`.form-checkbox` 不再声明方框几何、`.settings-item__choice` 是唯一的 16dp 方框）、`components/common/__tests__/formControls.test.ts`（`SwitchControl` / `CheckboxRow` 的行为与属性分配）、`components/settings/__tests__/settingsControls.css.test.ts`（每个原生勾选框必须挂共享类；scoped 不得重加几何）。
 
 ### 图标按钮：统一用 ActionBar
 
@@ -791,11 +813,12 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 ### 加一个表单字段
 
 - [ ] 用 `components/common/FormField.vue`（标签 / 必填 / 提示 / 错误 / id 关联）或 `.form-group` + `.form-label` 那一套
-- [ ] 输入框写 `.form-input`（下拉 `.form-select`、文本域 `.form-input.form-textarea`）；不要造 `.xxx-input`
+- [ ] 输入框写 `.form-input`（下拉 `.form-select`、文本域 `.form-input.form-textarea`、等宽加 `form-input--mono`）；不要造 `.xxx-input` / `.xxx-hint` / `.xxx-error`
 - [ ] 选高度档：表单页 / 弹窗字段默认（32dp）；设置行、工具条旁用 `--compact`（24dp）
-- [ ] 所在组件自己 `import '@/assets/form-controls.css'`
-- [ ] 不是 input 的字段用现成控件：`MenuSelect` / `DateTimeField` / `.settings-item__switch` / `.seg`
-- [ ] 跑 `assets/__tests__/formControls.css.test.ts`
+- [ ] 所在组件自己 `import '@/assets/form-controls.css'`；scoped 块里只留布局，旧类名当钩子可以留但不得声明外观
+- [ ] 不是 input 的字段用现成控件：`MenuSelect` / `DateTimeField` / `SwitchControl` / `CheckboxRow` / `.seg`
+- [ ] 每个原生 checkbox / radio 挂 `.settings-item__choice`（开关用 `SwitchControl`）
+- [ ] 跑 `assets/__tests__/formControls.css.test.ts` 与 `components/common/__tests__/formControls.test.ts`
 
 ### 加一套主题
 
@@ -902,6 +925,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
 | `assets/__tests__/formControls.css.test.ts` | 表单原语（`.form-*`）只在 `assets/form-controls.css` 声明一次、组件 scoped 不得重声明；用了 `.form-*` 的组件必须自己 import；两档高度 token（`--form-control-height` 32dp / `--form-control-height-compact` 24dp）各声明一次且共享表确实消费 |
+| `components/common/__tests__/formControls.test.ts` | `SwitchControl`（三件套标记、布尔 emit、`class`/`title` 留 label 其余透传 input、禁用）与 `CheckboxRow`（挂 `.settings-item__choice`、radio 的 name/value） |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
 | `utils/__tests__/codeHighlightStyle.test.ts` | CodeMirror 语法高亮映射全局唯一（不得在组件里重复 `HighlightStyle.define`）、颜色必须来自 CSS 变量 |
 | `components/__tests__/wideDockIconSize.css.test.ts` | 宽屏 dock 图标尺寸 |

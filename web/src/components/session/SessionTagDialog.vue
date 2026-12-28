@@ -61,7 +61,7 @@
       <div class="st-add-row">
         <input
           v-model="newTagName"
-          class="st-input"
+          class="form-input st-input"
           type="text"
           maxlength="32"
           :placeholder="t('sessionTags.addPlaceholder')"
@@ -96,6 +96,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import '@/assets/form-controls.css'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import { useDialog } from '@/composables/useDialog.ts'
@@ -504,31 +505,11 @@ watch(() => props.open, (open) => {
   gap: var(--space-2);
 }
 
-/* Native controls carry no styling of their own here: the global reset zeroes
-   padding/margin on every element (web/css/base.css), so an input left with
-   only layout rules renders as bare text with no border or hit area. Every
-   control below therefore declares its own surface, matching the convention
-   used by other form dialogs (e.g. .form-input, .port-add-input). */
+/* .st-input 的控件外观走共享的 .form-input（assets/form-controls.css），
+   这里只留行内布局。 */
 .st-input {
   flex: 1;
   min-width: 0;
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color, #dee2e6);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-}
-
-.st-input:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
-
-.st-input::placeholder {
-  color: var(--text-muted);
 }
 
 .st-scope-toggle {

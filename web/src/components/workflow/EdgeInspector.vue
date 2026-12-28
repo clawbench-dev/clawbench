@@ -12,7 +12,7 @@
 
     <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.label') }}</label>
-      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" @input="emit('change')" />
+      <input v-model="edge.label" class="form-input wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" @input="emit('change')" />
     </div>
 
     <div class="wf-field">
@@ -41,7 +41,7 @@
       <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
-        class="wf-input wf-condition-prompt"
+        class="form-input form-textarea wf-input wf-condition-prompt"
         rows="3"
         :disabled="readonly"
         :placeholder="t('workflow.edge.condPromptPlaceholder')"
@@ -49,18 +49,19 @@
       ></textarea>
     </div>
 
-    <label class="wf-switch-row">
-      <span class="wf-switch">
-        <input v-model="edge.default" type="checkbox" :disabled="readonly" @change="emit('change')" />
-        <span class="wf-switch-track"></span>
-      </span>
+    <div class="wf-switch-row">
+      <SwitchControl
+        :model-value="edge.default"
+        :disabled="readonly"
+        @update:model-value="(v) => { edge.default = v; emit('change') }"
+      />
       <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
       <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
-    </label>
+    </div>
 
     <div v-if="isBackEdge" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.maxLoops') }} <FieldHelp :text="t('workflow.edge.maxLoopsHint')" /></label>
-      <input v-model.number="edge.maxLoops" type="number" class="wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
+      <input v-model.number="edge.maxLoops" type="number" class="form-input wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
     </div>
     <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
@@ -75,7 +76,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
 import FieldHelp from './FieldHelp.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import type { EdgeWhen, WorkflowEdge } from './api'
+import '@/assets/form-controls.css'
 import '@/assets/workflow-inspector.css'
 
 const props = defineProps<{
@@ -164,24 +167,8 @@ function onConditionPromptInput(v: string) {
   background: var(--bg-hover);
 }
 
-.wf-condition-prompt {
-  resize: vertical;
-  font-family: inherit;
-  line-height: 1.45;
-}
-
-.wf-input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-size-md);
-  line-height: var(--input-line-height);
-  padding: calc(8 * var(--dp)) calc(10 * var(--dp));
-}
+/* .wf-input / .wf-condition-prompt 的外观归全局 form-controls.css
+   （.form-input / .form-textarea），这里不留任何外观声明。 */
 
 /* 与 NodeInspector 同一套：下拉框和输入框同高同圆角 */
 .wf-inspector :deep(.menu-select) {
@@ -193,49 +180,6 @@ function onConditionPromptInput(v: string) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.wf-switch {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-
-.wf-switch input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  margin: 0;
-  cursor: pointer;
-}
-
-.wf-switch-track {
-  width: calc(30 * var(--dp));
-  height: calc(17 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--border-color);
-  position: relative;
-  transition: background var(--duration-base);
-}
-
-.wf-switch-track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(13 * var(--dp));
-  height: calc(13 * var(--dp));
-  border-radius: 50%;
-  background: #fff;
-  transition: transform var(--duration-base);
-}
-
-.wf-switch input:checked + .wf-switch-track {
-  background: var(--accent-color);
-}
-
-.wf-switch input:checked + .wf-switch-track::after {
-  transform: translateX(calc(13 * var(--dp)));
 }
 
 .wf-switch-label {

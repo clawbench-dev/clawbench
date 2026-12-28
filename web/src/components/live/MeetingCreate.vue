@@ -188,6 +188,7 @@
                  only fail must not look available. -->
             <label class="meeting-check">
               <input
+                class="settings-item__choice"
                 type="checkbox"
                 :checked="diarize && notes && diarizeReady"
                 :disabled="!notes || !diarizeReady"
@@ -208,6 +209,7 @@
                  the other. Always shown, including for a voice meeting. -->
             <label class="meeting-check">
               <input
+                class="settings-item__choice"
                 type="checkbox"
                 :checked="shots"
                 data-role="meeting-shots"
@@ -252,6 +254,7 @@
             <div class="meeting-checks">
               <label class="meeting-check">
                 <input
+                  class="settings-item__choice"
                   type="checkbox"
                   :checked="useRelay"
                   data-role="meeting-relay"
@@ -284,6 +287,7 @@
             <div class="meeting-radio-group" role="radiogroup" data-role="meeting-transport">
               <label class="meeting-radio">
                 <input
+                  class="settings-item__choice"
                   type="radio"
                   name="meeting-transport"
                   value="tcp"
@@ -295,6 +299,7 @@
               </label>
               <label class="meeting-radio">
                 <input
+                  class="settings-item__choice"
                   type="radio"
                   name="meeting-transport"
                   value="udp"
@@ -311,6 +316,7 @@
             <div class="meeting-radio-group" role="radiogroup" data-role="meeting-priority">
               <label class="meeting-radio">
                 <input
+                  class="settings-item__choice"
                   type="radio"
                   name="meeting-priority"
                   value="latency"
@@ -322,6 +328,7 @@
               </label>
               <label class="meeting-radio">
                 <input
+                  class="settings-item__choice"
                   type="radio"
                   name="meeting-priority"
                   value="quality"

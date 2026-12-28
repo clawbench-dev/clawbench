@@ -142,10 +142,11 @@
   color: var(--color-red);
 }
 
-/* ── 勾选行：原生 16dp 方框 + accent-color ────────────────────────────────
-   以前这里用 `appearance: none` 手画了一个 16dp 的勾选框（跟设置页
-   `.settings-item__choice` 是同一件事的第二份实现）。统一成原生方框：16dp、
-   `margin: 0`、`accent-color` 走主题色，与设置页的勾选框完全一致。 */
+/* ── 勾选行：只负责「一行」，方框归共享的 .settings-item__choice ──────────
+   方框的尺寸 / margin 0 / accent-color 只有一份，在 web/css/components.css 的
+   `.settings-item__choice`。这里曾经又写了一遍 `.form-checkbox input[...]`
+   的 16dp 方框（同规格的第二份实现）——已删。改挂共享类后两者外观完全一致。
+   组件版见 components/common/CheckboxRow.vue。 */
 .form-checkbox {
   display: flex;
   align-items: center;
@@ -153,15 +154,6 @@
   font-size: var(--font-size-md);
   color: var(--text-primary);
   cursor: pointer;
-}
-
-.form-checkbox input[type='checkbox'],
-.form-checkbox input[type='radio'] {
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  margin: 0;
-  flex: none;
-  accent-color: var(--accent-color);
 }
 
 .form-checkbox:has(input:disabled) {

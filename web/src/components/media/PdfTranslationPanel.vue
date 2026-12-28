@@ -11,21 +11,16 @@
         <span class="pdf-trans-status-text">{{ statusText }}</span>
       </span>
       <span class="pdf-trans-spacer" />
-      <label
+      <div
         class="pdf-trans-orig-toggle"
         :title="showOriginal ? t('file.pdfTrans.hideOriginal') : t('file.pdfTrans.showOriginal')"
       >
         <span class="pdf-trans-orig-label">{{ t('file.pdfTrans.original') }}</span>
-        <span class="settings-item__switch">
-          <input
-            v-model="showOriginalChecked"
-            type="checkbox"
-            class="settings-item__switch-input"
-            :aria-label="t('file.pdfTrans.original')"
-          />
-          <span class="settings-item__switch-track"></span>
-        </span>
-      </label>
+        <SwitchControl
+          v-model="showOriginalChecked"
+          :aria-label="t('file.pdfTrans.original')"
+        />
+      </div>
       <button
         class="pdf-trans-close"
         type="button"
@@ -95,6 +90,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Languages, X } from 'lucide-vue-next'
 import BusyBar from '@/components/common/BusyBar.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { escapeHtml } from '@/utils/html'
@@ -541,7 +537,6 @@ function pageNote(page) {
   align-items: center;
   gap: calc(5 * var(--dp));
   flex-shrink: 0;
-  cursor: pointer;
   color: var(--text-secondary);
   font-size: var(--font-size-xs, 11px);
   user-select: none;

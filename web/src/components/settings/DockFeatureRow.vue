@@ -52,21 +52,15 @@
       >
         <SettingsIcon :size="16" />
       </button>
-      <label
+      <SwitchControl
         v-if="hasSwitch"
-        class="settings-item__switch plugin-switch"
+        class="plugin-switch"
         :class="{ 'plugin-switch--locked': busy }"
         :title="switchTitle"
-      >
-        <input
-          type="checkbox"
-          class="settings-item__switch-input"
-          :checked="enabled"
-          :disabled="busy"
-          @change="$emit('toggle')"
-        />
-        <span class="settings-item__switch-track"></span>
-      </label>
+        :model-value="enabled"
+        :disabled="busy"
+        @update:model-value="$emit('toggle')"
+      />
     </div>
   </div>
 </template>
@@ -78,6 +72,7 @@ import { FolderOpen, GripVertical, Settings as SettingsIcon } from 'lucide-vue-n
 import type { DockTabDescriptor } from '@/composables/dockTabs'
 import { dockTabTitleKey, dockTabWithIcon } from '@/composables/dockPluginRuntime'
 import '@/assets/dock-plugin-rows.css'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 
 /**
  * One feature row in 功能编排.

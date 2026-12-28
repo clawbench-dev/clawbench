@@ -19,19 +19,20 @@
       </div>
       <div v-if="formError" class="form-error">{{ formError }}</div>
 
-      <label class="form-checkbox">
-        <input type="checkbox" v-model="form.hidden" />
-        <span>{{ t('terminal.commandHidden') }}</span>
-      </label>
-      <label class="form-checkbox">
-        <input type="checkbox" v-model="form.auto_execute" />
-        <span>{{ t('terminal.commandAutoExecute') }}</span>
-      </label>
+      <CheckboxRow :model-value="form.hidden" @update:model-value="(v) => (form.hidden = v)">
+        {{ t('terminal.commandHidden') }}
+      </CheckboxRow>
+      <CheckboxRow :model-value="form.auto_execute" @update:model-value="(v) => (form.auto_execute = v)">
+        {{ t('terminal.commandAutoExecute') }}
+      </CheckboxRow>
       <div v-if="form.auto_execute && hasExistingAutoExec" class="form-hint">{{ t('terminal.autoExecuteWarning') }}</div>
-      <label class="form-checkbox" :title="t('terminal.commandProjectOnlyHint')">
-        <input type="checkbox" v-model="form.project_only" />
-        <span>{{ t('terminal.commandProjectOnly') }}</span>
-      </label>
+      <CheckboxRow
+        :model-value="form.project_only"
+        :title="t('terminal.commandProjectOnlyHint')"
+        @update:model-value="(v) => (form.project_only = v)"
+      >
+        {{ t('terminal.commandProjectOnly') }}
+      </CheckboxRow>
     </div>
 
     <template #footer>
@@ -45,6 +46,7 @@
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import CheckboxRow from '@/components/common/CheckboxRow.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import '@/assets/form-controls.css'

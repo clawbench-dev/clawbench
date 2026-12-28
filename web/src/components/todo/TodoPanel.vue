@@ -121,7 +121,7 @@
     <BottomSheet :open="editorOpen" auto :title="editingId ? t('todo.editTitle') : t('todo.newTitle')" @close="closeEditor">
       <div class="todo-editor">
         <label class="todo-field-label" for="todo-title-input">{{ t('todo.fieldTitle') }}</label>
-        <input id="todo-title-input" v-model="form.title" type="text" class="todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
+        <input id="todo-title-input" v-model="form.title" type="text" class="form-input todo-field-input" :placeholder="t('todo.titlePlaceholder')" maxlength="200">
         <div class="todo-field-label">{{ t('todo.fieldDetail') }}</div>
         <!-- 说明按 Markdown 编辑：复用现成的 CodeMirror 编辑器（和定时任务脚本、工作流提示词同一套），
              边写边看语法高亮，代码块里也有高亮。 -->
@@ -153,6 +153,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
+import '@/assets/form-controls.css'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
@@ -497,10 +498,6 @@ onUnmounted(() => {
 
 .todo-editor { padding: 0 16px 16px; }
 .todo-field-label { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); margin: 10px 0 5px; }
-.todo-field-input, .todo-field-date {
-  width: 100%; background: var(--bg-primary); color: var(--text-primary);
-  border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--font-size-md); outline: none;
-}
 /* 说明框比原来那个 textarea 高得多（约 12 行），内容多了在框内滚动。 */
 .todo-detail-editor :deep(.cm-editor) {
   height: 240px;

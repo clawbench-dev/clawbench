@@ -33,6 +33,8 @@ export const LIVE_COMMON_COMPONENTS: string[] = [
   'FileTreeDirRow',
   'FilterSelect',
   'FormField',
+  'SwitchControl',
+  'CheckboxRow',
   'GroupModeHint',
   'HeaderMarquee',
   'IosInstallDrawer',

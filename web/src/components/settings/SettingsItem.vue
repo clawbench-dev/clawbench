@@ -21,17 +21,11 @@
     </div>
     <div class="settings-item__right">
       <template v-if="type === 'switch'">
-        <label class="settings-item__switch">
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="!!modelValue"
-            :disabled="disabled"
-            @change="onSwitchChange"
-            @click.stop
-          />
-          <span class="settings-item__switch-track"></span>
-        </label>
+        <SwitchControl
+          :model-value="!!modelValue"
+          :disabled="disabled"
+          @update:model-value="onSwitchChange"
+        />
       </template>
       <template v-else-if="type === 'slider'">
         <!-- The readout doubles as the editor: clicking it turns the number
@@ -385,6 +379,7 @@
 
 <script setup lang="ts">
 import DateTimeField from '@/components/common/DateTimeField.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 // Shared pill button language (.fbtn) used by the row's confirm/retry buttons.
@@ -826,8 +821,7 @@ const selectedOptionModelName = computed(() => {
   return opt?.modelName ?? null
 })
 
-function onSwitchChange(e: Event) {
-  const checked = (e.target as HTMLInputElement).checked
+function onSwitchChange(checked: boolean) {
   emit('update:modelValue', checked)
 }
 

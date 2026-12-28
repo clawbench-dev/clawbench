@@ -25,19 +25,14 @@
         </span>
         <!-- Scope switch. Both directions allowed: it is the only way to change
              a repo's scope (see onScopeChange). -->
-        <label class="skills-scope" :title="t('settings.items.skillsRepoProjectOnlyDesc')">
-          <span class="settings-item__switch">
-            <input
-              type="checkbox"
-              class="settings-item__switch-input"
-              :checked="row.projectOnly"
-              :disabled="!canScopeToProject || reposSaving || projectReposSaving"
-              @change="onScopeChange(row, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="settings-item__switch-track"></span>
-          </span>
+        <span class="skills-scope" :title="t('settings.items.skillsRepoProjectOnlyDesc')">
+          <SwitchControl
+            :model-value="row.projectOnly"
+            :disabled="!canScopeToProject || reposSaving || projectReposSaving"
+            @update:model-value="onScopeChange(row, $event)"
+          />
           <span class="skills-scope-label">{{ t('settings.items.skillsRepoProjectOnly') }}</span>
-        </label>
+        </span>
         <button class="fbtn" @click="removeRow(row)">
           <Trash2 :size="14" />
           {{ t('settings.items.skillsRepoRemove') }}
@@ -51,7 +46,7 @@
            field starts empty and means "replace the stored token". -->
       <input
         v-model="rowTokens[keyOf(row)]"
-        class="skills-input"
+        class="form-input form-input--compact skills-input"
         type="password"
         autocomplete="off"
         :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
@@ -73,17 +68,17 @@
     <div class="skills-repo-add">
       <input
         v-model="newRepoUrl"
-        class="skills-input"
+        class="form-input form-input--compact skills-input"
         :placeholder="t('settings.items.skillsRepoUrlPlaceholder')"
       />
       <input
         v-model="newRepoToken"
-        class="skills-input"
+        class="form-input form-input--compact skills-input"
         type="password"
         autocomplete="off"
         :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
       />
-      <label
+      <span
         class="skills-scope"
         :title="
           canScopeToProject
@@ -91,17 +86,9 @@
             : t('settings.items.skillsReposProjectHint')
         "
       >
-        <span class="settings-item__switch">
-          <input
-            v-model="newRepoProjectOnly"
-            type="checkbox"
-            class="settings-item__switch-input"
-            :disabled="!canScopeToProject"
-          />
-          <span class="settings-item__switch-track"></span>
-        </span>
+        <SwitchControl v-model="newRepoProjectOnly" :disabled="!canScopeToProject" />
         <span class="skills-scope-label">{{ t('settings.items.skillsRepoProjectOnly') }}</span>
-      </label>
+      </span>
       <button
         class="fbtn fbtn-primary"
         :disabled="!newRepoUrl.trim() || reposSaving || projectReposSaving"
@@ -138,7 +125,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, KeyRound, RefreshCw, Trash2 } from 'lucide-vue-next'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import {
   useSkillsState,
@@ -485,19 +474,6 @@ onMounted(load)
 .skills-input {
   flex: 1;
   min-width: calc(150 * var(--dp));
-  box-sizing: border-box;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-.skills-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .skills-repo-error,
 .skills-error {

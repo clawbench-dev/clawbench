@@ -82,23 +82,23 @@
       <template v-else-if="view === 'custom-form'">
         <label class="ms-field">
           <span class="ms-label">{{ t('settings.items.providerName') }}</span>
-          <input v-model="form.name" class="ms-input" data-role="ms-provider-name" :placeholder="t('settings.items.providerNamePlaceholder')" />
+          <input v-model="form.name" class="form-input ms-input" data-role="ms-provider-name" :placeholder="t('settings.items.providerNamePlaceholder')" />
         </label>
         <label class="ms-field">
           <span class="ms-label">{{ t('settings.items.providerProtocol') }}</span>
-          <select v-model="form.protocol" class="ms-input ms-select" data-role="ms-provider-protocol">
+          <select v-model="form.protocol" class="form-input form-select ms-select" data-role="ms-provider-protocol">
             <option v-for="p in customProtocols" :key="p" :value="p">{{ p }}</option>
           </select>
         </label>
         <label class="ms-field">
           <span class="ms-label">{{ t('settings.items.providerBaseUrl') }}</span>
-          <input v-model="form.baseUrl" class="ms-input" data-role="ms-provider-url" inputmode="url" spellcheck="false" :placeholder="t('settings.items.providerBaseUrlPlaceholder')" />
+          <input v-model="form.baseUrl" class="form-input ms-input" data-role="ms-provider-url" inputmode="url" spellcheck="false" :placeholder="t('settings.items.providerBaseUrlPlaceholder')" />
         </label>
         <label class="ms-field">
           <span class="ms-label">{{ t('settings.items.providerKey') }}</span>
-          <input v-model="form.apiKey" class="ms-input" data-role="ms-provider-key" type="password" autocomplete="off" placeholder="sk-..." />
+          <input v-model="form.apiKey" class="form-input ms-input" data-role="ms-provider-key" type="password" autocomplete="off" placeholder="sk-..." />
         </label>
-        <p v-if="error" class="ms-error" data-role="ms-error">{{ error }}</p>
+        <p v-if="error" class="form-error ms-error" data-role="ms-error">{{ error }}</p>
         <div class="ms-actions">
           <!-- Back to the provider list when there is one, otherwise to the
                three options: the list would be empty and only offer "new". -->
@@ -114,7 +114,7 @@
         <p class="ms-lead">{{ t('settings.items.agentModelSourceOfficialDesc', { name: officialBaseName }) }}</p>
         <label v-if="isCodeBuddy" class="ms-field">
           <span class="ms-label">{{ t('settings.items.agentModelSourceDeployment') }}</span>
-          <select v-model="deployment" class="ms-input ms-select" data-role="ms-official-deployment">
+          <select v-model="deployment" class="form-input form-select ms-select" data-role="ms-official-deployment">
             <option value="">{{ t('settings.items.codebuddyDeploymentPublic') }}</option>
             <option value="internal">{{ t('settings.items.codebuddyDeploymentInternal') }}</option>
             <option value="ioa">{{ t('settings.items.codebuddyDeploymentIOA') }}</option>
@@ -124,13 +124,13 @@
         </label>
         <label v-if="isCodeBuddy && needsDomain" class="ms-field">
           <span class="ms-label">{{ t('settings.items.agentModelSourceDomain') }}</span>
-          <input v-model="domain" class="ms-input" data-role="ms-official-domain" inputmode="url" spellcheck="false" :placeholder="t('settings.items.codebuddyDomainPlaceholder')" />
+          <input v-model="domain" class="form-input ms-input" data-role="ms-official-domain" inputmode="url" spellcheck="false" :placeholder="t('settings.items.codebuddyDomainPlaceholder')" />
         </label>
         <label class="ms-field">
           <span class="ms-label">{{ t('settings.items.agentModelSourceToken') }}</span>
-          <input v-model="token" class="ms-input" data-role="ms-official-token" type="password" autocomplete="off" :placeholder="officialHasKey ? t('settings.items.agentModelSourceTokenKeep') : t('settings.items.agentModelSourceTokenPlaceholder')" />
+          <input v-model="token" class="form-input ms-input" data-role="ms-official-token" type="password" autocomplete="off" :placeholder="officialHasKey ? t('settings.items.agentModelSourceTokenKeep') : t('settings.items.agentModelSourceTokenPlaceholder')" />
         </label>
-        <p v-if="error" class="ms-error" data-role="ms-error">{{ error }}</p>
+        <p v-if="error" class="form-error ms-error" data-role="ms-error">{{ error }}</p>
         <div class="ms-actions">
           <button type="button" class="ms-btn" :disabled="saving" @click="view = 'options'">{{ t('common.back') }}</button>
           <button type="button" class="ms-btn ms-btn--primary" :disabled="saving || !officialFormValid" data-role="ms-official-save" @click="saveOfficial">
@@ -145,6 +145,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -567,19 +568,10 @@ async function saveOfficial() {
 .ms-field { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-5); }
 .ms-label { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .ms-input {
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  font-family: inherit;
   min-width: 0;
 }
-.ms-input:focus { outline: none; border-color: var(--accent-color); box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring); }
 .ms-select { cursor: pointer; }
-.ms-error { margin: 0 0 var(--space-4); font-size: var(--font-size-sm); color: var(--color-red); }
+.ms-error { margin: 0 0 var(--space-4); }
 .ms-actions { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); }
 .ms-btn {
   height: calc(32 * var(--dp));

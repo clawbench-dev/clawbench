@@ -227,10 +227,7 @@
             <span class="auto-approve-title">{{ t('chat.autoApprove.title') }}</span>
             <span class="auto-approve-desc">{{ t('chat.autoApprove.description') }}</span>
           </div>
-          <label class="toggle-switch">
-            <input type="checkbox" :checked="effectiveAutoApprove" @change="applyAutoApprove($event.target.checked)" />
-            <span class="toggle-slider"></span>
-          </label>
+          <SwitchControl :model-value="effectiveAutoApprove" @update:model-value="applyAutoApprove" />
         </div>
         <!-- Auto-cruise sits directly under auto-approve: they are the two
              "run unattended" switches, and cruise FORCES auto-approve on
@@ -241,10 +238,7 @@
             <span class="auto-approve-title">{{ t('chat.cruise.label') }}</span>
             <span class="auto-approve-desc">{{ t('chat.cruise.hint') }}</span>
           </div>
-          <label class="toggle-switch">
-            <input type="checkbox" :checked="effectiveCruise" @change="onCruiseToggle($event.target.checked)" />
-            <span class="toggle-slider"></span>
-          </label>
+          <SwitchControl :model-value="effectiveCruise" @update:model-value="onCruiseToggle" />
         </div>
       </div>
       </template>
@@ -333,6 +327,7 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ContextUsageDetail from '@/components/chat/ContextUsageDetail.vue'
@@ -1481,52 +1476,6 @@ defineExpose({
   font-size: var(--font-size-xs);
   color: var(--text-muted, #999);
   line-height: 1.3;
-}
-
-.toggle-switch {
-  position: relative;
-  display: inline-block;
-  width: calc(36 * var(--dp));
-  height: calc(20 * var(--dp));
-  flex-shrink: 0;
-}
-
-.toggle-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.toggle-slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: var(--bg-tertiary, #ccc);
-  transition: var(--duration-slow);
-  border-radius: calc(20 * var(--dp));
-}
-
-.toggle-slider::before {
-  position: absolute;
-  content: "";
-  height: calc(16 * var(--dp));
-  width: calc(16 * var(--dp));
-  left: calc(2 * var(--dp));
-  bottom: calc(2 * var(--dp));
-  background-color: white;
-  transition: var(--duration-slow);
-  border-radius: 50%;
-}
-
-.toggle-switch input:checked + .toggle-slider {
-  background-color: var(--accent-color, #0066cc);
-}
-
-.toggle-switch input:checked + .toggle-slider::before {
-  transform: translateX(calc(16 * var(--dp)));
 }
 </style>
 

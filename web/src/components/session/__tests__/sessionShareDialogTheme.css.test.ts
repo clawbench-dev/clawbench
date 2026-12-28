@@ -159,16 +159,17 @@ describe('SessionShareDialog message list is theme-safe', () => {
     )
   })
 
-  it('replaces the native checkbox so the OS chrome cannot leak in', () => {
-    // Without `appearance: none` the UA paints a system checkbox whose colours
-    // ignore the theme entirely.
+  it('wears the shared tick box instead of drawing its own', () => {
+    // The tick's geometry (16dp, margin 0, themed accent-color) lives once in
+    // `css/components.css` as `.settings-item__choice`. This file used to draw
+    // a second 15dp `appearance: none` box — the OS chrome problem is solved by
+    // the shared class, not by a local copy.
+    expect(read(DIALOG)).toContain('class="session-share-dialog-check settings-item__choice"')
     const check = code(css).match(/\.session-share-dialog-check\s*\{([\s\S]*?)\}/)
-    expect(check, '.session-share-dialog-check rule must exist').not.toBeNull()
-    expect(check![1]).toContain('appearance: none')
-    // And it must actually show selection via the accent token.
-    const checkedRule = code(css).match(/\.session-share-dialog-check:checked\s*\{([\s\S]*?)\}/)
-    expect(checkedRule, 'the checked checkbox rule must exist').not.toBeNull()
-    expect(checkedRule![1]).toContain('var(--accent-color)')
+    expect(check, '.session-share-dialog-check rule must exist (flex-shrink only)').not.toBeNull()
+    expect(check![1], 'a scoped copy would outrank the shared class').not.toMatch(
+      /appearance|width|height|accent-color|margin/,
+    )
   })
 
   it('keeps the row dense (information density is a requirement, not a preference)', () => {

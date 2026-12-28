@@ -17,10 +17,11 @@
         <label class="form-label">{{ t('chat.quickSend.itemCommand') }} <span class="required">*</span></label>
         <textarea class="form-input form-textarea" v-model="form.command" :placeholder="t('chat.quickSend.itemCommand')" rows="8" style="min-height: calc(160 * var(--dp))" />
       </div>
-      <label class="form-checkbox" :title="t('chat.quickSend.projectOnlyHint')">
-        <input type="checkbox" v-model="form.project_only" />
-        <span>{{ t('chat.quickSend.projectOnly') }}</span>
-      </label>
+      <CheckboxRow
+        :model-value="form.project_only"
+        :title="t('chat.quickSend.projectOnlyHint')"
+        @update:model-value="(v) => (form.project_only = v)"
+      >{{ t('chat.quickSend.projectOnly') }}</CheckboxRow>
       <div v-if="formError" class="form-error">{{ formError }}</div>
     </div>
 
@@ -35,6 +36,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import CheckboxRow from '@/components/common/CheckboxRow.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import { useQuickSend, type QuickSendItem } from '@/composables/useQuickSend'

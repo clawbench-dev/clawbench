@@ -11,7 +11,7 @@
       <input
         ref="inputRef"
         v-model="pathInput"
-        class="jump-path-input"
+        class="form-input jump-path-input"
         type="text"
         :placeholder="placeholder || t('jump.placeholder')"
         spellcheck="false"
@@ -30,6 +30,7 @@ import { ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CornerUpRight } from 'lucide-vue-next'
 import ModalDialog from '../common/ModalDialog.vue'
+import '@/assets/form-controls.css'
 
 const props = defineProps({
   open: Boolean,
@@ -59,19 +60,5 @@ function doConfirm() {
 <style scoped>
 .jump-dialog-body {
   padding: var(--space-6) var(--space-7);
-}
-.jump-path-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #dee2e6);
-  border-radius: var(--radius-sm, 6px);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  outline: none;
-}
-.jump-path-input:focus {
-  border-color: var(--accent-color, #4a90d9);
 }
 </style>

@@ -166,7 +166,7 @@
         />
       </div>
 
-      <div class="ssh-hint">{{ t('terminal.sshCredentialsHint') }}</div>
+      <div class="form-hint ssh-hint">{{ t('terminal.sshCredentialsHint') }}</div>
       <!-- "Save as": leave empty to connect once and save nothing. -->
       <div class="form-group">
         <label class="form-label" for="ssh-save-name">{{ t('terminal.sshSaveAs') }}</label>
@@ -183,10 +183,10 @@
       </template>
 
       <div v-if="errorText" class="form-error" role="alert" data-role="error">{{ errorText }}</div>
-      <div v-if="testOk" class="ssh-hint ssh-test-ok" data-role="test-ok">{{ testOk }}</div>
+      <div v-if="testOk" class="form-hint ssh-hint ssh-test-ok" data-role="test-ok">{{ testOk }}</div>
       <!-- Host-key mismatch: show both fingerprints and let the user decide.
            "Accept" re-sends the connect with the confirmed fingerprint. -->
-      <div v-if="hostKeyMismatch" class="ssh-hint ssh-hostkey-warn" data-role="host-key-warn">
+      <div v-if="hostKeyMismatch" class="form-hint ssh-hint ssh-hostkey-warn" data-role="host-key-warn">
         <div>{{ t('terminal.sshHostKeyWarn') }}</div>
         <div class="ssh-hostkey-fp">{{ t('terminal.sshHostKeyRecorded') }}: <code>{{ hostKeyMismatch.recorded }}</code></div>
         <div class="ssh-hostkey-fp">{{ t('terminal.sshHostKeySeen') }}: <code>{{ hostKeyMismatch.seen }}</code></div>
@@ -659,10 +659,5 @@ async function acceptNewHostKey() {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   resize: vertical;
-}
-.ssh-hint {
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
 }
 </style>

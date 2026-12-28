@@ -4,7 +4,7 @@
       <span class="share-security-label">{{ t('shareSecurity.password') }}</span>
       <div class="share-security-row">
         <input
-          class="share-security-input"
+          class="form-input form-input--compact share-security-input"
           type="password"
           autocomplete="new-password"
           data-role="share-password-input"
@@ -39,7 +39,7 @@
     <label class="share-security-field">
       <span class="share-security-label">{{ t('shareSecurity.ttl') }}</span>
       <input
-        class="share-security-input"
+        class="form-input form-input--compact share-security-input"
         type="number"
         min="0"
         step="1"
@@ -58,6 +58,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 // 「清除 / 撤销」走共享的 .fbtn 药丸：形状与配色都在这张表里，组件不再自己画一份。
+import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
 
 const props = withDefaults(
@@ -129,26 +130,11 @@ const ttlPlaceholder = computed(() => {
   gap: var(--space-2, 4px);
 }
 
+/* 控件外观走共享的 .form-input--compact（assets/form-controls.css），
+   这里只留行内布局。 */
 .share-security-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-4, 8px);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs, 12px);
-  font-family: inherit;
-}
-
-.share-security-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-}
-
-.share-security-input:disabled {
-  opacity: 0.55;
 }
 
 .share-security-clear {
@@ -177,11 +163,5 @@ const ttlPlaceholder = computed(() => {
 .share-security-fields--row .share-security-row {
   flex: 1 1 auto;
   min-width: 0;
-}
-/* Same height and text size as the create form's own field rows (30dp, md):
-   the two rows sit in the same card and must read as one form. */
-.share-security-fields--row .share-security-input {
-  height: calc(30 * var(--dp));
-  font-size: var(--font-size-md);
 }
 </style>

@@ -46,13 +46,13 @@
     <div class="forge-cred-add">
       <input
         v-model="newHost"
-        class="forge-cred-input"
+        class="form-input form-input--compact forge-cred-input"
         :placeholder="t('settings.items.forgeHostPlaceholder')"
       />
       <!-- Which service the host runs. "Auto" infers it from the name, which is
            right for github.com / gitlab.com and for self-hosted GitLab, and
            wrong for Gitea/Forgejo (always self-hosted). -->
-      <select v-model="newPlatform" class="forge-cred-select">
+      <select v-model="newPlatform" class="form-select form-select--compact forge-cred-select">
         <option value="">{{ t('settings.items.forgePlatformAuto') }}</option>
         <option value="github">GitHub</option>
         <option value="gitlab">GitLab</option>
@@ -60,7 +60,7 @@
       </select>
       <input
         v-model="newToken"
-        class="forge-cred-input"
+        class="form-input form-input--compact forge-cred-input"
         type="password"
         autocomplete="off"
         :placeholder="t('settings.items.forgeTokenPlaceholder')"
@@ -105,6 +105,7 @@ import { setForgeToken, deleteForgeToken, verifyForgeToken, ForgeApiError } from
 import { appLog } from '@/utils/appLog'
 import { isOfficialForgeHost } from '@/utils/forgeHost'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 
 defineProps<{ description?: string }>()
 
@@ -371,20 +372,8 @@ onMounted(loadHosts)
   flex-wrap: wrap;
   align-items: center;
 }
-/* Text fields and the platform picker share one box so the row reads as a
-   single form. The picker keeps the native arrow: it is a choice, not free
-   text. */
-.forge-cred-input,
-.forge-cred-select {
-  box-sizing: border-box;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
+/* 外观（24dp 高、圆角、焦点环）来自共享的 .form-input--compact / .form-select--compact；
+   这里只留布局。The picker keeps the native arrow: it is a choice, not free text. */
 .forge-cred-input {
   flex: 1;
   min-width: calc(130 * var(--dp));
@@ -393,14 +382,7 @@ onMounted(loadHosts)
    is short. */
 .forge-cred-select {
   flex: 0 1 auto;
-  font-family: inherit;
   cursor: pointer;
-}
-.forge-cred-input:focus,
-.forge-cred-select:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .forge-cred-error {
   display: flex;

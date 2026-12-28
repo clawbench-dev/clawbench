@@ -89,7 +89,7 @@
     <div class="models-custom">
       <input
         v-model="custom"
-        class="models-custom-input"
+        class="form-input form-input--compact models-custom-input"
         type="text"
         :placeholder="t('settings.items.providerModelsCustom')"
         @keydown.enter="addCustom"
@@ -110,6 +110,7 @@ import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import type { ModelPrice } from '@/utils/modelPrice'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{
   /** Whether this panel is the visible view of the form dialog. Loading and
@@ -553,18 +554,6 @@ watch(
 .models-custom-input {
   flex: 1;
   min-width: 0;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-}
-.models-custom-input:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
 }
 .models-spin {
   animation: models-spin 1s linear infinite;

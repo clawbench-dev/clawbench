@@ -840,8 +840,4 @@ defineExpose({ reload: load })
     opacity var(--duration-base);
 }
 
-.workflow-rename-input {
-  width: calc(100% - 2 * var(--space-4));
-  margin: var(--space-3) var(--space-4);
-}
 </style>
