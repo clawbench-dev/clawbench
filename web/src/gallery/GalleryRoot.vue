@@ -56,6 +56,11 @@
         <BasicsSection />
       </section>
 
+      <section id="forms" class="gallery__section">
+        <h2 class="gallery__h2">表单控件</h2>
+        <FormsSection />
+      </section>
+
       <section id="overlays" class="gallery__section">
         <h2 class="gallery__h2">弹层与浮层</h2>
         <OverlaysSection />
@@ -98,6 +103,7 @@ import { THEMES, resolveThemeId, applyThemeAttributes } from '@/utils/themeMeta'
 import { applyUIScale } from '@/utils/uiScale'
 import TokensSection from './sections/TokensSection.vue'
 import BasicsSection from './sections/BasicsSection.vue'
+import FormsSection from './sections/FormsSection.vue'
 import OverlaysSection from './sections/OverlaysSection.vue'
 import DataSection from './sections/DataSection.vue'
 import { buildCatalog, groupCatalog } from './catalog'
@@ -109,6 +115,7 @@ const SCALE_KEY = 'clawbench-settings-uiScale'
 const sections = [
   { id: 'tokens', label: '设计 token' },
   { id: 'basics', label: '基础控件' },
+  { id: 'forms', label: '表单控件' },
   { id: 'overlays', label: '弹层浮层' },
   { id: 'data', label: '数据与外壳' },
   { id: 'catalog', label: '全部清单' },

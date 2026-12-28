@@ -47,7 +47,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { Cable } from 'lucide-vue-next'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{

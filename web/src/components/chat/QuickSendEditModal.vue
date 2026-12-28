@@ -39,7 +39,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import { useQuickSend, type QuickSendItem } from '@/composables/useQuickSend'
 import { useToast } from '@/composables/useToast'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 import { validateQuickSendForm } from '@/utils/quickSendValidation.ts'
 
 const props = defineProps<{

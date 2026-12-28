@@ -229,7 +229,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ArrowLeftRight } from 'lucide-vue-next'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{
   open: boolean
@@ -565,7 +565,6 @@ async function acceptNewHostKey() {
 }
 .ssh-grow { flex: 1; min-width: 0; }
 .ssh-port { width: 96px; flex: none; }
-.ssh-connect-form .form-group { display: flex; flex-direction: column; gap: var(--space-1); }
 
 /* Saved connections: an always-visible list (not a hidden <select>). */
 .ssh-saved-head {

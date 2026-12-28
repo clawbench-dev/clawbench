@@ -91,6 +91,7 @@ import { eventContextSampleRows, isRepoTargetedOnly } from '@/utils/forgeEventCo
 import { useForgeBinding } from '@/composables/useForgeBinding'
 import { formatDateTimeWithYear } from '@/utils/format'
 import '@/assets/task-overview-card.css'
+import '@/assets/form-controls.css'
 
 const { t } = useI18n()
 
@@ -336,9 +337,5 @@ const contextRows = computed(() =>
   color: var(--text-secondary, #4b5563);
   font-style: italic;
   overflow-wrap: break-word;
-}
-.form-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #6b7280);
 }
 </style>

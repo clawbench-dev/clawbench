@@ -781,6 +781,10 @@ describe('native tick boxes are sized once, in the shared sheet', () => {
 
     const wearers = vueFilesUnder('src')
       .filter((f) => !f.startsWith('src/components/'))
+      // 组件样例库是给开发者看的文档页，不是应用界面：它故意展示
+      // `.settings-item__switch` 等原语本身（不是应用里的一行设置），
+      // 没有自己的几何声明，不在这两条网的范围内。
+      .filter((f) => !f.startsWith('src/gallery/'))
       .filter((f) => /settings-item__(?:switch|choice)/.test(readWebFile(f)))
     expect(
       wearers,

@@ -195,7 +195,7 @@ import { useHarnesses } from '@/composables/useHarnesses'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
 import '@/assets/modal-footer-btn.css'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{ harnessId: string }>()
 
@@ -589,7 +589,7 @@ async function remove() {
 }
 
 /* 编辑弹层的 body 没有内边距（见 BottomSheet），调用方自己补；字段用共享
-   item-edit-form 原语，这里只给弹层内容留白。 */
+   form-controls 原语，这里只给弹层内容留白。 */
 .harness-detail__form {
   display: flex;
   flex-direction: column;

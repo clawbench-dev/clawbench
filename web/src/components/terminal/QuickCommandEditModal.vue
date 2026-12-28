@@ -47,7 +47,7 @@ import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 import { useQuickCommands, type QuickCommand } from '@/composables/useQuickCommands'
 import { useToast } from '@/composables/useToast'
 

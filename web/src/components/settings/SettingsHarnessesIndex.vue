@@ -144,7 +144,7 @@
     <!-- 新建智能体运行框架：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
          建好了一行；这里加的是你自己填命令的那种（custom-acp）。
          外壳用 BottomSheet（配置面板统一用它，宽屏自动变成居中卡片、跟随页签
-         隐藏），表单字段用共享的 item-edit-form.css 原语。 -->
+         隐藏），表单字段用共享的 form-controls.css 原语。 -->
     <BottomSheet
       :open="addOpen"
       :title="t('settings.items.harnessAddTitle')"
@@ -215,7 +215,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, type ItemSpec } from './settingsFieldMap'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import '@/assets/modal-footer-btn.css'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 
 const props = defineProps<{
   /** Search filter from the settings search (issue #691). */
@@ -594,7 +594,7 @@ defineExpose({ vendorName })
 
 /* 添加智能体运行框架抽屉里的表单：BottomSheet 的 body 没有内边距，调用方自己补
    （惯例 var(--space-6) var(--space-7)）。字段、标签、输入框用共享的
-   item-edit-form.css 原语，这里只补布局。 */
+   form-controls.css 原语，这里只补布局。 */
 .harnesses-add {
   display: flex;
   flex-direction: column;

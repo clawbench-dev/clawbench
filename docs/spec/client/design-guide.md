@@ -2,7 +2,7 @@
 
 面向**改 UI 的人**：动样式、加组件、加主题之前先查这里，能避开绝大多数"本地看着对、换主题/换设备就坏"的问题。
 
-这份手册只讲**必须遵守的约定**和**已经踩过的坑**。系统长什么样（每个组件的视觉规格）不在这里——那由 `web/css/` 的源码注释和守卫测试负责。
+这份手册只讲**必须遵守的约定**和**已经踩过的坑**。系统长什么样（每个组件的视觉规格、各控件长啥样）**不在这里，看组件样例库 `/gallery.html`**——那里渲染的是真组件，文档和代码不会脱节。
 
 > 与 [前端架构](frontend-architecture.md) 的分工：那份讲**逻辑**（store、composable、渲染管线、导航），这份讲**视觉**（token、主题、布局、CSS 归属）。两份的「设计要点」不重复。
 
@@ -13,7 +13,8 @@
 | 改颜色 / 字号 / 间距 / 圆角 | [设计 token](#设计-token) |
 | 加一套新主题 | [主题系统](#主题系统) |
 | 摆布局、调头部 / 宽屏 / 安全区 | [布局骨架](#布局骨架) |
-| 做按钮、角标、弹层、菜单 | [组件约定](#组件约定) |
+| 做按钮、角标、弹层、菜单 | [组件约定](#组件约定)（外观看[组件样例库](#组件样例库)） |
+| 做表单字段（输入框、标签、提示、勾选） | [表单控件](#表单控件) |
 | 做一条放不下会横向滚动的条 | [横向滚动的条：溢出必须有视觉提示](#横向滚动的条溢出必须有视觉提示) |
 | 加动画 | [动效](#动效) |
 | **写 CSS 前** | [七条红线](#七条红线先读这节再写-css) |
@@ -24,9 +25,10 @@
 
 ## 组件样例库
 
-`web/gallery.html` + `web/src/gallery/` 是一个真组件样例页（Vite 第三个入口，和 `index.html` / `share.html` 并列）：左边按「设计 token / 基础控件 / 弹层浮层 / 数据与外壳」四段导航，页面里渲染的都是 `web/src/components/` 下的**真实组件**，共用同一份全局样式与 36 套主题，右上角可以切主题、拖缩放——改组件后刷新即见，不会出现文档和代码脱节。
+`web/gallery.html` + `web/src/gallery/` 是一个真组件样例页（Vite 第三个入口，和 `index.html` / `share.html` 并列）：左边按「设计 token / 基础控件 / 表单控件 / 弹层浮层 / 数据与外壳」五段导航，页面里渲染的都是 `web/src/components/` 下的**真实组件**，共用同一份全局样式与 36 套主题，右上角可以切主题、拖缩放——改组件后刷新即见，不会出现文档和代码脱节。
 
 - **写新组件 / 改组件前先打开它看一眼**：`./dev-server.sh` 后访问 `/gallery.html`，或构建后直接开 `.clawbench-web/gallery.html`。
+- **组件长什么样、有什么变体、两档高度怎么选，一律以样例为准**：手册里只留「用哪个、哪条规矩不能破、守卫在哪」，不再复述视觉规格（以前同一件事在手册里写一遍、代码里写一遍、两边各自漂移）。
 - **公共组件（`components/common/`）全部有可交互样例**；其余 300+ 个业务组件在页面末尾的「全部组件清单」里按目录列出路径（清单由 `import.meta.glob` 在构建期扫出来，永远与磁盘一致）。
 - **新增一个公共组件**：在 `web/src/gallery/liveSamples.ts` 的 `LIVE_COMMON_COMPONENTS` 里加名字，并在 `web/src/gallery/sections/` 某个 section 里加一张 `DemoCard`。漏了会被 `web/src/gallery/__tests__/galleryCoverage.test.ts` 判红。
 - **样例里的中文不进 i18n**：gallery 是给开发者看的文档页，已在 `internal/service/i18n_hardcoded_guard_test.go` 整目录免检。
@@ -61,14 +63,14 @@
 
 ### 第二层：`web/src/assets/*.css` — 全局但按需引入
 
-组件里 `import '@/assets/x.css'` 或 `@import`，**不加 scoped**，所以同样是全局作用域。放的是**成组的基础设施样式**：`modal-card.css`、`modal-footer-btn.css`（`.fbtn`）、`meeting-form.css`（会议表单原语：分组标题 / 输入框 / 提示行 / 勾选行，创建页与会中会议管理共用）、`refresh-spin.css`、`search-bar.css`、`theme-picker.css`、`resize-divider.css`、`code-link-preview.css` 等。
+组件里 `import '@/assets/x.css'` 或 `@import`，**不加 scoped**，所以同样是全局作用域。放的是**成组的基础设施样式**：`modal-card.css`、`modal-footer-btn.css`（`.fbtn`）、**`form-controls.css`（全站表单原语：`.form-group` / `.form-label` / `.form-input` / `.form-select` / `.form-textarea` / `.form-hint` / `.form-error` / `.form-checkbox`，两档高度）**、`refresh-spin.css`、`search-bar.css`、`theme-picker.css`、`resize-divider.css`、`code-link-preview.css` 等。
 
 **`dock.css`**（Dock 按钮 `.dock-btn` / 角标 `.dock-badge*` / 溢出菜单行 `.dock-overflow-*`）也在这里，而不是留在 App.vue 的 scoped 块里：Dock 按钮已经抽成 `components/dock/DockTabButton.vue`，scoped 规则**只能到子组件的根元素**，图标与角标在它内部会静默丢样式。状态类（`has-unread` / `has-running` / `just-completed`）由按钮按插件自己声明的 `appearance` 谓词挂上，样式仍留在本文件。
 
 判断标准：这套样式是**一个原语**（按钮语言、弹窗外壳、刷新动效），且被多个组件用 → 放这里。
 
 **同一个类的声明被抄到 2 份以上，就说明它是共享原语，必须收进这里**（不许留在各组件 scoped 块里）：
-`task-overview-card.css`（任务卡外壳 + `.overview-row*`）、`meeting-panel.css`（会议面板外壳 `.meeting-*`）、`stats-panel.css`（统计卡片/表格 `.stats-*`）、`git-lists.css`（Git 管理列表 `.section-*`）、`git-history.css`（Git 历史加载/空态/文件徽章 `.git-history-*` / `.badge-*`）、`workflow-inspector.css`（检查器字段 `.wf-field/.wf-label`）都是这么来的。
+`task-overview-card.css`（任务卡外壳 + `.overview-row*`）、`meeting-panel.css`（会议面板外壳 `.meeting-*`）、`stats-panel.css`（统计卡片/表格 `.stats-*`）、`git-lists.css`（Git 管理列表 `.section-*`）、`git-history.css`（Git 历史加载/空态/文件徽章 `.git-history-*` / `.badge-*`）、`workflow-inspector.css`（检查器字段 `.wf-field/.wf-label`）、`form-controls.css`（表单原语）都是这么来的。
 原因同上：scoped 规则编译成 `.cls[data-v-x]`（0,2,0）会静默压过全局单类（0,1,0），副本一旦分叉谁也拦不住。
 守卫写法参照 `task/__tests__/taskOverviewCard.css.test.ts` 与 `live/__tests__/meetingFooterButtons.test.ts`：断言「共享表里有这条规则」+「任何使用者的 scoped 块里不再声明它」。
 注意有两个逐文件读 `.vue` 的守卫要求某些规则**仍留在组件里**：`panelPageSurface.test.ts`（每个面板根的 `background: var(--panel-page-bg)`）与 `panelSkeletonInsetCalibration.test.ts`（骨架的 `--panel-skeleton-inset`、以及行规则的 padding）。这类「组件自有的数值」留在组件，共享表只放公共几何。
@@ -380,92 +382,75 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ## 组件约定
 
+**组件长什么样，看样例库，不在这里写。** 下面每一节只留三样：用哪个（唯一实现）、哪条规矩不能破（守卫测试钉住的）、样例在哪。想改外观 → 打开 `/gallery.html` 对应那一段，改完刷新即见。
+
+| 我要做的 | 唯一实现 | 样例 |
+|---|---|---|
+| 按钮 / 页脚动作条 | `.fbtn`（`assets/modal-footer-btn.css`） | 基础控件 · 药丸按钮 |
+| 行内图标按钮 | `.icon-btn` | 基础控件 · 行内图标按钮 / 分段控件 |
+| 二选一 / 三选一 | `.seg` + `.seg-btn` | 同上 |
+| 一排图标工具条 | `ActionBar.vue` | 基础控件 · ActionBar |
+| 页头子页签条 | `PanelTabBar.vue` | 数据与外壳 · PanelTabBar |
+| 搜索输入框 | `SearchInput.vue` | 基础控件 · SearchInput |
+| 下拉选择 | `MenuSelect.vue`（筛选条用 `FilterSelect.vue`） | 基础控件 · MenuSelect / FilterSelect |
+| 日期时间 | `DateTimeField.vue`（内含 `CalendarGrid` / `TimeDrums`） | 基础控件 · DateTimeField |
+| **表单字段（标签/输入/提示/错误）** | `assets/form-controls.css` + `FormField.vue` | **表单控件** |
+| 真/假开关 | `.settings-item__switch` | 表单控件 · 其它字段控件 |
+| 多选一 / 勾选清单 | `.settings-item__choice`（表单页可用 `.form-checkbox`） | 表单控件 · 勾选行 |
+| 滑块 | `.settings-item__slider*` | 设置面板控件 |
+| 复制按钮 | `CopyButton.vue` | 基础控件 · CopyButton |
+| 刷新按钮 | `RefreshButton.vue` | 基础控件 · RefreshButton |
+| 空状态 | `EmptyState.vue` | 基础控件 · EmptyState |
+| 出错了的横幅 | `WarningBanner.vue` | 基础控件 · WarningBanner |
+| 加载环 / 骨架屏 / 进度条 | `LoadingIndicator` / `PanelSkeleton` / `BusyBar` | 基础控件 · LoadingIndicator 等 |
+| 弹窗 / 抽屉 | `ModalDialog.vue` / `BottomSheet.vue` | 弹层浮层 |
+| 确认框 / 输入框弹窗 | `useDialog().confirm()/prompt()/alert()` | 弹层浮层 · DialogOverlay |
+| 菜单 / 气泡 | `PopupMenu.vue` / `v-tip` | 弹层浮层 · PopupMenu |
+| 提示条 | `useToast()` | 弹层浮层 · ToastNotification |
+| 数据表 | `DataTable.vue` | 数据与外壳 · DataTable |
+| 分隔条 | `SplitDivider.vue` | 数据与外壳 · SplitDivider |
+
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是弹窗/底部抽屉的**药丸按钮语言**：24px 高、圆角 12px、内边距 `0 var(--space-5)`。变体：`.fbtn-primary`（实心强调色）、`.fbtn-danger`、`.fbtn-warn`、`.fbtn-success`、`.fbtn-icon`（单动作只带图标的药丸：高度、圆角、边框、hover 全部继承，只把宽度收成 24dp 方形——正文动作行里混排文字药丸与图标按钮时用它，不要再写一份带边框的小方块；分享中心的动作行是样例）。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的药丸按钮语言，24dp 高、圆角 12dp。变体 `.fbtn-primary` / `-danger` / `-warn` / `-success` / `-icon`。
 
-- 次要按钮的边框从**文字色**混出来（`color-mix(--text-secondary 40%)`），不用 `--border-color`——后者在浅色主题上太接近 `--bg-tertiary`，按钮会融进面板。
-- 深色主题下 hover 用 `--text-primary` 提亮而非换灰，否则浅色文字压在同色底上。
-- **复用自 `<a>` 的类必须显式 `border: none`**，图标按钮同理（`components.css:129`）——`<a>` 的 UA 边框不会自己消失。
-- **设置面板内的按钮一律复用 `.fbtn`**（不新建按钮类）：行内动作按钮、编辑器确认按钮、主题重试按钮等。
-  24px 高是**全站的控件基准高度**——开关、勾选框、滑块行、分段按钮、输入框都对齐它。
-  scoped 块里只留布局（`flex-shrink` / `flex` / `margin`），形状与配色全交给 `.fbtn`。
-  **组件若独立使用 `.fbtn`（而非经 ModalDialog 继承），必须自己 `import '@/assets/modal-footer-btn.css'`**，
-  不能依赖祖先恰好导入过。
-- **正文里的动作行**（设置卡片里那一排，不是固定高度的页脚）：`display: flex` + `flex-wrap: wrap` + `gap: var(--space-4)`，按钮按文字宽度从左排，主操作在最后、破坏性最后。
-  **必须允许换行，且按钮不能 `flex: 1`**：换行是按基础宽度判定的，`flex: 1` 等于 `flex-basis: 0%`，每个按钮都算 0 宽，于是永远挤在一行、顶出右边（手机上专家详情页的删除按钮就被切掉了）。要撑满就用 `flex: 1 1 auto`。正文行可以纵向长高，所以换行；固定高度的页脚才用横滑（见下）。
-  设置页的这套规则由 `settings/__tests__/settingsButtonLanguage.css.test.ts` 钉住。
-- **行内图标按钮**（列表行里的测试 / 删除 / 齿轮）：`.icon-btn`（`css/components.css`，24dp 见方、透明、hover 才出底），破坏性用 `.icon-btn--danger`。不要按页面各写一份 22 / 26 / 28dp 的复制品。
-- **二选一 / 三选一的分段控件**：`.seg` + `.seg-btn`（同样在 `css/components.css`，24dp 高、选中实心强调色），需要平分宽度加 `.seg--fill`（长文案走省略号）。`SegmentedTabs` 是页头那种更小的页签，不要拿它当设置页的分段控件。
+- **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
+- **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
+- **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
+- 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
+- 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`、`settings/__tests__/settingsButtonLanguage.css.test.ts`。
 
-**页签/面板底部的动作条（`*.vue` 里的 footer 动作区）也是同一套药丸按钮**，不要为某个页签另造按钮形状。定时任务的任务详情动作条（`.detail-actions`）与任务表单页脚（`.form-footer`）是基准，会议页签的列表 / 创建 / 加入 / 会议中 / 详情五个页脚照此办理。
+### 筛选控件：统一用 FilterSelect
 
-- **条本身**：`display: flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`。
-  底色**跟面板一致**（`--bg-primary`），不要铺 `--bg-secondary`：页脚是被一条发丝线分开的操作区，不是第二种底色（会议页签曾铺 `--bg-secondary`，看起来像另一块面板）。
-  对齐方式由页签自己定：左对齐（任务详情，动作按重要性排列）、右对齐（表单类，取消在左、确认在右）、或用 spacer 两端分列（会议详情，删除在左、复制/打开在右）。
-  **放不下时左右滚动，不要换行**：`flex-wrap: nowrap` + `overflow-x: auto`（左栏最窄 320px，三个药丸按钮就放不下了）。这条只管**固定高度的页脚**；设置页正文里的动作行反过来，换行不横滑（页脚高度被撑高会顶掉内容，正文只是变长）。右对齐的条用 `justify-content: safe flex-end`：放得下时贴右，溢出时自动退回起点，最左边那个按钮仍能滚动到；只写 `flex-end` 会让溢出的一侧落在滚动起点之外，最左按钮永久不可达。`.fbtn` 自带 `flex-shrink: 0`，按钮保持自身宽度，由条来滚。**滚动条本身不显示**：`scrollbar-width: none` + `::-webkit-scrollbar { display: none }`（集中在 `modal-footer-btn.css` 的 footer 选择器列表里），否则经典滚动条会吃掉 Footer 高度、看起来像多出来的一排控件。
-- **按钮**：主操作 `.fbtn fbtn-primary`、破坏性 `.fbtn fbtn-danger`、其余 `.fbtn`；页脚按钮里的图标用 14px。**不要新建 `.xxx-btn` 局部类**——会议页签曾各写一份 28px / 圆角 6 的 `.meeting-btn`，和任务页签的药丸按钮并排就是两套语言。
-- **只有正文里的行内小动作**才允许更小的局部类（会议详情的「复制路径」、共享面板的「静音」）：**页脚里不放小按钮，正文里不放 `.fbtn` 大按钮**。
-- 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`（页脚条逐声明对比任务动作条、页脚里只能是 `.fbtn`、组件自己 import 样式表）。
+筛选条里的下拉一律用 `components/common/FilterSelect.vue`（包在 `MenuSelect` 上）。调用方只传 `options`（真实选项，不要自己拼「全部」那一行）、`caption`、`all-label`，以及可选的 `all-value`（默认 `''`；「全部」代表一个真实值时传它）。
+
+- **胶囊只有一种长相，没有「正在筛选」的高亮态**——值本身就是状态，颜色不参与表达。
+- **`all-value` 必须与「全部」选项的值一致**：代码托管曾漏传，点「全部」发出 `''` 被当成非法状态。
+- 多选模式（`multiple` + `min-selected`）的「全部」哨兵由调用方自己在 `options` 里给，`all-value` 指它。
+
+### 表单控件
+
+全站唯一的表单控件样式表：**`web/src/assets/form-controls.css`**（全局，使用者自己 `import`）。以前这套散在 `item-edit-form.css`（只给两个编辑弹窗）、`TaskFormPage.vue` 的 scoped 块和十几份私有输入框（`.mail-input` / `.provider-input` / `.ms-input` / `.st-input` / `.wf-input` / `.meeting-input` …，高度 24~38dp 不等）里。**新表单只写 `.form-*`，不要再造 `.xxx-input`。**
+
+- **两档高度，只有这两档**：默认（宽松）`--form-control-height` = 32dp，加 `--compact` 修饰类是 `--form-control-height-compact` = 24dp（对齐 `.fbtn` / 开关 / `.seg` 的控件基准，用于设置行、工具条旁的字段）。同一个表单里并排的 `input` / `select` / 原生日期框必须同高。
+- 类：`.form-group`（字段外壳，纵向）/ `.form-label`（标签）/ `.required`（必填星号）/ `.form-input`、`.form-select`（输入框、下拉）/ `.form-textarea`（文本域，高度由 `rows` / `min-height` 决定）/ `.form-hint`（说明）/ `.form-error`（校验失败）/ `.form-checkbox`（勾选行，原生 16dp 方框 + `accent-color`，与设置页 `.settings-item__choice` 同规格）。
+- **字段那一层用组件 `components/common/FormField.vue`**：标签、必填星号、提示 / 错误、以及 label 与控件的 `id` 关联都在这里（以前每个页面自己拼，`for`/`id` 大多没连上，点标签聚焦不到输入框）。控件仍由调用方写在插槽里，所以外观与直接写 `<input class="form-input">` 的旧代码完全一样，可以一处一处迁移。错误存在时不显示提示。
+- **不是所有字段都是 input**：下拉 `MenuSelect`、日期 `DateTimeField`、真假开关 `.settings-item__switch`、二选一 `.seg`——见「表单控件」样例末卡。
+- 守卫：`web/src/assets/__tests__/formControls.css.test.ts`（原语只在共享表声明、用了 `.form-*` 的组件必须自己 import、两档 token 各声明一次）。
 
 ### 图标按钮：统一用 ActionBar
 
-一排图标按钮不要各写一套宽度逻辑。`web/src/components/common/ActionBar.vue` 是唯一的实现，它管两件事：
+一排图标按钮的唯一实现是 `components/common/ActionBar.vue`：`mode="menu"` 折叠进「更多」菜单，`mode="scroll"` 横向滚动（两侧按需 `mask-image` 渐隐）；二级菜单给「点开会弹浮层的按钮」用。
 
-1. **折叠**（`mode="menu"`）：按图标宽度把放不下的按钮收进「更多」菜单，菜单项从被收起的按钮的 `title` / `aria-label` 自动生成（图标 + 文字）。`always-more` 用于自己还有常驻菜单项的宿主（文件查看器）。
-2. **滚动**（`mode="scroll"`）：按钮一个都不收起，超出后可以左右拖拽，两侧有渐变提示（只在真的有内容被挡住的那一侧显示）。
-3. **二级菜单**：菜单行可以带一个子列表（点击进入、返回一级）。折叠后的按钮若自己的点击会弹一个弹层（如文件头的「翻译」要列语言），必须走二级菜单——那个弹层锚在原按钮上，而按钮此刻被藏在菜单里，弹层不出现，点了看起来毫无反应。
-
-接入方式：容器写成 `<ActionBar class="你的类" mode="...">`，里面放普通的 `<button>`。宽度是量出来的，不估算。
-
-**条里的按钮只有图标，没有任何可见文字。** 早先还有第三条行为——按钮可以带 `<span class="action-label">`，空间够就显示出来——已经整体删除，原因是它的代价远高于收益：带字的按钮会改变整行的 `min-width` 下限，于是一方面行自身的宽度变成只增不减的棘轮（容器变窄它照旧报原来那么宽），量出来的值不可信，得绕到父节点取「真实上限」；另一方面判定「字放不放得下」必须先把字强行打开再量，为此要挂临时类关过渡、把标题/面包屑钉成自然宽度再还原；而且折叠和标签两步互相咬合——已经收起过按钮的行按定义就是空间不够，标签必须一律关掉，所以判定顺序只能是「先折按钮、再决定标签」。
-
-两条硬要求：
-
-- **每个按钮必须有 `title`（或 `aria-label`）**：图标是唯一的线索，悬停提示是用户唯一的解释来源，也是「更多」菜单里那一行的文字。没有它，按钮在菜单里就是一行空白。手机端没有悬停，这一项目前**没有兜底**——触屏用户只能靠图标本身。
-- `title` 写完整的一句话（「同步到 ACP 客户端」），不要再写四个字的短标签：短标签是为了塞进窄按钮才有的，按钮已经没有字了。
-- **开关类按钮点完要报一次状态**：条里的开关只剩图标一条线索，用户点完不总能确认开没开、开的是哪一个。每次点击报一条 toast，句式统一「开关名：已开启 / 已关闭」——但**取值为「开 / 关」说不通的开关必须报状态词**（「隐藏文件：已开启」会被读成隐藏文件被显示了，改为「隐藏文件：显示中」）。提示在点击要产生的新状态上发，父组件此刻还持有旧值。
-
-**开关按钮的三条规矩（`git.commitList` 的合并提交过滤是标准样例）：**
-
-1. **开和关必须是两个不同的图标，不只靠颜色。** 只换颜色在 36 个主题里有看不见的组合，也挡住了手机端（无悬停）和色弱用户。关态用「动作」图标（`Filter`），开态用「状态」图标（`FilterX`），一眼能读出方向。
-2. **选中态用 `active` 这个类，不许自造 `is-on`。** 全站「按钮亮起」只有一份配方：`web/css/components.css` 里的 `.ab button.active`（主题色文字 + 14% 主题色底，且**同时匹配 `:hover`** 所以不会指过去就灭）。自造类名匹配不上它，症状是开关打开后和旁边的普通按钮长得一模一样——这正是这条规范存在的原因。
-3. **图标看不到文字的时候，切换必须报 toast**（例外见下）。toast 说**切换后的状态**、且说人话：句式是「开关名：状态词」，状态词要让人能读懂对象此刻的样子。**开关名指的是一类东西、而不是一个动作时，绝不能用「已开启 / 已关闭」**：「合并提交：已开启」会被读成「合并提交显示出来了」，而按钮干的正好相反，所以报「合并提交：已隐藏 / 显示中」（`file.toggleValues.mergesHidden` / `mergesShown`）。图标跟着同一方向走：隐藏报 `blocked`，显示报 `eye`。文案值走共用词条 `file.toggleToast.on|off|onAlternate`，不要在组件里手写句子。
-
-**例外：开关的两种状态各自有明显不同的文字/图形反馈时不报 toast。** 现在的实现里没有这样的开关——`CopyButton` 靠对勾（见下文）——所以新写的开关默认按第 3 条走。
-
-**不要再引入 `.action-label`。** 这类名在全局样式里已经不剩任何规则；重新加回来会让按钮变宽、把上面那串问题整套带回来。
-- **菜单项的样式必须在全局**（`web/css/components.css`），不能写在 ActionBar 的 scoped 块里：条目由宿主经插槽提供、带的是**宿主的 scope id**，scoped 规则一条都匹配不上——症状是条目退化成 inline-block、没有内边距、背景是 UA 灰块、横向折行成好几排。这是「v-html / 插槽注入的元素匹配不到 scoped 规则」这条红线在组件插槽上的同型表现。
-
-**临界宽度不能来回闪**：「关」是溢出就关、「开」要求真实余量（`FOLD_HYST_PX`，8px）。差这一条就会在边界反复切换。
-
-**迟滞的方向是刻意的：收起无条件，展开才要余量。** 栏的可用宽度本来就不稳——旁边那个按行自适应宽度的兄弟元素（文件名、听记标题）会跟着排版抖一两像素，折叠数如果只是宽度的分段函数，同一个按钮就会在临界点上每帧进出一次「更多」，看起来是工具栏在闪。反过来让收起也要求余量（对称迟滞）就会出现「明明已经放不下却还留着」、第一个按钮被裁掉（这是[右对齐工具条溢出会裁掉第一个按钮]那条坑的同一类）。所以任何一次真正的放不下都立刻收，只有「要不要多放一个出来」需要 8px。实测在 6 个折叠临界宽度上各做 ±1px 抖动 16 次：改前翻 15 次，改后 1 次（从宽到窄进入的那次）。
-
-**滚动模式的条忽略 `align`**：横向溢出配 `justify-content: flex-end` 会把溢出甩到**起点那一侧**，滚动条根本滚不到（实测元素连 `scrollWidth === clientWidth` 都报，等于"没有溢出"），最前面几个按钮被永久裁掉。`.ab--scroll` 固定 `flex-start`，靠条里 `flex: 1` 的说明文字把按钮推到右边。
-
-**条有最小宽度**（一个按钮 + 更多按钮）：再窄就什么都显示不出来，「更多」自己会被裁掉。所以条旁边的标题/选择器必须能被压缩（`flex: 0 1 auto` 且 `min-width: 0`），让条拿到属于它的那份。
-
-**外观只有一套，全部在 `web/css/components.css`，宿主一个数值都不要写**（写了也会被全局规则压掉，看起来改了其实没改）：
-
-- **形状只有一种：6px 圆角方形**，宽度固定一个按钮大小，不随内容变。header 尺码以前是全圆，同一个「开关亮起」的按钮在任务页是圆的、在会议页是方的。
-- **颜色五个状态**：平时 `--text-secondary` + 透明底；悬停 `--text-primary` + 12% 文字色底；按下 14% 主题色底（**不缩放**，全仓没有按下缩放动画）；选中（开关亮起）主题色文字 + 14% 主题色底；危险操作用 `is-danger`（`--color-red`，12% 悬停 / 14% 按下）。主题色不能当正文颜色（15 个主题低于 4.5 对比度，最差 1.92），所以只有图标和「这一个主操作」能用。
-- **条自身底色跟随所在面板**（`transparent`），不要铺 `--bg-secondary`：页头和页脚都是被一条发丝线分开的操作区，不是第二种底色。
-- **按钮之间的间距也由 ActionBar 给**（默认 8dp，写在组件里、宿主 CSS 覆盖不了）。宿主不要自己写 `gap`：有一条曾经是 0，按钮底色一亮两个按钮就粘成一个。终端键盘是唯一例外，传 `:gap="0"`。
-- **左栏面板的子页签条只有一个实现：`components/common/PanelTabBar.vue`**（选中淡底 + 底部强调线、上方留一点空隙、只圆上面两个角、横向可滚动，标签用 `.panel-tab` / `.panel-tab-label`，数量走共享 `.count-badge`）。数据统计、代码托管（forge）、Git 管理、端口映射、文件浏览空态的「最近 / 收藏」都用它；以后有面板要加子页签也用它，**不要各自再抄一份 `.xxx-tab` 样式**。旧类名（`.stats-tab*` / `.forge-tab*` / `.manage-tab*` / `.view-empty-tab*` / `.proxy-tab*`）已删；守卫是 `components/common/__tests__/panelTabShape.css.test.ts`（形状与 hover/active 对比度，终端页签条因带标题 + 未读点 + 单签菜单保留自有样式但同一形状）。
-- **页签图标是一枚圆形淡底徽章，且只在窄屏的页头里显示**：每个左栏页签的页头标识都是 `.panel-header-icon`（托管应用的图片用 `.host-app-heading-icon`）——**圆底是一个外壳 `span`、图形是里面一枚独立的 16dp `<svg>`**：外壳 26dp 居中对齐、`--accent-color` 14% 淡色、`border-radius: 50%`，图形按 `.panel-header-icon > svg` 固定 16dp（比同页头里 14dp 的普通工具图标大一圈）。**不许再靠给 `<svg>` 加 `padding` 来缩图形**：那会把 svg 的视口/裁切框和圆角绑在一起，部分手机 WebView 按整像素取整后会切掉笔画（文件夹/分支/终端这些贴着 viewBox 边缘的图形会被圆边削掉一小块）。几何与配方全部写在 `css/components.css` 的 `.panel-header-icon` / `.panel-header-icon > svg` 规则里，各面板不得再自行调色或改尺寸、也不许在图标上加 padding。窄屏没有页签栏，这是这个页签唯一的身份标记；宽屏时面板上方的 `PanelTitleBar` 用同一枚徽章（`.panel-title-bar__icon`，26dp 圆底 + 16dp 图形），页头里的副本由 `css/components.css` 里一条 `display: none`（限定 `.main-content.wide-screen .col-left .tab-panel`）统一隐藏。不要按面板各自写显示/隐藏，也不要漏画；守卫是 `web/src/__tests__/panelSectionGlyph.test.ts`（图标样式配方在页签栏与页头一致、圆形底块 26dp、图形固定 16dp 且不靠 padding 缩、图形大于 14dp 工具图标、表格必须覆盖插件清单里每一个左栏页签）。
-- **一行工具条的高度是一个 token**：`--toolbar-row-height`（30dp）+ `--toolbar-btn-size`（24dp）。内容区里和 ActionBar 占同一个位置的手写工具条（代码预览的 meta 行、目录预览 meta 行、邮件阅读页的操作行）必须用 `--toolbar-row-height`，按钮用 `--toolbar-btn-size`（文件管理器多选工具条的按钮同理）。**页头行不是内容工具条**：文件管理器顶栏、邮件栏、统计 / 终端页签条、各下钻页的 header 都是 `--header-height`（36dp），由 `css/components.css` 里 `.col-left .tab-panel :is(...)` 那条共享规则在**两种布局**下统一给高度、纵向内边距 0、底色与发丝线——组件自己再写一个 28/32/34dp 的高度就会在窄屏（没有宽屏 chrome 规则时）和下钻页之间跳变。
-- `size="custom"` 是给「不是工具条」的行留的（聊天输入区、终端键盘），它们保留自己的几何和配色；其中聊天那条按下态照抄上面那套数值。
-- **条里只放图标按钮**（外加标题/面包屑/计数这类不可点的固定文字项）。图标按钮**一律不带可见文字**——需要说明的动作放 `title`；文字控件不要为了「让人看懂」而塞进条里。文字控件（上下文切换器：仓库徽标、账号/文件夹下拉、分支选择器）放在条**外面**、和条同一行。它们宽度由内容决定，塞进条里有两个后果：被「按钮 = 26/28 方块」的规则压成一个方块（集成面板的仓库名一度只剩一个字母），以及「折叠几个按钮」取决于这段文字今天有多长。既有先例：Git 提交历史的分支选择器、集成面板的仓库徽标、邮件栏的两个选择器，都是「外层一行 = 标题/选择器 + 内层 ActionBar」。
-
-守卫：`web/src/components/common/__tests__/ActionBar.test.ts`（判定、折叠、滚动、死区、内边距、行间距）、`actionBarVisualContract.test.ts`（形状、状态色、危险色、无按下缩放、条底色、行高 token，以及**扫全仓每个 `<ActionBar>` 块**的结构检查：出现下拉/输入框、可点的固定项、或把按钮包进别的元素，直接失败。唯一例外是终端键盘的按键分组，原因写在测试里）。
-
-已接入（15 处）：聊天输入区、终端工具条（这两处 `size="custom"`，保留自己的几何）、文件查看器头部、文件管理器工具条、代码预览工具条、代码集成头部、Git 提交历史工具条、会议列表、会议详情、邮件文件夹栏、邮件阅读器、通知中心头部、端口映射面板、会话列表头部、任务列表头部。其中 Git 的分支选择器、集成的仓库徽标、邮件的账号/文件夹选择器、任务的面包屑都在条**外面**（主控件/上下文切换器，永不折叠）。
+- **每个按钮必须有 `title`（或 `aria-label`）**，写完整的一句话；条里只放图标按钮，文字控件（选择器、面包屑）放条外面同一行。
+- **开关类按钮**：开/关用两个不同图标（不只靠颜色）；选中态用 `active` 类（不许自造 `is-on`）；切换要报 toast，句式「开关名：状态词」（「隐藏文件：显示中」这类，不要一律「已开启」）。
+- **外观只有一套，全部在 `web/css/components.css`**，宿主不要写数值（写了也会被压掉）：6px 圆角方形、五个状态色、条底色透明、间距由组件给、条有最小宽度（旁边标题要能压缩）。`size="custom"` 只给聊天输入区、终端键盘。
+- 折叠迟滞：收起无条件、展开要 8px 余量（否则临界宽度会闪）。
+- 守卫：`components/common/__tests__/ActionBar.test.ts`、`actionBarVisualContract.test.ts`。
 
 ### 横向滚动的条：溢出必须有视觉提示
 
-**凡是「放不下就横向滚动、且隐藏了滚动条」的条，必须让用户看得出还有东西没露出来。** 隐藏滚动条是刻意的（紧凑行里一条经典滚动条就是噪音），但代价是溢出在视觉上完全不可见：桌面端只能靠抓取光标，触屏只能靠盲滑，用户根本不知道右边还有按钮。
-
-**做法是用 `mask-image` 让内容自己淡出，不是盖一层背景色渐变。**
+凡是「放不下就横向滚动、且隐藏了滚动条」的条，必须用 `mask-image` 让内容自己淡出：
 
 ```css
 .strip.more-right {
@@ -474,308 +459,131 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 }
 ```
 
-- **不能用 `background: linear-gradient(… var(--bg-secondary) 25%, transparent)`**。这是最容易想到的写法（终端工具栏早期就是这么写的），但只有**底色不透明且已知**时才成立。聊天输入区在开壁纸时是**半透明的 dock 岛**、底色是 `--text-primary` 混色再乘 `--panel-alpha`，叠一层同色块会露出两块深浅不一的区域——看起来像渲染错误。遮罩只影响元素自身的绘制，任何背景、36 套主题下都成立。**判据：这个条的底色是不是「一个能写死的 token」**；不是就必须用遮罩。
-- **渐隐只在「那一侧真的还有内容」时出现**，滚到头就消失。否则「这头还有更多」一直指着空处，最后那个按钮读起来像是被裁掉了。因此需要两个独立的标志（`more-left` / `more-right`），由 `scrollLeft + clientWidth` 与 `scrollWidth` 比较得出，并在**每次 `scroll` 时重算**——只算一次的话，用户拖过之后错误的一侧还在淡。
-- **宽度取半个按钮左右**（20dp）：够看出「有东西」，又不至于把按钮文字吃掉。
-- **容差 1px**：亚像素舍入会让 `scrollLeft + clientWidth` 与 `scrollWidth` 差 0.5，不加容差会在正好滚到头时留一条假渐隐。
-- **两侧同时溢出**时用一条四段渐变（`transparent 0 → #000 20dp → #000 calc(100% - 20dp) → transparent 100%`），不要叠两个 `::before`/`::after`——那样遮罩会相乘，中间也变淡。
-
-当前实现：`ChatInputBar.vue` 的 `.chat-top-actions.more-left/right`（守卫在 `ChatInputBar.test.ts` 的 `action bar edge fade`，含「必须是遮罩、不能是不透明渐变」的源码断言）。同类场景（会话列表工具栏、任何 `overflow-x: auto` + `scrollbar-width: none` 的行）应照此办理，**不要**再各写一份背景色渐变。
-
-⚠️ **遮罩会引入一层绘制，聊天子树里要先过红线 6**：`mask-image` 在 Chromium 上会把元素提升为合成层，而 Android WebView 恰恰会画错「尺寸变化中的合成层」。判据不是「静态」，是**被遮的那条轴尺寸稳不稳**——回合结束时会变高的是高度轴；宽度轴随窗格变（侧栏折叠、拖分隔条、转屏），所以要在「回合进行中窗格不会变宽」这个前提下才算安全。新加一个遮罩条时：①确认被遮的轴在回合边界上不变；②把它加进 `chatCompositingBoundary.css.test.ts` 的 `ALLOWED` 白名单并写明理由（**不加等于没审查**，测试会红）；③真机上看一眼有没有残影。
+- **不能用背景色渐变伪造**（半透明 / 壁纸底色下会露出两块）；`more-left` / `more-right` 两个独立标志、每次 `scroll` 重算、比较带 1px 容差、渐隐宽 `calc(20 * var(--dp))`。
+- 遮罩会引入合成层：聊天子树里要先过[红线 6](#红线-6android-webview-的像素级怪癖)，并加进 `chatCompositingBoundary.css.test.ts` 的 `ALLOWED`。
+- 守卫：`ChatInputBar.test.ts` 的 `action bar edge fade`。
 
 ### 设置面板控件（`.settings-item__switch` / `__slider*`）
 
-开关、滑块、滑块重置按钮的**形状只定义一次**，在全局 `web/css/components.css` 的
-「Settings controls (shared)」段——它们原先在 `SettingsItem.vue` 与 `WallpaperSetting.vue`
-里逐字重复（开关还多出第三份 `.group-panel__switch`），改尺寸要改 2~3 处且漏一处就静默发散。
-
-- 开关 **32×18**（滑块 14px、位移 14px = 32−14−2×2）；滑块宽 **100px**；重置按钮 **24×24**。
-- **键盘焦点环由共享表画在 track 上**：`.settings-item__switch-input` 是 `opacity: 0` + 0×0 的
-  `v-model` 代理，原生焦点框没有地方落笔。用 `:focus-visible`（**不是** `:focus`，否则鼠标点一下也留一圈）
-  给 `-track` 加 `outline` + `outline-offset`。这条以前是免费的——`.persona-check` 是真勾选框，
-  浏览器自己会画；换成开关后没人补，整组开关 Tab 过去毫无反馈。
-- **必须全局，不能 scoped**：scoped 规则编译成 `.foo[data-v-x]`（0,2,0），特异性**高于**全局单类（0,1,0），
-  scoped 里残留的任何几何声明都会静默压过共享尺寸（同[红线 2](#红线-2共享类必须全局而且基规则也必须全局)）。
-  组件里只留布局。守卫 `settingsControls.css.test.ts` 同时钉「形状只在全局」与「scoped 不得重加几何」。
-- **换类名复制一份也是同一类错，而且名字守卫抓不住**（`.ent-switch` 38×22 就活在 `settings/` 里）：所以
-  守卫从「点名黑名单」改成两条正向规则——①模板级：`settings/` **和每一个穿了共享控件的文件**里，每个原生
-  `input[type=checkbox|radio]` 必须挂 `settings-item__choice` 或 `settings-item__switch-input`，
-  没挂就是 UA 的 13px + 3px 外边距，谁都看不出来；②形状级兜底：scoped 块里凡是 `width`+`height`
-  的比例撞上共享开关（含旧 38×22）的，一律报错。**18×18 的形状不查**——`.models-check` / `.theme-picker-cell-check`
-  / `.vp-slot-index` / `.appcenter-toggle-icon` 四个合法的 18dp 方块都不是勾选框（比 16dp 勾选框大 2dp，
-  也穿不上 `accent-color`），硬拦只会逼下一个人往守卫里加白名单。
-- **已知缺口：`div`/`span` 手画的 16dp 勾选框，两道网都漏。** 模板级只认 `<input>`，形状级只认开关比例；
-  而 `.ent-switch` 已经证明同一双手可以用 `span` 手画开关，这个组合今天没有副本，接受，别写成「已覆盖」。
-- **两条网扫同一份文件集（`filesWithSharedControls()`），这不是洁癖**：`components/settings/` 加上任何已经
-  穿了 `.settings-item__switch*` / `__choice` 的 `.vue`（穿了共享控件就得穿齐，`TaskFormPage.vue`、
-  `GroupSettingsSheet.vue` 就是这么被纳入的）。**只扩模板级那半等于没扩**：形状网留在 `settings/` 里的话，
-  `TaskFormPage.vue` 那个「14dp + `accent-color: var(--accent-color, #0066cc)`」可以原样塞回去而全绿——
-  实测过一次，所以现在三条 scoped 检查（共享控件尺寸、勾选框 `width`/`height`/`margin`/`accent-color`、
-  开关比例兜底）都调同一个函数。两个条件都不满足的页面不在网里。
-- **模板级的边界是「字面量能抓、动态绑定抓不到」**：`type="checkbox"` / `type='radio'`（单双引号都认）能抓；
-  `:type="kind === 'a' ? 'radio' : 'checkbox'"`、`v-bind:type="kind"` 漏。顺带纠正一个容易读错的实测现象：
-  `:type="checkbox"` 那种写法其实**也**会被命中，但那只是 `\b` 落在冒号上的巧合，**不能**当成「绑定已覆盖」的
-  证据。今天全仓没有任何原生 `<input>` 用动态 `type`（动态 `:type=` 的地方是 `text`/`password` 切换和
-  `<SettingsItem>` 的 prop），所以这个残差没有副本，和上面手画勾选框同一档。
-- **输入框是刻意的例外：保持圆角矩形**（`--radius-sm`），不跟随药丸——否则「可输入」与「可点击」在形状上无法区分。
-  高度仍对齐 24px 基准；**字号不缩**（输入值不得小于其标签，见 `settingsRowTypography.css.test.ts`）。
-- **非设置页也能复用**：任务表单的门控脚本开关（`TaskFormPage.vue`）直接用
-  `.settings-item__switch` / `-input` / `-track` 三个类，只在自己的 scoped 块里加
-  行布局（`.script-switch-row`），不复制几何；同一文件里的勾选框/单选框直接挂 `.settings-item__choice`。
-  需要开关时照此办理，别再写第四份。
-
-**形状区分「这是什么控件」，不要统一成一种。** 三种控件、三种含义：
+开关、滑块、滑块重置按钮的形状只定义一次，在 `web/css/components.css` 的「Settings controls (shared)」段。**必须全局**——scoped 的 `.foo[data-v-x]`（0,2,0）会压过全局单类（0,1,0），组件里只留布局。
 
 | 控件 | 用于 | 形状 |
 | --- | --- | --- |
-| `.settings-item__switch` | 真假判断（开 / 关） | 32×18 开关 |
-| `.settings-item__choice` | 多选一、多选（三档模式、勾选清单） | 16dp 原生方框 |
-| `.settings-item__*-input` | 可输入的值 | 24px 高圆角矩形 |
+| `.settings-item__switch` | 真假判断 | 32×18 开关，键盘焦点环画在 track 上（`:focus-visible`） |
+| `.settings-item__choice` | 多选一 / 多选 | 16dp 原生方框，`margin: 0`，`accent-color: var(--accent-color)` |
+| `.settings-item__*-input` | 可输入的值 | 24dp 高圆角矩形（输入框是刻意例外，保持圆角矩形不跟药丸） |
 
-- `.settings-item__choice` 加在原生 `input[type=radio]` / `input[type=checkbox]` 上：**16dp**
-  （全站唯一尺寸，别再引入 18 / 15 / 14）、`margin: 0`（原生自带约 3px 外边距，这是行与行对不齐的第二个来源）、
-  `accent-color: var(--accent-color)`。
-- **三档（继承 / 全部 / 指定）不能用开关表达**：开关只有两态，硬套会把「继承」藏进二级层。
-- **不要写 `--color-primary` 再兜底十六进制色**（`#007aff` 之类）：那个颜色不属于任何一个主题，
-  深色主题下会格外跳。
-- 行内间距 `--space-2`，列表行 / 模式行按 24dp 控件基准（`min-height: calc(24 * var(--dp))`）。
-- 守卫 `settingsControls.css.test.ts` 扫 `components/settings/` **加上每一个穿了共享类的 `.vue`**
-  （`filesWithSharedControls()`，见上文）：模板级要求每个原生勾选框
-  / 单选框挂上共享类（见上一条 ①），scoped 块里任何指向 checkbox / radio 的 selector 只要声明
-  `width` / `height` / `margin` / `accent-color` 就失败——`.persona-check` 那种「类名挂勾选框」的写法、
-  以及 `TaskFormPage.vue` 那个 `14dp` + 写死 `#0066cc` 兜底的规则，都是它抓住的。
-  但那条模板级检查是按**本文件模板里**的原生 `<input>` 认勾选框的：`GroupSettingsSheet.vue`、
-  `AgentGrantPicker.vue` 这类只把类穿在**子组件**上的文件，本地一个勾选框都没有，它认不出来。
-  所以 `margin` / `accent-color` 同时进了共享尺寸表——那张表只看 selector，不看模板。
-  实测过：只加模板级那半的话，`GroupSettingsSheet.vue` 里写 `.settings-item__choice { accent-color: #0066cc }`
-  是**全绿**的。
-- **那张表按 selector 的最后一个复合选择器认控件，不是按整串相等**：`.gm-setting .settings-item__choice`、
-  `.a > .b:hover` 这种带限定词的写法同样算——它们编译出来是（0,3,0）起，比裸单类更容易压过共享表，
-  而 `GroupSettingsSheet.vue:873` 的 `.gm-setting .settings-item__switch` 就是现成的写法范例。
-  实测过：只认整串相等的版本对上一条那种后代写法是**全绿**的（`margin` / `accent-color` 都放行）；
-  改成认最后一个复合选择器后，同一注入报两条，现有代码仍 20/20 绿——因为那条合法的后代规则只声明
-  `flex-shrink`，不在形状表里。合法同伴（`.settings-item__slider-row` 之类）判据同上：只有形状属性才报。
-- **禁用态、焦点态、锁定态都走 token**：灰显用 `--opacity-disabled`（禁用）/ `--opacity-soft`（锁定但仍可读），
-  不要在组件里写 `opacity: 0.75`——那个数不属于任何一档。
-- **不许写裸 px**：`--dp` 是 `calc(1rem / 15)`，只有跟着 `--dp` 走才会跟着界面缩放走。
+- **形状区分控件含义，不要统一成一种**；三档（继承 / 全部 / 指定）不能用开关表达。
+- **换类名复制一份也是同一类错**（`.ent-switch` 38×22 就活在 `settings/` 里）：守卫从黑名单改成两条正向规则——模板级（每个原生 checkbox/radio 必须挂共享类）+ 形状级（scoped 里撞上开关比例的宽度+高度一律报错）。两条网扫同一份文件集 `filesWithSharedControls()`。**已知缺口**：`div`/`span` 手画的勾选框两道网都漏；动态 `:type` 绑定抓不到。
+- **非设置页也能复用**（`TaskFormPage.vue` 直接穿 `.settings-item__switch` + 自己的行布局）；禁用/焦点态走 token（`--opacity-disabled` / `--opacity-soft`），不许裸 px。
+- 守卫：`components/settings/__tests__/settingsControls.css.test.ts`。
 
 ### 自定义卡片块的横向内边距（不要和 `SettingsItem` 叠一层）
 
-设置卡片里混排「`SettingsItem` 行」与「自定义块」时，**容器不要再加横向内边距**：
-`SettingsItem` 自带 `padding: 12px 16px`，卡片行都对齐在这 16px 上；容器若再加一层
-（例如 `padding: 0 16px`），开关/文本行的文字就变成 32px，比相邻普通行明显更深
-（设置页里「SettingsItem + 自定义块」混排的卡片实测如此）。正解：容器 `padding: <纵> 0`，由各自定义块
-自己写 `padding: 0 var(--space-7)` 对齐到同一 16px。`WallpaperSetting` 是同一范式。
+`SettingsItem` 自带 `padding: 12px 16px`，卡片行都对齐在这 16px 上；容器再加一层横向内边距，文字就变成 32px。正解：容器 `padding: <纵> 0`，各自定义块自己写 `padding: 0 var(--space-7)`。
 
-#### `cardBody` 组件必须自己带 16dp 左右内边距
-
-`.settings-card__body` 的横向内边距**刻意是 0**（好让 `SettingsItem` 行铺满卡片、由行自己内缩）。
-所以放在卡片里的**整块手写内容**（`settingsFieldMap` 的 `cardBody`：模型提供商 / MCP / 技能 /
-知识库 / 辅助模型 / 工具…）必须自己在根规则上写那一层：
-
-```css
-.mcp-setting {
-  padding: var(--space-6) var(--space-7);   /* 与 SettingsItem 行的 16dp 对齐 */
-}
-```
-
-**忘了写的那一个，正文就顶着卡片左右边缘**——和同页别的东西差 16dp。这个毛病反复出现
-（HelperModelSetting、ToolsTranslateSetting、ToolsScreenshotSetting、ProjectsSetting、
-SkillsDiscoveredSetting 先后中招，「辅助模型」是最近一次），根因是**留白靠"记得写"而不是靠结构**。
-
-三条出口，任选其一，守卫都认：
-1. 根元素自己内缩（绝大多数页面的写法）；
-2. 根元素不内缩，但**每个直接子元素**都内缩（搬成行的页面，如 `WallpaperSetting`）；
-3. 第一层是列表容器（自身 0），内缩落在**每个行**上（`ProjectsSetting` 的 `.projects-row`、
-   `SkillsDiscoveredSetting` 的 `.skills-item`）。
-
-守卫：`web/src/components/settings/__tests__/settingsCardInset.css.test.ts`。它**从字段表里扫出
-cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直接红。同一个测试还钉住「卡片层不得
-再给 `.settings-card__body > *` 加横向内边距」——留白只能存在一份，两层都写就是 32dp。
+**`cardBody` 组件必须自己带 16dp 左右内边距**（`.settings-card__body` 的横向内边距刻意是 0）：根元素内缩 / 每个直接子元素内缩 / 内缩落在每个行上，三条出口任选其一。守卫 `settings/__tests__/settingsCardInset.css.test.ts` 从字段表扫出清单。
 
 ### 设置里长清单限高、内部滚动（`.settings-scroll-list`）
 
-设置卡片里可能很长的一串可勾选条目（专家的技能清单、MCP 勾选清单、已发现的全局技能/MCP）要放进共享的 `.settings-scroll-list`：**高度封顶、内部滚动**。卡片自己的标题、计数、搜索框、模式选择固定在清单上方，不跟着滚。
-
-- **为什么**：把这些行直接铺进卡片，一个装了二十个技能的专家会把整张卡片（连同后面的卡片）推到几屏之外，用户滚动时连「这是在改哪个专家」都看不到了。
-- **滚到底不带动整页**：清单自己承接滚动，手指到头就停，不会顺势把整个设置页一起滚走。
+长的可勾选清单放进共享的 `.settings-scroll-list`：高度封顶、内部滚动（`overscroll-behavior: contain`），卡片标题 / 计数 / 搜索框固定在清单上方。
 
 ### 能力清单的行、过滤和来源标签各只有一份
 
-MCP 与技能在四处出现：专家详情里的两个抽屉（勾选），设置里的 MCP 页与已发现技能页（定义 / 只读发现）。四处的**内容**不一样，但**行长什么样、怎么过滤、来源怎么叫**必须一致，所以各只有一个实现：
+| 关心什么 | 唯一实现 |
+|---|---|
+| 一行骨架（勾选框列 / 锁 / 标题行 / 徽标 / 描述 / 路径 / 尾部标签） | `components/settings/CapabilityRow.vue` |
+| 来源过滤按钮（带计数、空的不显示） | `components/settings/CapabilityChips.vue` |
+| 过滤按钮 + 全选/取消全选 + 搜索框 | `components/settings/CapabilityFilterBar.vue` |
+| 「按来源分类 + 搜索 + 哪些行可动」 | `composables/useCapabilityFilter.ts` |
+| 来源标签 | `skillSourceLabel()`（`composables/useSkillsState.ts`） |
+| 市场区块（来源条 + 从市场添加 + 弹层 + 更新账本） | `components/settings/MarketSection.vue` |
 
-| 关心什么 | 唯一实现 | 谁在用 |
-|---|---|---|
-| 一行的骨架（勾选框列 / 锁 / 标题行 / 徽标 / 描述 / 路径 / 尾部标签） | `components/settings/CapabilityRow.vue` | 两个专家抽屉 |
-| 来源过滤按钮（带计数、空的不显示） | `components/settings/CapabilityChips.vue` | 两个抽屉 + 已发现技能页 |
-| 过滤按钮 + 全选/取消全选 + 搜索框 | `components/settings/CapabilityFilterBar.vue` | 两个专家抽屉 |
-| 「按来源分类 + 搜索 + 哪些行可动」这套逻辑 | `composables/useCapabilityFilter.ts` | 两个抽屉 + 已发现技能页 |
-| 来源标签（同一个技能两处叫法一致） | `skillSourceLabel()`（`composables/useSkillsState.ts`） | 已发现技能页 + 技能抽屉 |
-| 市场区块（来源条 + 从市场添加 + 弹层 + 更新角标账本） | `components/settings/MarketSection.vue` | MCP 页 / 已发现技能页 / 应用中心 |
-
-三条踩过的坑：
-
-- **来源标签曾经有两份，而且不一致**：自我提升托管的技能（`source_kind: 'user'` + `source_label: 'self-improve'`）在抽屉里标「ClawBench 自带」，在全局页标「用户目录」。抽屉那份是对的——它不是用户自己写的文件。现在只有 `skillSourceLabel()` 一份，两处都调它。
-- **过滤逻辑曾经有两份**（每个抽屉各写一遍 `kindOf` / `chips` / `filtered`），结果是全局技能页**根本没有来源过滤**，搜索也只搜名字。抽成 `useCapabilityFilter` 后三处共用一套，分类词表（哪些类、叫什么）仍由各页给——MCP 只有「内置 / 应用 / 我配的」，技能有七类，这是真的不一样。
-- **市场区块曾经三份**（MCP / 技能 / 应用中心各一份，连 `openMarket` / `rowUpdate` / `updatingName` 都逐字相同）。`MarketSection` 只收「来源条 + 开门 + 弹层 + 更新账本」；**一行拿到更新后怎么做仍归各页**（MCP 是 toast + 行内错误，技能是 toast，应用是确认弹窗）——那才是三页真正的差异，硬合进去只会变成一堆 `v-if`。
-
-**不合并的边界**：全局页和抽屉**不**共用一个「带模式参数」的列表组件。全局页能增删改、测连接、导入 JSON、看诊断折叠，抽屉只有勾选；合成一个只会得到比现在更难改的条件分支。
+**不合并的边界**：全局页和抽屉**不**共用一个「带模式参数」的列表组件（全局页能增删改、测连接、导入 JSON、看诊断折叠，抽屉只有勾选）。
 
 ### 行内重置按钮（`.settings-item__slider-reset`）
 
-滑块行右侧的 ↺ 重置按钮**常驻显示**，不用 `v-if` 按「当前值 ≠ 默认值」开关。
-
-- **为什么**：按值出现/消失会让控件簇宽度变化——重置的瞬间按钮消失，滑块和数值标签横向跳动（用户实测「很难受」）。
-- **做法**：`:disabled="当前值 === 默认值"`，CSS 用 `opacity: var(--opacity-disabled)` + `cursor: not-allowed` 灰显。按钮留在文档流里，宽度恒定。
-- **唯一允许的 `v-if` 是 `defaultValue !== undefined`**：整行没有可重置的目标时，按钮应当是**不存在**而不是永久禁用（永不生效的控件是噪音，同 §壁纸那条）。判据是「该控件**能否**生效」，不是「此刻**是否**已生效」。
-- 形状只在 `css/components.css` 定义一次（见 §设置面板控件）；两个组件只保留模板与 `:disabled` 绑定。`sliderResetResident.css.test.ts` 守住（钉「presence 不得依赖当前值」「必须有 :disabled」「必须有灰显规则」）。
+**常驻显示**，不按「当前值 ≠ 默认值」`v-if`（按值出现/消失会让控件簇宽度变化、滑块跳动）；`:disabled` + `opacity: var(--opacity-disabled)` 灰显。唯一允许的 `v-if` 是 `defaultValue !== undefined`。守卫 `sliderResetResident.css.test.ts`。
 
 ### 滑块读数就是输入框（点击原地编辑）
 
-滑块只能按步进挪动，要落在一个精确数值（尤其触屏上）就得反复点。所以**点击行内那个数值读数，它原地变成输入框**——不加按钮、不弹框，悬停时给读数一层淡底色说明它可点。
+点击数值读数原地变输入框：按显示单位输入、越界钳制、回车/失焦提交、Esc 取消（要认领 `escapeStack`）、提交时取消同一行未结束的拖动、输入框与读数同宽不跳行高。
 
-- **按读数显示的单位输入**：读数是「125%」就输 125，不是 1.25；越界钳到滑块范围内，非法输入视为放弃、读数还原。
-- **回车或失焦提交，Esc 取消**：Esc 要认领这个按键（`escapeStack` 的约定），否则取消一次输入会把整个设置面板一起关掉。
-- **提交要取消同一行还没防抖结束的拖动**，否则刚输入的数会被拖动遗留的旧值覆盖。
-- 输入框与读数占同样大小的位置，打开时行高与其它行不跳。
 ### 复制按钮
 
-**`CopyButton.vue`**（`web/src/components/common/CopyButton.vue`）是全站唯一的复制按钮。**反馈是图标互换**（图标临时变成对勾）**而非文字标签**，也**不弹 toast**——对勾本身就是反馈。文字标签被刻意排除：按钮通常钉在容器边缘或定宽工具栏里，变宽的标签会挤进旁边的内容，而要保持不挤就必须预留最宽的那条翻译（中文「已复制」与日文「コピーしました」宽度差约 2×）；恒定占位则两个问题都没有。两种模式：非受控传 `text`（组件自己复制并闪一下）、受控传 `copied`（宿主掌握剪贴板写入与计时，用于状态已在父组件的场景如代码预览工具栏）。此前全仓有四套互不一致的反馈机制（图标互换 / 文字替换 / 仅 toast / 仅变色），现已统一。
+`components/common/CopyButton.vue` 是全站唯一实现：**反馈是图标换成对勾**，不换文字、不弹 toast。非受控传 `text`，受控传 `copied`。
 
 ### Toast
 
-**图标是 toast 的内置结构，不是可选装饰**：每个 toast 都渲染一个原生（lucide）图标，**调用方不再传 emoji**。
-
-- **语义键**：`icon` 传 `ToastIconKey`（`useToast.ts` 导出），如 `attach` / `link` / `copy` / `star` / `cut` / `blocked`。键 → 字形表在 `components/common/toastIcons.ts`（**唯一**来源，composable 不 import 图标库）。
-- **类型兜底**：不传键时按 `type` 取默认（`success`→`CircleCheck` / `error`→`CircleX` / `info`→`Info`）。因此「所有提示都有图标」由渲染层保证，不依赖调用点自觉。
-- **`loading` 例外**：渲染旋转环（`LoadingIndicator`）而非静态图标——它是唯一区分「在跑」与「卡住」的通道；环与图标互斥渲染（两个信号同时出现是矛盾）。
-- **悬停暂停**：指针进入 toast 时 `pause()` 挂起自动关闭倒计时，离开时 `resume()` 用剩余时间继续（`duration: 0` 的手动型不受影响）。文案 `user-select: text` 供复制；**结束文本选择的 click 不得同时关闭 toast**（否则复制到一半就没了）。
+`useToast()`：**图标是内置结构，调用方不传 emoji**（`icon` 传 `ToastIconKey`，不传按 `type` 取默认；`loading` 渲染转环）；悬停暂停倒计时；结束文本选择的 click 不关 toast。样例：弹层浮层 · ToastNotification。
 
 ### 角标
 
-**`.count-badge`**（`components.css:39`）两档：默认 16px 高 / `--font-size-2xs`，`.count-badge--md` 18px / `--font-size-xs`。高度来自 `line-height` 而非固定 `height`，所以塞进 spinner 等更富内容时会撑开而不是裁掉。
-
-⚠️ **调用点不得在自己的 scoped 规则里重复声明 `border-radius` 和几何**——scoped 编译成 `.foo[data-v-xxx]`，特异性高于这条全局单类，会把药丸悄悄变回方块。scoped 里只留颜色和字重。`countBadge.css.test.ts` 守住。
+**`.count-badge`**（`components.css`）两档：默认 16px 高 / `--font-size-2xs`，`--count-badge--md` 18px / `--font-size-xs`。高度来自 `line-height` 而非固定 `height`。**调用点不得在 scoped 里重复声明 `border-radius` 和几何**（scoped 特异性更高，会把药丸变回方块）。守卫 `countBadge.css.test.ts`。
 
 ### 聊天消息
 
-`.chat-message` 在 `ChatMessageItem.vue` 的**非 scoped** 块里（必须穿透 `v-html`）。角色色：`.chat-message.user` / `.chat-message.assistant`。
-
-- 助手气泡：`--bg-tertiary`，直角；用户气泡：`--user-msg-color`，`border-radius: 20px 20px 0 20px`。
-- 元信息栏（复制/详情）在**气泡外**。
-- **禁止**给 `.chat-message` 加 `content-visibility: auto`——见[红线 5](#红线-5content-visibility-会造成滚动跳变)。
-- **系统消息（`role='system'`，群聊成员加入/离开等）统一用 `Megaphone` 图标**，四处一致：聊天气泡的居中细条 `.chat-system-row`（图标 `.chat-system-icon` + 文本 `.chat-system-text`）、会话索引 / 分享目录的 role chip（`MessageIndexRow` 的 `.msg-role-tag.role-system` + 行修饰类 `.msg-item--system`）、分享选择弹窗的角色标签（`.session-share-dialog-role.role-system`）。中性色（`--text-muted`）以示「公告」而非「参与者」。**不得复用 User/Bot 图标**——那会让系统行在列表里被误读成用户消息。图标装饰性（`aria-hidden`），语义由 chip 的 `title`/`aria-label`（`conversationIndexRoleSystem` / `sessionShare.roleSystem`）承载。
+`.chat-message` 在 `ChatMessageItem.vue` 的**非 scoped** 块里（必须穿透 `v-html`）。角色色 `.chat-message.user` / `.assistant`；元信息栏在气泡外；**禁止**给 `.chat-message` 加 `content-visibility: auto`（见[红线 5](#红线-5content-visibility-会造成滚动跳变)）。系统消息（`role='system'`）统一用 `Megaphone` 图标、中性色，四处一致（聊天气泡居中细条 / 会话索引 role chip / 分享弹窗角色标签）。
 
 ### Tooltip：全站只有一个气泡（`v-tip`）
 
-**不要再写原生 `title` 来当提示，也不要再自己拼一个气泡。** 原生 `title` 要等约 1 秒、样式由系统决定，Android WebView 里根本不显示；此前全站因此有三套互不一致的自绘气泡（`HintTooltip.vue`、`CodeLinkPreview` 的 `code-preview-tooltip`、`v-dock-tip`），样式与手势各不相同。
-
-**唯一实现**：`web/src/directives/tip.ts` + `web/src/utils/tooltipPosition.ts`（定位算术，纯函数）+ `web/src/assets/tooltip.css`（全局样式，气泡 teleport 到 `<body>`，所以不能是 scoped）。
-
-三种给文案的方式：
+**不要再写原生 `title` 当提示，也不要自己拼气泡。** 唯一实现：`directives/tip.ts` + `utils/tooltipPosition.ts` + `assets/tooltip.css`（全局，teleport 到 body）。
 
 | 写法 | 文案来源 |
 |---|---|
-| `v-tip`（挂在**容器**上） | 指针下最近的那个带 `title` 的后代 —— 一行按钮只需一个属性，按钮本身一个都不用改 |
-| `v-tip="text"` | 显式文案（元素自己的 `title` 会被寄存，避免系统气泡同时出现） |
+| `v-tip`（挂容器） | 指针下最近的那个带 `title` 的后代 |
+| `v-tip="text"` | 显式文案（元素自己的 `title` 被寄存，避免系统气泡同时出现） |
 | `v-tip="{ text, placement, delay }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
 
-- **首选方位不是固定的**：`top`（默认）/ `bottom` / `left` / `right`，那一侧放不下就翻到对面；两边都不够选空间大的那一侧；交叉轴一律夹进视口（留 6dp 边距）。箭头始终指着锚点中心，夹取之后也跟着移，且不会滑出气泡的圆角。规则见 `utils/tooltipPosition.ts` 的头部注释。
-- **短名与长解释分开放**：`title` 保留短名（它同时是 `ActionBar` 折叠后「更多」菜单那一行的文字、也是 `aria-label` 的兜底），**长解释写 `data-tip`**。指令在显示时**寄存** `title`（搬到 `data-tip-title`、从 DOM 移除），离开时还原 —— 所以 `[title="…"]` 选择器、E2E、屏幕阅读器照旧工作，而系统气泡不会和我们的同时出现。两个字符串都要给时：`title` 短、`data-tip` 长。
-- **手势**：鼠标悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手时 `preventDefault`，否则松手还会触发一次点击 —— 发现名字的手势不得同时按下按钮）。触屏没有 hover，所以 `(hover: hover)` 之外不弹。
-- **配色跟随主题，不是反色**：气泡底 = `color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))`（把主题自己的文字色掺进页面底色，深色主题得到「略亮一点的深色」、浅色主题得到「略深一点的浅色」），文字 `--text-bold`，1px `--border-color` 描边 + `--shadow-md` 定边。**不要用 `--bg-elevated` / `--bg-tertiary`**（红线 4：36 套主题里 15 套它们与页面底色差不到 1.12，github-light 的 `--bg-elevated` 与页面完全相同，气泡会直接融进背景）。实测 36 套主题下文字对比度最差 4.55:1；填充色最贴近页面时只有 1.10:1，靠描边 + 阴影定义边缘（与 `PopupMenu` / `.context-menu` 同一配方）。箭头用**同一个自定义属性** `--tip-chip-bg`，换填充色不会留下一个旧色的箭头。守卫：`assets/__tests__/tooltip.css.test.ts`。
-- 长文案**折行**（`white-space: normal`，上限 240dp），不再被截断 —— 这正是气泡能承载比按钮短名更长内容的前提。
-- 守卫：`directives/__tests__/tip.test.ts`（手势、容器委派、寄存 title、翻面）、`utils/__tests__/tooltipPosition.test.ts`（定位算术）。
+- 方位不固定（top 默认，放不下翻对面，交叉轴夹进视口）；`title` 写短名、长解释写 `data-tip`。
+- 手势：悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手 `preventDefault`）。
+- 配色：`color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))` + `--border-color` 描边 + `--shadow-md`；**不要用 `--bg-elevated`/`--bg-tertiary`**（红线 4）。
+- 守卫：`directives/__tests__/tip.test.ts`、`utils/__tests__/tooltipPosition.test.ts`、`assets/__tests__/tooltip.css.test.ts`。
 
 ### 弹层 / 菜单
 
-- **`.context-menu`**（`components.css:188`）：`position:fixed`、`--z-context-menu`、`--radius-md`、`--shadow-md`、`min-width:140px`。
-- **`PopupMenu.vue`**：`Teleport to="body"` + `<Transition name="menu-fade">`，定位走 `@/utils/popupMenuPosition`。
-- **弹层里的固定标题用 `position: sticky`，且底色必须等于弹层表面**：`PopupMenu` 的根节点自己就是滚动容器（内联 `overflow-y: auto`），所以第一个子元素可以 `sticky; top: 0` 钉在顶部。三个必守：①`background` 必须是**不透明**且等于 `--bg-secondary`（PopupMenu 的底色）——透明或 `color-mix` 会让滚动中的行从标题下面透出来；②要 `z-index: 1`，因为菜单行常是 `position: relative`（快捷发送行的尾部注入按钮需要），否则行会盖住标题；③这类共享弹层样式放 `css/components.css`，不要放在某一个组件的非 scoped 块里——`.quick-send-title` 原先在 `ChatInputBar.vue` 的全局块，终端快捷指令弹层只是「因为聊天面板先挂载过」才拿到样式，正是上文「弹层容器样式在 `css/components.css`，不在 `AppHeader.vue` 的全局块里」那条陷阱的同型复发。当前实例：`.app-menu-title`（appSurface 列）与 `.quick-send-title`（快捷发送 / 快捷指令），守卫见 `components/chat/__tests__/quickSendMenuStickyTitle.css.test.ts`。
-- **`position: fixed` 不等于「视口就是包含块」——定位必须实测包含块**：全站浮层（PopupMenu 及其十余个消费方、表格复制菜单）都用 `fixed` 以免被祖先的 `overflow: hidden` 裁剪，但这笔便利换来一个错误假设。本仓有**两处**会打破它：`.chat-message` 在 App 模式下带 `contain: paint`（Android WebView 的 GPU 重影修复），而 paint containment **会为 fixed 后代建立包含块**并裁剪它——表格复制菜单打开时因此把 `contain` 降级为 `style` 并临时补 `will-change: transform` 顶上（实测：按 `top: rect.bottom + 4` 写入的菜单低了 60px，误差随祖先自身的偏移增大）；以及页面可能仍带着 CSS `zoom`——当前构建的界面缩放走根字号、坐标空间不变，但用户样式表、浏览器扩展、或升级前遗留的旧标签页都可能留下 zoom。两者都无法从 `getBoundingClientRect()` 单独看出来，因此统一由 `utils/fixedPosition.ts` 的 `measureFixedContainingBlock` **测量**：先写一个已知偏移、观察元素实际落在哪，再解出原点与缩放比（探针量程 100px，大到取整误差压不掉比例、小到同步布局期间不出屏）。**它解得的是缩放比而不是假定 1**，正因如此上面两种来源都不需要单独分支。`popupMenuPosition` 在调用方传入 `containingBlock` 时把每个坐标都经它换算，未传时退回「视口即包含块 + zoom 换算」的旧路径。**测量本身有三个坑**：①**必须用克隆**探测，不能挪动真实菜单（否则用户会看到菜单先跳到角落再回来）；②克隆必须**清空 `className` 与 transition**——菜单被 `<Transition>` 包裹，`*-enter-active` 声明的 `transform` 让元素自己成为 fixed 后代的包含块，克隆继承同一组类时量到的是菜单自身的 380×59 而不是视口（实测 `bottom: -596.6px`）；③盒子尚未布局（0×0）时测出的包含块是垃圾值，直接返回 `null` 让调用方回退。**最后一道兜底必须判双向**：算完若把菜单放到视口外就丢弃重算纯 zoom 版本——只拒绝「bottom 为负」（菜单掉到下方）会漏掉相反方向（实测群聊 `@` 菜单落在 `top: -542` / `bottom: 962`，视口只有 720），因此要求 `top`/`bottom`/`left`/`right` **全部**落在 `[0, 视口尺寸]` 内。**单一实现**：`fixedPosition.ts` 是唯一来源，导出文档（`buildCodeBlockJs` 的表格菜单）手工镜像同一套逻辑——重复实现正是两个浮层漂移的原因。**另有一条独立的前置条件**：`position: fixed` 必须由 `.popup-menu` 类提供，不能只靠定位那一趟写的内联样式——首次打开时元素还没有内联 position，而包含块探针会**克隆**它，静态克隆是普通流里的盒子，探针于是把菜单自己的流位置当成包含块，误差恰好是菜单自身的高度。矮菜单（只有一个账号的邮箱选择器）偏上去仍落在视口内，兜底校验不拦，于是**第一次点菜单压在触发按钮上**，第二次打开时上一轮的内联样式还在、看起来又正常了。这类「首次坏、再次好」的缺陷，先问「上一次的什么状态被我当成了前提」
-- 弹窗外壳用 `ModalDialog.vue`（宽屏）/ `BottomSheet.vue`（窄屏），样式在 `modal-card.css` / `BottomSheet.vue` 的 keyframes 里。**配置面板一律用 `BottomSheet`**：同一个组件在宽屏自动渲染成居中卡片，所以「弹窗」不是它的替代方案，只是少了按打开顺序叠放、跟随页签隐藏、窄屏底部滑出这三样能力。设置里目前只有 `UpgradeDialog`（升级）刻意保留为 `ModalDialog`——它是一次性拦截式提醒，不属于某个页签的内容。
-- **确认框只有一种**：`useDialog().confirm()`（`DialogOverlay.vue` 的 `.dlg-*` 简约卡片）。问「做不做」的界面**一律**走它，不要再写自己的 overlay，也不要用 `ModalDialog` 包一个「只有一段话加两个按钮」的确认——那两种写法先后出现在「工作区有改动」（顶栏与 git 管理面板各一份）、设置里的重启确认、删除凭证、终端危险命令五处，结果是同一类问题长着三种样子。三种特殊情形都有现成口子，不要为此另起外壳：三选一用 `extraText`（危险附加键，自带两步：先变色再点一次才生效，例：暂存并切换 / 强制切换）；需要一段小字说明用 `hint`；`prompt` 有输入框、`alert` 只有一个按钮。**`confirmOnEnter: false`** 是给「打开它的那次按键不能被当成确认」用的——终端危险命令就是这样（回车打开弹窗，回车不能同时等于执行 `rm -rf`）。
-  - **两种模态框，按内容量选，不按「好不好看」选**：
-    - **简洁确认框**（`useDialog().confirm()` / `prompt` / `alert`，无 Header、无 Footer）：内容只有一句问话（可选加一行 `hint` 小字），动作最多三个（取消 + 确认 + `extraText` 附加键）。**所有「确认 / 提醒 / 删除 / 放弃修改 / 覆盖不覆盖」都归它**——包括要一边确认一边在后台做事（等 `await` 回来再动手，期间没有第二件事可做）的场合。名字里带「确认」二字不代表可以特例。
-    - **`ModalDialog` / `BottomSheet`**（有标题栏、右上角关闭键、脚注按钮条的复杂外壳）：内容**本身**是一块要读或要填的东西——表单字段、列表、模板选择、diff、代码预览、标题 + 说明 + 多步选项。判据是「把 body 抽掉会不会只剩一句问话」：会 → 用 `useDialog()`。
-    - 三选一的「保存 / 放弃 / 取消」用 `useDialog().confirm()` 的 `confirmText`（保存）+ `extraText`（放弃，自带两步确认）+ `cancelText`（取消），**不要**改成 `ModalDialog` 三颗 `.fbtn`（文件编辑器的 `handleExit` 就是照这个口子写的；曾出现在流程画布的未保存确认、工作流列表/画布的删除确认，已收编）。
-    - 反例（不要照做）：给一句「离开前要先保存吗？」套一整只 `ModalDialog`——用户看到的是一个有标题栏、有关闭叉、有脚注分区的「弹窗」，而问题本身只有一行。
-- **⚠️ `.modal-body` / `.bs-body` 没有内边距，调用方必须自己加**：外壳的 body 刻意留白为零，好让调用方渲染通栏列表、页签条或必须贴边的分隔线。除此之外**每个**调用方都要自己补内边距（惯例 `var(--space-6) var(--space-7)`，即 12/16dp），否则内容会贴着卡片左右边缘、紧贴标题下沿，看起来就是布局坏了——列统计面板第一版正是这么翻车的。窄屏抽屉与宽屏卡片**两种形态都没有**，不要以为只有一种要补。
-- **宽度只有两档，都写在 token 里、不给调用方留口子**：`css/variables.css` 定义 `--modal-width-narrow`（520）与 `--modal-width-wide`（960），`ModalDialog` / `BottomSheet` 各有一个 `size="narrow" | "wide"`（默认 `narrow`），渲染成修饰类 `.modal-dialog--narrow/--wide`、`.bs-panel--narrow/--wide`，`modal-card.css` 把修饰类映射到这两个 token。调用方**选档位，不选数字**：没有 `maxWidth` prop，也**不允许**在组件里覆盖 `--modal-max-width`（`assets/__tests__/modalWidth.css.test.ts` 全仓扫描拒绝）。历史包袱两笔：曾经每处调用传 380/420/480/520/560/720 六种值再统一乘一个 1.3 的魔法系数；后来又变成「弹窗 900 + 抽屉 624 + 四个抽屉在非 scoped 样式块里各自覆盖 900/960」——同一屏两种规则，`.tool-detail-sheet` / `.session-search-sheet` / `.team-member-sheet` / `.content-search-sheet` 这些覆盖已全部删除，改传 `size="wide"`。
-  - **选档判据是「多出来的宽度会不会变成信息」**：会（diff 行更少折行、代码/终端不折、消息原文更少截断、表格列更松、网格多一列）→ `wide`；不会（表单字段、开关列表、确认框、单列设置项）→ `narrow`，否则只是把一行字拉成一页宽。当前 `wide` 的是：消息推荐（含其下钻页）、工具详情、文件变更/diff、Git 历史、代码预览、文件内搜索、内容搜索、会话搜索、群成员详情、/btw 旁路回答、引用详情、快捷键表、消息元数据、表格行、头像选择、主题选择、终端按键配置。
-  - **自绘外壳的弹窗也得在同一把尺子上**：`DialogOverlay`（通用确认/输入）、`UpgradeDialog`、`UpgradePromptOverlay`、`AgentInstallDialog` 不用共享组件，但它们的 `max-width` 一律写 `var(--modal-width-narrow)`——否则同一屏又出现 320/380/420 三种宽度。
-  - **`WelcomeOverlay` 是唯一例外**：它是首启的专家选择网格（桌面端三列卡片），不是表单弹窗，宽度用 `var(--welcome-panel-width)`（1120dp，仍是 `min(..., 100%)` 受视口约束）。把它塞进 narrow 会把三列压成一条窄列表，塞进 wide 又比演示的卡片尺寸小一档。这条例外由 `modalWidth.css.test.ts` 单独钉住；模态宽度阶梯仍然只有两档。
-  - **窄屏（手机）不受影响**：`.modal-dialog` 是 `width: 100%`，overlay 左右各有 `--space-8`(20px) 内边距，任何 ≥ 视口宽度的 `max-width` 都不会生效。
-- **共享外壳的关闭按钮与返回**：两个外壳各有一个右上角圆形关闭按钮 `.modal-close-btn`（lucide `X`、28px，与下钻返回键 `.fd-back-btn` 同尺寸；底色沿用 `.window-controls` 的 `--text-primary` 混入 `--bg-secondary` 配方，静止 16% / hover 24% / active 32%，跨 36 主题最差对比 1.110，hover 用 `@media (hover:hover)` 门控避免触屏残留）。**它必须绝对定位**——header 的右侧动作簇（如 `.bs-header-actions`）自带 `margin-left:auto`，把它作为 flex 子项会被挤走；因此 header 预留对应右内边距（窄屏 BottomSheet 用 `.bs-header-has-close` 修饰类，因 TabPanel 复用 `.bs-header` 却无关闭按钮）。**header 点击不再关闭**（避免误触），backdrop 点击与 Escape 保留。**ModalDialog 会注册返回处理器**（优先级 `PRIORITY_OVERLAY+1`，高于所有 BottomSheet 抽屉），因此 Android 返回键与左右边缘内划都能关闭弹窗——此前它没注册，弹窗对返回无响应。
-- **标题图标方块自带 4dp 内边距**（`.bs-header-icon` / `.modal-header-icon`，24dp 方块）：这两个类大多数时候**直接挂在 lucide `<svg>` 上**，CSS 的宽高会盖过 svg 的 width 属性——没有内边距时 16dp 的图形会被拉满整个 24dp 方块，看起来比旁边所有图标胖一圈。内边距把 svg 的可视区收回 16dp。**例外**：`AgentIcon` / `FileIcon` 这类自己定尺寸的组件不要直接挂（内边距会挤小它们自己的盒子），要包一层 `<span class="bs-header-icon">`（AcpSessionDrawer / FileDiffsDrawer / FileDetailsDrawer / CodeLinkPreview 是先例）。守卫：`assets/__tests__/modalHeaderIcon.css.test.ts`。
-- **跨面板弹层不要用 `useTabDrawer` 的单 tab 绑定**（`effectiveOpen = currentTab===tabId && open`）——窄屏下会把可从多面板触发的弹层在其它 tab 静默吞掉。正解是直绑共享 `open` + 切 tab 时显式关闭。
+- 外壳：`ModalDialog.vue`（宽屏）/ `BottomSheet.vue`（窄屏，宽屏自动居中卡片）。**配置面板一律用 `BottomSheet`**（按打开顺序叠放、跟随页签隐藏、窄屏底部滑出）。菜单用 `PopupMenu.vue`（teleport + 定位走 `popupMenuPosition`）。
+- **确认框只有一种：`useDialog().confirm()` / `prompt()` / `alert()`**。判据是「把 body 抽掉会不会只剩一句问话」：会 → `useDialog()`；不会（要读/要填的东西）→ `ModalDialog` / `BottomSheet`。三选一用 `confirmText` + `extraText`（自带两步确认）+ `cancelText`。`confirmOnEnter: false` 给「打开它的那次按键不能当确认」用。
+- **⚠️ `.modal-body` / `.bs-body` 没有内边距，调用方必须自己加**（惯例 `var(--space-6) var(--space-7)`），两种形态都没有。
+- **宽度只有两档**：`--modal-width-narrow`（520）/ `--modal-width-wide`（960），由 `size="narrow" | "wide"` 选；**不允许**在组件里覆盖 `--modal-max-width`（`modalWidth.css.test.ts` 全仓扫描）。自绘外壳的弹窗也写 `var(--modal-width-narrow)`。选档判据：多出来的宽度会不会变成信息。
+- 关闭按钮 `.modal-close-btn` 必须绝对定位（header 右侧动作簇会把它挤走）；**header 点击不关闭**（避免误触），backdrop 点击与 Escape 保留；`ModalDialog` 注册返回处理器。
+- 标题图标方块 `.bs-header-icon` / `.modal-header-icon` 自带 4dp 内边距（直接挂在 lucide `<svg>` 上时把 16dp 图形拉回 16dp）；`AgentIcon` / `FileIcon` 要包一层 `span`。守卫 `assets/__tests__/modalHeaderIcon.css.test.ts`。
+- 弹层里的固定标题用 `position: sticky` + 不透明 `--bg-secondary` + `z-index: 1`，样式放 `css/components.css`（例：`.app-menu-title`、`.quick-send-title`）。
+- **`position: fixed` 不等于「视口就是包含块」**：`contain: paint`（聊天消息 App 模式）会为 fixed 后代建立包含块。统一由 `utils/fixedPosition.ts` 的 `measureFixedContainingBlock` 实测换算（单一实现；导出文档里 `buildCodeBlockJs` 手工镜像同一套逻辑）。`.popup-menu` 类必须由样式给出 `position: fixed`（否则首次打开会被探针当成流位置）。
+- 跨面板弹层不要用 `useTabDrawer` 的单 tab 绑定（窄屏会吞掉其它 tab 触发的弹层）。
 
 ### 块级横屏查看（表格 / 代码块）
 
-窄屏上宽表格和长代码读不动，所以每个 `.table-block-wrapper` / `.code-block-wrapper` 的头部都有一个「横屏查看」按钮，点了把**整块**放大到全屏。
-
-- **状态在模块里，不在组件里**：块头按钮是**以 HTML 字符串注入**的，点击靠各容器的**事件委托**统一处理（聊天列表、文件预览、任务详情、任务概览、议题详情、/btw 抽屉、分享页等）——点击处根本没有 Vue 实例可挂 state。因此照 `useDialog()` 的路子：`useBlockLandscape.ts` 持有模块级 `shallowRef`，每个 app 根各挂一个 `<BlockLandscape />` 渲染它。
-- **克隆整块，而不是重建**：全屏里要保留复制、复制格式菜单、换行、表格行展开等全部行为，重建一份必然漂移。克隆后只改一个控件——横屏按钮原地变成关闭按钮（同槽位、同样式、不同动作）。
-- **唯一的例外是 `DataTable`：它必须是活组件，不能克隆**。克隆出来的是静态 HTML，没有 Vue 实例，于是表头栏的「简单表 ⇄ 数据表」开关、搜索、排序、列菜单、分页全部变成摆设（这正是「全屏后切不了数据表」的成因）。因此 `DataTable` 挂载时把自己登记进 `composables/dataTableLandscape.ts` 的 `WeakMap`（按根元素键控），`openBlockLandscape` 命中它就渲染一个 **live** `<DataTable>`（快照：表头 / 行 / 当前模式 / 换行 / 页大小）。全屏里的模式与换行改动经 `update:mode` / `update:wrap` 回写到浮层后面那块表。因为组件是活的，浮层里**不再隐藏 `.dt-bar`**，滚动高度也交回 flex 分配（不能在 `.dt-scroll` 上写 `height:100%`，表头栏与工具条也占高度，写死会让最后几十像素永远滚不到）。
-- **导航点击要「回到原块上重放」**：克隆里的 `a[href]`、文件路径、commit、外链按钮点下去应当触发容器原有的处理（打开预览、跳文件、确认外链），而不是在克隆里空转。做法是按**索引路径**映射回原树的对应节点再 `click()`；克隆与源结构 1:1（不增删元素）是这条映射成立的前提。源块在浮层打开期间被流式重渲染替换时，索引路径会失效，此时退回按**身份属性**（`data-file-path` / `data-commit-sha` / `data-worktree-path` / `data-url` / `href`）找活着的同源节点。
-- **换行开关只改克隆，关闭时回写**：浮层里切换行若只作用于克隆，关掉就白切了；若直接改源块，浮层里那份又不同步。因此关闭时把克隆的 wrap 状态同步回源块及其按钮。**表格用 `word-wrap` / `no-wrap` 一对类，代码块只有 `word-wrap`**——给代码块补 `no-wrap` 会得到一个没有任何规则消费的死类。活 `DataTable` 不走这条回写：它打开时带着源表的换行状态下发，浮层里的改动当次经 `update:wrap` 回写。
-- **只在「触屏 + 竖屏」才旋转 90°**：判据是 `pointer: coarse` 且高 > 宽。桌面窗口恰好很窄时不能转——侧躺的表格在桌面是干扰而不是帮助（那个尺寸下按钮本来也隐藏）。
+每个 `.table-block-wrapper` / `.code-block-wrapper` 头部有「横屏查看」按钮：`useBlockLandscape.ts` 持模块级状态、每个 app 根挂 `<BlockLandscape />`；**克隆整块**（保留复制 / 换行等行为），唯一例外是 `DataTable`（必须是活组件，经 `composables/dataTableLandscape.ts` 的 WeakMap 登记）；导航点击按索引路径回原块重放；换行开关关闭时回写源块；只在「触屏 + 竖屏」旋转 90°。
 
 ### 表格的滚动容器（`DataTable` 的 `.dt-scroll`）
 
-聊天里的表格自带滚动容器，它有两个「手机上手滑不动」的坑，两条都要守：
-
-- **纵向不拦，横向才拦**：`overscroll-behavior: contain` 是**整条轴**的——只要这个盒子是滚动容器（表格比气泡宽就够了，纵向根本不需要滚），竖滑就再也不会链给聊天区，手指落在表格上屏幕一动不动。只写 `overscroll-behavior-x: contain`（横向仍要拦：表格滑到头不能把滑动甩给挂着切换会话手势的聊天区）。
-- **触屏不设高度上限**：`maxHeight` 有值就是嵌套纵向滚动——手指在表格上滑，滚的是那个 420px 窗口，屏幕不动；滑到头还有上一条拦着。`@media (pointer: coarse)` 里把 `max-height` 整条关掉，表格跟着消息一起长，滚动交给消息本身；专心读长表走「横屏查看」（浮层里由浮层自己滚）。上限因此走 `--dt-scroll-max-h` 自定义属性而不是内联 `max-height`——内联样式会赢过任何选择器，媒体查询永远压不掉它。
-
-守卫：`components/common/__tests__/dataTableTouchScroll.css.test.ts`。
+- **纵向不拦，横向才拦**：只写 `overscroll-behavior-x: contain`。
+- **触屏不设高度上限**：`@media (pointer: coarse)` 里关掉 `max-height`（走 `--dt-scroll-max-h` 自定义属性，不能用内联 `max-height`）。
+- 守卫：`components/common/__tests__/dataTableTouchScroll.css.test.ts`。
 
 ### 图标
 
-- 库：**`lucide-vue-next`**，用 `:size` 属性。
-- 实测最常用的尺寸：**14（311 处）**、16（144）、12（114）、13（66）。**新图标默认用 14**，除非所在位置的邻居都是别的尺寸。
-- 共享类里的图标尺寸写在 CSS 里：`.chat-action-btn svg { width:14px; height:14px }`、`.fbtn svg { flex-shrink: 0 }`。
-- **溢出的按钮条要支持拖拽横向滚动**：聊天 Action Bar 的按钮在窄窗格下会溢出，而滚动条是隐藏的——普通鼠标滚轮只能滚页面，够不到被挡住的按钮（触控板横滑与触摸拖拽本来就能用，只有鼠标不行）。`utils/dragScroll.ts` 在**真正溢出时**才挂载（放得下就不拦截按压、也不显示抓手光标），按下并左右拖动即滚动；形态沿用 `dragClickGuard`（独立 util + 返回 disposer + 组件挂载）
-- 自定义品牌图标走 `AgentIcon.vue` / `ProviderIcon.vue`；单色图标配色在 `mono-icon-colors.css`，深浅主题各一套。**两类"隐形"陷阱**：①单色图标（`fill="currentColor"`）必须挂 `monoCssClass` 才有主题配色，漏挂时深色主题下 color 是浅色、纯白图标就"消失"；②彩色图标里若有**纯白填充**，它假定底下有一块品牌色底图——而 lobe-icons 并不提供那块底图，于是浅色主题下那部分直接看不见（Kimi 的 K 字形就是这样，只剩右上角蓝点）。正解是换单色版 + 品牌色（`#1783FF` 对白底 3.67、对 `#0d1117` 5.16，两主题都够），而不是补底衬。`agentIcons.test.ts` / `providerIcons.test.ts` 逐图标检查所有 fill 是否都贴近某个主题的底色（渐变图标跳过，其白色 fill 是画在渐变上的高光），并要求每个 `monoCssClass` 在 `mono-icon-colors.css` 里确有规则——类名打错与漏挂同样会让图标隐形。
-- **`AgentIcon` 的 `size` 是字符串枚举 `sm|md|lg|xl`，不是像素数字**（改自旧版 `:size="16"`）。四档映射到 `--icon-size-*` token（见下），与所伴文字匹配：`sm`=14（密集 meta，10–12px 文字旁）、`md`=18（默认行，13–15px）、`lg`=24（较大列表/头像上下文）、`xl`=40（设置详情预览位）。**传数字会生成 `agent-icon--18` 这类匹配不到任何规则的类名并静默按继承尺寸渲染**——与 `LoadingIndicator` 的枚举同源约束。
-- ⚠️ **批量替换 `:size="N"` 会误伤同文件里的 lucide 图标**（`<Bot :size="16">` 等）——lucide 的 `size` 是数字，不能改成枚举。改 AgentIcon 调用点时必须逐处确认标签名。
+- 库 **`lucide-vue-next`**，用 `:size` 属性，**新图标默认 14**（除非邻居都是别的尺寸）。
+- 自定义品牌图标走 `AgentIcon.vue` / `ProviderIcon.vue`；单色图标必须挂 `monoCssClass`（配色在 `mono-icon-colors.css`）；彩色图标里的纯白填充要换单色版 + 品牌色（`agentIcons.test.ts` / `providerIcons.test.ts` 逐图标检查）。
+- **`AgentIcon` 的 `size` 是枚举 `sm|md|lg|xl`**（映射到 `--icon-size-*`：14 / 18 / 24 / 40），**传数字会静默按继承尺寸渲染**；批量替换 `:size="N"` 会误伤同文件的 lucide 图标。
+- 溢出的按钮条支持拖拽横向滚动（`utils/dragScroll.ts`，真正溢出时才挂载）。
 
-**图标尺寸 token（`--icon-size-*`，4 档，px）**
-
-| Token | 值 | 用途 |
-|---|---|---|
-| `--icon-size-sm` | 14px | 密集行：任务卡片、分享页（伴 10–12px 文字） |
-| `--icon-size-md` | 18px | 默认行：选择器、通知、任务、头栏、设置列表、群聊、**会话索引/分享目录的 role chip**（伴 13–15px 文字） |
-| `--icon-size-lg` | 24px | 较大上下文：群聊成员/发言者头、聊天欢迎页 |
-| `--icon-size-xl` | 40px | 设置详情头像行（唯一大图预览位） |
-
-
----
+**图标尺寸 token（`--icon-size-*`，4 档）**：`sm` 14（密集行）、`md` 18（默认行）、`lg` 24（群聊成员 / 欢迎页）、`xl` 40（设置详情头像行）。
 
 ### 加载环（`.li-spinner`）
 
-**全站唯一实现**，声明在 `css/components.css`（**必须全局**——工具调用卡 / mermaid 是 `v-html`/`innerHTML` 注入、localhost 按钮曾是 `::after`，这些 DOM 无 `data-v-*`，scoped 规则永远匹配不到，见[红线 1](#红线-1v-html-注入的内容匹配不到-scoped-规则)）。
+**全站唯一实现**，声明在 `css/components.css`（必须全局——`v-html` 注入的 DOM 没有 `data-v-*`，见[红线 1](#红线-1v-html-注入的内容匹配不到-scoped-规则)）。
 
-- **两个入口**：组件 `<LoadingIndicator>`（渲染 `.li-spinner`，覆盖 72 个文件）或裸 `<span class="li-spinner">`（注入 HTML 用）。组件只拥有外壳布局（`.loading-indicator`），环的形状**不在** scoped 块里。
-- **尺寸**：组件档位 `size="sm|md|lg"` = 14 / 28 / 36px。**`size` 是字符串枚举**——传数字（`:size="13"`）会生成不存在的类名并**静默回退 28px**。非档位尺寸（20px / 10px / 8px）的调用方自己在环元素上设 `--li-size`。
-- **粗细由比例推导，全站只有一个比例**：`--li-border: calc(var(--li-size) / 6)`。**调用方只能设 `--li-size`，绝不要写死 `--li-border`**——写死会静默偏离比例，且不对比两个环根本看不出来。守卫 `sharedRingUnification.test.ts` 会走查全部源码，出现字面量 `--li-border` 即失败。
-- **颜色**：`--li-color`（转动的弧）/ `--li-track-color`（静止底环），都回退主题 token。原 SVG 是 `stroke="currentColor"` 的站点用 `--li-color: currentColor` 承接，外观零变化。
-- **速度**：默认 `--li-duration: 0.8s`；从旧实现迁移来的站点（tool-call / url-btn）保留各自的 `0.6s`，**统一形状不等于统一节奏**。
-- **环永不 opt-out `prefers-reduced-motion`**：转动的弧是「在跑」与「卡住」的唯一通道（见下条），冻结它就读作后者——与 `BusyBar` 同一个理由，也与 `RefreshButton`、会话行扫光（走 WAAPI，从不查该偏好）保持一致。**唯一一个例外过又撤掉的地方**是「正在初始化专家」遮罩：它冻结过，用户反馈「就这个环不动」，已去掉（守卫 `chatPanelBusyWiring.test.ts`）。**全站只有一个环的行为**——"增加一处 opt-out" 等于把这个环变成另一个控件。
-- 覆盖类规则**必须带祖先部分**（如 `.chat-url-open-btn .chat-url-open-btn-spinner`）：`.li-spinner` 是单类 (0,1,0)，写成单类会与之打平，胜负取决于打包 chunk 顺序 → 尺寸会随构建**静默回退 28px**。
-- **环只用于「等待一个点状结果」，不用于「等待一块内容」**：占位对象是一个**有形状的块**（面板、消息区）时用骨架屏——环只说「在等」，不说「要来的长什么样」，还会让容器塌成一个字形。这条已落地在 `PanelSkeleton`（dock 面板）与 `ChatSkeleton`（消息区）。
-  - **Mermaid 的加载占位用现成图标，不要手绘骨架**：图表的真实形状在渲染前是未知的，任何自造的节点布局都是猜测——而用灰条画出来的猜测只会读作「一坨图表格的东西」。
-    - **用最普通的图片图标（Lucide `image`），不要用图表专用的**：占位代表的是「一个媒体块还没到」，图片图标正是这个意思。图表专用图标（如 `network`）会**过度指定内容**——它承诺的是一张节点图，而时序图、饼图都不是。笔画越少，占位许下却兑现不了的承诺越少。
-    - 图标以**内联 `<svg>`** 写进 `mermaid.ts` 的字符串（该标记是 `innerHTML` 注入的，且多个测试对 `lucide-vue-next` 做了窄 mock，新 import 会是 `undefined`）。因此路径数据是从 `lucide-vue-next` 的 `image.js` **逐字复制**的，`mermaidLoadingPlaceholder.test.ts` 双向钉住（lucide 改了就失败）。
-    - **动效要作用在「面」上，不是「线」上**：给裸图标做透明度脉冲**实测等于没动**——笔画只有 ~1.5px，0.5→1 的亮度变化在这点墨上肉眼看不见，用户会觉得卡住了。改成**图标坐在一块骨架 tile 上**，扫光由 tile 承载（复用 `skeleton-shimmer` 与 `--skeleton-fill` / `--skeleton-sheen`，**只消费不声明**）。这与全站其他骨架屏是同一个理由：骨架的动效来自填充块的面积。
-    - **tile 必须是横向的，否则扫光退化成呼吸**：渐变是 90deg，tile 太窄就没有行程。实测 **96×96 的方 tile 与脉冲无法区分**；**200×120 + 52dp 图标**是「带子明显在移动」且图标仍能压住视线的最小尺寸（测试钉住宽高比 ≥1.4 且宽 ≥160dp）。
-    - **图标本身不参与动画**，它是 tile 上的水印（`--text-muted` + 低透明度）；`prefers-reduced-motion` 下停 **tile** 的动画（停图标是空操作，会假绿）。
-    - **不要同时出现环和图标**：两者回答同一个问题，并列读作「两件事在发生」。
-    - 图标 `aria-hidden`，唯一的 `role="status"` 承载 `media.diagramLoading`（否则读屏用户在这几秒里听到空白）。
-  - ⚠️ **占位图标是 `<svg>`，会让所有「这个 mermaid 渲染完了吗」的判据误判**：`Lightbox.vue` 的 `collectMdImages` / 点击处理原来用 `querySelector('svg')`，会把加载图标当成成品打开。已抽 `mermaidArtwork()` 排除 `.mermaid-loading-icon`。**新增任何「容器里有没有 svg」的判据时都要先问这一句**。（导出侧不受影响：`exportMarkdownHtml` 会 `await` 渲染，占位态到不了那里。）
+- 两个入口：`<LoadingIndicator>` 组件或裸 `<span class="li-spinner">`。**`size` 是枚举 `sm|md|lg`**（14 / 28 / 36），传数字会静默回退 28px；非档位尺寸自己设 `--li-size`。
+- **粗细只有比例 `--li-border: calc(var(--li-size) / 6)`**，调用方只能设 `--li-size`（`sharedRingUnification.test.ts` 全仓扫描）。
+- 颜色 `--li-color` / `--li-track-color`；默认 `--li-duration: 0.8s`（统一形状不等于统一节奏）。
+- **环永不 opt-out `prefers-reduced-motion`**（转动的弧是「在跑」与「卡住」的唯一通道）；覆盖类规则必须带祖先部分（`.li-spinner` 是单类，单类覆盖会随 chunk 顺序静默回退 28px）。
+- **环只用于「等待一个点状结果」**；占位是一块有形状的内容时用骨架屏（`PanelSkeleton` / `ChatSkeleton` / `StatsSkeleton`）。
+  - **Mermaid 加载占位**用 Lucide `image` 图标 + 横向骨架 tile（200×120，扫光在 tile 上，图标不参与动画），路径逐字复制、`mermaidLoadingPlaceholder.test.ts` 钉住；`aria-hidden` 图标 + 唯一 `role="status"`；新增「容器里有没有 svg」的判据要先排除 `.mermaid-loading-icon`。
 
 ---
+
 
 ## 动效
 
@@ -840,7 +648,6 @@ MCP 与技能在四处出现：专家详情里的两个抽屉（勾选），设�
 - **会话行状态槽（`.session-status`）用「形状」为主、「动效/颜色」为辅区分状态**：等你处理＝**盾牌图标**（lucide `ShieldAlert`，原地脉动）、未读＝单点完全静止的圆点。**审批/权限相关的图标统一为盾牌**（同一盾牌还用在通知中心等你处理事件芯片、聊天底栏模式芯片与群聊自动批准芯片、模式切换弹窗的 Mode 页签、权限结果芯片的 `ShieldCheck`/`ShieldX`、需确认卡（`confirm`）的盾牌）。形状领先于色相的理由是可测量的——36 套主题里有 3 套（ayu-light / gruvbox-light / gruvbox-dark）的 `--accent-color` 与 `--color-orange` **完全相同**，色相本就无法承载区分；且色觉障碍读者拿不到色相信息。等你处理盾牌用 `color: var(--status-dot-pending)` 着色（`currentColor` 描边）；未读仍是 14px 槽内的 8px `radial-gradient` 填充（`--status-dot`）；两者**都不得用 `border`**——那正是已移除的环的画法。**运行中在槽里什么都不显示**：底边彗星已经在表达「正在推进」，右侧再放一个环是同一事实说两遍（这也是槽原先唯一需要 `border` 的原因）；且槽是 `v-if` 的，无状态即不渲染元素，不占宽度（「没有东西展示时该空间不要占地方」）。因此**没有 `--running-ring` / `--running-ring-track` 这两个 token，也不得有 `.session-status.is-running` 规则或 `session-status-spin` keyframes**（守卫显式断言它们不存在）。优先级 pending > unread（`rowStatus()`）；运行中 + 有未读的行会显示未读点，因为彗星与点走两条通道。被阻塞时底部彗星停止并变为整条琥珀呼吸，且**必须换一个不带指令的元素**（`v-if`/`v-else` 两个 `<i>`）——指令用 WAAPI 写 `transform`，`transform:none` 压不过它。**槽必须与标题保持间距**：`.session-status` 自带 `margin-left: var(--space-4)`，同时 `.session-item` / `.cross-session-item` 的右内边距收到 `var(--space-4)`（其余三边仍是 `var(--space-6)`）——原先 12px 右内边距 + 无 margin 会让槽的左边缘**正好落在标题省略号边界上**（线上实测 0px），而槽与 ⋮ 之间却空着 ~10px；现在两侧各约 11px。守卫：`sessionStatusSlot.css.test.ts`。
 
 ---
-
 ## 七条红线（先读这节再写 CSS）
 
 ### 红线 1：`v-html` 注入的内容匹配不到 scoped 规则
@@ -981,6 +788,15 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 - [ ] 加一条清单式守卫测试（源码断言类必须全局声明、不得出现在 scoped 块）
 - [ ] 复用自 `<a>` 的类显式 `border: none`
 
+### 加一个表单字段
+
+- [ ] 用 `components/common/FormField.vue`（标签 / 必填 / 提示 / 错误 / id 关联）或 `.form-group` + `.form-label` 那一套
+- [ ] 输入框写 `.form-input`（下拉 `.form-select`、文本域 `.form-input.form-textarea`）；不要造 `.xxx-input`
+- [ ] 选高度档：表单页 / 弹窗字段默认（32dp）；设置行、工具条旁用 `--compact`（24dp）
+- [ ] 所在组件自己 `import '@/assets/form-controls.css'`
+- [ ] 不是 input 的字段用现成控件：`MenuSelect` / `DateTimeField` / `.settings-item__switch` / `.seg`
+- [ ] 跑 `assets/__tests__/formControls.css.test.ts`
+
 ### 加一套主题
 
 - [ ] `THEMES` 数组 + `variables.css` 色块（~40 变量，含三档 shadow）
@@ -1085,6 +901,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
+| `assets/__tests__/formControls.css.test.ts` | 表单原语（`.form-*`）只在 `assets/form-controls.css` 声明一次、组件 scoped 不得重声明；用了 `.form-*` 的组件必须自己 import；两档高度 token（`--form-control-height` 32dp / `--form-control-height-compact` 24dp）各声明一次且共享表确实消费 |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
 | `utils/__tests__/codeHighlightStyle.test.ts` | CodeMirror 语法高亮映射全局唯一（不得在组件里重复 `HighlightStyle.define`）、颜色必须来自 CSS 变量 |
 | `components/__tests__/wideDockIconSize.css.test.ts` | 宽屏 dock 图标尺寸 |

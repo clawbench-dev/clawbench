@@ -213,7 +213,7 @@ import { useToast } from '@/composables/useToast'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { ArrowLeftRight, Download, Pencil, Plus, Trash2, Wifi } from 'lucide-vue-next'
-import '@/assets/item-edit-form.css'
+import '@/assets/form-controls.css'
 import '@/assets/modal-footer-btn.css'
 
 interface Connection {
