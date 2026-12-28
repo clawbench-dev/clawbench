@@ -3041,10 +3041,6 @@ const disposeAndroidBackPress = useAndroidBackPress({
     requestExitConfirm,
     showExitHint: () => toast.show(t('toast.swipeAgainToExit'), { icon: 'hand', type: 'info', duration: 2000 }),
 })
-// App-root overlays that have no component of their own (the share-link dialog
-// and the two in-flow file panels) register here, in the same table as every
-// other back handler — see appOverlays below.
-registerAppOverlays()
 // F5 reloads the page unless the terminal (forwards F5 to the TUI) or the file
 // manager (refreshes its listing) already claimed the key. See the composable
 // for why the check is deferred rather than read synchronously.
@@ -4162,6 +4158,10 @@ function unregisterAppOverlayHandlers() {
   for (const unregister of unregisterAppOverlays) unregister()
   unregisterAppOverlays = []
 }
+
+// 必须在 appOverlays 依赖的 ref（shareLinkOpen / viewSearchActive 等）都初始化
+// 之后再登记 —— 放在 setup 前段会踩暂时性死区（TDZ）导致整个应用白屏。
+registerAppOverlays()
 
 navCoordinator = useNavigationCoordinator({
   store,
