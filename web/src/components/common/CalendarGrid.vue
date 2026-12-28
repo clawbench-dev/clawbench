@@ -2,11 +2,25 @@
 <template>
   <div class="u431">
     <div class="u431-hd">
-      <b :aria-label="monthLabel">{{ monthLabel }}</b>
-      <input ref="typed" v-model="typedValue" type="text" class="u431-type" inputmode="numeric"
-        autocomplete="off" :placeholder="t('picker.dateFormat')" :aria-label="t('picker.typeDate')"
-        :aria-invalid="typedInvalid" @keydown.enter.stop.prevent="commitTyped" @keydown.esc.stop.prevent="typedValue = ''; typedInvalid = false"
-        @input="typedInvalid = false" />
+      <!-- Year / month / day are three separately selectable segments (no
+           typing the "-" separators). Changing year/month moves the grid;
+           changing the day picks that day. -->
+      <div ref="segRoot" class="u431-seg" role="group" :aria-label="t('picker.typeDate')">
+        <input class="u431-part" data-part="year" type="text" inputmode="numeric" maxlength="4"
+          autocomplete="off" :value="seg('year')" :placeholder="fmt[0]" :aria-label="t('picker.year')"
+          :aria-invalid="invalidSeg === 'year'" @focus="selectSeg" @input="onSegInput('year', $event)"
+          @keydown="onSegKey('year', $event)" @blur="clearSeg('year')" />
+        <span class="u431-sep" aria-hidden="true">-</span>
+        <input class="u431-part" data-part="month" type="text" inputmode="numeric" maxlength="2"
+          autocomplete="off" :value="seg('month')" :placeholder="fmt[1]" :aria-label="t('picker.month')"
+          :aria-invalid="invalidSeg === 'month'" @focus="selectSeg" @input="onSegInput('month', $event)"
+          @keydown="onSegKey('month', $event)" @blur="clearSeg('month')" />
+        <span class="u431-sep" aria-hidden="true">-</span>
+        <input class="u431-part" data-part="day" type="text" inputmode="numeric" maxlength="2"
+          autocomplete="off" :value="seg('day')" :placeholder="fmt[2]" :aria-label="t('picker.day')"
+          :aria-invalid="invalidSeg === 'day'" @focus="selectSeg" @input="onSegInput('day', $event)"
+          @keydown="onSegKey('day', $event)" @blur="clearSeg('day')" />
+      </div>
       <button v-for="dir in [-1, 1]" :key="dir" type="button" class="u431-nav"
         :aria-label="t(dir < 0 ? 'picker.previous' : 'picker.next')" :disabled="!canMove(dir)" @click="shift(dir)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="dir < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'" /></svg>
@@ -49,6 +63,7 @@ const grid = ref<HTMLElement>()
 const marker = ref<HTMLElement>()
 const slide = ref('')
 const iso = (d: Date) => d.toISOString().slice(0, 10)
+const pad = (n: number) => String(n).padStart(2, '0')
 const valid = (d: string) => d >= (props.min || '0001-01-01') && d <= (props.max || '9999-12-31')
 const days = computed(() => Array.from({ length: 42 }, (_, i) => {
   const d = new Date(first.value)
@@ -78,12 +93,12 @@ function shift(dir: number) {
 }
 // Resolve the cell by date rather than by index: after a month change the grid
 // is re-rendered for the new month and the old index points at the wrong row.
-function pick(day: string) {
+function pick(day: string, moveFocus = true) {
   emit('update:modelValue', day)
   if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
     marker.value?.animate?.([{ filter: 'brightness(1.15)' }, { filter: 'none' }], { duration: 400 })
   }
-  nextTick(() => grid.value?.querySelector<HTMLElement>(`[data-date="${day}"]`)?.focus({ preventScroll: true }))
+  if (moveFocus) nextTick(() => grid.value?.querySelector<HTMLElement>(`[data-date="${day}"]`)?.focus({ preventScroll: true }))
 }
 const clamp = (d: Date) => {
   const lo = new Date(`${(props.min || '0001-01-01').slice(0, 10)}T00:00:00Z`)
@@ -114,47 +129,125 @@ function navigate(e: KeyboardEvent) {
   }
   pick(next)
 }
-const typed = ref<HTMLInputElement>()
-const typedValue = ref('')
-const typedInvalid = ref(false)
-/**
- * Type a date instead of paging month by month: the calendar has no year
- * jump, so reaching a far-off day meant a dozen clicks. Accepts
- * YYYY-MM-DD / YYYY/M/D / YYYY.M.D, rejects impossible dates (2026-02-31)
- * and anything outside min/max. Only the day is picked; the grid follows.
- */
-function parseTyped(raw: string): string {
-  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(raw.trim())
-  if (!m) return ''
-  const isoDay = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
-  const d = new Date(`${isoDay}T00:00:00Z`)
-  if (Number.isNaN(d.getTime()) || iso(d) !== isoDay) return ''
-  return valid(isoDay) ? isoDay : ''
+
+// ── Year / month / day segments ────────────────────────────────────────────
+const segRoot = ref<HTMLElement>()
+const drafts = ref<Record<string, string>>({})
+const invalidSeg = ref('')
+const fmt = computed(() => t('picker.dateFormat').split('-'))
+const viewYear = computed(() => month.value.slice(0, 4))
+const viewMonth = computed(() => month.value.slice(5, 7))
+const viewDay = computed(() => props.modelValue && props.modelValue.slice(0, 7) === month.value ? props.modelValue.slice(8, 10) : '')
+function actual(key: string) {
+  return key === 'year' ? viewYear.value : key === 'month' ? viewMonth.value : viewDay.value
+}
+function seg(key: string) {
+  return drafts.value[key] ?? actual(key)
+}
+function clearSeg(key: string) {
+  delete drafts.value[key]
+  if (invalidSeg.value === key) invalidSeg.value = ''
+}
+function selectSeg(e: FocusEvent) {
+  (e.target as HTMLInputElement).select()
+}
+function segInputs() {
+  return Array.from(segRoot.value?.querySelectorAll<HTMLInputElement>('[data-part]') ?? [])
+}
+function focusSibling(key: string, dir: number) {
+  const inputs = segInputs()
+  const i = inputs.findIndex(el => el.dataset.part === key)
+  const next = inputs[i + dir]
+  if (next) { next.focus(); next.select() }
+}
+const minMonth = () => (props.min || '0001-01-01').slice(0, 7)
+const maxMonth = () => (props.max || '9999-12-31').slice(0, 7)
+function monthLength(year: number, m: number) {
+  return new Date(Date.UTC(year, m, 0)).getUTCDate()
+}
+// Move the grid to another month, carrying the selected day along (clamped to
+// the month's length) so editing year or month keeps a coherent date.
+function applyMonth(next: string): boolean {
+  if (next < minMonth() || next > maxMonth()) return false
+  if (next !== month.value) {
+    slide.value = next > month.value ? 'is-l' : 'is-r'
+    month.value = next
+  }
+  if (props.modelValue) {
+    const dayNum = Math.min(Number(props.modelValue.slice(8, 10)) || 1,
+      monthLength(Number(next.slice(0, 4)), Number(next.slice(5, 7))))
+    const candidate = `${next}-${String(dayNum).padStart(2, '0')}`
+    if (candidate !== props.modelValue && valid(candidate)) pick(candidate, false)
+  }
+  return true
+}
+function applyYear(n: number): boolean {
+  if (n < 1 || n > 9999) return false
+  return applyMonth(`${String(n).padStart(4, '0')}-${viewMonth.value}`)
+}
+function applyMonthNum(n: number): boolean {
+  if (n < 1 || n > 12) return false
+  return applyMonth(`${viewYear.value}-${String(n).padStart(2, '0')}`)
+}
+function applyDay(n: number): boolean {
+  if (n < 1 || n > monthLength(Number(viewYear.value), Number(viewMonth.value))) return false
+  const candidate = `${month.value}-${String(n).padStart(2, '0')}`
+  if (!valid(candidate)) return false
+  if (candidate !== props.modelValue) pick(candidate, false)
+  return true
+}
+function onSegInput(key: string, e: Event) {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.replace(/\D/g, '').slice(0, key === 'year' ? 4 : 2)
+  drafts.value = { ...drafts.value, [key]: raw }
+  invalidSeg.value = ''
+  if (raw === '') return
+  const n = Number(raw)
+  if (key === 'year') {
+    // A year is only meaningful once all four digits are in.
+    if (raw.length < 4) return
+    if (!applyYear(n)) invalidSeg.value = 'year'
+  } else if (key === 'month') {
+    if (!applyMonthNum(n)) invalidSeg.value = 'month'
+  } else if (!applyDay(n)) {
+    invalidSeg.value = 'day'
+  }
+  if (raw.length === 2) drafts.value = { ...drafts.value, [key]: pad(n) }
+  if (raw.length === 2) {
+    const inputs = segInputs()
+    const i = inputs.findIndex(x => x.dataset.part === key)
+    inputs[i + 1]?.focus()
+  }
+  else if (key === 'day' && n > 0) drafts.value = { ...drafts.value, [key]: pad(n) }
+}
+function onSegKey(key: string, e: KeyboardEvent) {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    e.stopPropagation()
+    const delta = e.key === 'ArrowUp' ? 1 : -1
+    clearSeg(key)
+    if (key === 'year') applyYear(Number(viewYear.value) + delta)
+    else if (key === 'month') applyMonthNum(((Number(viewMonth.value) - 1 + delta + 12) % 12) + 1)
+    else {
+      const len = monthLength(Number(viewYear.value), Number(viewMonth.value))
+      const cur = viewDay.value ? Number(viewDay.value) : (delta > 0 ? 0 : 1)
+      applyDay(((cur - 1 + delta + len) % len) + 1)
+    }
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    e.stopPropagation()
+    focusSibling(key, e.key === 'ArrowRight' ? 1 : -1)
+  }
 }
 // The parent can move the selection outside the visible month ("今天" button,
-// a typed date): follow it so the selected day is always on screen. A click on
-// a cell is already in the visible month, so this is a no-op there.
+// a grid click across a month, or our own month edit): follow it so the
+// selected day is always on screen.
 watch(() => props.modelValue, (v) => {
+  invalidSeg.value = ''
   if (!v || v.slice(0, 7) === month.value) return
   slide.value = v > `${month.value}-31` ? 'is-l' : 'is-r'
   month.value = v.slice(0, 7)
 })
-
-function commitTyped() {
-  const day = parseTyped(typedValue.value)
-  if (!day) {
-    typedInvalid.value = true
-    return
-  }
-  typedInvalid.value = false
-  typedValue.value = day
-  if (!day.startsWith(month.value)) {
-    slide.value = day > (modelValueOrToday()) ? 'is-l' : 'is-r'
-    month.value = day.slice(0, 7)
-  }
-  pick(day)
-}
-const modelValueOrToday = () => props.modelValue || today
 // An accent can be light even on a light theme. Choose the foreground per palette.
 function contrast() {
   const el = marker.value?.parentElement
@@ -172,43 +265,64 @@ onBeforeUnmount(() => observer.disconnect())
 </script>
 
 <style scoped>
+.u431 {
+  /* Same scale as the panel (DateTimeField); declared here too so the grid
+     still sizes correctly when mounted on its own (component gallery). */
+  --unit: min(var(--dp), calc((100vw - 32px) / 292), 1.25px);
+}
 .u431-hd {
   display: flex;
   align-items: center;
   height: calc(32 * var(--unit));
   padding: 0 calc(2 * var(--unit)) 0 calc(8 * var(--unit));
 }
-.u431-hd b {
+.u431-seg {
   flex: 1;
-  font-size: calc(15 * var(--unit));
-  font-weight: 700;
-  letter-spacing: -.02em;
-  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2 * var(--unit));
 }
-.u431-type {
-  flex: 0 0 calc(96 * var(--unit));
-  width: calc(96 * var(--unit));
+.u431-part {
   min-width: 0;
   box-sizing: border-box;
-  margin-right: calc(2 * var(--unit));
-  padding: calc(3 * var(--unit)) calc(6 * var(--unit));
-  border: 1px solid var(--ux-line);
+  padding: calc(3 * var(--unit)) calc(2 * var(--unit));
+  border: 1px solid transparent;
   border-radius: calc(7 * var(--unit));
   background: none;
   color: var(--ux-ink);
   font: inherit;
-  font-size: calc(12 * var(--unit));
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  letter-spacing: calc(-0.3 * var(--dp));
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: border-color .15s, background-color .15s;
 }
-.u431-type::placeholder {
+.u431-part[data-part="year"] { width: calc(54 * var(--unit)); }
+.u431-part[data-part="month"],
+.u431-part[data-part="day"] { width: calc(32 * var(--unit)); }
+.u431-part::placeholder {
   color: var(--ux-ink-3);
+  font-weight: 500;
 }
-.u431-type:focus {
+.u431-part:hover {
+  border-color: var(--ux-line);
+}
+.u431-part:focus {
   outline: none;
   border-color: var(--ux-accent);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
-.u431-type[aria-invalid="true"] {
+.u431-part[aria-invalid="true"] {
   border-color: #e08a8a;
+}
+.u431-sep {
+  color: var(--ux-ink-3);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  user-select: none;
 }
 .u431-nav {
   width: calc(30 * var(--unit));  height: calc(30 * var(--unit));
@@ -254,7 +368,7 @@ onBeforeUnmount(() => observer.disconnect())
   height: calc(24 * var(--unit));
   display: grid;
   place-items: center;
-  font-size: calc(11 * var(--unit));
+  font-size: var(--font-size-xs);
   font-weight: 600;
   color: var(--ux-ink-3);
 }
@@ -307,7 +421,7 @@ onBeforeUnmount(() => observer.disconnect())
   display: grid;
   place-items: center;
   background: none;
-  font-size: calc(13 * var(--unit));
+  font-size: var(--font-size-md);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--ux-ink);
@@ -347,7 +461,7 @@ onBeforeUnmount(() => observer.disconnect())
 .u431-d[aria-current="date"][aria-selected="true"]::after {
   background: currentColor;
 }
-.u431 .u431-d:focus-visible,.u431 .u431-nav:focus-visible {
+.u431 .u431-d:focus-visible,.u431 .u431-nav:focus-visible,.u431 .u431-part:focus-visible {
   outline: calc(2 * var(--unit)) solid var(--ux-accent);
   outline-offset: calc(-2 * var(--unit));
 }

@@ -1,7 +1,36 @@
 <!-- Lucian UX/UI Prompt #362 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#362 -->
 <template>
   <div class="u362">
-    <p class="u362-al" :aria-label="minutesOnly ? modelValue.slice(3, 5) : modelValue">{{ minutesOnly ? modelValue.slice(3, 5) : modelValue }}</p>
+    <div class="u362-hd">
+      <!-- Hour / minute / second are three separately selectable segments (no
+           typing the ":" separators). They mirror the drums' selection. -->
+      <div ref="segRoot" class="u362-seg" role="group" :aria-label="t('picker.typeTime', { format })">
+        <template v-if="minutesOnly">
+          <input class="u362-part" data-part="minute" type="text" inputmode="numeric" maxlength="2"
+            autocomplete="off" :value="seg('minute')" :aria-label="t('picker.minute')"
+            :aria-invalid="invalidSeg === 'minute'" @focus="selectSeg" @input="onSegInput('minute', $event)"
+            @keydown="onSegKey('minute', $event)" @blur="clearSeg('minute')" />
+        </template>
+        <template v-else>
+          <input class="u362-part" data-part="hour" type="text" inputmode="numeric" maxlength="2"
+            autocomplete="off" :value="seg('hour')" :aria-label="t('picker.hour')"
+            :aria-invalid="invalidSeg === 'hour'" @focus="selectSeg" @input="onSegInput('hour', $event)"
+            @keydown="onSegKey('hour', $event)" @blur="clearSeg('hour')" />
+          <span class="u362-sep" aria-hidden="true">:</span>
+          <input class="u362-part" data-part="minute" type="text" inputmode="numeric" maxlength="2"
+            autocomplete="off" :value="seg('minute')" :aria-label="t('picker.minute')"
+            :aria-invalid="invalidSeg === 'minute'" @focus="selectSeg" @input="onSegInput('minute', $event)"
+            @keydown="onSegKey('minute', $event)" @blur="clearSeg('minute')" />
+          <template v-if="seconds">
+            <span class="u362-sep" aria-hidden="true">:</span>
+            <input class="u362-part" data-part="second" type="text" inputmode="numeric" maxlength="2"
+              autocomplete="off" :value="seg('second')" :aria-label="t('picker.second')"
+              :aria-invalid="invalidSeg === 'second'" @focus="selectSeg" @input="onSegInput('second', $event)"
+              @keydown="onSegKey('second', $event)" @blur="clearSeg('second')" />
+          </template>
+        </template>
+      </div>
+    </div>
     <div class="u362-pk">
       <span class="u362-band" aria-hidden="true" />
       <div v-for="(column, i) in columns" :key="column.name" ref="drums" class="u362-col"
@@ -19,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ modelValue: string; seconds?: boolean; minutesOnly?: boolean }>()
@@ -27,6 +56,7 @@ const emit = defineEmits<{ 'update:modelValue': [time: string] }>()
 const { t } = useI18n()
 const id = useId()
 const drums = ref<HTMLElement[]>([])
+const segRoot = ref<HTMLElement>()
 const pad = (n: number) => String(n).padStart(2, '0')
 const units = Array.from({ length: 60 }, (_, i) => pad(i))
 const columns = computed(() => props.minutesOnly ? [{ name: 'minute', values: units }] : [
@@ -35,8 +65,101 @@ const columns = computed(() => props.minutesOnly ? [{ name: 'minute', values: un
   { name: 'minute', values: units },
   ...(props.seconds ? [{ name: 'second', values: units }] : []),
 ])
+const format = computed(() => props.minutesOnly ? 'mm' : props.seconds ? 'HH:mm:ss' : 'HH:mm')
 const [hour, minute, second = 0] = props.modelValue.split(':').map(Number)
 const selected = ref(props.minutesOnly ? [minute] : [Number(hour >= 12), (hour + 11) % 12, minute, second])
+const hour24 = computed(() => {
+  if (props.minutesOnly) return 0
+  const [period, h] = selected.value
+  return period * 12 + (h + 1) % 12
+})
+const minuteVal = computed(() => props.minutesOnly ? selected.value[0] : selected.value[2])
+const secondVal = computed(() => props.seconds ? selected.value[3] : 0)
+const drafts = ref<Record<string, string>>({})
+const invalidSeg = ref('')
+const LIMIT: Record<string, number> = { hour: 23, minute: 59, second: 59 }
+function actual(key: string) {
+  return key === 'hour' ? pad(hour24.value) : key === 'minute' ? pad(minuteVal.value) : pad(secondVal.value)
+}
+function seg(key: string) {
+  return drafts.value[key] ?? actual(key)
+}
+function clearSeg(key: string) {
+  delete drafts.value[key]
+  if (invalidSeg.value === key) invalidSeg.value = ''
+}
+function selectSeg(e: FocusEvent) {
+  (e.target as HTMLInputElement).select()
+}
+function segInputs() {
+  return Array.from(segRoot.value?.querySelectorAll<HTMLInputElement>('[data-part]') ?? [])
+}
+function focusSibling(key: string, dir: number) {
+  const inputs = segInputs()
+  const i = inputs.findIndex(el => el.dataset.part === key)
+  const next = inputs[i + dir]
+  if (next) { next.focus(); next.select() }
+}
+function setHour(h24: number) {
+  const m = props.minutesOnly ? 0 : selected.value[2]
+  const s = selected.value[3] ?? 0
+  const period = h24 >= 12 ? 1 : 0
+  const idx = h24 % 12 === 0 ? 11 : (h24 % 12) - 1
+  selected.value = [period, idx, m, s]
+}
+function setMinute(m: number) {
+  if (props.minutesOnly) { selected.value = [m]; return }
+  selected.value = [selected.value[0], selected.value[1], m, selected.value[3] ?? 0]
+}
+function setSecond(s: number) {
+  selected.value = [selected.value[0], selected.value[1], selected.value[2], s]
+}
+function currentTime() {
+  if (props.minutesOnly) return `00:${pad(selected.value[0])}`
+  const [period, h, m, s] = selected.value
+  return [period * 12 + (h + 1) % 12, m, ...(props.seconds ? [s] : [])].map(pad).join(':')
+}
+function applySeg(key: string, n: number) {
+  if (key === 'hour') setHour(n)
+  else if (key === 'minute') setMinute(n)
+  else setSecond(n)
+  nextTick(align)
+  emit('update:modelValue', currentTime())
+}
+function onSegInput(key: string, e: Event) {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.replace(/\D/g, '').slice(0, 2)
+  drafts.value = { ...drafts.value, [key]: raw }
+  invalidSeg.value = ''
+  if (raw === '') return
+  const n = Number(raw)
+  if (n > LIMIT[key]) { invalidSeg.value = key; return }
+  applySeg(key, n)
+  // Two digits typed: move on to the next segment (typing "21" flows into
+  // minutes without having to reach for the mouse). A complete value settles
+  // back to its padded form ("7" -> "07").
+  if (raw.length === 2) {
+    drafts.value = { ...drafts.value, [key]: pad(n) }
+    const inputs = segInputs()
+    const i = inputs.findIndex(x => x.dataset.part === key)
+    inputs[i + 1]?.focus()
+  }
+}
+function onSegKey(key: string, e: KeyboardEvent) {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    e.stopPropagation()
+    const delta = e.key === 'ArrowUp' ? 1 : -1
+    const max = LIMIT[key]
+    const cur = key === 'hour' ? hour24.value : key === 'minute' ? minuteVal.value : secondVal.value
+    clearSeg(key)
+    applySeg(key, (cur + delta + max + 1) % (max + 1))
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    e.stopPropagation()
+    focusSibling(key, e.key === 'ArrowRight' ? 1 : -1)
+  }
+}
 const frames: number[] = []
 const timers: number[] = []
 const targets: (number | undefined)[] = []
@@ -46,9 +169,7 @@ function update(i: number, j: number) {
   j = Math.max(0, Math.min(j, columns.value[i].values.length - 1))
   if (selected.value[i] === j) return
   selected.value[i] = j
-  if (props.minutesOnly) return emit('update:modelValue', `00:${pad(j)}`)
-  const [period, h, m, s] = selected.value
-  emit('update:modelValue', [period * 12 + (h + 1) % 12, m, ...(props.seconds ? [s] : [])].map(pad).join(':'))
+  emit('update:modelValue', currentTime())
 }
 // Measure the untransformed row: --dp can be fractional and can change while open.
 function height(el: HTMLElement) {
@@ -126,12 +247,61 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.u362-al {
-  margin: 0;
-  font-size: calc(20 * var(--unit));
+.u362 {
+  /* Same scale as the panel (DateTimeField); declared here too so the drums
+     still size correctly when mounted on its own (component gallery). */
+  --unit: min(var(--dp), calc((100vw - 32px) / 292), 1.25px);
+}
+.u362-hd {
+  display: flex;
+  align-items: center;
+  margin-bottom: calc(4 * var(--unit));
+}
+.u362-seg {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2 * var(--unit));
+}
+.u362-part {
+  width: calc(34 * var(--unit));
+  min-width: 0;
+  box-sizing: border-box;
+  padding: calc(3 * var(--unit)) calc(2 * var(--unit));
+  border: 1px solid transparent;
+  border-radius: calc(7 * var(--unit));
+  background: none;
+  color: var(--ux-ink);
+  font: inherit;
+  font-size: var(--font-size-lg);
   font-weight: 850;
-  letter-spacing: -.03em;
+  letter-spacing: calc(-0.4 * var(--dp));
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  transition: border-color .15s, background-color .15s;
+}
+.u362-part::placeholder {
+  color: var(--ux-ink-3);
+  font-weight: 500;
+}
+.u362-part:hover {
+  border-color: var(--ux-line);
+}
+.u362-part:focus {
+  outline: none;
+  border-color: var(--ux-accent);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.u362-part[aria-invalid="true"] {
+  border-color: #e08a8a;
+}
+.u362-sep {
+  color: var(--ux-ink-3);
+  font-size: var(--font-size-lg);
+  font-weight: 850;
+  user-select: none;
 }
 .u362-pk {
   position: relative;
@@ -183,7 +353,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   scroll-snap-align: center;
-  font-size: calc(22 * var(--unit));
+  font-size: var(--font-size-md);
   font-weight: 750;
   color: var(--ux-ink);
   font-variant-numeric: tabular-nums;
@@ -192,7 +362,7 @@ onBeforeUnmount(() => {
   backface-visibility: hidden;
 }
 .u362-col.ap li {
-  font-size: calc(17 * var(--unit));
+  font-size: var(--font-size-sm);
 }
 .u362-col li span {
   pointer-events: none;

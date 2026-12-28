@@ -87,7 +87,8 @@ describe('DateTimeField', () => {
     const first = el('[aria-selected=true]')
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await nextTick(); await nextTick()
-    expect(el('.u431-hd b').textContent).toContain('February')
+    expect(el('.u431-g').getAttribute('aria-label')).toContain('February')
+    expect((el('.u431-part[data-part="month"]') as HTMLInputElement).value).toBe('02')
     expect(document.activeElement?.getAttribute('data-date')).toBe('2026-02-01')
     expect(document.activeElement?.classList.contains('u431-d')).toBe(true)
 
@@ -101,30 +102,89 @@ describe('DateTimeField', () => {
     expect(w.emitted('update:modelValue')).toBeUndefined()
   })
 
-  it('jumps to a typed date and rejects impossible or out-of-range ones', async () => {
+  it('edits year, month and day as separate segments and rejects impossible or out-of-range values', async () => {
     const w = await open('date', '2024-01-31', { min: '2024-01-01', max: '2025-12-31' })
-    const input = el('.u431-type') as HTMLInputElement
-    const type = (v: string) => {
+    const part = (k: string) => el(`.u431-part[data-part="${k}"]`) as HTMLInputElement
+    const type = async (k: string, v: string) => {
+      const input = part(k)
       input.value = v
       input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await nextTick(); await nextTick()
     }
-    type('2026-02-31')
-    await nextTick()
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    expect(w.emitted('update:modelValue')).toBeUndefined()
+    expect([part('year').value, part('month').value, part('day').value]).toEqual(['2024', '01', '31'])
 
-    type('2024/2/29')
+    // Year change moves the grid and keeps the day.
+    await type('year', '2025')
+    expect(part('year').value).toBe('2025')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2025-01-31')
+
+    // Month change clamps the day to the month's length.
+    await type('month', '02')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2025-02-28')
+    expect(part('day').value).toBe('28')
+
+    // An impossible day is flagged without changing the selection.
+    const before = w.emitted('update:modelValue')?.length
+    await type('day', '31')
+    expect(part('day').getAttribute('aria-invalid')).toBe('true')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2025-02-28')
+    expect(w.emitted('update:modelValue')?.length).toBe(before)
+
+    // Outside max: the year is rejected, the grid stays put.
+    await type('year', '2026')
+    expect(part('year').getAttribute('aria-invalid')).toBe('true')
+    expect(el('.u431-g').getAttribute('aria-label')).toContain('2025')
+  })
+
+  it('edits hour, minute and second as separate segments', async () => {
+    const w = await open('time', '08:30')
+    const part = (k: string) => el(`.u362-part[data-part="${k}"]`) as HTMLInputElement
+    const type = async (k: string, v: string) => {
+      const input = part(k)
+      input.value = v
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick(); await nextTick()
+    }
+    expect([part('hour').value, part('minute').value]).toEqual(['08', '30'])
+
+    // Out-of-range hour is flagged and the drums stay where they were.
+    await type('hour', '25')
+    expect(part('hour').getAttribute('aria-invalid')).toBe('true')
+    expect(col(1).querySelector('[aria-selected=true]')?.textContent).toBe('8')
+
+    await type('hour', '21')
+    expect(col(0).querySelector('[aria-selected=true]')?.textContent).toBe('PM')
+    expect(col(1).querySelector('[aria-selected=true]')?.textContent).toBe('9')
+    await type('minute', '05')
+    confirm()
+    expect(w.emitted('update:modelValue')).toEqual([['21:05']])
+
+    // With seconds shown there is a third segment and it maps onto the drums.
+    await open('time', '08:30:15', { seconds: true })
+    const secondsInput = el('.u362-part[data-part="second"]') as HTMLInputElement
+    secondsInput.value = '58'
+    secondsInput.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick(); await nextTick()
-    expect(input.getAttribute('aria-invalid')).toBe('false')
-    expect(input.value).toBe('2024-02-29')
-    expect(el('[aria-selected=true]').dataset.date).toBe('2024-02-29')
+    expect(col(3).querySelector('[aria-selected=true]')?.textContent).toBe('58')
+    const hourInput = el('.u362-part[data-part="hour"]') as HTMLInputElement
+    hourInput.value = '23'
+    hourInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick(); await nextTick()
+    expect(col(0).querySelector('[aria-selected=true]')?.textContent).toBe('PM')
+  })
 
-    // Outside max: the day does not exist in the picker's range.
-    type('2026-01-05')
+  it('accepts a typed minute in the minute-only editor', async () => {
+    const w = await open('time', '58', { minutesOnly: true, clearable: false })
+    const input = el('.u362-part[data-part="minute"]') as HTMLInputElement
+    input.value = '7'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick(); await nextTick()
+    // 一位数先按输入原样显示，失焦后回到补零的形式
+    input.dispatchEvent(new Event('blur'))
     await nextTick()
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    expect(el('[aria-selected=true]').dataset.date).toBe('2024-02-29')
+    expect(input.value).toBe('07')
+    confirm()
+    expect(w.emitted('update:modelValue')).toEqual([['07']])
   })
 
   it('offers a Today shortcut in the date picker, disabled when out of range', async () => {
@@ -175,7 +235,7 @@ describe('DateTimeField', () => {
     expect(wheel(1, 120)).toBe(false)
     wheel(2, -250)
     await nextTick()
-    expect(el('.u362-al').textContent).toBe('09:06:33')
+    expect(['hour', 'minute', 'second'].map(k => (el(`.u362-part[data-part="${k}"]`) as HTMLInputElement).value).join(':')).toBe('09:06:33')
     col(1).querySelectorAll('li')[6].click()
     col(0).querySelectorAll('li')[1].click()
     col(3).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
@@ -218,18 +278,18 @@ describe('DateTimeField', () => {
     await nextTick()
     await new Promise(r => setTimeout(r, 60))
     // Mid-scroll frames only bend the wheel: no intermediate value is emitted.
-    expect(el('.u362-al').textContent).toBe('00:01')
+    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
     expect(w.emitted('update:modelValue')).toBeUndefined()
 
     col(2).scrollTop = 36 * 12
     col(2).dispatchEvent(new Event('scroll'))
     await nextTick()
     await new Promise(r => setTimeout(r, 30))
-    expect(el('.u362-al').textContent).toBe('00:01')
+    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
     // 120ms of stillness commits the settled row (once); the input re-reads the same
     // modelValue prop, so the preview text is the observable here.
     await new Promise(r => setTimeout(r, 130))
-    expect(el('.u362-al').textContent).toBe('00:12')
+    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:12')
     expect(w.emitted('update:modelValue')).toBeUndefined()
 
     // scrollend commits immediately.
@@ -237,7 +297,7 @@ describe('DateTimeField', () => {
     col(2).dispatchEvent(new Event('scroll'))
     col(2).dispatchEvent(new Event('scrollend'))
     await nextTick()
-    expect(el('.u362-al').textContent).toBe('00:15')
+    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:15')
 
     col(2).scrollTop = 36 * 20
     col(2).dispatchEvent(new Event('scroll'))
