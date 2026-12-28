@@ -274,7 +274,7 @@ import { useDesktopDownload } from '@/composables/useDesktopDownload'
 import { useAgents } from '@/composables/useAgents'
 import { apiPost } from '@/utils/api'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import {
   dockFeatureChangesToConfig,
   dockPresetPlan,
@@ -745,7 +745,7 @@ watch(visible, (v) => {
         if (step.value === 2) step.value = 1
         else visible.value = false
       },
-      priority: PRIORITY_OVERLAY,
+      tier: 'dialog',
     })
   } else if (unregisterBack) {
     unregisterBack()

@@ -12,7 +12,7 @@
  * events that start within the edge zones (left 20px and right 20px).
  */
 import { onMounted, onBeforeUnmount } from 'vue'
-import { registerBackHandler, BACK_PRESS_EVENT, type BackHandler } from './useBackHandler'
+import { BACK_PRESS_EVENT } from './useBackHandler'
 import { useAppMode } from './useAppMode'
 
 const EDGE_ZONE = 20 // px from screen edge to detect edge swipes
@@ -122,41 +122,3 @@ export function useEdgeSwipeBack() {
         document.removeEventListener('touchend', onTouchEnd)
     })
 }
-
-/**
- * Register a feature's ability to navigate back.
- * Call this from a drill-down page component.
- *
- * The canGoBack function is evaluated lazily on each back press / swipe,
- * so it should reflect the current state (e.g., currentView !== 'list').
- *
- * @param id Unique feature ID (e.g., 'file-overlay', 'browse', 'settings')
- * @param canGoBack Function returning true if the feature can navigate back
- * @param goBack Function to perform the back navigation
- * @param priority Dispatch priority — higher = checked first.
- *                  Use PRIORITY_OVERLAY (1000) for overlays/modals,
- *                  PRIORITY_PAGE (100) for normal drill-down pages.
- */
-export function useFeatureBackHandler(
-    id: string,
-    canGoBack: () => boolean,
-    goBack: () => void,
-    priority: number,
-) {
-    let unregister: (() => void) | null = null
-
-    onMounted(() => {
-        const handler: BackHandler = { id, canGoBack, goBack, priority }
-        unregister = registerBackHandler(handler)
-    })
-
-    onBeforeUnmount(() => {
-        if (unregister) {
-            unregister()
-            unregister = null
-        }
-    })
-}
-
-// Re-export priority constants for convenience
-export { PRIORITY_OVERLAY, PRIORITY_PAGE } from './useBackHandler'

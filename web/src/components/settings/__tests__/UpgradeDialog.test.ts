@@ -113,7 +113,6 @@ vi.mock('@/composables/useUpgrade', async (importOriginal) => {
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: vi.fn(() => vi.fn()),
-  PRIORITY_OVERLAY: 1000,
 }))
 
 // UpgradeDialog Teleports its overlay to <body>, so DOM lookups must go

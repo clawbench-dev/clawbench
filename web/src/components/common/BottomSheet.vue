@@ -70,7 +70,7 @@
 import { ref, watch, nextTick, onBeforeUnmount, computed } from 'vue'
 import { X } from 'lucide-vue-next'
 import i18n from '@/i18n'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { getWideScreenState } from '@/composables/useWideScreenLayout'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
@@ -219,7 +219,9 @@ watch(() => props.closeGuard, (guard) => {
 
 function registerDrawerBackHandler() {
   const id = `bs-drawer-${instanceSeq}`
-  const priority = PRIORITY_OVERLAY + instanceSeq * 0.001
+  // Registered on open, unregistered on close — so within the `drawer` tier the
+  // registration order IS the open order, which is also the paint order
+  // (drawerStack). No per-instance priority number is needed.
   unregisterBack = registerBackHandler({
     id,
     canGoBack: () => sheetOpen.value && !leaving.value,
@@ -232,7 +234,7 @@ function registerDrawerBackHandler() {
         handleClose()
       }
     },
-    priority,
+    tier: 'drawer',
   })
 }
 

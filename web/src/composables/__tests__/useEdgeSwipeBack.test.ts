@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { handleBackNavigation, registerBackHandler, canNavigateBack, PRIORITY_PAGE, PRIORITY_OVERLAY } from '../useBackHandler'
+import { handleBackNavigation, canNavigateBack } from '../useBackHandler'
 
 // Mock useAppMode — default to web mode (isAppMode = false)
 const isAppModeRef = { value: false }
@@ -316,66 +316,5 @@ describe('isExcludedFromEdgeSwipe', () => {
         expect(isExcludedFromEdgeSwipe(handle)).toBe(true)
         expect(isExcludedFromEdgeSwipe(regular)).toBe(false)
         expect(isExcludedFromEdgeSwipe(null)).toBe(false)
-    })
-})
-
-describe('useFeatureBackHandler', () => {
-    let useFeatureBackHandler: typeof import('../useEdgeSwipeBack')['useFeatureBackHandler']
-
-    beforeEach(async () => {
-        mountedCallbacks.length = 0
-        unmountedCallbacks.length = 0
-        const mod = await import('../useEdgeSwipeBack')
-        useFeatureBackHandler = mod.useFeatureBackHandler
-    })
-
-    afterEach(() => {
-        unmountedCallbacks.forEach(cb => cb())
-        unmountedCallbacks.length = 0
-        mountedCallbacks.length = 0
-        cleanupFns.forEach(fn => fn())
-        cleanupFns.length = 0
-    })
-
-    it('registers a back handler on mount', () => {
-        const goBack = vi.fn()
-
-        useFeatureBackHandler('test-feature', () => true, goBack, PRIORITY_PAGE)
-
-        // After mount
-        mountedCallbacks.forEach(cb => cb())
-
-        expect(handleBackNavigation()).toBe(true)
-        expect(goBack).toHaveBeenCalledTimes(1)
-    })
-
-    it('unregisters the handler on unmount', () => {
-        const goBack = vi.fn()
-
-        useFeatureBackHandler('test-feature', () => true, goBack, PRIORITY_PAGE)
-        mountedCallbacks.forEach(cb => cb())
-        handleBackNavigation() // consume the first call
-        expect(goBack).toHaveBeenCalledTimes(1)
-
-        // After unmount
-        unmountedCallbacks.forEach(cb => cb())
-
-        // The handler should no longer be active
-        expect(canNavigateBack()).toBe(false)
-    })
-
-    it('handler respects canGoBack return value', () => {
-        let canReturn = false
-        const goBack = vi.fn()
-
-        useFeatureBackHandler('test-feature', () => canReturn, goBack, PRIORITY_PAGE)
-        mountedCallbacks.forEach(cb => cb())
-
-        expect(handleBackNavigation()).toBe(false)
-        expect(goBack).not.toHaveBeenCalled()
-
-        canReturn = true
-        expect(handleBackNavigation()).toBe(true)
-        expect(goBack).toHaveBeenCalledTimes(1)
     })
 })

@@ -92,7 +92,6 @@ const mockRegisterBackHandler = vi.fn(() => mockUnregister)
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: (...args: any[]) => mockRegisterBackHandler(...args),
-  PRIORITY_OVERLAY: 1000,
 }))
 
 const mockToastShow = vi.fn()
@@ -596,7 +595,7 @@ describe('Lightbox', () => {
       expect(mockRegisterBackHandler).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'lightbox',
-          priority: 1000,
+          tier: 'dialog',
         }),
       )
     })

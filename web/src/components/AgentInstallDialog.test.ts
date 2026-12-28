@@ -10,7 +10,6 @@ const mockInstallBackend = vi.fn()
 
 vi.mock('@/composables/useBackHandler', () => ({
   registerBackHandler: (arg: unknown) => mockRegisterBackHandler(arg),
-  PRIORITY_OVERLAY: 1000,
 }))
 
 // The HTTP layer is mocked: this file asserts the dialog's own wiring (button →
@@ -447,7 +446,7 @@ describe('AgentInstallDialog', () => {
       expect(mockRegisterBackHandler).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'agent-install-dialog',
-          priority: 1000,
+          tier: 'dialog',
         })
       )
     })

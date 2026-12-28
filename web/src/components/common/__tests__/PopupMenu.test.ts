@@ -8,7 +8,6 @@ import {
   canNavigateBack,
   handleBackNavigation,
   registerBackHandler,
-  PRIORITY_OVERLAY,
 } from '@/composables/useBackHandler'
 
 // Track computeMenuStyle options so tests can assert scrollable behavior.
@@ -425,8 +424,10 @@ describe('PopupMenu — back press', () => {
 
   it('wins over a drawer and a dialog opened beneath it', async () => {
     _resetHandlers()
-    // A dialog registers at PRIORITY_OVERLAY + 1; the menu paints above it.
-    registerBackHandler({ id: 'underlying-dialog', canGoBack: () => true, goBack: () => {}, priority: PRIORITY_OVERLAY + 1 })
+    // A dialog registered BEFORE the menu is still in the same tier — the menu
+    // registers later, and the newest registration wins, which is also paint
+    // order (--z-popover 9999 > --z-modal 3000).
+    registerBackHandler({ id: 'underlying-dialog', canGoBack: () => true, goBack: () => {}, tier: 'dialog' })
     const wrapper = mount(PopupMenu, {
       props: { show: true },
       slots: { default: '<div>Item</div>' },

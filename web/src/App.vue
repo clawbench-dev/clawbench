@@ -920,7 +920,7 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import TranslateSheet from './components/common/TranslateSheet.vue'
-import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
+import { useTaskTab, registerSwitchTab, registerTaskJumpOrigin, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
 import { useTabDrawer, onTabSwitch, resetTabDrawerState } from '@/composables/useTabDrawer.ts'
@@ -988,7 +988,7 @@ import { useCompletionPopover } from './composables/useCompletionPopover'
 import ConnectionOverlay from './components/common/ConnectionOverlay.vue'
 import { useUpgrade } from './composables/useUpgrade'
 import { useEdgeSwipeBack } from './composables/useEdgeSwipeBack'
-import { handleBackNavigation, canNavigateBack, requestExitConfirm, canNavigateBackOverlay, handleBackNavigationOverlay } from './composables/useBackHandler'
+import { handleBackNavigation, canNavigateBack, requestExitConfirm, canNavigateBackOverlay, handleBackNavigationOverlay, registerBackHandler, type BackTier } from './composables/useBackHandler'
 import { getLastOverlayScopeTarget, installOverlayScopeTracker } from './composables/overlayScope'
 import { useNavigationContext } from './composables/useNavigationContext'
 import { setPendingSettingsCategory } from './composables/useSettingsNavigation'
@@ -2701,6 +2701,9 @@ async function jumpToTaskExecution(taskId: number, executionId?: string) {
   }
 }
 registerSwitchTab(switchTab)
+// 任务执行 → 会话：窄屏下把任务页记成返回来源（宽屏左栏本来就在任务页，见
+// useTaskHistory.openDetail）。pin 住 tab，同 recordNotificationOrigin 的写法。
+registerTaskJumpOrigin(() => beginExternalJump('task', surfaceLabel('task'), { tab: 'tasks' }))
 
 // Wire up WS global events
 const { onEvent, isReplayingEvents, init: initGlobalEvents, destroy: destroyGlobalEvents } = useGlobalEvents()
@@ -3038,6 +3041,10 @@ const disposeAndroidBackPress = useAndroidBackPress({
     requestExitConfirm,
     showExitHint: () => toast.show(t('toast.swipeAgainToExit'), { icon: 'hand', type: 'info', duration: 2000 }),
 })
+// App-root overlays that have no component of their own (the share-link dialog
+// and the two in-flow file panels) register here, in the same table as every
+// other back handler — see appOverlays below.
+registerAppOverlays()
 // F5 reloads the page unless the terminal (forwards F5 to the TUI) or the file
 // manager (refreshes its listing) already claimed the key. See the composable
 // for why the check is deferred rather than read synchronously.
@@ -4111,65 +4118,49 @@ async function handleNavigateDir(path: string) {
 // machine can *ask* whether an overlay would absorb the press without closing
 // it. Android needs that answer synchronously, before any navigation runs.
 //
-// SCOPE RULE — these lists are ONLY for overlays that cannot handle back
-// themselves. Every BottomSheet (session drawer, agent selector, ACP sessions,
-// file search / history / details, TOC on narrow screens…) registers its own
-// priority handler in BottomSheet.vue, ranked by instance creation order so a
-// drawer created later (e.g. the agent selector, rendered after the session
-// drawer it nests inside) outranks the one beneath it. Listing a BottomSheet
-// here shadows that ranking: these lists are consulted first and close by array
-// position, not by which drawer is on top.
+// SCOPE RULE — these are ONLY the overlays that cannot handle back themselves.
+// Everything else registers itself:
+//   · every BottomSheet (session drawer, agent selector, ACP sessions, file
+//     search / history / details, TOC on narrow screens…) registers on open and
+//     unregisters on close, in the `drawer` tier;
+//   · dialogs, popup menus and the lightbox register in the `dialog` tier.
+// Listing one of those here would shadow its own registration: these pairs are
+// consulted first and close by array position rather than by which one is on
+// top — the "swipe once does nothing, swipe twice closes both" bug.
 //
-// That is exactly the "swipe once does nothing, swipe twice closes both" bug:
-// with the session drawer enumerated, the first swipe closed it while the agent
-// selector opened *inside* it stayed on screen (its scrim hid the session list,
-// so nothing appeared to happen), and the second swipe then closed the selector.
+// The three below are in-flow panels drawn inside a tab's content (the share
+// modal is a ModalDialog but its open state lives here in App.vue, not in the
+// component): they are only reachable once no drawer absorbed the press, since
+// a drawer's scrim covers them. Closing one while a drawer is on top is the
+// same "nothing happened" symptom, so they sit in the `inFlow` tier, BELOW the
+// drawers, and are tried last.
 //
-// LAYERING RULE — because the drawers now sit in the middle of the dispatch,
-// what is left is split by where it stacks relative to them, so the press
-// always lands on whatever is actually topmost:
-//   above  → drawn over every drawer (share modal, z-index 2500 vs 1000)
-//   middle → the registered drawers, dispatched by priority
-//   below  → in-flow panels inside a tab's content, which any open drawer covers
-// Closing a "below" panel while a drawer is on top is the same "nothing
-// happened" symptom, so those must be tried last.
-const overlayClosersAboveDrawers = [
-  { open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false } },
+// The TOC dock is wide-screen-only: on narrow screens the TOC is a BottomSheet
+// (TocDrawer) and closes through its own registration, so pairing the dock with
+// isWideScreen selects that branch.
+const appOverlays: Array<{ open: () => boolean; close: () => void; tier: BackTier; rank?: number }> = [
+  { open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false }, tier: 'dialog' },
+  { open: () => viewSearchActive.value, close: () => closeViewSearch(), tier: 'inFlow', rank: 2 },
+  { open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close(), tier: 'inFlow', rank: 1 },
 ]
 
-// In-flow panels inside the file view. They have no handler of their own, and
-// an open drawer's scrim covers them — so they are only reachable once no
-// drawer absorbed the press. The TOC dock is wide-screen-only: on narrow
-// screens the TOC is a BottomSheet (TocDrawer) and closes through its own
-// registration, so pairing the dock with isWideScreen selects that branch.
-const overlayClosersBelowDrawers = [
-  { open: () => viewSearchActive.value, close: () => closeViewSearch() },
-  { open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close() },
-]
+let unregisterAppOverlays: Array<() => void> = []
 
-function hasTopmostOverlay() {
-  if (overlayClosersAboveDrawers.some((overlay) => overlay.open())) return true
-  if (canNavigateBackOverlay()) return true
-  return overlayClosersBelowDrawers.some((overlay) => overlay.open())
+function registerAppOverlays() {
+  for (const overlay of appOverlays) {
+    unregisterAppOverlays.push(registerBackHandler({
+      id: `app-overlay-${overlay.tier}-${overlay.rank ?? 0}`,
+      canGoBack: () => overlay.open(),
+      goBack: () => overlay.close(),
+      tier: overlay.tier,
+      rank: overlay.rank,
+    }))
+  }
 }
 
-function closeTopmostOverlay() {
-  for (const overlay of overlayClosersAboveDrawers) {
-    if (overlay.open()) {
-      overlay.close()
-      return true
-    }
-  }
-  // Registered drawers — ordered by open sequence, so the topmost wins. Must
-  // run before the "below" group: those panels are hidden behind a drawer.
-  if (handleBackNavigationOverlay()) return true
-  for (const overlay of overlayClosersBelowDrawers) {
-    if (overlay.open()) {
-      overlay.close()
-      return true
-    }
-  }
-  return false
+function unregisterAppOverlayHandlers() {
+  for (const unregister of unregisterAppOverlays) unregister()
+  unregisterAppOverlays = []
 }
 
 navCoordinator = useNavigationCoordinator({
@@ -4205,8 +4196,8 @@ navCoordinator = useNavigationCoordinator({
     requestScrollCapture: () => fileOverlayRef.value?.captureScroll?.(),
   },
   backHooks: {
-    hasTopmostOverlay,
-    closeTopmostOverlay,
+    hasTopmostOverlay: canNavigateBackOverlay,
+    closeTopmostOverlay: handleBackNavigationOverlay,
     canNavigateBack,
     handleBackNavigation,
   },
@@ -5935,6 +5926,7 @@ onUnmounted(() => {
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()
+    unregisterAppOverlayHandlers()
     window.removeEventListener('clawbench-reconnect', handleReconnect)
     destroyGlobalEvents()
     unregisterAppEventListeners()

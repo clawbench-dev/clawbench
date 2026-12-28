@@ -98,7 +98,7 @@ import { gt } from '@/composables/useLocale'
 import { extractImageName } from '@/utils/lightbox.ts'
 import { registerLightboxImageOpener } from '@/utils/lightboxOpener.ts'
 import { mediaPathFromUrl, mediaVersionFor, stripVersionParam, withVersionParam } from '@/composables/useMediaWatch.ts'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 
 /**
  * The single download bar is mounted in App.vue, but that copy is unreachable
@@ -916,7 +916,7 @@ watch(lightboxVisible, (visible) => {
             id: 'lightbox',
             canGoBack: () => lightboxVisible.value,
             goBack: () => close(),
-            priority: PRIORITY_OVERLAY,
+            tier: 'dialog',
         })
     } else if (unregisterBack) {
         unregisterBack()

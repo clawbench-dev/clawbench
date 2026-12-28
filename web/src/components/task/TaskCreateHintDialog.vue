@@ -47,7 +47,7 @@ import { useI18n } from 'vue-i18n'
 import { Sparkles } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { registerBackHandler } from '@/composables/useBackHandler'
 import { dismissTaskCreateHint } from '@/composables/useTaskCreateHint'
 
 const props = defineProps<{ open: boolean }>()
@@ -76,7 +76,7 @@ watch(() => props.open, (open) => {
       id: 'task-create-hint',
       canGoBack: () => true,
       goBack: () => close(),
-      priority: PRIORITY_OVERLAY,
+      tier: 'dialog',
     })
   } else if (unregisterBack) {
     unregisterBack()
