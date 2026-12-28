@@ -2788,6 +2788,7 @@ export default {
       markAllRead: 'Mark all read',
       completed: 'Execution completed',
       continueConversation: 'Continue',
+      continueWhileRunning: 'Still running — continue once it finishes',
       openTargetSession: 'Open conversation',
       continueConversationLoading: 'Continuing...',
     },

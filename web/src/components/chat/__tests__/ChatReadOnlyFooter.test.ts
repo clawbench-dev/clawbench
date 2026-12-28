@@ -11,23 +11,15 @@ vi.mock('lucide-vue-next', () => {
   return { ArrowLeft: stub('ArrowLeft'), List: stub('List'), Trash2: stub('Trash2') }
 })
 
-// 会话列表胶囊自己隐藏（宽屏侧栏展开）的判据；这两个 composable 在其它
-// 组件测试里也是这么 mock 的。
+// 宽屏时「返回任务」不显示（任务页就在左边）；这个 composable 在其它组件
+// 测试里也是这么 mock 的。
 const layout = { isWideScreen: false }
-const sidebar = { open: false }
 vi.mock('@/composables/useWideScreenLayout', async () => {
   // 真组件返回的是 ref（模板里自动解包、脚本里读 .value），mock 也要给 ref，
   // 否则脚本里的 isWideScreen.value 恒为 undefined（被当成窄屏）。
   const { computed } = await import('vue')
   return {
     useWideScreenLayout: () => ({ isWideScreen: computed(() => layout.isWideScreen) }),
-  }
-})
-vi.mock('@/composables/useSessionSidebar', async () => {
-  // 同 useWideScreenLayout：真组件里的 open 是 ref，脚本里读 .value。
-  const { computed } = await import('vue')
-  return {
-    useSessionSidebar: () => ({ open: computed(() => sidebar.open) }),
   }
 })
 
@@ -58,12 +50,26 @@ describe('ChatReadOnlyFooter', () => {
     expect(wrapper.find('[data-action="chat-readonly-back-to-task"]').exists()).toBe(false)
   })
 
-  it('执行还在跑（canContinue=false）：不显示「继续对话」', () => {
+  it('执行还在跑（canContinue=false）：按钮仍在，但禁用灰显，原因走 v-tip', () => {
     const wrapper = mount(ChatReadOnlyFooter, {
       props: { mode: 'scheduled', taskId: 7, canContinue: false },
     })
-    expect(wrapper.find('[data-action="chat-readonly-continue"]').exists()).toBe(false)
+    const cont = wrapper.find('[data-action="chat-readonly-continue"]')
+    expect(cont.exists()).toBe(true)
+    expect(cont.attributes('disabled')).toBeDefined()
+    expect(cont.text()).toContain('task.exec.continueConversation')
+    // 禁用原因挂在包装 span 的 v-tip 上（禁用按钮自己会吞掉指针事件）
+    const anchor = cont.element.parentElement as HTMLElement
+    expect((anchor as any)._tipState.explicitText).toBe('task.exec.continueWhileRunning')
     expect(wrapper.find('[data-action="chat-readonly-back-to-task"]').exists()).toBe(true)
+  })
+
+  it('执行中按钮禁用：点了不发 continue 事件', async () => {
+    const wrapper = mount(ChatReadOnlyFooter, {
+      props: { mode: 'scheduled', taskId: 7, canContinue: false },
+    })
+    await wrapper.find('[data-action="chat-readonly-continue"]').trigger('click')
+    expect(wrapper.emitted('continue')).toBeFalsy()
   })
 
   it('继续中：按钮禁用并显示加载文案', () => {
@@ -125,17 +131,17 @@ describe('ChatReadOnlyFooter', () => {
     }
   })
 
-  it('宽屏且侧栏展开、又没有「继续对话」可下：整条底栏不渲染', () => {
+  it('宽屏且侧栏展开：底栏照常渲染（「继续对话」常驻，执行中只是禁用）', () => {
     layout.isWideScreen = true
-    sidebar.open = true
     try {
       const wrapper = mount(ChatReadOnlyFooter, {
         props: { mode: 'scheduled', taskId: 7, canContinue: false },
       })
-      expect(wrapper.find('[data-role="chat-readonly-footer"]').exists()).toBe(false)
+      expect(wrapper.find('[data-role="chat-readonly-footer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-action="chat-readonly-continue"]').exists()).toBe(true)
+      expect(wrapper.find('[data-action="chat-readonly-back-to-task"]').exists()).toBe(false)
     } finally {
       layout.isWideScreen = false
-      sidebar.open = false
     }
   })
 

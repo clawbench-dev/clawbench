@@ -6,7 +6,6 @@
        只读时输入栏不渲染，这枚胶囊就是移动端唯一的会话列表入口；宽屏侧栏
        已展开时它自己隐藏（列表就在屏幕上）。 -->
   <div
-    v-if="showFooter"
     class="chat-readonly-footer"
     data-role="chat-readonly-footer"
     :data-mode="mode"
@@ -19,16 +18,19 @@
       @open="emit('open-session-list')"
     />
     <div class="chat-readonly-footer-actions">
-      <!-- 定时任务：继续对话（新建一条普通会话接着聊）→ 返回任务（次）。 -->
+      <!-- 定时任务：继续对话（新建一条普通会话接着聊）→ 返回任务（次）。
+           执行还没结束时不藏起来，只禁用灰显——原因走 v-tip（禁用按钮会吞掉
+           指针事件，所以套一层 .tip-anchor 让悬停仍能落到包装上）。 -->
       <template v-if="mode === 'scheduled'">
-        <button
-          v-if="canContinue"
-          type="button"
-          class="fbtn fbtn-primary"
-          data-action="chat-readonly-continue"
-          :disabled="continuing"
-          @click="emit('continue')"
-        >{{ continuing ? t('task.exec.continueConversationLoading') : t('task.exec.continueConversation') }}</button>
+        <span class="tip-anchor" v-tip="continueTip">
+          <button
+            type="button"
+            class="fbtn fbtn-primary"
+            data-action="chat-readonly-continue"
+            :disabled="!canContinue || continuing"
+            @click="emit('continue')"
+          >{{ continuing ? t('task.exec.continueConversationLoading') : t('task.exec.continueConversation') }}</button>
+        </span>
         <!-- 宽屏时任务页就在左边，不用再给「返回任务」；窄屏没有左侧面板，
              这枚按钮才是回到任务详情的唯一入口。 -->
         <button
@@ -87,7 +89,6 @@ import { ArrowLeft, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import SessionListPill from '@/components/chat/SessionListPill.vue'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { useSessionSidebar } from '@/composables/useSessionSidebar'
 
 const props = defineProps<{
   mode: 'scheduled' | 'archived'
@@ -117,16 +118,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-// 宽屏且会话侧栏已展开时，会话列表胶囊自己会隐藏（列表已在屏幕上）；这时
-// 若也没有命令可下（归档恢复总有，定时任务的返回/继续也可能都没有），
-// 整条底栏就没有东西了，干脆不渲染 —— 与 WorkflowRunFooter 同一判据。
+/** 「继续对话」的悬停提示：禁用时说原因（执行中），可用时不给提示。 */
+const continueTip = computed(() =>
+  props.canContinue ? '' : t('task.exec.continueWhileRunning'))
+
+// 底栏常驻：归档会话总有「恢复会话」，定时任务的「继续对话」也常驻（执行中
+// 只是禁用），所以不存在「没有命令可下」的情况，整条底栏一直渲染。
 const { isWideScreen } = useWideScreenLayout()
-const sessionSidebar = useSessionSidebar()
-const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
-const hasCommands = computed(() =>
-  props.mode === 'archived' ? true : (!!props.canContinue || (!!props.taskId && !isWideScreen.value)),
-)
-const showFooter = computed(() => hasCommands.value || !sessionListPinned.value)
 </script>
 
 <style scoped>
@@ -157,5 +155,19 @@ const showFooter = computed(() => hasCommands.value || !sessionListPinned.value)
   gap: var(--space-3);
   margin-left: auto;
   flex: none;
+}
+
+/* 禁用按钮吞掉指针事件，v-tip 挂在包装上才能显示禁用原因（照 ProxyBridgeCard）。 */
+.tip-anchor {
+  display: inline-flex;
+}
+
+.tip-anchor:has(:disabled) {
+  cursor: not-allowed;
+}
+
+.tip-anchor button:disabled {
+  /* 让悬停事件冒泡到 .tip-anchor，禁用原因才出得来。 */
+  pointer-events: none;
 }
 </style>

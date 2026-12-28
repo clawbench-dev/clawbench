@@ -2808,6 +2808,7 @@ export default {
       markAllRead: '全部已读',
       completed: '执行完毕',
       continueConversation: '继续对话',
+      continueWhileRunning: '执行中，结束后才能继续对话',
       openTargetSession: '打开会话',
       continueConversationLoading: '继续中...',
     },
