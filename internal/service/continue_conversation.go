@@ -92,7 +92,7 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 // In production, DB has MaxOpenConns=1 so all writes are serialized through a single
 // connection — this provides the same atomicity guarantee as BEGIN IMMEDIATE without
 // the risk of connection-pool deadlocks in test environments.
-func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocyclo // multi-step session continuation with dedup
+func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocognit,gocyclo // multi-step session continuation with dedup
 	// 1. Get execution info
 	var sourceSessionID string
 	var taskID int64
@@ -339,7 +339,7 @@ func resolveContinueDefaultAgent(projectPath string) string {
 // mode pick (and its process-level auto-approve switch) onto the continued
 // session. Usage / tokenRate / fork_context are deliberately NOT copied: they
 // describe the node session's own context window, not the new conversation's.
-func inheritLastNodeTurnConfig(nodeSessionID, newSessionID string) {
+func inheritLastNodeTurnConfig(nodeSessionID, newSessionID string) { //nolint:gocyclo // three optional context-state fields, each with its own nil/empty guard
 	var raw string
 	if err := store.ReadDB().QueryRow(
 		`SELECT COALESCE(context_state, '') FROM chat_sessions WHERE id = ?`, nodeSessionID,
@@ -430,22 +430,24 @@ func copyMessagesFromSessions(sourceSessionIDs []string, newSessionID string) (m
 			args = append(args, sid)
 		}
 		query := "SELECT id, project_id, role, content, preview, files, backend, source FROM chat_history WHERE streaming = 0 AND session_id IN (" + sqlPlaceholders(len(chunk)) + ") ORDER BY id"
-		rows, err := store.ReadDB().Query(query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("failed to query source messages: %w", err)
-		}
-		for rows.Next() {
-			var m sourceMsg
-			if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.source); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("failed to scan source message: %w", err)
+		// 分块读放进闭包，好让 rows 的关闭走 defer（sqlclosecheck）。
+		readErr := func() error {
+			rows, err := store.ReadDB().Query(query, args...)
+			if err != nil {
+				return fmt.Errorf("failed to query source messages: %w", err)
 			}
-			messages = append(messages, m)
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, err
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var m sourceMsg
+				if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.source); err != nil {
+					return fmt.Errorf("failed to scan source message: %w", err)
+				}
+				messages = append(messages, m)
+			}
+			return rows.Err()
+		}()
+		if readErr != nil {
+			return nil, readErr
 		}
 	}
 	// 各块分别按 id 升序，合并后统一排序还原全局写入顺序。
@@ -1311,7 +1313,7 @@ func handoffCardIDs(kept map[string]string) []string {
 // the copied messages, read from the source rows idMap maps. A card block
 // without an id cannot be settled (card_settlements is keyed by it) and is
 // skipped.
-func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) {
+func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) { //nolint:gocognit // chunked query + card JSON extraction; splitting would scatter the shared out map
 	ids := make([]int64, 0, len(idMap))
 	for old := range idMap {
 		ids = append(ids, old)
@@ -1328,42 +1330,44 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]st
 			placeholders = append(placeholders, "?")
 			args = append(args, id)
 		}
-		rows, err := store.ReadDB().Query(
-			"SELECT content FROM chat_history WHERE session_id = ? AND id IN ("+strings.Join(placeholders, ",")+")",
-			args...,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to query copied messages: %w", err)
-		}
-		for rows.Next() {
-			var content string
-			if err := rows.Scan(&content); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("failed to scan copied message: %w", err)
+		// 分块读放进闭包，好让 rows 的关闭走 defer（sqlclosecheck）。
+		readErr := func() error {
+			rows, err := store.ReadDB().Query(
+				"SELECT content FROM chat_history WHERE session_id = ? AND id IN ("+strings.Join(placeholders, ",")+")",
+				args...,
+			)
+			if err != nil {
+				return fmt.Errorf("failed to query copied messages: %w", err)
 			}
-			if !strings.Contains(content, `"type":"`+blockTypeCard+`"`) {
-				continue
-			}
-			var doc struct {
-				Blocks []struct {
-					Type string `json:"type"`
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				} `json:"blocks"`
-			}
-			if err := json.Unmarshal([]byte(content), &doc); err != nil {
-				continue
-			}
-			for _, b := range doc.Blocks {
-				if b.Type == blockTypeCard && b.ID != "" {
-					out[b.ID] = b.Name
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var content string
+				if err := rows.Scan(&content); err != nil {
+					return fmt.Errorf("failed to scan copied message: %w", err)
+				}
+				if !strings.Contains(content, `"type":"`+blockTypeCard+`"`) {
+					continue
+				}
+				var doc struct {
+					Blocks []struct {
+						Type string `json:"type"`
+						ID   string `json:"id"`
+						Name string `json:"name"`
+					} `json:"blocks"`
+				}
+				if err := json.Unmarshal([]byte(content), &doc); err != nil {
+					continue
+				}
+				for _, b := range doc.Blocks {
+					if b.Type == blockTypeCard && b.ID != "" {
+						out[b.ID] = b.Name
+					}
 				}
 			}
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, err
+			return rows.Err()
+		}()
+		if readErr != nil {
+			return nil, readErr
 		}
 	}
 	return out, nil

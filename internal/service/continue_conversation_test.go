@@ -1280,3 +1280,90 @@ func TestContinueFromExecution_WorkflowRunLastNodeWithoutMessages(t *testing.T) 
 	assert.Equal(t, "final-agent", info.AgentID, "last step is decided by the node execution order, not by where the last message sits")
 	assert.Equal(t, "final-agent", info.Backend)
 }
+
+// 续接的默认专家回落：项目里配置的默认专家不可用时，退到第一个「本项目可见且
+// 没被禁用」的专家；一个都没有就返回空串（让发送时如实报错，不硬编一个）。
+func TestContinueFromExecution_WorkflowRunFallsBackToVisibleAgent(t *testing.T) {
+	setupDB(t)
+	helperSetupWorkflowTables(t)
+	_, err := store.ProjectIDForPath("/project")
+	require.NoError(t, err)
+
+	// 默认专家被禁用 → 跳过它，选下一个可见的。
+	helperRegisterAgents(t,
+		&model.Agent{ID: "disabled-default", Backend: "disabled-default", Disabled: true},
+		&model.Agent{ID: "usable", Backend: "usable"},
+	)
+
+	taskID := helperCreateScheduledTask(t, "爽文", "usable")
+	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
+	require.NoError(t, err)
+	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
+
+	newID, _, err := service.ContinueFromExecution(execID, "/project")
+	require.NoError(t, err)
+	info, err := service.GetSessionInfo(newID)
+	require.NoError(t, err)
+	assert.Equal(t, "usable", info.AgentID, "禁用的默认专家要跳过")
+	assert.Equal(t, "usable", info.Backend)
+}
+
+// 一个可用专家都没有时，续接出来的会话不带专家（backend 也留空，不写 workflow）。
+func TestContinueFromExecution_WorkflowRunNoUsableAgentLeavesEmpty(t *testing.T) {
+	setupDB(t)
+	helperSetupWorkflowTables(t)
+	_, err := store.ProjectIDForPath("/project")
+	require.NoError(t, err)
+	helperRegisterAgents(t, &model.Agent{ID: "all-disabled", Backend: "all-disabled", Disabled: true})
+
+	taskID := helperCreateScheduledTask(t, "爽文", "all-disabled")
+	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
+	require.NoError(t, err)
+	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
+
+	newID, _, err := service.ContinueFromExecution(execID, "/project")
+	require.NoError(t, err)
+	info, err := service.GetSessionInfo(newID)
+	require.NoError(t, err)
+	assert.Empty(t, info.AgentID)
+	assert.Empty(t, info.Backend, "不能留下 workflow 这个假后端名")
+}
+
+// 最后一步的节点会话把 configOptions 也选过：续接要一并继承（与 mode /
+// thinkingEffort 同一路）。
+func TestContinueFromExecution_InheritsConfigOptionsFromLastNode(t *testing.T) {
+	setupDB(t)
+	helperSetupWorkflowTables(t)
+	helperRegisterAgents(t, &model.Agent{ID: "builtin", Backend: "builtin"})
+	project := "/project"
+	pid, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	taskID := helperCreateScheduledTask(t, "爽文", "builtin")
+	runSess, err := service.CreateSession(project, "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
+	require.NoError(t, err)
+	node1, err := service.CreateSessionWithLockedTitle(project, "builtin", "定稿", "builtin", "", "workflow", store.SessionTypeWorkflowNode)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "builtin", node1, "assistant", "定稿正文", nil, false, "", node1)
+	require.NoError(t, err)
+	// 最后一步存了一组 configOptions 选择。
+	service.PersistConfigOptionPicks(node1, map[string]string{"sandbox": "workspace-write"})
+	require.NotNil(t, service.GetContextState(node1), "节点会话要先存下 configOptions")
+
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id) VALUES ('wfr1', 'wf1', ?, '{}', 'succeeded', ?)`, pid, runSess)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_run_nodes (id, run_id, node_id, status, session_id) VALUES ('n1', 'wfr1', 'a', 'succeeded', ?)`, node1)
+	require.NoError(t, err)
+	execID := helperCreateTaskExecution(t, taskID, runSess, "completed")
+
+	newID, _, err := service.ContinueFromExecution(execID, project)
+	require.NoError(t, err)
+	cs := service.GetContextState(newID)
+	require.NotNil(t, cs)
+	require.NotNil(t, cs.ConfigOptions, "configOptions 要跟着续接过来")
+	assert.Equal(t, "workspace-write", cs.ConfigOptions.Values["sandbox"])
+}
