@@ -52,7 +52,7 @@ npm test                                # Vitest
 
 **AI 后端（智能体运行框架 / Harness）**在 `internal/ai/` + `backends/`（26 个后端子包）。改之前**必读** [`docs/spec/core/ai-backend.md`](docs/spec/core/ai-backend.md)（77KB，是这个项目最复杂的一块）。四条最容易踩：MCP 注入有**四条**建会话路径（new/load/resume/SyncLoadSession），漏一条表现为「进程重启后工具消失」；**不做帧级内容去重**（wire 上「重试」和「模型又输出一遍」字节相同，误删过真实内容，已整体移除）；后端差异用**能力位**表达，不要写 `if backend == "xxx"`；ACP 连接缓存用 leaf lock `stateMu`，**绝不在 RPC 期间持有**。
 
-**AI 侧事实已从专家拆到 `harnesses` 表**（2026-12-21 拆分，迁移 `MigrateHarnessSplit`）：厂商、ACP 命令、模型清单、能力快照都属于框架行，**专家（agents）只留人设与偏好并通过 `harness_id` 引用**；接口在 `internal/handler/harnesses.go`（`/api/harnesses`）。别把后端事实写回 agent 行，也别在界面文案里把「专家」和「智能体运行框架」混为一谈——中文里「专家」= agent，「智能体运行框架」= harness。
+**AI 侧事实已从专家拆到 `harnesses` 表**（2026-12-21 拆分，迁移 `MigrateHarnessSplit`）：厂商、ACP 命令、模型清单、能力快照、工具预算（往返次数 / 工具调用 / 子任务 / 并发 / 命令超时）与内置框架的上下文压缩参数都属于框架行，**专家（agents）只留人设与偏好并通过 `harness_id` 引用**；接口在 `internal/handler/harnesses.go`（`/api/harnesses`）。别把后端事实写回 agent 行，也别在界面文案里把「专家」和「智能体运行框架」混为一谈——中文里「专家」= agent，「智能体运行框架」= harness。
 
 **工作流**在 `internal/plugin/workflow/`（前端 `web/src/plugins/workflow/` + `web/src/components/workflow/`）。三条边界改了会坏：**本包不自己执行 AI**，只调 `internal/service` 的会话入口；**运行态只有一份**（`workflows` / `workflow_runs` / `workflow_run_nodes` 三张表），会话消息只在 `chat_history`，本包不复制；**一次运行就是一条会话**（`session_type = workflow`），复用聊天消息流、卡片与重连恢复。`service` 不许引本包，定时任务触发走窄钩子 `service.SetWorkflowTaskRunner`（`hooks.go`）。规格见 [`docs/spec/features/workflow.md`](docs/spec/features/workflow.md)。
 
