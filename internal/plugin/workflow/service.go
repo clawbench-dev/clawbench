@@ -170,7 +170,14 @@ func CreateRun(p StartParams) (*Run, error) {
 	// 它是 placeholder 级——运行开始后用户填的第一段输入会像单聊会话那样自动起名
 	// （本地先按输入文字起，AI 改名再覆盖）。流程本身的名称不动。
 	title := nextWorkflowRunTitle(projectID, wf.Name)
-	sessID, err := service.CreateSession(p.ProjectPath, "workflow", title, "", "", "workflow", store.SessionTypeWorkflow)
+	// 定时触发（trigger=cron）的运行会话是**隐藏**的（session_type
+	// workflow_cron，不在会话列表白名单里）：它是从任务详情点进来的那条执行
+	// 会话，不该在会话列表里每次定时跑完就多一行。手动运行仍是可见的 workflow。
+	sessionType := store.SessionTypeWorkflow
+	if p.Trigger == TriggerCron {
+		sessionType = store.SessionTypeWorkflowCron
+	}
+	sessID, err := service.CreateSession(p.ProjectPath, "workflow", title, "", "", "workflow", sessionType)
 	if err != nil {
 		return nil, fmt.Errorf("create run session: %w", err)
 	}
@@ -199,7 +206,7 @@ func workflowSessionTitles(projectID int64, exclude map[string]bool) map[string]
 	out := map[string]bool{}
 	rows, err := readDB().Query(
 		`SELECT id, title FROM chat_sessions
-		  WHERE project_id = ? AND archived = 0 AND session_type = 'workflow'`,
+		  WHERE project_id = ? AND archived = 0 AND session_type IN ('workflow', 'workflow_cron')`,
 		projectID,
 	)
 	if err != nil {

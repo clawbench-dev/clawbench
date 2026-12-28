@@ -5196,6 +5196,52 @@ func TestAIChat_Get_ArchivedSessionCrossProjectStillForbidden(t *testing.T) {
 
 // A scheduled session (one task execution) carries the task it belongs to, so
 // the read-only shell can offer "back to the task". A plain chat carries none.
+// 定时触发的工作流运行会话（workflow_cron，隐藏类型）同样带任务归属：只读壳
+// 靠它显示「⏰ 任务名 · 第 N 次执行 / 返回任务」。手动运行的 workflow 会话不带。
+func TestAIChat_Get_WorkflowCronSessionCarriesTaskInfo(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSessionWithLockedTitle(env.ProjectDir, "workflow", "爽文", "workflow", "", "workflow", "workflow_cron")
+	require.NoError(t, err)
+	manualID, err := service.CreateSessionWithLockedTitle(env.ProjectDir, "workflow", "手动爽文", "workflow", "", "workflow", "workflow")
+	require.NoError(t, err)
+
+	db := store.UnsafeDBForTest()
+	projectID := store.ProjectIDForTest(t, env.ProjectDir)
+	res, err := db.Exec(`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt) VALUES (?, ?, '0 3 * * *', 'claude', 'x')`, projectID, "测试")
+	require.NoError(t, err)
+	taskID, err := res.LastInsertId()
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (?, ?, 'auto', 'completed')`, taskID, sessionID)
+	require.NoError(t, err)
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID, nil), env.ProjectDir)
+	w := callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		SessionType string `json:"sessionType"`
+		TaskID      int64  `json:"taskId"`
+		TaskName    string `json:"taskName"`
+		ExecutionID int64  `json:"executionId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "workflow_cron", resp.SessionType)
+	assert.Equal(t, taskID, resp.TaskID)
+	assert.Equal(t, "测试", resp.TaskName)
+	assert.Greater(t, resp.ExecutionID, int64(0))
+
+	// 手动运行的 workflow 会话不带任务归属（它不在任务里，也没有只读壳）。
+	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+manualID, nil), env.ProjectDir)
+	w = callHandler(AIChat, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var manual struct {
+		TaskID int64 `json:"taskId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &manual))
+	assert.Zero(t, manual.TaskID, "手动运行的工作流会话不该带 taskId")
+}
+
 func TestAIChat_Get_ScheduledSessionCarriesTaskInfo(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

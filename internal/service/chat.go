@@ -3734,7 +3734,7 @@ func IsWorkflowRunSessionRunning(runSessionID string) bool {
 	if runSessionID == "" || !store.ReadDBReady() {
 		return false
 	}
-	if GetSessionType(runSessionID) != "workflow" {
+	if t := GetSessionType(runSessionID); t != store.SessionTypeWorkflow && t != store.SessionTypeWorkflowCron {
 		return false
 	}
 	rows, err := store.ReadDB().Query(

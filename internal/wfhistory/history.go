@@ -66,7 +66,11 @@ func NodeSessions(runSessionID string) []string {
 // IsWorkflowRunSessionWithHistory reports whether sessionID is a workflow RUN
 // session (the only session type whose history is an aggregate).
 func IsWorkflowRunSessionWithHistory(sessionID string) bool {
-	return sessionID != "" && sessionType(sessionID) == store.SessionTypeWorkflow
+	if sessionID == "" {
+		return false
+	}
+	t := sessionType(sessionID)
+	return t == store.SessionTypeWorkflow || t == store.SessionTypeWorkflowCron
 }
 
 // chatMessageColumnsWithSession 是 chatMessageColumns 加一列 session_id：

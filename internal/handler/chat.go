@@ -300,10 +300,11 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		sessionType := service.GetSessionType(sessionID)
 		// 只读壳要的归属信息：这条会话是哪条定时任务的哪一次执行（scheduled 会话
-		// 本来就不在会话列表里，用户是从任务详情点进来的，顶部条要能「返回任务」）。
-		// 普通会话查不到就是 nil，响应里不带这几个键。
+		// 与定时触发的工作流运行会话 workflow_cron 都不在会话列表里，用户是从任务
+		// 详情点进来的，顶部条要能「返回任务」）。普通会话查不到就是 nil，响应里
+		// 不带这几个键。
 		var taskExec *service.TaskExecutionBySession
-		if sessionType == "scheduled" {
+		if sessionType == "scheduled" || sessionType == "workflow_cron" {
 			taskExec = service.FindTaskExecutionBySession(sessionID)
 		}
 		// Auto-cruise switch (both group and single chat): read from the

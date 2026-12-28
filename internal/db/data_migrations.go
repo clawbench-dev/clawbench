@@ -69,6 +69,10 @@ var dataMigrations = []namedDataMigration{
 	// 自我提升的项目级技能从数据目录搬进项目自己的 .clawbench/skills/
 	// （要读 projects 表把 id 解析成路径，所以走库迁移而不是文件迁移）。
 	{migProjectSkillsIntoProject, MigrateProjectSkillsIntoProject},
+	// 定时触发（trigger=cron）的工作流运行会话从可见的 'workflow' 改成隐藏的
+	// 'workflow_cron'：每次定时跑完不该在会话列表里多一行（它是从任务详情点进来
+	// 的那条执行会话）。新运行建出来就是 workflow_cron，这条只修历史数据。
+	{migWorkflowCronSessions, MigrateWorkflowCronSessions},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。
