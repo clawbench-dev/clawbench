@@ -369,9 +369,10 @@ func (s *Session) HandleInput(data string) error {
 func (s *Session) HandleResize(cols, rows uint16) error {
 	s.mu.Lock()
 	be := s.be
+	closed := s.closed
 	s.mu.Unlock()
 
-	if be == nil {
+	if closed || be == nil {
 		return fmt.Errorf("session not available")
 	}
 

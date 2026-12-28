@@ -516,3 +516,21 @@ func TestOpenNoOwnerIgnoresRunningTurn(t *testing.T) {
 		t.Fatalf("card should still be pending, got %+v", got)
 	}
 }
+
+func TestTimelineSessionUsesResolverWhenConfigured(t *testing.T) {
+	SetTimelineResolver(nil)
+	t.Cleanup(func() { SetTimelineResolver(nil) })
+	if got := TimelineSession("plain"); got != "plain" {
+		t.Fatalf("TimelineSession without resolver = %q, want plain", got)
+	}
+
+	SetTimelineResolver(func(sessionID string) string {
+		if sessionID == "member" {
+			return "timeline"
+		}
+		return sessionID
+	})
+	if got := TimelineSession("member"); got != "timeline" {
+		t.Fatalf("TimelineSession with resolver = %q, want timeline", got)
+	}
+}

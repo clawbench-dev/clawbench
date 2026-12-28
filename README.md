@@ -13,7 +13,7 @@
 
 ## Kimi Code
 
-本版本使用 Kimi Code 的 ACP 入口 `kimi acp`。已验证 ClawBench 可以完成 ACP 初始化、新建会话，并读取模式、思考档位、模型列表、命令列表和内容流。Kimi Code 2.11.1 的配置根目录由 `KIMI_CODE_HOME` 控制。
+本版本使用 Kimi Code 的 ACP 入口 `kimi acp`。本地已验证 ACP 初始化、新建会话，以及模式、思考档位和模型配置的读取。Kimi Code 2.11.1 的配置根目录由 `KIMI_CODE_HOME` 控制。当前本地实际发起模型 prompt 仍返回 `Connection error`，所以 Kimi 的完整委派模型调用还没有宣告通过。
 
 ## 代码来源
 

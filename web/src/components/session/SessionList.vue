@@ -111,13 +111,6 @@
                     <Network v-if="row.session.delegateGroup" :size="14" class="delegate-glyph" :aria-label="t('delegate.title')" />
                     <span class="session-item-title">{{ row.session.title }}</span>
                     <CirclePause v-if="row.session.delegatePaused" :size="14" :aria-label="t('delegate.status.paused')" />
-                    <!-- Workflow runs are sessions with a fixed icon + a tag: the
-                         run's identity is the flow, not an agent, so the agent
-                         chip below is skipped and this line carries the type. -->
-                    <span v-if="row.session.sessionType === 'workflow'" class="session-item-workflow">
-                      <Network :size="12" />
-                      {{ t('session.workflowTag') }}
-                    </span>
                     <!-- Generation chip, shown from the SECOND generation on.
                          A direct fork (depth 1) needs no label: the indent, the
                          tree rail and the anchor's "N forks" count already say
