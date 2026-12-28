@@ -234,6 +234,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 // The confirm button uses the shared .fbtn language; import it directly rather
 // than relying on BottomSheet happening to load it (design-guide rule).
 import '@/assets/modal-footer-btn.css'
+import '@/assets/picker-list.css'
 
 const { t } = useI18n()
 
@@ -974,110 +975,4 @@ watch(() => props.open, async (val) => {
    language (modal-footer-btn.css). Nothing to declare here — a scoped override
    would out-specify the shared rules and silently re-diverge. */
 
-/* ── Workflow mode: flows instead of agents ── */
-.wf-pick {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-
-.wf-pick-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: none;
-  border-bottom: 1px solid var(--border-color, #e5e5e5);
-  border-radius: 0;
-  background: none;
-  cursor: pointer;
-  transition: background var(--duration-base);
-  text-align: left;
-}
-
-.wf-pick-row:last-of-type {
-  border-bottom: none;
-}
-
-@media (hover: hover) {
-  .wf-pick-row:hover {
-    background: var(--bg-secondary, #f8f9fa);
-  }
-
-  .wf-pick-row:hover .wf-pick-name {
-    color: var(--accent-color, #0066cc);
-  }
-}
-
-.wf-pick-icon {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border-radius: calc(8 * var(--dp));
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
-}
-
-.wf-pick-icon.is-create {
-  background: var(--bg-secondary, #f8f9fa);
-  color: var(--text-secondary, #666);
-  border: 1px dashed var(--border-color, #e5e5e5);
-}
-
-.wf-pick-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.wf-pick-name {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-pick-desc {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-pick-meta {
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
-}
-
-.wf-pick-arrow {
-  flex: none;
-  color: var(--text-muted, #999);
-  opacity: 0.6;
-}
-
-.wf-pick-empty {
-  padding: var(--space-4);
-  text-align: center;
-}
-
-.wf-pick-empty-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-}
-
-.wf-pick-empty-desc {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-  color: var(--text-muted, #999);
-}
 </style>

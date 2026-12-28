@@ -20,6 +20,9 @@ describe('DelegateGroupPicker', () => {
     vi.mocked(listGroups).mockResolvedValue([{ name: 'Local', id: 'a', members: [], issues: [] } as unknown as Group])
     const wrapper = mount(DelegateGroupPicker)
     await flushPromises()
+    expect(wrapper.get('.delegate-picker').classes()).toContain('wf-pick')
+    expect(wrapper.get('.delegate-pick-create').classes()).toContain('wf-pick-row')
+    expect(wrapper.get('.import-groups').classes()).toContain('wf-pick-row')
     for (const [selector, id] of [['.local-copy', 0], ['.remote-copy', 2]] as const) {
       await wrapper.get('.copy-group').trigger('click')
       await flushPromises()

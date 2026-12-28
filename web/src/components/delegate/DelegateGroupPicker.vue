@@ -1,32 +1,32 @@
 <template>
-  <div class="delegate-picker">
+  <div class="delegate-picker wf-pick">
     <template v-if="mode === 'list'">
-      <button class="delegate-pick delegate-pick-create" type="button" :disabled="busy" @click="edit(null)">
-        <span class="delegate-pick-icon is-create"><Plus :size="15" /></span>
-        <span class="delegate-pick-main">
-          <span class="delegate-pick-name">{{ t('delegate.newGroup') }}</span>
+      <button class="wf-pick-row delegate-pick delegate-pick-create" type="button" :disabled="busy" @click="edit(null)">
+        <span class="wf-pick-icon is-create"><Plus :size="15" /></span>
+        <span class="wf-pick-main">
+          <span class="wf-pick-name">{{ t('delegate.newGroup') }}</span>
         </span>
-        <ChevronRight :size="14" class="delegate-pick-arrow" />
+        <ChevronRight :size="14" class="wf-pick-arrow" />
       </button>
-      <button type="button" class="delegate-pick import-groups" :disabled="busy || loading" @click="browse(null)">
-        <span class="delegate-pick-icon"><FolderInput :size="15" /></span>
-        <span class="delegate-pick-main">
-          <span class="delegate-pick-name">{{ t('delegate.importGroup') }}</span>
+      <button type="button" class="wf-pick-row delegate-pick import-groups" :disabled="busy || loading" @click="browse(null)">
+        <span class="wf-pick-icon"><FolderInput :size="15" /></span>
+        <span class="wf-pick-main">
+          <span class="wf-pick-name">{{ t('delegate.importGroup') }}</span>
         </span>
-        <ChevronRight :size="14" class="delegate-pick-arrow" />
+        <ChevronRight :size="14" class="wf-pick-arrow" />
       </button>
       <span v-if="notice" class="transfer-notice" role="status">{{ notice }}</span>
       <PanelSkeleton v-if="loading && !groups.length" variant="list" :rows="4" :label="t('common.loading')" />
       <WarningBanner v-if="error" :title="t('delegate.operationFailed')" :text="error" />
-      <div v-for="group in groups" :key="group.id" class="delegate-pick-row">
-        <button class="delegate-pick" type="button" :disabled="busy || !!group.issues.length" @click="pick(group)">
-          <span class="delegate-pick-icon"><Network :size="15" /></span>
-          <span class="delegate-pick-main">
-            <span class="delegate-pick-name">{{ group.name }}</span>
-            <span class="delegate-pick-desc">{{ t('delegate.memberCount', { count: group.members.length }) }}</span>
-            <span v-if="group.issues.length" class="delegate-pick-meta delegate-pick-issue">{{ group.issues[0] }}</span>
+      <div v-for="group in groups" :key="group.id" class="wf-pick-row delegate-pick-row">
+        <button class="delegate-pick delegate-group-pick-hit" type="button" :disabled="busy || !!group.issues.length" @click="pick(group)">
+          <span class="wf-pick-icon"><Network :size="15" /></span>
+          <span class="wf-pick-main">
+            <span class="wf-pick-name">{{ group.name }}</span>
+            <span class="wf-pick-desc">{{ t('delegate.memberCount', { count: group.members.length }) }}</span>
+            <span v-if="group.issues.length" class="wf-pick-meta delegate-pick-issue">{{ group.issues[0] }}</span>
           </span>
-          <ChevronRight :size="14" class="delegate-pick-arrow" />
+          <ChevronRight :size="14" class="wf-pick-arrow" />
         </button>
         <div class="delegate-pick-actions">
           <button type="button" class="icon-btn" :title="t('delegate.editGroup')" :disabled="busy" @click="edit(group)">
@@ -40,38 +40,38 @@
       <DelegateGroupEditor v-if="editing" :group="selected" @close="editing = false" @changed="onChanged" />
     </template>
     <template v-else>
-      <button type="button" class="delegate-pick transfer-back" :disabled="saving" @click="back">
-        <span class="delegate-pick-icon is-create"><ChevronLeft :size="15" /></span>
-        <span class="delegate-pick-main">
-          <span class="delegate-pick-name">{{ mode === 'import' ? t('delegate.importGroup') : t('delegate.copyTo', { name: selected?.name }) }}</span>
+      <button type="button" class="wf-pick-row delegate-pick transfer-back" :disabled="saving" @click="back">
+        <span class="wf-pick-icon is-create"><ChevronLeft :size="15" /></span>
+        <span class="wf-pick-main">
+          <span class="wf-pick-name">{{ mode === 'import' ? t('delegate.importGroup') : t('delegate.copyTo', { name: selected?.name }) }}</span>
         </span>
       </button>
       <input v-model="search" class="meeting-input transfer-search" type="search" :placeholder="t('delegate.searchGroups')" :aria-label="t('delegate.searchGroups')" />
       <WarningBanner v-if="error" :title="t('delegate.operationFailed')" :text="error" />
       <template v-if="mode === 'copy'">
-        <button type="button" class="delegate-pick local-copy" :disabled="saving" @click="transfer(0)">
-          <span class="delegate-pick-icon"><Copy :size="15" /></span>
-          <span class="delegate-pick-main"><span class="delegate-pick-name">{{ t('delegate.copyHere') }}</span></span>
+        <button type="button" class="wf-pick-row delegate-pick local-copy" :disabled="saving" @click="transfer(0)">
+          <span class="wf-pick-icon"><Copy :size="15" /></span>
+          <span class="wf-pick-main"><span class="wf-pick-name">{{ t('delegate.copyHere') }}</span></span>
         </button>
-        <button v-for="project in filteredTargets" :key="project.id" type="button" class="delegate-pick remote-copy"
+        <button v-for="project in filteredTargets" :key="project.id" type="button" class="wf-pick-row delegate-pick remote-copy"
           :disabled="saving" @click="transfer(project.id)">
-          <span class="delegate-pick-icon"><Folder :size="15" /></span>
-          <span class="delegate-pick-main"><span class="delegate-pick-name">{{ project.path }}</span></span>
+          <span class="wf-pick-icon"><Folder :size="15" /></span>
+          <span class="wf-pick-main"><span class="wf-pick-name">{{ project.path }}</span></span>
         </button>
       </template>
       <template v-else>
-        <button v-for="item in filteredSources" :key="item.id" type="button" class="delegate-pick import-item"
+        <button v-for="item in filteredSources" :key="item.id" type="button" class="wf-pick-row delegate-pick import-item"
           :disabled="saving || !!item.issues.length" @click="transfer(item)">
-          <span class="delegate-pick-icon"><Network :size="15" /></span>
-          <span class="delegate-pick-main">
-            <span class="delegate-pick-name">{{ item.name }} · {{ t('delegate.memberCount', { count: item.count }) }}</span>
-            <span class="delegate-pick-desc">{{ item.projectPath }}</span>
-            <span v-if="item.issues.length" class="delegate-pick-meta delegate-pick-issue">{{ item.issues[0] }}</span>
+          <span class="wf-pick-icon"><Network :size="15" /></span>
+          <span class="wf-pick-main">
+            <span class="wf-pick-name">{{ item.name }} · {{ t('delegate.memberCount', { count: item.count }) }}</span>
+            <span class="wf-pick-desc">{{ item.projectPath }}</span>
+            <span v-if="item.issues.length" class="wf-pick-meta delegate-pick-issue">{{ item.issues[0] }}</span>
           </span>
-          <FolderInput :size="15" class="delegate-pick-arrow" />
+          <FolderInput :size="15" class="wf-pick-arrow" />
         </button>
-        <div v-if="!loading && !error && !filteredSources.length" class="delegate-pick-empty">
-          <p class="delegate-pick-empty-title">{{ t('delegate.noImports') }}</p>
+        <div v-if="!loading && !error && !filteredSources.length" class="wf-pick-empty">
+          <p class="wf-pick-empty-title">{{ t('delegate.noImports') }}</p>
         </div>
       </template>
       <PanelSkeleton v-if="loading" variant="list" :rows="3" :label="t('common.loading')" />
@@ -88,6 +88,7 @@ import WarningBanner from '@/components/common/WarningBanner.vue'
 import DelegateGroupEditor from './DelegateGroupEditor.vue'
 import { copyGroup, importGroup, listCopyTargets, listGroups, listImportableGroups, type CopyTarget, type Group, type ImportableGroup } from './api'
 import '@/assets/meeting-form.css'
+import '@/assets/picker-list.css'
 
 defineProps<{ busy?: boolean }>()
 const emit = defineEmits<{ pick: [id: string] }>()
@@ -191,81 +192,30 @@ onMounted(load)
   overflow-y: auto;
 }
 .delegate-pick-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  width: 100%;
   padding-right: var(--space-3);
-  border-bottom: 1px solid var(--border-color);
 }
-.delegate-pick {
+
+.delegate-group-pick-hit {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: 0;
   border: 0;
   background: transparent;
-  color: var(--text-secondary);
+  color: inherit;
   text-align: left;
   font: inherit;
   cursor: pointer;
 }
-.delegate-picker > .delegate-pick,
-.delegate-pick-row > .delegate-pick {
-  flex: 1;
-}
-.delegate-pick:not(:disabled):hover {
-  background: var(--bg-secondary);
-}
-.delegate-pick:disabled {
+
+.delegate-group-pick-hit:disabled {
   cursor: default;
-}
-.delegate-pick-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
-}
-.delegate-pick-icon.is-create {
-  background: var(--bg-secondary);
-  border: 1px dashed var(--border-color);
-  color: var(--text-secondary);
-}
-.delegate-pick-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.delegate-pick-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-.delegate-pick-desc,
-.delegate-pick-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
 }
 .delegate-pick-issue {
   color: var(--color-orange);
-}
-.delegate-pick-arrow {
-  flex: none;
-  color: var(--text-muted);
-  opacity: 0.6;
 }
 .delegate-pick-actions {
   display: flex;
@@ -290,18 +240,5 @@ onMounted(load)
 .transfer-back,
 .local-copy {
   color: var(--accent-color);
-}
-.remote-copy,
-.import-item {
-  border-top: 1px solid var(--border-color);
-}
-.delegate-pick-empty {
-  padding: var(--space-4);
-  text-align: center;
-}
-.delegate-pick-empty-title {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
 }
 </style>
