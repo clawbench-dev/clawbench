@@ -20,17 +20,24 @@ export interface StageColumn {
   nodes: StageNode[]
 }
 
-export type StageEdgeTone = 'ok' | 'bad' | 'warn' | 'muted' | 'gone'
-
-export interface StageEdge {
+/**
+ * 回边（指回上游 / 自己指自己的循环线）。阶段条不画它，只在条尾挂一行小字
+ * 「<边的文字> → 回到 <上游节点>」；`fired` = 这条回边这次运行里真的走过了
+ * （目标节点跑到了第 2 轮及以上）。
+ */
+export interface StageLoop {
   from: string
   to: string
-  tone: StageEdgeTone
+  /** 边的文字（用户给的「不通过」之类）；空 = 只写「回到 X」。 */
+  label: string
+  toName: string
+  fired: boolean
 }
 
 export interface RunStages {
   columns: StageColumn[]
-  edges: StageEdge[]
+  /** 回边（循环）。 */
+  loops: StageLoop[]
   /** nodeId → 列下标（找「第 N 阶段」用）。 */
   layerOf: Record<string, number>
 }
@@ -100,15 +107,6 @@ export function layerizeGraph<T extends { id: string }>(
   return [...byDepth.keys()].sort((a, b) => a - b).map((d) => byDepth.get(d) ?? [])
 }
 
-/** 一条链路（相邻两列之间）的颜色档：按上游这一步的结局。 */
-export function stageEdgeTone(from: NodeStatus, to: NodeStatus): StageEdgeTone {
-  if (from === 'skipped' || to === 'skipped') return 'gone'
-  if (from === 'failed') return 'bad'
-  if (from === 'succeeded') return 'ok'
-  if (from === 'running' || from === 'waiting_input') return 'warn'
-  return 'muted'
-}
-
 /** 某节点最新的一次执行记录（按 iteration / execSeq 取最大）。 */
 export function latestExecOf(run: WorkflowRun | null | undefined, nodeId: string): RunNode | undefined {
   let latest: RunNode | undefined
@@ -121,11 +119,11 @@ export function latestExecOf(run: WorkflowRun | null | undefined, nodeId: string
   return latest
 }
 
-/** 把一次运行拆成「阶段列 + 相邻列之间的连线」。 */
+/** 把一次运行拆成「阶段列 + 相邻列之间的连线 + 回边」。 */
 export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
   const graphNodes = run?.graph?.nodes ?? []
   const graphEdges = run?.graph?.edges ?? []
-  if (!graphNodes.length) return { columns: [], edges: [], layerOf: {} }
+  if (!graphNodes.length) return { columns: [], loops: [], layerOf: {} }
 
   const statuses = run?.nodeStatuses ?? {}
   const maxIteration = new Map<string, number>()
@@ -150,24 +148,26 @@ export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
   }))
 
   const layerOf: Record<string, number> = {}
-  const statusOf = new Map<string, NodeStatus>()
   for (const col of columns) {
-    for (const n of col.nodes) {
-      layerOf[n.nodeId] = col.index
-      statusOf.set(n.nodeId, n.status)
-    }
+    for (const n of col.nodes) layerOf[n.nodeId] = col.index
   }
 
-  // 只画相邻列之间的连线（跨列的边会穿过中间的列）；回边天然跨列，不画。
-  const edges: StageEdge[] = []
+  // 回边（目标不在后面的列：指回上游或指回自己）不画线，只在条尾挂一行小字。
+  // `fired` = 目标节点已经跑到第 2 轮及以上（这条回边这次运行里真的走过了）。
+  const nameOf = new Map(graphNodes.map((n) => [n.id, n.name || n.id]))
+  const loops: StageLoop[] = []
   for (const e of graphEdges) {
-    if (layerOf[e.to] !== layerOf[e.from] + 1) continue
-    edges.push({
+    const a = layerOf[e.from]
+    const b = layerOf[e.to]
+    if (a === undefined || b === undefined || b > a) continue
+    loops.push({
       from: e.from,
       to: e.to,
-      tone: stageEdgeTone(statusOf.get(e.from) ?? 'pending', statusOf.get(e.to) ?? 'pending'),
+      label: (e.label ?? '').trim(),
+      toName: nameOf.get(e.to) || e.to,
+      fired: (maxIteration.get(e.to) ?? 0) > 0,
     })
   }
 
-  return { columns, edges, layerOf }
+  return { columns, loops, layerOf }
 }

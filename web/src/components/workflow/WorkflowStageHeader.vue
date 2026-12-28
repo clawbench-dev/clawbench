@@ -12,14 +12,15 @@
         @click="emit('close-node')"
       >
         <ArrowLeft :size="13" />
-        <span class="wf-stage-back-text">{{ t('workflow.run.backToOverview') }}</span>
       </button>
 
-      <div class="wf-stage-stepper">
-        <div ref="trackRef" class="wf-stage-track">
-          <svg ref="wiresRef" class="wf-stage-wires" aria-hidden="true">
-            <path v-for="w in wires" :key="w.key" :d="w.d" :data-tone="w.tone" />
-          </svg>
+      <div
+        ref="stepperRef"
+        class="wf-stage-stepper"
+        :class="{ 'more-left': moreLeft, 'more-right': moreRight }"
+        @scroll.passive="updateEdges"
+      >
+        <div class="wf-stage-track">
           <div v-for="col in stages.columns" :key="col.index" class="wf-stage-col">
             <component
               :is="clickable(n.nodeId) ? 'button' : 'span'"
@@ -36,12 +37,18 @@
               <span class="wf-stage-dot" aria-hidden="true"></span>
               <span class="wf-stage-chip-name">{{ n.name }}</span>
               <span v-if="n.showRound" class="wf-stage-tag">{{ t('workflow.run.round', { n: n.round + 1 }) }}</span>
-              <span v-if="n.status === 'skipped'" class="wf-stage-tag">{{ t('workflow.run.stageNotTaken') }}</span>
-              <span v-if="n.nodeId === currentNowId && n.nodeId !== viewed.nodeId" class="wf-stage-tag is-now">
-                {{ t('workflow.run.stageNow') }}
-              </span>
             </component>
           </div>
+          <!-- 回边（循环）：不参与分层、不画线，就在条尾挂一行很小的字。 -->
+          <span
+            v-for="l in stages.loops"
+            :key="`${l.from}>${l.to}`"
+            class="wf-stage-loop"
+            :class="{ 'is-fired': l.fired }"
+            data-role="workflow-stage-loop"
+          >
+            <span class="wf-stage-loop-arrow" aria-hidden="true">↻</span>{{ loopText(l) }}
+          </span>
         </div>
       </div>
 
@@ -94,28 +101,33 @@
             <span class="wf-stage-dot" aria-hidden="true"></span>
             <span class="wf-stage-chip-name">{{ n.name }}</span>
             <span v-if="n.showRound" class="wf-stage-tag">{{ t('workflow.run.round', { n: n.round + 1 }) }}</span>
-            <span v-if="n.status === 'skipped'" class="wf-stage-tag">{{ t('workflow.run.stageNotTaken') }}</span>
-            <span v-if="n.nodeId === currentNowId && n.nodeId !== viewed.nodeId" class="wf-stage-tag is-now">
-              {{ t('workflow.run.stageNow') }}
-            </span>
           </component>
         </div>
       </div>
+      <div v-if="stages.loops.length" class="wf-stage-sheet-loops">
+        <span v-for="l in stages.loops" :key="`${l.from}>${l.to}`" class="wf-stage-loop" :class="{ 'is-fired': l.fired }">
+          <span class="wf-stage-loop-arrow" aria-hidden="true">↻</span>{{ loopText(l) }}
+        </span>
+      </div>
     </div>
 
-    <!-- 大标题区：这一步什么状态 + 节点名 + 第几阶段 + 并行/用时/智能体/轮次 -->
-    <div class="wf-stage-title-row">
-      <span class="wf-stage-badge" data-role="workflow-stage-badge">
+    <!-- 当前节点那一行：没有框、没有底色，就是一行字；状态靠圆点 + 状态字的颜色。 -->
+    <div class="wf-stage-line">
+      <span class="wf-stage-state" data-role="workflow-stage-badge">
         <span class="wf-stage-pulse" aria-hidden="true"></span>
         {{ badgeText }}
       </span>
       <span class="wf-stage-name" data-role="workflow-stage-name">{{ viewed.name }}</span>
+      <span class="wf-stage-sep" aria-hidden="true">·</span>
       <span class="wf-stage-index">
-        {{ t('workflow.run.stageOf', { n: viewedLayer + 1, total: stages.columns.length }) }}
+        {{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}
       </span>
-      <span v-if="parallelCount > 1" class="wf-stage-parallel">
-        {{ t('workflow.run.stageParallelCount', { n: parallelCount }) }}
-      </span>
+      <template v-if="parallelCount > 1">
+        <span class="wf-stage-sep" aria-hidden="true">·</span>
+        <span class="wf-stage-parallel">
+          {{ t('workflow.run.stageParallelShort', { n: parallelCount }) }}
+        </span>
+      </template>
       <span v-if="metaText" class="wf-stage-meta">{{ metaText }}</span>
     </div>
 
@@ -125,12 +137,16 @@
 
 <script setup lang="ts">
 /**
- * 节点会话的「当前阶段」标识：横向阶段条（一列 = 一个阶段，同列并排的就是
- * 并行跑的节点）+ 大标题区。替换原来只有一行小字「正在与「X」对话」的状态条。
+ * 节点会话的「当前阶段」标识：一条紧凑的横向阶段条（一列 = 一个阶段，同列
+ * 并排的就是并行跑的节点）+ 下面一行当前节点状态。替换原来只有一行小字
+ * 「正在与「X」对话」的状态条，以及更早那版占一大块圆角矩形的大标题区。
  *
  * 窄栏（手机 / 分屏窄窗格）不横铺整条流程：收成一行「第 N / M 阶段 · 节点名」，
  * 点开一张竖着的阶段列表。判定用 `@container chat-pane`，不是 @media——分屏时
  * 窗格宽度和窗口宽度解耦。
+ *
+ * 图很宽时阶段条横向滚动：两端用 mask 淡出提示还有内容（设计指南「横向滚动的
+ * 条」），并在切换 / 自动跳到某个节点时把那一格滚进可见区域。
  *
  * 数据全来自运行详情已有的 graph / nodeStatuses / nodes，不新增接口。
  */
@@ -139,7 +155,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowLeft, ChevronDown } from 'lucide-vue-next'
 import { useAgents } from '@/composables/useAgents'
 import { formatDuration } from '@/utils/format'
-import { buildRunStages, latestExecOf, type StageNode } from './runStages'
+import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
 import { runStatusKey, type NodeStatus, type WorkflowRun } from './api'
 
 const props = defineProps<{
@@ -242,6 +258,12 @@ const compactSub = computed(() => {
   return parts.join(' · ')
 })
 
+/** 回边那行小字：「不通过 → 回到 起草」（边没写标签就只写「回到 起草」）。 */
+function loopText(l: StageLoop): string {
+  const back = t('workflow.run.stageLoopBack', { node: l.toName })
+  return l.label ? `${l.label} → ${back}` : back
+}
+
 const hint = computed(() => {
   if (viewedStatus.value === 'waiting_input') return t('workflow.run.stageWaitingHint')
   if (viewedStatus.value === 'failed') {
@@ -272,69 +294,62 @@ function onChipClick(n: StageNode) {
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: exec.id })
 }
 
-// ── 阶段之间的连线（分叉 / 汇聚 / 落选分支虚线）：按真实 DOM 位置画 ──
+// ── 横向滚动：两端淡出提示 + 把当前格滚进可见区域 ──
 //
-// 线的 <path> 必须走模板（v-for）渲染：scoped 样式会给模板元素挂 data-v 属性，
-// JS 里 createElementNS 造出来的 path 拿不到那个属性，`fill: none` / `stroke`
-// 全部命中不了，SVG 默认的黑色实心填充就会把曲线填成黑块（直线近乎看不见）。
-const trackRef = ref<HTMLElement | null>(null)
-const wiresRef = ref<SVGSVGElement | null>(null)
+// 淡出用 mask 而不是背景渐变（设计指南「横向滚动的条」）：半透明 / 壁纸底色下
+// 不透明渐变会露出两块。两个标志各自独立，每次 scroll 重算。
+const stepperRef = ref<HTMLElement | null>(null)
 const sheetOpen = ref(false)
+const moreLeft = ref(false)
+const moreRight = ref(false)
 
-interface Wire {
-  key: string
-  d: string
-  tone: string
-}
-const wires = ref<Wire[]>([])
-
-function drawWires() {
-  const track = trackRef.value
-  const svg = wiresRef.value
-  if (!track || !svg) return
-  const tb = track.getBoundingClientRect()
-  if (tb.width <= 0 || tb.height <= 0) return
-  svg.setAttribute('width', String(tb.width))
-  svg.setAttribute('height', String(tb.height))
-  svg.setAttribute('viewBox', `0 0 ${tb.width} ${tb.height}`)
-  const next: Wire[] = []
-  for (const e of stages.value.edges) {
-    const a = track.querySelector(`[data-node-id="${e.from}"]`)
-    const b = track.querySelector(`[data-node-id="${e.to}"]`)
-    if (!a || !b) continue
-    const ra = a.getBoundingClientRect()
-    const rb = b.getBoundingClientRect()
-    const x1 = ra.right - tb.left
-    const y1 = ra.top + ra.height / 2 - tb.top
-    const x2 = rb.left - tb.left
-    const y2 = rb.top + rb.height / 2 - tb.top
-    const mx = Math.max(8, (x2 - x1) * 0.5)
-    next.push({
-      key: `${e.from}>${e.to}`,
-      d: `M ${x1} ${y1} C ${x1 + mx} ${y1}, ${x2 - mx} ${y2}, ${x2} ${y2}`,
-      tone: e.tone,
-    })
-  }
-  wires.value = next
+function updateEdges() {
+  const el = stepperRef.value
+  if (!el) return
+  moreLeft.value = el.scrollLeft > 1
+  moreRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
 }
 
-let resizeObserver: ResizeObserver | null = null
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function scrollViewedIntoView() {
+  const stepper = stepperRef.value
+  if (!stepper) return
+  const chip = stepper.querySelector(`[data-node-id="${props.viewed.nodeId}"]`) as HTMLElement | null
+  if (!chip || typeof chip.scrollIntoView !== 'function') return
+  chip.scrollIntoView({
+    block: 'nearest',
+    inline: 'center',
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+  })
+}
 
 watch(
-  () => [stages.value, props.viewed.nodeId, props.run.nodeStatuses],
+  () => [stages.value, props.viewed.nodeId],
   () => {
-    void nextTick(drawWires)
+    void nextTick(() => {
+      scrollViewedIntoView()
+      updateEdges()
+    })
   },
   { immediate: true },
 )
 
+let resizeObserver: ResizeObserver | null = null
+
 onMounted(() => {
-  // 容器宽度一变（分屏拖动、展开收起）就要重画；窗口 resize 由它兜住。
-  if (typeof ResizeObserver !== 'undefined' && trackRef.value) {
-    resizeObserver = new ResizeObserver(() => drawWires())
-    resizeObserver.observe(trackRef.value)
+  if (typeof ResizeObserver !== 'undefined' && stepperRef.value) {
+    resizeObserver = new ResizeObserver(() => updateEdges())
+    resizeObserver.observe(stepperRef.value)
   }
-  void nextTick(drawWires)
+  void nextTick(() => {
+    scrollViewedIntoView()
+    updateEdges()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -352,7 +367,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-3) var(--space-6) var(--space-4);
   background: var(--bg-primary);
   border-bottom: 1px solid var(--border-color);
   min-width: 0;
@@ -370,14 +385,14 @@ onBeforeUnmount(() => {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  height: calc(26 * var(--dp));
-  padding: 0 var(--space-4);
+  justify-content: center;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  padding: 0;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-full);
   background: var(--bg-primary);
   color: var(--text-secondary);
-  font-size: var(--font-size-xs);
   cursor: pointer;
 }
 .wf-stage-back:hover {
@@ -390,69 +405,68 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  --wf-stage-fade-l: 0px;
+  --wf-stage-fade-r: 0px;
 }
 .wf-stage-stepper::-webkit-scrollbar {
   display: none;
 }
+/* 两端还有没露出来的内容时淡出提示（mask，不是背景渐变）：两个标志各自独立，
+   一边滚到头只淡另一边。 */
+.wf-stage-stepper.more-left {
+  --wf-stage-fade-l: calc(20 * var(--dp));
+}
+.wf-stage-stepper.more-right {
+  --wf-stage-fade-r: calc(20 * var(--dp));
+}
+.wf-stage-stepper.more-left,
+.wf-stage-stepper.more-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--wf-stage-fade-l),
+    #000 calc(100% - var(--wf-stage-fade-r)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--wf-stage-fade-l),
+    #000 calc(100% - var(--wf-stage-fade-r)),
+    transparent 100%
+  );
+}
 
 .wf-stage-track {
-  position: relative;
   display: flex;
   align-items: center;
   width: max-content;
   min-width: 100%;
-  min-height: calc(60 * var(--dp));
-  padding: var(--space-2) 0;
-}
-
-.wf-stage-wires {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: visible;
-}
-.wf-stage-wires path {
-  fill: none;
-  stroke-width: 1.5;
-}
-.wf-stage-wires path[data-tone='ok'] {
-  stroke: var(--color-success, #2f9e44);
-  opacity: 0.75;
-}
-.wf-stage-wires path[data-tone='bad'] {
-  stroke: var(--color-danger, #d33);
-  opacity: 0.75;
-}
-.wf-stage-wires path[data-tone='warn'] {
-  stroke: var(--color-warning, #e08a00);
-  opacity: 0.75;
-}
-.wf-stage-wires path[data-tone='muted'] {
-  stroke: var(--border-strong, #999);
-  opacity: 0.8;
-}
-.wf-stage-wires path[data-tone='gone'] {
-  stroke: var(--border-strong, #999);
-  opacity: 0.5;
-  stroke-dasharray: 3 3;
+  min-height: calc(28 * var(--dp));
 }
 
 .wf-stage-col {
-  position: relative;
-  z-index: 1;
   flex: none;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-5);
+  align-items: center;
+  gap: var(--space-1, 2px);
+  padding: 0 2px;
+}
+/* 相邻两列之间一小段连线（同列里的并行节点之间没有线）。 */
+.wf-stage-col + .wf-stage-col::before {
+  content: '';
+  width: calc(14 * var(--dp));
+  height: 1px;
+  margin-right: 2px;
+  background: var(--border-strong, #999);
+  flex: none;
 }
 
 .wf-stage-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
-  height: calc(26 * var(--dp));
+  gap: var(--space-2);
+  height: calc(22 * var(--dp));
   padding: 0 var(--space-4);
   border: 1px solid transparent;
   border-radius: var(--radius-full);
@@ -471,8 +485,8 @@ button.wf-stage-chip:hover {
 
 .wf-stage-dot {
   flex: none;
-  width: calc(7 * var(--dp));
-  height: calc(7 * var(--dp));
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
   border-radius: 50%;
   background: var(--border-strong, #999);
 }
@@ -490,8 +504,11 @@ button.wf-stage-chip:hover {
 }
 .wf-stage-chip[data-status='pending'] {
   opacity: 0.55;
-  border-color: var(--border-strong, #999);
-  border-style: dashed;
+}
+.wf-stage-chip[data-status='pending'] .wf-stage-dot {
+  background: transparent;
+  border: 1px solid var(--border-strong, #999);
+  box-sizing: border-box;
 }
 .wf-stage-chip[data-status='skipped'] {
   opacity: 0.55;
@@ -509,7 +526,6 @@ button.wf-stage-chip:hover {
   color: var(--color-warning, #e08a00);
   font-weight: var(--font-weight-medium);
   background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-primary));
-  border-color: color-mix(in srgb, var(--color-warning, #e08a00) 55%, transparent);
 }
 .wf-stage-chip[data-status='running'] .wf-stage-dot,
 .wf-stage-chip[data-status='waiting_input'] .wf-stage-dot {
@@ -521,23 +537,45 @@ button.wf-stage-chip:hover {
 
 /* 「你正在看的这一格」：强调色外圈（和状态色是两回事）。 */
 .wf-stage-chip.is-viewed {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 1px;
+  outline: 1.5px solid var(--accent-color);
+  outline-offset: 0;
 }
 
+/* 「第 N 轮」：这一格跑过不止一轮（环路）。 */
 .wf-stage-tag {
   font-size: var(--font-size-2xs);
   font-weight: normal;
   padding: 0 var(--space-2);
-  line-height: calc(15 * var(--dp));
+  line-height: calc(14 * var(--dp));
   border: 1px solid var(--border-strong, #999);
   border-radius: var(--radius-full);
   color: var(--text-muted);
 }
-.wf-stage-tag.is-now {
+.wf-stage-chip[data-status='running'] .wf-stage-tag,
+.wf-stage-chip[data-status='waiting_input'] .wf-stage-tag {
   border-color: var(--color-warning, #e08a00);
-  background: var(--color-warning, #e08a00);
-  color: var(--bg-primary);
+  color: var(--color-warning, #e08a00);
+}
+
+/* 回边（循环）：一行很小的字挂在阶段条最右。 */
+.wf-stage-loop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.wf-stage-loop-arrow {
+  color: var(--accent-color);
+}
+.wf-stage-loop.is-fired {
+  color: var(--color-warning, #e08a00);
+}
+.wf-stage-loop.is-fired .wf-stage-loop-arrow {
+  color: var(--color-warning, #e08a00);
 }
 
 @keyframes wf-stage-pulse {
@@ -551,60 +589,37 @@ button.wf-stage-chip:hover {
   }
 }
 
-/* ── 大标题区 ── */
-.wf-stage-title-row {
+/* ── 当前节点那一行：无框无底色，状态靠圆点 + 状态字颜色 ── */
+.wf-stage-line {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4) var(--space-5);
+  gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color);
-  border-left: calc(3 * var(--dp)) solid var(--border-strong, #999);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-}
-.wf-stage-head[data-tone='running'] .wf-stage-title-row {
-  border-left-color: var(--color-warning, #e08a00);
-  background: color-mix(in srgb, var(--color-warning, #e08a00) 10%, var(--bg-secondary));
-}
-.wf-stage-head[data-tone='ok'] .wf-stage-title-row {
-  border-left-color: var(--color-success, #2f9e44);
-  background: color-mix(in srgb, var(--color-success, #2f9e44) 10%, var(--bg-secondary));
-}
-.wf-stage-head[data-tone='bad'] .wf-stage-title-row {
-  border-left-color: var(--color-danger, #d33);
-  background: color-mix(in srgb, var(--color-danger, #d33) 10%, var(--bg-secondary));
+  /* 与阶段条起头对齐（返回按钮 24 + nav gap 10）。 */
+  padding-left: calc(34 * var(--dp));
 }
 
-.wf-stage-badge {
+.wf-stage-state {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: calc(1 * var(--dp)) var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-full);
-  background: var(--bg-primary);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
 }
-.wf-stage-head[data-tone='running'] .wf-stage-badge {
+.wf-stage-head[data-tone='running'] .wf-stage-state {
   color: var(--color-warning, #e08a00);
-  border-color: var(--color-warning, #e08a00);
 }
-.wf-stage-head[data-tone='ok'] .wf-stage-badge {
+.wf-stage-head[data-tone='ok'] .wf-stage-state {
   color: var(--color-success, #2f9e44);
-  border-color: var(--color-success, #2f9e44);
 }
-.wf-stage-head[data-tone='bad'] .wf-stage-badge {
+.wf-stage-head[data-tone='bad'] .wf-stage-state {
   color: var(--color-danger, #d33);
-  border-color: var(--color-danger, #d33);
 }
 .wf-stage-pulse {
-  width: calc(7 * var(--dp));
-  height: calc(7 * var(--dp));
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
   border-radius: 50%;
   background: currentColor;
 }
@@ -618,7 +633,7 @@ button.wf-stage-chip:hover {
 }
 
 .wf-stage-name {
-  font-size: var(--font-size-2xl);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
   color: var(--text-primary);
   overflow: hidden;
@@ -627,29 +642,29 @@ button.wf-stage-chip:hover {
   min-width: 0;
 }
 
-.wf-stage-index {
+.wf-stage-sep {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--border-strong, #999);
+}
+
+.wf-stage-index,
+.wf-stage-parallel {
   flex: none;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.wf-stage-parallel {
-  flex: none;
-  padding: calc(1 * var(--dp)) var(--space-4);
-  border: 1px dashed var(--border-strong, #999);
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
 .wf-stage-meta {
   margin-left: auto;
+  flex: none;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
 }
 
 .wf-stage-hint {
+  padding-left: calc(34 * var(--dp));
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
@@ -697,10 +712,15 @@ button.wf-stage-chip:hover {
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
   }
+  .wf-stage-line,
+  .wf-stage-hint {
+    padding-left: 0;
+  }
   .wf-stage-meta {
     margin-left: 0;
   }
-  /* 窄栏那一行已经写着「第 N / M 阶段」，标题区不再重复一遍。 */
+  /* 窄栏那一行已经写着「第 N / M 阶段」，当前节点那一行不再重复一遍。 */
+  .wf-stage-line .wf-stage-sep,
   .wf-stage-index {
     display: none;
   }
@@ -779,5 +799,10 @@ button.wf-stage-chip:hover {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-width: 0;
+}
+.wf-stage-sheet-loops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>

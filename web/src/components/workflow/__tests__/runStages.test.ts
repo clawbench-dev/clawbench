@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunStages, latestExecOf, layerizeGraph, stageEdgeTone } from '@/components/workflow/runStages'
+import { buildRunStages, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
 import type { NodeStatus, RunNode, WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 
 function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
@@ -139,41 +139,45 @@ describe('buildRunStages', () => {
     expect(byId.get('n6')?.status).toBe('pending')
   })
 
-  it('draws links only between adjacent columns and tones them by the upstream outcome', () => {
-    const stages = buildRunStages(
-      run({
-        nodeStatuses: {
-          n1: 'succeeded',
-          n2: 'running',
-          n3: 'succeeded',
-          n4: 'skipped',
-          n5: 'pending',
-          n6: 'pending',
-        },
-      }),
-    )
-    const pairs = stages.edges.map((e) => `${e.from}>${e.to}:${e.tone}`)
-    expect(pairs).toContain('n1>n2:ok')
-    expect(pairs).toContain('n1>n3:ok')
-    expect(pairs).toContain('n1>n4:gone')
-    // n4→n6 跨了一列（n4 在第 2 层、n6 在第 4 层），不画。
-    expect(pairs.some((p) => p.startsWith('n4>n6'))).toBe(false)
-  })
-
   it('returns nothing when the run has no snapshot graph', () => {
     expect(buildRunStages(run({ graph: undefined })).columns).toEqual([])
     expect(buildRunStages(null).columns).toEqual([])
   })
-})
 
-describe('stageEdgeTone', () => {
-  it('maps outcomes to tones', () => {
-    expect(stageEdgeTone('succeeded', 'running')).toBe('ok')
-    expect(stageEdgeTone('failed', 'pending')).toBe('bad')
-    expect(stageEdgeTone('skipped', 'pending')).toBe('gone')
-    expect(stageEdgeTone('pending', 'skipped')).toBe('gone')
-    expect(stageEdgeTone('running', 'pending')).toBe('warn')
-    expect(stageEdgeTone('pending', 'pending')).toBe('muted')
+  // 回边（循环）不画线：进 loops 表，带边的文字与「走过了没有」。
+  it('collects loop back edges (including self loops) with their label and fired state', () => {
+    const loopGraph: WorkflowGraph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
+        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
+      ],
+      edges: [
+        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
+        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, label: '不通过' },
+        { id: 'e3', from: 'b', to: 'b', condition: { type: 'none' } },
+      ],
+    }
+    const notFired = buildRunStages(run({
+      graph: loopGraph,
+      nodeStatuses: { a: 'succeeded', b: 'running' },
+      nodes: [exec({ nodeId: 'a' }), exec({ nodeId: 'b', status: 'running' })],
+    }))
+    expect(notFired.loops.map((l) => `${l.from}>${l.to}`)).toEqual(['b>a', 'b>b'])
+    expect(notFired.loops[0]).toMatchObject({ label: '不通过', toName: '起草', fired: false })
+
+    const fired = buildRunStages(run({
+      graph: loopGraph,
+      nodeStatuses: { a: 'running', b: 'succeeded' },
+      nodes: [
+        exec({ nodeId: 'a', iteration: 0 }),
+        exec({ nodeId: 'b', iteration: 0 }),
+        exec({ nodeId: 'a', iteration: 1, status: 'running' }),
+      ],
+    }))
+    expect(fired.loops.find((l) => l.from === 'b' && l.to === 'a')?.fired).toBe(true)
+    // 前行边不进 loops。
+    expect(fired.loops.some((l) => l.from === 'a' && l.to === 'b')).toBe(false)
   })
 })
 
