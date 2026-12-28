@@ -29,8 +29,10 @@
           :disabled="continuing"
           @click="emit('continue')"
         >{{ continuing ? t('task.exec.continueConversationLoading') : t('task.exec.continueConversation') }}</button>
+        <!-- 宽屏时任务页就在左边，不用再给「返回任务」；窄屏没有左侧面板，
+             这枚按钮才是回到任务详情的唯一入口。 -->
         <button
-          v-if="taskId"
+          v-if="taskId && !isWideScreen"
           type="button"
           class="fbtn"
           data-action="chat-readonly-back-to-task"
@@ -107,7 +109,7 @@ const { isWideScreen } = useWideScreenLayout()
 const sessionSidebar = useSessionSidebar()
 const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
 const hasCommands = computed(() =>
-  props.mode === 'archived' ? true : (!!props.canContinue || !!props.taskId),
+  props.mode === 'archived' ? true : (!!props.canContinue || (!!props.taskId && !isWideScreen.value)),
 )
 const showFooter = computed(() => hasCommands.value || !sessionListPinned.value)
 </script>

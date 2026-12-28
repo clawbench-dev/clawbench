@@ -44,12 +44,15 @@ describe('chat read-only shell wiring', () => {
     expect(panelCode.indexOf('<ChatReadOnlyFooter')).toBeGreaterThan(panelCode.indexOf('<ChatInputBar'))
   })
 
-  it('只读壳整片视觉：根节点带 chat-readonly-shell 与 data-readonly-mode', () => {
+  it('只读壳的消息区只铺斜纹（两种只读颜色不同），不加左缘竖线', () => {
     expect(panelCode).toContain("'chat-readonly-shell': isReadOnlySession")
     expect(panelCode).toContain(':data-readonly-mode="isReadOnlySession ? readOnlyMode : null"')
-    // 两种只读两套色系（定时任务 = 琥珀，归档 = 中性灰 + 斜纹）
     expect(panelCode).toContain('.chat-readonly-shell[data-readonly-mode="archived"]')
     expect(panelCode).toContain('repeating-linear-gradient')
+    // 竖线只在顶部条（ChatReadOnlyBanner）上，消息区不加（只看这两条规则本身）
+    const start = panelCode.indexOf('.chat-readonly-shell {')
+    const shellCss = panelCode.slice(start, panelCode.indexOf('}', panelCode.indexOf('}', start) + 1) + 1)
+    expect(shellCss).not.toContain('box-shadow')
   })
 
   it('只读会话不渲染输入栏、队列条、计划/团队/群面板', () => {

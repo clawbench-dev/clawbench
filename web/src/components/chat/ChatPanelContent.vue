@@ -4642,30 +4642,23 @@ defineExpose({
   contain: paint;
 }
 
-/* ── 只读壳的整片视觉（docs/plans/2026-12-27-session-readonly-shell-design.md）──
-   只靠顶部一条横条，滚到长对话中间就看不见了；整片消息区跟着变色，随时
-   知道自己在只读页。两种只读靠色系区分，与 ChatReadOnlyBanner 共用同一组
-   --readonly-* 变量：
-     - 定时任务执行（scheduled）= 琥珀（color-warning）淡底 + 左缘琥珀色条
-     - 归档会话（archived）= 中性灰淡底 + 极淡 45° 斜纹（「冻结」感）+ 灰左缘
-   颜色全部混主题 token，36 套主题（含暗色）都成立，不写死色值。 */
+/* ── 只读壳的斜纹底（docs/plans/2026-12-27-session-readonly-shell-design.md）──
+   消息区只铺斜纹、不加左缘竖线（竖线只在顶部条上）：滚到长对话中间也能看出
+   这不是普通对话。两种只读的条纹只是颜色不同：
+     - 定时任务执行（scheduled）= 琥珀（color-warning）
+     - 归档会话（archived）= 中性灰
+   颜色全部混主题 token，36 套主题（含暗色）都成立。 */
 .chat-readonly-shell {
-  --readonly-accent: var(--color-warning, #e08a00);
-  --readonly-tint: color-mix(in srgb, var(--readonly-accent) 4%, var(--bg-primary));
-  --readonly-edge: color-mix(in srgb, var(--readonly-accent) 70%, transparent);
-  background-color: var(--readonly-tint);
-  box-shadow: inset 3px 0 0 var(--readonly-edge);
-}
-
-.chat-readonly-shell[data-readonly-mode="archived"] {
-  --readonly-accent: var(--text-muted);
-  --readonly-tint: color-mix(in srgb, var(--text-primary) 3%, var(--bg-primary));
-  --readonly-edge: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  --readonly-stripe: color-mix(in srgb, var(--color-warning, #e08a00) 5%, transparent);
   background-image: repeating-linear-gradient(
     45deg,
     transparent 0 6px,
-    color-mix(in srgb, var(--text-primary) 2.5%, transparent) 6px 12px
+    var(--readonly-stripe) 6px 12px
   );
+}
+
+.chat-readonly-shell[data-readonly-mode="archived"] {
+  --readonly-stripe: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
