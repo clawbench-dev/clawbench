@@ -7,8 +7,8 @@ import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeIn, isBackEdgeToDraw, isLoopEdge 
 /**
  * 回边走线（jsdom 没有布局，几何用纯函数测、组件接线按源码钉）。
  *
- * 规则：指回上游的边（含自环）从源节点底部绕到目标节点左侧，不再用标准
- * S 形——两侧句柄方向相反，S 形只能折回来压在节点上。
+ * 规则（竖向布局）：指回上游的边（含自环）从源节点底部出发，绕右侧回到目标
+ * 节点顶部，不再用标准 S 形——两侧方向相反，S 形只能折回来压在节点上。
  */
 
 function readWebFile(relPath: string): string {
@@ -27,51 +27,49 @@ function numbersInPath(d: string): number[] {
 }
 
 const nodeA = { x: 0, y: 0, w: 160, h: 60 }
-const nodeB = { x: 420, y: 0, w: 160, h: 60 }
+const nodeB = { x: 0, y: 260, w: 160, h: 60 }
 
 function loopFor(a = nodeA, b = nodeB) {
   return loopPath({
     sourceX: a.x + a.w / 2,
     sourceY: a.y + a.h,
     sourceBottom: a.y + a.h,
-    targetX: b.x,
-    targetY: b.y + b.h / 2,
-    targetBottom: b.y + b.h,
-    targetLeft: b.x,
+    sourceRight: a.x + a.w,
+    targetX: b.x + b.w / 2,
+    targetY: b.y,
+    targetTop: b.y,
+    targetRight: b.x + b.w,
   })
 }
 
 describe('loop edge routing', () => {
-  it('leaves the source at its bottom centre and enters the target from the left', () => {
+  it('leaves the source at its bottom centre and enters the target from the top', () => {
     const { path } = loopFor()
     expect(path.startsWith(`M ${nodeA.w / 2} ${nodeA.h}`)).toBe(true)
-    expect(path.endsWith(`${nodeB.x} ${nodeB.h / 2}`)).toBe(true)
+    expect(path.endsWith(`${nodeB.x + nodeB.w / 2} ${nodeB.y}`)).toBe(true)
   })
 
-  it('routes below both nodes so the lane never cuts through a node box', () => {
-    const laneY = Math.max(nodeA.y + nodeA.h, nodeB.y + nodeB.h) + LOOP_LANE_GAP - 0.01
-    const ys = numbersInPath(loopFor().path).filter((_, i) => i % 2 === 1)
-    expect(Math.max(...ys)).toBeLessThanOrEqual(nodeB.y + nodeB.h + LOOP_LANE_GAP)
-    expect(Math.max(...ys)).toBeGreaterThanOrEqual(nodeA.y + nodeA.h)
-    expect(ys.filter((y) => y > nodeA.h + 1).length).toBeGreaterThan(0)
-    expect(laneY).toBeGreaterThan(nodeA.h)
-  })
-
-  it('keeps the vertical run clear of the target node by LOOP_MARGIN', () => {
-    const laneX = nodeB.x - LOOP_MARGIN
-    const { path, labelX, labelY } = loopFor()
-    const xs = numbersInPath(path).filter((_, i) => i % 2 === 0)
+  it('routes to the right of both nodes so the vertical run never cuts through a node box', () => {
+    const laneX = Math.max(nodeA.x + nodeA.w, nodeB.x + nodeB.w) + LOOP_MARGIN
+    const xs = numbersInPath(loopFor().path).filter((_, i) => i % 2 === 0)
     expect(xs).toContain(laneX)
-    // 标签坐在通道上，别盖在节点里。
-    expect(labelY).toBeGreaterThan(nodeA.y + nodeA.h)
+    // 下方通道在源节点底边之下、上方通道在目标顶边之上。
+    const ys = numbersInPath(loopFor().path).filter((_, i) => i % 2 === 1)
+    expect(Math.max(...ys)).toBeGreaterThanOrEqual(nodeA.y + nodeA.h)
+    expect(Math.min(...ys)).toBeLessThanOrEqual(nodeB.y)
+  })
+
+  it('keeps the label on the top lane, clear of both node boxes', () => {
+    const { labelX, labelY } = loopFor()
+    expect(labelY).toBeLessThan(nodeB.y)
     expect(labelX).toBeGreaterThan(nodeA.x)
   })
 
-  it('anchors the lane under the lower node when the target sits below the source', () => {
-    const low = { x: 300, y: 220, w: 160, h: 60 }
-    const { path } = loopFor(nodeA, low)
+  it('puts the top lane above the upper node when the target sits above the source', () => {
+    const up = { x: 0, y: -260, w: 160, h: 60 }
+    const { path } = loopFor(nodeA, up)
     const ys = numbersInPath(path).filter((_, i) => i % 2 === 1)
-    expect(Math.max(...ys)).toBeGreaterThanOrEqual(low.y + low.h)
+    expect(Math.min(...ys)).toBeLessThanOrEqual(up.y)
   })
 
   it('stacks multiple back edges on separate lanes instead of overlapping', () => {
@@ -80,15 +78,16 @@ describe('loop edge routing', () => {
       sourceX: nodeA.x + nodeA.w / 2,
       sourceY: nodeA.y + nodeA.h,
       sourceBottom: nodeA.y + nodeA.h,
-      targetX: nodeB.x,
-      targetY: nodeB.y + nodeB.h / 2,
-      targetBottom: nodeB.y + nodeB.h,
-      targetLeft: nodeB.x,
+      sourceRight: nodeA.x + nodeA.w,
+      targetX: nodeB.x + nodeB.w / 2,
+      targetY: nodeB.y,
+      targetTop: nodeB.y,
+      targetRight: nodeB.x + nodeB.w,
       laneIndex: 1,
     })
-    const laneOf = (d: string) => Math.max(...numbersInPath(d).filter((_, i) => i % 2 === 1))
+    const laneOf = (d: string) => Math.max(...numbersInPath(d).filter((_, i) => i % 2 === 0))
     expect(laneOf(b.path) - laneOf(a.path)).toBe(LOOP_LANE_GAP)
-    expect(b.labelY - a.labelY).toBe(LOOP_LANE_GAP)
+    expect(b.labelY).not.toBe(a.labelY)
   })
 
   it('rounds corners so the loop reads as a curve, not a hard rectangle', () => {
@@ -175,11 +174,30 @@ describe('back-edge classification feeding the router', () => {
     // 图上两条都算回边（与服务端判据一致），但画布只把往回的那条绕行。
     expect(isLoopEdge(pair, 'a', 'b')).toBe(true)
     expect(isLoopEdge(pair, 'b', 'a')).toBe(true)
-    const pos = { fromX: 100, fromY: 200, toX: 400, toY: 100 }
-    // a→b：目标在右（下游）→ 普通线。
+    const pos = { fromX: 100, fromY: 100, toX: 100, toY: 400 }
+    // 竖向布局：a→b 目标在下方（下游）→ 普通线。
     expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, pos)).toBe(false)
-    // b→a：目标在左（上游）→ 回边走绕行。
-    expect(isBackEdgeToDraw(pair, { from: 'b', to: 'a' }, { fromX: 400, fromY: 100, toX: 100, toY: 200 })).toBe(true)
+    // b→a 目标在上方（上游）→ 回边走绕行。
+    expect(isBackEdgeToDraw(pair, { from: 'b', to: 'a' }, { fromX: 100, fromY: 400, toX: 100, toY: 100 })).toBe(true)
+  })
+
+  it('breaks the tie on the horizontal axis when both nodes share a row', () => {
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    // 同一行：往左走的那条才算往回（竖向布局下同层的节点是左右并排的）。
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 200, fromY: 100, toX: 100, toY: 100 })).toBe(true)
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 100, fromY: 100, toX: 200, toY: 100 })).toBe(false)
+  })
+
+  it('draws the loop edge when the vertical position is unknown', () => {
+    const pair = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
+    // 没量到纵坐标（节点还没测量）：无法判断往不往回，按回边画。
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, { fromX: 100, toX: 100 })).toBe(true)
   })
 })
 
@@ -272,9 +290,16 @@ describe('canvas wiring for loop edges', () => {
     expect(edgeSfc).toContain('const labelX = computed(() => pathInfo.value.labelX)')
   })
 
-  it('gives nodes a bottom source handle so a self-loop has its own exit', () => {
+  it('gives nodes a right-side source handle so a self-loop has its own exit', () => {
     expect(nodeSfc).toContain(':id="SELF_LOOP_CONDITION_HANDLE"')
     expect(nodeSfc).toContain('class="wf-handle wf-handle-loop"')
     expect(SELF_LOOP_CONDITION_HANDLE).toBe('loop')
+  })
+
+  it('orients the node handles vertically (target on top, source at the bottom)', () => {
+    expect(nodeSfc).toMatch(/type="target" :position="Position\.Top"/)
+    expect(nodeSfc).toMatch(/type="source" :position="Position\.Bottom"/)
+    // 旧的左右句柄（横向布局）不能再回来。
+    expect(nodeSfc).not.toContain('Position.Left')
   })
 })

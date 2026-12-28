@@ -54,6 +54,16 @@ describe('workflow canvas header', () => {
     expect(canvasSfc).toMatch(/autoApprove\.value \? 'workflow\.canvas\.autoApproveOn' : 'workflow\.canvas\.autoApproveOff'/)
   })
 
+  it('keeps the auto-approve menu row short and puts the long hint in the tooltip', () => {
+    // 「更多」菜单的行文案取自 title：title 必须是短名，长说明只能走 data-tip（v-tip 的气泡）。
+    const btn = canvasSfc.slice(
+      canvasSfc.indexOf('data-role="workflow-auto-approve"'),
+      canvasSfc.indexOf('data-role="workflow-auto-approve"') + 600,
+    )
+    expect(btn).toMatch(/:title="t\('workflow\.canvas\.autoApprove'\)"/)
+    expect(btn).toMatch(/:data-tip="t\('workflow\.canvas\.autoApproveHint'\)"/)
+  })
+
   it('sizes the name area to its content with a floor instead of a fixed basis', () => {
     const decls = rule(canvasSfc, 'wf-name-btn')
     expect(decls, '.wf-name-btn rule must exist').not.toBe('')

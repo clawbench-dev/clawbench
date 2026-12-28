@@ -1,5 +1,6 @@
 <template>
-  <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
+  <!-- 竖向布局：上游从顶部进、往下从底部出；自环另用右侧句柄，免得和主出口抢位置。 -->
+  <Handle type="target" :position="Position.Top" class="wf-handle wf-handle-in" />
   <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running', 'wf-waiting-surface': isWaiting }]">
     <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
@@ -20,10 +21,10 @@
       </span>
     </div>
   </div>
-  <Handle type="source" :position="Position.Right" class="wf-handle wf-handle-out" />
+  <Handle type="source" :position="Position.Bottom" class="wf-handle wf-handle-out" />
   <Handle
     type="source"
-    :position="Position.Bottom"
+    :position="Position.Right"
     :id="SELF_LOOP_CONDITION_HANDLE"
     class="wf-handle wf-handle-loop"
   />
@@ -34,9 +35,11 @@
  * Canvas node. Visual only: selection, run colour and the error dot are
  * derived from props; the inspector owns editing.
  *
- * A separate source handle at the bottom (`loop`) exists so a self-loop can be
+ * A separate source handle on the right (`loop`) exists so a self-loop can be
  * drawn without covering the outgoing line; Vue Flow requires an explicit
  * handle pair for from === to.
+ *
+ * Handles follow the vertical layout: target on top, source at the bottom.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'

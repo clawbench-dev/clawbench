@@ -108,12 +108,12 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 	nodes, ok := graph["nodes"].([]any)
 	require.True(t, ok)
 	require.Len(t, nodes, 3)
-	// 没给坐标 → 按层次自动排：n1 在 (40,60)，n2 在 (260,60)，n3 在 (480,60)。
-	wantX := []float64{40, 260, 480}
+	// 没给坐标 → 按层次竖向自动排：n1 在 (60,40)，n2 在 (60,180)，n3 在 (60,320)。
+	wantY := []float64{40, 180, 320}
 	for i, raw := range nodes {
 		n := raw.(map[string]any)
-		require.Equal(t, wantX[i], n["x"], "节点 %d 的 x", i)
-		require.Equal(t, float64(60), n["y"], "节点 %d 的 y", i)
+		require.Equal(t, float64(60), n["x"], "节点 %d 的 x", i)
+		require.Equal(t, wantY[i], n["y"], "节点 %d 的 y", i)
 	}
 	// 显式字段原样带过去。
 	first := nodes[0].(map[string]any)
@@ -257,12 +257,12 @@ func TestAutoLayoutBranchAndCycle(t *testing.T) {
 		{From: "a", To: "b"}, {From: "a", To: "c"}, {From: "b", To: "d"}, {From: "d", To: "b"},
 	}
 	applyAutoLayout(nodes, edges)
-	// 分支：b、c 同层（层 1）上下排；d 在层 2；回边 d→b 不能让 b 重排。
-	require.Equal(t, float64(40), nodes[0].X)
-	require.Equal(t, float64(260), nodes[1].X)
-	require.Equal(t, float64(260), nodes[2].X)
-	require.NotEqual(t, nodes[1].Y, nodes[2].Y, "同层节点不能叠在一起")
-	require.Equal(t, float64(480), nodes[3].X)
+	// 竖向：入口在最上，同层（b、c）左右并排、整层居中；d 在下一层；回边 d→b 不能让 b 重排。
+	require.Equal(t, float64(40), nodes[0].Y)
+	require.Equal(t, float64(180), nodes[1].Y)
+	require.Equal(t, float64(180), nodes[2].Y)
+	require.NotEqual(t, nodes[1].X, nodes[2].X, "同层节点不能叠在一起")
+	require.Equal(t, float64(320), nodes[3].Y)
 }
 
 func TestWorkflowToolsExposeSchema(t *testing.T) {
