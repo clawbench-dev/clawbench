@@ -32,7 +32,6 @@ describe('transport annotation rendered copy', () => {
     expect(t('proxy.tunnelConnectedButNoResponse')).toBe('隧道已连接（HTTP/2），但所有端口的服务均未响应')
     expect(t('portForward.tunnelReconnected')).toBe('隧道已重连（HTTP/2）')
     expect(t('portForward.tunnelDisconnected')).toBe('隧道未连接（HTTP/2），端口映射将无法使用')
-    expect(t('proxy.toast.tunnelStillDisconnected')).toBe('隧道仍未连接（HTTP/2）')
   })
 
   it('appends （SSH） mid-sentence in zh', () => {
@@ -55,7 +54,6 @@ describe('transport annotation rendered copy', () => {
       const t = render(locale, '')
       for (const key of [
         'proxy.tunnelDisconnected', 'proxy.tunnelConnectedButNoResponse', 'proxy.backgroundTip',
-        'proxy.toast.tunnelRecovered', 'proxy.toast.tunnelConnectedNoResponse', 'proxy.toast.tunnelStillDisconnected',
         'portForward.tunnelDegraded', 'portForward.tunnelDisconnected', 'portForward.tunnelReconnected',
       ]) {
         const text = t(key)

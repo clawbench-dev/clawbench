@@ -339,8 +339,8 @@ func (t SkillWriteTool) patch(env Env, want string, args skillWriteArgs) Result 
 	}
 
 	if err := env.confirmChange(toolSkillWriteName, "修改技能",
-		fmt.Sprintf("技能「%s」\n旧：%s\n新：%s",
-			skillNameForModel(s), clipText(oldStr, 120), clipText(newStr, 120))); err != nil {
+		fmt.Sprintf("技能「%s」\n\n旧：\n\n%s\n\n新：\n\n%s",
+			skillNameForModel(s), clipText(oldStr, confirmDetailMaxRunes), clipText(newStr, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "修改技能未获用户确认：" + err.Error(), IsError: true}
 	}
 
@@ -419,7 +419,7 @@ func (t SkillWriteTool) create(env Env, want string, args skillWriteArgs) Result
 		return Result{Text: fmt.Sprintf("a skill named %q already exists at %s.", want, path), IsError: true}
 	}
 	if err := env.confirmChange(toolSkillWriteName, "新建技能",
-		fmt.Sprintf("技能「%s」\n简介：%s\n正文：%s", want, desc, clipText(body, 200))); err != nil {
+		fmt.Sprintf("技能「%s」\n\n简介：%s\n\n正文：\n\n%s", want, desc, clipText(body, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "新建技能未获用户确认：" + err.Error(), IsError: true}
 	}
 	if why := writeSkillFile(path, content, t.Writer, want); why != "" {

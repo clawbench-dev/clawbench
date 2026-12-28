@@ -1,0 +1,520 @@
+{
+  "cases": [
+    {
+      "name": "card_basic",
+      "text": "前文\n```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```\n后文",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 7,
+          "end": 53,
+          "raw": "```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```",
+          "content": "{\"card\":\"todo\",\"data\":{\"id\":1}}",
+          "name": "todo",
+          "valid": true,
+          "data": {
+            "id": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_basic",
+      "text": "a\n```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"hi\"}}\n```\nb",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 2,
+          "end": 86,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"hi\"}}\n```",
+          "content": "{\"schedule\":\"group-mention\",\"data\":{\"targets\":[\"A\"],\"text\":\"hi\"}}",
+          "name": "group-mention",
+          "valid": true,
+          "data": {
+            "targets": [
+              "A"
+            ],
+            "text": "hi"
+          }
+        }
+      ]
+    },
+    {
+      "name": "no_data",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 43,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "cross_language_card_as_schedule",
+      "text": "```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "cross_language_schedule_as_card",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-card",
+      "want": []
+    },
+    {
+      "name": "mixed_key_invalid",
+      "text": "```cb-card\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 0,
+          "end": 39,
+          "raw": "```cb-card\n{\"schedule\":\"group-end\"}\n```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "extra_field_invalid",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\",\"title\":\"x\"}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 55,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\",\"title\":\"x\"}\n```",
+          "content": "{\"schedule\":\"group-end\",\"title\":\"x\"}",
+          "name": "group-end",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "data_array_invalid",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\",\"data\":[1]}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 54,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\",\"data\":[1]}\n```",
+          "content": "{\"schedule\":\"group-end\",\"data\":[1]}",
+          "name": "group-end",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "data_null_invalid",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\",\"data\":null}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 55,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\",\"data\":null}\n```",
+          "content": "{\"schedule\":\"group-end\",\"data\":null}",
+          "name": "group-end",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "name_number_invalid",
+      "text": "```cb-schedule\n{\"schedule\":7,\"data\":{}}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 43,
+          "raw": "```cb-schedule\n{\"schedule\":7,\"data\":{}}\n```",
+          "content": "{\"schedule\":7,\"data\":{}}",
+          "name": "",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "name_empty_invalid",
+      "text": "```cb-schedule\n{\"schedule\":\"\",\"data\":{}}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 44,
+          "raw": "```cb-schedule\n{\"schedule\":\"\",\"data\":{}}\n```",
+          "content": "{\"schedule\":\"\",\"data\":{}}",
+          "name": "",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "array_top_invalid",
+      "text": "```cb-schedule\n[1]\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 22,
+          "raw": "```cb-schedule\n[1]\n```",
+          "content": "[1]",
+          "name": "",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "malformed_salvages_name",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\"\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 42,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\"\n```",
+          "content": "{\"schedule\":\"group-end\"",
+          "name": "group-end",
+          "valid": false,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "tilde_fence",
+      "text": "~~~cb-schedule\n{\"schedule\":\"group-end\"}\n~~~",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 43,
+          "raw": "~~~cb-schedule\n{\"schedule\":\"group-end\"}\n~~~",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "four_backticks",
+      "text": "````cb-schedule\n{\"schedule\":\"group-end\"}\n````",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 45,
+          "raw": "````cb-schedule\n{\"schedule\":\"group-end\"}\n````",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "info_extra_word",
+      "text": "```cb-schedule x\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 45,
+          "raw": "```cb-schedule x\n{\"schedule\":\"group-end\"}\n```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "case_insensitive",
+      "text": "```CB-Schedule\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 43,
+          "raw": "```CB-Schedule\n{\"schedule\":\"group-end\"}\n```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "wrong_language_word",
+      "text": "```cb-schedulex\n{\"schedule\":\"group-end\"}\n```",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "inline_code_span",
+      "text": "```cb-schedule x```\n{}",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "three_space_indent",
+      "text": "   ```cb-schedule\n   {\"schedule\":\"group-end\"}\n   ```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 52,
+          "raw": "   ```cb-schedule\n   {\"schedule\":\"group-end\"}\n   ```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "list_item_opens",
+      "text": "- ```cb-schedule\n  {\"schedule\":\"group-end\"}\n  ```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 49,
+          "raw": "- ```cb-schedule\n  {\"schedule\":\"group-end\"}\n  ```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "blockquote_not_read",
+      "text": "\u003e ```cb-schedule\n\u003e {\"schedule\":\"group-end\"}\n\u003e ```",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "indented_code_not_read",
+      "text": "    ```cb-schedule\n    {\"schedule\":\"group-end\"}\n    ```",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "nested_in_other_fence",
+      "text": "````markdown\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\n````",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "unclosed_runs_to_end",
+      "text": "```cb-schedule\n{\"schedule\":\"group-end\"}",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 39,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\"}",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    },
+    {
+      "name": "crlf_lines",
+      "text": "a\r\n```cb-card\r\n{\"card\":\"todo\",\"data\":{}}\r\n```\r\nb",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 3,
+          "end": 46,
+          "raw": "```cb-card\r\n{\"card\":\"todo\",\"data\":{}}\r\n```\r",
+          "content": "{\"card\":\"todo\",\"data\":{}}",
+          "name": "todo",
+          "valid": true,
+          "data": {}
+        }
+      ]
+    },
+    {
+      "name": "two_blocks",
+      "text": "a\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\nb\n```cb-schedule\n{\"schedule\":\"other\",\"data\":{}}\n```\nc",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 2,
+          "end": 45,
+          "raw": "```cb-schedule\n{\"schedule\":\"group-end\"}\n```",
+          "content": "{\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        },
+        {
+          "start": 48,
+          "end": 97,
+          "raw": "```cb-schedule\n{\"schedule\":\"other\",\"data\":{}}\n```",
+          "content": "{\"schedule\":\"other\",\"data\":{}}",
+          "name": "other",
+          "valid": true,
+          "data": {}
+        }
+      ]
+    },
+    {
+      "name": "empty_text",
+      "text": "",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "no_fence",
+      "text": "just text cb-schedule",
+      "language": "cb-schedule",
+      "want": []
+    },
+    {
+      "name": "name_whitespace_trimmed",
+      "text": "```cb-card\n{\"card\":\"  todo  \",\"data\":{}}\n```",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 0,
+          "end": 44,
+          "raw": "```cb-card\n{\"card\":\"  todo  \",\"data\":{}}\n```",
+          "content": "{\"card\":\"  todo  \",\"data\":{}}",
+          "name": "todo",
+          "valid": true,
+          "data": {}
+        }
+      ]
+    },
+    {
+      "name": "data_empty_object",
+      "text": "```cb-card\n{\"card\":\"todo\",\"data\":{}}\n```",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 0,
+          "end": 40,
+          "raw": "```cb-card\n{\"card\":\"todo\",\"data\":{}}\n```",
+          "content": "{\"card\":\"todo\",\"data\":{}}",
+          "name": "todo",
+          "valid": true,
+          "data": {}
+        }
+      ]
+    },
+    {
+      "name": "data_with_nested",
+      "text": "```cb-card\n{\"card\":\"handoff\",\"data\":{\"to\":\"n2\",\"items\":[1,2]}}\n```",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 0,
+          "end": 66,
+          "raw": "```cb-card\n{\"card\":\"handoff\",\"data\":{\"to\":\"n2\",\"items\":[1,2]}}\n```",
+          "content": "{\"card\":\"handoff\",\"data\":{\"to\":\"n2\",\"items\":[1,2]}}",
+          "name": "handoff",
+          "valid": true,
+          "data": {
+            "to": "n2",
+            "items": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "backtick_in_info",
+      "text": "```cb-card x`y\n{\"card\":\"todo\"}\n```",
+      "language": "cb-card",
+      "want": []
+    },
+    {
+      "name": "closing_longer_fence",
+      "text": "```cb-card\n{\"card\":\"todo\",\"data\":{}}\n````\n",
+      "language": "cb-card",
+      "want": [
+        {
+          "start": 0,
+          "end": 41,
+          "raw": "```cb-card\n{\"card\":\"todo\",\"data\":{}}\n````",
+          "content": "{\"card\":\"todo\",\"data\":{}}",
+          "name": "todo",
+          "valid": true,
+          "data": {}
+        }
+      ]
+    },
+    {
+      "name": "content_outdent_list",
+      "text": "- ```cb-schedule\n    {\"schedule\":\"group-end\"}\n  ```",
+      "language": "cb-schedule",
+      "want": [
+        {
+          "start": 0,
+          "end": 51,
+          "raw": "- ```cb-schedule\n    {\"schedule\":\"group-end\"}\n  ```",
+          "content": "  {\"schedule\":\"group-end\"}",
+          "name": "group-end",
+          "valid": true,
+          "data": null
+        }
+      ]
+    }
+  ],
+  "replaceCases": [
+    {
+      "name": "replace_group_end",
+      "text": "a\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\nb\n```cb-schedule\n{\"schedule\":\"other\"}\n```\nc",
+      "language": "cb-schedule",
+      "hitName": "group-end",
+      "replacement": "X",
+      "want": "a\nX\nb\n```cb-schedule\n{\"schedule\":\"other\"}\n```\nc"
+    },
+    {
+      "name": "replace_none",
+      "text": "a\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\nb",
+      "language": "cb-schedule",
+      "hitName": "missing",
+      "replacement": "X",
+      "want": "a\n```cb-schedule\n{\"schedule\":\"group-end\"}\n```\nb"
+    },
+    {
+      "name": "replace_all",
+      "text": "```cb-card\n{\"card\":\"todo\"}\n```\nmid\n```cb-card\n{\"card\":\"todo\"}\n```",
+      "language": "cb-card",
+      "hitName": "todo",
+      "replacement": "[CARD]",
+      "want": "[CARD]\nmid\n[CARD]"
+    },
+    {
+      "name": "replace_uppercase_fence",
+      "text": "a\n```CB-SCHEDULE\n{\"schedule\":\"group-end\"}\n```\nb",
+      "language": "cb-schedule",
+      "hitName": "group-end",
+      "replacement": "X",
+      "want": "a\nX\nb"
+    }
+  ]
+}

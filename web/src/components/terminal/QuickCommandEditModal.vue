@@ -28,7 +28,7 @@
         <span>{{ t('terminal.commandAutoExecute') }}</span>
       </label>
       <div v-if="form.auto_execute && hasExistingAutoExec" class="form-hint">{{ t('terminal.autoExecuteWarning') }}</div>
-      <label class="form-checkbox">
+      <label class="form-checkbox" :title="t('terminal.commandProjectOnlyHint')">
         <input type="checkbox" v-model="form.project_only" />
         <span>{{ t('terminal.commandProjectOnly') }}</span>
       </label>

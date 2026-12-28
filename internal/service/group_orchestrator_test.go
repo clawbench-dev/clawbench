@@ -97,9 +97,9 @@ func TestGroupOrchestrator_SequentialRouting(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: route to A then B (sequential).
-			`<clawbench-mention targets="A,B">请分别表态</clawbench-mention>`,
+			gm("请分别表态", "A", "B"),
 			// Round 2: end with a summary after the end tag.
-			`讨论充分。<clawbench-group-end/> 结论：A 与 B 一致。`,
+			"讨论充分。" + gEnd + " 结论：A 与 B 一致。",
 		},
 		mA: {"A 的观点"},
 		mB: {"B 的观点"},
@@ -170,7 +170,7 @@ func TestGroupOrchestrator_MemberSeesPriorSameRoundSpeech(t *testing.T) {
 	mB, _ := AddGroupMember(project, groupID, "claude", "agent-b", "B")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A,B">请分别表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请分别表态", "A", "B"), gEnd + " 结束"},
 		mA:     {"A_UNIQUE_SPEECH"},
 		mB:     {"B 的观点"},
 	}
@@ -217,7 +217,7 @@ func TestGroupOrchestrator_ToolAndThinkingNotInjected(t *testing.T) {
 	// The host routes to B then ends (a scripted host avoids looping rounds,
 	// which would advance B's cursor past A's row).
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="B">请 B 表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请 B 表态", "B"), gEnd + " 结束"},
 		mB:     {"B 的观点"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -272,7 +272,7 @@ func TestGroupOrchestrator_CancelReachesMemberTurns(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				assistantText("<clawbench-mention targets=\"A\">请发言</clawbench-mention>"), nil, false, "", turn.MemberRowID)
+				assistantText(gm("请发言", "A")), nil, false, "", turn.MemberRowID)
 			return groupMemberResult{}
 		}
 		// Simulate a long member turn that observes the cancel.
@@ -317,8 +317,8 @@ func TestGroupOrchestrator_SpeechCapSummary(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A"> 请发言`, // route (no end)
-			`结论：到此为止。`,                            // summary turn (cap reached)
+			gm("请发言", "A"), // route (no end)
+			`结论：到此为止。`,     // summary turn (cap reached)
 		},
 		mA: {"A 发言"},
 	}
@@ -369,7 +369,7 @@ func TestGroupOrchestrator_SpeechCapCountsMembersOnly(t *testing.T) {
 	// The host keeps routing to A every round (never ends on its own); without
 	// the cap this would loop forever.
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请发言</clawbench-mention>`},
+		hostID: {gm("请发言", "A")},
 		mA:     {"A 发言"},
 		mB:     {"B 发言"},
 	}
@@ -428,9 +428,9 @@ func TestGroupOrchestrator_HostNeverRoutesToItself(t *testing.T) {
 		hostID: {
 			// The host names ITSELF first — must be dropped, then the round
 			// continues to a real member in the next host turn.
-			`<clawbench-mention targets="Codebuddy">我先补充一句</clawbench-mention>`,
-			`<clawbench-mention targets="A">请你表态</clawbench-mention>`,
-			`讨论充分。<clawbench-group-end/> 结论：到此为止。`,
+			gm("我先补充一句", "Codebuddy"),
+			gm("请你表态", "A"),
+			"讨论充分。" + gEnd + " 结论：到此为止。",
 		},
 		mA: {"A 的观点"},
 	}
@@ -512,7 +512,7 @@ func TestGroupTurn_FinalizesOrphanStreamingRow(t *testing.T) {
 			}
 			orphanID = id
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 		}
 		return groupMemberResult{}
 	}
@@ -567,7 +567,7 @@ func TestGroupOrchestrator_FailedMemberDoesNotAdvanceCursor(t *testing.T) {
 
 	// Host routes to A; A's turn FAILS (no message written, Err set).
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`},
+		hostID: {gm("请表态", "A")},
 	}
 	runner, _ := newScriptedRunner(t, groupID, project, script)
 	baseRunner := runner
@@ -683,8 +683,8 @@ func TestGroupOrchestrator_SuccessfulMemberAdvancesCursor(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">请表态</clawbench-mention>`,
-			`<clawbench-group-end/> 讨论结束`,
+			gm("请表态", "A"),
+			gEnd + " 讨论结束",
 		},
 		mA: {"我的观点"},
 	}
@@ -735,7 +735,7 @@ func TestGroupTurn_MarksMembersRunningForSweep(t *testing.T) {
 		}
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				assistantText("<clawbench-mention targets=\"A\">请表态</clawbench-mention>"), nil, false, "", hostID)
+				assistantText(gm("请表态", "A")), nil, false, "", hostID)
 			return groupMemberResult{}
 		}
 		_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
@@ -773,7 +773,7 @@ func TestGroupTurn_ClearsMemberSweepStateAfterTurn(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				assistantText("<clawbench-mention targets=\"A\">请表态</clawbench-mention>"), nil, false, "", hostID)
+				assistantText(gm("请表态", "A")), nil, false, "", hostID)
 			return groupMemberResult{}
 		}
 		_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
@@ -816,13 +816,13 @@ func TestGroupOrchestrator_FallbackRotates(t *testing.T) {
 	runner, order := newScriptedRunner(t, groupID, project, map[string][]string{
 		hostID: {
 			"(no routing tag at all)",
-			"<clawbench-mention targets=\"A\">请 A 表态</clawbench-mention>",
+			gm("请 A 表态", "A"),
 			"(no routing tag at all)",
-			"<clawbench-mention targets=\"A\">请 A 表态</clawbench-mention>",
+			gm("请 A 表态", "A"),
 			"(no routing tag at all)",
-			"<clawbench-mention targets=\"A\">请 A 表态</clawbench-mention>",
+			gm("请 A 表态", "A"),
 			"(no routing tag at all)",
-			"<clawbench-group-end/> 讨论结束",
+			gEnd + " 讨论结束",
 		},
 		mA: {"A 的观点", "A 的观点", "A 的观点"},
 	})
@@ -872,7 +872,7 @@ func TestGroupOrchestrator_FallbackMemberGetsMemberSystemPrompt(t *testing.T) {
 
 	// The host never routes → every member turn is a round-robin fallback.
 	script := map[string][]string{
-		hostID: {"(no routing tag at all)", "(no routing tag at all)", "<clawbench-group-end/> 结束"},
+		hostID: {"(no routing tag at all)", "(no routing tag at all)", gEnd + " 结束"},
 		mA:     {"A 的观点"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -1012,7 +1012,7 @@ func TestGroupOrchestrator_CancelledMemberDoesNotAdvanceCursor(t *testing.T) {
 
 	// Host routes to A; A's turn is CANCELLED (CancelReason set, Err empty).
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`},
+		hostID: {gm("请表态", "A")},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
@@ -1066,7 +1066,7 @@ func TestGroupOrchestrator_CursorUsesPreSpeechHighWater(t *testing.T) {
 	var concurrentRowID int64
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请表态", "A"), gEnd + " 结束"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
@@ -1203,11 +1203,11 @@ func TestGroupOrchestrator_SuccessfulHostResetsFailureStreak(t *testing.T) {
 				return groupMemberResult{Err: "transient 2"}
 			case 2:
 				_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-					assistantText("<clawbench-mention targets=\"A\">请 A 表态</clawbench-mention>"), nil, false, "", hostID)
+					assistantText(gm("请 A 表态", "A")), nil, false, "", hostID)
 				return groupMemberResult{}
 			default:
 				_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-					`{"blocks":[{"type":"text","text":"<clawbench-group-end/> 结束"}]}`, nil, false, "", hostID)
+					"{\"blocks\":[{\"type\":\"text\",\"text\":\"```cb-schedule\\n{\\\"schedule\\\":\\\"group-end\\\"}\\n```\n结束\"}]}", nil, false, "", hostID)
 				return groupMemberResult{}
 			}
 		}
@@ -1245,7 +1245,7 @@ func TestGroupOrchestrator_BccOnlyToTarget(t *testing.T) {
 	mB, _ := AddGroupMember(project, groupID, "claude", "agent-b", "B")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A,B"> 请分别表态</clawbench-mention><clawbench-mention targets="A" private>SECRET_FOR_A</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm(" 请分别表态", "A", "B") + gmPriv("SECRET_FOR_A", "A"), gEnd + " 结束"},
 		mA:     {"A 发言"},
 		mB:     {"B 发言"},
 	}
@@ -1291,7 +1291,7 @@ func TestGroupOrchestrator_BccToUnnamedReachesNobody(t *testing.T) {
 
 	// Only A is named, but the note is addressed to B (and C, who is not a member).
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A"> 表态</clawbench-mention><clawbench-mention targets="B,C" private>不该有人收到</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm(" 表态", "A") + gmPriv("不该有人收到", "B", "C"), gEnd + " 结束"},
 		mA:     {"A 发言"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -1329,7 +1329,7 @@ func TestGroupOrchestrator_MemberPromptCarriesGroupRole(t *testing.T) {
 	mA, _ := AddGroupMember(project, groupID, "claude", "agent-a", "A")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请表态", "A"), gEnd + " 结束"},
 		mA:     {"A 发言"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -1347,7 +1347,7 @@ func TestGroupOrchestrator_MemberPromptCarriesGroupRole(t *testing.T) {
 	if !strings.Contains(aPrompt, "群聊成员") || !strings.Contains(aPrompt, "不是主持人") {
 		t.Fatalf("member prompt must state the participant role; got %q", aPrompt)
 	}
-	if !strings.Contains(aPrompt, "不要") || !strings.Contains(aPrompt, "clawbench-mention") {
+	if !strings.Contains(aPrompt, "不要") || !strings.Contains(aPrompt, "group-mention") {
 		t.Fatalf("member prompt must forbid emitting routing tags; got %q", aPrompt)
 	}
 	// The host's routing list must NOT be handed to a member.
@@ -1373,7 +1373,7 @@ func TestGroupOrchestrator_UserTargetStopsRound(t *testing.T) {
 	mB, _ := AddGroupMember(project, groupID, "claude", "agent-b", "B")
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A,User,B">依次发言</clawbench-mention>`},
+		hostID: {gm("依次发言", "A", "User", "B")},
 		mA:     {"A 发言"},
 		mB:     {"B 发言（不应发生）"},
 	}
@@ -1436,7 +1436,7 @@ func TestGroupOrchestrator_ParallelUserRunsMembersConcurrently(t *testing.T) {
 	order := &[]string{}
 	prompts := map[string]string{}
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A,B,User" mode="parallel">同时表态</clawbench-mention>`},
+		hostID: {gmPar("同时表态", "A", "B", "User")},
 		mA:     {"A 的观点"},
 		mB:     {"B 的观点"},
 	}
@@ -1522,12 +1522,12 @@ func TestGroupOrchestrator_PendingBccDeliveredNextRound(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// Round 1: note B, but only name A.
-			`<clawbench-mention targets="A"> A 先说 </clawbench-mention><clawbench-mention targets="B" private>B 的词是西瓜</clawbench-mention>`,
+			gm(" A 先说 ", "A") + gmPriv("B 的词是西瓜", "B"),
 			// Round 2: now name B (no end tag: an end tag short-circuits the
 			// round BEFORE targets run, so B would never speak).
-			`<clawbench-mention targets="B">B 请发言</clawbench-mention>`,
+			gm("B 请发言", "B"),
 			// Round 3: end.
-			`讨论充分。<clawbench-group-end/> 结论。`,
+			"讨论充分。" + gEnd + " 结论。",
 		},
 		mA: {"A 发言"},
 		mB: {"B 发言"},
@@ -1603,8 +1603,7 @@ func TestGroupOrchestrator_UserPrivateNoteStoredAndDelivered(t *testing.T) {
 
 	// The user names B (by ROW ID) and attaches a private note — the exact text
 	// the frontend serializes from a member card with a note.
-	userMsg := `<clawbench-mention targets="` + mB + `"></clawbench-mention>` +
-		` <clawbench-mention targets="` + mB + `" private>你的词是西瓜</clawbench-mention> 你先说`
+	userMsg := (gm("", mB) + " " + gmPriv("你的词是西瓜", mB) + " 你先说")
 	_ = runGroupTurnForTest(t, o, project, userMsg, nil)
 
 	if !strings.Contains(bPrompt, "你的词是西瓜") {
@@ -1646,8 +1645,7 @@ func TestGroupOrchestrator_UserPrivateNoteDeferred(t *testing.T) {
 	o.runTurn, _ = newScriptedRunner(t, groupID, project, script)
 
 	// Name A, note B: A speaks, B's note waits for B's next turn.
-	userMsg := `<clawbench-mention targets="` + mA + `"></clawbench-mention>` +
-		` <clawbench-mention targets="` + mB + `" private>留给 B 的词</clawbench-mention>`
+	userMsg := (gm("", mA) + " " + gmPriv("留给 B 的词", mB))
 	_ = runGroupTurnForTest(t, o, project, userMsg, nil)
 
 	got := pendingBccForTarget(groupID, "B")
@@ -1680,8 +1678,7 @@ func TestGroupOrchestrator_UserPrivateNoteNotInjectedToUser(t *testing.T) {
 
 	// A note the user addressed to themselves ("User") is dropped: the reader
 	// reads their own note in the UI card, never through an injected prompt.
-	userMsg := `<clawbench-mention targets="` + mA + `"></clawbench-mention>` +
-		` <clawbench-mention targets="User" private>给自己的</clawbench-mention>`
+	userMsg := gmPriv("给自己的", "User")
 	_ = runGroupTurnForTest(t, o, project, userMsg, nil)
 
 	if left := pendingBccForTarget(groupID, groupUserTarget()); len(left) != 0 {
@@ -1708,7 +1705,7 @@ func TestGroupOrchestrator_ImageOnlyUserMessageReachesHostPrompt(t *testing.T) {
 	}
 
 	script := map[string][]string{
-		hostID: {`<clawbench-group-end/> 收到图片。`},
+		hostID: {gEnd + " 收到图片。"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	var hostPrompt string
@@ -1763,8 +1760,8 @@ func TestGroupOrchestrator_NewHostDrivesNextTurn(t *testing.T) {
 	// the MEMBER prompt (it may no longer route).
 	script := map[string][]string{
 		newHostID: {
-			`<clawbench-mention targets="Host,B">请分别补充</clawbench-mention>`,
-			`<clawbench-group-end/> 结论已定。`,
+			gm("请分别补充", "Host", "B"),
+			gEnd + " 结论已定。",
 		},
 		oldHostID: {`（原主持人以成员身份发言）`},
 		thirdID:   {`B 的补充`},
@@ -1821,7 +1818,7 @@ func TestGroupOrchestrator_AbnormalMemberTurnIsNotClean(t *testing.T) {
 	before := GetMemberCursor(mA)
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`},
+		hostID: {gm("请表态", "A")},
 	}
 	baseRunner, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
@@ -1917,7 +1914,7 @@ func TestGroupOrchestrator_OneCleanSpeechKeepsTheTurnClean(t *testing.T) {
 	runner := func(_ context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, err := AddChatMessageWithAgent(project, "codebuddy", gid, "assistant",
-				`{"blocks":[{"type":"text","text":"<clawbench-mention targets=\"A\">做</clawbench-mention>"}]}`,
+				"{\"blocks\":[{\"type\":\"text\",\"text\":\"```cb-schedule\\n{\\\"schedule\\\":\\\"group-mention\\\",\\\"data\\\":{\\\"targets\\\":[\\\"A\\\"],\\\"text\\\":\\\"做\\\"}}\\n```\"}]}",
 				nil, false, "", turn.MemberRowID)
 			require.NoError(t, err)
 			return groupMemberResult{}

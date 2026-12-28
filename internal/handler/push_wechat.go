@@ -146,7 +146,7 @@ func ServeWeChatStatus(w http.ResponseWriter, r *http.Request) {
 		"bot_id":     cfg.WeChat.BotID,
 		"user_id":    cfg.WeChat.UserID,
 		"base_url":   cfg.WeChat.BaseURL,
-		"state":      conn.State,
+		jsonKeyState: conn.State,
 		"last_error": conn.LastError,
 	})
 }

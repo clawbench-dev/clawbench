@@ -499,15 +499,20 @@ func TestOpenOwnerSessionOverridesSessionForOwnerLookup(t *testing.T) {
 	}
 }
 
-func TestTimelineSession(t *testing.T) {
-	previous := timelineResolver.Load()
-	t.Cleanup(func() { timelineResolver.Store(previous) })
-	timelineResolver.Store(nil)
-	if got := TimelineSession("member"); got != "member" {
-		t.Fatalf("without a resolver a session is its own timeline, got %q", got)
+// A card opened outside every turn is not closed by the turn that happens to be
+// running, even though the owner lookup would name one.
+func TestOpenNoOwnerIgnoresRunningTurn(t *testing.T) {
+	r := NewRegistry()
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+	SetOwnerLookup(func(string) string { return "turn-A" })
+
+	if _, _, err := r.Open(OpenRequest{SessionID: "s", CardID: "c1", Tag: "confirm", OwnerSessionID: "s", NoOwner: true}); err != nil {
+		t.Fatal(err)
 	}
-	SetTimelineResolver(func(id string) string { return "lead-of-" + id })
-	if got := TimelineSession("member"); got != "lead-of-member" {
-		t.Fatalf("resolver ignored, got %q", got)
+	if n := r.CancelByOwner("turn-A"); n != 0 {
+		t.Fatalf("CancelByOwner(turn-A) = %d, want 0", n)
+	}
+	if got := r.PendingBySession("s"); len(got) != 1 {
+		t.Fatalf("card should still be pending, got %+v", got)
 	}
 }

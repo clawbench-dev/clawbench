@@ -1446,6 +1446,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.NotificationsDDL); err != nil {
 		return fmt.Errorf("failed to create notifications table: %w", err)
 	}
+	if _, err := store.WriteExec(dbschema.TodosDDL); err != nil {
+		return fmt.Errorf("failed to create todos table: %w", err)
+	}
 	// notifications.subject_id: the ONE subject identity column. The per-kind
 	// columns this replaced (session_id / task_id / forge_item_key /
 	// meeting_token / mail_message_id) are migrated into it and dropped here;
@@ -1533,6 +1536,30 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
 		return fmt.Errorf("failed to create workflows source index: %w", err)
+	}
+	// workflow_run_nodes.origin：这一行是怎么来的（空 = 引擎正常执行；"rerun" =
+	// 用户点交接卡「从节点重跑」时引擎手工补的那一行）。时间线靠它认出重跑的起点，
+	// 不再靠图结构去猜。老库没有这一列，补上。
+	{
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_run_nodes') WHERE name='origin'").Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflow_run_nodes ADD COLUMN origin TEXT NOT NULL DEFAULT ''"); err != nil {
+				return fmt.Errorf("failed to add workflow_run_nodes.origin column: %w", err)
+			}
+		}
+	}
+	// workflow_runs.unattended：运行级「无人值守」开关。老库没有这一列；老运行
+	// 一律按 0（交互式）处理，定时触发的那些在首次读取时按 trigger 兜底（见
+	// Run.Unattended 的注释）。
+	{
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='unattended'").Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflow_runs ADD COLUMN unattended INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return fmt.Errorf("failed to add workflow_runs.unattended column: %w", err)
+			}
+		}
 	}
 	// forge_sync_state split the single `watermark` column into one cursor per
 	// item type. The split is what stops the PR half of a sync (which cannot be
@@ -2627,6 +2654,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create agents harness index: %w", err)
 	}
 
+	// Migrate: harnesses.tool_budgets — the per-turn tool budget set moved from
+	// the agent to the harness (see model.ToolBudgets). The column is in
+	// dbschema.HarnessesDDL for fresh installs; an existing data dir gets it
+	// here.
+	var hasHarnessToolBudgets int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('harnesses') WHERE name='tool_budgets'").Scan(&hasHarnessToolBudgets)
+	if hasHarnessToolBudgets == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE harnesses ADD COLUMN tool_budgets TEXT NOT NULL DEFAULT '{}'`); err != nil {
+			return fmt.Errorf("failed to add tool_budgets column to harnesses: %w", err)
+		}
+	}
+
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
 	var hasAgentSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source'").Scan(&hasAgentSource)
@@ -2845,6 +2884,13 @@ var retiredColumns = []retiredColumn{
 	// (the default agent created for each harness removes the need to keep
 	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
+	// todos: the "which conversation recorded this" columns were never used
+	// (the feature shipped without a reader) and are gone from the DDL. Dropped
+	// unconditionally — no data migration, the values were only ever a link to
+	// the source session and the feature is not released.
+	{"todos", "source_session_id"},
+	{"todos", "source_message_id"},
+	{"todos", "source_agent_id"},
 }
 
 func dropRetiredColumns() error {
@@ -4401,7 +4447,7 @@ func migrateConnectionDevicesDropNetwork() error {
 		var copyCols []string
 		for _, c := range []string{
 			"id", "name", "kind", "platform", "capabilities", "credential_hash", "local_id",
-			"generation", "revoked", "last_seen_at", "created_at", "updated_at",
+			"name_customized", "generation", "revoked", "last_seen_at", "created_at", "updated_at",
 		} {
 			if oldCols[c] {
 				copyCols = append(copyCols, c)
@@ -4426,6 +4472,13 @@ func migrateConnectionDevicesDropNetwork() error {
 			"ALTER TABLE connection_devices ADD COLUMN local_id TEXT NOT NULL DEFAULT ''",
 		); err != nil {
 			return fmt.Errorf("failed to add connection_devices.local_id column: %w", err)
+		}
+	}
+	if !oldCols["name_customized"] {
+		if _, err := store.WriteExec(
+			"ALTER TABLE connection_devices ADD COLUMN name_customized INTEGER NOT NULL DEFAULT 0",
+		); err != nil {
+			return fmt.Errorf("failed to add connection_devices.name_customized column: %w", err)
 		}
 	}
 	return nil

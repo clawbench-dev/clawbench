@@ -131,7 +131,7 @@ func TestDescribeBranches(t *testing.T) {
 	// 局域网扫描读体失败。
 	assert.Equal(t, "", describeLanScan(bodyErrorReq(http.MethodPost, "/api/proxy/lan-scan")))
 	assert.Contains(t, describeLanScan(jsonReq(http.MethodPost, "/api/proxy/lan-scan", `{"where":"client","cidr":"10.0.0.0/24"}`)), "10.0.0.0/24")
-	assert.Contains(t, describeLanScan(jsonReq(http.MethodPost, "/api/proxy/lan-scan", `{}`)), "它自己的网段")
+	assert.Contains(t, describeLanScan(jsonReq(http.MethodPost, "/api/proxy/lan-scan", `{}`)), "它的所有网卡所在网段")
 
 	// 邮件发送坏 JSON 返回空。
 	assert.Empty(t, describeMailSend(jsonReq(http.MethodPost, "/api/mail/send", `{bad`)))

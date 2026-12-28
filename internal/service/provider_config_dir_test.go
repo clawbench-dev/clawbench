@@ -244,7 +244,7 @@ func TestApplyProviderConfigDir_ClaudeNeedsNoModels(t *testing.T) {
 func TestEnsureProviderConfigDir_LinksUserDataExceptOwnedFile(t *testing.T) {
 	home := setupConfigDirTest(t)
 
-	userKimi := filepath.Join(home, ".kimi")
+	userKimi := filepath.Join(home, ".kimi-code")
 	require.NoError(t, os.MkdirAll(filepath.Join(userKimi, "sessions"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(userKimi, "credentials"), []byte("token"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(userKimi, "config.toml"), []byte("user-own"), 0o600))
@@ -350,7 +350,7 @@ func TestBuildProviderEnvForAgent_UsesConfigDirWriter(t *testing.T) {
 // make the spawn log claim a channel that is not in use.
 func TestBuildProviderEnvForAgent_SecretInFileSkipsEnvVar(t *testing.T) {
 	home := setupConfigDirTest(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".kimi"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".kimi-code"), 0o755))
 
 	origDataDir := model.DataDir
 	model.DataDir = filepath.Join(home, ".clawbench")
@@ -442,7 +442,7 @@ func TestConfigDirFacts_ComeFromTheBackendRegistration(t *testing.T) {
 	}{
 		// Each of these declares UserConfigDir + ConfigDirRender in its own
 		// registration; nothing in internal/service knows their names.
-		{backend: "kimi", userDir: ".kimi", fileName: "config.toml"},
+		{backend: "kimi", userDir: ".kimi-code", fileName: "config.toml"},
 		// Declared as a slash-separated relative path; callers join it onto the
 		// home directory with filepath.Join, which normalizes the separator.
 		{backend: "pi", userDir: ".pi/agent", fileName: "models.json"},

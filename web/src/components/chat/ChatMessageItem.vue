@@ -9,6 +9,22 @@
       <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
       <span class="chat-system-text">{{ msg.content }}</span>
     </div>
+    <!-- 工作流节点这一轮的提示词（source=workflow_prompt）：折成一行系统样式的
+         细条，点开在模态框里用和聊天气泡同一套渲染看全文。库里它仍是一条普通
+         用户消息——模型要当用户输入读它，内置专家也要重放它。 -->
+    <button
+      v-else-if="isWorkflowPrompt"
+      type="button"
+      class="chat-system-row chat-system-row--prompt"
+      data-action="workflow-prompt-open"
+      :title="t('chat.message.promptDetailHint')"
+      :aria-label="t('chat.message.promptDetailHint')"
+      @click="promptDetailOpen = true"
+    >
+      <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
+      <span class="chat-system-text">{{ t('chat.message.promptDetailRow', { count: promptCharCount }) }}</span>
+      <ChevronRight class="chat-system-chevron" :size="12" aria-hidden="true" />
+    </button>
     <template v-else>
     <!-- Speaker attribution: who produced this assistant message. In a group
          the speaker is the member whose row id is `msg.agentId`, resolved via
@@ -44,7 +60,7 @@
       </template>
       <RealAgentNameTag class="msg-speaker-real" :agent-name="speaker.agentName" :display-name="speaker.name" />
       <!-- Auto-cruise completion badge: this speaker declared the goal met
-           (<clawbench-goal-satisfied/>) in this message. A per-message fact, so
+           (the goal-satisfied block) in this message. A per-message fact, so
            it stays on the history bubble permanently (the vote tally resets each
            confirmation round, but the bubble is already-persisted content). -->
       <span v-if="groupRouting.goalSatisfied" class="msg-goal-satisfied" :title="t('group.goalSatisfied')">
@@ -97,13 +113,14 @@
         :active="active"
         :readOnly="readOnly"
         :isGroupSession="isGroupSession"
+        :hideSessionActions="hideSessionActions"
         :role="msg.role"
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
+        @open-session="$emit('open-session', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
-        @workflow-confirm-submitted="$emit('workflow-confirm-submitted', $event)"
         @render-flush="$emit('render-flush')"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
@@ -232,7 +249,7 @@
              reply. Gated like the rest of the meta bar, and skipped for queued
              bubbles which have no settled content yet. -->
         <button
-          v-if="!readOnly && !msg.streaming && quotableText"
+          v-if="!readOnly && !msg.streaming && quotableText && (!hideSessionActions || allowQuote)"
           class="chat-action-btn"
           data-action="quote-message"
           :title="t('quoteBar.quoteMessage')"
@@ -332,8 +349,9 @@
                carried as injected background rather than copied rows, so the
                member-row ids on the group timeline never reach the new session.
                Rewind stays hidden — truncating a group timeline would leave every
-               member's seen_cursor pointing past deleted rows. -->
-          <button v-if="!readOnly && !msg.streaming && !hideSessionActions" class="chat-action-btn" :class="{ 'is-forking': isForking }" :disabled="isForking" @click="$emit('fork-from-message', msg)" :title="isForking ? t('chat.busy.forking') : t('chat.actions.forkSession')">
+               member's seen_cursor pointing past deleted rows.
+               allowFork 单独放行分叉（工作流节点视图就是一条普通单聊，回退仍藏）。 -->
+          <button v-if="!readOnly && !msg.streaming && (!hideSessionActions || allowFork)" class="chat-action-btn" :class="{ 'is-forking': isForking }" :disabled="isForking" @click="$emit('fork-from-message', msg)" :title="isForking ? t('chat.busy.forking') : t('chat.actions.forkSession')">
             <LoadingIndicator v-if="isForking" size="sm" inline />
             <Split v-else :size="14" />
           </button>
@@ -380,14 +398,50 @@
       @file-open="handleOpenFilePayload"
       @back="handleFileDiffsBack"
     />
+
+    <!-- 提示词详情：正文直接平铺渲染后的 Markdown（不套气泡壳），和气泡里
+         同一套 ContentBlocks 管线；外层 .markdown-body 复用全局排版。 -->
+    <PromptDetailModal
+      v-if="isWorkflowPrompt"
+      :open="promptDetailOpen"
+      :text="promptDetailText"
+      @close="promptDetailOpen = false"
+    >
+      <div class="prompt-detail-md markdown-body">
+        <ContentBlocks
+          v-if="msg.blocks"
+          :blocks="msg.blocks"
+          :msgId="msg.id"
+          :msgIndex="0"
+          :sessionId="sessionId"
+          :expandedTools="expandedTools"
+          :blockTasks="blockTasks"
+          :streaming="false"
+          :startedAt="msg.createdAt"
+          :renderTextBlock="renderTextBlock"
+          :formatToolInput="formatToolInput"
+          :toolCallSummary="toolCallSummary"
+          :truncate="truncate"
+          :getAgentBackend="getAgentBackend"
+          :getAgentName="getAgentName"
+          :getAgentAvatar="getAgentAvatar"
+          :staticBlockCache="staticBlockCache"
+          :active="true"
+          :readOnly="true"
+          :isGroupSession="isGroupSession"
+          :hideSessionActions="true"
+          @render-flush="$emit('render-flush')"
+        />
+      </div>
+    </PromptDetailModal>
   </div>
 </template>
 
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { delegateLabel } from '@/components/delegate/message'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock, Network } from 'lucide-vue-next'
+ import { delegateLabel } from '@/components/delegate/message'
+ import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, ChevronRight, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock, Network } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
@@ -415,6 +469,7 @@ import { copyElementAsImage } from '@/utils/blockImageCopy'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RealAgentNameTag from '@/components/common/RealAgentNameTag.vue'
+import PromptDetailModal from './PromptDetailModal.vue'
 
 const { t } = useI18n()
 
@@ -435,6 +490,11 @@ const props = defineProps({
    *  execution record does not have. The rest of the bar (summary toggle,
    *  speak, copy, details) stays useful there. */
   hideSessionActions: { type: Boolean, default: false },
+  /** 工作流节点视图：引用消息放行（回退仍按 hideSessionActions 隐藏）。 */
+  allowQuote: { type: Boolean, default: false },
+  /** 工作流节点视图：分叉单独放行（基于某个节点的会话接着干别的），回退仍按
+   *  hideSessionActions 隐藏。 */
+  allowFork: { type: Boolean, default: false },
   /** Group-chat session. Fork IS offered here (the source history is injected
    *  as background instead of copied rows); rewind is not, because truncating a
    *  shared timeline would leave every member's seen_cursor pointing past
@@ -486,7 +546,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config', 'workflow-confirm-submitted'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'open-session', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config'])
 
 
 // Speaker for this message (null for user messages and headerless hosts).
@@ -516,7 +576,7 @@ const canOpenAgentConfig = computed(() => !props.readOnly && !!speaker.value?.ag
 const canUseLocalActions = computed(() => !props.readOnly || props.allowLocalActions)
 
 // Group-chat mention parsing. In BOTH modes an agent's speech may carry
-// <clawbench-mention> tags: host mode's routing, free mode's @-relay. A USER
+// group-mention blocks: host mode's routing, free mode's @-relay. A USER
 // message carries them too — the user's @ cards serialize to the same tags on
 // send, including `private` ones (密送). The tags are rendered inline as @name
 // chips by renderMentionChips; this parse feeds the private-note card, and (for
@@ -598,15 +658,15 @@ const msgText = computed(() => {
 // single chat's reply that merely DISCUSSES the tag syntax must not be
 // truncated by a literal (unclosed) tag in its prose (regression, msg 58879).
 //
-// Single chat still removes the engine markers — self-closing, content-free
-// tags the AI was instructed to emit (auto-cruise completion, workflow route,
-// entry-clarification done). They are never part of the reply's prose, so
-// stripping them loses nothing (and they must not be read aloud/copied/quoted).
-// stripEngineTags only matches those exact tag names; mention-like prose is
-// untouched, so 58879 cannot recur.
+// Single chat still removes the engine status blocks — content-free
+// cb-schedule blocks the AI was instructed to emit (auto-cruise completion,
+// workflow route, entry-clarification done). They are never part of the
+// reply's prose, so stripping them loses nothing (and they must not be read
+// aloud/copied/quoted). stripEngineTags only drops those exact block names;
+// group-mention blocks and prose are untouched, so 58879 cannot recur.
 const speakableText = computed(() => {
   if (props.isGroupSession) return stripGroupProtocolTags(msgText.value)
-  // 单聊/工作流：把引擎标记都抹掉（完成信号、路由标签、入口澄清的结束标记）。
+  // 单聊/工作流：把引擎调度块都抹掉（完成信号、路由块、入口澄清的结束块）。
   // 这些是给引擎看的，不该被读出来、复制走或出现在无障碍名字里。
   return stripEngineTags(msgText.value)
 })
@@ -647,6 +707,19 @@ const copyableUserText = computed(() => {
   if (props.msg?.role !== 'user') return ''
   return extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || '')
 })
+
+/** 这一条是工作流节点这一轮的提示词（库里仍是 role=user，只是带 source 标签）。 */
+const isWorkflowPrompt = computed(
+  () => props.msg?.role === 'user' && props.msg?.source === 'workflow_prompt',
+)
+/** 提示词原文：行上的字数与模态框里的复制都用它，和气泡看到的是同一段文本。 */
+const promptDetailText = computed(() =>
+  extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || ''),
+)
+const promptDetailOpen = ref(false)
+
+/** 折叠行上的字数：按码点算（一个汉字 / 一个 emoji 都是 1），不按 UTF-16 长度。 */
+const promptCharCount = computed(() => Array.from(promptDetailText.value).length)
 
 /**
  * This turn's consumption, rendered inside the bubble.
@@ -765,9 +838,10 @@ function onQuoteDragStart(e) {
     return
   }
   const id = Number(props.msg?.id)
+  // 归属跟随消息自己的会话（聚合视图里是节点会话），与点击引用同一条规则。
   const payload = buildMessageQuote(
     text,
-    { id: identity.currentSessionId.value, title: identity.currentSessionTitle.value },
+    { id: sessionId.value || identity.currentSessionId.value, title: identity.currentSessionTitle.value },
     Number.isFinite(id) && id > 0 ? id : undefined,
   )
   if (!startQuoteDrag(e, payload)) e.preventDefault()
@@ -817,7 +891,9 @@ const chatSession = inject('chatSession', {})
 
 const { renderTextBlock, toolCallSummary, formatToolInput, truncate, hasImagesInContent } = chatRender
 const { getAgentBackend, getAgentName, getAgentAvatar } = chatSession
-const sessionId = computed(() => chatSession.sessionId?.() || '')
+// 聚合视图（工作流运行）里的消息来自各自的节点会话，消息自己带着 sessionId；
+// 卡片作答 / 工具详情必须回到消息所属的会话，不能用外层当前会话（运行会话）。
+const sessionId = computed(() => props.msg?.sessionId || chatSession.sessionId?.() || '')
 
 // Private-note (密送) card bodies render through the SAME markdown pipeline as
 // the bubble body, so an agent that formats its note (bold, lists, inline code,
@@ -1404,11 +1480,9 @@ onBeforeUnmount(() => {
 }
 
 /* ── Leaked form/XML control wrapping guard ──
-   A malformed <clawbench-ask-question> payload (e.g. an <option> without a <question>)
-   fails isValidAskContent, so detectAskQuestion() reports not-found and the raw
-   XML is NOT stripped — it falls through to markdown, where marked passes the
-   tags through and DOMPurify keeps them. Those become REAL form elements in the
-   bubble.
+   Model prose (or old data) can contain raw form markup such as an <option>
+   without a <select>; marked passes it through and DOMPurify keeps it, so it
+   becomes a REAL form element in the bubble.
 
    The problem: the UA stylesheet gives <option> `white-space: nowrap` (and
    <select> `pre`). With no way to wrap, one long option label lays out as a
@@ -1990,5 +2064,46 @@ onBeforeUnmount(() => {
 
 .chat-system-text {
   min-width: 0;
+}
+
+/* 可点的提示词行：仍是系统样式的那条细条，多一个箭头表示能点开看全文。 */
+.chat-system-row--prompt {
+  border: none;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-snug);
+  cursor: pointer;
+}
+
+.chat-system-row--prompt:hover {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.chat-system-chevron {
+  flex-shrink: 0;
+  opacity: var(--opacity-hover, 0.7);
+}
+
+/* 模态框里的提示词正文：平铺渲染后的 Markdown，不套气泡壳（没有底色、没有
+   气泡圆角、也没有用户气泡那套白字）。复用全局 .markdown-body 的排版，只去掉
+   它作为页面根节点的那套几何（max-width / 居中 / 内边距 / 自己的滚动）。 */
+.prompt-detail-md {
+  max-width: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  flex: none;
+  min-height: 0;
+  color: var(--text-primary);
+}
+
+.prompt-detail-md > :first-child {
+  margin-top: 0;
+}
+
+.prompt-detail-md > :last-child {
+  margin-bottom: 0;
 }
 </style>

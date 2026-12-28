@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -29,6 +31,11 @@ type engine struct {
 
 	// cancel / execute 是接缝：生产走 service 的会话入口，测试可以换假实现。
 	execute func(ctx context.Context, st nodeStart) nodeOutcome
+
+	// unattended 是「这次运行此刻是不是无人值守」的现取值（运行中可随时切换，
+	// 见 service.SetRunUnattended）：不能把启动那一刻的值缓存进 engine，否则
+	// 运行中切了模式，调度循环后面几处判定还按旧值走。
+	unattended func() bool
 
 	// 并发上限（规格 9.7 默认 3）。测试可以直接改。
 	concurrency int
@@ -68,8 +75,30 @@ func newEngine(run *Run, projectPath, runSessionID string) *engine {
 	for _, n := range run.Snapshot.Nodes {
 		e.nodeByID[n.ID] = n
 	}
-	e.execute = e.executeNode
+	e.execute = e.runAgentNode
+	e.unattended = func() bool { return currentRunUnattended(run) }
 	return e
+}
+
+// unattendedNow 返回这次运行此刻是不是无人值守（运行中切换立即生效）。
+//
+// 测试可以直接换 e.unattended；生产走 currentRunUnattended（内存现取值）。
+func (e *engine) unattendedNow(run *Run) bool {
+	if e.unattended != nil {
+		return e.unattended()
+	}
+	return currentRunUnattended(run)
+}
+
+// modeRun 返回一份「模式取此刻值」的 *Run 副本（给 needsHandoffConfirm /
+// appendNoAskNote 这类只读 run.Unattended 的纯函数用）。
+func (e *engine) modeRun(run *Run) *Run {
+	if run == nil {
+		return nil
+	}
+	c := *run
+	c.Unattended = e.unattendedNow(run)
+	return &c
 }
 
 // runResult 是调度循环的结局（落库前的中间态）。
@@ -118,7 +147,7 @@ func (e *engine) bindState(run *Run) *runState {
 }
 
 // resetPending 补齐账本：全新运行时全部置 pending；继续时保留已有结论
-// （规格 9.6 只重跑 pending/interrupted/stale，已成功/已跳过的不能重跑）。
+// （规格 9.6 只重跑 pending/interrupted，已成功/已跳过的不能重跑）。
 func (e *engine) resetPending(state *runState) {
 	for _, id := range e.idx.nodeID {
 		if _, ok := state.NodeStatuses[id]; !ok || state.NodeStatuses[id] == "" {
@@ -178,19 +207,12 @@ func (e *engine) stepIdle(ctx context.Context, run *Run, state *runState) (runRe
 // 停在等待上的节点（已经 drain 完在跑的）。
 func (e *engine) stopResult(state *runState) runResult {
 	for _, id := range e.idx.nodeID {
-		switch state.NodeStatuses[id] {
-		case NodeWaitingInput:
+		if state.NodeStatuses[id] == NodeWaitingInput {
 			return runResult{status: RunWaitingInput}
-		case NodeWaitingApproval:
-			return runResult{status: RunWaitingApproval}
 		}
 	}
 	if e.terminal != nil {
 		// 调度期间已定下的终态（循环超限等）：收尾不改它。
-		return *e.terminal
-	}
-	// 走到这里说明调度因为终态停了（例如循环超限），按账本重新判一次结局。
-	if e.terminal != nil {
 		return *e.terminal
 	}
 	if res, end := e.tryEnd(state); end {
@@ -218,23 +240,54 @@ type nodeJob struct {
 func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID string) {
 	n := e.nodeByID[nodeID]
 	iter := state.Rounds[nodeID]
+	// 从节点重跑重置过的节点：这次启动把它消费掉（就绪判定回到常规口径）。
+	delete(state.Rerun, nodeID)
 
-	e.streamStepStart(run, n)
+	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
+	// 提问 / 重启后继续 = 同一次；循环回边、自动重试 = 新的一次）。
+	d := e.decideLaunch(state, nodeID)
 
-	row, err := e.startNodeRow(n, iter, state)
-	if err != nil {
-		// 连节点记录都写不进去：这一步算失败，按失败出边处理。
-		slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
-		go func() {
-			e.jobs <- nodeJob{
-				n: n, iter: iter, finished: true,
-				out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error()},
+	var row *RunNode
+	if d.row != nil {
+		// 同一次执行的延续：复用那一条节点记录，不另起一行、不再写「第 N 步」
+		// 分隔行（那条在首次启动时已经写过了）。
+		ok, rerr := resumeRunNode(d.row.ID, d.row.ExecSeq)
+		if rerr == nil && ok {
+			row = d.row
+			row.Status = NodeRunning
+			row.FinishedAt = ""
+			state.NodeStatuses[nodeID] = NodeRunning
+		} else {
+			slog.Warn("workflow: resume node row failed, starting fresh",
+				"run", e.runID, "node", nodeID, "row", d.row.ID, "err", rerr)
+			d = launchDecision{}
+		}
+	}
+	if row == nil {
+		e.streamStepStart(run, n)
+		var err error
+		row, err = e.startNodeRow(n, iter, state)
+		if err == nil && d.sessionID != "" {
+			// 从节点重跑的下游：新记录挂上原来的会话（沿用原会话说）。
+			if uerr := setRunNodeSession(row.ID, row.ExecSeq, d.sessionID, 0); uerr != nil {
+				slog.Warn("workflow: attach previous session to rerun row failed", "node_row", row.ID, "err", uerr)
 			}
-		}()
-		return
+			row.SessionID = d.sessionID
+		}
+		if err != nil {
+			// 连节点记录都写不进去：这一步算失败，按失败出边处理。
+			slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
+			go func() {
+				e.jobs <- nodeJob{
+					n: n, iter: iter, finished: true,
+					out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error()},
+				}
+			}()
+			return
+		}
 	}
 
-	prompt, perr := e.buildNodePrompt(run, n, state)
+	prompt, perr := e.nodePromptFor(run, n, state, d)
 	if perr != nil {
 		// 变量引用不存在：直接失败，不静默替换。
 		go func() {
@@ -245,6 +298,9 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		}()
 		return
 	}
+	// 人工补充是「喂给这一次启动」的一次性输入：拼进提示词后就没有了，下一次
+	// 执行（循环下一轮）不该再读到它。
+	delete(run.State.Manual, n.ID)
 	if err := updateRunNodePrompt(row.ID, row.ExecSeq, prompt); err != nil {
 		slog.Warn("workflow: write node prompt failed", "node_row", row.ID, "err", err)
 	}
@@ -260,9 +316,16 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		WorkflowName: run.WorkflowName,
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
-		// 旧入口澄清节点在定时触发时仍然不进入交互等待（没人回答）。
-		Interactive: n.AllowQuestion && (!n.Clarify || run.Trigger != TriggerCron),
-		AutoApprove: run.Snapshot.AutoApprove,
+		// 这次执行要接着用的节点会话（空 = 新开一条）。
+		NodeSessionID: d.sessionID,
+		// 交互模式下节点提问就会停下来等人；无人值守不问。
+		Interactive: !e.unattendedNow(run),
+		// AskAllowed 是「这个节点这一轮能不能提问」：运行级交互 AND 节点开关。
+		// 与 Interactive 分开：Interactive 决定执行模式（取消原因、错误本地化等），
+		// 节点开关只决定提问算不算等待。
+		AskAllowed:  !e.unattendedNow(run) && nodeAllowsQuestion(n),
+		Unattended:  e.unattendedNow(run),
+		AutoApprove: run.Snapshot.AutoApprove || e.unattendedNow(run),
 	}
 	e.running[nodeID] = row
 	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
@@ -357,11 +420,6 @@ func (e *engine) limit() int {
 
 // finishNode 在写回成功后更新账本、判定出边。
 func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *RunNode, out nodeOutcome) (bool, runResult, bool) {
-	// 路由标签在写回之后统一解析：执行器不一定替我们做（测试的假执行器就不做），
-	// 真实执行器的产出里标签也还在（cleanNodeOutput 只删正文、不改 Output）。
-	if len(out.Routes) == 0 && out.Output != "" {
-		out.Routes = parseRoutes(out.Output)
-	}
 	state.NodeStatuses[n.ID] = out.Status
 	state.Rounds[n.ID] = iter
 	// 提问卡片：模型提问时节点停在这里，等人回答（规格 9.5）。
@@ -369,18 +427,44 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 		return true, e.enterAskCard(run, state, n, row, out), false
 	}
 
-	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
-	if out.Status == NodeSucceeded && n.Confirm.Enabled {
-		return true, e.enterConfirm(run, state, n, row, out), false
-	}
-
 	switch out.Status {
 	case NodeSucceeded, NodeFailed:
 		e.countNode(state, n.ID)
 	}
 
+	// 交接卡（handoff）：这一步的产出就是卡里的交接内容，走向就是卡里的 routes
+	// （一个数组，可一次命中多条线）。节点开着「交接前问我」且是交互式时，停在
+	// 「等你回答」等用户点「提交到下一步」；否则自动算已提交、直接往下走。
+	//
+	// 终点节点（没有出边）没有「下一步」可交接：它照样被要求写交接卡（产出用
+	// 卡里的内容），但不等用户点——开关只管「要往下一步走」的节点。
+	hasNext := hasOutbound(e.idx, n.ID)
+	if out.Status == NodeSucceeded {
+		if out.Handoff != nil {
+			out.Output = out.Handoff.Content
+			out.Routes = filterHandoffRoutes(e.routeLabels(n.ID), out.Handoff.Routes)
+			if row != nil {
+				if _, err := writeExec(
+					`UPDATE workflow_run_nodes SET output = ? WHERE id = ? AND exec_seq = ?`,
+					out.Output, row.ID, row.ExecSeq,
+				); err != nil {
+					slog.Warn("workflow: write handoff output failed", "node_row", row.ID, "err", err)
+				}
+			}
+			if hasNext && needsHandoffConfirm(e.modeRun(run), n) {
+				return true, e.enterHandoffWait(run, state, n, row, out), false
+			}
+			// 自动提交：卡片标成已提交，直接往下走。
+			settleHandoffCard(out.Handoff)
+		} else if !e.unattendedNow(run) && hasNext {
+			// 交互式下模型没写交接卡：说明还没聊完，节点停在「等你回答」等用户继续说
+			// （不催、不判失败）。
+			return true, e.enterHandoffWait(run, state, n, row, out), false
+		}
+	}
+
 	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论。
-	if !hasOutbound(e.idx, n.ID) {
+	if !hasNext {
 		e.persistProgress(run, state)
 		return false, runResult{}, false
 	}
@@ -427,8 +511,12 @@ func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, 
 		update = `UPDATE workflow_run_nodes SET status = 'failed', error = ? WHERE id = ? AND exec_seq = ?`
 		errMsg = gerr.Msg
 	}
-	if _, err := writeExec(update, errMsg, row.ID, row.ExecSeq); err != nil {
-		slog.Warn("workflow: annotate node error failed", "err", err)
+	// row 为 nil 时（SubmitHandoff 从等待态直接判边）没有可改写的记录行：
+	// 交给调用方按 node 最新一条记录处理，这里不碰库。
+	if row != nil {
+		if _, err := writeExec(update, errMsg, row.ID, row.ExecSeq); err != nil {
+			slog.Warn("workflow: annotate node error failed", "err", err)
+		}
 	}
 	e.countNode(state, n.ID)
 	e.sys(run, gerr.Msg)
@@ -443,21 +531,39 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 	state.Verdicts[edge.ID] = true
 	state.EdgeCounts[edge.ID]++
 
-	// 回边：超过 maxLoops → 运行失败。
+	// 回边（收口环的那条边）：超过 maxLoops → 运行失败。上限只认回边：环里的
+	// 前行边也计在 EdgeCounts 里，但用户配在回边上的循环上限不该被前行边的
+	// 默认 3 次抢先撞上。
 	if e.idx.isBackEdge(edge) {
 		if state.EdgeCounts[edge.ID] > edge.MaxLoops {
 			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, edge.MaxLoops)
 			e.sys(run, msg)
 			return &GraphError{Status: 0, Msg: msg, Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
 		}
-		// 回边激活：目标轮次 +1、状态回 pending。
+	}
+
+	// 环里的边（含回边）走通时激活目标：轮次 +1、状态回 pending。沿着环每走
+	// 一圈，环上的每个节点都要重新进入，不只是收口边指向的那一个（下一轮
+	// 的入口节点跑完才会把后面的节点重新激活）。
+	if e.idx.isCycleEdge(edge) {
 		state.Rounds[edge.To]++
+		state.NodeStatuses[edge.To] = NodePending
+	}
+
+	// 跳过不是终态（规格 8.3）：一条边走通了，目标若还停在 skipped
+	// （上一轮分支没选中被跳掉的），必须重新激活回 pending，否则
+	// pickReady 永远不选它，流程会带着「已跳过」直接收尾。
+	reentered := state.NodeStatuses[edge.To] == NodeSkipped
+	if reentered {
 		state.NodeStatuses[edge.To] = NodePending
 	}
 
 	to, ok := e.nodeByID[edge.To]
 	if ok {
 		e.streamEdgeTaken(run, from, edge, to)
+		if reentered {
+			e.streamReentered(run, to)
+		}
 	}
 	return nil
 }
@@ -524,6 +630,26 @@ func (e *engine) markSkippable(state *runState) bool {
 //   - 有 skipped 上游 → 跳过；
 //   - 只有环边还没判定（轮次 0 的循环入口）→ 先不跳，等回边判定。
 func (e *engine) shouldSkip(state *runState, view map[string]nodeView, id string) bool {
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
+		anyTaken := false
+		for _, edge := range e.idx.in[id] {
+			if e.idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
+				continue
+			}
+			src := view[edge.From]
+			if src.status == NodeSkipped {
+				return true
+			}
+			if !src.status.IsSettled() {
+				continue
+			}
+			if state.Verdicts[edge.ID] {
+				anyTaken = true
+			}
+		}
+		return !anyTaken
+	}
 	for _, edge := range e.idx.in[id] {
 		src := view[edge.From]
 		if src.status == NodeSkipped {
@@ -578,14 +704,20 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 		return true
 	}
 	round := state.Rounds[id]
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：这一轮沿前行边重新激活，而且只看**这一波重跑**
+		// 的上游（RerunWave）——别的上游是上一轮的结果，不能让它在重跑的上游
+		// 跑完之前就提前就绪。
+		return e.rerunReady(id, view, state)
+	}
 	for _, edge := range e.idx.in[id] {
-		isBack := e.idx.isBackEdge(edge)
-		// 第 0 轮的回边属于未来的循环（validateGraph 保证至少一个无入边的
-		// 入口节点，所以这一轮不需要它）；第 N 轮只等把它送回来的回边。
-		if round == 0 && isBack {
+		isCycle := e.idx.isCycleEdge(edge)
+		// 第 0 轮不等的环边属于未来的循环（validateGraph 保证至少一个无入边的
+		// 入口节点，所以这一轮不需要它）；第 N 轮只等把它送回来的环边。
+		if round == 0 && isCycle {
 			continue
 		}
-		if round > 0 && !isBack {
+		if round > 0 && !isCycle {
 			continue
 		}
 		src := view[edge.From]
@@ -600,6 +732,29 @@ func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runS
 		}
 	}
 	return false
+}
+
+// rerunReady 是 Rerun 节点（被「从节点重跑」重置、还没启动）的就绪判定：
+// 只等来自 RerunWave（这波重跑的起点 + 被重置的下游）的前行入边，全部结束且
+// 至少走通一条才就绪。不在这一波里的上游已经成功、判定还在，不参与等待。
+func (e *engine) rerunReady(id string, view map[string]nodeView, state *runState) bool {
+	anyTaken := false
+	for _, edge := range e.idx.in[id] {
+		if e.idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
+			continue
+		}
+		src := view[edge.From]
+		if src.status == NodeSkipped {
+			return false
+		}
+		if !src.status.IsSettled() {
+			return false
+		}
+		if state.Verdicts[edge.ID] {
+			anyTaken = true
+		}
+	}
+	return anyTaken
 }
 
 // canActivateIn 报告节点是否还有机会被激活（决定它会不会被跳过）。
@@ -624,11 +779,24 @@ func canActivateIn(idx *graphIndex, id string, state *runState) bool {
 		return true
 	}
 	round := state.Rounds[id]
+	if state.Rerun[id] {
+		// 从节点重跑重置过的节点：只看这一波重跑的上游的前行入边（见 rerunReady）。
+		for _, edge := range idx.in[id] {
+			if idx.isCycleEdge(edge) || !state.RerunWave[edge.From] {
+				continue
+			}
+			taken, judged := state.Verdicts[edge.ID]
+			if taken || !judged {
+				return true
+			}
+		}
+		return false
+	}
 	for _, edge := range idx.in[id] {
-		if round == 0 && idx.isBackEdge(edge) {
+		if round == 0 && idx.isCycleEdge(edge) {
 			continue
 		}
-		if round > 0 && !idx.isBackEdge(edge) {
+		if round > 0 && !idx.isCycleEdge(edge) {
 			continue
 		}
 		taken, judged := state.Verdicts[edge.ID]
@@ -649,9 +817,16 @@ func (e *engine) streamSkippedNode(id string) {
 }
 
 // skipNode 把节点标 skipped（跳过仍可被后续回边重新激活）。
+//
+// 一并清掉这个节点的「重跑 / 续跑 / 人工补充」标记：它们描述的是**这一次**
+// 待启动的上下文，节点既然被跳过（这一轮不跑），留着会让它之后被回边重新
+// 激活时仍按重跑口径判就绪（永远不就绪、被当成落选），或错用重跑的短提示词。
 func (e *engine) skipNode(state *runState, id string) {
 	state.NodeStatuses[id] = NodeSkipped
 	e.countNode(state, id)
+	delete(state.Rerun, id)
+	delete(state.Resume, id)
+	delete(state.Manual, id)
 	for _, edge := range e.idx.out[id] {
 		if _, ok := state.Verdicts[edge.ID]; !ok {
 			state.Verdicts[edge.ID] = false
@@ -765,11 +940,15 @@ func (e *engine) buildPrompt(run *Run, n Node, state *runState) (string, error) 
 		}
 	}
 	return resolvePrompt(n.Prompt, varResolver{
-		idx:      e.idx,
-		input:    run.Input,
-		outputs:  outputs,
-		incoming: incoming,
-		manual:   run.Manual[n.ID],
+		idx:         e.idx,
+		input:       run.Input,
+		outputs:     outputs,
+		incoming:    incoming,
+		manual:      run.State.Manual[n.ID],
+		round:       state.Rounds[n.ID] + 1,
+		trigger:     run.Trigger,
+		projectPath: e.projectPath,
+		now:         clockNow(),
 	})
 }
 
@@ -782,8 +961,134 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 	if err != nil {
 		return "", err
 	}
-	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
-	return prompt, nil
+	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
+	return appendNoAskNote(prompt, e.modeRun(run), n), nil
+}
+
+// noAskNoteFor 返回这个节点这一轮该追加的「不要提问」说明（空 = 允许提问）。
+//
+// 两种来源：本次运行无人值守（最高约束，压过节点开关），或节点自己的
+// 「允许提问」开关关着（只在交互式运行下才需要看它）。
+func noAskNoteFor(run *Run, n Node) string {
+	if run != nil && run.Unattended {
+		return unattendedNote
+	}
+	if !nodeAllowsQuestion(n) {
+		return nodeNoAskNote
+	}
+	return ""
+}
+
+// unattendedNote 是无人值守模式追加给模型的一句要求。
+//
+// 无人值守时没人能回答提问卡片，引擎也不会把提问识别成等待；与其让卡片画出来
+// 没人答，不如直接要求模型别问、按最合理的假设继续（与群聊无人值守同一口径）。
+const unattendedNote = "本次运行是无人值守模式：" + service.UnattendedNoAskNote
+
+// nodeNoAskNote 是交互式运行里「允许提问」关掉的节点追加的一句要求。
+const nodeNoAskNote = "这个步骤不允许向用户提问：" + service.UnattendedNoAskNote
+
+// appendNoAskNote 在不能提问的节点提示词末尾追加说明（已写过的不重复追加）。
+func appendNoAskNote(prompt string, run *Run, n Node) string {
+	note := noAskNoteFor(run, n)
+	if note == "" || strings.Contains(prompt, note) {
+		return prompt
+	}
+	if prompt == "" {
+		return note
+	}
+	return prompt + "\n\n" + note
+}
+
+// resumeOpening 是短提示词的开头一句（按续跑原因取）。
+//
+// 三种都是「同一次执行的延续」：用户回答了提问、用户看了交接内容后接着聊
+// （不点交接卡）、服务重启后点了继续。任务书已经在模型那边的上下文里，
+// 所以只给一句开头。
+func resumeOpening(reason string) string {
+	switch reason {
+	case "answer":
+		return "继续这一步。用户已回答你的提问，回答如下："
+	case "chat":
+		return "继续这一步。用户看了你的产出后接着说（按它改，改完再交出一张交接卡）："
+	case "rerun":
+		return "上游的交接内容变了（见下面的「人工补充」），请在原有成果基础上更新这一步，改完交出一张新的交接卡："
+	default:
+		return "请从刚才中断的位置继续执行。"
+	}
+}
+
+// buildResumePrompt 是「接回同一次执行」时发的短提示词。
+//
+// 模型的后端会话（external_session_id）还在，任务书已经在它的上下文里，
+// 这里只发：一句开头 + 人工补充 + 交接卡说明。交接卡说明必须照旧追加——
+// 不追加的话模型下一轮不再写交接卡，这一步就交不出去。
+func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
+	prompt := resumeOpening(reason)
+	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
+		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
+	}
+	prompt = injectHandoffNote(prompt, e.routeLabels(n.ID))
+	return appendNoAskNote(prompt, e.modeRun(run), n)
+}
+
+// launchDecision 描述这次启动的「会话归属」：接回哪条节点会话、发哪种提示词。
+//
+// 一次节点执行 = 一条普通会话。只有两种情况是「同一次执行的延续」：用户回答
+// 了提问、服务重启后点了继续 —— 它们沿用那条记录上的会话，发的也是短提示
+// 词（任务书已经在模型上下文里）。其余（首次、循环回边、自动失败
+// 重试）都是全新的一次执行、全新的一条会话，必须重拼完整任务书。
+type launchDecision struct {
+	// sessionID 这次要接回的节点会话（空 = 新开一条）。
+	sessionID string
+	// resumeReason 空 = 发完整任务书；"answer" / "restart" = 发短提示词。
+	resumeReason string
+	// row 是续跑时复用的那条节点记录（nil = 新开一条）。
+	row *RunNode
+}
+
+// decideLaunch 判定这次启动是「接回同一次执行」还是「新的一次执行」。
+//
+// 标记会被消费掉（delete），下一次启动就回到完整任务书。复用不了原会话
+// （会话被清理、或它的后端会话 id 已经没了 → 续不上）时退回完整任务书。
+func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
+	reason := state.Resume[nodeID]
+	delete(state.Resume, nodeID)
+	if reason == "" {
+		return launchDecision{}
+	}
+	row, err := latestNodeWithSession(e.runID, nodeID)
+	if err != nil || row == nil || row.SessionID == "" || !nodeSessionAlive(row.SessionID) {
+		return launchDecision{}
+	}
+	if store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID) {
+		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
+		return launchDecision{}
+	}
+	if reason == "rerun" {
+		// 从节点重跑的下游：这是新的一轮（新记录行），但沿用原来的会话。
+		// 原记录已经成功，不能复用（resumeRunNode 只认未结束的行）。
+		return launchDecision{sessionID: row.SessionID, resumeReason: reason}
+	}
+	return launchDecision{sessionID: row.SessionID, resumeReason: reason, row: row}
+}
+
+// builtinSessionCanResume 报告内置专家（进程内）的节点会话能否接着聊。
+//
+// 内置专家不落 external_session_id：它每轮从自己的 chat_history 重放上下文
+// （见 service.buildBuiltinHistory）。所以「有没有记忆」看的是这条会话里是否
+// 已经有助手回复，而不是后端会话 id。外部 CLI / ACP 仍然以 external id 为准。
+func builtinSessionCanResume(sessionID string) bool {
+	return service.GetSessionBackend(sessionID) == "builtin" && service.SessionHasAssistant(sessionID)
+}
+
+// nodePromptFor 决定这次节点启动发什么提示词：接回同一次执行时发短提示词，
+// 其余（新的一次执行）重拼完整任务书。
+func (e *engine) nodePromptFor(run *Run, n Node, state *runState, d launchDecision) (string, error) {
+	if d.resumeReason != "" {
+		return e.buildResumePrompt(run, n, d.resumeReason), nil
+	}
+	return e.buildNodePrompt(run, n, state)
 }
 
 // startNodeRow 为一次节点执行分配 exec_seq 并插入记录。
@@ -818,6 +1123,7 @@ func (e *engine) startNodeRow(n Node, iter int, state *runState) (*RunNode, erro
 		return nil, err
 	}
 	state.NodeStatuses[n.ID] = NodeRunning
+	broadcastRunUpdate(e.runID)
 	return row, nil
 }
 
@@ -886,8 +1192,7 @@ func (e *engine) currentNodeName(state *runState) string {
 		}
 	}
 	for _, id := range e.idx.nodeID {
-		s := state.NodeStatuses[id]
-		if s == NodeWaitingInput || s == NodeWaitingApproval {
+		if state.NodeStatuses[id] == NodeWaitingInput {
 			return e.nodeByID[id].Name
 		}
 	}
@@ -930,12 +1235,23 @@ func startRunClock(state *runState) {
 	}
 }
 
+// needsHandoffConfirm 报告这一步写出交接卡后要不要停下来等用户点「提交到下一步」。
+//
+// 两个条件都满足才停：这次运行是交互式（Unattended=false），且这个节点
+// 开着「交接前问我」（节点级开关，缺省关）。无人值守是最高约束，一开就
+// 压过节点开关，交接卡自动提交。
+func needsHandoffConfirm(run *Run, n Node) bool {
+	return run != nil && !run.Unattended && nodeConfirmsHandoff(n)
+}
+
 // nodeAsked 报告这一轮是否停在提问上。
 //
-// allowQuestion 的节点一直算；入口澄清只在手动运行时算——定时跑没人回答，
-// 提问会被忽略（规格 9.5.1）。
-func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
-	if n.Clarify && run != nil && run.Trigger == TriggerCron {
+// 模型真的提了问（交互模式下才会被识别成 ask 卡）才停。无人值守时
+// Interactive=false，ask 卡根本不被识别成等待，所以这里不必再看触发来源。
+// 节点自己的「允许提问」关着时也不算等待（执行器已经不会把 Asked 置真，
+// 这里是一道保险）。
+func nodeAsked(n Node, _ *Run, out nodeOutcome) bool {
+	if !nodeAllowsQuestion(n) {
 		return false
 	}
 	if out.Status == NodeWaitingInput {
@@ -944,5 +1260,5 @@ func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
 	if out.Status != NodeSucceeded || !out.Asked {
 		return false
 	}
-	return n.AllowQuestion
+	return true
 }

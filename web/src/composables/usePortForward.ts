@@ -458,8 +458,34 @@ export function usePortForward() {
     return data.ports
   }
 
+  /**
+   * Ask the server to probe the targets of mappings and report what each speaks
+   * (`{services: {<localPort>: 'http'|'https'|'ssh'|''}}`).
+   *
+   * On demand, not on every poll: a probe dials the target up to three times,
+   * so it only runs when the mappings panel opens or the user refreshes. A
+   * probe that fails is not an error here — the list just shows those ports as
+   * plain TCP. The server caches answers by target address, so calling this
+   * again is cheap until a new mapping appears; `force` re-probes everything
+   * (the refresh button), which is how a target that was down when the panel
+   * opened gets its badge once it comes up.
+   */
+  async function detectMappingServices(force = false): Promise<Record<string, string>> {
+    try {
+      const res = await apiPost<{ services?: Record<string, string> }>('/api/proxy/ports/detect-services', force ? { force: true } : {})
+      return res?.services || {}
+    } catch {
+      return {}
+    }
+  }
+
   async function loadPorts(silent = false) {
-    if (!silent) loading.value = true
+    // Only a first load (nothing on screen yet) may show the skeleton. A reload
+    // of an already-rendered list must keep the rows in place: the tunnel poll
+    // re-reads the list every few seconds while the tunnel is down, and
+    // swapping the rows for the placeholder on each round made the page flicker
+    // exactly when the tunnel was unhealthy.
+    if (!silent && ports.value.length === 0) loading.value = true
     try {
       ports.value = await fetchRegisteredPorts()
       // Clear connectingPorts when backend reports a port as active.
@@ -962,21 +988,15 @@ export function usePortForward() {
   /** 这台宿主能不能扫局域网（网页端不能：发不出裸 TCP、也读不到网卡）。 */
   const lanScanSupported = computed(() => supportsLanScan())
 
-  /** 读一遍本机可扫描的网卡；没选过网段时跟宿主的自动选择对齐。 */
+  /** 读一遍本机可扫描的网卡；已选网段不在了就清空（空串 = 扫本机所有网卡）。 */
   async function loadLanInterfaces() {
     lanInterfaces.value = await nativeListLanInterfaces()
-    if (!lanSubnet.value) {
-      const def = lanInterfaces.value.find(i => i.default)
-      if (def) lanSubnet.value = def.cidr
-    }
-    // 选中的网段没了（换了 Wi-Fi）就跟回默认那张。
     if (lanSubnet.value && !lanInterfaces.value.some(i => i.cidr === lanSubnet.value)) {
-      const def = lanInterfaces.value.find(i => i.default)
-      lanSubnet.value = def ? def.cidr : ''
+      lanSubnet.value = ''
     }
   }
 
-  /** 选中的网段（下拉）。空串表示让宿主自己挑。 */
+  /** 选中的网段（下拉）。空串表示扫这台设备的所有网卡。 */
   function setLanSubnet(cidr: string) {
     lanSubnet.value = cidr
   }
@@ -1356,12 +1376,27 @@ export function usePortForward() {
    *
    * Guarded so a double-tap (or a refresh racing the 5s recovery poll) cannot
    * stack rounds — the button's `loading` state is driven by `refreshing`.
+   *
+   * `forceDetect` re-probes every target's service instead of reusing the
+   * cached answer; only the refresh button asks for it (opening the panel
+   * reuses the cache).
    */
-  async function refreshPortForward() {
+  async function refreshPortForward(forceDetect = false) {
     if (refreshing.value) return
     refreshing.value = true
     try {
-      await checkTunnelHealth(true)
+      // Probe in parallel with the round (the list load must start right away)
+      // and paint the answer onto the rows afterwards, so a mapping the user
+      // just added gets its badge in the same refresh.
+      const [services] = await Promise.all([detectMappingServices(forceDetect), checkTunnelHealth(true)])
+      if (services && Object.keys(services).length > 0) {
+        ports.value = ports.value.map(p => {
+          const kind = services[String(p.localPort)]
+          return kind !== undefined && kind !== p.detectedProtocol
+            ? { ...p, detectedProtocol: kind }
+            : p
+        })
+      }
     } finally {
       refreshing.value = false
     }
@@ -1742,6 +1777,7 @@ export function usePortForward() {
     checkTunnelHealth,
     probeTunnelLink,
     refreshPortForward,
+    detectMappingServices,
     refreshActiveTransport,
     transportAnnotation,
     openPort,

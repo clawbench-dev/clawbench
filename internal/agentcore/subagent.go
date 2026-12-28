@@ -265,7 +265,7 @@ func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
 			report.WriteString(ev.Text)
 			t.forward(ev, env.CallID)
 
-		case EventReasoning, EventToolStart, EventToolArgs:
+		case EventReasoning, EventToolStart, EventToolArgs, EventToolArgsPartial:
 			t.forward(ev, env.CallID)
 
 		case EventToolEnd:

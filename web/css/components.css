@@ -505,9 +505,11 @@
 
 .forge-row-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-5);
     margin-top: var(--space-2);
+    min-width: 0;
     color: var(--text-muted);
     font-size: var(--font-size-sm);
 }
@@ -653,6 +655,10 @@
    The ref is the most useful field, so it is emphasised over the run details. */
 .forge-pipeline-ref {
     font-weight: var(--font-weight-medium);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .forge-pipeline-sha,
@@ -1992,7 +1998,7 @@
     .mail-empty-header,
     .mail-reader__head,
     .mail-compose__head,
-    .stats-tab-bar,
+    .panel-tab-bar:not(.panel-tab-bar--embedded),
     .terminal-tab-bar,
     .terminal-empty-header,
     .browser-header,

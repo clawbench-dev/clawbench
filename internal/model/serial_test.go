@@ -12,12 +12,14 @@ import (
 
 func TestNormalizeProtocolAndTargetKind(t *testing.T) {
 	for in, want := range map[string]string{
-		"http": ProtoHTTP, "HTTPS": ProtoHTTPS,
-		"Serial": ProtoSerial, "": ProtoHTTP, "ftp": ProtoHTTP,
+		// The retired http/https/ssh spellings and anything unknown collapse
+		// to plain TCP: what a TCP target speaks is probed, not stored.
+		"http": ProtoTCP, "HTTPS": ProtoTCP,
+		"ssh": ProtoTCP, "ftp": ProtoTCP, "": ProtoTCP,
+		"Serial": ProtoSerial, " serial ": ProtoSerial, //nolint:gocritic // 首尾空格是这条用例要测的输入
 	} {
 		assert.Equal(t, want, NormalizeProtocol(in), "input %q", in)
 	}
-	assert.Equal(t, ProtoSSH, NormalizeProtocol(" ssh "))
 	assert.Equal(t, TargetKindBridge, NormalizeTargetKind(" BRIDGE "))
 	assert.Equal(t, TargetKindLocal, NormalizeTargetKind("local"))
 	assert.Equal(t, TargetKindLocal, NormalizeTargetKind(""))

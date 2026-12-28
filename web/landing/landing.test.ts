@@ -447,9 +447,16 @@ describe('landing page', () => {
     function cards(doc: Document) {
       return Array.from(doc.querySelectorAll('a[data-asset]')).map((el) => ({
         base: el.getAttribute('data-asset') || '',
-        ext: el.getAttribute('data-ext') || 'zip',
+        // data-ext="" means "no extension" (the bridge builds are raw
+        // executables); a missing attribute still defaults to .zip.
+        ext: el.hasAttribute('data-ext')
+          ? el.getAttribute('data-ext') || ''
+          : 'zip',
         href: el.getAttribute('href') || '',
         arch: (el.textContent || '').trim(),
+        // The footer bridge links are plain text links, not download cards, so
+        // they carry no platform glyph and are skipped by the icon test.
+        inCard: !!el.closest('.dl-card'),
         icon: (el.closest('.dl-card')?.querySelector('use')?.getAttribute('href') || '').replace(
           /^#/,
           '',
@@ -473,7 +480,7 @@ describe('landing page', () => {
       const doc = dom.window.document
       const symbols = new Set(Array.from(doc.querySelectorAll('symbol')).map((el) => el.id))
 
-      for (const { base, icon } of cards(doc)) {
+      for (const { base, icon } of cards(doc).filter((c) => c.inCard)) {
         expect(symbols.has(icon), `${base} references a missing symbol "${icon}"`).toBe(true)
         expect(icon, `${base} has the wrong platform icon`).toBe(expectedIcon(base))
       }
@@ -992,17 +999,56 @@ describe('landing page', () => {
       en.window.close()
     })
 
+    it('lists the bridge downloads as a quiet footer row, in both languages', async () => {
+      // 桥接器是内网端口映射用的独立小程序，不是常用功能：所以它只在页脚
+      // 有一行小字链接，不占下载区的卡片位置——但链接本身要真的能用、跟着
+      // 版本号走，并且中英文都能读懂。
+      const tag = 'v9.9.9'
+      for (const lang of ['zh-CN', 'en-US']) {
+        const dom = boot(lang, () =>
+          Promise.resolve({ ok: true, json: () => Promise.resolve({ tag_name: tag }) }),
+        )
+        await new Promise((r) => setTimeout(r, 0))
+        const doc = dom.window.document
+        const row = doc.querySelector('footer [data-role="bridge-downloads"]') as HTMLElement
+        expect(row, lang).toBeTruthy()
+        // 在页脚，不在下载卡片区里
+        expect(row.closest('.dl-card'), lang).toBeNull()
+        const links = Array.from(row.querySelectorAll('a[data-asset]'))
+        expect(links.map((a) => a.getAttribute('data-asset')), lang).toEqual([
+          'clawbench-bridge-windows-amd64',
+          'clawbench-bridge-darwin-arm64',
+          'clawbench-bridge-darwin-amd64',
+          'clawbench-bridge-linux-amd64',
+          'clawbench-bridge-linux-arm64',
+        ])
+        for (const a of links) {
+          const href = a.getAttribute('href') || ''
+          expect(href, `${lang} ${a.getAttribute('data-asset')}`).toContain(`/${tag}/`)
+          expect(href, `${lang} ${a.getAttribute('data-asset')}`).toContain(`-${tag}`)
+        }
+        expect((row.textContent || '').trim().length, lang).toBeGreaterThan(0)
+        // 英文页不许漏中文（中文页原文本来就是中文，不查）。
+        if (lang === 'en-US') expect(row.textContent || '', lang).not.toMatch(CJK)
+        dom.window.close()
+      }
+    })
+
     it('offers exactly the artifacts release.yml publishes', () => {
       const dom = new JSDOM(html)
       const assets = cards(dom.window.document)
-      expect(assets.length).toBe(17)
+      expect(assets.length).toBe(22)
       expect(new Set(assets.map((a) => a.base)).size).toBe(assets.length)
 
       for (const { base, ext } of assets) {
         // PowerShell jobs interpolate `$env:RELEASE_TAG`, bash ones
-        // `${RELEASE_TAG}` — both are the same published filename.
+        // `${RELEASE_TAG}` — both are the same published filename. The bridge
+        // builds are raw executables published with no extension on POSIX
+        // (`data-ext=""`), so the dot is part of the suffix only when there is
+        // an extension.
+        const suffix = ext ? `\\.${ext}` : ''
         const published = new RegExp(
-          `${base}-(?:\\$\\{RELEASE_TAG\\}|\\$env:RELEASE_TAG)\\.${ext}`,
+          `${base}-(?:\\$\\{RELEASE_TAG\\}|\\$env:RELEASE_TAG)${suffix}`,
         )
         expect(releaseYml, `${base}.${ext} is not uploaded by release.yml`).toMatch(published)
       }
@@ -1038,7 +1084,7 @@ describe('landing page', () => {
       )
       await new Promise((r) => setTimeout(r, 0))
       const zhHrefs = cards(zh.window.document).map((a) => a.href)
-      expect(zhHrefs.length).toBe(17)
+      expect(zhHrefs.length).toBe(22)
       // 每一枚芯片都走镜像，不能有漏网的直连
       expect(zhHrefs.filter((h) => !h.startsWith(mirror + rawPrefix))).toEqual([])
       expect(zhHrefs).toContain(`${mirror}${rawPrefix}clawbench-desktop-windows-x64-local-${tag}.zip`)
@@ -1125,10 +1171,11 @@ describe('landing page', () => {
 
     it('keeps every package reachable in the download area', () => {
       // 手机卡曾被折叠收起来，可达性靠「展开后逐个可见」保证；现在它和桌面
-      // 卡一样直接铺开，所以整个下载区的 17 个芯片都必须在 DOM 里。
+      // 卡一样直接铺开，所以整个下载区的 17 个芯片，加上页脚那 5 个桥接器
+      // 链接，共 22 个都在 DOM 里。
       const dom = boot('zh-CN')
       const doc = dom.window.document
-      expect(doc.querySelectorAll('a[data-asset]').length).toBe(17)
+      expect(doc.querySelectorAll('a[data-asset]').length).toBe(22)
       dom.window.close()
     })
 

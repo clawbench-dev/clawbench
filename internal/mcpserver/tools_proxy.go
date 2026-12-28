@@ -36,6 +36,7 @@ type proxyPortWire struct {
 	Host       string            `json:"host"`
 	Name       string            `json:"name"`
 	Protocol   string            `json:"protocol"`
+	Detected   string            `json:"detectedProtocol"`
 	Direction  string            `json:"direction"`
 	TargetKind string            `json:"targetKind"`
 	DeviceID   string            `json:"deviceId"`
@@ -66,9 +67,10 @@ type portMappingView struct {
 	Port       int               `json:"port" jsonschema:"目标端口（正向 = 服务端拨的端口；反向 = 对端（本机客户端或桥接器）拨的端口；serial 目标没有端口，固定 0）"`
 	Host       string            `json:"host" jsonschema:"目标主机（正向 = 服务端去拨；反向 = 对端去拨；空 = 127.0.0.1）"`
 	Direction  string            `json:"direction" jsonschema:"forward = 服务端拨 host（ssh -L）；reverse = 对端拨 host（ssh -R）"`
-	TargetKind string            `json:"target_kind" jsonschema:"对端是谁：local = 本机客户端（默认）；bridge = 某台桥接器（此时 device_id 是其稳定设备 ID）。bridge 与 serial 只能是 reverse"`
+	TargetKind string            `json:"target_kind" jsonschema:"对端是谁：local = 本机客户端（默认）；bridge = 某台桥接器（此时 device_id 是其稳定设备 ID，方向不限）。只有 serial 固定为 reverse + bridge"`
 	DeviceID   string            `json:"device_id,omitempty" jsonschema:"桥接器（target_kind=bridge）的稳定设备 ID（从 list_devices 取）"`
-	Protocol   string            `json:"protocol" jsonschema:"http / https / ssh / serial"`
+	Protocol   string            `json:"protocol" jsonschema:"tcp（默认）或 serial（目标类型）"`
+	Detected   string            `json:"detectedProtocol,omitempty" jsonschema:"探测到的服务类型：http / https / ssh；空 = 串口、未探测或探测不认识"`
 	Serial     *model.SerialSpec `json:"serial,omitempty" jsonschema:"协议为 serial 时的串口规格"`
 	Name       string            `json:"name,omitempty" jsonschema:"用户起的名字"`
 	Active     bool              `json:"active" jsonschema:"此刻是否活着"`
@@ -133,11 +135,11 @@ func (a *serialSpecArg) toSpec() *model.SerialSpec {
 type addPortMappingArgs struct {
 	Port       int            `json:"port" jsonschema:"目标端口（1-65535；serial 目标填 0）"`
 	Direction  string         `json:"direction" jsonschema:"必填：forward（服务端去拨 host，ssh -L）或 reverse（客户端/桥接器去拨 host，ssh -R）。给客户端或桥接器内网的设备加映射必须用 reverse"`
-	TargetKind string         `json:"target_kind,omitempty" jsonschema:"对端是谁：local（默认，本机客户端）或 bridge（某台桥接器，此时 device_id 必填且 direction 必须 reverse）"`
+	TargetKind string         `json:"target_kind,omitempty" jsonschema:"对端是谁：local（默认，本机客户端）或 bridge（某台桥接器，此时 device_id 必填，方向不限）"`
 	DeviceID   string         `json:"device_id,omitempty" jsonschema:"桥接器的稳定设备 ID（target_kind=bridge 时必填；从 list_devices 取）"`
 	Host       string         `json:"host,omitempty" jsonschema:"目标主机，空 = 127.0.0.1。含义随 direction 变：forward 指服务端侧的主机，reverse 指对端（客户端或桥接器）侧的主机"`
 	Name       string         `json:"name,omitempty" jsonschema:"显示名，例如 dev-server"`
-	Protocol   string         `json:"protocol,omitempty" jsonschema:"http（默认）/ https / ssh / serial"`
+	Protocol   string         `json:"protocol,omitempty" jsonschema:"tcp（默认，普通 TCP 目标）/ serial（串口）"`
 	Serial     *serialSpecArg `json:"serial,omitempty" jsonschema:"串口规格（protocol 为 serial 时必填）；字段同 internal/model/serial.go"`
 }
 
@@ -155,7 +157,7 @@ type updatePortMappingArgs struct {
 	Port       int            `json:"port,omitempty" jsonschema:"新的目标端口；0 表示不改"`
 	Host       string         `json:"host,omitempty" jsonschema:"新的目标主机；不传表示不改（传了空的字符串仍表示不改）"`
 	Name       string         `json:"name,omitempty" jsonschema:"新的显示名；不传表示不改"`
-	Protocol   string         `json:"protocol,omitempty" jsonschema:"新的协议（http/https/ssh/serial）；不传表示不改"`
+	Protocol   string         `json:"protocol,omitempty" jsonschema:"新的目标类型（tcp / serial）；不传表示不改"`
 	TargetKind string         `json:"target_kind,omitempty" jsonschema:"新的对端类型：local 或 bridge；不传表示不改"`
 	DeviceID   string         `json:"device_id,omitempty" jsonschema:"新的桥接器设备 ID（从 list_devices 取）；不传表示不改"`
 	Serial     *serialSpecArg `json:"serial,omitempty" jsonschema:"新的串口规格（字段同 add_port_mapping 的 serial）；不传表示不改"`
@@ -196,7 +198,7 @@ type scanServerPortsResult struct {
 
 type scanLanDevicesArgs struct {
 	Where string `json:"where,omitempty" jsonschema:"由谁去扫：server（默认，服务端自己所在的网段）或 client（一台在线客户端所在的网段）"`
-	CIDR  string `json:"cidr,omitempty" jsonschema:"网段，例如 192.168.1.0/24；空 = 自动选中的那张网卡的网段。必须是某张网卡所在网段，不接受任意网段"`
+	CIDR  string `json:"cidr,omitempty" jsonschema:"网段，例如 192.168.1.0/24；空 = 这台设备所有网卡所在的网段（结果合并）。必须是某张网卡所在网段，不接受任意网段"`
 }
 
 func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
@@ -303,7 +305,8 @@ func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // man
 		Description: "Change an existing port mapping (target port / host / name / protocol / target_kind / " +
 			"device_id / serial). Keyed by local_port (the listening port from list_port_mappings). Fields you do " +
 			"not pass keep their current value. The direction of a mapping is fixed — flip it by deleting and " +
-			"re-adding. Note that `protocol=serial` and `target_kind=bridge` are reverse-only; the server rejects " +
+			"re-adding. Note that `protocol=serial` is reverse + bridge only; `target_kind=bridge` works in " +
+			"either direction (forward = the bridge listens and the server dials the target). The server rejects " +
 			"combinations that contradict the mapping's direction.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updatePortMappingArgs) (*mcp.CallToolResult, any, error) {
 		current, err := findPortMapping(ctx, gw, args.LocalPort)
@@ -452,11 +455,14 @@ func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // man
 	addTool(srv, &mcp.Tool{
 		Name: "scan_lan_devices",
 		Description: "Scan a local network for devices (TCP connect probe on a fixed list of common ports). " +
-			"`where=server` scans the network the server is on; `where=client` asks an online client to scan the " +
-			"network the server cannot see (the client's own LAN) — that needs the ClawBench app open. Only a subnet " +
-			"one of the machine's own NICs is on is allowed, never an arbitrary range. The user is asked to confirm " +
+			"`where=server` scans every subnet the server's own NICs are on; `where=client` asks an online client to scan " +
+			"every subnet of its own NICs (the network the server cannot see) — that needs the ClawBench app open. " +
+			"Leave `cidr` empty to scan all of them (merged), or pass one subnet a NIC of that machine is on — " +
+			"never an arbitrary range. The user is asked to confirm " +
 			"before every scan (403 = declined, 409 = no client / timeout). Returns devices with the ports they " +
 			"answered on; a `truncated` result means the time budget ran out or the subnet is wider than /24. " +
+			"Scanning opens TCP connections to many addresses on that subnet, which some network security policies " +
+			"block or alert on — make sure it is the user's own network. " +
 			"To expose a discovered device through a mapping, add a REVERSE mapping (target_kind=local for a client, " +
 			"or target_kind=bridge + that bridge's device_id).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args scanLanDevicesArgs) (*mcp.CallToolResult, any, error) {
@@ -497,16 +503,14 @@ func normalizeDirectionArg(direction string) (string, error) {
 }
 
 // normalizeTargetKindArg 校验 target_kind 并守住两条硬规则：缺省是 local；
-// bridge 必须配 device_id，且只能出现在 reverse 上（forward 的对端永远是本机
-// 客户端，服务端自己去拨目标）。
+// bridge 必须配 device_id。方向不限：reverse 时由桥接器去拨目标，forward 时
+// 由服务端去拨目标（桥接器在自己那侧开监听端口）。
 func normalizeTargetKindArg(targetKind, direction, deviceID string) (string, error) {
+	_ = direction
 	switch strings.ToLower(strings.TrimSpace(targetKind)) {
 	case "", model.TargetKindLocal:
 		return model.TargetKindLocal, nil
 	case model.TargetKindBridge:
-		if direction != model.DirectionReverse {
-			return "", fmt.Errorf("target_kind=bridge 只能用在 reverse 映射上（forward 的对端永远是本机客户端）")
-		}
 		if strings.TrimSpace(deviceID) == "" {
 			return "", fmt.Errorf("target_kind=bridge 必须同时给 device_id（从 list_devices 取）")
 		}
@@ -530,7 +534,7 @@ func portMappingViewOf(p proxyPortWire) portMappingView {
 	return portMappingView{
 		LocalPort: p.LocalPort, Port: p.Port, Host: p.Host, Direction: p.Direction,
 		TargetKind: model.NormalizeTargetKind(p.TargetKind), DeviceID: p.DeviceID,
-		Protocol: p.Protocol, Serial: p.Serial, Name: p.Name, Active: p.Active, Enabled: p.Enabled,
+		Protocol: p.Protocol, Detected: p.Detected, Serial: p.Serial, Name: p.Name, Active: p.Active, Enabled: p.Enabled,
 	}
 }
 

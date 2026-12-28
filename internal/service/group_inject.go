@@ -3,7 +3,6 @@ package service
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"clawbench/internal/cardtext"
@@ -69,7 +68,7 @@ func buildInjectionText(msgs []model.ChatMessage, cursor int64, self string, nam
 		if m.AgentID != "" && m.AgentID == self {
 			continue // never replay the member's own past speech
 		}
-		text := strings.TrimSpace(stripAskQuestionTags(ExtractPlainText(m.Content)))
+		text := strings.TrimSpace(ExtractPlainText(m.Content))
 		questions := askQuestionTexts(m.Content)
 		// A message whose ONLY payload is an attachment (the user dropped an
 		// image/file and typed nothing) has no text and no question, but it is
@@ -186,24 +185,6 @@ func askQuestionTexts(content string) []string {
 	return out
 }
 
-// legacyAskOpenTagRE matches the opening / closing token of the retired
-// <clawbench-ask-question> tag that old messages still carry as plain text (no
-// migration for old tags). Stripping only the MARKUP keeps the question prose
-// readable; the raw protocol must never reach another member — it would invite
-// imitation (decision #67).
-var legacyAskOpenTagRE = regexp.MustCompile(`</?clawbench-ask-question\b[^>]*>`)
-
-// stripAskQuestionTags removes the retired <clawbench-ask-question> markup from
-// a text block's plain text, keeping its inner text. Current questions are
-// card blocks, not text; this only keeps old messages from leaking raw tags
-// into the injection.
-func stripAskQuestionTags(text string) string {
-	if !strings.Contains(text, "<clawbench-ask-question") {
-		return text
-	}
-	return legacyAskOpenTagRE.ReplaceAllString(text, "")
-}
-
 // appendHostDirectives renders the host's closing instructions: the PUBLIC
 // directive (every addressed member receives it) first, then the PRIVATE notes
 // (this member alone) after it — the "叠加" contract. Each is omitted when
@@ -315,6 +296,21 @@ func userTextWithAttachments(text string, files []model.FileEntry) string {
 	}
 	parts := model.ClassifyAttachments(files, nil)
 	return model.ApplyAttachmentPrefixes(text, nil, nil, parts)
+}
+
+// UserTextWithAttachments exports userTextWithAttachments for the workflow
+// plugin: a node-session follow-up is the user speaking to the step's agent,
+// so its attachments must reach the model the same way as in ordinary chat.
+func UserTextWithAttachments(text string, files []model.FileEntry) string {
+	return userTextWithAttachments(text, files)
+}
+
+// RenderUserCommandInjection expands the explicit "#skill" reference (and any
+// other wired command template) in a user message, returning the input
+// unchanged when there is nothing to inject. Exported for the workflow plugin,
+// whose node-session follow-up prompt is assembled outside internal/handler.
+func RenderUserCommandInjection(rawMsg, projectPath, sessionID string) string {
+	return renderCommandInjection(rawMsg, projectPath, sessionID)
 }
 
 // participantHeader renders the "参与者：A（描述）、B（描述）" line, or "" when

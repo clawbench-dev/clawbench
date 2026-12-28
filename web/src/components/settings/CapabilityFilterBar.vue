@@ -10,7 +10,7 @@
         type="button"
         class="fbtn"
         data-action="select-visible"
-        :disabled="visibleCount === 0 || saving"
+        :disabled="visibleCount === 0 || saving || readonly"
         @click="emit('select', true)"
       >
         {{ t('settings.items.capFilterSelectAll', { count: visibleCount }) }}
@@ -19,7 +19,7 @@
         type="button"
         class="fbtn"
         data-action="clear-visible"
-        :disabled="visibleCount === 0 || saving"
+        :disabled="visibleCount === 0 || saving || readonly"
         @click="emit('select', false)"
       >
         {{ t('settings.items.capFilterSelectNone', { count: visibleCount }) }}
@@ -50,6 +50,8 @@ defineProps<{
   visibleCount: number
   /** A save is in flight: the bulk buttons must not accept a click that would be dropped. */
   saving?: boolean
+  /** View-only mode (workflow snapshot): the bulk buttons do nothing. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{

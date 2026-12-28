@@ -214,7 +214,7 @@ func TestRoutes_WorkflowValidationErrorShape(t *testing.T) {
 	MountWorkflowRoutes(r.mount())
 
 	// 缺入口的环图：400 + details 带 nodeId。
-	bad := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	bad := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	bad.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
 	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
 		"name": "环", "graph": bad.normalized(),
@@ -254,6 +254,73 @@ func TestRoutes_ProjectIsolation(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
 	require.Empty(t, list.Workflows)
+}
+
+// 作用域：默认局部（只有本项目可见），可以改成全局（所有项目可见、可运行、可改）。
+func TestRoutes_WorkflowScope(t *testing.T) {
+	useRouteFixtureDB(t)
+	dirA, dirB := newProjectDir(t), newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 默认局部。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "A", "graph": workflowGraph()}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.Equal(t, ScopeProject, created.Scope, "新建流程默认局部")
+
+	// 别的项目看不到。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var list struct {
+		Workflows []workflowSummary `json:"workflows"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Workflows)
+
+	// 改成全局（PATCH 只带 scope，不动图）。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirA, map[string]any{"scope": "global"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var patched workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &patched))
+	require.Equal(t, ScopeGlobal, patched.Scope)
+	require.Len(t, patched.Graph.Nodes, 3, "只改作用域不动图")
+
+	// 现在另一个项目能看到、能读、能改。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Workflows, 1)
+	require.Equal(t, ScopeGlobal, list.Workflows[0].Scope)
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"name": "改名后"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// 改回局部：归属落到当前项目（dirB），dirA 再也看不到。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"scope": "project"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirA, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Workflows)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 新建时直接指定全局。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "G", "graph": workflowGraph(), "scope": "global"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var globalDetail workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &globalDetail))
+	require.Equal(t, ScopeGlobal, globalDetail.Scope)
+
+	// 非法作用域 400。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, dirB, map[string]any{"scope": "everywhere"}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "X", "graph": workflowGraph(), "scope": "everywhere"}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestRoutes_RunsListAndDetail(t *testing.T) {
@@ -351,4 +418,81 @@ func projectIDFor(t *testing.T, dir string) (int64, error) {
 	var id int64
 	err = readDB().QueryRow(`SELECT id FROM projects WHERE path = ?`, dir).Scan(&id)
 	return id, err
+}
+
+func TestRoutes_WorkflowSnapshotsGroupedByContent(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	projectID, err := projectIDFor(t, project)
+	require.NoError(t, err)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name": "评审", "graph": workflowGraph(),
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+
+	// 同一张图跑两次（一次失败一次成功）→ 列表里只算一个快照，下面挂两条运行。
+	g1 := workflowGraph()
+	for _, run := range []*Run{
+		{ID: "r1", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g1, Status: RunFailed, SessionID: "s1", Trigger: TriggerManual, StartedAt: "2026-01-01 10:00:00"},
+		{ID: "r2", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g1, Status: RunSucceeded, SessionID: "s2", Trigger: TriggerCron, StartedAt: "2026-01-02 10:00:00"},
+	} {
+		require.NoError(t, insertRun(run))
+	}
+	// 改了一张图再跑一次 → 第二个快照（排在最前，最近用过）。
+	g2 := lineGraph("a", "b", "c", "d").normalized()
+	require.NoError(t, insertRun(&Run{
+		ID: "r3", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g2, Status: RunSucceeded,
+		SessionID: "s3", Trigger: TriggerManual, StartedAt: "2026-01-03 10:00:00",
+	}))
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/snapshots", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Snapshots []workflowSnapshot `json:"snapshots"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Snapshots, 2, "同一份图只算一个快照")
+
+	// 最近的排最前：g2（4 节点）在前，g1（3 节点）在后。
+	latest := body.Snapshots[0]
+	require.Equal(t, 4, latest.NodeCount)
+	require.Equal(t, 1, latest.RunCount)
+	require.Equal(t, "r3", latest.Runs[0].ID)
+	require.Contains(t, latest.LastUsedAt, "2026-01-03")
+	require.Len(t, latest.Graph.Nodes, 4, "快照要带整张图，只读页直接拿它渲染")
+
+	grouped := body.Snapshots[1]
+	require.Equal(t, 3, grouped.NodeCount)
+	require.Equal(t, 2, grouped.RunCount)
+	require.Equal(t, 2, grouped.EdgeCount)
+	require.Equal(t, []string{"claude"}, grouped.Agents)
+	// 运行按开始时间倒序：r2 在前。
+	require.Equal(t, "r2", grouped.Runs[0].ID)
+	require.Equal(t, "r1", grouped.Runs[1].ID)
+	require.Contains(t, grouped.FirstUsedAt, "2026-01-01")
+	require.Contains(t, grouped.LastUsedAt, "2026-01-02")
+	require.NotEmpty(t, grouped.Key)
+
+	// 没有运行的流程 → 空列表（不是 null）。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{"name": "空流程", "graph": workflowGraph()}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var empty workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &empty))
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+empty.ID+"/snapshots", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"snapshots":[]`)
+
+	// 别的项目读不到（与流程详情同一口径）。
+	other := newProjectDir(t)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/snapshots", other, nil))
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 方法限制。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/snapshots", project, map[string]any{}))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }

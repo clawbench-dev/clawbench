@@ -166,12 +166,12 @@ describe('DockPluginSetting', () => {
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(17)
+    expect(DOCK_TABS).toHaveLength(18)
     // 应用中心 has no tab any more: its settings page is the only way in.
     // PDF 译文 is a switch on the PDF preview, not a page, so it has no tab
     // either — but it still owns a server master switch.
     expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'pdftrans', 'appcenter'])
-    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(20)
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(21)
   })
 
   // A settings-search hit hands over the plugin ids to narrow to (issue #691:
@@ -444,6 +444,7 @@ describe('DockPluginSetting', () => {
       terminal: { enabled: false },
       kb: { enabled: true },
       tasks: { enabled: true },
+      todo: { enabled: true },
       share: { enabled: true },
       // webdav declares a master switch, so the preset writes it too. It is not
       // in `disableFeatures`, so the standard preset leaves it ON — unlike

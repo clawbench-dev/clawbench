@@ -38,11 +38,11 @@ func TestGroupOrchestrator_MultiRoundClosedLoop(t *testing.T) {
 	script := map[string][]string{
 		hostID: {
 			// R1: name SELF first (must be dropped) then route to A.
-			`<clawbench-mention targets="Codebuddy,A">A 你先说</clawbench-mention>`,
+			gm("A 你先说", "Codebuddy", "A"),
 			// R2: route to B.
-			`<clawbench-mention targets="B">B 补充</clawbench-mention>`,
+			gm("B 补充", "B"),
 			// R3: end.
-			`充分了。<clawbench-group-end/> 结论：A、B 各抒己见。`,
+			"充分了。" + gEnd + " 结论：A、B 各抒己见。",
 		},
 		mA: {"A 的观点"},
 		mB: {"B 的观点"},
@@ -94,7 +94,7 @@ func TestGroupOrchestrator_HostOnlyGroupDoesNotLoop(t *testing.T) {
 	script := map[string][]string{
 		// Host names itself — must be dropped, leaving no target → round-robin
 		// finds no non-host member → loop ends.
-		hostID: {`<clawbench-mention targets="Codebuddy"> 我先说`, `结束。</clawbench-mention><clawbench-group-end/> 结论：无人可点。`},
+		hostID: {gm("我先说", "Codebuddy"), "结束。\n" + gEnd + "结论：无人可点。"},
 	}
 	runner, order := newScriptedRunner(t, groupID, project, script)
 
@@ -203,7 +203,7 @@ func TestGroupTurn_PersistsUserAttachments(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 			return groupMemberResult{}
 		}
 		return groupMemberResult{}

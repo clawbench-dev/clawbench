@@ -161,12 +161,12 @@ func TestCollectSessionUserMessages_GroupStripsPrivateNote(t *testing.T) {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 	insertAutoRenameUserMessage(t, 201, groupID,
-		`<clawbench-mention targets="A"></clawbench-mention> <clawbench-mention targets="A" private>你的词是西瓜</clawbench-mention> 大家聊聊`)
+		gm("", "A")+" "+gmPriv("你的词是西瓜", "A")+" 大家聊聊")
 
 	got := CollectSessionUserMessages(groupID, "")
 	require.Len(t, got, 1)
 	assert.NotContains(t, got[0], "你的词是西瓜", "a private note must never reach the title model")
-	assert.NotContains(t, got[0], "clawbench-mention")
+	assert.NotContains(t, got[0], "group-mention")
 	assert.Contains(t, got[0], "大家聊聊")
 }
 
@@ -184,7 +184,7 @@ func TestCollectSessionUserMessages_GroupStripsPrivateNoteInExtraText(t *testing
 	}
 
 	got := CollectSessionUserMessages(groupID,
-		`<clawbench-mention targets="A" private>排队中的秘密</clawbench-mention> 请开始`)
+		gmPriv("排队中的秘密", "A")+" 请开始")
 	require.Len(t, got, 1)
 	assert.NotContains(t, got[0], "排队中的秘密")
 	assert.Contains(t, got[0], "请开始")
@@ -197,10 +197,10 @@ func TestCollectSessionUserMessages_SingleChatKeepsText(t *testing.T) {
 	defer cleanup()
 
 	insertSessionWithTitle(t, "sess-collect-chat", "t", TitleSourcePlaceholder)
-	insertAutoRenameUserMessage(t, 202, "sess-collect-chat", `看 <clawbench-mention targets="A" private>字面</clawbench-mention> 语法`)
+	insertAutoRenameUserMessage(t, 202, "sess-collect-chat", "看 "+gmPriv("字面", "A")+" 语法")
 
 	got := CollectSessionUserMessages("sess-collect-chat", "")
-	assert.Equal(t, []string{`看 <clawbench-mention targets="A" private>字面</clawbench-mention> 语法`}, got)
+	assert.Equal(t, []string{"看 " + gmPriv("字面", "A") + " 语法"}, got)
 }
 
 // A message can be nothing but "修了" plus a quote, with the entire topic inside
@@ -377,7 +377,7 @@ func TestSessionTitleSourceText_GroupStripsPrivateNote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	content := `<clawbench-mention targets="A"></clawbench-mention> <clawbench-mention targets="A" private>你的词是西瓜</clawbench-mention> 大家聊聊`
+	content := gm("", "A") + " " + gmPriv("你的词是西瓜", "A") + " 大家聊聊"
 
 	tx, err := store.WriteBegin()
 	require.NoError(t, err)
@@ -386,7 +386,7 @@ func TestSessionTitleSourceText_GroupStripsPrivateNote(t *testing.T) {
 
 	got := sessionTitleSourceText(tx, groupID, content)
 	assert.NotContains(t, got, "你的词是西瓜", "a private note must never become the title")
-	assert.NotContains(t, got, "clawbench-mention", "the protocol tag must not survive")
+	assert.NotContains(t, got, "group-mention", "the protocol block must not survive")
 	assert.Contains(t, got, "大家聊聊", "the public prose must survive")
 }
 
@@ -400,7 +400,7 @@ func TestSessionTitleSourceText_SingleChatKeepsText(t *testing.T) {
 	}
 	chatID, err := CreateSession(project, "codebuddy", "t", "agent-x", "", "default", "chat")
 	require.NoError(t, err)
-	content := `看这个 <clawbench-mention targets="A" private>字面</clawbench-mention> 语法`
+	content := "看这个 " + gmPriv("字面", "A") + " 语法"
 
 	tx, err := store.WriteBegin()
 	require.NoError(t, err)

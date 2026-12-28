@@ -23,7 +23,9 @@ describe('desktop device channel', () => {
     expect(src).toContain('export function buildDeviceWsUrl')
     expect(src).toContain("url.searchParams.set('local_id'")
     expect(src).toContain("url.searchParams.set('capabilities'")
-    expect(src).toContain("export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream'")
+    // tcp_listen: this desktop can also bind local listeners for forward
+    // bridge mappings, so its capability string carries that bit too.
+    expect(src).toContain("export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan,tcp_listen'")
   })
 
   it('keeps the local id stable across connections', () => {
@@ -34,9 +36,14 @@ describe('desktop device channel', () => {
     expect(src).toContain('export function readLocalId')
   })
 
-  it('handles only probe and scan commands', () => {
+  it('handles probe, scan, list_interfaces and listen_ports — nothing else', () => {
     expect(src).toContain("if (cmd.type === 'probe')")
     expect(src).toContain("if (cmd.type === 'scan')")
+    expect(src).toContain("if (cmd.type === 'listen_ports')")
+    expect(src).toContain('listLocalPorts()')
+    // Read-only NIC listing so the UI can ask WHICH interface to scan first.
+    expect(src).toContain("if (cmd.type === 'list_interfaces')")
+    expect(src).toContain('listLanInterfaces()')
     expect(src).toContain("error: 'unsupported command'")
     expect(src).not.toMatch(/exec\(|spawn\(|execFile\(/)
   })

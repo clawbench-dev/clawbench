@@ -77,6 +77,8 @@ export interface LanScanDevice {
 
 export interface LanScanResult {
   subnet: string
+  /** Every subnet the scan covered (empty cidr = all of this device's interfaces). */
+  subnets?: string[]
   scanned: number
   truncated: boolean
   elapsed_ms: number
@@ -376,7 +378,10 @@ export async function scanHosts(
 
 var scanActive = false
 
-/** 扫一个网段（空串 = 自动选中的那张网卡）。同一设备同一时间只跑一次。 */
+/**
+ * 扫本机局域网：空串 = 依次扫本机所有网卡所在的网段（结果合并），
+ * 否则只扫该网段（必须是本机某张网卡的网段）。同一设备同一时间只跑一次。
+ */
 export async function scanLan(
   cidr: string,
   deps: { dial: DialFn; probe: ProbeFn } = { dial: dialTcp, probe: probeTls },
@@ -385,14 +390,61 @@ export async function scanLan(
   if (scanActive) throw new Error(currentLanScanLabels().busy)
   scanActive = true
   try {
-    const subnet = resolveScanCidr(cidr, interfaces)
-    const all = subnetAddresses(subnet)
-    const truncatedBySize = all.length > MAX_ADDRESSES
-    const hosts = truncatedBySize ? all.slice(0, MAX_ADDRESSES) : all
-    const res = await scanHosts(subnet, hosts, PROBE_PORTS, deps)
-    if (truncatedBySize) res.truncated = true
-    return res
+    const subnets = cidr.trim()
+      ? [resolveScanCidr(cidr, interfaces)]
+      : resolveAllScanCidrs(interfaces)
+    const started = Date.now()
+    const deadline = started + TOTAL_BUDGET_MS
+    const truncList: string[] = []
+    const devices = new Map<string, LanScanPort[]>()
+    let scanned = 0
+    let truncated = false
+    for (const subnet of subnets) {
+      const all = subnetAddresses(subnet)
+      const truncatedBySize = all.length > MAX_ADDRESSES
+      const hosts = truncatedBySize ? all.slice(0, MAX_ADDRESSES) : all
+      const budgetMs = deadline - Date.now()
+      if (budgetMs <= 0) {
+        truncated = true
+        break
+      }
+      const res = await scanHosts(subnet, hosts, PROBE_PORTS, { ...deps, budgetMs })
+      scanned += res.scanned
+      truncated = truncated || res.truncated || truncatedBySize
+      truncList.push(res.subnet)
+      for (const d of res.devices) {
+        const prev = devices.get(d.ip) ?? []
+        const seen = new Set(prev.map((p) => p.port))
+        devices.set(d.ip, [...prev, ...d.ports.filter((p) => !seen.has(p.port))])
+      }
+    }
+    const merged: LanScanDevice[] = []
+    for (const [ip, ports] of devices.entries()) {
+      if (ports.length === 0) continue
+      ports.sort((a, b) => a.port - b.port)
+      merged.push({ ip, ports })
+    }
+    merged.sort((a, b) => ipToInt(a.ip) - ipToInt(b.ip))
+    return {
+      subnet: subnets[0] ?? '',
+      subnets: truncList,
+      scanned,
+      truncated,
+      elapsed_ms: Date.now() - started,
+      devices: merged,
+    }
   } finally {
     scanActive = false
   }
+}
+
+/** 本机所有可扫描网卡的网段（自动选中的那张排第一），去重；没有网卡时抛错。 */
+export function resolveAllScanCidrs(interfaces: LanInterface[]): string[] {
+  const def = interfaces.find((i) => i.default)
+  if (!def) throw new Error(currentLanScanLabels().noInterface)
+  const out: string[] = [def.cidr]
+  for (const i of interfaces) {
+    if (!out.includes(i.cidr)) out.push(i.cidr)
+  }
+  return out
 }

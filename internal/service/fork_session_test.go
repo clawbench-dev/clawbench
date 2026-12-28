@@ -904,3 +904,125 @@ func TestForkContextEntryPoints_RenderTheSameHistory(t *testing.T) {
 	assert.Contains(t, forkBody, "User: Hello AI")
 	assert.Contains(t, forkBody, "Assistant: Hi there!")
 }
+
+// ---------- ForkSession: from a workflow NODE session ----------
+
+// 工作流节点会话（隐藏行）可以被分叉出来接着干别的：新会话是一条普通单聊，
+// 节点那段聊天记录**照常复制进来给用户看**；只是后台照旧把它当背景注入，并
+// 额外带一条「别再写交接卡」的首轮提示（fork_note）。复制过来的消息里
+// agent_id 是那条隐藏节点会话的 id，必须清空；source 标签跟着复制（提示词仍
+// 折成细条）。
+func TestForkSession_FromWorkflowNodeSessionCopiesRowsWithForkNote(t *testing.T) {
+	setupDB(t)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		"/project", "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "user", "这一步的提示词", nil, false, "", nodeSess, service.MessageSourceWorkflowPrompt)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "assistant",
+		`{"blocks":[{"type":"text","text":"这一步的产出"}]}`, nil, false, "", nodeSess)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "user", "追问一句", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(nodeSess, "/project", "🔀 流程 · 步骤", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, "chat", service.GetSessionType(newSessID))
+
+	// 用户看得到节点那段聊天记录（复制消息行）。
+	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	for _, m := range msgs {
+		assert.Empty(t, m.AgentID, "copied rows must not carry the hidden node-session speaker id")
+	}
+	assert.Equal(t, service.MessageSourceWorkflowPrompt, msgs[0].Source)
+
+	// 后台照旧把它当背景注入：复制行的 fork 由 BuildForkContext 懒渲染。
+	bg := service.BuildForkContext(newSessID)
+	assert.Contains(t, bg, "这一步的产出")
+	assert.Contains(t, bg, "追问一句")
+
+	// 新会话不属于任何运行：首轮带一条提示，别再写交接卡。
+	note := service.GetForkNote(newSessID)
+	assert.Contains(t, note, "handoff")
+	assert.Contains(t, note, "不要")
+	assert.Equal(t, "", service.GetForkContext(newSessID), "copied rows need no stored background")
+}
+
+// 清空 agent_id 只对工作流节点会话来源生效：普通单聊分叉原样保留 agent_id。
+func TestForkSession_ChatSourceKeepsSpeakerAgent(t *testing.T) {
+	setupDB(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessageWithAgent("/project", "claude", sessID, "assistant", "发言", nil, false, "", "some-speaker")
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(sessID, "/project", "🔀 分叉", 0, "")
+	require.NoError(t, err)
+
+	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "some-speaker", msgs[0].AgentID, "ordinary chat forks keep their agent_id")
+}
+
+// 节点那一轮只留下 warning 行（失败/取消）时，懒渲染（要求有真实 assistant 内容）
+// 不会触发：分叉时要把背景直接存下来兜底，否则外部后端只拿到 note、看不到历史。
+func TestForkSession_WorkflowNodeNoRealReplyFallsBackToStoredBackground(t *testing.T) {
+	setupDB(t)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		"/project", "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "user", "追问一句", nil, false, "", nodeSess)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "claude", nodeSess, "assistant",
+		`{"blocks":[{"type":"warning","text":"backend exploded"}]}`, nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	newSessID, err := service.ForkSession(nodeSess, "/project", "🔀 流程 · 步骤", 0, "")
+	require.NoError(t, err)
+	assert.False(t, service.SessionHasRealAssistantContent(newSessID), "a warning row is not real content")
+
+	bg := service.GetForkContext(newSessID)
+	assert.Contains(t, bg, "追问一句", "the copied history must still reach an external backend")
+	assert.Contains(t, service.GetForkNote(newSessID), "handoff")
+}
+
+// 节点分叉成新群聊：提示放进背景信封头部，且背景为空时不拼。
+func TestForkSession_WorkflowNodeToGroup_NoteInsideBackgroundHeader(t *testing.T) {
+	setupDB(t)
+	project := "/tmp/fork-node-group-note-test"
+	_, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	nodeSess, err := service.CreateSessionWithLockedTitle(
+		project, "claude", "流程 · 步骤", "claude", "", "workflow", "workflow_node",
+	)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(project, "claude", nodeSess, "assistant", "节点的产出", nil, false, "", nodeSess)
+	require.NoError(t, err)
+
+	groupID, err := service.ForkSessionTo(service.ForkRequest{
+		SourceSessionID: nodeSess,
+		ProjectPath:     project,
+		Title:           "🔀 流程 · 步骤",
+		Target:          service.ForkTargetGroup,
+		HostAgentID:     "claude",
+		MemberSpecs:     []service.GroupMemberSpec{{AgentID: "claude", Backend: "claude"}},
+	})
+	require.NoError(t, err)
+	bg := service.GetForkContext(groupID)
+	idxHeader := strings.Index(bg, "Below is the conversation history")
+	idxNote := strings.Index(bg, "handoff")
+	idxBody := strings.Index(bg, "节点的产出")
+	require.GreaterOrEqual(t, idxHeader, 0)
+	require.GreaterOrEqual(t, idxNote, 0)
+	require.GreaterOrEqual(t, idxBody, 0)
+	assert.Less(t, idxHeader, idxNote, "the note sits inside the envelope header")
+	assert.Less(t, idxNote, idxBody, "the note comes before the history body")
+}

@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"testing"
 
 	"clawbench/internal/store"
@@ -99,7 +100,7 @@ func TestMigrateChatMessagePreviews_GroupRowsUseGroupPolicy(t *testing.T) {
 	require.NoError(t, err)
 	res, err := d.Exec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES (1, 'assistant', ?, 'grp', 'claude', 0)",
-		`{"blocks":[{"type":"text","text":"公开内容 <clawbench-mention targets=\"A\" private>SECRET</clawbench-mention>"}]}`,
+		jsonContent(t, "公开内容 "+gmPriv("SECRET", "A")),
 	)
 	require.NoError(t, err)
 	msgID, _ := res.LastInsertId()
@@ -110,4 +111,14 @@ func TestMigrateChatMessagePreviews_GroupRowsUseGroupPolicy(t *testing.T) {
 	require.NoError(t, d.QueryRow("SELECT preview FROM chat_history WHERE id = ?", msgID).Scan(&preview))
 	assert.Contains(t, preview, "公开内容")
 	assert.NotContains(t, preview, "SECRET", "a group preview must not leak a private mention")
+}
+
+// jsonContent 是一条文本块消息的真实落库 JSON（正确转义的 JSON 字符串）。
+func jsonContent(t *testing.T, text string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"blocks": []map[string]any{{"type": "text", "text": text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

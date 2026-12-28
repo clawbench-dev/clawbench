@@ -1,46 +1,77 @@
 <template>
   <div class="proxy-port-item" :class="[{ disabled: !enabled }, { offline: peerOffline }]">
-    <!-- Header row: identity + toggle -->
-    <div class="port-row-top">
-      <div class="port-badges">
-        <span class="port-number">{{ localPort }}</span>
-        <span class="port-protocol" :class="protocol">{{ protocolLabel }}</span>
-        <span
-          class="port-direction"
-          :class="direction === 'reverse' ? 'reverse' : 'forward'"
-          :title="direction === 'reverse' ? t('proxy.directionReverseHint') : t('proxy.directionForwardHint')"
-        >{{ direction === 'reverse' ? '↓' : '↑' }}</span>
-        <span class="port-status" :class="statusClass" :title="statusText"></span>
-        <span class="port-state-text" :class="statusClass">{{ statusText }}</span>
+    <!-- Header: icon + state dot + name + toggle. Same order as the server /
+         bridge cards; the state is a dot only, its words live in the title. -->
+    <div class="port-head">
+      <span class="port-icon" aria-hidden="true"><Cable :size="20" /></span>
+      <span
+        class="port-status"
+        :class="statusClass"
+        role="img"
+        :title="statusText"
+        :aria-label="statusText"
+      ></span>
+      <span class="port-name" :class="{ 'is-placeholder': !name }">{{ name || t('proxy.unnamedMapping') }}</span>
+      <button
+        class="toggle-switch"
+        :class="{ on: enabled }"
+        :disabled="toggling"
+        :title="enabled ? t('proxy.disable') : t('proxy.enable')"
+        @click.stop="$emit('toggleEnabled', localPort, !enabled)"
+      >
+        <span class="toggle-thumb" />
+      </button>
+    </div>
+
+    <!-- Who listens → where it leads -->
+    <div class="port-flow">
+      <div class="port-endpoint port-entry">
+        <span class="port-ep-cap">{{ entryCap }}</span>
+        <div class="port-ep-body">
+          <span class="port-ep-icon" aria-hidden="true">
+            <component :is="entryIcon" :size="17" />
+          </span>
+          <div class="port-ep-text">
+            <span class="port-ep-device">{{ entryDevice }}</span>
+            <span class="port-ep-addr">{{ entryHost }}<b class="port-number">:{{ localPort }}</b></span>
+          </div>
+        </div>
       </div>
-      <div class="port-toggle">
-        <button
-          class="toggle-switch"
-          :class="{ on: enabled }"
-          :disabled="toggling"
-          :title="enabled ? t('proxy.disable') : t('proxy.enable')"
-          @click.stop="$emit('toggleEnabled', localPort, !enabled)"
-        >
-          <span class="toggle-thumb" />
-        </button>
+
+      <div class="port-link" :class="{ 'is-reverse': isReverse }">
+        <span class="port-link-arrow" aria-hidden="true"><ArrowRight :size="18" /></span>
+        <span class="port-protocol" :class="protocolClass">{{ protocolLabel }}</span>
+      </div>
+
+      <div class="port-endpoint port-target">
+        <span class="port-ep-cap">{{ t('proxy.endpointTarget') }}</span>
+        <div class="port-ep-body port-target-line">
+          <span class="port-ep-icon" aria-hidden="true">
+            <component :is="targetIcon" :size="17" />
+          </span>
+          <div class="port-ep-text">
+            <span class="port-ep-device" :class="{ 'is-offline': peerOffline }">
+              <i v-if="targetIsBridge" class="peer-dot" :title="bridgeStateText" :aria-label="bridgeStateText"></i>
+              <span class="port-peer-text">{{ targetDevice }}</span>
+            </span>
+            <span v-if="isSerial" class="port-ep-addr port-target-text">{{ serialPath }}</span>
+            <span v-else class="port-ep-addr port-target-text">{{ targetHost }}<b>:{{ port }}</b></span>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Info row: name + direction/peer/target -->
-    <div class="port-info">
-      <span v-if="name" class="port-name">{{ name }}</span>
-      <div class="port-target-line">
-        <span class="port-dir-text">{{ direction === 'forward' ? t('proxy.directionForwardText') : t('proxy.directionReverseText') }}</span>
-        <span v-if="peerText" class="port-peer-text">· {{ peerText }}</span>
-        <span v-if="peerOffline" class="port-offline-text">· {{ t('proxy.bridgeOffline') }}</span>
-        <span class="port-target-text">· {{ targetText }}</span>
-      </div>
+    <!-- Tunnel failure reason: the page used to show this in a top banner;
+         it now rides on each affected mapping so the row explains itself. -->
+    <div v-if="showTunnelReason" class="port-alert" role="status">
+      <CircleAlert :size="14" />
+      <span>{{ tunnelReason }}</span>
     </div>
 
-    <!-- Only the serial keep-open note lives here: the bridge and the state are
-         already on the target line / next to the status dot. -->
-    <div v-if="isSerial && enabled" class="port-tags">
-      <span class="port-tag mono">{{ t('proxy.serialExclusive', { secs: serialKeepSecs }) }}</span>
+    <!-- Serial line spec + keep-open note -->
+    <div v-if="isSerial" class="port-tags">
+      <span class="port-tag mono">{{ serialSpecText }}</span>
+      <span v-if="enabled" class="port-tag">{{ t('proxy.serialExclusive', { secs: serialKeepSecs }) }}</span>
     </div>
 
     <!-- Actions row -->
@@ -50,7 +81,7 @@
            action is copying the server-side address. Serial mappings have no
            URL either — they open a terminal tab instead. -->
       <button
-        v-if="enabled && (!isReverse || isSerial)"
+        v-if="enabled && (isSerial || (!isReverse && !isSshTarget))"
         class="port-action-text primary"
         data-action="proxy-item-open"
         @click.stop="$emit('open', localPort)"
@@ -78,11 +109,16 @@
            the server). Serial targets and local reverse targets would always 400. -->
       <button
         v-if="canTest"
-        class="port-action-text"
+        class="port-action-btn test"
         data-action="proxy-item-test"
         :disabled="testing"
+        :title="t('proxy.testMapping')"
+        :aria-label="t('proxy.testMapping')"
         @click.stop="$emit('test', localPort)"
-      >{{ testing ? '…' : t('proxy.testMapping') }}</button>
+      >
+        <span v-if="testing" class="port-test-spin" aria-hidden="true" />
+        <PlugZap v-else :size="14" />
+      </button>
       <button class="port-action-btn edit" data-action="proxy-item-edit" @click.stop="$emit('edit', localPort)" :title="t('common.edit')">
         <Pencil :size="14" />
       </button>
@@ -94,7 +130,7 @@
 </template>
 
 <script setup>
-import { Pencil, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, Cable, CircleAlert, Monitor, Pencil, PlugZap, Router, Server, Trash2 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -108,7 +144,10 @@ const props = defineProps({
   localPort: { type: Number, required: true },
   host: { type: String, default: '' },
   name: { type: String, default: '' },
-  protocol: { type: String, default: 'http' },
+  /** 'tcp' or 'serial' — what kind of target this mapping points at. */
+  protocol: { type: String, default: 'tcp' },
+  /** Probed service of the target: 'http' / 'https' / 'ssh' / '' (unknown). */
+  detectedProtocol: { type: String, default: '' },
   /** 'forward' (ssh -L) or 'reverse' (server listens, dials the peer). */
   direction: { type: String, default: 'forward' },
   /** 'local' (this client / server loopback) or 'bridge' (a registered bridge). */
@@ -120,6 +159,8 @@ const props = defineProps({
   active: { type: Boolean, default: false },
   enabled: { type: Boolean, default: true },
   tunnelDisconnected: { type: Boolean, default: false },
+  /** Why the tunnel is unhealthy (auth failure, unreachable, no response…). */
+  tunnelReason: { type: String, default: '' },
   testing: { type: Boolean, default: false },
   reconnecting: { type: Boolean, default: false },
   toggling: { type: Boolean, default: false },
@@ -134,52 +175,93 @@ defineEmits(['open', 'reconnect', 'edit', 'remove', 'toggleEnabled', 'test'])
 
 const isSerial = computed(() => props.protocol === 'serial')
 const isReverse = computed(() => props.direction === 'reverse')
+/**
+ * What the target speaks: 'http' / 'https' / 'ssh', or empty when never probed
+ * / unrecognized — then it is shown as a plain TCP port. `detectedProtocol`
+ * (the server's probe result) wins; mappings stored before probing existed
+ * still carry the service in `protocol`.
+ */
+const service = computed(() => {
+  if (isSerial.value) return ''
+  if (props.detectedProtocol) return props.detectedProtocol
+  return ['http', 'https', 'ssh'].includes(props.protocol) ? props.protocol : ''
+})
+const isSshTarget = computed(() => service.value === 'ssh')
 /** Whether /api/connections/test can probe this mapping's target at all. */
 const canTest = computed(() => {
   if (!props.enabled) return false
   if (props.targetKind === 'bridge') return !isSerial.value
   return props.direction === 'forward'
 })
+/**
+ * The badge reads the detected service, not a value picked when the mapping was
+ * created: only serial is a stored protocol kind, everything else is a TCP
+ * target whose service is probed.
+ */
 const protocolLabel = computed(() => {
-  switch (props.protocol) {
-    case 'https': return 'HTTPS'
-    case 'ssh': return 'SSH'
-    case 'serial': return t('proxy.protocolSerial')
-    default: return 'HTTP'
+  if (isSerial.value) return t('proxy.protocolSerial')
+  switch (service.value) {
+    case 'http': return t('proxy.protocolHttp')
+    case 'https': return t('proxy.protocolHttps')
+    case 'ssh': return t('proxy.protocolSsh')
+    default: return t('proxy.protocolTcp')
   }
 })
 
-const serverAddress = computed(() => buildServerAddress(props.localPort, props.protocol))
+const protocolClass = computed(() => {
+  if (isSerial.value) return 'serial'
+  return service.value || 'tcp'
+})
+
+const serverAddress = computed(() => buildServerAddress(props.localPort, service.value))
 
 /** The bridge maps to bridge: offline bridge means every connection gets an error line. */
 const peerOffline = computed(() => props.targetKind === 'bridge' && !props.bridgeOnline)
-
+const targetIsBridge = computed(() => props.targetKind === 'bridge')
 const bridgeLabel = computed(() => props.bridgeName || props.deviceId || t('proxy.bridgeKindConnector'))
+const bridgeStateText = computed(() => (props.bridgeOnline ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')))
 
 const serialKeepSecs = computed(() => {
   const keep = Number(props.serial?.keepSecs)
   return Number.isFinite(keep) && keep > 0 ? keep : 60
 })
 
-/** Target description: `host:port`, or the serial line spec. */
-const targetText = computed(() => {
-  if (isSerial.value) {
-    const s = props.serial || {}
-    const path = s.port || (s.usb ? `usb:${s.usb.vid ?? '?'}:${s.usb.pid ?? '?'}` : '?')
-    const parity = String(s.parity || 'none')[0].toUpperCase()
-    const spec = `${s.baud ?? 115200} ${s.dataBits ?? 8}${parity}${s.stopBits ?? 1}`
-    return `${path} · ${spec}`
-  }
-  const host = props.host || '127.0.0.1'
-  return `${host}:${props.port}`
+/** Serial device path: a real path or the Android `usb:vid:pid` triple. */
+const serialPath = computed(() => {
+  const s = props.serial || {}
+  return s.port || (s.usb ? `usb:${s.usb.vid ?? '?'}:${s.usb.pid ?? '?'}` : '?')
 })
 
-const peerText = computed(() => {
-  if (props.targetKind === 'bridge') {
-    return t('proxy.peerBridge', { name: bridgeLabel.value })
+/** Serial line spec, e.g. `115200 8N1`. */
+const serialSpecText = computed(() => {
+  const s = props.serial || {}
+  const parity = String(s.parity || 'none')[0].toUpperCase()
+  return `${s.baud ?? 115200} ${s.dataBits ?? 8}${parity}${s.stopBits ?? 1}`
+})
+
+/** Target TCP host; an empty host means loopback. */
+const targetHost = computed(() => props.host || '127.0.0.1')
+
+// ── The two endpoints of the flow ─────────────────────────────────────────
+// Forward: this device's local listener → a target on the server.
+// Reverse: the server's listener → a target on this device or on a bridge.
+const entryCap = computed(() => (isReverse.value ? t('proxy.endpointOnServer') : t('proxy.endpointFromThisDevice')))
+const entryDevice = computed(() => (isReverse.value ? t('proxy.endpointServer') : t('proxy.endpointThisDevice')))
+const entryHost = computed(() => '127.0.0.1')
+const entryIcon = computed(() => (isReverse.value ? Server : Monitor))
+
+const targetDevice = computed(() => {
+  if (isSerial.value || targetIsBridge.value) {
+    const state = props.bridgeOnline ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')
+    return t('proxy.peerBridgeState', { name: bridgeLabel.value, state })
   }
-  if (props.direction === 'reverse') return t('proxy.peerLocalClient')
-  return ''
+  if (isReverse.value) return t('proxy.endpointThisDevice')
+  return t('proxy.endpointServer')
+})
+const targetIcon = computed(() => {
+  if (isSerial.value) return Cable
+  if (targetIsBridge.value) return Router
+  return isReverse.value ? Monitor : Server
 })
 
 const statusClass = computed(() => {
@@ -189,6 +271,20 @@ const statusClass = computed(() => {
   if (props.active) return 'active'
   if (props.tunnelDisconnected && props.targetKind !== 'bridge') return 'tunnel-down'
   return 'inactive'
+})
+
+/**
+ * Whether to show the tunnel failure reason on this row. Only rows the tunnel
+ * actually affects: disabled ones are not expected to work, bridge rows are
+ * bound by the server, and a row that is up (active) has nothing to explain.
+ */
+const showTunnelReason = computed(() => {
+  if (!props.tunnelReason) return false
+  if (!props.enabled) return false
+  if (peerOffline.value) return false
+  if (props.targetKind === 'bridge') return false
+  if (statusClass.value === 'active') return false
+  return true
 })
 
 const statusText = computed(() => {
@@ -206,8 +302,8 @@ const statusText = computed(() => {
 .proxy-port-item {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5) calc(14 * var(--dp));
+  gap: var(--space-5);
+  padding: var(--space-6) calc(16 * var(--dp));
   border-radius: var(--radius-md);
   background: var(--bg-secondary, #f8f9fa);
   border: 1px solid var(--border-color, #e5e5e5);
@@ -223,80 +319,41 @@ const statusText = computed(() => {
   }
 }
 
-.proxy-port-item.offline {
-  border-color: color-mix(in srgb, var(--color-red, #ef4444) 40%, var(--border-color, #e5e5e5));
-}
-
-/* Header row: badges left, toggle right */
-.port-row-top {
+/* Header: icon + name + state + toggle */
+.port-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-4);
-}
-
-.port-badges {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
   min-width: 0;
-  flex-wrap: wrap;
 }
 
-.port-number {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-bold);
-  font-family: var(--font-mono);
-  color: var(--text-primary, #1a1a1a);
-  line-height: 1;
+/* Port-mapping icon at the far left, the same slot / size / accent colour as
+   the server and bridge card headers. */
+.port-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--accent-color, #0066cc);
 }
 
-.port-protocol {
-  font-size: var(--font-size-2xs);
+.port-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-xs);
-  text-transform: uppercase;
-  line-height: 1;
+  color: var(--text-primary, #1a1a1a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.port-protocol.http {
-  background: color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent);
-  color: var(--color-green, #16a34a);
-}
-
-.port-protocol.https {
-  background: color-mix(in srgb, var(--color-info, #2563eb) 12%, transparent);
-  color: var(--color-info, #2563eb);
-}
-
-.port-protocol.ssh {
-  background: color-mix(in srgb, var(--color-purple, #8b5cf6) 12%, transparent);
-  color: var(--color-purple, #8b5cf6);
-}
-
-.port-protocol.serial {
-  background: color-mix(in srgb, var(--color-orange, #b45309) 14%, transparent);
-  color: var(--color-orange, #b45309);
-}
-
-/* Direction badge: ↑ = server → this machine, ↓ = reverse (server listens). */
-.port-direction {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
-  line-height: 1;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-}
-
-.port-direction.forward {
-  background: color-mix(in srgb, var(--text-secondary, #666) 12%, transparent);
-  color: var(--text-secondary, #666);
-}
-
-.port-direction.reverse {
-  background: color-mix(in srgb, var(--color-purple, #8b5cf6) 14%, transparent);
-  color: var(--color-purple, #8b5cf6);
+.port-name.is-placeholder {
+  color: var(--text-muted, #999);
+  font-weight: 400;
 }
 
 .port-status {
@@ -304,11 +361,11 @@ const statusText = computed(() => {
   height: calc(8 * var(--dp));
   border-radius: 50%;
   flex-shrink: 0;
+  display: inline-block;
 }
 
 .port-status.active {
   background: var(--color-green, #22c55e);
-  box-shadow: 0 0 calc(4 * var(--dp)) color-mix(in srgb, var(--color-green, #22c55e) 40%, transparent);
 }
 
 .port-status.inactive,
@@ -323,25 +380,9 @@ const statusText = computed(() => {
 .port-status.offline,
 .port-status.tunnel-down {
   background: var(--color-red, #ef4444);
-  box-shadow: 0 0 calc(4 * var(--dp)) color-mix(in srgb, var(--color-red, #ef4444) 40%, transparent);
 }
-
-.port-state-text {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary, #666);
-}
-
-.port-state-text.active { color: var(--color-green, #16a34a); }
-.port-state-text.offline,
-.port-state-text.tunnel-down { color: var(--color-red, #dc2626); }
 
 /* Toggle switch */
-.port-toggle {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
 .toggle-switch {
   width: calc(38 * var(--dp));
   height: calc(20 * var(--dp));
@@ -380,53 +421,184 @@ const statusText = computed(() => {
   transform: translateX(calc(18 * var(--dp)));
 }
 
-/* Info row */
-.port-info {
+/* Core: listener → target */
+.port-flow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-5);
+}
+
+.port-endpoint {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  padding-left: var(--space-1);
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-primary, #ffffff);
+  border: 1px solid var(--border-color, #e5e5e5);
 }
 
-.port-name {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.port-ep-cap {
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+  line-height: 1;
 }
 
-.port-target-line {
+.port-ep-body {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.port-ep-icon {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  flex-shrink: 0;
+  border-radius: var(--radius-sm, 7px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
+  color: var(--accent-color, #0066cc);
+}
+
+.port-ep-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.port-ep-device {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   font-size: var(--font-size-xs);
   color: var(--text-secondary, #666);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.port-target-text,
-.port-peer-text {
+.port-ep-device .port-peer-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.peer-dot {
+  width: calc(7 * var(--dp));
+  height: calc(7 * var(--dp));
+  border-radius: 50%;
+  background: var(--color-green, #22c55e);
+  flex-shrink: 0;
+}
+
+.port-ep-device.is-offline {
+  color: var(--color-red, #dc2626);
+}
+
+.port-ep-device.is-offline .peer-dot {
+  background: var(--color-red, #dc2626);
+}
+
+.port-ep-addr {
   font-family: var(--font-mono);
+  font-size: var(--font-size-md);
+  color: var(--text-primary, #1a1a1a);
+  line-height: 1.3;
   word-break: break-all;
 }
 
-.port-peer-text {
+.port-ep-addr b,
+.port-number {
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-lg, 15px);
+}
+
+/* Arrow + protocol badge: the data flow between the two endpoints */
+.port-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  width: calc(48 * var(--dp));
+  color: var(--text-muted, #999);
+}
+
+.port-link-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.port-link.is-reverse {
   color: var(--color-purple, #8b5cf6);
 }
 
-.port-offline-text {
-  color: var(--color-red, #dc2626);
-  font-weight: var(--font-weight-semibold);
+/* Tunnel failure reason line: the row-level replacement for the old page-top
+   banner. Same orange as WarningBanner so "something is off" reads the same. */
+.port-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color-orange, #d18616) 10%, transparent);
+  color: var(--color-orange, #b45309);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
 }
 
-/* Tags */
+.port-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Serial spec tags (the protocol badge lives under the arrow) */
 .port-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.port-protocol {
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xs);
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.port-protocol.http {
+  background: color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent);
+  color: var(--color-green, #16a34a);
+}
+
+.port-protocol.https {
+  background: color-mix(in srgb, var(--color-info, #2563eb) 12%, transparent);
+  color: var(--color-info, #2563eb);
+}
+
+.port-protocol.ssh {
+  background: color-mix(in srgb, var(--color-purple, #8b5cf6) 12%, transparent);
+  color: var(--color-purple, #8b5cf6);
+}
+
+.port-protocol.serial {
+  background: color-mix(in srgb, var(--color-orange, #b45309) 14%, transparent);
+  color: var(--color-orange, #b45309);
+}
+
+.port-protocol.tcp {
+  background: color-mix(in srgb, var(--text-secondary, #666) 10%, transparent);
+  color: var(--text-secondary, #666);
 }
 
 .port-tag {
@@ -442,6 +614,11 @@ const statusText = computed(() => {
   font-family: var(--font-mono);
 }
 
+/* Disabled: dim the flow, keep the header readable */
+.proxy-port-item.disabled .port-flow {
+  opacity: 0.55;
+}
+
 /* Actions row */
 .port-actions {
   display: flex;
@@ -449,7 +626,7 @@ const statusText = computed(() => {
   gap: var(--space-1);
   align-items: center;
   border-top: 1px solid var(--border-color, #e5e5e5);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
 }
 
 .port-actions-spacer {
@@ -508,6 +685,36 @@ const statusText = computed(() => {
   }
   .port-action-btn.edit:hover:not(:disabled) { color: var(--color-orange, #f59e0b); }
   .port-action-btn.delete:hover:not(:disabled) { color: var(--color-red, #dc3545); }
+  .port-action-btn.test:hover:not(:disabled) { color: var(--color-green, #16a34a); }
   .port-action-btn.copy-address:hover:not(:disabled) { color: var(--color-purple, #8b5cf6); }
+}
+
+.port-test-spin {
+  width: calc(10 * var(--dp));
+  height: calc(10 * var(--dp));
+  border: calc(1.5 * var(--dp)) solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: port-test-spin 0.8s linear infinite;
+}
+
+@keyframes port-test-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Narrow: stack the endpoints, turn the arrow downward */
+@media (max-width: 560px) {
+  .port-flow {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .port-link {
+    flex-direction: row;
+    width: auto;
+    height: calc(20 * var(--dp));
+  }
+  .port-link :deep(svg) {
+    transform: rotate(90deg);
+  }
 }
 </style>

@@ -349,6 +349,12 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // environment (see issue #619). 全局一个开关，与具体哪个框架无关。
   harnesses: [
     { type: 'item', spec: { labelKey: 'settings.items.agentEnvInherit', descriptionKey: 'settings.items.agentEnvInheritDesc', key: 'shell_env.inherit', type: 'switch', source: 'server', sectionHeader: 'settings.items.agentEnvSection' } },
+    // 内置专家的上下文压缩：只在 ClawBench Agent（builtin 框架）的详情页里显示，
+    // 因为它调的是这个后端自己的引擎（外部 CLI 框架自己管压缩，这几项对它没有意义）。
+    // 三个都落在 chat.compaction.*，后两行跟着开关置灰。
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionEnabled', descriptionKey: 'settings.items.chatCompactionEnabledDesc', key: 'chat.compaction.enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.harnessCompactionSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionReserveTokens', descriptionKey: 'settings.items.chatCompactionReserveTokensDesc', key: 'chat.compaction.reserve_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.harnessCompactionSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.chatCompactionKeepRecentTokens', descriptionKey: 'settings.items.chatCompactionKeepRecentTokensDesc', key: 'chat.compaction.keep_recent_tokens', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.compaction.enabled', value: true }, sectionHeader: 'settings.items.harnessCompactionSection' } },
   ],
   agents: [],
   // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own

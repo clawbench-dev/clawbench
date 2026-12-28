@@ -3,7 +3,7 @@ import { apiGet, apiPatch, apiPost } from '@/utils/api'
 import i18n, { STORAGE_KEY as LOCALE_KEY, setLocaleCookie } from '@/i18n'
 import { useAgents } from '@/composables/useAgents'
 import { getNative } from '@/utils/clawbenchNative'
-import { syncServerLanguage } from '@/utils/serverLanguage'
+import { syncServerLanguage, hasStoredLocaleChoice } from '@/utils/serverLanguage'
 import { resolveThemeId, applyThemeAttributes, onSystemColorSchemeChange } from '@/utils/themeMeta'
 import { applyFontConfig } from '@/utils/fontConfig'
 import { resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
@@ -857,6 +857,7 @@ const serverDefaults: Record<string, unknown> = {
   // ON by default so nothing flickers off before the config lands, and so a
   // config written before these keys existed keeps the feature enabled.
   'tasks.enabled': true,
+  'todo.enabled': true,
   'share.enabled': true,
   'kb.enabled': true,
   // Knowledge-base index tuning. Mirrors model.ApplyDefaults — the rows used to
@@ -919,6 +920,9 @@ const serverDefaults: Record<string, unknown> = {
   'chat.auto_continue_max_retries': 3,
   'chat.restart_resume_window_minutes': 60,
   'chat.auto_rename_enabled': true,
+  'chat.compaction.enabled': true,
+  'chat.compaction.reserve_tokens': 0,
+  'chat.compaction.keep_recent_tokens': 0,
   // Empty = not configured. The literal "User" is a fallback applied where the
   // name is used, so an unconfigured install must not look configured here.
   'user.nickname': '',
@@ -1394,11 +1398,14 @@ export function useSettingsConfig() {
       // Reconcile the server's UI language with this browser once per session.
       // Skipped when the locale side-effect already pushed a value (the user
       // changed the language this session), so a PATCH cannot loop back through
-      // loadConfig into another PATCH.
+      // loadConfig into another PATCH. Also skipped when this browser has no
+      // stored locale: that means the UI language is just a navigator.language
+      // guess, and the server's `language` is global (push titles, AI session
+      // auto-rename) — a fresh headless browser must not overwrite it.
       if (!serverLanguageSynced) {
         serverLanguageSynced = true
         const currentLocale = i18n.global.locale.value as string
-        if (currentLocale && data.language !== currentLocale) {
+        if (currentLocale && data.language !== currentLocale && hasStoredLocaleChoice()) {
           void syncServerLanguage(currentLocale)
         }
       }

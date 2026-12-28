@@ -2310,6 +2310,58 @@ describe('duplicate message root causes (regression)', () => {
   })
 })
 
+describe('rebuildFromDb closes tool calls whose result was missed', () => {
+  const rebuild = (liveBlocks: any[], dbBlocks: any[]) => {
+    const user = { role: 'user', id: 1, content: 'A', blocks: [{ type: 'text', text: 'A' }] }
+    const merged = rebuildFromDb(
+      [user, { role: 'assistant', id: 42, content: '', streaming: true, blocks: liveBlocks }] as any,
+      [user, { role: 'assistant', id: 42, content: '', streaming: true, blocks: dbBlocks }] as any,
+      true,
+    )
+    return merged.find((m: any) => m.id === 42)!.blocks as any[]
+  }
+
+  it('adopts done and result fields from the DB when the live copy is still running', () => {
+    // A context compaction finished while the page was hidden: its tool_result
+    // was lost, later frames arrived, and the gap triggered this reload.
+    const blocks = rebuild(
+      [
+        { type: 'tool_use', id: 'b1', name: 'Bash', done: true, status: 'success' },
+        { type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: false, queued: true },
+        { type: 'tool_use', id: 'b3', name: 'Bash', done: false },
+      ],
+      [
+        { type: 'tool_use', id: 'b1', name: 'Bash', done: true, status: 'success' },
+        {
+          type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: true, status: 'success',
+          duration_ms: 53989, output: 'compacted', display_name: 'Compact', file_path: '/tmp/a',
+          parent_tool_call_id: 'p1', member_name: 'alice', member_color: 'blue',
+        },
+        { type: 'tool_use', id: 'b2', name: 'Bash', done: true, status: 'success' },
+        { type: 'tool_use', id: 'b3', name: 'Bash', done: false },
+      ],
+    )
+    expect(blocks.filter((b) => b.id === 'c1')).toHaveLength(1)
+    const compaction = blocks.find((b) => b.id === 'c1')
+    expect(compaction).toMatchObject({
+      done: true, status: 'success', duration_ms: 53989, output: 'compacted',
+      display_name: 'Compact', file_path: '/tmp/a', parent_tool_call_id: 'p1',
+      member_name: 'alice', member_color: 'blue',
+    })
+    expect(compaction.queued).toBeUndefined()
+    expect(blocks.find((b) => b.id === 'b3').done, 'a call still running stays running').toBe(false)
+  })
+
+  it('never reopens a finished live call from a lagging DB row', () => {
+    const blocks = rebuild(
+      [{ type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: true, status: 'error' }],
+      [{ type: 'tool_use', id: 'c1', name: 'ContextCompaction', done: false }],
+    )
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ done: true, status: 'error' })
+  })
+})
+
 describe('mergeStreamBlocks preserves text/tool interleaving', () => {
   // Reported: while a turn is STILL STREAMING, the reply rendered as two
   // stacked groups — all tool calls bunched at the top, all text bunched below
@@ -4156,6 +4208,43 @@ describe('rebuildFromDb: reconciles the stopped flag with the DB row', () => {
   })
 })
 
+// A finished row whose converted `card` block the client never received (the
+// `final_blocks` frame is dropped when the client is unsubscribed at turn end).
+// The live bubble still holds the raw ```cb-card fence in its text; the DB row
+// has the fence cut out and a `card` block in its place. Reconciling the two
+// shapes by text kept BOTH — the fence text and the card — so the question
+// rendered as a code block until a session switch rebuilt the array from the DB.
+describe('rebuildFromDb: a finalized DB row with a card block wins over live fence text', () => {
+  const fence = '```cb-card\n{"card":"ask","data":{"questions":[{"id":"q1","question":"继续吗？"}]}}\n```'
+  const liveRow = () => ({
+    role: 'assistant',
+    id: 64100,
+    content: '',
+    blocks: [{ type: 'text', text: '先说结论。\n' + fence + '\n后面还有正文。' }],
+    _finalizedLocally: true,
+  })
+  const dbRow = () => ({
+    role: 'assistant',
+    id: 64100,
+    content: '',
+    streaming: false,
+    blocks: [
+      { type: 'text', text: '先说结论。' },
+      { type: 'card', id: 'card-64100-1', name: 'ask', input: { questions: [{ id: 'q1', question: '继续吗？' }] }, text: '等待你的回答', done: true },
+      { type: 'text', text: '后面还有正文。' },
+    ],
+  })
+
+  it('adopts the DB blocks and drops the raw fence', () => {
+    const live = liveRow()
+    const merged = rebuildFromDb([live] as any, [dbRow()] as any, false)
+    expect(merged[0]).toBe(live)
+    const types = merged[0].blocks!.map((b) => b.type)
+    expect(types).toEqual(['text', 'card', 'text'])
+    expect(merged[0].blocks!.some((b) => (b.text || '').includes('cb-card'))).toBe(false)
+  })
+})
+
 // Group chat: each member turn is a SEPARATE assistant message. The backend
 // emits stream_start (with the member's row id) then stream_finalize at the end
 // of THAT member's turn. Regression for the reported "other agents don't stream
@@ -4250,10 +4339,9 @@ describe('final_blocks handover', () => {
       .toEqual(['先说结论。', '后面还有正文。'])
     expect(blocks.some((b) => b.type === 'tool_use' && b.name === 'AskUserQuestion')).toBe(true)
     expect(blocks[blocks.length - 1]).toMatchObject({ type: 'error', text: '连接已断开' })
-    expect(state[0]._blocksFinal).toBe(true)
   })
 
-  it('a following DB rebuild leaves the adopted blocks alone (no second copy)', () => {
+  it('a following DB rebuild adopts the finalized DB row (single source of truth)', () => {
     const live: any[] = [
       { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
       {
@@ -4266,17 +4354,20 @@ describe('final_blocks handover', () => {
     ]
     chatMessageReducer(live, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
 
-    // A stale/odd snapshot that would previously be PREPENDED (its tool block is
-    // missing from live, so mergeStreamBlocks fell through to case 2).
+    // The row is finalized (streaming=0 in the DB, recorded by parseMessages as
+    // `_dbStreaming: false`): the persisted row IS the reply, so the rebuild
+    // takes its blocks — no text reconciliation, no second copy.
     const dbMsgs: any[] = [
       { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
       {
         role: 'assistant',
         id: 42,
         content: '',
+        _dbStreaming: false,
         blocks: [
-          { type: 'text', text: '旧快照里的一段话。' },
-          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-old', input: {}, done: true },
+          { type: 'text', text: '先说结论。' },
+          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: {}, done: true },
+          { type: 'text', text: '后面还有正文。' },
         ],
       },
     ]
@@ -4288,9 +4379,93 @@ describe('final_blocks handover', () => {
       .map((b: any) => b.text)
       .join('')
     expect(text).toBe('先说结论。后面还有正文。')
-    expect(text).not.toContain('旧快照里的一段话。')
-    // The flag only describes the rebuild that consumed it.
-    expect(reply._blocksFinal).toBeUndefined()
+    expect((reply.blocks || []).filter((b: any) => b.type === 'tool_use')).toHaveLength(1)
+  })
+})
+
+// 定稿后一律以数据库为准：数据库那一行 streaming=0（已定稿）时，气泡的块
+// 整份采用数据库的；还在跑（streaming=1，或读快照时还是 1 的中途快照）才
+// 走 mergeStreamBlocks 合并。
+describe('rebuildFromDb: a finalized DB row is the single source of truth', () => {
+  const user = { role: 'user', id: 1, content: 'Q', blocks: [{ type: 'text', text: 'Q' }] }
+
+  it('adopts the finalized DB blocks wholesale and keeps client-side error banners', () => {
+    const live: any = {
+      role: 'assistant',
+      id: 50,
+      content: '',
+      streaming: true,
+      blocks: [
+        { type: 'text', text: 'partial live tail' },
+        { type: 'error', text: '连接已断开' },
+      ],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 50,
+      content: '',
+      streaming: false,
+      _dbStreaming: false,
+      blocks: [
+        { type: 'text', text: '完整正文。' },
+        { type: 'card', id: 'card-50-1', name: 'ask', input: { questions: [] }, text: '等待你的回答', done: true },
+      ],
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks.map((b: any) => b.type)).toEqual(['text', 'card', 'error'])
+    expect(reply.blocks[0].text).toBe('完整正文。')
+    expect(reply.blocks[2].text).toBe('连接已断开')
+  })
+
+  it('still merges when the snapshot was taken mid-finalize (raw DB said streaming=1)', () => {
+    // parseMessages strips `streaming` when the session is idle, so a snapshot
+    // read before the turn ended arrives looking finalized while holding only
+    // the last rate-limited flush. `_dbStreaming: true` says the ROW was still
+    // streaming when read — the live tail is newer and must win.
+    const live: any = {
+      role: 'assistant',
+      id: 51,
+      content: '',
+      streaming: true,
+      blocks: [{ type: 'text', text: 'Let me check the tail' }],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 51,
+      content: '',
+      _dbStreaming: true,
+      blocks: [{ type: 'text', text: 'Let me ch' }],
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks[0].text).toBe('Let me check the tail')
+  })
+
+  it('does not wipe the live content with an empty finalized row (summary-stripped)', () => {
+    // A summarized row carries `blocks: []`; adopting it would blank the bubble
+    // and suppress the summary path, so an empty block list falls through.
+    const live: any = {
+      role: 'assistant',
+      id: 52,
+      content: '',
+      streaming: true,
+      _finalizedLocally: true,
+      blocks: [{ type: 'text', text: 'the whole reply' }],
+    }
+    const db: any = {
+      role: 'assistant',
+      id: 52,
+      content: '',
+      streaming: false,
+      _dbStreaming: false,
+      blocks: [],
+      summary: 'x',
+    }
+    const merged = rebuildFromDb([user, live] as any, [user, db] as any, false)
+    const reply = merged.find((m: any) => m.role === 'assistant') as any
+    expect(reply.blocks).toHaveLength(1)
+    expect(reply.blocks[0].text).toBe('the whole reply')
   })
 })
 

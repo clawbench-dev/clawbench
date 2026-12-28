@@ -873,6 +873,21 @@ func TestBuildChatRequest_BuiltinCompactCommand(t *testing.T) {
 	if plain.ForceCompact {
 		t.Fatal("an ordinary message must not force compaction")
 	}
+
+	// The words after "/compact" focus the summary (pi's customInstructions)
+	// and must ride the request instead of being dropped.
+	focused := BuildChatRequest("/compact keep the API notes", "compact-sess", "/tmp/p", builtinBackendID,
+		builtinBackendID, "", "", "", "/tmp/p", false)
+	if !focused.ForceCompact {
+		t.Fatal("a focused /compact message must still force compaction")
+	}
+	if focused.CompactInstructions != "keep the API notes" {
+		t.Fatalf("the /compact focus must ride the request, got %q", focused.CompactInstructions)
+	}
+	// A plain /compact has no focus.
+	if req.CompactInstructions != "" {
+		t.Fatalf("a bare /compact must carry no focus, got %q", req.CompactInstructions)
+	}
 }
 
 // TestBuildChatRequest_ExternalBackendKeepsForkInjection pins the other side:
@@ -914,5 +929,30 @@ func TestBuiltinBackendIDMatchesSpec(t *testing.T) {
 	if model.FindSpecByBackend(builtinBackendID) == nil {
 		t.Fatalf("no backend is registered as %q; the constant has drifted from the plugin id",
 			builtinBackendID)
+	}
+}
+
+// A background-only fork (group / workflow node source) copied NO rows: the
+// built-in backend has nothing to replay, so the stored background must still
+// reach it as its own user message — the same text an external backend gets
+// prepended to its prompt.
+func TestBuildChatRequest_BuiltinReceivesStoredForkBackground(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	if _, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'builtin', 'T', '', 'default', '', 'chat')",
+		"sess-bg-builtin",
+	); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	SetForkContext("sess-bg-builtin", "历史正文XYZ")
+
+	req := BuildChatRequest("新问题", "sess-bg-builtin", "/tmp/p", builtinBackendID,
+		builtinBackendID, "", "", "", "/tmp/p", false)
+	if !strings.Contains(req.ForkContext, "历史正文XYZ") {
+		t.Fatalf("the built-in backend must receive the stored fork background, got %q", req.ForkContext)
+	}
+	if len(req.History) != 0 {
+		t.Fatalf("no rows were copied, so there is nothing to replay, got %d", len(req.History))
 	}
 }

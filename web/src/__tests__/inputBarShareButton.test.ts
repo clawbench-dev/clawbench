@@ -63,8 +63,10 @@ describe('conversation share in the input action bar', () => {
     const block = actionBarBlock(readWebFile(BAR))
 
     // Matches the archive button's guard: without a session there is nothing to
-    // share, and the handler would no-op anyway.
-    expect(block).toContain(':class="{ disabled: !currentSessionId }"')
+    // share, and the handler would no-op anyway. The guard reads
+    // effectiveSessionId (the node-view aware id) since the share button now
+    // lives in the composer whose session can be a node session.
+    expect(block).toContain(':class="{ disabled: !effectiveSessionId }"')
   })
 
   it('emits share-session only when a session exists', () => {
@@ -73,7 +75,7 @@ describe('conversation share in the input action bar', () => {
     expect(start, 'handleShare must exist').toBeGreaterThan(-1)
     const body = src.slice(start, src.indexOf('\n}', start))
 
-    expect(body).toContain('if (!props.currentSessionId) return')
+    expect(body).toContain('if (!effectiveSessionId.value) return')
     expect(body).toContain("emit('share-session')")
     // Declared in defineEmits, or the parent listener never fires.
     expect(src).toMatch(/defineEmits\(\[[\s\S]*?'share-session'/)
@@ -97,7 +99,9 @@ describe('conversation share in the input action bar', () => {
     expect(start, 'handleOpenSessionShare must exist').toBeGreaterThan(-1)
     const body = panel.slice(start, panel.indexOf('\n}', start))
 
-    expect(body).toContain('identity.currentSessionId.value')
+    // Node view: the shared conversation is the composer's session (a node
+    // session is an ordinary session), hence composerSessionId.
+    expect(body).toContain('const sid = composerSessionId.value')
     expect(body).toContain('if (!sid) return')
     expect(body).toContain('sessionShareId.value = sid')
     expect(body).toContain('sessionShareOpen.value = true')

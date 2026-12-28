@@ -49,6 +49,16 @@ var (
 	// currently in play while discarding the file bodies already digested.
 	KeepRecentToolRounds = 2
 
+	// DefaultReserveTokens is the headroom kept free at the top of the window
+	// for the reply and the next tool round (pi's reserveTokens default).
+	//
+	// It only moves the trigger on a SMALL window: the trigger is the earlier
+	// of TriggerRatio (75%) and "window - reserve". On a 32k window, 75% leaves
+	// 8k for the reply — not enough for a long answer plus a tool round — while
+	// window - 16384 fires at 49%. On a 128k+ window the 75% cap wins, so the
+	// documented "compact before the turn can hit the wall" rule is unchanged.
+	DefaultReserveTokens = 16384
+
 	// MaxSummaryTokens caps the summary's length.
 	//
 	// It matches pi's default: 0.8 * reserveTokens (16384) = 13107. A summary
@@ -146,6 +156,26 @@ Use this EXACT format:
 - [Preserve important context, add new if needed]
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.`
+
+	// TurnPrefixSummaryPrompt summarizes the EARLIER PART of an ongoing turn
+	// (pi's TURN_PREFIX_SUMMARIZATION_PROMPT). A split turn has no finished
+	// exchange to summarize: the history is still in progress, and telling the
+	// model to write a full "Goal / Progress / Next Steps" checkpoint for half
+	// a turn makes it invent an ending. Copied from pi.
+	TurnPrefixSummaryPrompt = `The messages above are earlier context from an ongoing conversation. Later messages are stored separately and do not need to be reconstructed.
+
+Create a concise checkpoint of the user's request and the progress shown above. This checkpoint will be placed before the later messages so the conversation can continue with the necessary context.
+
+## Original Request
+[What did the user ask for?]
+
+## Progress So Far
+- [Key decisions and work completed in these messages]
+
+## Context Needed to Continue
+- [Information from these messages needed to understand the later work]
+
+Only summarize information explicitly present above. Do not infer or recreate later messages.`
 )
 
 // SummaryTokenBudget returns the output-token ceiling for a summary.
@@ -245,12 +275,137 @@ func ConversationTokens(system string, messages []llm.Message) int {
 	return total
 }
 
+// ToolSpecsTokens estimates what the tool declarations cost on the wire.
+//
+// Every request carries the name, description and JSON schema of every
+// declared tool, and the provider counts them in the prompt. pi includes them
+// in its estimate (system.toolsAdded); a conversation with a few MCP servers
+// attached can spend thousands of tokens on declarations alone, and ignoring
+// them makes the gate fire late on exactly the sessions that can least afford
+// it.
+func ToolSpecsTokens(specs []llm.ToolSpec) int {
+	total := 0
+	for _, s := range specs {
+		total += EstimateTokens(s.Name) + EstimateTokens(s.Description)
+		if len(s.Parameters) > 0 {
+			total += EstimateTokens(schemaText(s.Parameters)) + 4
+		}
+	}
+	return total
+}
+
+// schemaText renders a JSON schema map to a stable text for estimation. The
+// exact JSON is not needed — only its size — so a plain deterministic walk is
+// enough and keeps the package free of encoding/json ordering concerns.
+func schemaText(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case []any:
+		var b strings.Builder
+		for _, e := range t {
+			b.WriteString(schemaText(e))
+		}
+		return b.String()
+	case map[string]any:
+		var b strings.Builder
+		for k, e := range t {
+			b.WriteString(k)
+			b.WriteString(schemaText(e))
+		}
+		return b.String()
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
 // KeepBudget returns the token budget for turns kept verbatim.
 func KeepBudget(windowTokens int) int {
 	if windowTokens <= 0 {
 		return 0
 	}
 	return int(float64(windowTokens) * KeepRecentRatio)
+}
+
+// Settings are the tunables of one compaction decision, as opposed to the
+// package-level defaults above.
+//
+// They exist because a single ratio cannot be right for every window: 75% of a
+// 128k window leaves 32k for the reply, while 75% of an 8k window leaves 2k —
+// not enough for a long answer plus the tool round that follows it. pi exposes
+// these as settings (enabled / reserveTokens / keepRecentTokens); this is the
+// same shape without the per-model override table.
+//
+// A zero Settings means "package defaults": Enabled true, ReserveTokens
+// DefaultReserveTokens, KeepRecentRatio 0.4. The caller fills it from config so
+// a user can turn compaction off or move the trigger without recompiling.
+type Settings struct {
+	// Disabled turns automatic compaction off entirely. It is a negative field
+	// (rather than Enabled) so the zero value — "no setting was filled in" —
+	// keeps compaction ON, matching the behavior before settings existed.
+	// Manual /compact still works: the user explicitly asked for it.
+	Disabled bool
+	// ReserveTokens is the headroom kept free at the top of the window. Zero
+	// uses DefaultReserveTokens; a negative value means "no reserve" (trigger
+	// at TriggerRatio only).
+	ReserveTokens int
+	// KeepRecentTokens is the budget kept verbatim after a compaction. Zero
+	// uses KeepBudget(window) (KeepRecentRatio of the window); a negative value
+	// means "no budget": everything older than the newest exchange may be
+	// folded.
+	KeepRecentTokens int
+}
+
+// TriggerTokens returns the context size at which compaction fires for window.
+//
+// It is the EARLIER of the ratio and the reserve: a 128k window triggers at
+// 75% (96k), an 8k window at 8192-16384 → the reserve never leaves room, so it
+// falls back to the ratio (75%). The reserve only ever moves the trigger EARLIER
+// on a small window, never later: compacting early costs one summary call,
+// compacting late costs the turn.
+func (s Settings) TriggerTokens(windowTokens int) int {
+	if windowTokens <= 0 {
+		return 0
+	}
+	byRatio := int(float64(windowTokens) * TriggerRatio)
+	reserve := s.ReserveTokens
+	if reserve == 0 {
+		reserve = DefaultReserveTokens
+	}
+	if reserve < 0 {
+		return byRatio
+	}
+	if byReserve := windowTokens - reserve; byReserve < byRatio {
+		// A reserve that swallows the whole window (tiny model) would trigger
+		// on every message; the ratio is the floor of sanity. Documented for
+		// users in docs/user-guide/configuration.md (reserve_tokens).
+		if byReserve <= windowTokens/4 {
+			return byRatio
+		}
+		return byReserve
+	}
+	return byRatio
+}
+
+// KeepBudgetWith returns the token budget for turns kept verbatim under these
+// settings.
+//
+// A negative KeepRecentTokens ("no budget": fold everything except the newest
+// exchange) returns 1, NOT 0. Zero is the "cannot compact" sentinel both
+// SplitPointWithWindow and FindTurnSplit use to bail out, so returning 0 here
+// silently disabled automatic compaction altogether — a plain text
+// conversation then had no tool results to fold and nothing ever happened.
+// A budget of 1 makes the backwards walk stop at the newest message and the
+// cut land at the newest exchange's start, which is exactly "keep only the
+// newest exchange".
+func (s Settings) KeepBudgetWith(windowTokens int) int {
+	if s.KeepRecentTokens > 0 {
+		return s.KeepRecentTokens
+	}
+	if s.KeepRecentTokens < 0 {
+		return 1
+	}
+	return KeepBudget(windowTokens)
 }
 
 // ShouldCompact reports whether a conversation should be compacted before the
@@ -362,6 +517,86 @@ func SplitPointWithWindow(messages []llm.Message, keepBudgetTokens, excessTokens
 	// whole conversation exceeds the window). Split at the oldest boundary so
 	// progress is made instead of looping.
 	return starts[len(starts)-1]
+}
+
+// TurnSplit is a cut that lands INSIDE a turn rather than at an exchange
+// boundary (pi's split turn).
+//
+// pi allows cutting at an assistant message: when the newest turn alone is
+// larger than the keep budget, cutting only at exchange boundaries keeps the
+// whole oversized turn verbatim and compaction cannot get under the window.
+// The earlier part of that turn is then summarized separately with the
+// turn-prefix prompt, because a half turn has no ending to report as "Done".
+type TurnSplit struct {
+	// Cut is the index of the first message kept verbatim.
+	Cut int
+	// TurnStart is the index of the user message that opened the split turn.
+	TurnStart int
+	// SplitTurn is false when the cut landed at an exchange boundary (nothing
+	// to summarize separately) or when no useful cut exists.
+	SplitTurn bool
+}
+
+// FindTurnSplit looks for a cut inside the NEWEST exchange when that exchange
+// alone exceeds keepBudgetTokens.
+//
+// It walks backwards from the newest message accumulating size, and cuts at
+// the closest message boundary that is not a tool result (a tool result must
+// stay with the call that produced it). Returns Cut == 0 when the newest
+// exchange fits the budget or no boundary inside it exists.
+func FindTurnSplit(messages []llm.Message, keepBudgetTokens int) TurnSplit { //nolint:gocognit,gocyclo // 逐条消息累积预算并定位切点，拆分只会把状态搬进结构体
+	if len(messages) == 0 || keepBudgetTokens <= 0 {
+		return TurnSplit{}
+	}
+	// Find the newest exchange's start.
+	turnStart := -1
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != llm.RoleUser || isToolResultOnly(messages[i]) {
+			continue
+		}
+		if i == 0 {
+			if _, isSummary := SummaryText(messages[i]); isSummary {
+				continue
+			}
+		}
+		turnStart = i
+		break
+	}
+	if turnStart < 0 || turnStart >= len(messages)-1 {
+		return TurnSplit{}
+	}
+	newestCost := messagesTokens(messages[turnStart:])
+	if newestCost <= keepBudgetTokens {
+		return TurnSplit{}
+	}
+	// Walk backwards inside the turn, keeping the newest messages until the
+	// budget is spent; the cut lands on the message before the first kept one,
+	// at a boundary that is not a tool result.
+	kept := 0
+	cut := -1
+	for i := len(messages) - 1; i > turnStart; i-- {
+		kept += MessageTokens(messages[i])
+		if kept >= keepBudgetTokens {
+			// The kept tail starts at i; cutting at i would drop message i-1
+			// and keep i. Land the cut on i if it is a valid boundary.
+			if isToolResultOnly(messages[i]) {
+				// Step back to the nearest valid boundary at or before i.
+				for j := i; j > turnStart; j-- {
+					if !isToolResultOnly(messages[j]) {
+						cut = j
+						break
+					}
+				}
+			} else {
+				cut = i
+			}
+			break
+		}
+	}
+	if cut <= turnStart {
+		return TurnSplit{}
+	}
+	return TurnSplit{Cut: cut, TurnStart: turnStart, SplitTurn: true}
 }
 
 // ToolResultCutToWindow is the cut inside a single oversized turn that keeps as

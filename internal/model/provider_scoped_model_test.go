@@ -193,3 +193,53 @@ func TestDefaultModelID_DropsAScopedPinWhoseProviderIsGone(t *testing.T) {
 	assert.Equal(t, "bound-default", agent.DefaultModelID(),
 		"the deleted provider's model must not be reported as the default")
 }
+
+// The built-in agent has NO provider binding after issue #753 — the provider
+// travels in the model id — so with no preferred model the old resolver
+// answered "" and every turn started without an explicit model (a session
+// created in the background by the quote bar's "new session" row, a background
+// task) failed with "no model provider configured" although the picker listed
+// models. The default must be the picker's own default: the first model flagged
+// default, else the first listed.
+func TestDefaultModelID_UnboundBuiltinAgentUsesTheConfiguredProvidersDefault(t *testing.T) {
+	registerTestSpec(t, "test-inprocess-default", ProviderEnvSpec{
+		OpenAI:    ProtoEnv("", "", ""),
+		InProcess: true,
+	})
+	ReplaceProviders([]*Provider{
+		{
+			ID: 1, Name: "A-gateway", Protocol: ProviderProtocolOpenAI,
+			Models: []string{"a-default", "a-other"}, DefaultModel: "a-default",
+		},
+		{
+			ID: 2, Name: "B-gateway", Protocol: ProviderProtocolOpenAI,
+			Models: []string{"b-only"}, DefaultModel: "b-only",
+		},
+	})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	agent := &Agent{ID: "builtin-unbound", Backend: "test-inprocess-default", BuiltinBackend: true}
+	// ListProviders sorts by name, so the first flagged-default entry is
+	// provider 1's own default.
+	assert.Equal(t, ProviderScopedModelID(1, "a-default"), agent.DefaultModelID())
+}
+
+// An unbound built-in agent with a preferred model that is not scoped keeps the
+// pin — the provider-scoped branch is only the fallback.
+func TestDefaultModelID_UnboundBuiltinAgentKeepsAPlainPin(t *testing.T) {
+	registerTestSpec(t, "test-inprocess-default", ProviderEnvSpec{
+		OpenAI:    ProtoEnv("", "", ""),
+		InProcess: true,
+	})
+	ReplaceProviders([]*Provider{{
+		ID: 1, Name: "A-gateway", Protocol: ProviderProtocolOpenAI,
+		Models: []string{"a-default"}, DefaultModel: "a-default",
+	}})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	agent := &Agent{
+		ID: "builtin-unbound", Backend: "test-inprocess-default", BuiltinBackend: true,
+		PreferredModel: "a-default",
+	}
+	assert.Equal(t, "a-default", agent.DefaultModelID())
+}

@@ -1002,6 +1002,18 @@ describe('useSessionManager', () => {
             expect(result).toBe(true)
         })
 
+        it('clears the queue of the FORKED session, not the panel session', async () => {
+            const opts = createMockOptions()
+            addQueued('session-1', { queueId: 'keep', text: 'panel', files: [] })
+            addQueued('node-9', { queueId: 'drop', text: 'node', files: [] })
+            const mgr = useSessionManager(opts)
+
+            await mgr.forkSession('node-9')
+
+            expect(getQueue('node-9')).toHaveLength(0)
+            expect(getQueue('session-1')).toHaveLength(1)
+        })
+
         it('calls forkSessionCore without optional args', async () => {
             const opts = createMockOptions()
             const mgr = useSessionManager(opts)

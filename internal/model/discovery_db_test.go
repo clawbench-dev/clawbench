@@ -53,6 +53,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
 			acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
 			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+			tool_budgets TEXT NOT NULL DEFAULT '{}',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);

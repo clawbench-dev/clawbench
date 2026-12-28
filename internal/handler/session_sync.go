@@ -219,7 +219,7 @@ func persistReplayMessages(sessionID, projectPath, backend string, messages []re
 // ACP 连接强制 LoadSession 回放，按 external messageId 增量合并外部新增消息到
 // 当前会话，已存在消息保持不变。返回新增条数。
 //
-//nolint:gocyclo // orchestration 顺序性高，拆分反而难读
+//nolint:gocyclo,gocognit // orchestration 顺序性高，拆分反而难读
 func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -240,6 +240,12 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AgentID == "" || req.SessionID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+
+	// 工作流运行会话没有自己的 agent 连接可同步（节点各有自己的连接），
+	// ACP 同步会重写历史记录，对着聚合时间线做会破坏节点记录。
+	if rejectWorkflowRunSession(w, r, req.SessionID) {
 		return
 	}
 
@@ -292,7 +298,7 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	// with the runner, including a group member's shared timeline. The runner
 	// stays claimed by chat while the requester waits for delayed task output.
 	timeline := service.ResolveGroupTimelineID(req.SessionID)
-	syncCtx, release, err := claimHistorySync(r.Context(), timeline)
+	syncCtx, release, err := claimHistorySync(r.Context(), timeline, req.SessionID)
 	if err != nil {
 		return
 	}
@@ -392,25 +398,45 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 
 // claimHistorySync waits for persisted completion before acquiring the same
 // session claim as chat. The request lifetime bounds both the wait and replay.
-func claimHistorySync(ctx context.Context, sid string) (context.Context, func(), error) {
+//
+//nolint:gocognit // 等落盘、等后台工作、再认领会话，三步状态机嵌套，拆开要传 6 个值
+func claimHistorySync(ctx context.Context, sid, connectionSID string) (context.Context, func(), error) {
+	backgroundBusy := func() bool {
+		conn := ai.GetACPConnManager().GetConn(connectionSID)
+		return conn != nil && conn.HasBackgroundWork()
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if !service.IsSessionRunning(sid) {
+		if !service.IsSessionRunning(sid) && !backgroundBusy() {
 			if run, ok := service.TryClaimSessionRun(sid); ok {
-				syncCtx, cancel := context.WithCancel(ctx)
-				stop := context.AfterFunc(run, cancel)
-				return syncCtx, func() {
-					stop()
-					cancel()
-					if service.FinishClaimedSessionRun(run, sid) {
-						service.EmitSessionEvent(sid, "completed", true)
-					}
+				releaseConn := func() {}
+				reserved := true
+				if conn := ai.GetACPConnManager().GetConn(connectionSID); conn != nil {
+					releaseConn, reserved = conn.ReserveHistorySync()
+				}
+				if !reserved {
+					// Nothing was synced, so this is no completion to notify about.
+					service.ReleaseUnusedClaim(run, sid)
 					if service.GetQueuedCount(sid) > 0 {
 						service.EnsureConsumer(sid)
 					}
-				}, nil
+				} else {
+					syncCtx, cancel := context.WithCancel(ctx)
+					stop := context.AfterFunc(run, cancel)
+					return syncCtx, func() {
+						releaseConn()
+						stop()
+						cancel()
+						if service.FinishClaimedSessionRun(run, sid) {
+							service.EmitSessionEvent(sid, "completed", true)
+						}
+						if service.GetQueuedCount(sid) > 0 {
+							service.EnsureConsumer(sid)
+						}
+					}, nil
+				}
 			}
 		}
 		select {

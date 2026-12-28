@@ -19,11 +19,14 @@ var (
 )
 
 // DeviceCommand is a server → device request. It is intentionally narrow: a
-// probe only carries an already-authorized target endpoint, and a scan only
-// carries a CIDR that the device itself re-validates against its own NICs.
+// probe only carries an already-authorized target endpoint, a scan only
+// carries a CIDR that the device itself re-validates against its own NICs,
+// list_interfaces only asks the device to enumerate its own NICs, and
+// listen/unlisten name the local port of a mapping the server already stored
+// (the device binds 127.0.0.1 on that port and reports the outcome).
 type DeviceCommand struct {
 	ID        string `json:"id"`
-	Type      string `json:"type"` // "probe" | "scan"
+	Type      string `json:"type"` // "probe" | "scan" | "list_interfaces" | "listen_ports" | "listen" | "unlisten"
 	ServiceID string `json:"service_id,omitempty"`
 	Host      string `json:"host,omitempty"`
 	Port      int    `json:"port,omitempty"`
@@ -37,6 +40,57 @@ type DeviceResult struct {
 	Reachable bool            `json:"reachable,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
+}
+
+// attachHooks run whenever a device session comes online (Attach) or goes
+// away (Detach / Disconnect / session replace). The port registry uses them to
+// re-issue "listen" commands to a bridge that reconnected (forward mappings
+// whose far end is that bridge) and to mark those listeners inactive when the
+// channel dies.
+//
+// Registered at startup; each registration can be undone with the returned
+// remove func (a Registry being torn down must call it).
+var (
+	attachHooksMu    sync.Mutex
+	attachHookNextID int
+	attachHooks      = map[int]func(deviceID string, online bool){}
+)
+
+// AddAttachHook registers a callback invoked with online=true when a device
+// session attaches and online=false when it detaches. Hooks run WITHOUT any
+// broker lock held (they may dispatch commands back to the broker).
+//
+// The returned func unregisters the hook. A long-lived owner that stops (a
+// Registry being torn down, tests creating many registries) must call it, or
+// the stale hook keeps receiving attach events of every later session.
+func AddAttachHook(fn func(deviceID string, online bool)) (remove func()) {
+	attachHooksMu.Lock()
+	id := attachHookNextID
+	attachHookNextID++
+	attachHooks[id] = fn
+	attachHooksMu.Unlock()
+	removed := false
+	return func() {
+		attachHooksMu.Lock()
+		defer attachHooksMu.Unlock()
+		if removed {
+			return
+		}
+		removed = true
+		delete(attachHooks, id)
+	}
+}
+
+func notifyAttach(deviceID string, online bool) {
+	attachHooksMu.Lock()
+	hooks := make([]func(string, bool), 0, len(attachHooks))
+	for _, fn := range attachHooks {
+		hooks = append(hooks, fn)
+	}
+	attachHooksMu.Unlock()
+	for _, fn := range hooks {
+		fn(deviceID, online)
+	}
 }
 
 // liveSession is one authenticated device connection. Commands are addressed to
@@ -177,6 +231,7 @@ func (b *Broker) AttachWithStreamSender(deviceID string, generation int64, send 
 	b.streams.removeDevice(deviceID)
 	b.sessions[deviceID] = s
 	b.mu.Unlock()
+	go notifyAttach(deviceID, true)
 	return s
 }
 
@@ -206,6 +261,9 @@ func (b *Broker) Detach(s *liveSession) {
 	}
 	b.mu.Unlock()
 	s.close()
+	if wasCurrent {
+		go notifyAttach(s.deviceID, false)
+	}
 }
 
 // Disconnect closes the live session for deviceID, if any. Used when a device
@@ -222,6 +280,7 @@ func (b *Broker) Disconnect(deviceID string) {
 	b.mu.Unlock()
 	if ok {
 		s.close()
+		go notifyAttach(deviceID, false)
 	}
 }
 

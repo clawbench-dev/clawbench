@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流交接卡：下一步改成底部 Footer 条（示意）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --border: #e4e6eb;
+    --text: #1f2329;
+    --text-muted: #8a9099;
+    --accent: #d9730d;
+    --accent-soft: rgba(217, 115, 13, 0.1);
+    --accent-soft-2: rgba(217, 115, 13, 0.18);
+    --radius: 8px;
+    font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d2021;
+      --bg-soft: #282828;
+      --border: #3c3836;
+      --text: #ebdbb2;
+      --text-muted: #a89984;
+      --accent: #fe8019;
+      --accent-soft: rgba(254, 128, 25, 0.14);
+      --accent-soft-2: rgba(254, 128, 25, 0.24);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 20px 56px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 24px; }
+  h2 { font-size: 14px; margin: 28px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note {
+    font-size: 12px; color: var(--text-muted);
+    margin: 8px 0 0; padding-left: 2px;
+  }
+  .note b { color: var(--text); }
+
+  /* ───── 卡片外壳（与现有 HandoffCard 同一套橙色框）───── */
+  .handoff-card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+    overflow: hidden;
+    margin: 0 0 6px;
+  }
+  .handoff-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 16px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 15%, var(--border));
+    color: color-mix(in srgb, var(--accent) 88%, var(--text));
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .handoff-head .ic { flex: none; opacity: .85; }
+  .handoff-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px 18px 16px;
+  }
+  .handoff-content h3 { font-size: 14px; margin: 0 0 4px; }
+  .handoff-content p { margin: 0 0 4px; }
+
+  /* ───── 旧样式：正文里的小胶囊 + 一句「走这几条线」───── */
+  .old-routes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .old-routes-label { font-size: 12px; color: var(--text-muted); }
+  .old-chip {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: color-mix(in srgb, var(--accent) 88%, var(--text));
+    font-size: 12px;
+    border: none; cursor: pointer; font-family: inherit;
+  }
+  .old-actions { display: flex; justify-content: flex-end; }
+  .old-submit {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 24px; padding: 0 14px;
+    border-radius: 12px; border: none;
+    background: var(--accent); color: #fff;
+    font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit;
+  }
+
+  /* ───── 新样式：底部整条 Footer，下一步做成醒目的主入口 ───── */
+  .handoff-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+    border-top: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  }
+  .foot-next {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .foot-next-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--accent) 70%, var(--text-muted));
+    white-space: nowrap;
+  }
+  /* 下一步：做成文字链接（带下划线 + 小跳转箭头），不是按钮也不是胶囊——
+     跟右边那颗圆角实心的「提交到下一步」一眼就分得开。 */
+  .next-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: color-mix(in srgb, var(--accent) 88%, var(--text));
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    cursor: pointer;
+    font-family: inherit;
+    transition: color .15s ease, text-decoration-color .15s ease;
+  }
+  .next-btn:hover {
+    color: color-mix(in srgb, var(--accent) 75%, #000);
+    text-decoration-color: currentColor;
+  }
+  .next-btn:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  .next-btn .ic { flex: none; opacity: .75; }
+  /* 只展示、不可跳（分享页等）时：灰字、无下划线、不带图标 */
+  .next-btn.is-static {
+    color: var(--text-muted);
+    text-decoration: none;
+    cursor: default;
+  }
+  .foot-submit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    background: var(--bg);
+    color: color-mix(in srgb, var(--accent) 88%, var(--text));
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    font-family: inherit;
+    flex: none;
+  }
+  .foot-submit:hover { background: var(--accent-soft); }
+
+  /* 已提交 / 已过期：整卡灰掉，Footer 只留状态字与灰化的下一步 */
+  .handoff-card.is-settled { --accent: var(--text-muted); }
+  .handoff-card.is-settled .handoff-foot { background: color-mix(in srgb, var(--text-muted) 8%, var(--bg)); }
+  .foot-state { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+
+  /* ───── 带分支：每条下一步一行，按钮后面挂它的条件（用户写的白话）───── */
+  .handoff-foot.is-branch { align-items: flex-start; }
+  .handoff-foot.is-branch .foot-next { align-items: flex-start; }
+  .handoff-foot.is-branch .foot-next-label { line-height: 20px; }
+  .next-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .next-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .next-cond {
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--text-muted);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* 没命中的分支：灰字、虚线下划线，一眼看出这次不走它 */
+  .next-btn.is-unhit {
+    color: var(--text-muted);
+    text-decoration-style: dashed;
+    text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+    cursor: default;
+  }
+  .next-btn.is-unhit:hover {
+    color: var(--text-muted);
+    text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  }
+  .next-row.is-unhit .next-cond { opacity: .65; }
+  /* 小标记：兜底 / 回到上一步 */
+  .next-tag {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>交接卡：「下一步」改到底部 Footer 条</h1>
+  <p class="sub">
+    左边是现在的样子，右边/下面是改后的样子。改了两点：<b>「走这几条线」改叫「下一步」</b>；
+    <b>下一步从正文里的小胶囊挪到底部 Footer 条，改成带下划线的文字链接（不再是胶囊按钮）</b>，和「提交到下一步」并排。
+  </p>
+
+  <h2>现在（对照）</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>需求已拆成 3 个子任务，接口约定写在文档里。</p>
+      </div>
+      <div class="old-routes">
+        <span class="old-routes-label">走这几条线</span>
+        <button class="old-chip">起草
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </button>
+      </div>
+      <div class="old-actions"><button class="old-submit">提交到下一步</button></div>
+    </div>
+  </div>
+  <p class="note">问题：小胶囊只有 12px、浅底浅字，一眼看过去像纯文字标签；「走这几条线」也不像人话。</p>
+
+  <h2>改后 · 一步下一步（默认）</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>需求已拆成 3 个子任务，接口约定写在文档里。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <button class="next-btn" title="查看下一步">
+          起草
+          <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </button>
+      </div>
+      <button class="foot-submit">提交到下一步</button>
+    </div>
+  </div>
+  <p class="note">底部一整条有底色、有上边线的 Footer；「下一步」是<b>带下划线的文字链接</b>（节点名 + 小跳转箭头），悬停加深，点它进那一步的会话。<b>它不是胶囊也不是按钮，形状跟右边那颗圆角的「提交到下一步」完全不同</b>，一眼就能分清哪个是「去看」、哪个是「往下走」。</p>
+
+  <h2>改后 · 并行两步下一步</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>两个子任务互不依赖，可以同时往下走。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <button class="next-btn" title="查看下一步">
+          起草
+          <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </button>
+        <button class="next-btn" title="查看下一步">
+          评审
+          <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </button>
+      </div>
+      <button class="foot-submit">提交到下一步</button>
+    </div>
+  </div>
+  <p class="note">多个下一步各是一条文字链接，一条一个会话，并排放，窄屏自动换行。</p>
+
+  <h2>改后 · 已提交（灰掉）</h2>
+  <div class="handoff-card is-settled">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+      <svg style="margin-left:auto;color:#16a34a" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>需求已拆成 3 个子任务，接口约定写在文档里。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <button class="next-btn" title="查看下一步">
+          起草
+          <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+        </button>
+      </div>
+      <span class="foot-state">已提交</span>
+    </div>
+  </div>
+  <p class="note">提交后「提交到下一步」换成状态字，下一步链接仍然能点（进那一步的会话）。</p>
+
+  <h2>改后 · 不能跳转时（分享页 / 只读）</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>需求已拆成 3 个子任务，接口约定写在文档里。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <button class="next-btn is-static" disabled>起草</button>
+      </div>
+      <span class="foot-state">已提交</span>
+    </div>
+  </div>
+  <p class="note">不能点的时候是灰字、无下划线、不带箭头，只告诉人后面接哪一步。</p>
+
+  <h2>带分支 · 命中两条（各自的条件写在按钮后面）</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>稿件已改完一轮：结构没问题，但有两处数据要核对，所以同时交给评审和核对。</p>
+      </div>
+    </div>
+    <div class="handoff-foot is-branch">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <div class="next-list">
+          <div class="next-row">
+            <button class="next-btn" title="查看下一步">
+              评审
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </button>
+            <span class="next-cond">稿件已经能定稿了</span>
+          </div>
+          <div class="next-row">
+            <button class="next-btn" title="查看下一步">
+              核对数据
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </button>
+            <span class="next-cond">还有数据需要核对</span>
+          </div>
+        </div>
+      </div>
+      <button class="foot-submit">提交到下一步</button>
+    </div>
+  </div>
+  <p class="note">每条下一步一行：<b>下一步链接（节点名）</b> + 后面灰色的条件原话，就是画布上那条边写的「什么时候走它」。条件太长会折行，不挤链接。</p>
+
+  <h2>带分支 · 有两条出边，这次只走一条（没走的那条压灰）</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>稿件内容没问题，可以直接定稿；另一条「返工」这次不走。</p>
+      </div>
+    </div>
+    <div class="handoff-foot is-branch">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <div class="next-list">
+          <div class="next-row">
+            <button class="next-btn" title="查看下一步">
+              评审
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </button>
+            <span class="next-cond">稿件已经能定稿了</span>
+          </div>
+          <div class="next-row is-unhit">
+            <button class="next-btn is-unhit" disabled title="这次不走这条">
+              返工
+            </button>
+            <span class="next-cond">还有需要改的地方</span>
+          </div>
+        </div>
+      </div>
+      <button class="foot-submit">提交到下一步</button>
+    </div>
+  </div>
+  <p class="note">命中的是正常颜色的下一步链接（能点进那一步的会话）；<b>没命中的压成灰字 + 虚线下划线、不能点</b>，但条件和名字还在，一眼看出「原来还有这条路，这次没走」。</p>
+
+  <h2>带分支 · 兜底边与循环回边</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>结论</h3>
+        <p>第二轮改了标题和开头，其余保持上一版。</p>
+      </div>
+    </div>
+    <div class="handoff-foot is-branch">
+      <div class="foot-next">
+        <span class="foot-next-label">下一步</span>
+        <div class="next-list">
+          <div class="next-row">
+            <button class="next-btn" title="查看下一步">
+              定稿
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </button>
+            <span class="next-tag">兜底</span>
+          </div>
+          <div class="next-row">
+            <button class="next-btn" title="查看下一步">
+              起草
+              <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
+            </button>
+            <span class="next-tag">回到上一步</span>
+            <span class="next-cond">这一版还不行，再来一轮</span>
+          </div>
+        </div>
+      </div>
+      <button class="foot-submit">提交到下一步</button>
+    </div>
+  </div>
+  <p class="note">没写条件、只在「都没命中时」才走的边标 <b>兜底</b>；指回前面的边标 <b>回到上一步</b>（循环，画布上配了循环上限）。</p>
+</main>
+</body>
+</html>

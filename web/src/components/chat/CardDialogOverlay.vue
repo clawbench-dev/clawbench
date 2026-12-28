@@ -7,15 +7,17 @@
     @close="dismiss"
   >
     <div v-if="card" class="card-dialog">
-      <ConfirmCard v-if="card.tag === CONFIRM_TAG" :card="card" :on-answer="submit" />
+      <ConfirmCard v-if="card.tag === CONFIRM_TAG" :card="card" :on-answer="submit" :footer-el="footerActionsEl" />
       <!-- 凭证卡：登记在 cardreq 里的 secret 卡，弹在调它的那个会话里。 -->
-      <SecretCard v-else-if="card.tag === SECRET_TAG" :card="card" :on-answer="respondSecret" />
+      <SecretCard v-else-if="card.tag === SECRET_TAG" :card="card" :on-answer="respondSecret" :footer-el="footerActionsEl" />
       <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。
            弹层自己已经有标题栏，所以去掉卡片自带的标题条。 -->
       <AskCard v-else ref="askRef" :questions="askQuestions" :state="''" headless :on-answer="submit" />
     </div>
     <template #footer>
       <button type="button" class="fbtn card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>
+      <!-- 需确认 / 凭证卡的作答按钮由卡片 Teleport 到这里（选项按钮落在弹窗底部栏）。 -->
+      <div ref="footerActionsEl" class="card-dialog__footer-actions"></div>
     </template>
   </ModalDialog>
 
@@ -102,6 +104,8 @@ watch(() => card.value?.cardId, () => {
 })
 
 const askRef = ref<{ submit: () => Promise<void> } | null>(null)
+/** 弹窗底部栏里的槽位：需确认 / 凭证卡的作答按钮由卡片 Teleport 到这里。 */
+const footerActionsEl = ref<HTMLElement | null>(null)
 const { active: panelActive } = useTabPanelScope()
 
 /**
@@ -178,6 +182,15 @@ async function respondSecret(save: boolean, value: string): Promise<void> {
 <style scoped>
 .card-dialog {
   padding: var(--space-4, 14px);
+}
+
+/* 需确认 / 凭证卡的作答按钮被卡片 Teleport 到这个槽位，与「稍后处理」同一行靠右。 */
+.card-dialog__footer-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  flex-shrink: 0;
 }
 
 .card-dialog-chip {

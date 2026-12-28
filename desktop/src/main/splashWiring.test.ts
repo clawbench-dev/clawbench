@@ -455,6 +455,29 @@ describe('login page renders the version gate', () => {
     }
   })
 
+  it('draws minimize, maximize and close in the frameless login page', () => {
+    // The login page has no AppHeader, so this cluster is the only way to
+    // minimize/maximize the frameless window before the app is up. Pinned as
+    // source order + wiring because the page cannot be imported into a test.
+    const src = readRepoFile(LOGIN)
+    const body = src.slice(src.indexOf('<body>'))
+    const controls = body.indexOf('id="windowControls"')
+    expect(controls, 'windowControls cluster must exist').toBeGreaterThan(-1)
+    for (const id of ['id="windowMinimize"', 'id="windowMaximize"', 'id="windowClose"']) {
+      expect(body.indexOf(id), `${id} must be inside the cluster`).toBeGreaterThan(controls)
+    }
+    expect(body.indexOf('id="windowMinimize"')).toBeLessThan(body.indexOf('id="windowMaximize"'))
+    expect(body.indexOf('id="windowMaximize"')).toBeLessThan(body.indexOf('id="windowClose"'))
+    for (const call of ['ClawBenchNative.windowMinimize()', 'ClawBenchNative.windowToggleMaximize()', 'ClawBenchNative.windowClose()']) {
+      expect(src, `must wire ${call}`).toContain(call)
+    }
+    // The maximize glyph follows the window's state, so both shapes and the
+    // state event exist.
+    expect(src).toContain('glyph-restore')
+    expect(src).toContain('clawbench-window-state')
+    expect(src).toContain('isWindowMaximized')
+  })
+
   it('has both languages for every gate string', () => {
     const src = readRepoFile(LOGIN)
     const keys = [

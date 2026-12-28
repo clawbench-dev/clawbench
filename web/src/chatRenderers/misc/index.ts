@@ -12,11 +12,12 @@ import { gt } from '@/composables/useLocale'
 import {
   mountHtmlOutput,
   mountHtmlInput,
+  renderJsonFallback,
   str,
   renderCodeOutput,
   renderStatusOutput,
 } from '@/utils/toolRenderKit.ts'
-import { FileText, ListChecks, ListTodo, MessageSquare, Monitor } from 'lucide-vue-next'
+import { FileText, ListChecks, ListTodo, MessageSquare, Minimize2, Monitor } from 'lucide-vue-next'
 import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
@@ -177,6 +178,18 @@ const decls: RenderDecl[] = [
     category: 'agent',
     title: () => localizedToolName('WeComReply'),
     mount: mountHtmlInput(renderChatReply),
+  },
+  {
+    // Context compaction is reported as a kind=think pseudo-tool by the ACP
+    // adapters. Without its own declaration it falls through to the kind
+    // table and renders as "DeepThink".
+    bindings: ['tool:ContextCompaction'],
+    presentation: 'expand',
+    icon: Minimize2,
+    category: 'task',
+    title: () => localizedToolName('ContextCompaction'),
+    mount: mountHtmlInput(renderJsonFallback),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
 ]
 

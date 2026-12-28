@@ -34,7 +34,7 @@ type DrainResult struct {
 	MsgID int64
 
 	// GoalSatisfied is true when this turn's output declared the auto-cruise
-	// goal met (<clawbench-goal-satisfied/>). Single-chat cruise reads it to
+	// goal met (the goal-satisfied block). Single-chat cruise reads it to
 	// decide whether a CONFIRMATION round ends the run (see cruise.go). It is
 	// only consulted for a clean turn.
 	GoalSatisfied bool

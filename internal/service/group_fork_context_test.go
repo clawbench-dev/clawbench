@@ -94,14 +94,14 @@ func TestRenderGroupForkContext_StripsProtocolTags(t *testing.T) {
 
 	addGroupRow(t, project, groupID,
 		"assistant",
-		`<clawbench-mention targets="主持人">请总结</clawbench-mention>这是我的看法<clawbench-group-end/>`,
+		gm("请总结", "主持人")+"这是我的看法"+gEnd,
 		hostID)
 
 	out := RenderGroupForkContext(groupID, 0, ForkContextOptions{BudgetChars: 10000})
 
 	assert.Contains(t, out, "这是我的看法")
-	assert.NotContains(t, out, "clawbench-mention")
-	assert.NotContains(t, out, "clawbench-group-end")
+	assert.NotContains(t, out, "group-mention")
+	assert.NotContains(t, out, "group-end")
 }
 
 // A timeline with nothing but system rows renders nothing, so the caller can

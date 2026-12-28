@@ -41,10 +41,12 @@ function baseRule(css: string, cls: string): string | null {
 }
 
 const BARS: Array<[string, string]> = [
-  ['src/components/stats/StatsTabHost.vue', 'stats-tab'],
+  // One shared implementation (PanelTabBar) now serves every panel bar that
+  // used to carry its own copy: stats / forge / git management / port mapping
+  // / the file overlay's empty state. The terminal bar still has its own
+  // richer tab (title + unread dot + per-tab menu) and keeps the same shape.
+  ['src/components/common/PanelTabBar.vue', 'panel-tab'],
   ['src/components/terminal/TerminalPanelContent.vue', 'terminal-tab'],
-  ['src/components/forge/ForgePanelContent.vue', 'forge-tab'],
-  ['src/components/git/GitManageContent.vue', 'manage-tab'],
 ]
 
 describe('panel tab bars share one tab shape', () => {
@@ -69,12 +71,11 @@ describe('panel tab bars share one tab shape', () => {
    * reliable "one step" ramp across the 36 themes (see designTokens.css.test).
    */
   const HOVER_TINTS: Record<string, number> = {
-    'stats-tab': 4,
-    'forge-tab': 4,
+    'panel-tab': 4,
     'terminal-tab': 4,
   }
 
-  for (const [file, cls] of BARS.slice(0, 3)) {
+  for (const [file, cls] of BARS) {
     it(`${cls} hover sits clearly below its active fill`, () => {
       const src = readWebFile(file)
       const hover = src.match(new RegExp(`\\.${cls}:hover\\s*\\{([^}]*)\\}`))

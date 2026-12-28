@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/confirm"
@@ -95,6 +96,15 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 				http.StatusConflict, secretrequest.ErrUnattributed.Error(), secretrequest.ErrUnattributed))
 			return
 		}
+		// 无人值守：没人守着，凭证输入卡弹出来也没人填。直接拒绝，不弹卡、
+		// 不等 2 分钟——与需确认的 MCP 动作同一口径。
+		if confirm.SessionUnattended(sessionID) {
+			slog.Info("secret request: unattended session, refusing without asking",
+				"path", r.URL.Path, "session", sessionID)
+			model.WriteError(w, model.NewAppError(
+				http.StatusForbidden, secretrequest.ErrUnattended.Error(), secretrequest.ErrUnattended))
+			return
+		}
 	}
 
 	values, err := secretstore.ResolveAll()
@@ -126,7 +136,15 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 		})
 		return
 	}
-	res := tool.Run(tools.Env{Ctx: r.Context(), Root: root, SessionID: sessionID}, raw)
+	res := tools.Result{}
+	if violations := tools.ValidateArgs(tool.Spec(), raw); len(violations) > 0 {
+		res = tools.Result{
+			Text:    "invalid arguments for " + toolName + ": " + strings.Join(violations, "; "),
+			IsError: true,
+		}
+	} else {
+		res = tool.Run(tools.Env{Ctx: r.Context(), Root: root, SessionID: sessionID}, raw)
+	}
 	writeJSON(w, http.StatusOK, secretToolResponse{Text: res.Text, IsError: res.IsError})
 }
 

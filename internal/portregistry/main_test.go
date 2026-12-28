@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"clawbench/internal/deviceaccess"
 )
 
 // TestMain installs a hermetic dialer for the port-activity probe.
@@ -24,6 +26,18 @@ func TestMain(m *testing.M) {
 			return dialPort(addr, timeout)
 		}
 		return false
+	})
+	// Bridge mappings are checked against the device's capability bits before
+	// they register. These tests use stand-in device ids ("dev-1", "ghost", …)
+	// with no device row at all, so the lookup answers with a device that can
+	// do everything; the tests that care about the check install their own
+	// lookup with SetDeviceLookupForTest.
+	SetDeviceLookupForTest(func(id string) (deviceaccess.Device, error) {
+		return deviceaccess.Device{
+			ID:           id,
+			Kind:         "connector",
+			Capabilities: []string{"tcp_probe", "lan_scan", "port_scan", "tcp_stream", "tcp_listen", "serial"},
+		}, nil
 	})
 	os.Exit(m.Run())
 }

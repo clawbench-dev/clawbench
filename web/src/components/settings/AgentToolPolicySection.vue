@@ -65,76 +65,6 @@
       </div>
     </div>
 
-    <!-- Per-turn budgets. A real repository task routinely needs dozens of
-         rounds, so these are settings rather than constants: too small and the
-         agent stops mid-task, too large and one turn can run for a long time.
-         Empty / 0 means "no ceiling", which is the default and what the
-         placeholders show. -->
-    <div class="agent-tools__budgets">
-      <label class="agent-tools__budget">
-        <span class="agent-tools__name">{{ t('settings.items.toolPolicyMaxRounds') }}</span>
-        <input
-          type="number"
-          min="0"
-          step="1"
-          inputmode="numeric"
-          :value="props.agent?.toolPolicy?.maxRounds || ''"
-          :placeholder="t('settings.items.toolPolicyUnlimited')"
-          :disabled="saving"
-          @change="saveBudget('maxRounds', $event)"
-        />
-        <span class="agent-tools__desc">{{ t('settings.items.toolPolicyMaxRoundsDesc') }}</span>
-      </label>
-      <label class="agent-tools__budget">
-        <span class="agent-tools__name">{{ t('settings.items.toolPolicyMaxToolCalls') }}</span>
-        <input
-          type="number"
-          min="0"
-          step="1"
-          inputmode="numeric"
-          :value="props.agent?.toolPolicy?.maxToolCalls || ''"
-          :placeholder="t('settings.items.toolPolicyUnlimited')"
-          :disabled="saving"
-          @change="saveBudget('maxToolCalls', $event)"
-        />
-        <span class="agent-tools__desc">{{ t('settings.items.toolPolicyMaxToolCallsDesc') }}</span>
-      </label>
-      <label class="agent-tools__budget">
-        <span class="agent-tools__name">{{ t('settings.items.toolPolicyMaxSubagents') }}</span>
-        <input
-          type="number"
-          min="0"
-          step="1"
-          inputmode="numeric"
-          :value="props.agent?.toolPolicy?.maxSubagents || ''"
-          :placeholder="t('settings.items.toolPolicyUnlimited')"
-          :disabled="saving"
-          @change="saveBudget('maxSubagents', $event)"
-        />
-        <span class="agent-tools__desc">{{ t('settings.items.toolPolicyMaxSubagentsDesc') }}</span>
-      </label>
-      <!-- Concurrency, not a total: a sub-agent past this cap waits for a slot
-           instead of being refused. Unlike the other budgets its empty value is
-           a number (4), because each running sub-agent is its own model stream
-           and an unbounded fan-out meets the provider's rate limit head-on. -->
-      <label class="agent-tools__budget">
-        <span class="agent-tools__name">{{ t('settings.items.toolPolicyMaxParallelSubagents') }}</span>
-        <input
-          type="number"
-          min="0"
-          step="1"
-          inputmode="numeric"
-          :value="props.agent?.toolPolicy?.maxParallelSubagents || ''"
-          :placeholder="String(DEFAULT_PARALLEL_SUBAGENTS)"
-          :disabled="saving"
-          @change="saveBudget('maxParallelSubagents', $event)"
-        />
-        <span class="agent-tools__desc">
-          {{ t('settings.items.toolPolicyMaxParallelSubagentsDesc', { n: DEFAULT_PARALLEL_SUBAGENTS }) }}
-        </span>
-      </label>
-    </div>
-
     <!-- Project context files. Stated as the permission ("read AGENTS.md")
          and stored as its negation, because the question a user asks is
          "will this agent follow my project's rules". -->
@@ -168,7 +98,7 @@ import { AlertCircle, AlertTriangle } from 'lucide-vue-next'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { CAP_EXEC, CAP_FS_READ, CAP_FS_WRITE } from '@/composables/useAgents'
 import type { ToolPolicy } from '@/composables/useAgents'
-import { DEFAULT_PARALLEL_SUBAGENTS, grantedToolCaps } from '@/utils/agentCapabilities'
+import { grantedToolCaps } from '@/utils/agentCapabilities'
 import { appLog } from '@/utils/appLog'
 
 /** Only the fields this section reads; the settings page passes its agent record. */
@@ -220,9 +150,12 @@ const capabilityRows = computed(() => [
 /**
  * Persist the grant.
  *
- * The whole policy object is sent (not just `allow`) so the budget fields keep
- * whatever the user set elsewhere; the server treats a missing field as "leave
- * alone", which would silently drop them if this sent a partial object.
+ * The whole policy object is sent (not just `allow`) so the work-dir fence
+ * keeps whatever the user set elsewhere; the server treats a missing field as
+ * "leave alone", which would silently drop it if this sent a partial object.
+ *
+ * The per-turn budgets are NOT part of this object any more — they live on the
+ * AI harness (see HarnessDetailPage), shared by every expert on it.
  */
 async function save(nextAllow: string[]) {
   if (!props.agent || saving.value) return
@@ -236,58 +169,6 @@ async function save(nextAllow: string[]) {
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     appLog.w('AgentToolPolicySection', 'save failed', error.value)
-  } finally {
-    saving.value = false
-  }
-}
-
-/**
- * Persist one budget field.
- *
- * 0 / empty is stored as 0, which the server reads as "no ceiling". The
- * field is reset to what is actually stored when the entry is not a positive
- * number, so the UI never shows a budget the agent is not running with.
- *
- * Sending the whole policy (not just the changed field) matches save() above:
- * a partial object would rely on the server's "missing means leave alone"
- * behaviour, which is exactly what drops the other budget.
- */
-async function saveBudget(
-  field: 'maxRounds' | 'maxToolCalls' | 'maxSubagents' | 'maxParallelSubagents',
-  event: Event,
-) {
-  const input = event.target as HTMLInputElement
-  const stored = props.agent?.toolPolicy?.[field] ?? 0
-  if (!props.agent || saving.value) {
-    input.value = stored > 0 ? String(stored) : ''
-    return
-  }
-  const raw = input.value.trim()
-  const parsed = Number.parseInt(raw, 10)
-  // Empty means "no ceiling"; anything else must be a positive integer.
-  // A negative or non-numeric entry is rejected outright rather than silently
-  // rewritten to 0, which would look like the user had cleared the field.
-  if (raw !== '' && (!Number.isFinite(parsed) || parsed <= 0)) {
-    input.value = stored > 0 ? String(stored) : ''
-    return
-  }
-  const value = raw === '' ? 0 : parsed
-  input.value = value > 0 ? String(value) : ''
-  if (value === stored) return
-
-  saving.value = true
-  error.value = ''
-  try {
-    await patchAgentField(props.agent.id, 'tool_policy', {
-      ...(props.agent.toolPolicy ?? {}),
-      allow: granted.value,
-      [field]: value,
-    })
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
-    appLog.w('AgentToolPolicySection', 'save budget failed', error.value)
-    // A failed save must not leave the typed number looking accepted.
-    input.value = stored > 0 ? String(stored) : ''
   } finally {
     saving.value = false
   }
@@ -308,9 +189,9 @@ const allowOutsideWorkDir = computed<boolean>(
 /**
  * Persist the outside-access switch.
  *
- * The whole policy is sent for the same reason save() and saveBudget() do it:
- * a partial object relies on the server's "missing means leave alone"
- * behaviour, and a field the server does not treat that way would be reset.
+ * The whole policy is sent for the same reason save() does it: a partial
+ * object relies on the server's "missing means leave alone" behaviour, and a
+ * field the server does not treat that way would be reset.
  */
 async function saveOutsideAccess(allow: boolean) {
   if (!props.agent || saving.value) return
@@ -444,35 +325,6 @@ watch(
 .agent-tools__hint--nested {
   padding-left: calc(16px + var(--space-3));
   font-size: var(--font-size-sm);
-}
-.agent-tools__budgets {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-color);
-}
-.agent-tools__budget {
-  display: grid;
-  grid-template-columns: 1fr 92px;
-  gap: var(--space-2) var(--space-3);
-  align-items: center;
-}
-.agent-tools__budget .agent-tools__desc {
-  grid-column: 1 / -1;
-}
-.agent-tools__budget input {
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  text-align: right;
-}
-.agent-tools__budget input:disabled {
-  opacity: 0.6;
 }
 .agent-tools__warn,
 .agent-tools__error {

@@ -174,11 +174,10 @@
     <IosInstallDrawer :open="showIosSheet" @close="showIosSheet = false" />
     <!-- Upgrade dialog -->
     <UpgradeDialog ref="upgradeDialogRef" />
-    <!-- 服务器配置：应用内的服务器弹窗，打开就在「管理」屏（改名 / 改地址 /
-         改密码 / 添加 / 删除），不再跳原生登录页。 -->
+    <!-- 服务器配置：应用内的服务器弹窗（改名 / 改地址 / 改密码 / 添加 / 删除），
+         不再跳原生登录页。 -->
     <ServerSwitchDialog
       :open="serverConfigOpen"
-      :manage-on-open="true"
       @close="serverConfigOpen = false"
       @logout="handleServerLogout"
     />

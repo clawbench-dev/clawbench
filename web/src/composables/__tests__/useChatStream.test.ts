@@ -4404,7 +4404,6 @@ describe('final_blocks handover', () => {
     const msg = options.messages.value.find((m: any) => m.id === 42)!
     expect(msg.blocks.map((b: any) => b.type)).toEqual(['text', 'card', 'text'])
     expect(msg.blocks[0].text).toBe('先说结论。')
-    expect(msg._blocksFinal).toBe(true)
     // Still streaming until the terminal event arrives; the content is already
     // the server's copy.
     expect(msg.streaming).toBe(true)

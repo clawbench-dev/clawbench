@@ -115,6 +115,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Every memory needs a quote: the user's own words from the message it came from. Without one it is refused.",
 		"One sentence, 80 characters at most: a memory is repeated in every prompt.",
 		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice, and anything there that no longer holds gets deleted (action=archive).",
+		"A memory marked pinned was locked by the user: do not archive it and do not replace its content — skip it.",
 		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
 	}
 }
@@ -276,7 +277,7 @@ func (t MemoryWriteTool) add(env Env, args memoryWriteArgs) Result {
 		return Result{Text: err.Error(), IsError: true}
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "写入记忆",
-		fmt.Sprintf("主题：%s\n内容：%s\n原话：%s", subject, content, clipText(quote, 120))); err != nil {
+		fmt.Sprintf("主题：%s\n\n内容：%s\n\n原话：%s", subject, content, clipText(quote, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "写入记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	id, err := t.Store.Add(fact)
@@ -302,7 +303,7 @@ func (t MemoryWriteTool) archive(env Env, args memoryWriteArgs) Result {
 		reason = "（未说明原因）"
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "删除记忆",
-		fmt.Sprintf("记忆 %s\n原因：%s", id, clipText(reason, 120))); err != nil {
+		fmt.Sprintf("记忆 %s\n\n原因：%s", id, clipText(reason, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "删除记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {
@@ -333,7 +334,7 @@ func (t MemoryWriteTool) confirm(env Env, args memoryWriteArgs) Result {
 		}
 	}
 	if err := env.confirmChange(toolMemoryWriteName, "确认记忆",
-		fmt.Sprintf("记忆 %s\n原话：%s", id, clipText(quote, 120))); err != nil {
+		fmt.Sprintf("记忆 %s\n\n原话：%s", id, clipText(quote, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "确认记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Confirm(t.Scope, t.ProjectID, id, t.SessionID, quote, args.MessageID); err != nil {

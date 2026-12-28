@@ -98,7 +98,7 @@
   padding: calc(5 * var(--dp)) calc(9 * var(--dp));
   /* Reserve room for the absolutely-positioned .modal-close-btn so right-aligned
      header content (e.g. .bs-header-actions) never slides under it. */
-  padding-right: calc(38 * var(--dp));
+  padding-right: calc(34 * var(--dp));
   height: auto;
   border-bottom: 1px solid color-mix(in srgb, var(--accent-color, #0066cc) 15%, var(--border-color, #e5e5e5));
   background: color-mix(in srgb, var(--accent-color, #0066cc) 6%, transparent);
@@ -110,7 +110,7 @@
 /* Narrow-mode BottomSheet header: same right padding, keyed on a modifier so
    TabPanel (which reuses .bs-header and has no close button) is unaffected. */
 .bs-header.bs-header-has-close {
-  padding-right: calc(38 * var(--dp));
+  padding-right: calc(34 * var(--dp));
 }
 
 /* ── Close button ──
@@ -136,10 +136,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 28px matches the drill-down back button (.fd-back-btn) and sits just under
-     the 24px header icon buttons — 30px filled the ~33px header edge to edge. */
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
+  /* 24px matches the header icon buttons (.modal-header-icon) so the close
+     button reads as a peer of the header's other icons instead of dwarfing
+     them; the header reserves matching right padding. */
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   /* Explicit border: this is a <button> and the shared icon-button language
      elsewhere is defined on <a>; without it the UA button border shows. */
   border: none;

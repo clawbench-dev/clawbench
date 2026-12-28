@@ -432,7 +432,15 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 	// picture made each turn pay again for what the model had already described.
 	prompt := req.Prompt
 	var promptParts []llm.Part
+	// The capability grant (fs.read / fs.write / exec) and the work-dir fence
+	// are this agent's own; the per-turn budgets come from its HARNESS, so
+	// every expert on the same harness shares the endpoint's concurrency cap
+	// and the machine's command timeout. The agent's own budget columns are
+	// overridden (see model.ToolPolicy.WithBudgets).
 	policy := agent.ToolPolicy.Normalized().ForMode(req.Mode)
+	if h := model.GetHarness(agent.HarnessID); h != nil {
+		policy = policy.WithBudgets(h.ToolBudgets)
+	}
 	if !client.SupportsVision() && len(req.Files) > 0 {
 		// Worth a line: the user attached a picture and this model will only see
 		// its name. Without it "the agent ignored my screenshot" has no trace at
@@ -545,9 +553,36 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		PriorContextTokens: req.PriorContextTokens,
 		// A user-issued "/compact": compact before the first model call, even
 		// when the size gate would say the conversation still fits.
-		ForceCompact: req.ForceCompact,
-		Summarize:    summarizer(client, window),
+		ForceCompact:        req.ForceCompact,
+		Summarize:           summarizer(client, window),
+		CompactInstructions: req.CompactInstructions,
+		// Compaction tunables from config.yaml (chat.compaction.*). A zero
+		// value keeps the package defaults, so an old config behaves as before.
+		CompactSettings: compactionSettings(),
 	}, nil
+}
+
+// compactionSettings maps the published compaction settings onto the engine's
+// compaction settings.
+//
+// It reads the atomic snapshot, NOT ConfigInstance: applyConfigPatch rewrites
+// ConfigInstance in place under the handler's configMutex, which this package
+// cannot take (wrong dependency direction) — see model.CompactionSettingsSnapshot.
+//
+// A snapshot that was never published reads as the zero CompactionConfig
+// (Enabled=false); treating that as "off" would silently disable compaction in
+// any caller that never published (a test, an embedded run). The zero value
+// therefore means "enabled with defaults", matching the config default.
+func compactionSettings() compaction.Settings {
+	c := model.CompactionSettingsSnapshot()
+	s := compaction.Settings{Disabled: !c.Enabled && c.Configured()}
+	if c.ReserveTokens != 0 {
+		s.ReserveTokens = c.ReserveTokens
+	}
+	if c.KeepRecentTokens != 0 {
+		s.KeepRecentTokens = c.KeepRecentTokens
+	}
+	return s
 }
 
 // projectIDForPath resolves the numeric project id of this turn's project.
@@ -601,22 +636,41 @@ func skillLookupFor(agentID, projectPath string) tools.SkillLookup {
 //
 // The model is the client's own: buildClient already resolved the turn's model
 // into its Config, so there is no separate override to apply here.
-func summarizer(client llm.Client, windowTokens int) func(context.Context, string, string) (string, error) {
-	return func(ctx context.Context, conversation, previousSummary string) (string, error) {
+func summarizer(client llm.Client, windowTokens int) agentcore.SummarizeFunc {
+	return func(ctx context.Context, req agentcore.SummaryRequest) (agentcore.SummaryResult, error) {
 		prompt := compaction.SummaryPrompt
-		if previousSummary != "" {
+		switch req.Kind {
+		case agentcore.SummarizeUpdate:
 			prompt = compaction.UpdateSummaryPrompt
+		case agentcore.SummarizeTurnPrefix:
+			// A split turn has no ending to report; its own prompt says "these
+			// messages are earlier context from an ongoing turn".
+			prompt = compaction.TurnPrefixSummaryPrompt
 		}
 		var request strings.Builder
-		request.WriteString("<conversation>\n")
-		request.WriteString(conversation)
-		request.WriteString("\n</conversation>\n\n")
-		if previousSummary != "" {
+		if req.Kind == agentcore.SummarizeTurnPrefix {
+			request.WriteString(turnPrefixOpenTag)
+		} else {
+			request.WriteString("<conversation>\n")
+		}
+		request.WriteString(req.Conversation)
+		if req.Kind == agentcore.SummarizeTurnPrefix {
+			request.WriteString(turnPrefixInstructionsTag)
+		} else {
+			request.WriteString("\n</conversation>\n\n")
+		}
+		if req.PreviousSummary != "" {
 			request.WriteString("<previous-summary>\n")
-			request.WriteString(previousSummary)
+			request.WriteString(req.PreviousSummary)
 			request.WriteString("\n</previous-summary>\n\n")
 		}
 		request.WriteString(prompt)
+		if strings.TrimSpace(req.Focus) != "" {
+			// pi's customInstructions: extra focus the user typed after
+			// "/compact", appended to the instruction rather than replacing it.
+			request.WriteString("\n\nAdditional focus: ")
+			request.WriteString(strings.TrimSpace(req.Focus))
+		}
 
 		// The summary is an output, so it also has to fit the model's own
 		// output ceiling. A 13k request against a model that caps at 4k is a
@@ -629,6 +683,16 @@ func summarizer(client llm.Client, windowTokens int) func(context.Context, strin
 		return summarizeWithFittingInput(ctx, client, maxTokens, request.String())
 	}
 }
+
+// The two request layouts the summarizer builds (see summarizer above). They
+// are named here because halveSummaryConversation must recognize both to shrink
+// an oversized request.
+const (
+	// turnPrefixOpenTag / turnPrefixInstructionsTag wrap a split turn's earlier
+	// half (pi's TURN_PREFIX_SUMMARIZATION_PROMPT layout).
+	turnPrefixOpenTag         = "# Conversation\n"
+	turnPrefixInstructionsTag = "\n\n# Instructions\n"
+)
 
 // summarizeWithFittingInput requests the summary, shrinking the conversation
 // part when the endpoint refuses the request for its size.
@@ -645,7 +709,7 @@ func summarizer(client llm.Client, windowTokens int) func(context.Context, strin
 // SplitPoint keeps the newest turns) and saying how much was left out. The
 // previous summary and the instruction stay whole: they are small, and they are
 // what makes the output a summary rather than a reply.
-func summarizeWithFittingInput(ctx context.Context, client llm.Client, maxTokens int, request string) (string, error) {
+func summarizeWithFittingInput(ctx context.Context, client llm.Client, maxTokens int, request string) (agentcore.SummaryResult, error) {
 	const maxAttempts = 4
 	for attempt := 1; ; attempt++ {
 		summary, err := streamSummary(ctx, client, maxTokens, request)
@@ -664,8 +728,78 @@ func summarizeWithFittingInput(ctx context.Context, client llm.Client, maxTokens
 	}
 }
 
-// streamSummary performs one summary request and collects the streamed text.
-func streamSummary(ctx context.Context, client llm.Client, maxTokens int, request string) (string, error) {
+// summaryStreamAttempts is how many times one summary request may be sent when
+// the stream drops mid-way. A summary call is safe to repeat (it changes no
+// state), and a dropped connection is the common failure — pi retries the whole
+// summarization call for the same reason. Only a stream that ALREADY produced
+// text (llm.ErrIncomplete) or a transient HTTP failure is retried; a refused
+// prompt (too long) goes back to the shrinking loop above instead.
+const summaryStreamAttempts = 3
+
+// streamSummary performs one summary request and collects the streamed text
+// plus its provider usage.
+//
+// Every attempt that reached the model spent tokens, so the usage is ACCUMULATED
+// across attempts (and into the successful one): returning only the last attempt
+// would hide the cost of the dropped ones from the ledger.
+func streamSummary(ctx context.Context, client llm.Client, maxTokens int, request string) (agentcore.SummaryResult, error) {
+	var (
+		lastErr error
+		usage   llm.Usage
+	)
+	for attempt := 1; attempt <= summaryStreamAttempts; attempt++ {
+		res, err := streamSummaryOnce(ctx, client, maxTokens, request)
+		foldSummaryUsage(&usage, res.Usage)
+		if err == nil {
+			return agentcore.SummaryResult{Text: res.Text, Usage: usage}, nil
+		}
+		lastErr = err
+		if attempt >= summaryStreamAttempts || !retryableSummaryErr(err) {
+			break
+		}
+		slog.Info("builtin: summary stream failed, retrying", "attempt", attempt, "err", err)
+	}
+	return agentcore.SummaryResult{Usage: usage}, lastErr
+}
+
+// foldSummaryUsage adds one attempt's counters into the running total. PromptTotal
+// is the prompt size of ONE request (see Usage.PromptSize), so it takes the max
+// rather than a sum; the identity fields take the last non-empty value.
+func foldSummaryUsage(dst *llm.Usage, src llm.Usage) {
+	dst.InputTokens += src.InputTokens
+	dst.OutputTokens += src.OutputTokens
+	dst.CacheReadTokens += src.CacheReadTokens
+	dst.CacheWriteTokens += src.CacheWriteTokens
+	dst.CacheMissTokens += src.CacheMissTokens
+	dst.ThoughtTokens += src.ThoughtTokens
+	if src.PromptTotal > dst.PromptTotal {
+		dst.PromptTotal = src.PromptTotal
+	}
+	if src.ResponseModelID != "" {
+		dst.ResponseModelID = src.ResponseModelID
+	}
+	if src.RequestID != "" {
+		dst.RequestID = src.RequestID
+	}
+	if src.FinishReason != "" {
+		dst.FinishReason = src.FinishReason
+	}
+}
+
+// retryableSummaryErr reports whether a summary call that failed is worth
+// repeating. Only a stream that dropped mid-way (llm.ErrIncomplete — which
+// also covers a connection reset while reading) qualifies: transient HTTP
+// statuses (429/5xx) are already retried inside llm's retryClient, and retrying
+// them here too would multiply the attempts (3 × 3 = 9). A context
+// cancellation is never retried.
+func retryableSummaryErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return errors.Is(err, llm.ErrIncomplete)
+}
+
+func streamSummaryOnce(ctx context.Context, client llm.Client, maxTokens int, request string) (agentcore.SummaryResult, error) {
 	stream, err := client.Stream(ctx, llm.Request{
 		System:          compaction.SummarySystemPrompt,
 		Messages:        []llm.Message{llm.TextMessage(llm.RoleUser, request)},
@@ -675,18 +809,37 @@ func streamSummary(ctx context.Context, client llm.Client, maxTokens int, reques
 		Temperature: 0.1,
 	})
 	if err != nil {
-		return "", err
+		return agentcore.SummaryResult{}, err
 	}
-	var b strings.Builder
+	var (
+		b         strings.Builder
+		usage     llm.Usage
+		truncated bool
+	)
 	for ev := range stream {
 		switch ev.Kind {
 		case llm.KindText:
 			b.WriteString(ev.Text)
+		case llm.KindUsage:
+			if ev.Usage != nil {
+				usage = *ev.Usage
+			}
+		case llm.KindDone:
+			truncated = ev.Truncated
 		case llm.KindError:
-			return "", ev.Err
+			// Carry the usage collected so far: the tokens were spent even
+			// though the call failed, and the caller adds it to the ledger.
+			return agentcore.SummaryResult{Usage: usage}, ev.Err
 		}
 	}
-	return b.String(), nil
+	if truncated {
+		// A summary cut off at the output cap is a prefix, not a checkpoint.
+		// Storing it would replace a good summary with half a sentence and
+		// silently drop everything the missing half said (pi's
+		// getSummarizationFailure refuses the same way).
+		return agentcore.SummaryResult{Usage: usage}, fmt.Errorf("builtin: summary was cut off at the output limit; refusing to store a partial summary")
+	}
+	return agentcore.SummaryResult{Text: b.String(), Usage: usage}, nil
 }
 
 // isPromptTooLong reports whether err is the endpoint refusing the request for
@@ -702,6 +855,13 @@ func isPromptTooLong(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A stream that dropped mid-way is a transport failure, not a size refusal:
+	// the input length had nothing to do with it, and halving it would be
+	// pointless. Checked first because its message happens to contain
+	// "ended before [done]" (see streamSummary's retry loop).
+	if errors.Is(err, llm.ErrIncomplete) {
+		return false
+	}
 	var httpErr *llm.HTTPError
 	if errors.As(err, &httpErr) && httpErr.Status != http.StatusBadRequest && httpErr.Status != http.StatusRequestEntityTooLarge {
 		return false
@@ -714,7 +874,6 @@ func isPromptTooLong(err error) bool {
 		"maximum context",
 		"input is too long",
 		"request too large",
-		"ended before [done]",
 	} {
 		if strings.Contains(msg, marker) {
 			return true
@@ -730,6 +889,27 @@ func isPromptTooLong(err error) bool {
 // is kept verbatim. A request without that shape returns an empty dropped text,
 // so the caller stops instead of resending the same input forever.
 func halveSummaryConversation(request string) (string, string) {
+	// Two request shapes exist: the history prompt wraps the conversation in
+	// <conversation> … </conversation>, while the turn-prefix prompt (a split
+	// turn) uses "# Conversation\n" … "\n\n# Instructions\n". The split turn is
+	// by definition the oversized one, so failing to shrink it made its summary
+	// fail outright the moment the endpoint refused the size.
+	if strings.HasPrefix(request, turnPrefixOpenTag) {
+		end := strings.Index(request, turnPrefixInstructionsTag)
+		if end < 0 {
+			return "", request
+		}
+		body := request[len(turnPrefixOpenTag):end]
+		tail := request[end:]
+		runes := []rune(body)
+		if len(runes) < 2 {
+			return "", request
+		}
+		keep := len(runes) / 2
+		dropped := string(runes[:len(runes)-keep])
+		note := fmt.Sprintf("[The earliest %d characters of the conversation were left out because it is too large to summarize in one request.]\n\n", len([]rune(dropped)))
+		return dropped, turnPrefixOpenTag + note + string(runes[len(runes)-keep:]) + tail
+	}
 	const openTag = "<conversation>\n"
 	if !strings.HasPrefix(request, openTag) {
 		return "", request

@@ -84,6 +84,9 @@ var hotReloadFields = map[string]bool{
 	"chat.recent_project_cards_max_count":    true,
 	"chat.recent_project_cards_window_hours": true,
 	"chat.session_sort_recent":               true,
+	"chat.compaction.enabled":                true,
+	"chat.compaction.reserve_tokens":         true,
+	"chat.compaction.keep_recent_tokens":     true,
 	"language":                               true,
 	"welcome_dismissed":                      true,
 	"session.max_count":                      true,
@@ -600,20 +603,28 @@ type configShellEnv struct {
 }
 
 type configChat struct {
-	InitialMessages          int  `json:"initial_messages"`
-	PageSize                 int  `json:"page_size"`
-	SystemPromptInterval     int  `json:"system_prompt_interval"`
-	RecommendEnabled         bool `json:"recommend_enabled"`
-	RecommendContextMessages int  `json:"recommend_context_messages"`
-	ForkContextBudget        int  `json:"fork_context_budget"`
-	AutoContinueEnabled      bool `json:"auto_continue_enabled"`
-	AutoContinueMaxRetries   int  `json:"auto_continue_max_retries"`
-	RestartResumeWindowMin   int  `json:"restart_resume_window_minutes"`
-	AutoRenameEnabled        bool `json:"auto_rename_enabled"`
-	GroupMaxSpeeches         int  `json:"group_max_speeches"`
-	RecentProjectCardsMax    int  `json:"recent_project_cards_max_count"`
-	RecentProjectCardsWindow int  `json:"recent_project_cards_window_hours"`
-	SessionSortRecent        bool `json:"session_sort_recent"`
+	InitialMessages          int              `json:"initial_messages"`
+	PageSize                 int              `json:"page_size"`
+	SystemPromptInterval     int              `json:"system_prompt_interval"`
+	RecommendEnabled         bool             `json:"recommend_enabled"`
+	RecommendContextMessages int              `json:"recommend_context_messages"`
+	ForkContextBudget        int              `json:"fork_context_budget"`
+	AutoContinueEnabled      bool             `json:"auto_continue_enabled"`
+	AutoContinueMaxRetries   int              `json:"auto_continue_max_retries"`
+	RestartResumeWindowMin   int              `json:"restart_resume_window_minutes"`
+	AutoRenameEnabled        bool             `json:"auto_rename_enabled"`
+	GroupMaxSpeeches         int              `json:"group_max_speeches"`
+	RecentProjectCardsMax    int              `json:"recent_project_cards_max_count"`
+	RecentProjectCardsWindow int              `json:"recent_project_cards_window_hours"`
+	SessionSortRecent        bool             `json:"session_sort_recent"`
+	Compaction               configCompaction `json:"compaction"`
+}
+
+// configCompaction mirrors model.CompactionConfig for the settings page.
+type configCompaction struct {
+	Enabled          bool `json:"enabled"`
+	ReserveTokens    int  `json:"reserve_tokens"`
+	KeepRecentTokens int  `json:"keep_recent_tokens"`
 }
 
 // configUser is the human user's identity as sent to the client. It is a
@@ -1375,6 +1386,9 @@ var PatchableConfigPaths = map[string]bool{
 	"chat.recent_project_cards_max_count":    true,
 	"chat.recent_project_cards_window_hours": true,
 	"chat.session_sort_recent":               true,
+	"chat.compaction.enabled":                true,
+	"chat.compaction.reserve_tokens":         true,
+	"chat.compaction.keep_recent_tokens":     true,
 	"language":                               true,
 	"welcome_dismissed":                      true,
 	"session.max_count":                      true,
@@ -1756,6 +1770,11 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			RecentProjectCardsMax:    cfg.Chat.RecentProjectCardsMaxCount,
 			RecentProjectCardsWindow: cfg.Chat.RecentProjectCardsWindowHours,
 			SessionSortRecent:        cfg.Chat.SessionSortRecent,
+			Compaction: configCompaction{
+				Enabled:          cfg.Chat.Compaction.Enabled,
+				ReserveTokens:    cfg.Chat.Compaction.ReserveTokens,
+				KeepRecentTokens: cfg.Chat.Compaction.KeepRecentTokens,
+			},
 		},
 		Session: configSession{
 			MaxCount:                cfg.Session.MaxCount,
@@ -2105,6 +2124,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// configMutex — wrong dependency direction). Without this, a PATCH would
 	// update the file and leave the running process serving the old list.
 	model.PublishMCPSnapshot(model.ConfigInstance.MCP)
+	model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
 
 	// The usage-meter rule change may have cleared the notification state in
 	// memory. Those two fields are service-owned and absent from the patch, so
@@ -2140,6 +2160,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 		model.ShareEnabled = snapshotShareEnabled
 		model.FeaturePolicy = snapshotFeaturePolicy
 		model.PublishMCPSnapshot(model.ConfigInstance.MCP)
+		model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
 		// Re-apply hot-reload globals from snapshot
 		applyHotReloadGlobals()
 		slog.Error("failed to write config.yaml after patch", "err", err)
@@ -3429,6 +3450,29 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		if v, ok := chat["restart_resume_window_minutes"].(float64); ok && v < 0 {
 			return fmt.Errorf("chat.restart_resume_window_minutes must be non-negative")
 		}
+		// chat.compaction.*: -1 is the "no reserve / no keep budget" sentinel,
+		// 0 means "use the default". Anything below -1 is unrepresentable, and
+		// a wrong JSON type is rejected here so it never lands in the config.
+		if comp, ok := chat["compaction"].(map[string]any); ok {
+			if v, ok := comp["enabled"]; ok {
+				if _, isBool := v.(bool); !isBool {
+					return fmt.Errorf("chat.compaction.enabled must be a boolean")
+				}
+			}
+			for _, key := range []string{"reserve_tokens", "keep_recent_tokens"} {
+				v, ok := comp[key]
+				if !ok {
+					continue
+				}
+				n, isNum := v.(float64)
+				if !isNum {
+					return fmt.Errorf("chat.compaction.%s must be a number", key)
+				}
+				if n < -1 {
+					return fmt.Errorf("chat.compaction.%s must be at least -1", key)
+				}
+			}
+		}
 	}
 	if err := config.Validate(patch); err != nil {
 		return err
@@ -3729,6 +3773,18 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 		if v, ok := chat["session_sort_recent"].(bool); ok {
 			cfg.Chat.SessionSortRecent = v
+		}
+		if comp, ok := chat["compaction"].(map[string]any); ok {
+			if v, ok := comp["enabled"].(bool); ok {
+				cfg.Chat.Compaction.Enabled = v
+				cfg.Chat.Compaction.EnabledSet = true
+			}
+			if v, ok := comp["reserve_tokens"].(float64); ok {
+				cfg.Chat.Compaction.ReserveTokens = int(v)
+			}
+			if v, ok := comp["keep_recent_tokens"].(float64); ok {
+				cfg.Chat.Compaction.KeepRecentTokens = int(v)
+			}
 		}
 	}
 

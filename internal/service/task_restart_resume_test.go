@@ -218,7 +218,7 @@ func TestResumeExecution_ContinuesTheSameRun(t *testing.T) {
 	).Scan(&executions))
 	assert.Equal(t, 1, executions, "the continuation must reuse the execution row, not add a second run")
 
-	assert.Equal(t, RestartResumePrompt(), backend.lastPrompt(),
+	assert.Equal(t, UnattendedNoAskNote+"\n\n"+RestartResumePrompt(), backend.lastPrompt(),
 		"the agent is told the run was interrupted and asked to re-check the current state — "+
 			"a bare \"continue\" would let it redo effects the interrupted attempt already wrote")
 

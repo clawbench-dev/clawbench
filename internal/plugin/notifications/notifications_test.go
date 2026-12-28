@@ -74,9 +74,14 @@ func TestServeNotifications_FilterByProject(t *testing.T) {
 	pid := store.ProjectIDForTest(t, env.ProjectDir)
 
 	insertNotification(t, "e1", service.NotificationKindSession, "completed", "Mine", pid, "")
-	// A row attributed to no project (the 0 sentinel) must not appear when
-	// filtering by a real project.
+	// A row attributed to no project (the 0 sentinel) is GLOBAL and shows up
+	// under every project filter — same rule as the todo and knowledge-base
+	// lists, so a due reminder for a global todo does not vanish once a project
+	// is picked.
 	insertNotification(t, "e2", service.NotificationKindSession, "completed", "Global", 0, "")
+	// Another project's row must stay out.
+	otherPid := store.ProjectIDForTest(t, env.ProjectDir+"-other")
+	insertNotification(t, "e3", service.NotificationKindSession, "completed", "Other", otherPid, "")
 
 	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/notifications?project="+env.ProjectDir), env.ProjectDir)
 	w := callHandler(ServeNotifications, req)
@@ -86,8 +91,9 @@ func TestServeNotifications_FilterByProject(t *testing.T) {
 		Items []service.Notification `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t, resp.Items, 1)
-	assert.Equal(t, "Mine", resp.Items[0].Title)
+	require.Len(t, resp.Items, 2)
+	titles := []string{resp.Items[0].Title, resp.Items[1].Title}
+	assert.ElementsMatch(t, []string{"Mine", "Global"}, titles)
 }
 
 func TestServeNotifications_UnknownProjectReturnsEmpty(t *testing.T) {

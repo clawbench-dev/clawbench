@@ -3484,11 +3484,19 @@ paths:
             （claude/codex）——前端据此在气泡上标注「回复已并入上一轮」。切分型后端
             （CodeBuddy）不置此位。
 
-            `cruise`：该会话的自动巡航开关（`chat_sessions.context_state` 的 `cruise`
+            `cruise`：该会话的无人值守开关（`chat_sessions.context_state` 的 `cruise`
             键，默认 `false`）。单聊开启后，一轮回复结束不停手，改为注入「完成确认」
-            回合，直到 AI 输出 `<clawbench-goal-satisfied/>` 或撞
+            回合，直到 AI 输出 goal-satisfied 调度块（`cb-schedule` 围栏内的 `{"schedule":"goal-satisfied"}`）或撞
             `chat.group_max_speeches` 上限才结束；群聊开启后四类「交回用户」点改为
             确认回合。前端据此刻画会话信息栏的「巡航」开关。
+
+            `modelId` / `thinkingEffortState.currentId` / `modeState.currentModeId`
+            是**下一轮实际会用的值**，不是行里的裸列值：模型列为空（新建会话、群成员行、
+            工作流节点会话）时回落专家默认模型，档位为空时回落专家在设置里配置的默认档位，
+            模式为空时回落专家默认模式。与 `BuildChatRequest` 同一份解析
+            （`service.ResolveSessionTurnConfig`），所以界面上显示的就是这一轮真正会跑的。
+            回落的档位**不带** `userPicked`；快照原本没有档位/模式状态对象时（未上报过选项的
+            专家）会按专家的静态清单新建一份，使选择器仍有可选项。
 
             `thinkingEffortState.userPicked`：该档位是否是**用户显式选择**的
             （`true`）而非 agent 自己上报的当前值（字段缺席）。两者同形但语义相反：
@@ -4172,7 +4180,7 @@ paths:
       summary: 读取单个会话的设置状态（供设置抽屉使用）
       description: |
         返回设置抽屉（`SessionDrawer`）需要的全部状态：模型、思考深度、模式、传输方式、
-        自动批准、自动巡航，以及上下文用量快照。
+        自动批准、无人值守，以及上下文用量快照。
 
         **为什么不用 `GET /api/ai/chat`**：那个端点返回消息历史（并分页），抽屉不需要；
         更关键的是**群成员行没有自己的 `chat_history`**（成员发言全部落在群时间线），
@@ -4198,10 +4206,16 @@ paths:
                 properties:
                   ok: {type: boolean}
                   sessionId: {type: string}
-                  sessionType: {type: string, enum: [chat, group, group_member]}
+                  sessionType: {type: string, enum: [chat, group, group_member, scheduled, workflow, workflow_node]}
                   agentId: {type: string}
                   backend: {type: string}
-                  modelId: {type: string}
+                  modelId:
+                    type: string
+                    description: |
+                      **下一轮实际会用的模型**：会话行存了就用存的，存空则回落专家默认
+                      模型（与 `GET /api/ai/chat` 的 `modelId` 同源）。设置抽屉按它高亮
+                      「当前模型」那一行；为空字符串表示专家尚未上报模型、由 agent 自己决定
+                      （该字段是字符串，不会返回 `null`）。
                   transport: {type: string, enum: [acp-stdio, in-process]}
                   autoApprove: {type: boolean}
                   cruise: {type: boolean}
@@ -4212,7 +4226,9 @@ paths:
                   thinkingEffortState:
                     type: object
                     nullable: true
-                    description: 与 `GET /api/ai/chat` 的 `thinkingEffortState` 同形
+                    description: |
+                      与 `GET /api/ai/chat` 的 `thinkingEffortState` 同形；`currentId` 同样是
+                      「下一轮实际会用的档位」（存了用户的 pick 就用它，否则回落专家配置的默认档位）。
                   configOptions:
                     type: array
                     nullable: true
@@ -4402,9 +4418,9 @@ paths:
                 cruise:
                   type: boolean
                   description: |
-                    开关自动巡航（auto-cruise）。存 `chat_sessions.context_state` 的 `cruise` 键。
+                    开关无人值守（auto-cruise）。存 `chat_sessions.context_state` 的 `cruise` 键。
                     单聊：一轮回复结束后不停手，改为注入「完成确认」回合，直到 AI 输出
-                    `<clawbench-goal-satisfied/>`（或撞 `chat.group_max_speeches` 上限）才结束。
+                    goal-satisfied 调度块（`cb-schedule` 围栏内的 `{"schedule":"goal-satisfied"}`）（或撞 `chat.group_max_speeches` 上限）才结束。
                     群聊：四类「交回用户」点改为确认回合（详见群聊设计 §15）。默认关。
                     **一次性**：本轮跑完（任何终态：完成 / 取消 / 出错 / 空回复）由服务端自动
                     把 `cruise` 写回 `false` 并同时关掉随它联动打开的 `autoApprove`；重启/关闭
@@ -8613,7 +8629,7 @@ paths:
 
         `session.sessionType`（`chat` / `group` / `group_member`）是**判断是否群会话的
         唯一显式依据**：`groupMembers` 只含可发言成员，成员全部禁用时为空数组，据其推断
-        会把群分享误当单聊，读者就会看到原始的 `<clawbench-mention>` 路由标签。
+        会把群分享误当单聊，读者就会看到原始的 group-mention 路由块。
 
         **头像在每次请求时实时解析**：匿名查看者无法访问 `/api/agents`，所以
         `sessionAgent`/`speakers` 携带会话专家与各群成员的自定义头像，但**不冻结**——
@@ -10315,11 +10331,12 @@ paths:
           custom-acp`，与厂商目录无关）。
 
         每项含 `id/vendor/name/acpCommand?/detected`、能力快照
-        （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
-        以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
-        体）、`installCmd?`、`canRefreshModels`、`modelSources`、
-        `backendHasSpec`、`builtinBackend`、`loginHint?`、`loginCmd?`、
-        `supportsQrLogin?`。
+        （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`）、
+        工具预算 `toolBudgets`（内置后端的每轮轮数/工具调用/子任务/并发/命令超时，
+        同一框架下所有专家共用），以及按请求算出来的 `agentCount`、
+        `defaultAgentId?`（跑在它上面的第一个智能体）、`installCmd?`、
+        `canRefreshModels`、`modelSources`、`backendHasSpec`、`builtinBackend`、
+        `loginHint?`、`loginCmd?`、`supportsQrLogin?`。
       operationId: harnessesList
       responses:
         "200":
@@ -10362,10 +10379,15 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?}`。有注册表规格的厂
+        body `{id, name?, acp_command?, tool_budgets?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
+
+        `tool_budgets` 是内置后端的每轮工具预算（`maxRounds` / `maxToolCalls` /
+        `maxSubagents` / `maxParallelSubagents` / `bashTimeoutSec`，0＝不限，负数返回
+        400）：预算是「这套 AI 一次能跑多猛」，同一框架下所有专家共用。能力开关
+        （fs.read / fs.write / exec）与工作目录栅栏仍在专家的 `tool_policy` 上。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
         `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
@@ -10385,11 +10407,25 @@ paths:
                   type: string
                 acp_command:
                   type: string
+                tool_budgets:
+                  type: object
+                  description: 内置后端的每轮工具预算（同一框架下所有专家共用）
+                  properties:
+                    maxRounds:
+                      type: integer
+                    maxToolCalls:
+                      type: integer
+                    maxSubagents:
+                      type: integer
+                    maxParallelSubagents:
+                      type: integer
+                    bashTimeoutSec:
+                      type: integer
       responses:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）或名称为空
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空或预算为负
         "404":
           description: 智能体运行框架不存在
         "409":
@@ -10982,7 +11018,7 @@ paths:
               properties:
                 name:
                   type: string
-                  description: 动作名（navigate / back / snapshot / screenshot / click / type / press / scroll / hover / select / find / wait / dialog / tabs / tab / new_tab / close_tab / evaluate）
+                  description: 动作名（navigate / back / snapshot / screenshot / click / type / press / scroll / hover / select / find / wait / dialog / tabs / tab / new_tab / close_tab / evaluate / cookies / network_requests / network_request）
                 args:
                   type: object
                   description: 动作参数，形状由 name 决定
@@ -11575,6 +11611,146 @@ paths:
       responses:
         "200":
           description: 结果
+
+  # ── Todo ──────────────────────────────────────────────────────────────────
+  /api/todos:
+    get:
+      tags: [Todo]
+      summary: 待办列表
+      description: |
+        列出待办（`project` 给项目路径时返回「该项目的 + 全局的」，缺省 = 全部项目）。`status` 筛状态（open / done / all）；
+        `q` 是搜索词，匹配标题或说明（不区分大小写，`%`/`_`/`\` 已转义），传了 `q` 就忽略 `status`。
+        未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
+      operationId: todosList
+      parameters:
+        - name: project
+          in: query
+          description: 项目路径；缺省为全部项目
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: 状态筛选
+          schema:
+            type: string
+            enum: [open, done, all]
+        - name: q
+          in: query
+          description: 搜索词（匹配标题或说明，不区分大小写）；传了就忽略 status
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 待办列表
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+    post:
+      tags: [Todo]
+      summary: 新建待办
+      description: |
+        新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
+        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。
+      operationId: todosCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                detail:
+                  type: string
+                dueDate:
+                  type: string
+      responses:
+        "200":
+          description: 新建成功
+        "400":
+          description: 标题缺失/超长，或 dueDate 格式不对
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+
+  /api/todos/{id}:
+    get:
+      tags: [Todo]
+      summary: 待办详情
+      operationId: todoGet
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 待办详情
+        "400":
+          description: 待办 id 无效（`TodoIdInvalid`）
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
+        "404":
+          description: 待办不存在（`TodoNotFound`）
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+    patch:
+      tags: [Todo]
+      summary: 修改待办
+      description: |
+        部分更新：只传要改的字段。`dueDate` 传空串表示清掉截止日期（要区分「没传」和「传了空串」）。
+        `status` 改成 `done` 时记完成时间；改回 `open` 时清空完成时间。
+        `scope` 切换作用域：`global` → project_id 置 0（所有项目可见），`project` → 归到当前请求的项目。
+        全局待办（project_id=0）任何项目都能读、改、删；非全局的只能由所属项目访问。
+      operationId: todoUpdate
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                detail:
+                  type: string
+                status:
+                  type: string
+                  enum: [open, done]
+                dueDate:
+                  type: string
+                scope:
+                  type: string
+                  enum: [project, global]
+                  description: 作用域：project（只属于当前项目）/ global（所有项目可见，落库 project_id=0）
+      responses:
+        "200":
+          description: 修改成功
+        "400":
+          description: 待办 id 无效（`TodoIdInvalid`）、标题/说明超长，或 status / dueDate / scope 不合法
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`，全局待办不拦），或没带项目 cookie（`NoProjectSelected`）
+        "404":
+          description: 待办不存在（`TodoNotFound`）
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+    delete:
+      tags: [Todo]
+      summary: 删除待办
+      description: 删除一条待办，不可恢复。MCP 调用需用户确认（确认弹窗显示待办标题）。
+      operationId: todoDelete
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 删除成功
+        "400":
+          description: 待办 id 无效（`TodoIdInvalid`）
+        "403":
+          description: 该待办不属于请求的项目（`AccessDenied`），或没带项目 cookie（`NoProjectSelected`）
+        "404":
+          description: 待办不存在（`TodoNotFound`）
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
 
   # ── Tasks ─────────────────────────────────────────────────────────────────
   /api/tasks:
@@ -12942,7 +13118,9 @@ paths:
         - `targetKind`：`local`（默认，对端是本机客户端）或 `bridge`（对端是某台桥接器，
           `deviceId` 必填）；空值按 `local`。
         - `deviceId`：`targetKind=bridge` 时的桥接器稳定设备 id。
-        - `protocol`：`http` / `https` / `ssh` / `serial`。
+        - `protocol`：`tcp` / `serial` —— 目标类型（普通 TCP 端点 / 串口）。
+        - `detectedProtocol`：探测目标说出的服务（`http` / `https` / `ssh`），仅用于界面
+          徽标与打开方式；空 = 串口、尚未探测或探测不认识。
         - `serial`：`protocol=serial` 时的串口规格
           `{port, usb?:{vid,pid,serial}, baud, dataBits, parity, stopBits, flow, keepSecs}`。
         - `port` / `localPort` / `host` 的含义随方向翻转（见「端口转发」说明）；serial 目标没有
@@ -12963,9 +13141,11 @@ paths:
         - `direction`：`forward`（默认）或 `reverse`；非法值按 `forward` 处理。
         - `localPort`（可选，>0）：指定监听端口，只对新注册生效；被占用（或对反向映射越出
           `allowed_ports`、命中保留端口、无法绑定）时直接报错而不是自动改分配。留空则自动分配。
-        - `protocol`：`http`（默认）/ `https` / `ssh` / `serial`。
-        - `targetKind`：`local`（默认）或 `bridge`。`bridge` 必须同时给 `deviceId` 且
-          `direction=reverse`（服务端自己监听端口并经设备通道直推桥接器）。
+        - `protocol`：`tcp`（默认）/ `serial`；旧的 `http` / `https` / `ssh` 及任何未知值
+          都按 `tcp` 存储（目标说什么服务由探测决定，不写在映射上）。
+        - `targetKind`：`local`（默认）或 `bridge`。`bridge` 必须同时给 `deviceId`，方向不限
+          （`reverse` 时服务端自己监听端口并经设备通道直推桥接器；`forward` 时桥接器自己监听、
+          服务端去拨目标，需要设备有 `tcp_listen` 能力位）。
         - `protocol=serial`：必须是 `direction=reverse` + `targetKind=bridge`，并带 `serial`
           规格（`port` 或 `usb`；波特率/数据位/校验/停止位/流控/保持秒数缺省
           115200 8N1 none 60）。
@@ -12973,6 +13153,9 @@ paths:
         返回已分配的 `localPort`（不改名称与协议）。返回 `{status, localPort}` —— `localPort`
         是实际分配的监听端口（正向为客户端侧，反向为服务器侧；端口被占用时会自动改分配）。
         `allowed_ports` 只校验反向映射在服务端监听的 `localPort`；目标端口不受它限制。
+        桥接器映射要求 `deviceId` 指向一台存在、未撤销、且具备对应能力位的设备
+        （正向需 `tcp_listen`，反向需 `tcp_stream`，串口需 `serial`），否则 400
+        `ConnectionDeviceLacksCapability` / 404 `ConnectionDeviceNotFound`。
       responses:
         "200":
           description: 结果
@@ -12984,6 +13167,8 @@ paths:
         请求体：`{localPort, port, host, name, protocol, direction, targetKind?, deviceId?, serial?}`。
         `localPort` 是不可变键；正向映射在目标端口变化时可能重新分配 `localPort`，
         反向映射的 `localPort`（服务器绑定端口）保持不变。桥接器映射的监听器会按新目标重启。
+        桥接器设备的能力位要求同新增（不满足 400 `ConnectionDeviceLacksCapability` /
+        404 `ConnectionDeviceNotFound`）。
       responses:
         "200":
           description: 结果
@@ -13031,6 +13216,30 @@ paths:
         "409":
           description: 目标 localPort 已被占用
 
+  /api/proxy/ports/detect-services:
+    post:
+      tags: [Proxy]
+      summary: 探测映射目标说的是什么服务
+      operationId: proxyPortsDetectServices
+      description: |
+        对已注册的 TCP 映射（启用且非 serial）探测其目标说的是 `http` / `https` /
+        `ssh`，返回 `{services: {"<localPort>": "http"|"https"|"ssh"|""}}`
+        （空串 = 探测不认识，按普通 TCP 展示）。
+
+        请求体：`{force?: boolean}`（可空，省略等同 `force:false`）。`force:true` 时忽略缓存、
+        对每个目标重新探测（前端刷新按钮走这条）；默认复用缓存，已探测过的目标不再拨号。
+        - 结果按目标地址缓存：已探测过的目标不再拨号，首次探测可能多等一会儿；删除或修改
+          映射会清掉该目标地址的缓存条目，下次探测重新拨号；
+        - 探测顺序：先读对端主动发来的问候（`SSH-` / `HTTP/`），再试 TLS 握手（https），
+          最后发一次 HTTP 请求（http）；都不像则是未知。
+        - 该结果只影响界面上的协议徽标与「打开」用 http 还是 https 拼地址，**不影响
+          转发行为**（字节怎么搬与映射存储的 `protocol` 无关）。
+        - 串口映射与停用的映射不探测。
+        - 正向映射的目标从服务端拨（`host:port`）；反向映射的目标在对端，服务端从该
+          映射自己的回环监听口 `127.0.0.1:<localPort>` 探测。
+      responses:
+        "200":
+          description: 结果
   /api/proxy/detect:
     get:
       tags: [Proxy]
@@ -13047,15 +13256,17 @@ paths:
       operationId: proxyLanScan
       description: |
         请求体：`{where, cidr}`。
-        - `where=server`（默认）：服务端扫自己所在网段，同步返回；
-        - `where=client`：请一台在线客户端代扫它所在网段（服务端看不到客户端的网卡），
+        - `where=server`（默认）：服务端扫自己所有网卡所在的网段，同步返回；
+        - `where=client`：请一台在线客户端代扫它所有网卡所在的网段（服务端看不到客户端的网卡），
           服务端推 WS 事件 `lan_scan_command`，客户端扫完 POST `/api/proxy/lan-scan-result` 交回。
 
-        `cidr` 必须是某张网卡的网段（空串 = 自动选中的那张）；不接受手填任意网段。
+        `cidr` 必须是某张网卡的网段（空串 = 这台设备的所有网卡所在网段）；不接受手填任意网段。
+        可用网段先查 `GET /api/proxy/lan-interfaces`（server）或让在线客户端列网卡。
+        扫描会向网段内地址发起 TCP 端口探测，可能触发网络环境的安全策略告警；MCP 调用前弹确认卡说明危险性。
 
-        响应体：`{subnet, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
-        `protocol` 为 `http` / `https` / `other`；`truncated` 为 true 表示总时长到点或网段超过
-        254 台，结果不完整。
+        响应体：`{subnet, subnets?, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
+        `subnets` 列出实际扫过的网段（`subnet` 保留第一个），`protocol` 为 `http` / `https` / `other`；
+        `truncated` 为 true 表示总时长到点或网段超过 254 台，结果不完整。
       responses:
         "200":
           description: 扫描结果
@@ -13682,7 +13893,7 @@ paths:
         把它当作群成员展示或参与调度。
         同时返回 `mode`（`"host"` 主持人模式 / `"free"` 自由聊天模式）、
         `parallelDefault`（自由模式 actionbar「并发执行」开关的服务端值；缺省
-        `false` 即串行）与 `cruise`（自动巡航开关；缺省 `false`）。成员发言次数
+        `false` 即串行）与 `cruise`（无人值守开关；缺省 `false`）。成员发言次数
         上限是**全局配置**（`chat.group_max_speeches`，设置 → 聊天 → 群聊），不是
         每群设置，故不在此返回。
       operationId: groupMembersList
@@ -14087,15 +14298,15 @@ paths:
   /api/group/settings:
     patch:
       tags: [Group]
-      summary: 更新群设置（用户种子并发默认 / 自动巡航）
+      summary: 更新群设置（用户种子并发默认 / 无人值守）
       description: |
         `parallelDefault` 是自由模式下用户 @ 成员的默认并发开关（打开后用户 @
         的成员并发执行；专家之间 @ 的 `mode` 不受影响）。主持人模式下该开关无
         作用（用户不参与路由）。
-        `cruise` 是自动巡航开关：开启后，循环本应交回用户时（主持人发结束标签 /
+        `cruise` 是无人值守开关：开启后，循环本应交回用户时（主持人发结束标签 /
         自由模式接力枯竭 / @User / 提问）不再交回，改为触发一次「确认回合」，
         直到参与者（主持人模式由主持人一人、自由模式由至少半数活跃成员）输出
-        `<clawbench-goal-satisfied/>` 才真正结束；`chat.group_max_speeches`
+        goal-satisfied 调度块才真正结束；`chat.group_max_speeches`
         仍作为安全上限。两者均可省略，至少提供一个；只写提供的字段。
         **一次性**：这一轮跑完后服务端自动把群行与所有成员行的 `cruise` 写回 `false`，
         并关掉随它联动打开的 `autoApprove`；重启/关闭中断例外，开关保留。
@@ -15130,7 +15341,7 @@ paths:
     delete:
       tags: [SelfImprove]
       summary: 删除一条记忆（移出注入，可恢复）
-      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by，默认 user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
+      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by，默认 user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。被钉住（pinned）的记忆只挡 AI 删除（deleted_by=ai 返回 409），用户自己删除仍然允许。
       operationId: selfImproveDeleteMemory
       parameters:
         - name: id
@@ -15158,6 +15369,8 @@ paths:
           description: 已删除
         "404":
           description: 这条记忆不存在
+        "409":
+          description: 这条记忆已被钉住，AI（deleted_by=ai）不能删除它
   /api/self-improve/memory/{id}/restore:
     post:
       tags: [SelfImprove]
@@ -15217,6 +15430,43 @@ paths:
           description: 这条记忆不存在，或不属于当前可见的作用域
         "409":
           description: 目标作用域里已有同主题的记忆
+  /api/self-improve/memory/{id}/pin:
+    post:
+      tags: [SelfImprove]
+      summary: 钉住 / 取消钉住一条记忆
+      description: |
+        钉住（图钉）= 不让 AI 动它：AI 整理删不掉这条记忆，也不能改它的内容（同主题替换也会被拒）。
+        用户自己仍然可以改内容、删除或取消钉住。
+        只能钉住生效中的记忆，回收站里的返回 409。
+      operationId: selfImproveMemoryPin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pinned]
+              properties:
+                pinned:
+                  type: boolean
+                  description: true 钉住，false 取消钉住
+      responses:
+        "200":
+          description: 修改后的记忆条目（pinned 已更新）
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 这条记忆不在生效列表里（已删除 / 已合并）
   /api/self-improve/memory/{id}/purge:
     post:
       tags: [SelfImprove]
@@ -15355,8 +15605,8 @@ paths:
         - 原生客户端（桌面 / 安卓 / 鸿蒙）：登录会话 Cookie + 查询参数 `local_id`
           （客户端自带的稳定本机 ID）；服务端据此自动登记/更新 `kind=native` 桥接器，无需配对码，
           `name` / `platform` / `capabilities`（逗号分隔，闭合集合 `tcp_probe` / `lan_scan` /
-          `tcp_stream` / `serial`）同样经查询参数上报。
-        通道只接收服务端发往该设备身份的授权命令（probe / scan / stream_*），重连会取代旧连接；
+          `port_scan` / `tcp_stream` / `tcp_listen` / `serial`）同样经查询参数上报。
+        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / listen_ports / listen / unlisten / stream_*），重连会取代旧连接；
         撤销独立桥接器后通道立即断开。
       security:
         - DeviceBearer: []
@@ -15397,27 +15647,56 @@ paths:
         每项字段：`{id, local_id, name, kind, platform?, capabilities, online, revoked, generation, last_seen_at?}`。
         `online` 表示该设备当前有活着的命令通道（不是心跳时间）；
         `local_id` 是原生客户端自带的稳定本机 ID（独立桥接器为空串）。
+        `name_customized` 表示名字是用户在界面上改过的（设备重连时上报的名字不再覆盖它）。
       responses:
         "200":
           description: 当前安装登记的桥接器列表
           content:
             application/json:
               schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
+    put:
+      tags: [Connections]
+      summary: 修改桥接器显示名
+      description: |
+        请求体 `{device_id, name}`。只改显示名（`name` 是纯标签：设备 id、凭据、已有映射与活动通道都不变），
+        并把 `name_customized` 置 1——此后设备重连时上报的名字（原生客户端的机器名/设备名、
+        独立桥接器的主机名）只作为默认值，不再覆盖用户改过的名字。
+        `name` 去掉首尾空白后必须非空且不超过 100 字符。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, name]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+                name: { type: string, description: 新的显示名（非空，最多 100 字符） }
+      responses:
+        "200":
+          description: 已改名，返回 `{device}`
+        "400":
+          description: device_id 或 name 缺失 / name 为空或超长
+        "404":
+          description: 桥接器不存在
     delete:
       tags: [Connections]
-      summary: 撤销独立桥接器
+      summary: 删除设备
       description: |
-        查询参数 `device_id`。只允许撤销独立桥接器（kind=connector）：撤销把 `revoked` 置 1、
-        `generation` 加一并立刻断开其活动命令通道。`kind=native` 的自动登记条目拒绝撤销
-        （400），由登录会话/断线自然决定在线状态。MCP 调用需要用户确认。
+        查询参数 `device_id`。把 `revoked` 置 1、`generation` 加一并立刻断开其活动命令通道，
+        设备随即从列表消失。指向它的端口映射一并注销（`removed_mappings` 返回被删掉的监听端口），
+        否则那条映射后面再没有设备、反向桥接映射的服务端监听还会一直报「可用」。
+        独立桥接器（kind=connector）的凭据随之作废，需要重新配对；
+        原生客户端（kind=native）下次连上来时自动重新登记并重新出现（被删的映射不会回来）。
+        MCP 调用需要用户确认。
       parameters:
         - name: device_id
           in: query
           required: true
           schema: { type: string }
       responses:
-        "200": { description: 已撤销 }
-        "400": { description: 原生客户端自动登记的桥接器不可撤销 }
+        "200":
+          description: 已删除，返回 `{status, removed_mappings}`（被一并删除的映射的监听端口列表）
         "404": { description: 桥接器不存在 }
 
   /api/connections/devices/reconnect:
@@ -15445,6 +15724,55 @@ paths:
           description: device_id 缺失或非法
         "404":
           description: 桥接器不存在或已撤销
+
+  /api/connections/devices/interfaces:
+    post:
+      tags: [Connections]
+      summary: 让指定桥接器上报自己的网卡
+      description: |
+        请求体 `{device_id}`。只读、不扫描：经该设备的命令通道派发 `list_interfaces`，
+        由设备自己枚举网卡（IPv4、非回环、非链路本地），返回
+        `{device_id, ok, interfaces?: [{name, ip, cidr, default}], error?}`。
+        界面在发起任何扫描前先用它让用户选网卡。需要设备在线且声明 `lan_scan` 能力位。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+      responses:
+        "200": { description: "`{device_id, ok, interfaces?, error?}`（设备上报的网卡列表或失败原因）" }
+        "400": { description: device_id 缺失，或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
+
+  /api/connections/devices/listen-ports:
+    post:
+      tags: [Connections]
+      summary: 让指定桥接器列出自己本机正在监听的端口
+      description: |
+        请求体 `{device_id}`。只读、只读该设备自己的系统套接字表：经该设备的命令通道派发
+        `listen_ports`，由设备自己枚举本机监听中的 TCP 端口（带进程名与协议分类），返回
+        `{device_id, ok, ports?: [{port, protocol, processName}], error?}`。
+        需要设备在线且声明 `port_scan` 能力位（桌面客户端与独立桥接器声明；安卓 / 鸿蒙客户端受系统
+        限制读不到本机套接字表，不声明）。不需要扫描闸门。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+      responses:
+        "200": { description: "`{device_id, ok, ports?, error?}`（设备上报的本机监听端口或失败原因）" }
+        "400": { description: device_id 缺失，或设备不具备 port_scan 能力（ConnectionDeviceLacksCapability） }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
 
   /api/connections/test:
     post:
@@ -15486,8 +15814,13 @@ paths:
         已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
         请求体可省略（`{}`）；返回 `{code, expires_at}`（`code` 形如 `ABCD-EFGH-IJKL-MNOP`，
         `expires_at` 为 RFC3339）。配对码只存内存，重启即失效。
+
+        当本次请求走 HTTPS 且服务端证书是自签名时，额外返回 `fingerprint`（叶证书
+        SHA-256，冒号大写，与 `GET /api/config/tls` 一致）：前端把它写进一键复制的
+        `clawbench-bridge pair --fingerprint`，桥接器自己核对证书，不用人工比对。
+        纯 HTTP 或 CA 签发证书时不返回该字段。
       responses:
-        "200": { description: "`{code, expires_at}`" }
+        "200": { description: "`{code, expires_at, fingerprint?}`" }
         "405": { description: 方法不允许 }
 
   /api/connections/pair:
@@ -15511,7 +15844,7 @@ paths:
                 name: { type: string }
                 platform: { type: string }
                 kind: { type: string, enum: [connector, native], description: 客户端类型；缺省为 connector }
-                capabilities: { type: array, items: { type: string }, description: "可选能力位（只接受 serial / tcp_stream，仅 kind=native 时生效）" }
+                capabilities: { type: array, items: { type: string }, description: "可选能力位（只接受 serial / tcp_stream / port_scan / tcp_listen，仅 kind=native 时生效）" }
       responses:
         "201": { description: "`{device, credential}`" }
         "400": { description: 参数无效 }
@@ -15524,8 +15857,10 @@ paths:
       summary: 由指定桥接器执行局域网扫描
       description: |
         请求体 `{device_id, cidr?}`。必须指定在线桥接器 ID，且该设备声明 `lan_scan` 能力位；
-        服务端只向该设备派发 `scan`，不会改派其他在线客户端；`cidr` 由设备自己校验必须是其网卡所在网段。
+        服务端只向该设备派发 `scan`，不会改派其他在线客户端；`cidr` 由设备自己校验必须是其网卡所在网段，
+        空串 = 这台设备所有网卡所在网段（逐个扫、结果合并）；可选网段先用 `/api/connections/devices/interfaces` 查。
         同一时刻全局与每设备各只允许一轮扫描（并发请求 409）。
+        扫描会向网段内地址发起 TCP 端口探测，可能触发网络环境的安全策略告警；MCP 调用前弹确认卡说明危险性。
         响应 `{device_id, ok, result?, error?}`；结果只是候选，不自动落库。
       requestBody:
         required: true
@@ -15536,7 +15871,7 @@ paths:
               required: [device_id]
               properties:
                 device_id: { type: string }
-                cidr: { type: string, description: 可选网段；空 = 该设备自动选中的网卡网段 }
+                cidr: { type: string, description: "可选网段；空 = 该设备所有网卡所在网段（结果合并）" }
       responses:
         "200": { description: "`{device_id, ok, result?, error?}`（设备给出的扫描结果或失败原因）" }
         "400": { description: 缺少 device_id 或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
@@ -15547,10 +15882,15 @@ paths:
     get:
       tags: [Connections]
       summary: 列出当前服务端可下载的桥接器程序
-      description: 公开接口；只返回数据目录下实际存在的构建（platform / filename / size / sha256），缺失的平台不会出现在列表里。
+      description: |
+        公开接口。本地存在的构建返回 `source=local`、`url=/api/connections/bridge/download?platform=…`
+        及 `filename / size / sha256`；本地缺失的平台回退到当前服务端版本对应的 GitHub Release
+        资产（`source=github`、`url` 为首选地址——国内优先镜像前缀，海外直连 github.com，`urls`
+        为全部候选、按尝试顺序），文件名带发布版本号（如 `clawbench-bridge-linux-amd64-v1.2.3`）。
+        开发构建没有对应 tag、本地又没有文件时，该平台不出现（绝不返回假链接）。
       security: []
       responses:
-        "200": { description: "`{assets:[{platform, filename, size, sha256}]}`" }
+        "200": { description: "`{assets:[{platform, filename, source, url, urls?, size?, sha256?}]}`" }
   /api/connections/bridge/download:
     get:
       tags: [Connections]
@@ -15771,18 +16111,23 @@ paths:
   /api/workflows:
     get:
       tags: [Workflows]
-      summary: 工作流列表
+      summary: 工作流列表（本项目 + 全局流程）
       operationId: workflowsList
       responses:
         "200":
-          description: 工作流列表
+          description: 工作流列表（每行带 scope：project / global）
     post:
       tags: [Workflows]
       summary: 新建工作流
       operationId: workflowsCreate
+      description: |
+        可选 scope：project（项目，只属于当前项目，默认）或 global（全局，所有项目可见）。
+        缺省按项目创建。
       responses:
         "200":
           description: 新建成功
+        "400":
+          description: 图或作用域不合法
   /api/workflows/{id}:
     get:
       tags: [Workflows]
@@ -15805,11 +16150,12 @@ paths:
           description: 图不合法，details 带节点/边 id
     patch:
       tags: [Workflows]
-      summary: 局部更新（改名 / 改描述 / 带图时保存图）
+      summary: 局部更新（改名 / 改描述 / 改作用域 / 带图时保存图）
       operationId: workflowsPatch
       description: |
         与 PUT 相同的请求体，但只更新传了的字段；不带 graph 时不动图。
-        设置页/列表行的「重命名」走这里，不必先读回整张图。
+        设置页/列表行的「重命名」与卡片上的「项目 / 全局」作用域切换走这里，
+        不必先读回整张图。scope 只能是 project（项目，默认）或 global（全局）。
       responses:
         "200":
           description: 更新后的流程详情
@@ -15830,6 +16176,18 @@ paths:
       responses:
         "200":
           description: 问题清单
+  /api/workflows/{id}/snapshots:
+    get:
+      tags: [Workflows]
+      summary: 运行快照列表（按图内容去重，最近用过的在前）
+      operationId: workflowsSnapshots
+      description: |
+        每次运行都会把当时的工作流冻结进 workflow_runs.snapshot_json。这里把内容
+        完全相同的运行归为一组（key = 规范化图 JSON 的 sha256），每组带整张图、
+        节点/连线数、用到的智能体、首次/最近使用时间与关联的运行列表。
+      responses:
+        "200":
+          description: 快照列表（snapshots）
   /api/workflows/{id}/run:
     post:
       tags: [Workflows]
@@ -15841,7 +16199,7 @@ paths:
   /api/workflows/{id}/generate-name:
     post:
       tags: [Workflows]
-      summary: AI 自动命名工作流（返回候选名称，不落库）
+      summary: AI 自动命名工作流（返回候选名称，不落库）；优先参考第一次运行的用户输入，没跑过时用流程定义
       operationId: workflowsGenerateName
       responses:
         "200":
@@ -15886,6 +16244,51 @@ paths:
       responses:
         "200":
           description: 已继续
+  /api/workflow-runs/{id}/unattended:
+    post:
+      tags: [Workflows]
+      summary: 切换本次运行的无人值守模式
+      description: >-
+        运行级开关，只管这一次运行。开启后审批自动通过、节点提问跳过、流转不确认；
+        关闭回到交互式（每个节点流转前弹确认框）。定时触发的运行建出来就是无人值守。
+      operationId: workflowRunsUnattended
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                  description: true = 无人值守，false = 交互式
+      responses:
+        "200":
+          description: 已切换
+        "409":
+          description: 运行已结束
+  /api/workflow-runs/{id}/start:
+    post:
+      tags: [Workflows]
+      summary: 给待开始的手动运行填初始输入并开始跑
+      description: >-
+        手动创建且没带输入运行会停在 pending（初始输入改在运行会话里填）。这里传
+        input（节点里 {{input}} 的来源）并启动调度；input 为空表示「不填，直接开始」。
+      operationId: workflowRunsStart
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+                  description: 本次运行的初始输入（{{input}} 的来源），可空
+      responses:
+        "200":
+          description: 已开始
   /api/workflow-runs/{id}/answer:
     post:
       tags: [Workflows]
@@ -15894,30 +16297,32 @@ paths:
       responses:
         "200":
           description: 已回答
-  /api/workflow-runs/{id}/confirm:
-    post:
-      tags: [Workflows]
-      summary: 通过 / 打回 / 终止
-      operationId: workflowRunsConfirm
-      responses:
-        "200":
-          description: 已处理
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
     post:
       tags: [Workflows]
       summary: 在节点会话里追问该步骤的智能体
       operationId: workflowRunsChatNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  description: 追问内容（可只带附件不带文字）
+                files:
+                  type: array
+                  description: 附件（与单聊同一套：文件 / 目录 / 引用 / URL）
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次执行的节点会话；不给回落该节点最新一次执行
       responses:
         "200":
           description: 已发送
-  /api/workflow-runs/{id}/nodes/{nodeId}/retry:
-    post:
-      tags: [Workflows]
-      summary: 重跑单个节点
-      operationId: workflowRunsRetryNode
-      responses:
-        "200":
-          description: 已重跑
 
 components:
   securitySchemes:

@@ -382,3 +382,30 @@ describe('ChatPanelContent — 待读朗读点击有提示', () => {
     }
   })
 })
+
+// ── 工作流节点视图：分叉那条节点会话（不是运行会话） ──
+// 节点视图里消息来自那条隐藏的节点会话；分叉必须拿它的 id 去请求，拿运行会话
+// 的 id 会被后端 409（运行会话是聚合视图，不能分叉）。
+describe('ChatPanelContent — 节点视图分叉的是节点会话', () => {
+  async function forkBody() {
+    const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    const start = source.indexOf('async function handleForkFromMessage')
+    expect(start, 'handleForkFromMessage must exist').toBeGreaterThanOrEqual(0)
+    const end = source.indexOf('\nasync function ', start + 1)
+    expect(end, 'handleForkFromMessage body must have a following function').toBeGreaterThan(start)
+    return source.slice(start, end)
+  }
+
+  it('takes the session id from composerSessionId (node session), not the run session', async () => {
+    const body = await forkBody()
+    expect(body).toMatch(/const sid = composerSessionId\.value/)
+    expect(body).not.toMatch(/const sid = identity\.currentSessionId\.value/)
+  })
+
+  it('passes allowFork so the message bar offers fork in the node view', async () => {
+    const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    expect(source).toMatch(/:allowFork="nodeViewActive"/)
+  })
+})

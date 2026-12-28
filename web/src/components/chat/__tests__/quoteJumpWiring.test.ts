@@ -43,6 +43,7 @@ function makeCtx(over: Partial<QuoteJumperContext> = {}) {
     openUrl: (url) => { calls.urls.push(url) },
     forgeEnabled: () => true,
     tasksEnabled: () => true,
+    todosEnabled: () => true,
     notifyDisabled: () => { calls.disabled++ },
     openSession: (sessionId, messageId) => { calls.sessions.push({ sessionId, messageId }) },
     dispatch: (event, detail) => { calls.events.push({ event, detail }) },
@@ -65,6 +66,9 @@ describe('quote jump registry', () => {
       }],
       ['task + execution', quote({ locators: { task: '12', execution: 'exec-7' } }), (c) => {
         expect(c.events[0].detail).toMatchObject({ taskId: 12, executionId: 'exec-7' })
+      }],
+      ['todo', quote({ locators: { todo: '9' }, language: 'todo' }), (c) => {
+        expect(c.events).toEqual([{ event: 'clawbench-open-todo', detail: { todoId: 9 } }])
       }],
       ['meeting', quote({ locators: { meeting: 'tok-9' } }), (c) => {
         expect(c.events).toEqual([{ event: 'clawbench-open-meeting', detail: { token: 'tok-9' } }])
@@ -160,6 +164,15 @@ describe('quote jump registry', () => {
     expect(await jumpToQuoteSource(q, tasksOff.ctx)).toBe(true)
     expect(tasksOff.calls.disabled).toBe(1)
     expect(tasksOff.calls.files).toHaveLength(0)
+  })
+
+  it('refuses a todo jump while todos are off, without falling through to a file', async () => {
+    const todosOff = makeCtx({ todosEnabled: () => false })
+    const q = quote({ locators: { todo: '9' }, language: 'todo', filePath: '清掉旧产物' })
+
+    expect(await jumpToQuoteSource(q, todosOff.ctx)).toBe(true)
+    expect(todosOff.calls.disabled).toBe(1)
+    expect(todosOff.calls.files).toHaveLength(0)
   })
 })
 

@@ -15,7 +15,8 @@ import { type Locator, type Page, expect } from '@playwright/test'
  * - `.confirm-card`          web/src/components/chat/ConfirmCard.vue:2
  * - `.confirm-card__detail`  web/src/components/chat/ConfirmCard.vue:3
  * - `.confirm-card__option`  web/src/components/chat/ConfirmCard.vue:16
- *                            (label = the agent's option name, e.g. "Allow Once")
+ *                            (label = the agent's option name, e.g. "Allow Once";
+ *                             rendered in the dialog's footer, not in the body)
  * - `.card-dialog__later`    web/src/components/chat/CardDialogOverlay.vue:17
  * - `.card-dialog-chip`      web/src/components/chat/CardDialogOverlay.vue:25
  */
@@ -31,7 +32,8 @@ export class ConfirmCardPage {
     this.page = page
     this.card = page.locator('.card-dialog .confirm-card')
     this.detail = page.locator('.card-dialog .confirm-card__detail')
-    this.options = page.locator('.card-dialog .confirm-card__option')
+    // The answer buttons are teleported into the dialog footer next to 稍后处理.
+    this.options = page.locator('.modal-footer .confirm-card__option')
     this.laterButton = page.locator('.card-dialog__later')
     this.chip = page.locator('.card-dialog-chip')
   }

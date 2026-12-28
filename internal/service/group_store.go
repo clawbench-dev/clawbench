@@ -44,7 +44,7 @@ const (
 	GroupModeFree = "free"
 	// defaultGroupUserTarget is the fallback display name of the HUMAN user as a
 	// group participant when no nickname is configured. Agents address the user
-	// with this exact name (<clawbench-mention targets="User">...). The live
+	// with this exact name (a group-mention block targeting "User"). The live
 	// value is groupUserTarget() (config-driven, user.nickname).
 	defaultGroupUserTarget = model.DefaultUserNickname
 	// groupUserTargetID is a sentinel member row id for the user. It is not a
@@ -1739,7 +1739,7 @@ func SetGroupParallelDefault(groupID string, enabled bool) error {
 //   - GROUP (design §15): instead of ending the turn when the loop would hand
 //     the floor back to the human, the orchestrator keeps the participants
 //     working until they (or the host, in host mode) declare the goal met via
-//     <clawbench-goal-satisfied/>.
+//     the goal-satisfied block.
 //   - SINGLE CHAT: instead of ending the turn when the reply finishes, the
 //     cruise runner injects a confirmation round until the AI declares the
 //     goal met (see cruise.go).
@@ -1817,6 +1817,20 @@ func IsGroupMemberSession(sessionID string) bool {
 	return GetSessionType(sessionID) == groupMemberSessionType
 }
 
+// IsWorkflowRunSession reports whether sessionID is a workflow RUN session
+// (`session_type = workflow`, one run's visible timeline). Such a row is owned
+// by its run — model/mode/rename/archive/fork/rewind/scheduling have no meaning
+// on it and would break the run's node bookkeeping, so handlers refuse them.
+func IsWorkflowRunSession(sessionID string) bool {
+	return GetSessionType(sessionID) == store.SessionTypeWorkflow
+}
+
+// IsWorkflowNodeSession reports whether sessionID is a workflow NODE session
+// (one node execution's own conversation; a hidden row).
+func IsWorkflowNodeSession(sessionID string) bool {
+	return GetSessionType(sessionID) == store.SessionTypeWorkflowNode
+}
+
 // ResolveGroupTimelineID maps a hidden member row to the group timeline it
 // belongs to, returning the input unchanged for anything that is not a member
 // row (a group timeline, an ordinary chat, or an unknown id).
@@ -1876,13 +1890,13 @@ func ListDelegateMemberIDs(leadID string) ([]string, error) {
 // member, or a workflow NODE row) to the timeline the user is actually looking
 // at; anything else comes back unchanged.
 //
-// A workflow node row is the same shape as a group member row: a hidden
-// chat_sessions row with no messages of its own, its timeline being the run
-// session (workflow_runs.session_id). ACP permission / elicitation cards resolve
-// their session through this (ai.SetTimelineSessionResolver), so without the
-// mapping the confirm card landed on the hidden node row and was invisible in
-// the run conversation — and unanswerable, since the dialog only pops in the
-// session that opened it.
+// A workflow node row is a hidden chat_sessions row holding ONE node execution's
+// conversation; the run session (workflow_runs.session_id) is what the user is
+// actually looking at. ACP permission / elicitation cards resolve their session
+// through this (ai.SetTimelineSessionResolver), so without the mapping the
+// confirm card landed on the hidden node row and was invisible in the run
+// conversation — and unanswerable, since the dialog only pops in the session
+// that opened it.
 //
 // Deliberately NOT folded into ResolveGroupTimelineID: the group resolver is
 // also used by background-turn routing and history sync, which must keep their

@@ -496,6 +496,58 @@ describe('desktop driver branch (CDP)', () => {
     expect(sent.text).toBe('标题')
   })
 
+  it('reads cookies through the driver and hands back the text without a snapshot', async () => {
+    const { calls } = installFakeDriver({
+      browserAction: async () => ({ ok: true, text: 'sid=abc (domain: x.test, HttpOnly)', error: '' }),
+    })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'c1', name: 'cookies', args: { domain: 'x.test' } })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].action).toEqual({ kind: 'cookies', domain: 'x.test' })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toBe('sid=abc (domain: x.test, HttpOnly)')
+  })
+
+  it('lists network requests and fetches one request detail by index', async () => {
+    const { calls } = installFakeDriver({
+      browserAction: async () => ({ ok: true, text: '#1 GET 500 https://x.test/api', error: '' }),
+    })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'n1', name: 'network_requests' })
+    await handleCommand({ id: 'n2', name: 'network_request', args: { index: 1 } })
+
+    expect(calls.map((c) => c.action.kind)).toEqual(['network', 'network_detail'])
+    expect(calls[1].action).toMatchObject({ index: 1 })
+  })
+
+  it('refuses a network_request without a usable index', async () => {
+    const { calls } = installFakeDriver()
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'n3', name: 'network_request', args: {} })
+
+    expect(calls).toHaveLength(0)
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    expect(sent.error).toContain('index')
+  })
+
+  it('cookies and network requests are refused on the scripted path (Android)', async () => {
+    const webview = fakeWebview()
+    registerWebview(webview)
+    await handleCommand({ id: 'a1', name: 'cookies' })
+    await handleCommand({ id: 'a2', name: 'network_requests' })
+    await handleCommand({ id: 'a3', name: 'network_request', args: { index: 1 } })
+
+    for (const id of ['a1', 'a2', 'a3']) {
+      const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result' && (c[1] as { id: string }).id === id)![1] as { ok: boolean; error: string }
+      expect(sent.ok).toBe(false)
+      expect(sent.error).toContain('桌面')
+    }
+    expect(webview.executeJavaScript).not.toHaveBeenCalled()
+  })
+
   it('answers a dialog with accept=false when told to cancel', async () => {
     const { calls } = installFakeDriver()
     registerWebview(fakeWebview())

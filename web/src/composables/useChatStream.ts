@@ -774,6 +774,9 @@ export function useChatStream(options: UseChatStreamOptions) {
         // member row id so the speaker header renders DURING streaming, not
         // only after the DB row loads.
         const speakerId = (payload.agent_id as string | undefined) || ''
+        // 这条流式行**写在**哪条会话里（工作流节点轮写在节点会话，事件却广播
+        // 在运行会话上）。节点视图按它认自己的气泡，与刷新后聚合接口给的一致。
+        const streamSessionId = (payload.session_id as string | undefined) || ''
         if (messageId) {
           // Remember that this turn's live bubble is already open. connectStream
           // (called by the sender once its POST resolves) must reuse it rather
@@ -815,6 +818,9 @@ export function useChatStream(options: UseChatStreamOptions) {
               createdAt: new Date().toISOString(),
               backend: currentBackend.value,
               agentId: speakerId || undefined,
+              // 写在哪条会话里（节点轮的流式行落在节点会话）；刷新后聚合接口
+              // 给的是同一个字段，实时与历史两条路才对得上。
+              ...(streamSessionId ? { sessionId: streamSessionId } : {}),
               seq: nextClientSeq(),
             } as ChatMessage })
             onRenderNeeded()
@@ -823,7 +829,7 @@ export function useChatStream(options: UseChatStreamOptions) {
           // ws_stream_start is idempotent: it re-sets the id on the existing
           // streaming message (a no-op when the placeholder above already
           // carries the DB id).
-          dispatch({ type: 'ws_stream_start', messageId, speakerId: speakerId || undefined })
+          dispatch({ type: 'ws_stream_start', messageId, speakerId: speakerId || undefined, sessionId: streamSessionId || undefined })
         }
         // A placeholder now exists, so anything that arrived before it can be
         // applied. Scoped to THIS stream's id so a sibling's buffered deltas are
@@ -1357,7 +1363,7 @@ export function useChatStream(options: UseChatStreamOptions) {
 
       case 'user_message': {
         if (sessionChanged()) return
-        const userData = payload as { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; injected?: boolean; source?: string; speakerId?: string }
+        const userData = payload as { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; injected?: boolean; source?: string; speakerId?: string; sessionId?: string }
 
         // A message whose queueId is still in the queue is being MATERIALIZED
         // right now: drop the queue entry and render it inline. This covers the
@@ -1396,6 +1402,9 @@ export function useChatStream(options: UseChatStreamOptions) {
         // Strip senderClientId when we decided to render: the reducer has its
         // own self-echo guard, and a queue-originated echo from this device must
         // still be shown.
+        //
+        // sessionId (the row's OWN session, not the subscribed one) rides along
+        // so a live node view filters exactly like it does after a reload.
         dispatch({ type: 'ws_user_message', data: { ...userData, senderClientId: undefined, backend: currentBackend.value } })
 
         // debouncedRender schedules the scroll pin in the same rAF — no

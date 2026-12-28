@@ -45,6 +45,18 @@ describe('archive virtual path helpers', () => {
   })
 })
 
+describe('isArchiveFilePath', () => {
+  it('is true only for the archive file itself', async () => {
+    const { isArchiveFilePath } = await import('../archivePreview')
+    expect(isArchiveFilePath('test/archives/sample.zip')).toBe(true)
+    expect(isArchiveFilePath('/abs/x.tar.gz')).toBe(true)
+    expect(isArchiveFilePath('test/archives/sample.zip/docs/readme.md')).toBe(false)
+    expect(isArchiveFilePath('test/archives/sample.zip/')).toBe(false)
+    expect(isArchiveFilePath('src/main.ts')).toBe(false)
+    expect(isArchiveFilePath('')).toBe(false)
+  })
+})
+
 describe('isInsideArchive', () => {
   it('is true only for entries inside an archive, not the archive itself', () => {
     expect(isInsideArchive('test/archives/sample.zip/docs/readme.md')).toBe(true)

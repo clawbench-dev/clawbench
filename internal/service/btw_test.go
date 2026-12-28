@@ -501,7 +501,7 @@ func TestBuildBtwContext_GroupUsesSpeakerNamesAndDropsPrivateNotes(t *testing.T)
 
 	ids := insertBtwGroup(t, "grp-btw", "阿岚", "小舟")
 	insertBtwGroupRow(t, 801, "grp-btw", "system", "", "轮到用户发言", 0)
-	insertBtwGroupRow(t, 802, "grp-btw", "user", "", `{"blocks":[{"type":"text","text":"<clawbench-mention targets=\"阿岚\" private>只给阿岚的秘密</clawbench-mention>大家看这个方案"}]}`, 0)
+	insertBtwGroupRow(t, 802, "grp-btw", "user", "", "{\"blocks\":[{\"type\":\"text\",\"text\":\"```cb-schedule\\n{\\\"schedule\\\":\\\"group-mention\\\",\\\"data\\\":{\\\"targets\\\":[\\\"阿岚\\\"],\\\"private\\\":true,\\\"text\\\":\\\"只给阿岚的秘密\\\"}}\\n```\\n大家看这个方案\"}]}", 0)
 	insertBtwGroupRow(t, 803, "grp-btw", "assistant", ids["阿岚"], `{"blocks":[{"type":"text","text":"我觉得可以，先做缓存层"}]}`, 0)
 	insertBtwGroupRow(t, 804, "grp-btw", "assistant", ids["小舟"], `{"blocks":[{"type":"text","text":"缓存层要定失效策略"}]}`, 0)
 

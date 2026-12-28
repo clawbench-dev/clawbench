@@ -647,7 +647,10 @@ func (c *openAIClient) readStream(ctx context.Context, body io.Reader, ch chan<-
 // answer, or a clean finish.
 func (c *openAIClient) finishStream(ctx context.Context, ch chan<- Event, st *openAIStreamState, sawDone bool, scanner *bufio.Scanner) {
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
-		emitTerminal(ctx, ch, fmt.Errorf("openai: read stream: %w", err))
+		// A read error is a dropped connection mid-stream: mark it ErrIncomplete
+		// so a caller that may repeat the call (a one-off summary) retries it,
+		// the same way a body that ended before [DONE] is treated.
+		emitTerminal(ctx, ch, fmt.Errorf("openai: read stream: %w: %w", err, ErrIncomplete))
 		return
 	}
 	if st.usage != nil {
@@ -674,7 +677,7 @@ func (c *openAIClient) finishStream(ctx context.Context, ch chan<- Event, st *op
 		// body cut off mid-stream, not a finished reply; reporting it as done
 		// stores a half-written answer as if it were complete.
 		if st.sawContent || len(st.seenCall) > 0 {
-			emitTerminal(ctx, ch, fmt.Errorf("openai: stream ended before [DONE]; the reply is incomplete"))
+			emitTerminal(ctx, ch, fmt.Errorf("openai: stream ended before [DONE]; %w", ErrIncomplete))
 			return
 		}
 	}
@@ -765,6 +768,14 @@ func (st *openAIStreamState) emitToolCalls(ctx context.Context, ch chan<- Event,
 
 // ErrNoOutput means the endpoint returned a well-formed empty stream.
 var ErrNoOutput = errors.New("model produced no output")
+
+// ErrIncomplete means the stream closed mid-reply: content had arrived but no
+// terminal marker (no [DONE], no finish_reason) followed it. The partial text
+// must not be stored as a finished answer.
+//
+// It is a sentinel so a caller can retry a call that is safe to repeat — a
+// one-off summary request is — without pattern-matching the message.
+var ErrIncomplete = errors.New("the reply is incomplete")
 
 // ErrVisionUnsupported means an image was sent to a model that cannot read one.
 var ErrVisionUnsupported = errors.New("current model does not accept image input")

@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/model"
 	"clawbench/internal/portregistry"
 
@@ -263,6 +266,147 @@ func TestServeProxyDetect(t *testing.T) {
 	assertOK(t, w)
 }
 
+// TestServeProxyDetectServices probes the registered TCP mappings' targets and
+// reports what each speaks, keyed by localPort as a string. The detector is
+// injected so the test never dials a real address.
+func TestServeProxyDetectServices(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	restore := portregistry.SetServiceDetectorForTest(func(_ context.Context, addr string) string {
+		if strings.HasSuffix(addr, ":22") {
+			return portregistry.ServiceSSH
+		}
+		return portregistry.ServiceHTTP
+	})
+	defer restore()
+
+	_, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "10.0.0.5", Name: "nas", Protocol: "tcp",
+		Direction: model.DirectionForward,
+	})
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports/detect-services", nil)
+	w := callHandler(ServeProxyDetectServices, req)
+	assertOK(t, w)
+
+	var got struct {
+		Services map[string]string `json:"services"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	key := strconv.Itoa(findProxyLocalPort(portregistry.ProxyService, 22))
+	assert.Equal(t, portregistry.ServiceSSH, got.Services[key])
+
+	// The list exposes the cached result as detectedProtocol.
+	req = newRequest(t, http.MethodGet, "/api/proxy/ports", nil)
+	lw := callHandler(ServeProxyPortAction, req)
+	assertOK(t, lw)
+	var listed struct {
+		Ports []model.ForwardedPort `json:"ports"`
+	}
+	require.NoError(t, json.Unmarshal(lw.Body.Bytes(), &listed))
+	require.Len(t, listed.Ports, 1)
+	assert.Equal(t, portregistry.ServiceSSH, listed.Ports[0].DetectedProtocol)
+}
+
+// TestServeProxyDetectServicesForce: `{force:true}` ignores the cache and
+// re-probes every target, so a target that was down when the panel opened gets
+// its badge once it comes up; an empty body keeps the cached answer.
+func TestServeProxyDetectServicesForce(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	calls := 0
+	kind := ""
+	restore := portregistry.SetServiceDetectorForTest(func(_ context.Context, _ string) string {
+		calls++
+		return kind
+	})
+	defer restore()
+
+	_, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 8080, Host: "10.0.0.9", Name: "web", Protocol: "tcp",
+		Direction: model.DirectionForward,
+	})
+	require.NoError(t, err)
+	key := strconv.Itoa(findProxyLocalPort(portregistry.ProxyService, 8080))
+
+	// First pass: target unknown (probed as empty), cached.
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports/detect-services", nil)
+	w := callHandler(ServeProxyDetectServices, req)
+	assertOK(t, w)
+	var got struct {
+		Services map[string]string `json:"services"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "", got.Services[key])
+	assert.Equal(t, 1, calls)
+
+	// Without force the cached empty answer is reused (no dial).
+	kind = portregistry.ServiceHTTP
+	req = newRequest(t, http.MethodPost, "/api/proxy/ports/detect-services", map[string]any{})
+	w = callHandler(ServeProxyDetectServices, req)
+	assertOK(t, w)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "", got.Services[key])
+	assert.Equal(t, 1, calls, "an already-probed target must not be re-dialed without force")
+
+	// force=true re-probes and picks up the target that came up.
+	req = newRequest(t, http.MethodPost, "/api/proxy/ports/detect-services", map[string]any{"force": true})
+	w = callHandler(ServeProxyDetectServices, req)
+	assertOK(t, w)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, portregistry.ServiceHTTP, got.Services[key])
+	assert.Equal(t, 2, calls)
+}
+
+// TestProxyDetectServicesForgetsRemovedTarget: removing (or retargeting) a
+// mapping drops the cached probe for its address, so the same address mapped
+// again is probed fresh rather than inheriting a stale answer.
+func TestProxyDetectServicesForgetsRemovedTarget(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	kind := portregistry.ServiceSSH
+	calls := 0
+	restore := portregistry.SetServiceDetectorForTest(func(_ context.Context, _ string) string {
+		calls++
+		return kind
+	})
+	defer restore()
+
+	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "10.0.0.11", Name: "nas", Protocol: "tcp",
+		Direction: model.DirectionForward,
+	})
+	require.NoError(t, err)
+	portregistry.ProxyService.DetectProtocols(context.Background(), false)
+	assert.Equal(t, 1, calls)
+
+	require.NoError(t, portregistry.ProxyService.UnregisterPort(localPort))
+
+	// Same target mapped again after the service changed.
+	kind = portregistry.ServiceHTTP
+	again, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "10.0.0.11", Name: "nas", Protocol: "tcp",
+		Direction: model.DirectionForward,
+	})
+	require.NoError(t, err)
+	got := portregistry.ProxyService.DetectProtocols(context.Background(), false)
+	assert.Equal(t, portregistry.ServiceHTTP, got[again], "a removed mapping's cached probe must not be reused")
+	assert.Equal(t, 2, calls)
+}
+
+func findProxyLocalPort(r *portregistry.Registry, port int) int {
+	for _, p := range r.ListPorts() {
+		if p.Port == port {
+			return p.LocalPort
+		}
+	}
+	return 0
+}
+
 func TestRegisterPort_EmptyName(t *testing.T) {
 	teardown := setupProxyTest(t)
 	defer teardown()
@@ -319,7 +463,8 @@ func TestRegisterPort_WithProtocol(t *testing.T) {
 	w := callHandler(ServeProxyPortAction, req)
 
 	assertOK(t, w)
-	assert.Equal(t, "https", getProxyPortProtocol(portregistry.ProxyService, 4443))
+	// The retired https spelling is stored as plain tcp now.
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 4443))
 }
 
 func TestRegisterPort_DefaultProtocol(t *testing.T) {
@@ -333,7 +478,7 @@ func TestRegisterPort_DefaultProtocol(t *testing.T) {
 	w := callHandler(ServeProxyPortAction, req)
 
 	assertOK(t, w)
-	assert.Equal(t, "http", getProxyPortProtocol(portregistry.ProxyService, 8080))
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 8080))
 }
 
 // --- Register with host ---
@@ -389,7 +534,7 @@ func TestUpdatePort_Valid(t *testing.T) {
 
 	assertOK(t, w)
 	assertJSONField(t, w, "status", "ok")
-	assert.Equal(t, "https", getProxyPortProtocol(portregistry.ProxyService, 8080))
+	assert.Equal(t, "tcp", getProxyPortProtocol(portregistry.ProxyService, 8080))
 }
 
 func TestUpdatePort_WithHost(t *testing.T) {
@@ -808,12 +953,21 @@ func TestServeProxyRebind_RejectsGet(t *testing.T) {
 func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
 	teardown := setupProxyTest(t)
 	defer teardown()
+	// The mapping names a bridge device; give the registry a device that can
+	// serve both directions and a UART (no device DB in this test).
+	restoreDevice := portregistry.SetDeviceLookupForTest(func(id string) (deviceaccess.Device, error) {
+		return deviceaccess.Device{
+			ID: id, Kind: "connector",
+			Capabilities: []string{"tcp_probe", "tcp_stream", "tcp_listen", "serial"},
+		}, nil
+	})
+	defer restoreDevice()
 
 	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
 		"port":       2222,
 		"host":       "10.0.0.5",
 		"name":       "nas",
-		"protocol":   "ssh",
+		"protocol":   "tcp",
 		"direction":  "reverse",
 		"targetKind": "bridge",
 		"deviceId":   "dev-1",
@@ -837,7 +991,7 @@ func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
 		assert.Equal(t, "dev-1", bridge.DeviceID)
 		assert.Equal(t, 2222, bridge.Port)
 		assert.Equal(t, model.DirectionReverse, bridge.Direction)
-		assert.Equal(t, model.ProtoSSH, bridge.Protocol)
+		assert.Equal(t, model.ProtoTCP, bridge.Protocol)
 	}
 
 	req = newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{

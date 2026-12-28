@@ -33,7 +33,12 @@ type ChatRequest struct {
 	ConfigOptions      map[string]string
 	Resume             bool // If true, resume an existing session instead of creating new
 	ScheduledExecution bool // If true, this is a task execution — skill-level anti-recursion block
-	HasAttachments     bool // If true, the user message carries file attachments (triggers media rules injection)
+	// AwaitBackground keeps the turn open until the background work it started
+	// has reported back. A task posted into a chat is settled by this turn, so
+	// the turn must not end before the work it launched. (ScheduledExecution is
+	// not set for those: it also changes what the agent is told.)
+	AwaitBackground bool
+	HasAttachments  bool // If true, the user message carries file attachments (triggers media rules injection)
 	// BuiltinBackend records that this turn runs on the in-process built-in
 	// agent, decided ONCE when the request is built.
 	//
@@ -110,6 +115,12 @@ type ChatRequest struct {
 	// compacted — leaving no way to compact a session that sits under the
 	// threshold while the endpoint is already refusing its prompt.
 	ForceCompact bool
+
+	// CompactInstructions is the text after "/compact" (e.g. "/compact keep
+	// the API notes"). pi lets the user focus the summary; the built-in agent
+	// has no slash-command channel, so the words ride this field into the
+	// summary prompt as "Additional focus: …". Empty when none were given.
+	CompactInstructions string
 
 	// ClawbenchSessionID is this conversation's id in OUR database. Unlike
 	// SessionID it is always set, including on a resumed turn of a self-hosted
@@ -320,16 +331,23 @@ const (
 	// budget. That one is a permanent failure for classification purposes —
 	// resuming would spend another full budget — whereas a stall ended early
 	// with the budget untouched, so resuming is exactly the right response.
-	ReasonStalled       = "stalled"
-	ReasonUserCancel    = "user_cancel"    // User explicitly cancelled
-	ReasonContextCancel = "context_cancel" // Context cancelled (generic interruption)
-	ReasonEmpty         = "empty"          // AI returned no content
-	ReasonParseError    = "parse_error"    // CLI output parsing error
-	ReasonBackendExit   = "backend_exit"   // CLI process exited abnormally
-	ReasonRequestFailed = "request_failed" // Codex turn.failed
-	ReasonRefused       = "refused"        // ACP stopReason=refusal (agent declined / model unavailable / upstream error)
-	ReasonPanic         = "panic"          // AI goroutine panicked
-	ReasonRestart       = "restart"        // Server restart/graceful shutdown interrupted the stream
+	ReasonStalled = "stalled"
+	// ReasonBackgroundStopped: the agent itself stopped an agent-initiated
+	// (background) reply, reporting its task state as "stopped".
+	//
+	// Distinct from ReasonStalled (the host watchdog closed a silent turn) and
+	// ReasonContextCancel (the host cancelled the turn): the reply is short
+	// because the agent chose to stop it, not because it hung or was killed.
+	ReasonBackgroundStopped = "background_stopped"
+	ReasonUserCancel        = "user_cancel"    // User explicitly cancelled
+	ReasonContextCancel     = "context_cancel" // Context cancelled (generic interruption)
+	ReasonEmpty             = "empty"          // AI returned no content
+	ReasonParseError        = "parse_error"    // CLI output parsing error
+	ReasonBackendExit       = "backend_exit"   // CLI process exited abnormally
+	ReasonRequestFailed     = "request_failed" // Codex turn.failed
+	ReasonRefused           = "refused"        // ACP stopReason=refusal (agent declined / model unavailable / upstream error)
+	ReasonPanic             = "panic"          // AI goroutine panicked
+	ReasonRestart           = "restart"        // Server restart/graceful shutdown interrupted the stream
 	// ReasonAgentNoRun is a structurally successful ACP turn (stopReason=end_turn,
 	// no transport error) that consumed no tokens and produced no content — i.e.
 	// the agent accepted the prompt but never ran the model.
@@ -910,6 +928,9 @@ type StreamEvent struct {
 // anchored to the authoritative DB row id.
 type StreamStartData struct {
 	MessageID int64 `json:"message_id"`
+	// SessionID is the session the streaming row was written to (see
+	// UserMessageData.SessionID for why the envelope's id can differ).
+	SessionID string `json:"session_id,omitempty"`
 	// SpeakerID is the group-member session row id that produced this stream
 	// (empty for ordinary single-agent turns). It is NOT a real agent id: it
 	// identifies the speaker for attribution/rendering in a group chat.
@@ -1057,6 +1078,12 @@ type UserMessageData struct {
 	// SpeakerID attributes a user message to a workflow node session (node chat
 	// / answer cards), so live node views can filter it without a reload.
 	SpeakerID string `json:"speakerId,omitempty"`
+	// SessionID is the session the row was WRITTEN TO. A workflow node turn
+	// persists to its own node session while broadcasting on the run session
+	// (see TurnSpec.PersistSessionID), so the envelope's session_id is not where
+	// the message lives. Carrying it lets a live view filter exactly like it
+	// does after a reload, where the aggregate query stamps the same field.
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // QueueReorderedData announces the new manual order of a session's queue.

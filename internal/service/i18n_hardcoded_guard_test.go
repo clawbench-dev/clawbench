@@ -78,6 +78,13 @@ var allowedCJKFiles = map[string]string{
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
 	"internal/service/group_prompt.go": "group-chat AI system prompts (host/member/free)",
+	// Single-chat unattended prompts (UnattendedNoAskNote / UnattendedNudge):
+	// AI-facing instructions sent to the model, never rendered to a user.
+	"internal/service/cruise.go": "single-chat unattended AI prompts (no-ask note + nudge)",
+	// WorkflowNodeForkNote is prepended to the fork background handed to the
+	// model: it tells the model this session is no longer part of a workflow run
+	// and must not emit handoff cards. AI-facing, never rendered to a user.
+	"internal/service/continue_conversation.go": "AI-facing fork background note (WorkflowNodeForkNote: do not emit handoff cards)",
 	// The CPU-baseline reason names the missing CPU flags. It is deliberately
 	// untranslated: the upgrade error it is embedded in has an English prefix
 	// and only appears when the downloaded binary cannot run on this machine at

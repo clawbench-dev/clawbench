@@ -11,6 +11,16 @@
       </div>
       <div class="forge-detail-actions">
         <button
+          class="forge-icon-btn refresh-spin"
+          :class="{ 'refresh-spin--active': refreshBusy }"
+          :title="t('common.refresh')"
+          :aria-label="t('common.refresh')"
+          :disabled="refreshBusy"
+          @click="onRefresh"
+        >
+          <RefreshCw :size="15" />
+        </button>
+        <button
           v-if="detail.run.value"
           class="forge-icon-btn"
           :title="t('forge.pipeline.quote')"
@@ -164,12 +174,13 @@ import { computed, onMounted, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ChevronLeft, ChevronRight, ExternalLink, MessageSquare, AlertCircle, ListChecks,
-  GitPullRequest,
+  GitPullRequest, RefreshCw,
 } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import { useForgePipelineDetail } from '@/composables/useForge'
 import { formatDuration } from '@/utils/format'
 import type { ForgePipelineRun, ForgePipelinePullRequest } from '@/utils/forgeApi'
+import { useToast } from '@/composables/useToast'
 
 const props = defineProps<{
   runId: number
@@ -188,9 +199,23 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const detail = useForgePipelineDetail()
+const toast = useToast()
 
 function load() {
   if (props.runId > 0) void detail.open(props.runId)
+}
+
+const refreshBusy = computed(() => detail.loading.value || detail.refreshing.value)
+
+async function onRefresh() {
+  if (refreshBusy.value) return
+  // Nothing on screen yet (the load failed): a refresh is a retry.
+  if (!detail.run.value) {
+    load()
+    return
+  }
+  const ok = await detail.refresh()
+  if (!ok) toast.show(t('forge.detail.refreshFailed'), { type: 'error', icon: 'warning' })
 }
 
 onMounted(load)

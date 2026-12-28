@@ -2,12 +2,32 @@ package ai
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
 
 	"clawbench/internal/model"
 )
+
+func TestInitializeBackgroundDetachCapabilities(t *testing.T) {
+	for _, detach := range []bool{false, true} {
+		req := buildInitializeRequest(nil, detach)
+		var meta struct {
+			Air struct{ Capabilities []string }
+		}
+		if err := json.Unmarshal(req.ClientCapabilities.Meta["jetbrains"], &meta); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"asyncTasks"}
+		if detach {
+			want = append(want, "backgroundSubagents")
+		}
+		if !slices.Equal(want, meta.Air.Capabilities) {
+			t.Fatalf("detach=%v: capabilities = %v, want %v", detach, meta.Air.Capabilities, want)
+		}
+	}
+}
 
 func TestInitializeAdvertisesBackendClientExtensions(t *testing.T) {
 	previous := LookupACPBehaviorFn
@@ -33,7 +53,7 @@ func TestInitializeAdvertisesBackendClientExtensions(t *testing.T) {
 
 	initMeta := func(agent *model.Agent) acp.Meta {
 		t.Helper()
-		data, err := json.Marshal(buildInitializeRequest(agent))
+		data, err := json.Marshal(buildInitializeRequest(agent, false))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +232,7 @@ func TestBuildInitializeRequest_CapabilitiesAreWired(t *testing.T) {
 	})()
 
 	codebuddy := &model.Agent{ID: "cb-agent", Backend: "codebuddy"}
-	req := buildInitializeRequest(codebuddy)
+	req := buildInitializeRequest(codebuddy, false)
 
 	if req.ClientCapabilities.Fs.ReadTextFile {
 		t.Error("CodeBuddy Initialize request must NOT advertise fs.readTextFile (image Reads would be proxied as text)")
@@ -248,7 +268,7 @@ func TestBuildInitializeRequest_CapabilitiesAreWired(t *testing.T) {
 
 	// A non-CodeBuddy agent must get the full capability set — proves the
 	// request is built per-agent rather than from a constant.
-	other := buildInitializeRequest(&model.Agent{ID: "claude-agent", Backend: "claude"})
+	other := buildInitializeRequest(&model.Agent{ID: "claude-agent", Backend: "claude"}, false)
 	if !other.ClientCapabilities.Fs.ReadTextFile || !other.ClientCapabilities.Terminal {
 		t.Errorf("non-CodeBuddy agent must advertise fs.readTextFile + Terminal, got %+v", other.ClientCapabilities)
 	}

@@ -2632,6 +2632,51 @@ describe('openFilePath', () => {
     vi.unstubAllGlobals()
   })
 
+  it('opens an archive file as a file (skips the directory probe)', async () => {
+    // The directory probe cannot tell an archive file from its own contents
+    // (the backend lists the archive root as a directory), so opening
+    // `bundle.zip` must land on the archive's detail view, not inside it.
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ results: { 'arch/bundle.zip': 'file' } }) }) // batch-exists
+
+    vi.stubGlobal('fetch', mockFetch)
+
+    const mockDispatchEvent = vi.fn()
+    const origDispatch = window.dispatchEvent
+    window.dispatchEvent = mockDispatchEvent
+
+    await openFilePath('arch/bundle.zip')
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/file/batch-exists')
+    const eventTypes = mockDispatchEvent.mock.calls.map(call => call[0].type)
+    expect(eventTypes).not.toContain('open-directory-from-context')
+    expect(mockSelectFile).toHaveBeenCalledWith('arch/bundle.zip')
+
+    window.dispatchEvent = origDispatch
+    vi.unstubAllGlobals()
+  })
+
+  it('still navigates into a directory whose name looks like an archive', async () => {
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ results: { 'weird.zip': 'dir' } }) }) // batch-exists
+
+    vi.stubGlobal('fetch', mockFetch)
+
+    const mockDispatchEvent = vi.fn()
+    const origDispatch = window.dispatchEvent
+    window.dispatchEvent = mockDispatchEvent
+
+    await openFilePath('weird.zip')
+
+    expect(mockSelectFile).not.toHaveBeenCalled()
+    const eventTypes = mockDispatchEvent.mock.calls.map(call => call[0].type)
+    expect(eventTypes).toContain('open-directory-from-context')
+
+    window.dispatchEvent = origDispatch
+    vi.unstubAllGlobals()
+  })
+
   it('selects file when path exists as a file', async () => {
     // First fetch: /api/dir check → not ok (not a directory)
     // Second fetch: /api/file/batch-exists → file exists

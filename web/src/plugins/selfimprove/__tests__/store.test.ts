@@ -31,6 +31,7 @@ import {
   purgeDeletedSkill,
   runNow,
   running,
+  setMemoryPinned,
   setSelfImproveProjectRoot,
   stopRun,
   summarizeSession,
@@ -255,6 +256,22 @@ describe('记忆接口', () => {
     apiDelete.mockResolvedValue({ ok: true })
     await deleteMemory('m1')
     expect(apiDelete).toHaveBeenCalledWith('/api/self-improve/memory/m1?project_path=%2Fp')
+  })
+
+  it('钉住 / 取消钉住走 POST .../pin，projectPath 放在 query 里', async () => {
+    setSelfImproveProjectRoot('/p')
+    apiPost.mockResolvedValue({ id: 'm1', pinned: true })
+    await setMemoryPinned('m1', true)
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/self-improve/memory/m1/pin?project_path=%2Fp',
+      { pinned: true },
+    )
+    apiPost.mockResolvedValue({ id: 'm1', pinned: false })
+    await setMemoryPinned('m1', false)
+    expect(apiPost).toHaveBeenLastCalledWith(
+      '/api/self-improve/memory/m1/pin?project_path=%2Fp',
+      { pinned: false },
+    )
   })
 })
 

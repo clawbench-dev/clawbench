@@ -186,6 +186,87 @@ describe('GitCommitList', () => {
       wrapper.unmount()
       expect(mockDisconnect).toHaveBeenCalled()
     })
+
+    it('re-arms after the list grows so a second page can load', async () => {
+      const wrapper = mountList()
+      await flushPromises()
+      await nextTick()
+
+      // First trigger: the sentinel disarms itself while the page is in flight.
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(1)
+
+      // Page arrives: more commits, loadingMore back to false.
+      mockObserve.mockClear()
+      await wrapper.setProps({ commits: createCommits(10), loadingMore: true })
+      await wrapper.setProps({ loadingMore: false })
+      await flushPromises()
+      await nextTick()
+
+      // Without a re-arm the observer would stay disconnected and scrolling to
+      // the bottom a second time would never request the next page.
+      expect(mockObserve).toHaveBeenCalled()
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(2)
+    })
+
+    it('disarms instead of re-arming when load-more failed (no retry loop)', async () => {
+      const wrapper = mountList()
+      await flushPromises()
+      await nextTick()
+
+      // First trigger, then the parent reports the append failed.
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(1)
+
+      mockObserve.mockClear()
+      mockDisconnect.mockClear()
+      await wrapper.setProps({ loadingMore: true, loadMoreError: 'git.history.loadMoreError' })
+      await wrapper.setProps({ loadingMore: false })
+      await flushPromises()
+      await nextTick()
+
+      // The sentinel is still in view, so re-arming would immediately report it
+      // intersecting and fire load-more again forever. The observer must stay
+      // disarmed and no new one may be created.
+      expect(mockObserve).not.toHaveBeenCalled()
+      expect(wrapper.emitted('load-more')).toHaveLength(1)
+      expect(wrapper.find('.git-load-more-error').exists()).toBe(true)
+    })
+
+    it('re-arms and emits retry-load-more when the retry button is clicked', async () => {
+      const wrapper = mountList({ loadMoreError: 'git.history.loadMoreError' })
+      await flushPromises()
+      await nextTick()
+
+      const retry = wrapper.find('.git-load-more-retry')
+      expect(retry.exists()).toBe(true)
+      await retry.trigger('click')
+      expect(wrapper.emitted('retry-load-more')).toHaveLength(1)
+
+      // Clearing the error re-arms the sentinel so the next page can load.
+      mockObserve.mockClear()
+      await wrapper.setProps({ loadMoreError: '' })
+      await flushPromises()
+      await nextTick()
+      expect(mockObserve).toHaveBeenCalled()
+    })
+
+    it('re-arms when the commits array is replaced by a new list of the same length', async () => {
+      const wrapper = mountList()
+      await flushPromises()
+      await nextTick()
+      lastObserverCallback!([{ isIntersecting: true }])
+      expect(wrapper.emitted('load-more')).toHaveLength(1)
+
+      mockObserve.mockClear()
+      // Same length, different array reference (e.g. branch switch).
+      await wrapper.setProps({ commits: createCommits(5) })
+      await flushPromises()
+      await nextTick()
+
+      expect(mockObserve).toHaveBeenCalled()
+    })
   })
 
   describe('empty, loading and error states', () => {

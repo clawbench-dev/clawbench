@@ -33,6 +33,9 @@ vi.mock('@/composables/useSettingsConfig', async (importOriginal) => {
 // dispatcher the session picker uses. Mocked so the test can assert the target
 // session id without a network round trip.
 const delivery = vi.hoisted(() => ({ dispatchToTarget: vi.fn(async () => true), requestTarget: vi.fn() }))
+// t() 调用的 key 与参数：本文件的 i18n mock 返回原始 key，轮次这类
+// 「0-based 加不加 1」的口径只能靠参数来断言。
+const i18nCalls = vi.hoisted(() => ({ list: [] as Array<{ key: string; params?: Record<string, unknown> }> }))
 vi.mock('@/composables/useConversationTarget', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useConversationTarget')>()
   return { ...actual, dispatchToTarget: delivery.dispatchToTarget, requestTarget: delivery.requestTarget }
@@ -91,7 +94,13 @@ vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }),
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) => {
+        i18nCalls.list.push({ key, params })
+        return key
+      },
+      locale: { value: 'en' },
+    }),
   }
 })
 vi.mock('@/composables/useLocale', () => ({
@@ -230,6 +239,20 @@ describe('SessionList', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
+
+  /**
+   * 等工作流行防抖刷新落地：轮询直到条件成立，而不是死等 350ms（CI 慢时假红）。
+   * 条件超时也返回，由调用方的断言报错。
+   */
+  async function waitForWorkflowRows(predicate: () => boolean, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await flushPromises()
+      if (predicate()) return
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    await flushPromises()
+  }
 
   async function mountList(props = {}) {
     const wrapper = mount(SessionList, {
@@ -685,32 +708,484 @@ describe('SessionList', () => {
     expect(wrapper.vm.visibleRows[0].running).toBe(true)
   })
 
-  it('shows the delegation group and paused state, hiding standby when the lead runs', async () => {
-    const { s1, s2 } = sessionsFixture()
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({ sessions: [
-        { ...s1, delegateGroup: 'Reviews', delegateStandby: true },
-        { ...s2, delegateGroup: 'Checks', delegatePaused: true, delegateStandby: true },
-        { ...s2, id: 'pending', delegateStandby: true, pendingCard: true },
-      ], hasMore: false }),
+  describe('workflow rows', () => {
+    const workflowSession = {
+      id: 'w1',
+      title: 'Flow run',
+      createdAt: '2025-01-01',
+      updatedAt: '2025-01-05',
+      agentId: 'agent-host',
+      backend: 'cli',
+      sessionType: 'workflow',
+      model: 'gpt-4',
+    }
+
+    it('puts the workflow stack in the meta row where the agent chip sits, styled like a group row', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const wfRow = wrapper.find('[data-session-id="w1"]')
+      // Same slot and same chip as a group row: the meta line, after the time.
+      const meta = wfRow.find('.session-item-meta')
+      expect(meta.find('.session-item-group').exists()).toBe(true)
+      expect(meta.element.firstElementChild.className).toContain('session-item-time')
+      // No "工作流" text tag any more — the stack alone identifies the row.
+      expect(wfRow.find('.session-item-workflow').exists()).toBe(false)
+      expect(wfRow.text()).not.toContain('session.workflowTag')
+      // Neither the title line nor the meta line carries an agent chip.
+      expect(wfRow.find('.session-item-header .session-item-group').exists()).toBe(false)
+      expect(wfRow.find('.session-item-agent').exists()).toBe(false)
+      // The model chip is suppressed for workflow rows too.
+      expect(wfRow.find('.session-item-model').exists()).toBe(false)
+      // No node-progress track any more — the row aligns with a plain session row.
+      expect(wfRow.find('.session-wf-track').exists()).toBe(false)
+
+      // Plain row keeps its agent chip in the meta row.
+      const plainRow = wrapper.find('[data-session-id="s1"]')
+      expect(plainRow.find('.session-item-meta .session-item-agent').exists()).toBe(true)
+      wrapper.unmount()
     })
-    const wrapper = await mountList()
-    await wrapper.vm.loadSessions()
-    await flushPromises()
-    const lead = wrapper.get('[data-session-id="s1"]')
-    expect(lead.get('svg.delegate-glyph').attributes('aria-label')).toBe('delegate.title')
-    expect(lead.get('.delegate-group').attributes('title')).toBe('Reviews')
-    expect(lead.get('.delegate-standby-frame').attributes('aria-label')).toBe('delegate.standby')
-    expect(lead.find('.delegate-light').exists()).toBe(false)
-    expect(lead.find('.session-running-line').exists()).toBe(false)
-    expect(wrapper.findAll('.session-row > .delegate-standby-frame')).toHaveLength(1)
-    expect(wrapper.get('[data-session-id="s2"] svg.lucide-circle-pause').attributes('aria-label')).toBe('delegate.status.paused')
-    await wrapper.setProps({ runningSessionIds: new Set(['s1']) })
-    expect(lead.find('.delegate-standby-frame').exists()).toBe(false)
-    expect(lead.find('.session-running-line').exists()).toBe(true)
-    expect(lead.get('.delegate-group').text()).toContain('Reviews')
-    wrapper.unmount()
+
+    it('replaces the workflow glyph with the stacked-agent preview of the flow graph', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: ['agent-1', 'agent-2'] }] }),
+          })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      // The list watcher debounces the run/workflow refresh by 300ms.
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const chip = wrapper.find('[data-session-id="w1"] .session-item-group')
+      expect(chip.find('.group-member-stack').exists()).toBe(true)
+      expect(chip.find('.avatar-stack').exists()).toBe(true)
+      // One disc per distinct agent in the graph (2).
+      expect(chip.findAll('.avatar-disc').length).toBe(2)
+      wrapper.unmount()
+    })
+
+    it('gives a workflow run row the row menu, minus 分享 — it is a normal conversation row', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      // 运行会话行跟普通会话一样有 ⋮ 菜单（置顶 / 重命名 / 标签 / 移动项目 /
+      // 归档 / 删除），只有「分享」对它不给。
+      const wfBtn = wrapper.find('[data-session-id="w1"] .session-more-btn')
+      expect(wfBtn.exists()).toBe(true)
+      await wfBtn.trigger('click')
+      await nextTick()
+      const menu = document.body.querySelector('.context-menu.visible')
+      expect(menu).toBeTruthy()
+      const labels = Array.from(menu!.querySelectorAll('.context-menu-item')).map((el) => (el.textContent || '').trim())
+      expect(labels).toContain('common.pin')
+      expect(labels).toContain('common.rename')
+      expect(labels).toContain('common.setTags')
+      expect(labels).toContain('sessionMove.title')
+      expect(labels).toContain('common.archive')
+      expect(labels).toContain('chat.actions.destroySession')
+      expect(labels).not.toContain('sessionShare.button')
+      // Plain row keeps it.
+      expect(wrapper.find('[data-session-id="s1"] .session-more-btn').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('lists only the nodes that are running or waiting, as child rows under the run row', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 5, doneNodes: 1, round: 0,
+              nodes: [
+                { id: 'e0', nodeId: 'n0', nodeName: '已完成步骤', status: 'succeeded', agentId: 'agent-1' },
+                { id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' },
+                { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'waiting_input', agentId: 'agent-2' },
+                { id: 'e3', nodeId: 'n3', nodeName: '没开始', status: 'pending', agentId: 'agent-1' },
+              ],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 5, doneNodes: 1, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length > 0)
+
+      const rows = wrapper.findAll('[data-session-id="w1"] .session-wf-child')
+      expect(rows.map((r) => r.find('.session-wf-child-name').text())).toEqual(['评审', '起草'])
+      // 已结束和未开始的节点不挂出来。
+      expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('已完成步骤')
+      expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('没开始')
+      // 状态文字：运行中 / 等你回答。
+      expect(rows[0].classes()).toContain('is-running')
+      expect(rows[1].classes()).toContain('is-waiting')
+      // 下面已经有子行状态了：上面那行整体状态不重复写（这一轮还没开始过、
+      // 没有轮次，整条状态信息都不渲染）。
+      expect(wrapper.find('[data-session-id="w1"] .session-wf-dot').exists()).toBe(false)
+      expect(wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('keeps the overall run status on the row when there are no child rows', async () => {
+      // 跑完 / 失败 / 暂停 / 待开始没有子行：整体状态是唯一说明这条运行怎么了的信息。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'succeeded', totalNodes: 2, doneNodes: 2, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
+      expect(meta.find('.session-wf-dot').exists()).toBe(true)
+      expect(meta.text()).toContain('workflow.status.succeeded')
+      expect(meta.text()).not.toContain('·')
+      wrapper.unmount()
+    })
+
+    it('keeps only the round on the row while child rows are shown (no duplicated running label)', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
+
+      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
+      expect(meta.exists()).toBe(true)
+      expect(meta.find('.session-wf-dot').exists()).toBe(false)
+      expect(meta.text()).toContain('workflow.run.round')
+      expect(meta.text()).not.toContain('workflow.status.running')
+      expect(meta.text()).not.toContain('·')
+      wrapper.unmount()
+    })
+
+    it('opens the node session when a child row is clicked', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1', sessionId: 'ns1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const { openWorkflowNodeRequest } = await import('@/components/workflow/nodeRequest')
+      openWorkflowNodeRequest.value = null
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-wf-child').exists())
+
+      await wrapper.find('[data-session-id="w1"] .session-wf-child').trigger('click')
+      // 先选中那条运行会话，再把「打开哪个节点」交给聊天面板。
+      expect(wrapper.emitted('select')![0]).toEqual(['w1', 'cli'])
+      expect(openWorkflowNodeRequest.value).toEqual({ sessionId: 'w1', nodeId: 'n1', name: '评审', execId: 'e1' })
+      openWorkflowNodeRequest.value = null
+      wrapper.unmount()
+    })
+
+    it('keeps the child rows across a poll when the run summary carries no node records', async () => {
+      // 轮询的摘要不带 nodes，详情拉取失败 / 慢一拍时子行不能整段消失再长回来
+      // ——那正是「每 3 秒闪一下」的成因。
+      let detailFails = false
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          if (detailFails) return Promise.reject(new Error('boom'))
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
+      expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
+
+      detailFails = true
+      const callsBefore = mockFetch.mock.calls.length
+      mockStore.state.sessionListVersion++
+      // 等这次刷新真的跑过（列表接口被再次请求）再看子行还在不在。
+      await waitForWorkflowRows(() => mockFetch.mock.calls.length > callsBefore + 1)
+      expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
+      wrapper.unmount()
+    })
+
+    it('drops the child rows once the run is finished', async () => {
+      // 终态运行的摘要不带 nodes：不能沿用上一轮「运行中」的节点记录，否则子行
+      // 永远挂在那儿（状态从 running 变 succeeded 后仍然显示「运行中」+ 扫光）。
+      let status = 'running'
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status, totalNodes: 2, doneNodes: 1, round: 0,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: status === 'running' ? 'running' : 'succeeded', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status, totalNodes: 2, doneNodes: 1, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 1)
+      expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(1)
+
+      status = 'succeeded'
+      mockStore.state.sessionListVersion++
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-wf-child').length === 0)
+      expect(wrapper.findAll('[data-session-id="w1"] .session-wf-child').length).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('shows the run round 1-based, matching the status bar and structure view', async () => {
+      // 服务端 round 是 0-based（0 = 第一遍）；列表、状态条、结构视图都按
+      // 「第 N 轮」显示，必须同一口径，否则同一次运行两处差 1。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 1 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      i18nCalls.list.length = 0
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const roundCall = i18nCalls.list.find((c) => c.key === 'workflow.run.round')
+      expect(roundCall?.params).toEqual({ n: 2 })
+      wrapper.unmount()
+    })
+
+    it('shows the running comet on a running run row even though no runner is registered for it', async () => {
+      // 运行会话这一行没有自己的回合（回合都记在隐藏的节点会话上），所以
+      // runningSessionIds 里永远没有它；行底部的扫光要靠 run 自己的状态给出。
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).toContain('running')
+      expect(row.find('.session-running-band').exists()).toBe(true)
+      expect(row.find('.session-running-line').classes()).not.toContain('is-blocked')
+      wrapper.unmount()
+    })
+
+    it('turns the edge into the amber breathing bar while the run waits for an answer', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'waiting_input', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).toContain('running')
+      expect(row.find('.session-running-line').classes()).toContain('is-blocked')
+      expect(row.find('.session-running-band').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('leaves the edge off once the run is finished', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'succeeded', totalNodes: 2, doneNodes: 2, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.classes()).not.toContain('running')
+      expect(row.find('.session-running-line').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('refetches only the session named by workflow_run_update, not every workflow row', async () => {
+      // 一次状态跃迁只改了那条会话的运行；载荷里已经带 session_id
+      // （internal/plugin/workflow/notify.go），别对当前列表里每条工作流会话
+      // 都发一次 getRunBySession。
+      const w2 = { ...workflowSession, id: 'w2', title: 'Flow run 2' }
+      mockFetch.mockImplementation((url: string) => {
+        if (url.includes('/api/workflow-runs/r1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0,
+              nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
+            }),
+          })
+        }
+        if (url.includes('/api/workflow-runs?sessionId=w1')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r1', workflowId: 'wf1', sessionId: 'w1', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflow-runs?sessionId=w2')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ runs: [{ id: 'r2', workflowId: 'wf1', sessionId: 'w2', status: 'running', totalNodes: 2, doneNodes: 0, round: 0 }] }),
+          })
+        }
+        if (url.includes('/api/workflows')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ workflows: [{ id: 'wf1', name: 'Flow', agents: [] }] }) })
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [workflowSession, w2], hasMore: false }) })
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await waitForWorkflowRows(() => wrapper.findAll('.session-wf-child').length >= 1)
+
+      mockFetch.mockClear()
+      mockEventHolder.handler?.('workflow_run_update', { run_id: 'r1', workflow_id: 'wf1', session_id: 'w1', status: 'running' })
+      await new Promise((r) => setTimeout(r, 350))
+      await flushPromises()
+
+      const urls = mockFetch.mock.calls.map((c: any[]) => String(c[0]))
+      const bySession = urls.filter((u) => u.includes('/api/workflow-runs?sessionId='))
+      expect(bySession).toEqual(['/api/workflow-runs?sessionId=w1'])
+      expect(urls.some((u) => u.includes('sessionId=w2'))).toBe(false)
+      wrapper.unmount()
+    })
   })
 
   describe('group rows', () => {
@@ -2072,7 +2547,6 @@ describe('SessionList', () => {
 
       expect(wrapper.find('.pcard .pcard-state').text()).toBe('session.browseFailed')
       expect(wrapper.findAll('.pcard-row').length).toBe(0)
-      wrapper.unmount()
     })
   })
 

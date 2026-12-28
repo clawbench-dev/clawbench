@@ -77,7 +77,7 @@ test.describe.serial('AI group chat free mode', () => {
       if (!target) return { ok: false, step: 'noTarget' }
 
       // @-mention exactly one member (the frontend writes the member row id).
-      const tag = `<clawbench-mention targets="${target.id}"></clawbench-mention> 请你先说`
+      const tag = `\n\`\`\`cb-schedule\n{"schedule":"group-mention","data":{"targets":["${target.id}"]}}\n\`\`\`\n请你先说`
       const send = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(created.groupId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

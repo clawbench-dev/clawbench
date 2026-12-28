@@ -24,8 +24,17 @@ function readAsset(name: string): string {
 describe('screenshot picker document', () => {
   const html = readAsset('screenshot.html')
 
+  it('shows which colour swatch is selected', () => {
+    // `#bar button { border: none }` used to beat the bare `.swatch` rule, so
+    // the selected colour had no visible cue at all.
+    expect(html).toContain('#bar button.swatch {')
+    expect(html).toContain('#bar button.swatch.on {')
+    expect(html).toMatch(/#bar button\.swatch\.on \{[^}]*box-shadow:/)
+    expect(html).toMatch(/#bar button\.swatch\.on \{[^}]*var\(--accent\)/)
+  })
+
   it('offers the Snipaste tool set', () => {
-    for (const tool of ['select', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'mosaic']) {
+    for (const tool of ['select', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'number', 'mosaic']) {
       expect(html, `missing tool ${tool}`).toContain(`data-tool="${tool}"`)
     }
   })
@@ -84,12 +93,55 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/#brushCursor::after \{[^}]*width: 1px/)
   })
 
+  it('drops a numbered badge per click with an increasing counter', () => {
+    // Snipaste-style numbered circles: one click = the next number (1, 2, 3…),
+    // used to tell the reader the step order.
+    expect(html).toContain('data-tool="number"')
+    // The icon draws a circled 1 (a bare vertical stroke read as a switch).
+    expect(html).toMatch(/data-tool="number"[\s\S]{0,200}M10 10l2\.5-2\.5v10/)
+    expect(html).toContain('let nextNumber = 1')
+    expect(html).toContain("type: 'number'")
+    expect(html).toContain('number: nextNumber++')
+    expect(html).toContain("a.type === 'number'")
+    // The badge is a filled circle with the number centred in white.
+    expect(html).toContain('ctx.arc(cx, cy, r, 0, Math.PI * 2)')
+    // The wheel resizes the badge itself (both the disc and the digit).
+    expect(html).toContain("if (a.type === 'number') {")
+    expect(html).toContain('const nr = clamp(r + delta, 6, 200)')
+    // Undo gives the number back instead of leaving a gap.
+    expect(html).toContain('function syncNextNumber()')
+    const undoFn = /function undo\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(undoFn, 'missing undo').toBeTruthy()
+    expect(undoFn![0]).toContain('syncNextNumber()')
+    // The ink is centred, not the em box ('middle' left 7 visibly high).
+    expect(html).toContain('actualBoundingBoxAscent')
+    expect(html).toContain("ctx.textBaseline = 'alphabetic'")
+    expect(html).toContain('cy + (asc - desc) / 2')
+    expect(html).toContain('const text = String(a.number)')
+    // Its hit test is the circle (not the bounding square), so it stays easy
+    // to grab without blocking whatever is in the square's corners.
+    expect(html).toContain('Math.hypot(p.x - cx, p.y - cy) <= r')
+    // The n shortcut selects it, and the badge is resizable/re-grabbable.
+    expect(html).toContain("n: 'number'")
+    expect(html).toContain("new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])")
+  })
+
   it('paints the mosaic as a brush stroke, not a rectangle', () => {
     expect(html).toContain('drawMosaicStroke')
     // Mosaic and pen share the point-based path; only rect/ellipse/arrow keep
     // the x1/y1/x2/y2 drag shape.
     expect(html).toMatch(/tool === 'pen' \|\| tool === 'mosaic'/)
     expect(html).not.toContain('function drawMosaic(')
+  })
+
+  it('paints the mosaic under every annotation, never over them', () => {
+    // The mosaic pixelates the frozen picture only. It is drawn first in
+    // drawInk so a mosaic stroke added later never covers annotations that
+    // were already placed on top of it.
+    const fn = /function drawInk\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing drawInk').toBeTruthy()
+    expect(fn![0]).toContain("a.type === 'mosaic' ? below : above")
+    expect(fn![0]).toMatch(/for \(const a of below\) drawAnnotation\(ctx, a\)\n\s*for \(const a of above\) drawAnnotation\(ctx, a\)/)
   })
 
   it('grows the text box with its content and sizes the font from the brush width', () => {
@@ -157,6 +209,11 @@ describe('screenshot picker document', () => {
     // Shift switches the format, C copies the value.
     expect(html).toContain("e.key === 'Shift' && picked")
     expect(html).toContain("e.key === 'c' || e.key === 'C'")
+    // The magnifier is compact: it tags along beside the pointer and must not
+    // hide the surface being sampled.
+    expect(html).toContain('const PICK_SIZE = 108')
+    expect(html).toMatch(/#pikCanvas \{[^}]*width: 108px/)
+    expect(html).toMatch(/#pikCanvas \{[^}]*height: 108px/)
     // The eyedropper belongs to the pointer tool and to the region only.
     expect(html).toContain("tool !== 'select' || !inside(p)")
     expect(html).toContain("if (next !== 'select') hidePicker()")
@@ -180,7 +237,7 @@ describe('screenshot picker document', () => {
     expect(html).toContain('function selectAnnotation(')
     expect(html).toContain('function resizeAnnotation(')
     expect(html).toContain("mode = 'resizingAnnotation'")
-    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])")
+    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])")
     // All eight handles must exist: the resize dies silently without them.
     for (const eh of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
       expect(html, `missing element handle ${eh}`).toContain(`data-eh="${eh}"`)
@@ -500,6 +557,60 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/data-tool="select"[\s\S]*?M4\.037 4\.688/)
     expect(html).toMatch(/data-action="pin"[\s\S]*?M12 17v5/)
     expect(html).toContain('class="checker"')
+  })
+
+  it('offers window picking (no control level)', () => {
+    // The overlay covers the whole display, so the target can only come from
+    // the OS through the preload bridge; every step of that chain is pinned:
+    // host call -> hover outline -> label.
+    expect(html).toContain('host.probeWindow(')
+    expect(html).toContain('id="pickBox"')
+    expect(html).toContain('id="pickLabel"')
+    expect(html).toContain('function screenRectToPage(')
+    expect(html).toContain('function pagePointToScreen(')
+    expect(html).toContain('function probeWindowAtPoint(')
+    expect(html).toContain('function commitHoverClick(')
+    // Hover outlines at once (Snipaste), and a plain click selects — there is
+    // no "arm the picker" step left.
+    expect(html).toContain('function updateHoverAt(')
+    expect(html).not.toContain('pickMode')
+    expect(html).not.toContain('startPicking(')
+    // Control-level picking was removed: no button, no Tab switch, no probe.
+    expect(html).not.toContain('data-action="pick"')
+    expect(html).not.toContain('probeElements')
+    expect(html).not.toContain('setPickLevel')
+    expect(html).not.toContain("e.key === 'Tab'")
+    // The probe is gated on the machine having the helper; without it the
+    // picker is the original drag-a-region tool.
+    expect(html).toContain('canPick = data.pick === true')
+    expect(html).toContain('if (canPick)')
+    // A late probe reply must not overwrite a newer hover.
+    expect(html).toContain('hoverWindowSeq')
+    // One probe in flight at a time: a fast move would queue dozens.
+    expect(html).toContain('hoverProbing')
+    expect(html).toContain('hoverPendingPoint')
+    // A click with no drag commits the hovered window; a real drag stays the
+    // manual region selection.
+    expect(html).toContain('void commitHoverClick(p).then(')
+    // A committed region is final: hover stops, a press outside the region
+    // does not start a new selection, and only right-click clearing the region
+    // brings the hover picker back.
+    expect(html).toContain('if (sel || (drag && mode === \'selecting\')) {')
+    expect(html).toMatch(/function updateHoverAt\(p\) \{[^}]*if \(sel\) return/)
+    expect(html).toMatch(/if \(sel\) \{\n\s*if \(!inside\(p\)\) \{/)
+    expect(html).toContain('if (canPick && lastPointer) updateHoverAt(lastPointer)')
+    // Hover highlight is a lit hole in the dim mask, not an outline: the
+    // pickBox carries no border, and the dim mask reads the hover target as
+    // its hole when nothing is selected yet (Snipaste-style).
+    expect(html).toMatch(/#pickBox \{[^}]*pointer-events: none/)
+    expect(html).not.toMatch(/#pickBox \{[^}]*border:\s*1px dashed/)
+    expect(html).toContain('function activeHole()')
+    expect(html).toContain('if (hoverTarget) return hoverTarget.rect')
+    // With no window under the pointer the whole screen is the candidate, so
+    // a click selects fullscreen instead of reporting "nothing here".
+    expect(html).toContain('function screenTarget()')
+    expect(html).toContain('hoverTarget = screenTarget()')
+    expect(html).toMatch(/#pickLabel \{[^}]*pointer-events: none/)
   })
 
   it('uses icon-only action buttons', () => {

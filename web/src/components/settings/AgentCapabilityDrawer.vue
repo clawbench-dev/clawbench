@@ -26,8 +26,14 @@
 
     <template #footer>
       <span class="cap-drawer__count">{{ countText }}</span>
-      <button type="button" class="fbtn fbtn-primary" data-action="capability-done" @click="emit('close')">
-        {{ t('common.done') }}
+      <!-- 只读时底部只给「关闭」：橙色的主按钮在别处是「保存」，只读里留着会让人以为能提交。 -->
+      <button
+        type="button"
+        :class="readonly ? 'fbtn' : 'fbtn fbtn-primary'"
+        data-action="capability-done"
+        @click="emit('close')"
+      >
+        {{ readonly ? t('common.close') : t('common.done') }}
       </button>
     </template>
   </BottomSheet>
@@ -46,6 +52,8 @@ defineProps<{
   subtitle: string
   /** Footer summary, e.g. "已启用 2 / 5 个服务". */
   countText: string
+  /** View-only: the footer's primary action becomes a plain close button. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()

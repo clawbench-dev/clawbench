@@ -15,6 +15,8 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/cardkit"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/model"
 )
 
@@ -246,12 +248,19 @@ const (
 //	chat        group    background text on the new group row
 //	group       chat     background text on the new chat row
 //	group       group    background text on the new group row
+//	node        chat     copied message rows, plus a "no handoff cards" fork note
+//	node        group    background text on the new group row
 //
 // "Background text" rather than copied rows is not an optimization: a group
 // timeline stores MEMBER ROW ids in chat_history.agent_id, and those ids do not
 // exist in a freshly created session, so copied rows would render as
 // unattributed AI speech. It is also the only option in the other direction —
 // member rows carry no chat_history at all.
+//
+// A workflow NODE session forks like an ordinary chat (rows copied, so the user
+// sees the node's conversation), with the hidden node-session speaker id cleared
+// and a note prepended to the first turn's background telling the model not to
+// write handoff cards again.
 type ForkRequest struct {
 	SourceSessionID string
 	ProjectPath     string
@@ -306,6 +315,10 @@ func ForkSessionTo(req ForkRequest) (string, error) { //nolint:gocyclo // multi-
 		return "", fmt.Errorf("cannot fork session %s: it is a group member", req.SourceSessionID)
 	}
 	sourceIsGroup := sourceKind == groupSessionType
+	// 工作流节点会话（隐藏行）分叉出来是一条普通单聊：像单聊→单聊那样复制
+	// 消息行（用户看得到节点那段聊天记录），后台照旧把这段历史当背景注入；
+	// 只是多带一条「别再写交接卡」的提示（见 forkChatWithCopiedMessages）。
+	sourceIsNode := sourceKind == store.SessionTypeWorkflowNode
 
 	// 1. Get source session metadata. A group row's agent_id/backend describe the
 	//    host (or the first member in free mode), which is a sensible fallback
@@ -378,7 +391,7 @@ func ForkSessionTo(req ForkRequest) (string, error) { //nolint:gocyclo // multi-
 	//    its provider cache) intact. Only chat→chat at the end of an idle
 	//    session with the same agent can use it; every other shape needs the
 	//    history replayed as text.
-	if canForkOnBackend(req, target, sourceIsGroup, cutBeforeID, sourceAgentID, agentID) {
+	if canForkOnBackend(req, target, sourceIsGroup || sourceIsNode, cutBeforeID, sourceAgentID, agentID) {
 		id, ferr := forkChatOnBackend(req, sessProjectID, backend, agentID, agentSource, modelName, sessProjectPath)
 		if ferr == nil {
 			return id, nil
@@ -391,10 +404,12 @@ func ForkSessionTo(req ForkRequest) (string, error) { //nolint:gocyclo // multi-
 	// 6. Copy-based path: chat source → chat target. Every other combination
 	//    materializes the source as background text instead (see ForkRequest).
 	if !sourceIsGroup && target == ForkTargetChat {
-		return forkChatWithCopiedMessages(req, sessProjectID, backend, agentID, agentSource, modelName, cutBeforeID)
+		return forkChatWithCopiedMessages(req, sessProjectID, backend, agentID, agentSource, modelName, cutBeforeID, sourceIsNode)
 	}
 
-	background := renderForkBackground(req.SourceSessionID, sourceIsGroup, cutBeforeID)
+	// 节点会话分叉成新群聊：群里没有可复制的行，只能背景注入；「别再写交接
+	// 卡」的提示放进信封头部，由 BoundForkContext 一并计入字符预算。
+	background := renderForkBackground(req.SourceSessionID, sourceIsGroup, cutBeforeID, sourceIsNode)
 
 	if target == ForkTargetGroup {
 		groupID, _, gerr := CreateGroupWithMembersFrom(req.ProjectPath, req.Title, req.HostAgentID, req.SourceSessionID, req.MemberSpecs)
@@ -471,18 +486,40 @@ func resolveForkCutPoint(sourceSessionID string, beforeMessageID int64, sourceIs
 // A group source uses the group renderer (speech only, speaker names, system
 // rows skipped); a single-chat source reuses the existing renderer with the
 // fork-point cutoff applied.
-func renderForkBackground(sourceSessionID string, sourceIsGroup bool, cutoff int64) string {
+//
+// fromWorkflowNode puts WorkflowNodeForkNote at the head of the envelope (right
+// after the "this is earlier conversation" line): it is guidance on how to read
+// the history, not history itself, and being part of Header means
+// BoundForkContext counts it against the character budget. A source with nothing
+// renderable yields "" — the caller then writes no injection notice either.
+func renderForkBackground(sourceSessionID string, sourceIsGroup bool, cutoff int64, fromWorkflowNode bool) string {
 	opts := forkInjectionOptions(cutoff)
+	if fromWorkflowNode {
+		opts.Header = forkBackgroundHeader + WorkflowNodeForkNote + "\n\n"
+	}
 	if sourceIsGroup {
 		return RenderGroupForkContext(sourceSessionID, cutoff, opts)
 	}
 	return BuildForkContextWithOptions(sourceSessionID, opts)
 }
 
+// WorkflowNodeForkNote is prepended to the first turn's background when a
+// workflow NODE session is forked into an ordinary session. The new session is
+// not part of any workflow run: a handoff card the model writes has no engine to
+// consume it, and the node session's own history shows the model writing one on
+// every step — so the note has to say so explicitly. It is stored separately
+// (SetForkNote) so the copied rows stay visible as a normal conversation.
+const WorkflowNodeForkNote = "[注意：本会话是从工作流某一步的节点会话分叉出来的普通会话，不再属于任何工作流运行。请不要再输出 handoff 交接卡片（cb-card handoff）或其他工作流调度信号，像普通对话一样回复即可。]"
+
 // insertForkedSessionRow creates the chat_sessions row shared by both fork
 // paths. sort_order stays at its default 0 so the fork lands at the top of the
 // manual order (#492) via the updated_at DESC tiebreak.
 func insertForkedSessionRow(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string) (string, error) {
+	// agent_source 的合法取值只有 default / user；工作流节点会话写的是
+	// "workflow"，分叉出来的普通单聊不该继承这个惰性脏值。
+	if agentSource != AgentSourceDefault && agentSource != AgentSourceUser {
+		agentSource = AgentSourceDefault
+	}
 	newSessionID := generateSessionID()
 	_, err := store.WriteExec(
 		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, source_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'chat', ?)",
@@ -506,7 +543,7 @@ func insertForkedSessionRow(req ForkRequest, projectID int64, backend, agentID, 
 
 // forkChatWithCopiedMessages is the original fork path: copy the source's
 // messages and detail rows into a new single-chat session.
-func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string, cutBeforeID int64) (string, error) {
+func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string, cutBeforeID int64, fromWorkflowNode bool) (string, error) {
 	newSessionID, err := insertForkedSessionRow(req, projectID, backend, agentID, agentSource, modelName)
 	if err != nil {
 		return "", err
@@ -523,6 +560,20 @@ func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agent
 	}
 	if err := copySessionDetailTables(idMap, req.SourceSessionID, newSessionID); err != nil {
 		return "", err
+	}
+	if fromWorkflowNode {
+		// 复制过来的消息照常显示；后台照旧把这段历史当背景注入。额外带一条
+		// 提示：新会话不属于任何运行，别再写交接卡。
+		SetForkNote(newSessionID, WorkflowNodeForkNote)
+		// 懒渲染（resolveForkInjection）要求「有真实 assistant 内容」：节点那一轮
+		// 只留下 warning 行（失败/取消）时它不会触发，外部后端就只会拿到 note、
+		// 看不到那段历史。这种边界下把背景直接存下来兜底（正常情况不存，避免
+		// 与懒渲染双份注入）。
+		if !SessionHasRealAssistantContent(newSessionID) {
+			if bg := renderForkBackground(req.SourceSessionID, false, cutBeforeID, false); bg != "" {
+				SetForkContext(newSessionID, bg)
+			}
+		}
 	}
 	return newSessionID, nil
 }
@@ -571,7 +622,9 @@ func SetForkSessionFromACPForTest(fn func(ctx context.Context, agent *model.Agen
 // session/fork instead of replaying the history as text.
 //
 // All conditions are necessary:
-//   - chat → chat: a group timeline has no agent-side session to fork.
+//   - chat → chat: a group timeline / workflow node session has no agent-side
+//     session of its own to fork (the fork must not resume the node's backend
+//     session, which would bypass the background + note injection).
 //   - target agent == source agent: the fork belongs to that agent's process;
 //     switching agents leaves nothing to fork.
 //   - the cut point is the end: session/fork has no cutoff parameter, it forks
@@ -580,8 +633,8 @@ func SetForkSessionFromACPForTest(fn func(ctx context.Context, agent *model.Agen
 //   - the capability was CONFIRMED by this process's probe (not the
 //     advertisement, and not a value written by an older build).
 //   - the source has an agent-side session id.
-func canForkOnBackend(req ForkRequest, target string, sourceIsGroup bool, cutBeforeID int64, sourceAgentID, targetAgentID string) bool {
-	if sourceIsGroup || target != ForkTargetChat {
+func canForkOnBackend(req ForkRequest, target string, sourceIsGroupOrNode bool, cutBeforeID int64, sourceAgentID, targetAgentID string) bool {
+	if sourceIsGroupOrNode || target != ForkTargetChat {
 		return false
 	}
 	if sourceAgentID == "" || sourceAgentID != targetAgentID {
@@ -716,8 +769,12 @@ func checkSessionLimitByProjectID(projectID int64) error {
 // database assign CURRENT_TIMESTAMP guarantees format consistency; message
 // ordering relies on the auto-increment id, not created_at.
 func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID int64) (map[int64]int64, error) {
-	// A delegate delivery also has role=user. Losing its source would expose it
-	// as typed input in the new session, including during a rewind.
+	// 从工作流节点会话分叉出来的是一条普通单聊：节点会话里消息的 agent_id 是
+	// 那条隐藏节点会话的 id（发言人归属用），原样搬进单聊会被当成群成员发言人
+	// 去解析、也指向一条看不见的会话，所以这一类来源复制时清空 agent_id。
+	clearSpeaker := GetSessionType(sourceSessionID) == store.SessionTypeWorkflowNode
+	// A delegate delivery also has role=user. Preserve its source so a rewind or
+	// fork does not expose it as typed input in the new session.
 	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id, source FROM chat_history WHERE session_id = ? AND streaming = 0"
 	args := []any{sourceSessionID}
 	if beforeMessageID > 0 {
@@ -747,6 +804,9 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 		var m sourceMsg
 		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID, &m.source); err != nil {
 			return nil, fmt.Errorf("failed to scan source message: %w", err)
+		}
+		if clearSpeaker {
+			m.agentID = ""
 		}
 		messages = append(messages, m)
 	}
@@ -877,6 +937,9 @@ func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionI
 // blockTypeCard is the content type of a platform card block.
 const blockTypeCard = "card"
 
+// cardNameAsk 是提问卡（ask）的 name。
+const cardNameAsk = "ask"
+
 // copySessionCardSettlements copies the source session's card settlements (the
 // answers the user gave to ask/confirm cards, and the actions on content cards)
 // into the fork/continued session.
@@ -898,6 +961,10 @@ const blockTypeCard = "card"
 // notified_at would mark these rows delivered in a session whose model never
 // saw them, leaving it with a question and no answer. NULL re-arms the receipt
 // for the fork's first turn.
+//
+// Exception: a handoff card (tag=handoff) is a workflow engine signal that means
+// nothing to a plain conversation's model, so it is written as already-delivered
+// (notified_at = now) and is never re-armed.
 func copySessionCardSettlements(idMap map[int64]int64, sourceSessionID, newSessionID string) error {
 	if len(idMap) == 0 {
 		return nil
@@ -935,26 +1002,79 @@ func copySessionCardSettlements(idMap map[int64]int64, sourceSessionID, newSessi
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	copied := make(map[string]bool, len(kept))
 	for _, r := range list {
-		if !kept[r.cardID] {
+		if _, inBranch := kept[r.cardID]; !inBranch {
+			continue
+		}
+		copied[r.cardID] = true
+		// 交接卡（tag=handoff）是工作流引擎的调度信号：分叉出来的会话不属于
+		// 任何运行，点它只会得到「这张交接卡已经不对应任何运行了」。已提交的
+		// 保留 settled（它确实被提交过、下一步也真的走了），其余的标成已过期
+		// ——卡片就不再给「提交到下一步」按钮。
+		state := r.state
+		var notified any // nil = NULL (re-arm the receipt)
+		if r.tag == cardkit.TagHandoff {
+			if state != cardreq.StateSettled {
+				state = cardreq.StateExpired
+			}
+			// 交接卡对普通单聊没有语义：别再给新会话的模型发一条「handoff:
+			// expired」回执（它不认识这种卡）。标成已送达即不重新武装回执。
+			notified = time.Now().Format("2006-01-02 15:04:05")
+		}
+		if _, err := store.WriteExec(
+			`INSERT OR IGNORE INTO card_settlements
+			   (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			newSessionID, r.cardID, r.tag, r.kind, state, r.verb, r.answers, r.title, r.data, notified,
+		); err != nil {
+			return fmt.Errorf("failed to copy card settlement %s: %w", r.cardID, err)
+		}
+	}
+	// 没有结算行的交接卡：节点开着「交接前问我」停在等用户点、或运行中途取消/
+	// 失败时，源会话里根本没有 card_settlements 行，上面那圈扫不到。这类卡复制
+	// 过去也照样可点、点了同样报「已经不对应任何运行了」，所以按卡块补一行
+	// expired。
+	return expireHandoffCardsWithoutSettlement(kept, copied, newSessionID)
+}
+
+// expireHandoffCardsWithoutSettlement 给分支里没有结算行的交接卡补一行 expired
+// （notified_at 直接写当前时间：普通单聊的模型不该收到交接卡回执）。
+func expireHandoffCardsWithoutSettlement(kept map[string]string, copied map[string]bool, newSessionID string) error {
+	for _, cardID := range handoffCardIDs(kept) {
+		if copied[cardID] {
 			continue
 		}
 		if _, err := store.WriteExec(
 			`INSERT OR IGNORE INTO card_settlements
 			   (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			newSessionID, r.cardID, r.tag, r.kind, r.state, r.verb, r.answers, r.title, r.data,
+			 VALUES (?, ?, ?, 'answer', ?, 'answer', '', '', '', ?)`,
+			newSessionID, cardID, cardkit.TagHandoff, cardreq.StateExpired, time.Now().Format("2006-01-02 15:04:05"),
 		); err != nil {
-			return fmt.Errorf("failed to copy card settlement %s: %w", r.cardID, err)
+			return fmt.Errorf("failed to expire handoff card %s: %w", cardID, err)
 		}
 	}
 	return nil
 }
 
-// copiedCardIDs returns the ids of the card blocks that made it into the copied
-// messages, read from the source rows idMap maps. A card block without an id
-// cannot be settled (card_settlements is keyed by it) and is skipped.
-func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bool, error) {
+// handoffCardIDs returns the ids of the handoff card blocks in the branch
+// (sorted for deterministic writes in tests).
+func handoffCardIDs(kept map[string]string) []string {
+	var out []string
+	for id, name := range kept {
+		if name == cardkit.TagHandoff && id != "" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// copiedCardIDs returns the id → card name of the card blocks that made it into
+// the copied messages, read from the source rows idMap maps. A card block
+// without an id cannot be settled (card_settlements is keyed by it) and is
+// skipped.
+func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]string, error) {
 	ids := make([]int64, 0, len(idMap))
 	for old := range idMap {
 		ids = append(ids, old)
@@ -975,7 +1095,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 		return nil, fmt.Errorf("failed to query copied messages: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]bool)
+	out := make(map[string]string)
 	for rows.Next() {
 		var content string
 		if err := rows.Scan(&content); err != nil {
@@ -988,6 +1108,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 			Blocks []struct {
 				Type string `json:"type"`
 				ID   string `json:"id"`
+				Name string `json:"name"`
 			} `json:"blocks"`
 		}
 		if err := json.Unmarshal([]byte(content), &doc); err != nil {
@@ -995,7 +1116,7 @@ func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bo
 		}
 		for _, b := range doc.Blocks {
 			if b.Type == blockTypeCard && b.ID != "" {
-				out[b.ID] = true
+				out[b.ID] = b.Name
 			}
 		}
 	}
@@ -1092,6 +1213,12 @@ var (
 	// guard (decision #52/#74); the frontend hides the button but the API must
 	// enforce it too.
 	ErrGroupNotRewindable = errors.New("group sessions are not rewindable")
+	// ErrWorkflowRunNotRewindable reports that the target is a workflow RUN
+	// session. Its timeline aggregates the node sessions' messages; truncating
+	// rows here would leave the run's node records pointing at history that no
+	// longer exists. The frontend hides rewind on run sessions; the API refuses
+	// it too.
+	ErrWorkflowRunNotRewindable = errors.New("workflow run sessions are not rewindable")
 )
 
 // ValidateRewindAnchor is a read-only check that the anchor message is a valid
@@ -1111,6 +1238,9 @@ func ValidateRewindAnchor(sessionID string, anchorID int64) error {
 	// error instead of a confusing "anchor not found".
 	if GetSessionType(sessionID) == groupSessionType {
 		return fmt.Errorf("%w: session %s", ErrGroupNotRewindable, sessionID)
+	}
+	if IsWorkflowRunSession(sessionID) {
+		return fmt.Errorf("%w: session %s", ErrWorkflowRunNotRewindable, sessionID)
 	}
 	var role string
 	var streaming int

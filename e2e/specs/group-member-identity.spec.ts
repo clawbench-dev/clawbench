@@ -138,7 +138,7 @@ test.describe.serial('group member identity', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: `<clawbench-mention targets="${id}"></clawbench-mention> 请你先发言`,
+          message: `\n\`\`\`cb-schedule\n{"schedule":"group-mention","data":{"targets":["${id}"]}}\n\`\`\`\n请你先发言`,
           queueId: 'identity-1',
           clientId: 'probe',
         }),

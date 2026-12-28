@@ -371,31 +371,31 @@ describe('SessionTagDialog', () => {
     expect(wrapper.vm.selected).toEqual(['shared'])
   })
 
-  it('marks global tags with a globe icon instead of a text badge', async () => {
+  it('marks global tags with the shared scope pill (no mark on project tags)', async () => {
     const wrapper = await mountDialog()
     await flushPromises()
     await nextTick()
 
-    // A text badge would have to fit inside a 120px grid cell alongside the
-    // name and the delete button; an icon costs no width. The accessible name
-    // still has to say "global" — an unlabelled icon reads as nothing.
     const marks = wrapper.findAll('.st-chip-scope')
     expect(marks.length).toBe(1)
-    expect(marks[0].attributes('aria-label')).toBe('sessionTags.scopeGlobal')
-    // role="img" is what makes the label announced at all — a bare <svg> is
-    // exposed as a generic graphic and drops its aria-label.
-    expect(marks[0].attributes('role')).toBe('img')
+    expect(marks[0].text()).toContain('common.scopeGlobal')
     expect(wrapper.findAll('.st-candidate').length).toBe(2)
   })
 
-  it('shows the global hint only when the picker is global', async () => {
+  it('the scope pill switches the new-tag scope (and its tooltip follows)', async () => {
     const wrapper = await mountDialog()
     await flushPromises()
-    expect(wrapper.find('.st-scope-hint').exists()).toBe(false)
+    const pill = () => wrapper.find('[data-role="tag-scope-toggle"]')
+    expect(pill().attributes('title')).toBe('sessionTags.projectHint')
 
-    wrapper.vm.newTagScope = 'global'
+    await pill().trigger('click')
     await nextTick()
-    expect(wrapper.find('.st-scope-hint').exists()).toBe(true)
+    expect(wrapper.vm.newTagScope).toBe('global')
+    expect(pill().attributes('title')).toBe('sessionTags.globalHint')
+
+    await pill().trigger('click')
+    await nextTick()
+    expect(wrapper.vm.newTagScope).toBe('project')
   })
 
   it('surfaces a load failure without crashing', async () => {
@@ -421,7 +421,6 @@ describe('SessionTagDialog', () => {
 
     it.each([
       ['.st-input', 'the text field'],
-      ['.st-scope-select', 'the scope dropdown'],
     ])('%s (%s) declares border, background and padding', (selector) => {
       const rule = ruleFor(selector)
       expect(rule, `${selector} rule must exist`).not.toBe('')

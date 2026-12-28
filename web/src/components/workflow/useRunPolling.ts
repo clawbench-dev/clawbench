@@ -1,10 +1,13 @@
 /**
- * 运行详情的轮询：只驱动「结构视图」的节点状态与进度。
+ * 运行详情：跟着后端的 `workflow_run_update` 事件刷新（不再定时轮询）。
  *
- * 为什么要有它：运行会话的消息流是实时的，但「每个节点现在什么状态、耗时
- * 多少、产出摘要」只在 `workflow_runs` / `workflow_run_nodes` 里，服务端不
- * 会把这些逐条推给前端。等用户在结构视图里盯着的时候，每 3 秒拉一次就够，
- * 状态结束后停掉。
+ * 运行会话的消息流是实时的，但「每个节点现在什么状态、产出摘要」只在
+ * `workflow_runs` / `workflow_run_nodes` 里。后端每次把运行/节点状态落库后
+ * 广播一条 `workflow_run_update`（见 internal/plugin/workflow/notify.go），
+ * 这里收到且是自己的那条运行就静默重拉详情。
+ *
+ * 事件走临时提示通道（不落库、不重放），所以 WS 重连后补拉一次，避免断线
+ * 期间漏掉状态变化。
  *
  * **刷新必须是静默的**：拉取期间不能把视图换成骨架屏（`silent` 形参）——
  * 之前会议详情就因为复用首屏 loading 标志把标题以下整块换成 spinner
@@ -12,10 +15,10 @@
  */
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { appLog } from '@/utils/appLog'
-import { getRun, isActiveRun, type WorkflowRun } from '@/components/workflow/api'
+import { getRun, type WorkflowRun } from '@/components/workflow/api'
+import { useWorkflowRunUpdates } from './runUpdates'
 
-const TAG = 'WorkflowRunPoll'
-const INTERVAL_MS = 3000
+const TAG = 'WorkflowRun'
 
 export function useRunPolling(
   runId: Ref<string | null>,
@@ -30,8 +33,8 @@ export function useRunPolling(
   const run = ref<WorkflowRun | null>(null)
   const loading = ref(false)
   const error = ref('')
-  let timer: ReturnType<typeof setTimeout> | null = null
   let stopped = false
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null
 
   async function reload(silent = false) {
     const id = runId.value
@@ -41,56 +44,67 @@ export function useRunPolling(
     }
     if (!silent) loading.value = true
     try {
-      run.value = await getRun(id)
+      const fresh = await getRun(id)
+      // 等回来时已经换到别的运行了：旧响应不能覆盖新运行的详情。
+      if (id !== runId.value) return
+      run.value = fresh
       error.value = ''
     } catch (err) {
       appLog.w(TAG, 'reload run failed', err)
-      if (!run.value) error.value = (err as Error)?.message || 'failed'
+      if (id === runId.value && !run.value) error.value = (err as Error)?.message || 'failed'
     } finally {
-      loading.value = false
+      // 过期响应的 finally 不能把「新运行正在 loading」的标志提前关掉。
+      if (id === runId.value) loading.value = false
     }
   }
 
-  function schedule() {
-    if (timer) clearTimeout(timer)
+  /** 事件触发的防抖重拉（一次状态跃迁可能连发几条）。 */
+  function scheduleRefresh() {
     if (stopped) return
-    timer = setTimeout(async () => {
-      timer = null
-      if (!enabled.value || !runId.value) {
-        schedule()
-        return
-      }
-      // 只有还在跑才需要轮询；结束的运行状态不会再变。
-      if (run.value && !isActiveRun(run.value.status)) {
-        schedule()
-        return
-      }
-      await reload(true)
-      schedule()
-    }, INTERVAL_MS)
+    if (refreshTimer) clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null
+      if (!enabled.value || !runId.value) return
+      void reload(true)
+    }, 150)
   }
 
   function stop() {
     stopped = true
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
+    if (refreshTimer) {
+      clearTimeout(refreshTimer)
+      refreshTimer = null
     }
   }
 
-  // 换运行或重新打开视图：立即拉一次，然后进入轮询。
+  // 订阅后端的状态变化事件（含 WS 重连补刷）。
+  const offUpdates = useWorkflowRunUpdates((update) => {
+    if (stopped) return
+    // 重连（null）：补拉一次。
+    if (!update) {
+      scheduleRefresh()
+      return
+    }
+    // 只认当前这条运行；换运行后旧事件忽略。
+    if (runId.value && update.run_id && update.run_id !== runId.value) return
+    scheduleRefresh()
+  })
+
+  // 换运行或重新打开视图：立即拉一次；之后靠事件推进。
   watch(
     () => [runId.value, enabled.value] as const,
     ([id, on]) => {
       if (!id || !on) return
       // 已经是这条运行的旧数据时静默刷新，否则（首次打开）走 loading。
       void reload(run.value?.id === id)
-      schedule()
     },
     { immediate: true },
   )
 
-  onBeforeUnmount(stop)
+  onBeforeUnmount(() => {
+    stop()
+    offUpdates()
+  })
 
   return { run, loading, error, reload, stop }
 }

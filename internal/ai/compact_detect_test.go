@@ -37,6 +37,17 @@ func TestIsCompactCommand(t *testing.T) {
 	}
 }
 
+// TestCompactCommandInstructions pins the text after "/compact" (pi's
+// customInstructions): it focuses the summary instead of being dropped.
+func TestCompactCommandInstructions(t *testing.T) {
+	assert.Equal(t, "keep the API notes", CompactCommandInstructions("/compact keep the API notes"))
+	assert.Equal(t, "keep it short", CompactCommandInstructions("  /compact\nkeep it short  "))
+	assert.Equal(t, "", CompactCommandInstructions("/compact"))
+	assert.Equal(t, "", CompactCommandInstructions("/compaction keep it"))
+	assert.Equal(t, "", CompactCommandInstructions("please /compact keep it"))
+	assert.Equal(t, "", CompactCommandInstructions(""))
+}
+
 func TestIsClaudeCompactionText(t *testing.T) {
 	assert.True(t, IsClaudeCompactionText("Compacting completed."))
 	assert.True(t, IsClaudeCompactionText("\n\nCompacting completed."))

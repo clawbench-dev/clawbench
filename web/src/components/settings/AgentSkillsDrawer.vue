@@ -18,6 +18,7 @@
     :title="t('settings.items.skillsAgentSection')"
     :subtitle="t('settings.items.skillsAgentDrawerDesc')"
     :count-text="countText"
+    :readonly="readonly"
     @close="emit('close')"
   >
     <template #toolbar>
@@ -26,6 +27,7 @@
         :chips="chips"
         :visible-count="selectableOthers.length"
         :saving="saving"
+        :readonly="readonly"
         @select="setVisible"
       >
         <template #search>
@@ -35,6 +37,9 @@
     </template>
 
     <template #banner>
+      <p v-if="readonly" class="skills-drawer__hint">
+        {{ t('settings.items.capabilityReadonlyHint') }}
+      </p>
       <div v-if="isAppAgent" class="skills-drawer__hint">
         {{ t('settings.items.skillsAgentAppOverwriteHint') }}
       </div>
@@ -79,7 +84,7 @@
         :key="s.path"
         :name="s.name"
         :checked="s.selected === true"
-        :disabled="s.locked === true || saving"
+        :disabled="readonly || s.locked === true || saving"
         :dimmed="s.locked === true && s.selected !== true"
         :chip="sourceLabel(s)"
         :badge="s.locked ? t('settings.items.skillsAgentLocked') : ''"
@@ -131,6 +136,8 @@ const props = defineProps<{
   selectedCount: number
   /** True when this agent is provided by an installed app (shows the overwrite hint). */
   appAgent?: boolean
+  /** View-only (workflow snapshot): show the checklist, never write. */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -204,6 +211,7 @@ const visibleBuiltin = computed(() => {
 
 /** 全选 / 取消全选：只对当前过滤出来的那批生效（锁定的行跳过）。 */
 function setVisible(on: boolean) {
+  if (props.readonly) return
   const names = selectableOthers.value.map((s) => s.name)
   if (names.length === 0) return
   emit('bulk', names, on)

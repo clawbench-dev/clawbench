@@ -76,7 +76,11 @@ const i18n = createI18n({
   fallbackWarn: false,
   messages: {
     en: {
-      common: { loading: 'Loading', retry: 'Retry', cancel: 'Cancel', delete: 'Delete', close: 'Close', back: 'Back' },
+      common: {
+        loading: 'Loading', retry: 'Retry', cancel: 'Cancel', delete: 'Delete', close: 'Close', back: 'Back',
+        scopeProject: 'Project-level', scopeGlobal: 'Global-level',
+        scopeProjectHint: 'Project-level hint', scopeGlobalHint: 'Global-level hint',
+      },
       kb: {
         title: 'Knowledge base',
         count: '{count} collections',

@@ -10,10 +10,10 @@ import (
 func TestBuildHostSystemPrompt(t *testing.T) {
 	members := []HostMemberInfo{{Name: "A"}, {Name: "B"}, {Name: "C"}}
 	p := BuildHostSystemPrompt("Host", members)
-	if !strings.Contains(p, "<clawbench-mention targets=") {
-		t.Fatal("must document the mention tag")
+	if !strings.Contains(p, gm("给该成员的指令", "成员名")) {
+		t.Fatal("must document the mention block")
 	}
-	if !strings.Contains(p, "<clawbench-group-end/>") {
+	if !strings.Contains(p, `{"schedule":"group-end"}`) {
 		t.Fatal("must document end signal")
 	}
 	if !strings.Contains(p, "结论") {
@@ -167,7 +167,7 @@ func TestBuildHostSystemPrompt_DelegatesWork(t *testing.T) {
 // benefit AND the sequential default, so neither mode is a blind guess.
 func TestBuildHostSystemPrompt_ParallelDecisionRule(t *testing.T) {
 	p := BuildHostSystemPrompt("Host", []HostMemberInfo{{Name: "A"}, {Name: "B"}})
-	if !strings.Contains(p, "mode=\"parallel\"") {
+	if !strings.Contains(p, `"mode":"parallel"`) {
 		t.Fatalf("host prompt must document the parallel attribute: %q", p)
 	}
 	// The choice rule itself, with both directions stated.
@@ -188,7 +188,7 @@ func TestBuildHostSystemPrompt_ParallelDecisionRule(t *testing.T) {
 // free-mode member, which is the other place agents @ multiple peers.
 func TestBuildFreeMemberSystemPrompt_ParallelDecisionRule(t *testing.T) {
 	p := BuildFreeMemberSystemPrompt([]HostMemberInfo{{Name: "A"}, {Name: "B"}}, "A")
-	if !strings.Contains(p, "mode=\"parallel\"") {
+	if !strings.Contains(p, `"mode":"parallel"`) {
 		t.Fatalf("free prompt must document the parallel attribute: %q", p)
 	}
 	if !strings.Contains(p, "独立意见") {
@@ -204,7 +204,7 @@ func TestBuildFreeMemberSystemPrompt_ParallelDecisionRule(t *testing.T) {
 
 func TestBuildHostSummaryPromptHasNoRoutingTag(t *testing.T) {
 	p := BuildHostSummaryPrompt("Host", []HostMemberInfo{{Name: "A"}, {Name: "B"}})
-	if strings.Contains(p, "clawbench-mention") || strings.Contains(p, "<clawbench-group-end/>") {
+	if strings.Contains(p, `"schedule":"group-mention"`) || strings.Contains(p, `{"schedule":"group-end"}`) {
 		t.Fatal("summary prompt must not ask for routing/end tags (would re-enter loop)")
 	}
 	if !strings.Contains(p, "结论") {
@@ -213,18 +213,18 @@ func TestBuildHostSummaryPromptHasNoRoutingTag(t *testing.T) {
 }
 
 // TestBuildHostSystemPrompt_DocumentsBcc: the host must be told how to send a
-// private note, that targets are comma-separated and must be named this round,
-// and that other members cannot see it.
+// private note (the private field in data), that targets is a list of names
+// and must be named this round, and that other members cannot see it.
 func TestBuildHostSystemPrompt_DocumentsBcc(t *testing.T) {
 	p := BuildHostSystemPrompt("Host", []HostMemberInfo{{Name: "A"}, {Name: "B"}})
-	if !strings.Contains(p, "<clawbench-mention targets=") {
-		t.Fatalf("prompt must document the bcc tag syntax: %q", p)
+	if !strings.Contains(p, gmPriv("只有该成员能看到的内容", "成员名")) {
+		t.Fatalf("prompt must document the bcc block syntax: %q", p)
 	}
 	if !strings.Contains(p, "密送") {
 		t.Fatalf("prompt must name the feature (密送): %q", p)
 	}
-	if !strings.Contains(p, "逗号") {
-		t.Fatalf("prompt must explain comma-separated targets: %q", p)
+	if !strings.Contains(p, "targets 可写多个") {
+		t.Fatalf("prompt must explain multi-name targets: %q", p)
 	}
 	if !strings.Contains(p, "看不到") {
 		t.Fatalf("prompt must state other members cannot see the note: %q", p)
@@ -246,7 +246,7 @@ func TestBuildHostSystemPrompt_NoMembersOmitsBcc(t *testing.T) {
 // included (the orchestrator ignores tags in that turn).
 func TestBuildHostSummaryPromptOmitsBcc(t *testing.T) {
 	p := BuildHostSummaryPrompt("Host", []HostMemberInfo{{Name: "A"}})
-	if strings.Contains(p, "clawbench-mention") {
+	if strings.Contains(p, `"schedule":"group-mention"`) {
 		t.Fatalf("summary prompt must not document bcc: %q", p)
 	}
 }
@@ -263,8 +263,8 @@ func TestBuildMemberSystemPrompt(t *testing.T) {
 		t.Fatalf("member prompt must say it is NOT the chair: %q", p)
 	}
 	// It must forbid emitting the host's protocol tags.
-	if !strings.Contains(p, "clawbench-mention") || !strings.Contains(p, "不要") {
-		t.Fatalf("member prompt must forbid emitting routing tags: %q", p)
+	if !strings.Contains(p, `"schedule":"group-mention"`) || !strings.Contains(p, "不要") {
+		t.Fatalf("member prompt must forbid emitting routing blocks: %q", p)
 	}
 	// It must list who else is in the group (excluding self).
 	if !strings.Contains(p, "Host") || !strings.Contains(p, "C") {
@@ -289,7 +289,7 @@ func TestBuildMemberSystemPrompt_NamesTheHostForPrivateNotes(t *testing.T) {
 	if strings.Contains(p, "主持人名") {
 		t.Fatalf("the placeholder must be replaced by the real host name: %q", p)
 	}
-	if !strings.Contains(p, `targets="Codebuddy" private`) {
+	if !strings.Contains(p, `{"schedule":"group-mention","data":{"targets":["Codebuddy"],"private":true,"text":"只给主持人看的话"}}`) {
 		t.Fatalf("the note example must target the host by name: %q", p)
 	}
 }
@@ -383,13 +383,13 @@ func TestSelfIdentityLine_EmptyIsOmitted(t *testing.T) {
 // discussion directly, and that goal-satisfied is the real end signal.
 func TestBuildCruiseHostAddendum(t *testing.T) {
 	p := BuildCruiseHostAddendum()
-	if !strings.Contains(p, "自动巡航") {
+	if !strings.Contains(p, "无人值守") {
 		t.Fatalf("addendum must name the cruise mode: %q", p)
 	}
-	if !strings.Contains(p, "<clawbench-goal-satisfied/>") {
+	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
 		t.Fatalf("addendum must document the goal-satisfied signal: %q", p)
 	}
-	if !strings.Contains(p, "<clawbench-group-end/>") || !strings.Contains(p, "不再直接结束") {
+	if !strings.Contains(p, `{"schedule":"group-end"}`) || !strings.Contains(p, "不再直接结束") {
 		t.Fatalf("addendum must state group-end no longer ends directly: %q", p)
 	}
 	// The HOST was the one cruising prompt that forgot to forbid asking the user
@@ -411,7 +411,7 @@ func TestBuildCruiseHostAddendum(t *testing.T) {
 // ask the user while cruising.
 func TestBuildCruiseFreeMemberAddendum(t *testing.T) {
 	p := BuildCruiseFreeMemberAddendum()
-	if !strings.Contains(p, "<clawbench-goal-satisfied/>") {
+	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
 		t.Fatalf("free addendum must document the goal-satisfied signal: %q", p)
 	}
 	if !strings.Contains(p, "不要向用户提问") {
@@ -441,7 +441,7 @@ func TestBuildCruiseFreeMemberAddendum_ThresholdWording(t *testing.T) {
 // not done.
 func TestBuildCruiseConfirmPrompt(t *testing.T) {
 	free := BuildCruiseConfirmPrompt(true)
-	if !strings.Contains(free, "<clawbench-goal-satisfied/>") {
+	if !strings.Contains(free, `{"schedule":"goal-satisfied"}`) {
 		t.Fatalf("free confirm prompt must document the goal signal: %q", free)
 	}
 	if !strings.Contains(free, "不要向用户提问") {
@@ -451,7 +451,7 @@ func TestBuildCruiseConfirmPrompt(t *testing.T) {
 		t.Fatalf("free confirm prompt must forbid @-ing: %q", free)
 	}
 	host := BuildCruiseConfirmPrompt(false)
-	if !strings.Contains(host, "<clawbench-mention targets=") {
+	if !strings.Contains(host, `"schedule":"group-mention"`) {
 		t.Fatalf("host confirm prompt must invite routing when not done: %q", host)
 	}
 	if strings.Contains(host, "不要 @ 任何人") {
@@ -461,7 +461,7 @@ func TestBuildCruiseConfirmPrompt(t *testing.T) {
 	// reply: there is no separate summary turn after confirmation (design §15.7),
 	// so a tag-only reply would leave the user without a wrap-up. But it must be
 	// CONDITIONAL: a host that already wrote the conclusion in its previous reply
-	// (the usual path — wrap-up, then <clawbench-group-end/>) only acknowledges
+	// (the usual path — wrap-up, then the group-end block) only acknowledges
 	// instead of repeating the whole block.
 	if !strings.Contains(host, "最终结论") {
 		t.Fatalf("host confirm prompt must ask for the conclusion in the same reply: %q", host)
@@ -500,10 +500,10 @@ func TestBuildCruiseConfirmPrompt(t *testing.T) {
 // no-asking rule, and that an unsolicited tag does not count.
 func TestBuildCruiseSingleAddendum(t *testing.T) {
 	p := BuildCruiseSingleAddendum()
-	if !strings.Contains(p, "自动巡航") {
+	if !strings.Contains(p, "无人值守") {
 		t.Fatalf("addendum must name the cruise mode: %q", p)
 	}
-	if !strings.Contains(p, "<clawbench-goal-satisfied/>") {
+	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
 		t.Fatalf("addendum must document the goal-satisfied signal: %q", p)
 	}
 	if !strings.Contains(p, "不要向用户提问") {
@@ -520,10 +520,10 @@ func TestBuildCruiseSingleAddendum(t *testing.T) {
 // the SHARED confirmation marker so the e2e mock keys off it unchanged.
 func TestBuildCruiseSingleConfirmPrompt(t *testing.T) {
 	p := BuildCruiseSingleConfirmPrompt()
-	if !strings.Contains(p, "[自动巡航·完成确认]") {
+	if !strings.Contains(p, "[无人值守·完成确认]") {
 		t.Fatalf("confirm prompt must carry the shared marker (e2e mock keys off it): %q", p)
 	}
-	if !strings.Contains(p, "<clawbench-goal-satisfied/>") {
+	if !strings.Contains(p, `{"schedule":"goal-satisfied"}`) {
 		t.Fatalf("confirm prompt must document the goal signal: %q", p)
 	}
 	if !strings.Contains(p, "不要向用户提问") {
@@ -544,7 +544,7 @@ func TestBuildCruiseSingleConfirmPrompt(t *testing.T) {
 		t.Fatalf("single-chat confirm prompt must require finishing leftover work: %q", p)
 	}
 	// Single chat has no members to route to, so it must NOT invite mentions.
-	if strings.Contains(p, "<clawbench-mention") {
+	if strings.Contains(p, `"schedule":"group-mention"`) {
 		t.Fatalf("single-chat confirm prompt must not mention routing: %q", p)
 	}
 }

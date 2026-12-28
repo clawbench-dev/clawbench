@@ -1,19 +1,12 @@
 <template>
   <div class="git-manage-content">
-    <!-- Tab bar -->
-    <div class="manage-tabs">
-      <button
-        v-for="tab in tabs"
-        :key="tab.key"
-        class="manage-tab"
-        :class="{ active: activeTab === tab.key }"
-        @click="activeTab = tab.key"
-      >
-        <component :is="tab.icon" :size="14" />
-        <span>{{ tab.label }}</span>
-        <span v-if="tab.count > 0" class="tab-count count-badge">{{ tab.count }}</span>
-      </button>
-    </div>
+    <!-- Tab bar — the shared PanelTabBar (same page-tab shape as every panel
+         with sub-tabs). -->
+    <PanelTabBar
+      :model-value="activeTab"
+      :tabs="tabItems"
+      @select="activeTab = $event as ManagedTab"
+    />
 
     <!-- Tab content -->
     <div class="manage-tab-body">
@@ -71,6 +64,7 @@ import { apiGet, apiPost, apiDelete } from '@/utils/api'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useDirtyCheckoutConfirm, type DirtyCheckoutMode } from '@/composables/useDirtyCheckoutConfirm'
 import { refreshCurrentFile } from '@/composables/useFileRefresh.ts'
+import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import GitWorktreeList from './GitWorktreeList.vue'
 import GitBranchList from './GitBranchList.vue'
 import GitTagList from './GitTagList.vue'
@@ -203,6 +197,17 @@ const tabs = computed(() => [
     count: worktrees.value.length,
   },
 ])
+
+/** Items handed to the shared PanelTabBar; the count badge only shows when the
+ *  tab has entries (0 is hidden rather than printing a "0"). */
+const tabItems = computed(() =>
+  tabs.value.map((tab) => ({
+    key: tab.key as string,
+    label: tab.label,
+    icon: tab.icon,
+    count: tab.count > 0 ? tab.count : null,
+  })),
+)
 
 async function loadWorktrees() {
   worktreesLoading.value = true
@@ -457,60 +462,6 @@ defineExpose({
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-}
-
-/* ─── Tab bar ─────────────────────────────────────────────────────── */
-
-.manage-tabs {
-  display: flex;
-  border-bottom: 1px solid var(--border-color, #dee2e6);
-  background: var(--bg-secondary, #f8f9fa);
-  flex-shrink: 0;
-}
-
-.manage-tab {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: calc(5 * var(--dp));
-  padding: var(--space-5) var(--space-4);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary, #666);
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  /* Same shape as the other tab bars: air above, rounded top corners, bottom
-     flush so the active underline stays on the bar's edge. */
-  margin-top: var(--space-3);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  cursor: pointer;
-  transition: color var(--duration-base), border-color var(--duration-base);
-  position: relative;
-}
-
-@media (hover: hover) {
-  .manage-tab:hover {
-    color: var(--text-primary, #1a1a1a);
-  }
-}
-
-.manage-tab.active {
-  color: var(--accent-color, #4a90d9);
-  border-bottom-color: var(--accent-color, #4a90d9);
-  font-weight: var(--font-weight-semibold);
-}
-
-.tab-count {
-  font-weight: var(--font-weight-bold);
-  background: var(--bg-tertiary, #e9ecef);
-  color: var(--text-muted, #999);
-}
-
-.manage-tab.active .tab-count {
-  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
-  color: var(--accent-color, #4a90d9);
 }
 
 /* ─── Tab content ─────────────────────────────────────────────────── */

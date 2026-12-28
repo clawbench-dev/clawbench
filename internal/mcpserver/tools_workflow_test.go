@@ -85,7 +85,7 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 		"description": "先问再做再评",
 		"graph": map[string]any{
 			"nodes": []map[string]any{
-				{"id": "n1", "type": "agent", "name": "澄清", "agentId": "a1", "prompt": "问清楚", "clarify": true},
+				{"id": "n1", "type": "agent", "name": "澄清", "agentId": "a1", "prompt": "问清楚"},
 				{"id": "n2", "type": "agent", "name": "执行", "agentId": "a1", "prompt": "做"},
 				{"id": "n3", "type": "agent", "name": "评审", "agentId": "a2", "prompt": "评"},
 			},
@@ -118,10 +118,11 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 	// 显式字段原样带过去。
 	first := nodes[0].(map[string]any)
 	require.Equal(t, "a1", first["agentId"])
-	require.Equal(t, true, first["clarify"])
 	// 未填的可选字段不进 JSON（后端拒绝未知键，也不该塞零值）。
 	require.NotContains(t, first, "model")
+	// 节点级「交接前问我」叫 confirmBeforeHandoff（缺省关），旧的 confirm / confirmBeforeNext 键不再出现。
 	require.NotContains(t, first, "confirm")
+	require.NotContains(t, first, "confirmBeforeHandoff", "没填的可选字段不进 JSON")
 }
 
 func TestCreateWorkflowKeepsGivenCoordinates(t *testing.T) {
@@ -179,7 +180,7 @@ func TestUpdateWorkflowGraphReplace(t *testing.T) {
 		"id":          "wf1",
 		"description": "",
 		"graph": map[string]any{
-			"nodes": []map[string]any{{"id": "n1", "type": "script", "script": "echo hi"}},
+			"nodes": []map[string]any{{"id": "n1", "type": "agent", "agentId": "a1", "prompt": "hi"}},
 		},
 	})
 	require.False(t, isErr)
@@ -187,7 +188,7 @@ func TestUpdateWorkflowGraphReplace(t *testing.T) {
 	require.Equal(t, "", body["description"], "空串要真的传过去才能清空说明")
 	graph := body["graph"].(map[string]any)
 	nodes := graph["nodes"].([]any)
-	require.Equal(t, "echo hi", nodes[0].(map[string]any)["script"])
+	require.Equal(t, "hi", nodes[0].(map[string]any)["prompt"])
 }
 
 func TestUpdateWorkflowRequiresAField(t *testing.T) {
@@ -276,7 +277,7 @@ func TestWorkflowToolsExposeSchema(t *testing.T) {
 		require.NoError(t, err)
 		schema := string(raw)
 		// 模型靠 schema 知道图长什么样：节点字段和连线字段都要出现。
-		for _, key := range []string{"agentId", "prompt", "clarify", "from", "to", "condition"} {
+		for _, key := range []string{"agentId", "prompt", "from", "to", "condition"} {
 			require.Contains(t, schema, `"`+key+`"`, "schema 缺少字段 %s", key)
 		}
 		return

@@ -194,16 +194,58 @@ type Spec struct {
 	// stored session so it survives a turn boundary. When non-empty it replaces
 	// the oldest history rather than being appended to it.
 	PriorSummary string
-	// Summarize produces a summary of the given conversation text. When nil,
-	// compaction still runs but falls back to a deterministic digest that
-	// records what happened without asking a model — worse prose, same facts.
-	//
-	// previousSummary is the summary this pass replaces ("" on the first
-	// compaction). The backend uses it to UPDATE the existing summary instead
-	// of writing a new one, which is what keeps facts from earlier compactions
-	// from being re-derived or lost.
-	Summarize func(ctx context.Context, conversation, previousSummary string) (string, error)
+	// Summarize produces a summary for compaction. When nil, compaction still
+	// runs but falls back to a deterministic digest that records what happened
+	// without asking a model — worse prose, same facts.
+	Summarize SummarizeFunc
+	// CompactInstructions is extra focus for the summary, given by the user
+	// after "/compact". Appended to the instruction as "Additional focus: …".
+	CompactInstructions string
+	// CompactSettings are this run's compaction tunables (enabled, reserve,
+	// keep-recent budget). Zero value = package defaults.
+	CompactSettings compaction.Settings
 }
+
+// SummarizeKind selects the instruction a summarization call uses.
+type SummarizeKind string
+
+const (
+	// SummarizeInitial is the FIRST compaction of a session (structured
+	// checkpoint prompt).
+	SummarizeInitial SummarizeKind = "initial"
+	// SummarizeUpdate folds new messages into an existing summary.
+	SummarizeUpdate SummarizeKind = "update"
+	// SummarizeTurnPrefix summarizes the earlier part of a turn that is still
+	// in progress (a split turn).
+	SummarizeTurnPrefix SummarizeKind = "turn_prefix"
+)
+
+// SummaryRequest is one summarization call.
+type SummaryRequest struct {
+	// Conversation is the rendered text being folded away.
+	Conversation string
+	// PreviousSummary is the summary this pass replaces ("" on the first one).
+	PreviousSummary string
+	// Kind picks the instruction. The backend maps it to the matching prompt;
+	// keeping it a kind rather than a prompt string keeps the prompt text in
+	// one place.
+	Kind SummarizeKind
+	// Focus is the user's "/compact <words>" instructions, appended to the
+	// instruction as "Additional focus: …" (pi's customInstructions).
+	Focus string
+}
+
+// SummaryResult is what a Summarize call returns.
+type SummaryResult struct {
+	Text string
+	// Usage is the provider's accounting for the summary call itself. It is
+	// added to the turn's ledger so the cost of compacting is not invisible
+	// (pi reports it the same way).
+	Usage llm.Usage
+}
+
+// SummarizeFunc produces a summary for one compaction pass.
+type SummarizeFunc func(ctx context.Context, req SummaryRequest) (SummaryResult, error)
 
 // EventKind discriminates a run Event.
 type EventKind string
@@ -220,6 +262,14 @@ const (
 	// it, so a tool that runs for minutes had no summary — no command, no file —
 	// until its result arrived.
 	EventToolArgs EventKind = "tool_args"
+	// EventToolArgsPartial carries the arguments a call has streamed SO FAR,
+	// while the model is still writing them. It is what lets the card show the
+	// command / file the moment the first field lands instead of an empty card
+	// with a spinner until the whole model round finishes: the start event has
+	// no arguments by design, and EventToolArgs fires only after the round.
+	// The payload is always valid JSON (a tolerant scan of the fragment), and
+	// EventToolArgs still carries the authoritative final value.
+	EventToolArgsPartial EventKind = "tool_args_partial"
 	// EventToolUpdate reports a running tool's output SO FAR. It is not a
 	// result: the call is still going, and the text is a prefix that may be
 	// revised (a tool that keeps only the tail drops earlier bytes). The final
@@ -539,6 +589,12 @@ type runner struct {
 	// from an overflow refusal: the window number is not trustworthy then, so
 	// the budget comes from the conversation itself (see compactionBudget).
 	overflowFold bool
+	// lengthRecoveryAttempted records that the one allowed "reply stopped below
+	// the output cap → compact and continue" attempt has been spent.
+	lengthRecoveryAttempted bool
+	// toolSpecsTokens is the estimated cost of the tool declarations sent with
+	// every request, so the size gate counts what the provider counts.
+	toolSpecsTokens int
 	// system is the prompt built for this run, kept so the terminal event can
 	// report how much of the window the conversation occupies. Compaction uses
 	// the same string, so the number the UI shows is the number that triggers
@@ -624,7 +680,7 @@ func (r *runner) toolCallsExhausted() bool {
 	return limit > 0 && r.spec.Budget.ToolCalls() >= limit
 }
 
-func (r *runner) run(ctx context.Context) {
+func (r *runner) run(ctx context.Context) { //nolint:gocyclo // 一轮对话的主循环：事件分发与收尾是一条流程
 	if r.spec.Client == nil {
 		r.fail(fmt.Errorf("no model endpoint is configured for this agent"))
 		return
@@ -699,6 +755,14 @@ func (r *runner) run(ctx context.Context) {
 		// at the output cap is a prefix, and a round with no text at all is a
 		// stall.
 		if len(out.calls) == 0 {
+			// A reply cut off BELOW the output cap is context pressure, not a
+			// small max_tokens: the provider stopped early because the prompt
+			// filled the window (pi's isRecoverableLength). Compact first, then
+			// ask it to carry on — continuing against the same full window
+			// would just be cut off again.
+			if r.recoverTruncatedByCompacting(runCtx, system, out) {
+				continue
+			}
 			if r.finishAfterAnswer(out) {
 				return
 			}
@@ -804,6 +868,11 @@ func (r *runner) endRoundWithError(ctx context.Context, err error) {
 // so this is the only path that can still recover.
 func (r *runner) recoverFromOverflow(ctx context.Context, system string, err error) bool {
 	if ctx.Err() != nil {
+		return false
+	}
+	if !r.compactEnabled() {
+		// The user turned automatic compaction off; the overflow path is part
+		// of it (only the manual /compact command bypasses the switch).
 		return false
 	}
 	if r.overflowRecoveryAttempted {
@@ -980,6 +1049,47 @@ func (r *runner) continueTruncated(out roundOutput) bool {
 	return true
 }
 
+// recoverTruncatedByCompacting handles the "length stop below the cap" case:
+// the reply was cut off, but it had NOT used the output budget the request
+// allowed, so the cause is context pressure rather than a small max_tokens.
+//
+// It compacts once and then appends the continuation prompt (the partial reply
+// stays in the conversation, so the model resumes from where it stopped instead
+// of starting over). Returns true when it compacted and the loop should run
+// another round. pi calls this isRecoverableLength; the guard fires at most once
+// per turn because a second refusal means folding cannot help.
+func (r *runner) recoverTruncatedByCompacting(ctx context.Context, system string, out roundOutput) bool {
+	if !out.truncated || r.lengthRecoveryAttempted {
+		return false
+	}
+	if r.spec.ContextWindow <= 0 || !r.compactEnabled() {
+		return false
+	}
+	// Without a provider output count the stop cannot be told from a genuinely
+	// exhausted budget; leave it to the plain continuation path.
+	// This compares against the REQUESTED MaxOutputTokens (same as pi): if the
+	// server enforces a smaller cap of its own, the condition holds and we may
+	// compact once more than strictly needed — harmless, one summary call.
+	if out.outputTokens <= 0 || r.spec.MaxOutputTokens <= 0 || out.outputTokens >= r.spec.MaxOutputTokens {
+		return false
+	}
+	// If the continuation budget is already spent, the plain path will stop the
+	// turn anyway — compacting here would spend a summary call and then
+	// re-ask with no continuation prompt.
+	if r.truncations >= maxTruncationContinuations {
+		return false
+	}
+	r.lengthRecoveryAttempted = true
+	if !r.compactOnce(ctx, system) {
+		return false
+	}
+	slog.Info("agentcore: reply stopped below the output cap, compacted to continue",
+		"output_tokens", out.outputTokens, "max_tokens", r.spec.MaxOutputTokens)
+	r.truncations++
+	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, truncationNudge))
+	return true
+}
+
 // addUsage folds one spend report into the turn's ledger.
 //
 // The lock is what makes parallel sub-agents safe: each child reports its
@@ -1089,7 +1199,7 @@ func (r *runner) contextTokens(system string) int {
 			// The anchor indexes past the slice: the messages were rewritten
 			// without going through rebaseContext. Fall back rather than
 			// reporting a negative delta.
-			return compaction.ConversationTokens(system, r.messages)
+			return r.localEstimate(system)
 		}
 		delta := 0
 		for _, m := range r.messages[r.measuredAt:] {
@@ -1097,11 +1207,18 @@ func (r *runner) contextTokens(system string) int {
 		}
 		return r.measured + delta
 	}
-	estimate := compaction.ConversationTokens(system, r.messages)
+	estimate := r.localEstimate(system)
 	if r.prior > estimate {
 		return r.prior
 	}
 	return estimate
+}
+
+// localEstimate is the character-based estimate of the whole request: system
+// prompt, replayed conversation AND the tool declarations, which every request
+// carries and the provider counts in the prompt (pi includes them too).
+func (r *runner) localEstimate(system string) int {
+	return compaction.ConversationTokens(system, r.messages) + r.toolSpecsTokens
 }
 
 // shouldCompact reports whether the conversation has reached the compaction
@@ -1111,7 +1228,18 @@ func (r *runner) shouldCompact(system string) (int, bool) {
 	if r.spec.ContextWindow <= 0 || len(r.messages) == 0 {
 		return used, false
 	}
-	return used, float64(used) >= float64(r.spec.ContextWindow)*compaction.TriggerRatio
+	if r.spec.CompactSettings.Disabled {
+		return used, false
+	}
+	// The measured number (provider count plus local delta) is compared against
+	// the trigger, not the local estimate: see contextTokens for why.
+	return used, used >= r.spec.CompactSettings.TriggerTokens(r.spec.ContextWindow)
+}
+
+// compactEnabled reports whether automatic compaction may run for this turn.
+// The forced path (/compact) bypasses it on purpose: the user asked for it.
+func (r *runner) compactEnabled() bool {
+	return !r.spec.CompactSettings.Disabled
 }
 
 // recordAssistantTurn appends the model's reply to the conversation.
@@ -1247,6 +1375,15 @@ func (r *runner) buildTools() {
 	for _, t := range r.toolList {
 		r.toolIndex[t.Name()] = t
 	}
+	// Tool declarations ride every request and the provider counts them in the
+	// prompt; record their estimated cost so the local size estimate matches
+	// what the endpoint will actually see.
+	specs := make([]llm.ToolSpec, 0, len(r.toolList))
+	for _, t := range r.toolList {
+		s := t.Spec()
+		specs = append(specs, llm.ToolSpec{Name: s.Name, Description: s.Description, Parameters: s.Parameters})
+	}
+	r.toolSpecsTokens = compaction.ToolSpecsTokens(specs)
 }
 
 // canDelegate reports whether this run may spawn a sub-agent.
@@ -1299,6 +1436,7 @@ func (r *runner) runModelRoundWith(ctx context.Context, system string, allowTool
 	}
 
 	acc := newRoundAccumulator(allowTools)
+	acc.round = round
 	for {
 		// The channel is drained with an explicit select rather than a range:
 		// a client whose Stream implementation ignores its context (a stalled
@@ -1333,6 +1471,10 @@ type roundOutput struct {
 	// truncated means the endpoint stopped at its output cap: the reply is a
 	// prefix of what the model was writing.
 	truncated bool
+	// outputTokens is the provider's output count for this round. It tells a
+	// reply cut off by context pressure (well below the requested cap) from one
+	// that genuinely used its whole output budget (pi's isRecoverableLength).
+	outputTokens int
 }
 
 // toolSpecs declares the tools for one round, or none when the round must not
@@ -1374,12 +1516,38 @@ type roundAccumulator struct {
 	slotByProviderIndex map[int]int
 	// lastSlot receives fragments that arrive with no index at all (a provider
 	// that omits it); it is the previous behavior, kept only as a fallback.
-	lastSlot  int
+	lastSlot int
+	// partialAnnounced holds, per SLOT, the last partial argument JSON that was
+	// announced during streaming, so a later fragment that reveals nothing new
+	// (a nested field, a number) does not send a duplicate frame. Empty string
+	// means nothing was announced for that call yet.
+	partialAnnounced []string
+	// partialSentAt is, per SLOT, when its last partial frame went out. The
+	// throttle is PER CALL so every card gets its first readable field promptly
+	// even when hundreds of calls stream interleaved — one shared window would
+	// leave the later cards blank for most of the round.
+	partialSentAt []time.Time
+	// partialGlobalAt is when ANY partial frame last went out. A short global
+	// minimum keeps a round of hundreds of interleaved calls from flooding the
+	// client (per-call throttling alone would still allow one frame per call).
+	partialGlobalAt time.Time
+	// partialInterval / partialGlobalGap are the two windows above. Fields
+	// rather than package vars: a test shrinks them on ITS accumulator, so no
+	// run can observe another's setting (a shared var would race with Run).
+	partialInterval  time.Duration
+	partialGlobalGap time.Duration
+	// round is this accumulator's 1-based round number, used to mint a stable
+	// call id when a gateway omits it (so the start / partial / args / end
+	// frames of one call all share one id).
+	round     int
 	reasoning strings.Builder
 	signature string
 	// truncated records that the stream ended at the output cap, so the reply
 	// is a prefix rather than the whole answer.
 	truncated bool
+	// outputTokens is the provider's output count for this round (0 when none
+	// was reported).
+	outputTokens int
 }
 
 func newRoundAccumulator(allowTools bool) *roundAccumulator {
@@ -1388,6 +1556,10 @@ func newRoundAccumulator(allowTools bool) *roundAccumulator {
 		partial:             make([]*strings.Builder, 0, 4),
 		slotByProviderIndex: make(map[int]int),
 		lastSlot:            -1,
+		partialAnnounced:    make([]string, 0, 4),
+		partialSentAt:       make([]time.Time, 0, 4),
+		partialInterval:     defaultPartialInterval,
+		partialGlobalGap:    defaultPartialGlobalGap,
 	}
 }
 
@@ -1427,10 +1599,11 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 		a.startToolCall(ev, r)
 
 	case llm.KindToolCallDelta:
-		a.appendToolArgs(ev)
+		a.appendToolArgs(ev, r)
 
 	case llm.KindUsage:
 		if ev.Usage != nil {
+			a.outputTokens = ev.Usage.OutputTokens
 			// The identity is not a counter: the LAST round that named a model
 			// wins. A gateway may route round 1 to one model and round 2 to
 			// another, and the message's "what answered" should be the one
@@ -1476,12 +1649,22 @@ func (a *roundAccumulator) startToolCall(ev llm.Event, r *runner) {
 	}
 	a.lastSlot = slot
 	a.partial = append(a.partial, &strings.Builder{})
-	a.calls = append(a.calls, llm.ToolCall{ID: ev.ToolCall.ID, Name: ev.ToolCall.Name})
-	r.emit(Event{Kind: EventToolStart, ToolCallID: ev.ToolCall.ID, ToolName: ev.ToolCall.Name})
+	a.partialAnnounced = append(a.partialAnnounced, "")
+	a.partialSentAt = append(a.partialSentAt, time.Time{})
+	id := ev.ToolCall.ID
+	if id == "" {
+		// Some gateways omit the id. Minting it HERE (not only in result)
+		// keeps the start / partial / args / end frames of one call sharing a
+		// single id, so the frontend's id-keyed merge sees ONE card instead of
+		// an orphan empty one next to the finished call.
+		id = fmt.Sprintf("call_%d_%d", a.round, slot)
+	}
+	a.calls = append(a.calls, llm.ToolCall{ID: id, Name: ev.ToolCall.Name})
+	r.emit(Event{Kind: EventToolStart, ToolCallID: id, ToolName: ev.ToolCall.Name})
 }
 
 // appendToolArgs writes one argument fragment into the slot it belongs to.
-func (a *roundAccumulator) appendToolArgs(ev llm.Event) {
+func (a *roundAccumulator) appendToolArgs(ev llm.Event, r *runner) {
 	if !a.allowTools || len(a.calls) == 0 {
 		return
 	}
@@ -1506,6 +1689,47 @@ func (a *roundAccumulator) appendToolArgs(ev llm.Event) {
 		return
 	}
 	_, _ = a.partial[slot].WriteString(ev.ToolCall.Arguments)
+	a.announcePartialArgs(slot, r)
+}
+
+// defaultPartialInterval / defaultPartialGlobalGap are the two throttle windows
+// for streaming partial arguments. The per-call window bounds one call's frame
+// rate (and the O(size) rescan per fragment); the global gap bounds the whole
+// round, so hundreds of interleaved calls cannot flood the client.
+const (
+	defaultPartialInterval  = 250 * time.Millisecond
+	defaultPartialGlobalGap = 25 * time.Millisecond
+)
+
+// announcePartialArgs reports the fields of one call's arguments that have
+// already arrived, so its card can show the command / file while the model is
+// still writing the rest of the round. It is throttled per call (plus a short
+// global gap) and skips repeated values; the final EventToolArgs remains the
+// authoritative value.
+func (a *roundAccumulator) announcePartialArgs(slot int, r *runner) {
+	if slot < 0 || slot >= len(a.partial) || slot >= len(a.partialAnnounced) || slot >= len(a.partialSentAt) {
+		return
+	}
+	now := time.Now()
+	if !a.partialSentAt[slot].IsZero() && now.Sub(a.partialSentAt[slot]) < a.partialInterval {
+		return
+	}
+	if !a.partialGlobalAt.IsZero() && now.Sub(a.partialGlobalAt) < a.partialGlobalGap {
+		return
+	}
+	partial := partialToolInputJSON(a.partial[slot].String())
+	if partial == "" || partial == a.partialAnnounced[slot] {
+		return
+	}
+	a.partialAnnounced[slot] = partial
+	a.partialSentAt[slot] = now
+	a.partialGlobalAt = now
+	r.emit(Event{
+		Kind:       EventToolArgsPartial,
+		ToolCallID: a.calls[slot].ID,
+		ToolName:   a.calls[slot].Name,
+		ToolInput:  partial,
+	})
 }
 
 // result assembles the round's output once the stream has closed.
@@ -1528,7 +1752,7 @@ func (a *roundAccumulator) result(round int) roundOutput {
 		// cannot send the block back.
 		thinking = &llm.Thinking{Text: a.reasoning.String(), Signature: a.signature}
 	}
-	return roundOutput{calls: a.calls, texts: a.texts, thinking: thinking, truncated: a.truncated}
+	return roundOutput{calls: a.calls, texts: a.texts, thinking: thinking, truncated: a.truncated, outputTokens: a.outputTokens}
 }
 
 // drainStream consumes a stream to completion in the background.
@@ -1695,7 +1919,7 @@ func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
 	if window <= 0 {
 		return 0, 0
 	}
-	keepBudget = compaction.KeepBudget(window)
+	keepBudget = r.spec.CompactSettings.KeepBudgetWith(window)
 	measured := r.contextTokens(system)
 	over := measured - window
 	if over <= 0 {
@@ -1711,7 +1935,7 @@ func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
 
 // compactOnce performs one compaction pass. It reports whether anything was
 // folded.
-func (r *runner) compactOnce(ctx context.Context, system string) bool {
+func (r *runner) compactOnce(ctx context.Context, system string) bool { //nolint:gocyclo // 压缩一次的多步判定，拆开看不出顺序
 	// The replayed history occupies the front of the conversation. Everything
 	// harvested below is re-appended as COPIES, so this identity is the only
 	// record of which messages a caller could still replay.
@@ -1724,17 +1948,44 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 		older  []llm.Message
 		recent []llm.Message
 		folded bool
+		// turnPrefix is the earlier part of a turn split mid-way (pi's split
+		// turn): summarized with its own prompt, then merged into the summary.
+		turnPrefix []llm.Message
 	)
 	if split > 0 {
-		older, recent = r.messages[:split], r.messages[split:]
-		// A split on a tool result is the single-turn path: only tool bodies
-		// were folded, so the summary does NOT stand for the replayed history
-		// and must not claim a boundary inside it (see historyBoundary).
-		folded = compaction.IsToolResultOnly(r.messages[split])
+		// When the split lands at the START of the newest exchange and that
+		// exchange alone exceeds the keep budget, cut INSIDE it instead (pi's
+		// split turn): the recent part of the turn stays verbatim and only its
+		// earlier half is summarized.
+		if ts := compaction.FindTurnSplit(r.messages, keepBudget); ts.SplitTurn && ts.TurnStart == split {
+			older = r.messages[:ts.TurnStart]
+			turnPrefix = r.messages[ts.TurnStart:ts.Cut]
+			recent = r.messages[ts.Cut:]
+			folded = false
+		} else {
+			older, recent = r.messages[:split], r.messages[split:]
+			// A split on a tool result is the single-turn path: only tool bodies
+			// were folded, so the summary does NOT stand for the replayed history
+			// and must not claim a boundary inside it (see historyBoundary).
+			folded = compaction.IsToolResultOnly(r.messages[split])
+		}
+	} else if ts := compaction.FindTurnSplit(r.messages, keepBudget); ts.SplitTurn {
+		// The newest turn alone is larger than the keep budget, so there is no
+		// finished exchange to fold. Cut INSIDE the turn at a message boundary
+		// (pi's split turn): everything before the turn start is history to
+		// summarize, the earlier part of this turn gets the turn-prefix prompt,
+		// and the kept tail stays verbatim.
+		older = r.messages[:ts.TurnStart]
+		turnPrefix = r.messages[ts.TurnStart:ts.Cut]
+		recent = r.messages[ts.Cut:]
+		// The tail kept verbatim starts inside the CURRENT turn, so nothing of
+		// the replayed history survived: historyBoundary reads that off `kept`.
+		folded = false
 	} else {
-		// No old exchange to fold: this single turn overflowed on its own. Cut
-		// inside it by folding the earlier TOOL RESULTS, keeping the calls that
-		// asked for them (a call without its result is what the API rejects).
+		// No old exchange to fold and no message boundary to split at: this
+		// single turn overflowed on its own. Cut inside it by folding the
+		// earlier TOOL RESULTS, keeping the calls that asked for them (a call
+		// without its result is what the API rejects).
 		cut := compaction.ToolResultSplitPoint(r.messages)
 		if cut <= 0 {
 			return false
@@ -1760,11 +2011,56 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	dropped := len(older)
 	previous, older := compaction.SplitSummary(older)
 
-	summary, err := r.summarize(ctx, older, previous)
+	// Summarize the history part. When `older` is empty (the conversation
+	// before this turn held only the previous summary, or nothing at all),
+	// summarize() returns "" without calling the model — the existing summary
+	// is then carried forward verbatim instead of being replaced by the
+	// turn-prefix text alone (pi: historyText = previousSummary ?? "No prior
+	// history.").
+	kind := SummarizeInitial
+	if previous != "" {
+		kind = SummarizeUpdate
+	}
+	summary, err := r.summarize(ctx, older, previous, kind)
 	if err != nil {
 		slog.Warn("agentcore: compaction failed, continuing without it",
 			"err", err, "dropped", dropped)
 		return false
+	}
+	if strings.TrimSpace(summary) == "" && strings.TrimSpace(previous) != "" {
+		// Nothing new to fold on the history side: keep the stored summary.
+		summary = previous
+	}
+	if len(turnPrefix) > 0 {
+		// pi's split turn: the earlier part of an in-progress turn has no
+		// ending to report, so it gets its own prompt and is merged after the
+		// history summary instead of being fed to the update prompt.
+		prefix, perr := r.summarize(ctx, turnPrefix, "", SummarizeTurnPrefix)
+		if perr != nil {
+			// A failed prefix summary must NOT drop the prefix: those messages
+			// are neither in the summary nor in the kept tail, so continuing
+			// would erase them silently. Abandon this pass instead; the
+			// conversation is left untouched and the next model call decides.
+			slog.Warn("agentcore: turn-prefix summary failed, abandoning this compaction",
+				"err", perr)
+			return false
+		}
+		if strings.TrimSpace(prefix) != "" {
+			if strings.TrimSpace(summary) == "" {
+				summary = prefix
+			} else {
+				summary = summary + "\n\n---\n\n**Turn Context (split turn):**\n\n" + prefix
+			}
+			older = append(older, turnPrefix...)
+			// The turn prefix is folded away too, so it counts toward the
+			// dropped total the notice and the tests report.
+			dropped += len(turnPrefix)
+		} else {
+			// An empty prefix summary would drop those messages just like a
+			// failed one; abandon instead of losing them.
+			slog.Warn("agentcore: turn-prefix summary was empty, abandoning this compaction")
+			return false
+		}
 	}
 	if strings.TrimSpace(summary) == "" {
 		slog.Warn("agentcore: compaction produced an empty summary, continuing without it",
@@ -1946,13 +2242,31 @@ func (r *runner) historyIDAt(i int) int64 {
 // dedicated prompt). Without one the deterministic digest below is used: it is
 // worse prose but it is not worse INFORMATION, and a background task that never
 // configured a summarizer still gets compaction instead of a hard failure.
-func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string) (string, error) {
+//
+// The provider usage of the summary call is folded into the turn's ledger here
+// (zero for the digest fallback); the caller only gets the summary text.
+func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string, kind SummarizeKind) (string, error) {
 	text := compaction.RenderForSummary(messages)
 	if strings.TrimSpace(text) == "" {
 		return "", nil
 	}
 	if r.spec.Summarize != nil {
-		return r.spec.Summarize(ctx, text, previousSummary)
+		res, err := r.spec.Summarize(ctx, SummaryRequest{
+			Conversation:    text,
+			PreviousSummary: previousSummary,
+			Kind:            kind,
+			Focus:           r.spec.CompactInstructions,
+		})
+		if res.Usage.PromptSize() > 0 || res.Usage.OutputTokens > 0 {
+			// The summary call spent tokens on the user's account — count them
+			// even when the call failed or its summary was refused, or a failed
+			// summary would look free.
+			r.addUsage(res.Usage)
+		}
+		if err != nil {
+			return "", err
+		}
+		return res.Text, nil
 	}
 	return compaction.DigestSummary(text), nil
 }
@@ -2259,6 +2573,18 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 			Text:    fmt.Sprintf("There is no tool named %q. Available tools: %s.", c.Name, r.availableToolNames()),
 			IsError: true,
 		}
+	} else if violations := argViolations(tool, c); len(violations) > 0 {
+		// The arguments do not match the declaration the model was shown.
+		// Running anyway would decode a misspelled key as the zero value and
+		// let the tool act on half an instruction (a write with content ""
+		// overwrote a file with zero bytes and reported success). Refuse with
+		// the violations so the model can correct itself.
+		res = tools.Result{
+			Text: "invalid arguments for " + c.Name + ": " + strings.Join(violations, "; ") +
+				". Re-issue the call with arguments that match the tool's declared parameters.",
+			IsError: true,
+		}
+		res.Text = r.redactText(res.Text)
 	} else {
 		// A tool that spawns sub-work needs to know which call it is running
 		// under, so the sub-work's events can be attributed to this card.
@@ -2303,6 +2629,16 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
 	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
+}
+
+// argViolations checks one call's arguments against the tool's declared
+// parameter schema. MCP tools are skipped: their schema belongs to an external
+// server, which validates it itself, and its vocabulary is not ours.
+func argViolations(tool tools.Tool, c llm.ToolCall) []string {
+	if strings.HasPrefix(c.Name, tools.MCPNamePrefix) {
+		return nil
+	}
+	return tools.ValidateArgs(tool.Spec(), []byte(c.Arguments))
 }
 
 // redactText applies the turn's credential scrubber to tool output. A nil

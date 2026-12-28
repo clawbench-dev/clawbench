@@ -44,6 +44,7 @@ describe('panelState registry shape', () => {
       'fmPreviewOpen', 'mailSplitRatio', 'kbSplitRatio', 'gitSplitRatio', 'gitBranchCollapsed', 'gitWorktreeCollapsed',
       'gitManageTab', 'leftTab', 'dockHidden', 'dockOrder', 'dockPreset',
       'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded',
+      'workflowInspectorWidth', 'downloadBarPos',
     ]
     expect(new Set(declared)).toEqual(new Set(Object.keys(PANEL_ENTRIES)))
   })
@@ -57,7 +58,7 @@ describe('panelState registry shape', () => {
       .filter((e) => e.followsLayoutMemory === false)
       .map((e) => e.id)
       .sort()
-    expect(pinned).toEqual(['dockHidden', 'dockOrder', 'dockPreset', 'leftTab', 'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded'].sort())
+    expect(pinned).toEqual(['dockHidden', 'dockOrder', 'dockPreset', 'leftTab', 'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded', 'downloadBarPos'].sort())
     expect(PANEL_ENTRIES.leftTab.scope).toBe('project')
     expect(PANEL_ENTRIES.dockHidden.scope).toBe('global')
     expect(PANEL_ENTRIES.dockOrder.scope).toBe('global')

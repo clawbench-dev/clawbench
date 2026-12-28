@@ -67,7 +67,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	got := memoryByID(t, core.ScopeProject, 4, id)
+	got := memoryByID(t, 4, id)
 	assert.Equal(t, "产物目录", got.Subject)
 	assert.Contains(t, got.Content, "别用通用名")
 
@@ -76,7 +76,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, memoryByID(t, core.ScopeProject, 4, id).Archived())
+	assert.True(t, memoryByID(t, 4, id).Archived())
 }
 
 func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
@@ -87,9 +87,9 @@ func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-func memoryByID(t *testing.T, scope core.Scope, projectID int64, id string) core.MemoryEntry {
+func memoryByID(t *testing.T, projectID int64, id string) core.MemoryEntry {
 	t.Helper()
-	list, err := core.ListMemory(scope, projectID)
+	list, err := core.ListMemory(core.ScopeProject, projectID)
 	require.NoError(t, err)
 	for _, e := range list {
 		if e.ID == id {
@@ -367,6 +367,80 @@ func TestServeMemoryPurge_UnknownIDIs404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	// GET 不允许。
 	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/mem-nope/purge?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// ── POST /api/self-improve/memory/{id}/pin（图钉） ───────────────────────────
+
+func TestServeMemoryPin_ToggleAndDeleteRefused(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact,
+		Subject: "产物目录", Content: "输出到 .clawbench-web/",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	project, _ := core.ListMemory(core.ScopeProject, 1)
+	require.Len(t, project, 1)
+	id := project[0].ID
+
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+id+"/pin?project_id=1",
+			strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		ServeMemoryAction(w, req)
+		return w
+	}
+
+	w := post(`{"pinned":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got core.MemoryEntry
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.True(t, got.Pinned)
+
+	// 钉住后：用户自己删除仍然可以（钉住只挡 AI）。
+	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, memoryByID(t, 1, id).Archived())
+	require.NoError(t, core.RestoreMemory(core.ScopeProject, 1, id, now))
+
+	// AI 删（deleted_by=ai）被拒 409，条目仍在生效列表。
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=1&deleted_by=ai", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.True(t, memoryByID(t, 1, id).Live())
+
+	// 取消钉住后 AI 也能删。
+	w = post(`{"pinned":false}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var unpinned core.MemoryEntry
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &unpinned))
+	assert.False(t, unpinned.Pinned)
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=1&deleted_by=ai", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, memoryByID(t, 1, id).Archived())
+}
+
+func TestServeMemoryPin_Errors(t *testing.T) {
+	useTestDB(t)
+	// 不存在的 id → 404
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/mem-nope/pin?project_id=1",
+		strings.NewReader(`{"pinned":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	// GET 不允许
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/mem-nope/pin?project_id=1", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)

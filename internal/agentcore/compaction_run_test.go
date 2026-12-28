@@ -97,19 +97,26 @@ func (c *summaryClient) roundCount() int {
 	return len(c.roundRequests)
 }
 
+// requestAt returns the i-th ordinary model round's request.
+func (c *summaryClient) requestAt(i int) llm.Request {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roundRequests[i]
+}
+
 // withSummary wires a client's own summary path as the run's summarizer.
 //
 // Without it the engine falls back to DigestSummary (a deterministic digest
 // used when no summarizer is configured), which is correct behavior but does
 // not exercise the model-summary path these tests are about.
-func withSummary(c llm.Client) func(context.Context, string, string) (string, error) {
-	return func(ctx context.Context, text, _ string) (string, error) {
+func withSummary(c llm.Client) SummarizeFunc {
+	return func(ctx context.Context, req SummaryRequest) (SummaryResult, error) {
 		stream, err := c.Stream(ctx, llm.Request{
 			System:   "You are compacting a conversation so it can continue.",
-			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, text)},
+			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, req.Conversation)},
 		})
 		if err != nil {
-			return "", err
+			return SummaryResult{}, err
 		}
 		var b strings.Builder
 		for ev := range stream {
@@ -117,7 +124,7 @@ func withSummary(c llm.Client) func(context.Context, string, string) (string, er
 				b.WriteString(ev.Text)
 			}
 		}
-		return b.String(), nil
+		return SummaryResult{Text: b.String()}, nil
 	}
 }
 
@@ -326,8 +333,8 @@ func TestRun_CompactionFailureIsNotFatal(t *testing.T) {
 		WorkDir:       t.TempDir(),
 		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
 		ContextWindow: 8000,
-		Summarize: func(context.Context, string, string) (string, error) {
-			return "", errors.New("summarizer exploded")
+		Summarize: func(context.Context, SummaryRequest) (SummaryResult, error) {
+			return SummaryResult{}, errors.New("summarizer exploded")
 		},
 	}, nil)
 	if err != nil {
@@ -422,12 +429,12 @@ func TestRun_CompactionUpdatesThePreviousSummaryAndTracksFiles(t *testing.T) {
 		WorkDir:       t.TempDir(),
 		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
 		ContextWindow: 2000,
-		Summarize: func(_ context.Context, _, previous string) (string, error) {
+		Summarize: func(_ context.Context, req SummaryRequest) (SummaryResult, error) {
 			calls++
 			if calls == 1 {
-				firstPrevious = previous
+				firstPrevious = req.PreviousSummary
 			}
-			return "## Goal\nkeep going", nil
+			return SummaryResult{Text: "## Goal\nkeep going"}, nil
 		},
 	})
 	if calls == 0 || len(compacted) == 0 {

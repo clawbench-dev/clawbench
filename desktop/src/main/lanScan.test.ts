@@ -12,6 +12,7 @@ import {
   interfacesFrom,
   markDefault,
   resolveScanCidr,
+  resolveAllScanCidrs,
   classifyPort,
   scanHosts,
   scanLan,
@@ -242,5 +243,35 @@ describe('scanHosts', () => {
     await expect(first).resolves.toMatchObject({ scanned: 2 })
     await expect(scanLan('192.168.1.0/30', { dial: async () => false, probe: async () => false }, interfaces))
       .resolves.toMatchObject({ scanned: 2 })
+  })
+
+  it('resolveAllScanCidrs lists every interface subnet, default first and deduplicated', () => {
+    const interfaces: LanInterface[] = [
+      { name: 'docker0', ip: '172.17.0.1', cidr: '172.17.0.0/16', default: false },
+      { name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/24', default: true },
+      { name: 'eth0:0', ip: '192.168.1.6', cidr: '192.168.1.0/24', default: false },
+      { name: 'wg0', ip: '10.8.0.2', cidr: '10.8.0.0/24', default: false },
+    ]
+    expect(resolveAllScanCidrs(interfaces)).toEqual([
+      '192.168.1.0/24',
+      '172.17.0.0/16',
+      '10.8.0.0/24',
+    ])
+    expect(() => resolveAllScanCidrs([])).toThrow(T.noInterface)
+  })
+
+  it('scanLan(空串) sweeps every interface subnet and merges devices', async () => {
+    const interfaces: LanInterface[] = [
+      { name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/30', default: true },
+      { name: 'wg0', ip: '10.8.0.2', cidr: '10.8.0.0/30', default: false },
+    ]
+    const res = await scanLan('', {
+      dial: async (host, port) => port === 80 && (host === '192.168.1.2' || host === '10.8.0.2'),
+      probe: async () => false,
+    }, interfaces)
+    expect(res.subnet).toBe('192.168.1.0/30')
+    expect(res.subnets).toEqual(['192.168.1.0/30', '10.8.0.0/30'])
+    expect(res.scanned).toBe(4)
+    expect(res.devices.map(d => d.ip)).toEqual(['10.8.0.2', '192.168.1.2'])
   })
 })

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"clawbench/internal/lanscan"
+	"clawbench/internal/localports"
 
 	"github.com/coder/websocket"
 )
@@ -92,6 +94,28 @@ func saveConfig(cfg config) error {
 	return os.WriteFile(configPath(), data, 0o600)
 }
 
+// runWSURL is the device channel URL for a bridge: the server's ws(s) base
+// plus the query carrying this machine's hostname. The hostname is reported on
+// every connect so an existing bridge gets it as its default name; a name the
+// user chose in the UI is never overwritten.
+func runWSURL(cfg config) string {
+	wsURL := strings.Replace(strings.Replace(cfg.Server, "https://", "wss://", 1), "http://", "ws://", 1) + "/api/connections/device/ws"
+	if h := localHostname(); h != "" {
+		wsURL += "?name=" + url.QueryEscape(h)
+	}
+	return wsURL
+}
+
+// localHostname is this machine's hostname, reported as the default bridge
+// display name (the same default the desktop client sends).
+func localHostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(h)
+}
+
 type pairResponse struct {
 	Device struct {
 		ID   string `json:"id"`
@@ -104,11 +128,16 @@ func cmdPair(args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
 	server := fs.String("server", "", "ClawBench server base URL")
 	code := fs.String("code", "", "one-time pairing code")
-	name := fs.String("name", "", "bridge display name")
+	name := fs.String("name", "", "bridge display name (default: this machine's hostname)")
 	fingerprint := fs.String("fingerprint", "", "SHA-256 fingerprint of the server certificate (required for a self-signed HTTPS server; compare with the ClawBench UI first)")
 	_ = fs.Parse(args)
 	if *server == "" || *code == "" {
 		return errors.New("pair needs --server and --code")
+	}
+	// No --name given: report this machine's hostname, the same default the
+	// desktop client sends. A user-chosen name in the UI still wins.
+	if strings.TrimSpace(*name) == "" {
+		*name = localHostname()
 	}
 	base := strings.TrimRight(*server, "/")
 	// Plain http carries the pairing code and the device credential in clear
@@ -203,7 +232,7 @@ func cmdRun(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	wsURL := strings.Replace(strings.Replace(cfg.Server, "https://", "wss://", 1), "http://", "ws://", 1) + "/api/connections/device/ws"
+	wsURL := runWSURL(cfg)
 	for {
 		if err := runOnce(ctx, cfg, wsURL); err != nil {
 			if ctx.Err() != nil {
@@ -264,7 +293,13 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	conn.SetReadLimit(2 << 20)
 	var writeMu sync.Mutex
 	st := newStreams(conn, &writeMu)
-	defer st.closeAll()
+	lm := newListenManager(st)
+	setActiveListenManager(lm)
+	defer func() {
+		st.closeAll()
+		lm.stopAll()
+		setActiveListenManager(nil)
+	}()
 	fmt.Printf("已连接到 %s（设备 %s）\n", cfg.Server, cfg.DeviceID)
 	for {
 		typ, data, rErr := conn.Read(ctx)
@@ -304,9 +339,46 @@ func handleCommand(ctx context.Context, cmd wsCommand) wsReply {
 		return probeTarget(ctx, cmd)
 	case "scan":
 		return scanOwnNetwork(ctx, cmd)
+	case "list_interfaces":
+		return listOwnInterfaces(cmd)
+	case "listen_ports":
+		return listOwnListeningPorts(cmd)
+	case "listen":
+		return cmdListen(ctx, activeListener(), cmd)
+	case "unlisten":
+		return cmdUnlisten(activeListener(), cmd)
 	default:
 		return wsReply{ID: cmd.ID, OK: false, Error: "unsupported command"}
 	}
+}
+
+// listOwnListeningPorts 列出本机正在监听的 TCP 端口（端口 + 进程名 + 协议）。
+// 只读、只读本机自己的系统套接字表（Linux /proc、macOS lsof、Windows netstat），
+// 与服务器的 /api/proxy/detect 共用 internal/localports 这一份检测实现。
+func listOwnListeningPorts(cmd wsCommand) wsReply {
+	ports := localports.Detect(0)
+	if ports == nil {
+		ports = []localports.DetectedPort{}
+	}
+	raw, err := json.Marshal(ports)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode ports"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
+}
+
+// listOwnInterfaces 列出本机可扫描的网卡（只读、不探测）：界面先让用户选网段，
+// 再发 scan。形状与 /api/proxy/lan-interfaces 同一份 Interface JSON。
+func listOwnInterfaces(cmd wsCommand) wsReply {
+	ifaces := lanscan.Interfaces()
+	if ifaces == nil {
+		ifaces = []lanscan.Interface{}
+	}
+	raw, err := json.Marshal(ifaces)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode interfaces"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
 }
 
 func probeTarget(ctx context.Context, cmd wsCommand) wsReply {

@@ -25,15 +25,18 @@ func guardEnv(t *testing.T, online bool) {
 	orig := defaultBroker
 	origExists := sessionExists
 	origRunning := runningSessions
+	origUnattended := sessionUnattended
 	b := newTestBroker(online)
 	defaultBroker = b
 	middleware.SetMCPToken(testToken)
 	sessionExists = func(id string) bool { return id == "s1" }
 	runningSessions = func(agentID string) []string { return []string{"s1"} }
+	sessionUnattended = func(string) bool { return false }
 	t.Cleanup(func() {
 		defaultBroker = orig
 		sessionExists = origExists
 		runningSessions = origRunning
+		sessionUnattended = origUnattended
 		middleware.SetMCPToken("")
 		cardreq.Default().ResetForTest()
 	})
@@ -226,4 +229,36 @@ func TestGuardNoTokenIsBrowser(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Guard(okHandler(&called))(rec, r)
 	require.True(t, called, "浏览器自己点删除不该被 token 校验拦下")
+}
+
+// 无人值守：需确认的 MCP 动作一律直接拒绝（403），不弹卡、不等待。
+func TestGuardUnattendedRefusesWithoutAsking(t *testing.T) {
+	guardEnv(t, true)
+	sessionUnattended = func(id string) bool { return id == "s1" }
+	called := false
+	h := Guard(okHandler(&called))
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	h(rec, mcpReq(http.MethodDelete, "/api/tasks/9", nil))
+	require.False(t, called, "无人值守时绝不能放行")
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Less(t, time.Since(start), 500*time.Millisecond, "必须立刻返回，不能等确认")
+	require.Contains(t, rec.Body.String(), "无人值守")
+	require.Zero(t, cardreq.Default().Count(), "无人值守不该弹出任何确认卡")
+}
+
+// 无人值守的判断只看这次调用所属的会话：别的会话在无人值守，不影响这里弹卡。
+func TestGuardUnattendedIsPerSession(t *testing.T) {
+	guardEnv(t, true)
+	sessionUnattended = func(id string) bool { return id != "s1" }
+	called := false
+	h := Guard(okHandler(&called))
+	go func() {
+		card := openPending(t, "s1")
+		require.NoError(t, answer("s1", card.CardID, optionAllow))
+	}()
+	rec := httptest.NewRecorder()
+	h(rec, mcpReq(http.MethodDelete, "/api/tasks/9", nil))
+	require.True(t, called, "这个会话不是无人值守，照常弹卡放行")
+	require.Equal(t, http.StatusOK, rec.Code)
 }

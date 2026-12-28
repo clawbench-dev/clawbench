@@ -324,20 +324,10 @@
           <span v-if="cardPillSummary(block)" class="tool-summary">{{ cardPillSummary(block) }}</span>
           <CheckCircle2 :size="14" color="#22c55e" class="tool-check" />
         </div>
-        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" @open-session="$emit('open-session', $event)" />
       </template>
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
-        <!-- Workflow 「需确认」: the engine parks a node on this tool call; the
-             answer goes back through the run API, not as a chat message. -->
-        <WorkflowConfirmCard
-          v-if="isWorkflowConfirmTool(block.name)"
-          class="chat-workflow-confirm"
-          :input="block.input"
-          :output="block.output"
-          :read-only="readOnly"
-          @submitted="$emit('workflow-confirm-submitted', $event)"
-        />
         <!-- Inline-declared tools: unified interactive card (status strip + body
              in one box). An app's `toolRenderers[]` entry that asked for
              `inline` draws its body with its own module; the platform has no
@@ -347,7 +337,7 @@
              `inline` is the DECLARATION's presentation, not a name list: the
              single resolution entry in utils/renderers.ts is the only place
              that says how a tool appears (design: 「呈现方式」「解析与优先级」). -->
-        <div v-else-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick">
+        <div v-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ toolDisplayName(block.name, block.input, block.display_name) }}</span>
@@ -499,7 +489,7 @@
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -511,7 +501,7 @@
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -520,13 +510,13 @@
         <AlertCircle :size="14" class="warning-icon" />
         <span class="warning-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
-        <button v-if="block.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
+        <button v-if="block.reason === 'restart' && !readOnly && !hideSessionActions" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
           {{ t('chat.contentBlocks.continue') }}
         </button>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
-        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
+        <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !hideSessionActions && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
@@ -588,8 +578,6 @@ import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, Che
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
 import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
-import WorkflowConfirmCard from '@/components/workflow/WorkflowConfirmCard.vue'
-import { isWorkflowConfirmTool } from '@/components/workflow/confirmCard'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -1125,6 +1113,10 @@ const props = defineProps({
   // The group orchestrator owns member lifecycle. Hides the reset button only;
   // the "continue" button (a plain message into the group) stays.
   isGroupSession: { type: Boolean, default: false },
+  // Workflow run session (forwarded from ChatMessageItem): the reset-session and
+  // restart-continue buttons act on the session's own agent connection, which a
+  // run session does not have. Hidden there.
+  hideSessionActions: { type: Boolean, default: false },
   // Message role ('user' | 'assistant' | ...). Only user messages get the
   // slash / #skill command badges: those badges replace the whole text block
   // with "chip + rest", which is only truthful for a message the user actually
@@ -1134,7 +1126,7 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session', 'workflow-confirm-submitted'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'open-session', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
 
 // A live tool turns done later (the component is already mounted, so onMounted
 // never fires again): re-run the inline-detail trigger whenever the set of

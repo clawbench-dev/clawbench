@@ -13,7 +13,7 @@ const i18n = createI18n({
   locale: 'en',
   messages: {
     en: {
-      common: { done: 'Done' },
+      common: { done: 'Done', close: 'Close' },
       settings: {
         items: {
           skillsAgentSection: 'Skills',
@@ -248,5 +248,20 @@ describe('AgentSkillsDrawer', () => {
   it('shows the save error', () => {
     const wrapper = mountDrawer({ error: 'boom', others: [row()] })
     expect(wrapper.text()).toContain('Save failed: boom')
+  })
+
+  // 快照页里抽屉只读：能看清单，但勾不动、也不发 toggle/bulk。
+  it('readonly: boxes and bulk buttons are disabled, nothing is emitted', async () => {
+    const wrapper = mountDrawer({ others: [row({ name: 'user-skill' })], readonly: true })
+    const box = wrapper.find('input[type="checkbox"]')
+    expect((box.element as HTMLInputElement).disabled).toBe(true)
+    expect(wrapper.find('[data-action="select-visible"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="clear-visible"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-action="select-visible"]').trigger('click')
+    expect(wrapper.emitted('bulk')).toBeFalsy()
+    expect(wrapper.emitted('toggle')).toBeFalsy()
+    const done = wrapper.find('[data-action="capability-done"]')
+    expect(done.text()).toBe('Close')
+    expect(done.classes()).not.toContain('fbtn-primary')
   })
 })

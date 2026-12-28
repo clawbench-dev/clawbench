@@ -18,7 +18,7 @@ const (
 	// reported as an env backend.
 	ProviderMethodEnv = "env"
 	// ProviderMethodConfigDir writes a private config directory per agent
-	// (claude's CLAUDE_CONFIG_DIR, kimi's KIMI_SHARE_DIR).
+	// (claude's CLAUDE_CONFIG_DIR, Kimi Code's KIMI_CODE_HOME).
 	ProviderMethodConfigDir = "config-dir"
 	// ProviderMethodConfigFile edits the user's own config file (codex's
 	// ~/.codex/config.toml). The only method that touches a file outside

@@ -46,6 +46,12 @@ const (
 	// i18nParamPath is the template parameter name used by localized errors
 	// that quote a filesystem path ({{.Path}} in the locale files).
 	i18nParamPath = "Path"
+	// jsonKeyState is the JSON key "state" carried by push login/connection
+	// status responses.
+	jsonKeyState = "state"
+	// jsonKeyCode is the JSON key "code" used by card answers, language lists
+	// and enterprise login logs.
+	jsonKeyCode = "code"
 )
 
 // sessionOwnership describes the outcome of an ownership check.
@@ -667,6 +673,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/ports", ServeProxyPortAction)
 	register("/api/proxy/ports/enabled", ServeProxySetPortEnabled)
 	register("/api/proxy/ports/rebind", ServeProxyRebind)
+	register("/api/proxy/ports/detect-services", ServeProxyDetectServices)
 	register("/api/proxy/detect", ServeProxyDetect)
 	// LAN device scan. `where=server` scans from the server itself (same network
 	// as the server); `where=client` asks an online client to scan the network
@@ -678,6 +685,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// installation-wide; target/tests are keyed by the mapping's local port.
 	register("/api/connections/devices", ServeConnectionDevices)
 	register("/api/connections/devices/reconnect", ServeConnectionDeviceReconnect)
+	register("/api/connections/devices/interfaces", ServeConnectionDeviceInterfaces)
+	register("/api/connections/devices/listen-ports", ServeConnectionDeviceListenPorts)
 	registerRaw("/api/connections/device/heartbeat", ServeConnectionDeviceHeartbeat)
 	registerRaw("/api/connections/device/ws", ServeConnectionDeviceWS)
 	register("/api/connections/test", ServeConnectionTest)

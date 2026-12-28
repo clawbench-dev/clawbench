@@ -69,13 +69,13 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 90（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
+	// 业务工具数量固定为 97（原有工具 + 5 个委派工具 + 23 个 browser_* + 2 个记忆工具 +
 	// 5 个知识库写工具 + 7 个端口映射工具 + 3 个桥接器/映射探测工具 + 1 个 skill_write
-	// + 6 个工作流工具 + 5 个委派工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
+	// + 6 个工作流工具 + 4 个待办工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
 	// 后者现在是出厂技能）。
 	// 端口映射与「设备服务」已合并：网络、服务两层的 5 个工具退场，设备服务
 	// 的登记/修改/删除就是建/改/删一条桥接器映射（端口映射那 7 个工具）。
-	require.Len(t, registered, 90)
+	require.Len(t, registered, 97)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -97,6 +97,11 @@ func TestCatalogShape(t *testing.T) {
 	require.True(t, isReadOnly("query_usage"))
 	require.True(t, isReadOnly("list_task_executions"))
 	require.True(t, isReadOnly("get_forge_binding"))
+	// 新加的三个浏览器只读工具：「只选只读」要带上它们。
+	for _, name := range []string{"browser_cookies", "browser_network_requests", "browser_network_request"} {
+		require.True(t, isReadOnly(name), "%s 应为只读工具", name)
+		require.False(t, toolMetas[name].NeedsConfirm, "%s 只读，不该需要确认", name)
+	}
 	for _, name := range []string{
 		"delete_task", "delete_agent", "update_mcp_servers", "update_agent_mcp_policy", "update_agent",
 		"create_kb_collection", "delete_kb_collection", "add_kb_document", "delete_kb_document", "reindex_kb_collection",
@@ -140,6 +145,7 @@ func TestCatalogGroupMembership(t *testing.T) {
 			"list_kb_collections", "list_kb_documents", "reindex_kb_collection", "search_knowledge_base",
 		},
 		GroupUsage: {"query_usage"},
+		GroupTodo:  {"add_todo", "delete_todo", "list_todos", "update_todo"},
 		GroupWorkflow: {
 			"check_workflow", "create_workflow", "delete_workflow",
 			"get_workflow", "list_workflows", "update_workflow",
@@ -170,10 +176,11 @@ func TestCatalogGroupMembership(t *testing.T) {
 			"scan_server_ports", "set_port_mapping_enabled", "update_port_mapping",
 		},
 		GroupBrowser: {
-			"browser_back", "browser_click", "browser_clients", "browser_close_tab", "browser_dialog",
-			"browser_evaluate", "browser_find", "browser_hover", "browser_navigate", "browser_new_tab",
-			"browser_press", "browser_screenshot", "browser_scroll", "browser_select", "browser_snapshot",
-			"browser_tab", "browser_tabs", "browser_type", "browser_use_client", "browser_wait",
+			"browser_back", "browser_click", "browser_clients", "browser_close_tab", "browser_cookies",
+			"browser_dialog", "browser_evaluate", "browser_find", "browser_hover", "browser_navigate",
+			"browser_network_request", "browser_network_requests", "browser_new_tab", "browser_press",
+			"browser_screenshot", "browser_scroll", "browser_select", "browser_snapshot", "browser_tab",
+			"browser_tabs", "browser_type", "browser_use_client", "browser_wait",
 		},
 	}
 

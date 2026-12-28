@@ -32,14 +32,29 @@ func patchAgent(t *testing.T, body string) *httptest.ResponseRecorder {
 func TestServeAgentsPatch_ToolPolicy(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	rec := patchAgent(t, `{"id":"claude","tool_policy":{"allow":["exec"],"maxRounds":5}}`)
+	rec := patchAgent(t, `{"id":"claude","tool_policy":{"allow":["exec"]}}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	agent := model.GetAgent("claude")
 	require.NotNil(t, agent)
 	assert.Equal(t, []string{model.CapFSRead, model.CapFSWrite, model.CapExec}, agent.ToolPolicy.Allow,
 		"the stored grant must be the capability closure, not the raw list")
-	assert.Equal(t, 5, agent.ToolPolicy.MaxRounds)
+}
+
+// TestServeAgentsPatch_DropsBudgets pins that the per-turn budgets are NOT
+// stored on the agent any more: they live on its harness (PATCH /api/harnesses
+// tool_budgets), so a body that still carries them must not resurrect a second
+// copy on the agent row.
+func TestServeAgentsPatch_DropsBudgets(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	rec := patchAgent(t, `{"id":"claude","tool_policy":{"allow":["fs.read"],"maxRounds":5,"bashTimeoutSec":30}}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	agent := model.GetAgent("claude")
+	require.NotNil(t, agent)
+	assert.Equal(t, 0, agent.ToolPolicy.MaxRounds, "budgets belong to the harness now")
+	assert.Equal(t, 0, agent.ToolPolicy.BashTimeoutSec)
 }
 
 // TestServeAgentsPatch_ToolPolicyRejectsBadBudget pins that an out-of-range

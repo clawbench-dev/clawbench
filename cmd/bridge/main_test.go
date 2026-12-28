@@ -8,12 +8,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -218,6 +220,51 @@ func TestCmdPairSavesConfigAgainstServer(t *testing.T) {
 	}
 }
 
+// A pair without --name reports this machine's hostname as the default name.
+func TestCmdPairDefaultsToHostname(t *testing.T) {
+	var sent struct {
+		Name string `json:"name"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/connections/pair" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"device":{"id":"dev-1","name":"host"},"credential":"cred"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+
+	if err := cmdPair([]string{"--server", srv.URL, "--code", "ABCD"}); err != nil {
+		t.Fatalf("cmdPair: %v", err)
+	}
+	want := localHostname()
+	if want == "" {
+		t.Skip("this machine has no hostname to report")
+	}
+	if sent.Name != want {
+		t.Fatalf("pair name = %q, want hostname %q", sent.Name, want)
+	}
+}
+
+// A reconnect carries the hostname in the WS query so an existing bridge picks
+// it up as its default name.
+func TestRunWSURLCarriesHostname(t *testing.T) {
+	want := localHostname()
+	if want == "" {
+		t.Skip("this machine has no hostname to report")
+	}
+	got := runWSURL(config{Server: "https://box.example:20000"})
+	if !strings.Contains(got, "name="+url.QueryEscape(want)) {
+		t.Fatalf("ws URL %q missing name=%s", got, want)
+	}
+	if !strings.HasPrefix(got, "wss://box.example:20000/api/connections/device/ws?") {
+		t.Fatalf("unexpected ws URL %q", got)
+	}
+}
+
 func TestCmdStatusAcceptsValidCredential(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer cred" {
@@ -252,5 +299,49 @@ func TestRunOnceDialsAndClosesResponseBody(t *testing.T) {
 
 	if err := runOnce(ctx, config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}, wsURL); err == nil {
 		t.Fatal("expected a read error after the server closed the connection")
+	}
+}
+
+// list_interfaces is a read-only command: the server asks which NICs this
+// machine has so the UI can let the user pick one before any scan.
+func TestListInterfacesCommandReturnsThisMachinesNICs(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "li", Type: "list_interfaces"})
+	if !reply.OK {
+		t.Fatalf("list_interfaces must succeed: %+v", reply)
+	}
+	var ifaces []map[string]any
+	if err := json.Unmarshal(reply.Result, &ifaces); err != nil {
+		t.Fatalf("result must be a JSON array of interfaces: %v (%s)", err, string(reply.Result))
+	}
+	for _, it := range ifaces {
+		if _, ok := it["cidr"].(string); !ok {
+			t.Fatalf("interface without cidr: %v", it)
+		}
+		if _, ok := it["name"].(string); !ok {
+			t.Fatalf("interface without name: %v", it)
+		}
+	}
+}
+
+// listen_ports is a read-only command: the server asks this bridge which TCP
+// ports are listening on ITS OWN machine (the same list /api/proxy/detect
+// returns for the server host). The result is always a JSON array — empty on
+// an OS whose socket table this build cannot read, never an error.
+func TestListenPortsCommandReturnsOwnListeningPorts(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "lp", Type: "listen_ports"})
+	if !reply.OK {
+		t.Fatalf("listen_ports must succeed: %+v", reply)
+	}
+	var ports []map[string]any
+	if err := json.Unmarshal(reply.Result, &ports); err != nil {
+		t.Fatalf("result must be a JSON array of ports: %v (%s)", err, string(reply.Result))
+	}
+	for _, p := range ports {
+		if _, ok := p["port"].(float64); !ok {
+			t.Fatalf("port entry without port number: %v", p)
+		}
+		if _, ok := p["protocol"].(string); !ok {
+			t.Fatalf("port entry without protocol: %v", p)
+		}
 	}
 }

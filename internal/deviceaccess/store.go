@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clawbench/internal/store"
 )
@@ -18,13 +19,6 @@ import (
 var (
 	ErrNotFound = errors.New("device access resource not found")
 	ErrInvalid  = errors.New("invalid device access resource")
-	// ErrNativeNotRevocable means RevokeDevice was called for a kind=native
-	// device. A native device (the server's own host and every connected
-	// client) is registered automatically from the login session plus the
-	// client's stable local id and has no revoke path: only a separately
-	// deployed connector, which pairs with a code and holds a bearer
-	// credential, can be revoked.
-	ErrNativeNotRevocable = errors.New("native devices cannot be revoked")
 )
 
 // Stream protocols a device carries. The set is closed: a stream target is
@@ -48,11 +42,17 @@ const maxLocalIDLen = 128
 // validCapabilities is the closed set of capability bits a device may declare.
 // tcp_stream is the data-plane bit (the device can dial a target and relay
 // bytes); serial is the device's own UART (a serial line plugged into it);
-// tcp_probe and lan_scan back the probe and LAN-scan commands.
+// tcp_probe and lan_scan back the probe and LAN-scan commands; port_scan backs
+// listen_ports (enumerating the device's own listening TCP ports — only a
+// device that can read its OS's socket table declares it); tcp_listen backs the
+// listen / unlisten commands (the device opens a local TCP listener and hands
+// every accepted connection to the server, which dials the mapping's target).
 var validCapabilities = map[string]bool{
 	"tcp_probe":  true,
 	"lan_scan":   true,
+	"port_scan":  true,
 	"tcp_stream": true,
+	"tcp_listen": true,
 	"serial":     true,
 }
 
@@ -72,12 +72,16 @@ type Device struct {
 	Revoked      bool     `json:"revoked"`
 	Generation   int64    `json:"generation"`
 	LastSeenAt   string   `json:"last_seen_at,omitempty"`
+	// NameCustomized is set once the user renames the device in the UI. A
+	// reported name (native reconnect / bridge hostname) never overwrites a
+	// customized one; only the rename path sets it.
+	NameCustomized bool `json:"name_customized"`
 }
 
 // deviceColumns is the canonical column list for materializing a Device. Every
 // query that reads a device selects exactly these columns, in this order, and
 // decodes them with scanDevice.
-const deviceColumns = `id, local_id, name, kind, platform, capabilities, revoked, generation, COALESCE(last_seen_at, '')`
+const deviceColumns = `id, local_id, name, kind, platform, capabilities, revoked, generation, COALESCE(last_seen_at, ''), name_customized`
 
 // rowScanner is the Scan surface shared by *sql.Rows and *sql.Row.
 type rowScanner interface {
@@ -89,11 +93,12 @@ type rowScanner interface {
 func scanDevice(sc rowScanner) (Device, error) {
 	var d Device
 	var caps string
-	var revoked int
-	if err := sc.Scan(&d.ID, &d.LocalID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt); err != nil {
+	var revoked, customized int
+	if err := sc.Scan(&d.ID, &d.LocalID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt, &customized); err != nil {
 		return Device{}, err
 	}
 	d.Revoked = revoked != 0
+	d.NameCustomized = customized != 0
 	var err error
 	d.Capabilities, err = unmarshalCapabilities(caps)
 	if err != nil {
@@ -217,7 +222,7 @@ func RegisterDeviceCredential(localID, name, kind, platform string, capabilities
 //
 // localID is required: an empty, over-long or whitespace-carrying local id is
 // ErrInvalid, not a silently anonymous device.
-func EnsureNativeDevice(localID, name, platform string, capabilities []string) (Device, error) {
+func EnsureNativeDevice(localID, name, platform string, capabilities []string) (Device, error) { //nolint:gocyclo // 一条 upsert：查旧行、比对、插入/更新
 	localID, err := normalizeLocalID(localID)
 	if err != nil {
 		return Device{}, err
@@ -245,9 +250,10 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 	defer func() { _ = tx.Rollback() }()
 
 	var id, curName, curPlatform, curCaps string
-	err = tx.QueryRowContext(context.Background(), `SELECT id, name, platform, capabilities FROM connection_devices
+	var curCustomized int
+	err = tx.QueryRowContext(context.Background(), `SELECT id, name, platform, capabilities, name_customized FROM connection_devices
 		WHERE local_id = ? AND kind = ?`, localID, kindNative).
-		Scan(&id, &curName, &curPlatform, &curCaps)
+		Scan(&id, &curName, &curPlatform, &curCaps, &curCustomized)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id, err = newID()
@@ -265,7 +271,10 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 	case err != nil:
 		return Device{}, fmt.Errorf("ensure native device: look up: %w", err)
 	default:
-		if name != "" {
+		// A user-chosen name wins over whatever the client reports on every
+		// reconnect; the reported name only fills in the default. A device the
+		// user deleted (revoked = 1) comes back when it reconnects.
+		if name != "" && curCustomized == 0 {
 			curName = name
 		}
 		if platform != "" {
@@ -275,7 +284,7 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 			curCaps = capsJSON
 		}
 		if _, err = tx.ExecContext(context.Background(), `UPDATE connection_devices
-			SET name = ?, platform = ?, capabilities = ?, updated_at = CURRENT_TIMESTAMP
+			SET name = ?, platform = ?, capabilities = ?, revoked = 0, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`, curName, curPlatform, curCaps, id); err != nil {
 			return Device{}, fmt.Errorf("ensure native device: update: %w", err)
 		}
@@ -284,6 +293,52 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 		return Device{}, fmt.Errorf("ensure native device: commit: %w", err)
 	}
 	return GetDevice(id)
+}
+
+// RenameDevice sets the user-chosen display name of a device and marks it
+// customized so a client-reported name (native reconnect / bridge hostname)
+// never overwrites it again. The identity (ID, local_id, credential, mappings,
+// channel) is untouched — the name is only a label.
+//
+// A revoked (deleted) device is not found: it is out of the list, so renaming
+// it must answer 404 rather than silently succeed.
+func RenameDevice(deviceID, name string) (Device, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	name = strings.TrimSpace(name)
+	if deviceID == "" || name == "" || utf8.RuneCountInString(name) > 100 {
+		return Device{}, ErrInvalid
+	}
+	res, err := store.WriteExec(`UPDATE connection_devices
+		SET name = ?, name_customized = 1, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND revoked = 0`, name, deviceID)
+	if err != nil {
+		return Device{}, fmt.Errorf("rename device: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Device{}, fmt.Errorf("count renamed devices: %w", err)
+	}
+	if n == 0 {
+		return Device{}, ErrNotFound
+	}
+	return GetDevice(deviceID)
+}
+
+// ReportDeviceName applies a name a device reports about itself (a standalone
+// bridge sending its hostname on reconnect). It is a no-op once the user has
+// customized the name: the reported value is only the default.
+func ReportDeviceName(deviceID, name string) error {
+	name = truncateRunes(strings.TrimSpace(name), 100)
+	if deviceID == "" || name == "" {
+		return nil
+	}
+	_, err := store.WriteExec(`UPDATE connection_devices
+		SET name = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND name_customized = 0`, name, deviceID)
+	if err != nil {
+		return fmt.Errorf("report device name: %w", err)
+	}
+	return nil
 }
 
 // HasCapability reports whether the device carries the named capability bit.
@@ -362,26 +417,16 @@ func AuthenticateDevice(credential string) (Device, error) {
 	return d, nil
 }
 
-// RevokeDevice revokes a paired connector: revoked = 1 and generation + 1, so a
-// command channel bound to the old generation is refused from then on.
+// RevokeDevice removes a device from the list: revoked = 1 and generation + 1,
+// so a command channel bound to the old generation is refused from then on.
 //
-// A kind=native device is refused with ErrNativeNotRevocable: it is registered
-// automatically from the login session and stops being a bridge when the
-// client logs out or disconnects; there is no revoke path for it.
+// Both kinds can be deleted. A kind=native device (a client registered from
+// its login session) reappears automatically the next time it connects, since
+// EnsureNativeDevice clears the revoked flag on reconnect; a kind=connector
+// bridge has to pair again with a new code.
 func RevokeDevice(deviceID string) error {
 	if deviceID == "" {
 		return ErrNotFound
-	}
-	var kind string
-	err := store.ReadDB().QueryRow(`SELECT kind FROM connection_devices WHERE id = ?`, deviceID).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("look up device kind: %w", err)
-	}
-	if kind == kindNative {
-		return ErrNativeNotRevocable
 	}
 	res, err := store.WriteExec(`UPDATE connection_devices SET revoked = 1, generation = generation + 1,
 		updated_at = CURRENT_TIMESTAMP WHERE id = ?`, deviceID)

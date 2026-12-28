@@ -21,9 +21,13 @@ import (
 	"clawbench/internal/inputinject"
 )
 
+// reply is one line written back to the parent. `Result` is only set for the
+// desktop probe commands (see inputinject.Run); input events keep the bare
+// {ok,error} shape.
 type reply struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK     bool                     `json:"ok"`
+	Error  string                   `json:"error,omitempty"`
+	Result *inputinject.ProbeResult `json:"result,omitempty"`
 }
 
 func main() {
@@ -74,15 +78,8 @@ func run(in io.Reader, out io.Writer) error {
 		if line == "" {
 			continue
 		}
-		ev, err := inputinject.ParseLine(line)
-		if err == nil {
-			err = inputinject.Apply(ev)
-		}
-		res := reply{OK: err == nil}
-		if err != nil {
-			res.Error = err.Error()
-		}
-		data, _ := json.Marshal(res)
+		res := inputinject.Run(line)
+		data, _ := json.Marshal(reply{OK: res.OK, Error: res.Error, Result: res.Result})
 		_, _ = w.Write(data)
 		_ = w.WriteByte('\n')
 		_ = w.Flush()

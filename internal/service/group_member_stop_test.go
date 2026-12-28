@@ -136,7 +136,7 @@ func TestGroupStop_SequentialMemberStopKeepsRound(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `">逐个发言</clawbench-mention> 开始`
+	msg := (gm("逐个发言", byName["A"], byName["B"]) + " 开始")
 	res := runGroupTurnForTest(t, o, project, msg, nil)
 
 	if res.CancelReason != "" || res.Err != "" {
@@ -159,7 +159,7 @@ func TestGroupStop_ParallelMemberStopKeepsSiblings(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `" mode="parallel">同时发言</clawbench-mention> 开始`
+	msg := (gmPar("同时发言", byName["A"], byName["B"]) + " 开始")
 	res := runGroupTurnForTest(t, o, project, msg, nil)
 
 	if res.CancelReason != "" || res.Err != "" {
@@ -183,7 +183,7 @@ func TestGroupStop_StoppedMemberCursorNotAdvanced(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `">逐个</clawbench-mention> 开始`
+	msg := (gm("逐个", byName["A"], byName["B"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if after := GetMemberCursor(byName["A"]); after != before {

@@ -1091,9 +1091,17 @@ func TestServeLiveShareNotesMinutes_WritesThreeArtifactsAndSummarisesTheProofrea
 		map[string]any{"token": room.Token(), "title": "周会"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
+	// The job writes the artifacts one after another: the revised transcript
+	// lands first, minutes.md only after the summarisation pass settles. Waiting
+	// on `note.Revised` alone returned while the minutes file was still being
+	// written (a Windows-only flake: slower disk, same race).
 	require.Eventually(t, func() bool {
 		note, ok, err := livenotes.GetLiveNote(room.Token())
-		return err == nil && ok && note.Revised != "" && note.Minutes != ""
+		if err != nil || !ok || note.Revised == "" {
+			return false
+		}
+		_, readErr := os.Stat(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "minutes.md"))
+		return readErr == nil && artifactSettled(t, room.Token(), livenotes.ArtifactMinutes)
 	}, 10*time.Second, 20*time.Millisecond, "background job must finish")
 
 	note, _, err := livenotes.GetLiveNote(room.Token())

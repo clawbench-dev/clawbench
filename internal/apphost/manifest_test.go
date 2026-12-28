@@ -817,7 +817,7 @@ func TestManifestWorkflowsValidation(t *testing.T) {
 		return AppWorkflow{
 			ID:    "weekly-report",
 			Name:  "周报整理",
-			Graph: json.RawMessage(`{"version":1,"nodes":[{"id":"n1","type":"script","script":"echo hi"}],"edges":[]}`),
+			Graph: json.RawMessage(`{"version":1,"nodes":[{"id":"n1","type":"agent","agentId":"a1","prompt":"hi"}],"edges":[]}`),
 		}
 	}
 

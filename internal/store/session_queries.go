@@ -486,9 +486,14 @@ func GetUnindexedMessages(limit int) ([]UnindexedMessage, error) {
 		   FROM chat_history h
 		   LEFT JOIN projects p ON p.id = h.project_id
 		   LEFT JOIN chat_sessions s ON s.id = h.session_id
-		  WHERE h.indexed = 0 AND h.streaming = 0 AND COALESCE(s.session_type, '') != ?
+		  WHERE h.indexed = 0 AND h.streaming = 0
+		    -- 只索引用户可见的会话：群成员行与工作流节点会话是内部连接绑定行
+		    -- （节点会话现在自己存消息，不排除就会被当成一条普通对话索引进知识库，
+		    -- 而它在会话列表里根本看不见）。LEFT JOIN 的 NULL（孤儿行）照旧放行，
+		    -- 用 COALESCE 把未知类型当成可见。
+		    AND COALESCE(s.session_type, '') IN (`+VisibleSessionTypeInClause+`, '')
 		  ORDER BY h.created_at DESC LIMIT ?`,
-		SessionTypeDelegateMember, limit,
+		limit,
 	)
 	if err != nil {
 		return nil, err

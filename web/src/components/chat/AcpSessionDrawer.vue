@@ -105,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, toRef } from 'vue'
+import { ref, watch, computed, toRef, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Eye, EyeOff, Import as ImportIcon } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -317,10 +317,39 @@ const { arm: setupObserver, disarm: teardownObserver } = useInfiniteScroll({
   onLoad: () => loadMore(),
 })
 
-watch(sentinelRef, (el) => {
-  if (el) setupObserver()
-  else teardownObserver()
-})
+// The sentinel disarms itself on every trigger (see useInfiniteScroll), so it
+// must be re-armed after each page or the list only ever paginates ONCE: the
+// sentinel node lives in the `v-else` branch and is reused, so `sentinelRef`
+// is assigned a single time (going from "no rows" to "rows") and a page
+// appended via `acpSessions.value.push(...)` never touches it.
+//
+// Re-arm on list length / cursor changes, and on a page finishing
+// (`acpSessionsLoading` back to false). The key guard: a page that produced
+// neither new rows nor a new cursor (a failed request, or an empty last page)
+// must NOT re-arm — the sentinel is still in view, so arm() would report it
+// intersecting right away and fire loadMore again in a loop.
+let armedEl: HTMLElement | null = null
+let armedKey = ''
+watch(
+  () => [sentinelRef.value, acpSessions.value.length, nextCursor.value, acpSessionsLoading.value] as const,
+  ([el, len, cursor, loading]) => {
+    if (!el) {
+      armedEl = null
+      armedKey = ''
+      teardownObserver()
+      return
+    }
+    // Wait for an in-flight page to settle before arming: arming while
+    // loading is true would make the observer's first (intersecting) report be
+    // ignored by canLoad, and the observer would then never fire again.
+    if (loading) return
+    const key = `${len}|${cursor ?? ''}`
+    if (el === armedEl && key === armedKey) return
+    armedEl = el
+    armedKey = key
+    nextTick(setupObserver)
+  },
+)
 </script>
 
 <style scoped>

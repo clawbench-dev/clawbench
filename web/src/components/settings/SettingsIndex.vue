@@ -194,6 +194,7 @@ const CATEGORY_FEATURE: Record<string, FeatureFlagKey> = {
   terminal: 'terminal.enabled',
   kb: 'kb.enabled',
   tasks: 'tasks.enabled',
+  todo: 'todo.enabled',
   share: 'share.enabled',
   mail: 'mail.enabled',
   webdav: 'webdav.enabled',

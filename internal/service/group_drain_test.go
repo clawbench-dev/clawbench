@@ -53,7 +53,7 @@ func TestRunGroupTurnDrain_DoesNotTouchRunningFlag(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 			return groupMemberResult{}
 		}
 		return groupMemberResult{}
@@ -86,7 +86,7 @@ func TestRunGroupTurnDrain_DoesNotDuplicateUserMessage(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 			return groupMemberResult{}
 		}
 		return groupMemberResult{}
@@ -365,7 +365,7 @@ func TestRunGroupDrainLoop_InterruptRunsQueuedMessageNext(t *testing.T) {
 		// The queued message's own turn: end cleanly.
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				assistantText("<clawbench-group-end/> 结束"), nil, false, "", hostID)
+				assistantText(gEnd+" 结束"), nil, false, "", hostID)
 		}
 		return groupMemberResult{}
 	}
@@ -472,8 +472,8 @@ func TestRunGroupDrainLoop_RunsRealOrchestration(t *testing.T) {
 	// orchestrator's real routing loop decided on.
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A"> 请 A 表态</clawbench-mention>`,
-			`充分了。<clawbench-group-end/> 结论：同意。`,
+			gm(" 请 A 表态", "A"),
+			"充分了。" + gEnd + " 结论：同意。",
 		},
 		mA: {"A 的观点"},
 	}
@@ -541,8 +541,8 @@ func TestGroupTurn_ClawbenchCommandInjectsFirstHostPromptOnly(t *testing.T) {
 	var prompts []seen
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A"> 请表态</clawbench-mention>`,
-			`<clawbench-group-end/> 结束`,
+			gm(" 请表态", "A"),
+			gEnd + " 结束",
 		},
 		mA: {"A 的观点"},
 	}
@@ -618,7 +618,7 @@ func TestGroupTurn_NonCommandDoesNotInject(t *testing.T) {
 		if turn.MemberRowID == hostID {
 			hostPrompts = append(hostPrompts, turn.Prompt)
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 		}
 		return groupMemberResult{}
 	}
@@ -651,7 +651,7 @@ func TestGroupTurn_NilRendererDoesNotPanic(t *testing.T) {
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		if turn.MemberRowID == hostID {
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 		}
 		return groupMemberResult{}
 	}
@@ -683,7 +683,7 @@ func TestGroupTurn_CommandRenderErrorSkipsInjection(t *testing.T) {
 		if turn.MemberRowID == hostID {
 			hostRan = true
 			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"`+"<clawbench-group-end/> 结束"+`"}]}`, nil, false, "", hostID)
+				`{"blocks":[{"type":"text","text":"`+gEnd+" 结束"+`"}]}`, nil, false, "", hostID)
 		}
 		return groupMemberResult{}
 	}

@@ -18,6 +18,7 @@
       :is-git="isGit"
       :has-more="hasMore"
       :loading-more="loadingMore"
+      :load-more-error="loadMoreError"
       :search-loading="searchLoading"
       :loading="false"
       :error="''"
@@ -37,6 +38,7 @@
       @select="onCommitSelect"
       @search="onSearch"
       @load-more="loadMoreCommits"
+      @retry-load-more="retryLoadMore"
       @refresh="onRefreshAll"
       @fetch="onFetch"
       @manage="navigateToManage"
@@ -291,6 +293,7 @@ import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { gitFetch, createSeqGuard } from '@/utils/gitApi'
 import { useToast } from '@/composables/useToast'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
@@ -616,14 +619,14 @@ async function goToCommit(sha, filePath = '') {
 }
 
 const {
-  loading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,
+  loading, error, commits, hasMore, searchLoading, loadingMore, loadMoreError, isGit, untracked,
   currentView, selectedSHA, filesLoading, filesRefreshing, files, mergeGroups,
   selectedFilePath, diffState, hasLoadedMore, refreshHint,
   commitListRef,
   selectedCommit, isWorkingTree, mode, stagedFiles, unstagedFiles,
   hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
   fileTypeLabel, badgeClass, resetListState,
-  loadProjectHistory, loadFileHistory, loadMoreCommits, onSearch, onRefresh,
+  loadProjectHistory, loadFileHistory, loadMoreCommits, retryLoadMore, onSearch, onRefresh,
   loadDiff, onFilesRefresh,
   reloadPreservingDrillDown,
   onCommitSelect, drillBack, drillToFile, navigateToCommit,
@@ -828,6 +831,17 @@ watch(() => props.active, async (nowActive) => {
     }
   }
   lastGitState.value = { ...cur }
+})
+
+// 页签开着时一轮 AI 结束可能改了 git 状态（AI 用工具提交/切分支/改文件）：重取。
+// 已经加载了更多页时只提示、不自动重拉，和切回页签时的口径一致。
+useDataRefresh(['project'], () => {
+  if (!props.active || props.mode !== 'project') return
+  if (hasLoadedMore.value) {
+    refreshHint.value = true
+    return
+  }
+  void reloadPreservingDrillDown()
 })
 
 onMounted(async () => {

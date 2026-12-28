@@ -106,9 +106,9 @@ Rules:
 // fork/rewind cannot drift apart in how they trim and prioritize history.
 //
 // A GROUP session takes the group renderer: its timeline rows are speaker-
-// attributed and carry the group protocol tags, so the single-chat renderer
+// attributed and carry the group protocol blocks, so the single-chat renderer
 // would hand the model a nameless "User/Assistant" transcript with raw
-// <clawbench-mention> tags in it. The group renderer also drops private notes,
+// group-mention blocks in it. The group renderer also drops private notes,
 // which is the "filter by member permission" half of the /btw contract.
 //
 // Unlike the fork paths it INCLUDES the in-flight reply (IncludeStreaming): the

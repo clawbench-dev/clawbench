@@ -2,6 +2,8 @@ package ws
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -104,7 +106,6 @@ func TestStreamHub_Emit_UserMessage_WriteAhead(t *testing.T) {
 			MessageID: 42,
 			Content:   "hello",
 			QueueID:   "q-1",
-			Source:    "delegate",
 		},
 	})
 
@@ -120,11 +121,6 @@ func TestStreamHub_Emit_UserMessage_WriteAhead(t *testing.T) {
 	require.True(t, ok, "expected ChatStreamData")
 	assert.Equal(t, "session1", data.SessionID)
 	assert.Equal(t, "user_message", data.EventType)
-	assert.Equal(t, "delegate", data.Payload.(map[string]any)["source"])
-
-	// Reconnecting with the same client ID replays the original broadcast.
-	reconnected := mgr.Subscribe(nil, &writeMu, "client1", "")
-	assert.Equal(t, []ServerMessage{msg}, reconnected.GetBufferedEvents())
 }
 
 func TestStreamHub_Emit_NonUserMessage_NoWriteAhead(t *testing.T) {
@@ -164,7 +160,6 @@ func TestStreamHub_Emit_UserMessage_NoSubscribers_StillStored(t *testing.T) {
 		UserMessage: &ai.UserMessageData{
 			MessageID: 7,
 			Content:   "offline",
-			Source:    "delegate",
 		},
 	})
 
@@ -177,7 +172,6 @@ func TestStreamHub_Emit_UserMessage_NoSubscribers_StillStored(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "user_message", data.EventType)
 	assert.Equal(t, "session1", data.SessionID)
-	assert.Equal(t, "delegate", data.Payload.(map[string]any)["source"])
 }
 
 func TestStreamHub_Emit_UserMessage_NilPayload_NoWriteAhead(t *testing.T) {
@@ -990,25 +984,26 @@ func TestAttachToolMeta_NilMetaDirect(t *testing.T) {
 
 // --- userMessagePayload ---
 
-func TestStreamEventToPayload_MessageSource(t *testing.T) {
-	for _, source := range []string{"delegate", "scheduled", ""} {
-		for _, event := range []ai.StreamEvent{
-			{Type: "user_message", UserMessage: &ai.UserMessageData{MessageID: 42, Content: "same text", Source: source}},
-			{Type: "queue_added", QueueAdded: &ai.QueueAddedData{QueueID: "q-1", Text: "same text", Source: source}},
-		} {
-			payload, ok := StreamEventToPayload(event).(map[string]any)
-			require.True(t, ok, event.Type)
-			if source == "" {
-				assert.NotContains(t, payload, "source", event.Type)
-			} else {
-				assert.Equal(t, source, payload["source"], event.Type)
-			}
-		}
-	}
+// userMessageWire marshals the payload the way the WS writer does and decodes
+// it back, so the assertions read the shape that actually leaves the server
+// (JSON tags included) rather than Go field names.
+func userMessageWire(t *testing.T, event ai.StreamEvent) map[string]any {
+	t.Helper()
+	return wirePayload(t, StreamEventToPayload(event))
+}
+
+// wirePayload JSON-round-trips any payload, which is what a WS client sees.
+func wirePayload(t *testing.T, payload any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	return m
 }
 
 func TestStreamEventToPayload_UserMessage(t *testing.T) {
-	payload := StreamEventToPayload(ai.StreamEvent{
+	m := userMessageWire(t, ai.StreamEvent{
 		Type: "user_message",
 		UserMessage: &ai.UserMessageData{
 			MessageID: 42,
@@ -1016,17 +1011,15 @@ func TestStreamEventToPayload_UserMessage(t *testing.T) {
 			Files:     []model.FileEntry{{Path: "/tmp/a.go", IsDir: false}},
 		},
 	})
-	m, ok := payload.(map[string]any)
-	assert.True(t, ok)
-	assert.Equal(t, int64(42), m["messageId"])
+	assert.EqualValues(t, 42, m["messageId"])
 	assert.Equal(t, "hello from phone", m["content"])
-	files, _ := m["files"].([]model.FileEntry)
-	assert.Len(t, files, 1)
-	assert.Equal(t, "/tmp/a.go", files[0].Path)
+	files, _ := m["files"].([]any)
+	require.Len(t, files, 1)
+	assert.Equal(t, "/tmp/a.go", files[0].(map[string]any)["path"])
 }
 
 func TestStreamEventToPayload_UserMessage_NoFiles(t *testing.T) {
-	payload := StreamEventToPayload(ai.StreamEvent{
+	m := userMessageWire(t, ai.StreamEvent{
 		Type: "user_message",
 		UserMessage: &ai.UserMessageData{
 			MessageID:      10,
@@ -1035,9 +1028,7 @@ func TestStreamEventToPayload_UserMessage_NoFiles(t *testing.T) {
 			QueueID:        "pending-123",
 		},
 	})
-	m, ok := payload.(map[string]any)
-	assert.True(t, ok)
-	assert.Equal(t, int64(10), m["messageId"])
+	assert.EqualValues(t, 10, m["messageId"])
 	assert.Equal(t, "simple text", m["content"])
 	assert.Equal(t, "client-abc", m["senderClientId"])
 	assert.Equal(t, "pending-123", m["queueId"])
@@ -1048,12 +1039,9 @@ func TestStreamEventToPayload_UserMessage_NoFiles(t *testing.T) {
 }
 
 // TestStreamEventToPayload_UserMessage_Injected pins the flag that drives the
-// LIVE "回复已并入上一轮" hint. It must survive the payload builder — the builder
-// constructs the map field-by-field, so an unlisted field is silently dropped
-// and the hint would only appear after a reload (which reads chat_history
-// directly). A normal message must NOT carry the key.
+// LIVE "回复已并入上一轮" hint. A normal message must NOT carry the key.
 func TestStreamEventToPayload_UserMessage_Injected(t *testing.T) {
-	payload := StreamEventToPayload(ai.StreamEvent{
+	m := userMessageWire(t, ai.StreamEvent{
 		Type: "user_message",
 		UserMessage: &ai.UserMessageData{
 			MessageID: 7,
@@ -1061,19 +1049,53 @@ func TestStreamEventToPayload_UserMessage_Injected(t *testing.T) {
 			Injected:  true,
 		},
 	})
-	m, ok := payload.(map[string]any)
-	assert.True(t, ok)
 	assert.Equal(t, true, m["injected"],
 		"an injected user_message must carry injected=true on the wire")
 
-	normal := StreamEventToPayload(ai.StreamEvent{
+	nm := userMessageWire(t, ai.StreamEvent{
 		Type:        "user_message",
 		UserMessage: &ai.UserMessageData{MessageID: 8, Content: "normal"},
 	})
-	nm, ok := normal.(map[string]any)
-	assert.True(t, ok)
 	_, hasInjected := nm["injected"]
 	assert.False(t, hasInjected, "a normal user_message must omit injected")
+}
+
+// TestStreamEventToPayload_UserMessage_CarriesEveryField is the guard against
+// the field-by-field drift that broke the live bubble twice: a field added to
+// UserMessageData (or set by a producer like a workflow node prompt's Source)
+// that the payload builder does not list is silently dropped from the LIVE
+// frame while the DB row keeps it — the message then renders one way while
+// streaming and another after a reload.
+//
+// The payload IS the struct (its JSON tags are the wire shape), so every
+// exported field must appear under its tag name; this test fails the moment a
+// new field is added without a JSON tag or a builder stops returning the struct.
+func TestStreamEventToPayload_UserMessage_CarriesEveryField(t *testing.T) {
+	q := &ai.UserMessageData{
+		MessageID:      42,
+		Content:        "prompt",
+		Files:          []model.FileEntry{{Path: "/tmp/a.go"}},
+		SenderClientID: "client-1",
+		QueueID:        "q-1",
+		Injected:       true,
+		Source:         "workflow_prompt",
+		SpeakerID:      "node-sess-1",
+		SessionID:      "node-sess-1",
+	}
+	m := userMessageWire(t, ai.StreamEvent{Type: "user_message", UserMessage: q})
+
+	typ := reflect.TypeOf(*q)
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		tag := strings.Split(f.Tag.Get("json"), ",")[0]
+		require.NotEmpty(t, tag, "field %s needs a json tag: it is the wire key", f.Name)
+		require.NotEqual(t, "-", tag, "field %s is excluded from the wire", f.Name)
+		_, present := m[tag]
+		assert.Truef(t, present, "field %s (json %q) is missing from the user_message payload", f.Name, tag)
+	}
+	assert.Equal(t, "workflow_prompt", m["source"], "the source tag must reach the live bubble")
+	assert.Equal(t, "node-sess-1", m["speakerId"], "the speaker must reach the live node view")
+	assert.Equal(t, "node-sess-1", m["sessionId"])
 }
 
 // TestStreamEventToPayload_QueueAdded covers the event that replaced the old
@@ -1089,12 +1111,11 @@ func TestStreamEventToPayload_QueueAdded(t *testing.T) {
 			Files:   []model.FileEntry{{Path: "/tmp/a.go"}},
 		},
 	})
-	m, ok := payload.(map[string]any)
-	assert.True(t, ok)
+	m := wirePayload(t, payload)
 	assert.Equal(t, "pending-456", m["queueId"])
 	assert.Equal(t, "enqueued message", m["text"])
-	files, _ := m["files"].([]model.FileEntry)
-	assert.Len(t, files, 1)
+	files, _ := m["files"].([]any)
+	require.Len(t, files, 1)
 	_, hasMessageID := m["messageId"]
 	assert.False(t, hasMessageID, "a queued message has no chat_history row yet")
 }
@@ -1402,7 +1423,8 @@ func TestStreamStartPayloadCarriesSpeaker(t *testing.T) {
 
 // TestQueueAddedPayload covers the enqueue announcement: it carries the queue
 // panel data and, when present, the sender id so the sending device skips its
-// own echo.
+// own echo. The payload IS the QueueAddedData struct (its JSON tags are the
+// wire shape), so a field added to it travels without touching this builder.
 func TestQueueAddedPayload(t *testing.T) {
 	assert.Nil(t, queueAddedPayload(ai.StreamEvent{}))
 
@@ -1411,13 +1433,14 @@ func TestQueueAddedPayload(t *testing.T) {
 			QueueID:        "q-1",
 			Text:           "hello",
 			SenderClientID: "client-a",
+			Source:         "scheduled",
 		},
 	})
-	assert.Equal(t, map[string]any{
-		"queueId":        "q-1",
-		"text":           "hello",
-		"senderClientId": "client-a",
-	}, payload)
+	m := wirePayload(t, payload)
+	assert.Equal(t, "q-1", m["queueId"])
+	assert.Equal(t, "hello", m["text"])
+	assert.Equal(t, "client-a", m["senderClientId"])
+	assert.Equal(t, "scheduled", m["source"], "the source tag must reach the queue panel")
 }
 
 // --- subscribe-time live-run recovery ---
@@ -1436,7 +1459,7 @@ func TestStreamHub_EmitLiveRunState_QuestionBeforeStreamStart(t *testing.T) {
 	hub.Subscribe("client-late", "session-live")
 
 	hub.SetStreamStateLookupFunc(func(sessionID string) []LiveStreamState {
-		return []LiveStreamState{{MessageID: 51660, QuestionID: 51659, QuestionContent: "hello from dingtalk"}}
+		return []LiveStreamState{{MessageID: 51660, Question: &ai.UserMessageData{MessageID: 51659, Content: "hello from dingtalk"}}}
 	})
 
 	hub.EmitLiveRunStateToClient("client-late", "session-live")
@@ -1448,10 +1471,9 @@ func TestStreamHub_EmitLiveRunState_QuestionBeforeStreamStart(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "user_message", first.EventType,
 		"the question must be emitted BEFORE stream_start, or the reply has no bubble to sit under")
-	firstPayload := first.Payload.(map[string]any)
-	assert.Equal(t, int64(51659), firstPayload["messageId"])
+	firstPayload := wirePayload(t, first.Payload)
+	assert.EqualValues(t, 51659, firstPayload["messageId"])
 	assert.Equal(t, "hello from dingtalk", firstPayload["content"])
-	assert.NotContains(t, firstPayload, "source")
 
 	second, ok := buffered[1].Data.(ChatStreamData)
 	require.True(t, ok)
@@ -1511,7 +1533,7 @@ func TestStreamHub_EmitLiveRunState_CarriesSpeaker(t *testing.T) {
 	hub.Subscribe("client-group", "session-group")
 
 	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
-		return []LiveStreamState{{MessageID: 700, QuestionID: 699, QuestionContent: "question", SpeakerID: "member-row-1"}}
+		return []LiveStreamState{{MessageID: 700, Question: &ai.UserMessageData{MessageID: 699, Content: "question"}, SpeakerID: "member-row-1"}}
 	})
 
 	hub.EmitLiveRunStateToClient("client-group", "session-group")
@@ -1536,7 +1558,7 @@ func TestStreamHub_EmitLiveRunState_NoSpeakerOmitsKey(t *testing.T) {
 	hub.Subscribe("client-solo", "session-solo")
 
 	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
-		return []LiveStreamState{{MessageID: 701, QuestionID: 700, QuestionContent: "question"}}
+		return []LiveStreamState{{MessageID: 701, Question: &ai.UserMessageData{MessageID: 700, Content: "question"}}}
 	})
 
 	hub.EmitLiveRunStateToClient("client-solo", "session-solo")
@@ -1570,10 +1592,12 @@ func TestStreamHub_EmitLiveRunState_CarriesQuestionFiles(t *testing.T) {
 	files := []model.FileEntry{{Path: "/proj/.clawbench/uploads/image_25.png"}}
 	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
 		return []LiveStreamState{{
-			MessageID:       51660,
-			QuestionID:      51659,
-			QuestionContent: "这个显示异常",
-			QuestionFiles:   files,
+			MessageID: 51660,
+			Question: &ai.UserMessageData{
+				MessageID: 51659,
+				Content:   "这个显示异常",
+				Files:     files,
+			},
 		}}
 	})
 
@@ -1584,11 +1608,50 @@ func TestStreamHub_EmitLiveRunState_CarriesQuestionFiles(t *testing.T) {
 
 	question := buffered[0].Data.(ChatStreamData)
 	require.Equal(t, "user_message", question.EventType)
-	payload := question.Payload.(map[string]any)
-	assert.Equal(t, int64(51659), payload["messageId"])
+	payload := wirePayload(t, question.Payload)
+	assert.EqualValues(t, 51659, payload["messageId"])
 	assert.Equal(t, "这个显示异常", payload["content"])
-	assert.Equal(t, files, payload["files"],
+	gotFiles, _ := payload["files"].([]any)
+	require.Len(t, gotFiles, 1,
 		"the recovery user_message must carry the question's attachments, or a queued image message loses them for good")
+	assert.Equal(t, "/proj/.clawbench/uploads/image_25.png", gotFiles[0].(map[string]any)["path"])
+}
+
+// TestStreamHub_EmitLiveRunState_CarriesQuestionFields is the recovery half of
+// the drift guard: the subscribe-time copy must carry every field the live
+// broadcast would have (source, speakerId, sessionId, injected), because the
+// question bubble a late subscriber sees comes ONLY from this payload.
+func TestStreamHub_EmitLiveRunState_CarriesQuestionFields(t *testing.T) {
+	mgr, hub := newTestStreamHub()
+
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "client-fields", "")
+	hub.Subscribe("client-fields", "session-fields")
+
+	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
+		return []LiveStreamState{{
+			MessageID: 900,
+			Question: &ai.UserMessageData{
+				MessageID: 899,
+				Content:   "这一步的提示词",
+				Source:    "workflow_prompt",
+				SpeakerID: "node-sess-1",
+				SessionID: "node-sess-1",
+				Injected:  true,
+			},
+		}}
+	})
+
+	hub.EmitLiveRunStateToClient("client-fields", "session-fields")
+
+	question := sub.GetBufferedEvents()[0].Data.(ChatStreamData)
+	require.Equal(t, "user_message", question.EventType)
+	payload := wirePayload(t, question.Payload)
+	assert.Equal(t, "workflow_prompt", payload["source"],
+		"the recovered question must keep its source tag, or it renders as a plain user bubble")
+	assert.Equal(t, "node-sess-1", payload["speakerId"])
+	assert.Equal(t, "node-sess-1", payload["sessionId"])
+	assert.Equal(t, true, payload["injected"])
 }
 
 // TestStreamHub_EmitLiveRunState_NoQuestionFilesOmitsKey keeps the payload shape
@@ -1602,12 +1665,12 @@ func TestStreamHub_EmitLiveRunState_NoQuestionFilesOmitsKey(t *testing.T) {
 	hub.Subscribe("client-plain", "session-plain")
 
 	hub.SetStreamStateLookupFunc(func(string) []LiveStreamState {
-		return []LiveStreamState{{MessageID: 10, QuestionID: 9, QuestionContent: "plain question"}}
+		return []LiveStreamState{{MessageID: 10, Question: &ai.UserMessageData{MessageID: 9, Content: "plain question"}}}
 	})
 
 	hub.EmitLiveRunStateToClient("client-plain", "session-plain")
 
-	payload := sub.GetBufferedEvents()[0].Data.(ChatStreamData).Payload.(map[string]any)
+	payload := wirePayload(t, sub.GetBufferedEvents()[0].Data.(ChatStreamData).Payload)
 	_, has := payload["files"]
 	assert.False(t, has, "an attachment-less question must omit the key entirely")
 }

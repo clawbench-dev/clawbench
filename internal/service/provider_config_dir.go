@@ -13,7 +13,7 @@ import (
 
 // Per-agent config directories.
 //
-// A backend with a relocatable config directory (kimi's KIMI_SHARE_DIR, pi's
+// A backend with a relocatable config directory (Kimi Code's KIMI_CODE_HOME, pi's
 // PI_CODING_AGENT_DIR, codebuddy's CODEBUDDY_CONFIG_DIR) gets one private
 // directory per agent under ClawBench's data dir. ClawBench writes only the one
 // file it owns inside that directory; every other entry is symlinked back to

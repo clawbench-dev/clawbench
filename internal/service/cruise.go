@@ -23,7 +23,7 @@ import (
 //     prompt, see BuildChatRequest);
 //   - every turn after that is a hidden confirmation round (the confirmation
 //     prompt is prepended to the prompt, never persisted);
-//   - a CONFIRMATION round that emits <clawbench-goal-satisfied/> ends the run
+//   - a CONFIRMATION round that emits the goal-satisfied block ends the run
 //     (the STRICT rule: an ordinary reply's tag does NOT end it — see below);
 //   - the confirmation-round count is bounded by the existing global
 //     chat.group_max_speeches cap, so a model that never confirms cannot spin
@@ -59,7 +59,7 @@ type CruiseRunnerConfig struct {
 // confirmation round's result and ok=true to continue the loop, or ok=false to
 // stop (the caller then runs its normal terminal handling on prev).
 //
-// The strict rule: only a CONFIRMATION round's <clawbench-goal-satisfied/>
+// The strict rule: only a CONFIRMATION round's the goal-satisfied block
 // counts. A tag in the user's own turn (attempt == 1) is ignored — letting the
 // model end the run by its own say-so is exactly the premature wrap-up cruise
 // exists to prevent. So the runner NEVER stops on attempt == 1; it always runs
@@ -119,6 +119,82 @@ func NewCruiseRunner(cfg CruiseRunnerConfig) func(attempt int, prev DrainResult)
 
 		return cfg.RunTurn(BuildCruiseSingleConfirmPrompt()), true
 	}
+}
+
+// UnattendedNoAskNote is the shared "nobody can answer — do not ask" instruction
+// appended/prepended to a turn's prompt whenever the run is unattended (a
+// scheduled task execution, or a workflow run in unattended mode). It rides the
+// prompt (transient) rather than the system prompt for the same reason the
+// cruise addendum does: a resumed CLI may not re-send the system prompt.
+const UnattendedNoAskNote = "当前是无人值守模式，没有人能回答你的问题。" +
+	"请不要向用户提问（不要写 ask 卡片块），信息不足就按最合理的假设继续，" +
+	"并在产出里说明你选了什么、为什么。"
+
+// UnattendedNudge is the follow-up sent when the model wrote an ask card anyway
+// in a context where nobody can answer (unattended run, or a workflow node whose
+// 「允许提问」 switch is off). It tells the model to decide on its own and carry on.
+const UnattendedNudge = "当前是无人值守模式，没有人能回答你的问题。" +
+	"请不要向用户提问、不要等待确认，按最合理的假设直接继续完成任务，并在产出里说明你的假设。"
+
+// SessionIsUnattended reports whether the session is running unattended right
+// now: the "needs confirm" MCP gate asks this before popping a confirmation
+// card, because nobody is watching an unattended run.
+//
+// Three ways a session is unattended:
+//   - single chat / group chat: the session's cruise switch (context_state);
+//   - a scheduled task execution: any running AI-phase task execution on the
+//     session (the scheduler owns that state);
+//   - a workflow node session: its run is in unattended mode.
+//
+// Hidden connection-binding rows (group members, workflow node rows) are mapped
+// to the timeline the user is looking at first, so the caller can pass whatever
+// session id the MCP request was attributed to.
+func SessionIsUnattended(sessionID string) bool {
+	if sessionID == "" || !store.ReadDBReady() {
+		return false
+	}
+	// A member row / node row is an internal binding: the switch (or run) lives
+	// on the timeline row it belongs to.
+	sessionID = ResolveTimelineSessionID(sessionID)
+	if GetSessionCruise(sessionID) {
+		return true
+	}
+	if workflowRunIsUnattended(sessionID) {
+		return true
+	}
+	return scheduledExecutionRunning(sessionID)
+}
+
+// workflowRunIsUnattended reports whether sessionID is the run session of a
+// workflow run that is in unattended mode.
+func workflowRunIsUnattended(runSessionID string) bool {
+	var unattended int
+	err := store.ReadDB().QueryRow(
+		`SELECT unattended FROM workflow_runs WHERE session_id = ? LIMIT 1`, runSessionID,
+	).Scan(&unattended)
+	return err == nil && unattended == 1
+}
+
+// scheduledExecutionRunning reports whether a scheduled task is currently
+// running an AI turn on this session. A task run is unattended by definition:
+// nobody is waiting to approve anything.
+func scheduledExecutionRunning(sessionID string) bool {
+	if GlobalScheduler == nil {
+		return false
+	}
+	found := false
+	GlobalScheduler.runningExecutions.Range(func(_, value any) bool {
+		exec, ok := value.(*RunningExecution)
+		if !ok || exec == nil || exec.Phase != RunningPhaseAI {
+			return true
+		}
+		if exec.ID == sessionID {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // DisarmCruiseOnRunEnd turns a session's auto-cruise switch back OFF when the

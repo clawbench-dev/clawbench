@@ -1,6 +1,9 @@
 package ai
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // 会话事件序列号。
 //
@@ -30,9 +33,12 @@ const (
 
 // streamSeqCounter 是全局单调计数器，取模后作为会话内序号；
 // adoptedSeqCounter 给外接会话单独计数。
+//
+// 两个都走原子操作：并行节点（同一个运行里多条会话同时在跑）会从各自的
+// 协程同时调用 NumberStreamEventForSession，普通 `++` 在 -race 下是数据竞态。
 var (
-	streamSeqCounter  int64
-	adoptedSeqCounter int64
+	streamSeqCounter  atomic.Int64
+	adoptedSeqCounter atomic.Int64
 )
 
 // stableSessionHash 把任意会话 id 映射到 [0, 2^24)。
@@ -63,14 +69,13 @@ func StreamSeqSessionLast(sessionID string) int64 {
 
 // NumberStreamEventForSession 给事件盖上本会话的下一个流内序号。
 func NumberStreamEventForSession(event *StreamEvent, sessionID string) {
-	streamSeqCounter++
-	event.StreamSeq = StreamSessionBase(sessionID) + 1 + streamSeqCounter%streamSeqLaneSpan
+	n := streamSeqCounter.Add(1)
+	event.StreamSeq = StreamSessionBase(sessionID) + 1 + n%streamSeqLaneSpan
 }
 
 // NumberAdoptedStreamEvent 给 agent 自发起回合的事件盖号（排在流内序号之后）。
 func NumberAdoptedStreamEvent(event *StreamEvent) {
-	adoptedSeqCounter++
-	event.StreamSeq = streamSeqAdoptedStart + adoptedSeqCounter
+	event.StreamSeq = streamSeqAdoptedStart + adoptedSeqCounter.Add(1)
 }
 
 // thinkingCloseState tracks, per parent, whether the reasoning that preceded the

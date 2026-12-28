@@ -24,6 +24,9 @@ type chatRequestOptions struct {
 	// turnFiles are this turn's attachments. Only the built-in backend reads
 	// them, and only to send an attached picture as a picture.
 	turnFiles []model.FileEntry
+	// unattended marks this turn as an unattended execution (a scheduled task
+	// run): prepend UnattendedNoAskNote to the prompt. See WithUnattendedPrompt.
+	unattended bool
 }
 
 // WithCurrentMessageID tells BuildChatRequest which persisted row is this
@@ -52,6 +55,16 @@ func WithCurrentMessageID(id int64) ChatRequestOption {
 // same paths in the prompt and reads them itself.
 func WithTurnFiles(files []model.FileEntry) ChatRequestOption {
 	return func(o *chatRequestOptions) { o.turnFiles = files }
+}
+
+// WithUnattendedPrompt tells BuildChatRequest this turn is an unattended
+// execution (scheduled task): prepend UnattendedNoAskNote to the prompt.
+//
+// The scheduled-task path is unattended by definition, so the model is told
+// not to ask the user and to decide on its own. Same position and transient
+// nature as the cruise addendum: it rides the prompt, never the persisted row.
+func WithUnattendedPrompt() ChatRequestOption {
+	return func(o *chatRequestOptions) { o.unattended = true }
 }
 
 // chat_request.go holds the ONE implementation of "turn a user message into an
@@ -100,7 +113,7 @@ func withTurnAddendum(prompt, sessionID string) string {
 // agent default.
 //
 //nolint:gocyclo // request assembly: every branch is a distinct compatibility rule
-func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest {
+func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest { //nolint:gocognit // 逐项装配请求字段，拆开只会多传一堆参数
 	agentID = ResolveAgentID(sessionID, agentID)
 
 	// An explicit per-request pick always describes the model being sent right
@@ -201,6 +214,14 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 			forkContext = BuildForkContext(sessionID)
 			forkFallbackOnly = true
 		}
+	} else if pending, ok := storedForkBackground(sessionID); ok {
+		// The built-in backend replays the copied rows itself, so the legacy
+		// history-render path must stay off (it would arrive twice). But a
+		// background-only fork (group / workflow node source) copied NO rows —
+		// there is nothing to replay, and the stored background is the only
+		// context the model gets. Deliver it as its own user message (see
+		// buildHistoryReplay).
+		forkContext = pending
 	}
 	if forkContext != "" {
 		resume = forkResume
@@ -284,6 +305,20 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		opt(&reqOpts)
 	}
 
+	// Unattended execution (scheduled task): nobody can answer, so tell the
+	// model not to ask. Same transient-prompt mechanism as the cruise addendum.
+	if reqOpts.unattended && !ai.IsACPSlashCommand(prompt) && !strings.Contains(prompt, UnattendedNoAskNote) {
+		prompt = UnattendedNoAskNote + "\n\n" + prompt
+	}
+
+	// A forked session may carry a one-off note for its first turn (e.g. a
+	// workflow-node fork: "you are a plain conversation now, do not write
+	// handoff cards"). It rides the prompt transiently — never the persisted row
+	// — and is cleared after the first clean turn, like the fork background.
+	if note := GetForkNote(sessionID); note != "" && !ai.IsACPSlashCommand(prompt) && !strings.Contains(prompt, note) {
+		prompt = note + "\n\n" + prompt
+	}
+
 	prompt = prependCardNotices(prompt, sessionID)
 
 	req := ai.ChatRequest{
@@ -327,6 +362,12 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// nothing would be compacted. Flagging it here is what gives the
 		// built-in agent the same manual compaction the ACP agents have.
 		req.ForceCompact = ai.IsCompactCommand(prompt)
+		// "/compact keep the API notes": the trailing words focus the summary
+		// (pi's customInstructions). Without carrying them the user's words
+		// vanished — the built-in /compact turn runs no model call.
+		if req.ForceCompact {
+			req.CompactInstructions = ai.CompactCommandInstructions(prompt)
+		}
 		// With a known window the engine compacts, so replay everything and let
 		// the summary decide what leaves the context. Only an unknown window
 		// needs the local token budget as a last-resort guard.
@@ -458,12 +499,9 @@ func resolveConfigOptionPicks(sessionID, agentID, modelID string) map[string]str
 // it belongs to the previous model and its level may not even be offered by the
 // one now running (OpenCode rejects it with -32602).
 func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thinkingEffortModel, mode string, isACP bool) (systemPrompt, agentModel, effectiveThinkingEffort, effectiveMode string) {
-	effectiveThinkingEffort = thinkingEffort
-	effectiveMode = mode
-
 	agent := model.GetAgent(agentID)
 	if agent == nil {
-		return "", "", effectiveThinkingEffort, effectiveMode
+		return "", "", thinkingEffort, mode
 	}
 
 	systemPrompt = agent.RuntimeSystemPrompt
@@ -482,9 +520,26 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 	// The human user's identity (nickname + self-description). Appended last so
 	// the user's own text is never subject to the placeholder replacement above.
 	systemPrompt = AppendUserIdentitySection(systemPrompt)
+	agentModel, effectiveThinkingEffort, effectiveMode = resolveTurnSelection(
+		agent, isACP, modelOverride, thinkingEffort, thinkingEffortModel, mode)
+	return systemPrompt, agentModel, effectiveThinkingEffort, effectiveMode
+}
+
+// resolveTurnSelection picks the model / thinking effort / mode a turn runs
+// with, given the request's explicit overrides and the agent's defaults.
+//
+// It is the ONLY place that knows these rules, and it is shared by the two
+// callers that must agree: BuildChatRequest (what a turn actually runs) and
+// ResolveSessionTurnConfig (what the UI is told the session is on). The chip
+// and the turn disagreeing is a real defect class — the model chip said
+// "Default" while the turn ran the agent's default model, because only the
+// write path had the fallback.
+func resolveTurnSelection(agent *model.Agent, isACP bool, modelOverride, thinkingEffort, thinkingEffortModel, mode string) (agentModel, effectiveThinkingEffort, effectiveMode string) {
+	effectiveThinkingEffort = thinkingEffort
+	effectiveMode = mode
 	if modelOverride != "" {
 		agentModel = modelOverride
-	} else if !isACP || ai.HasConfirmedACPModels(agentID) {
+	} else if !isACP || ai.HasConfirmedACPModels(agent.ID) {
 		// No explicit choice. Fall back to the agent default — unless this is an
 		// ACP turn whose agent has not reported its models yet, in which case
 		// the default would come from the CLI list and is a guess. Leaving the
@@ -514,7 +569,53 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 	if effectiveMode == "" && agent.EffectiveModeID() != "" {
 		effectiveMode = agent.EffectiveModeID()
 	}
-	return systemPrompt, agentModel, effectiveThinkingEffort, effectiveMode
+	return agentModel, effectiveThinkingEffort, effectiveMode
+}
+
+// ResolveSessionTurnConfig returns the model / thinking effort / mode the
+// session's NEXT turn will run with — the same resolution BuildChatRequest
+// performs, without building a request.
+//
+// The read path needs it because the UI must name what is actually in use, not
+// what happens to be stored on the row. A session created without a model
+// (POST /api/ai/sessions, every group member row, every workflow node session)
+// stores an empty column and runs the agent's default model; a session with no
+// stored effort runs the agent's configured default level. Reporting the bare
+// column made the info bar say "Default" and hid the thinking-effort chip
+// entirely, while the turn was running a concrete model and level.
+//
+// The effort returned here is a DISPLAY value: it is deliberately NOT marked
+// as a user pick (that distinction is what keeps an agent-reported default from
+// sticking as the session's choice — issue #552).
+func ResolveSessionTurnConfig(sessionID, agentID string) (modelID, thinkingEffort, modeID string) {
+	agentID = ResolveAgentID(sessionID, agentID)
+	return ResolveSessionTurnConfigFrom(agentID, GetSessionModel(sessionID), GetContextState(sessionID))
+}
+
+// ResolveSessionTurnConfigFrom is ResolveSessionTurnConfig against state the
+// caller has ALREADY read off the session row (its model column and its parsed
+// context_state).
+//
+// The read path (sessionStateSnapshot) holds both, so this is the entry point
+// that keeps one resolution rule without re-reading the row several times per
+// request. The sources mirror applySessionOverrides exactly: the model column,
+// the session's explicit effort pick (with the model it was made under), and
+// the stored mode.
+func ResolveSessionTurnConfigFrom(agentID, storedModel string, ctxState *ContextState) (modelID, thinkingEffort, modeID string) {
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return "", "", ""
+	}
+	thinkingEffort, thinkingEffortModel := "", ""
+	if ctxState != nil && ctxState.ThinkingEffort != nil && ctxState.ThinkingEffort.UserPicked {
+		thinkingEffort = ctxState.ThinkingEffort.CurrentID
+		thinkingEffortModel = ctxState.ThinkingEffort.ModelID
+	}
+	storedMode := ""
+	if ctxState != nil && ctxState.Mode != nil {
+		storedMode = ctxState.Mode.CurrentModeID
+	}
+	return resolveTurnSelection(agent, agent.SupportsACP(), storedModel, thinkingEffort, thinkingEffortModel, storedMode)
 }
 
 // EffectiveThinkingEffortForModel resolves the agent's DEFAULT effort for the

@@ -1100,8 +1100,8 @@ func TestGetLastAssistantReply_AsksWithCardAndNoProse(t *testing.T) {
 }
 
 // A retired <clawbench-ask-question> tag left in an old message is ordinary
-// text now — it is NOT read as a card any more — while the reply text itself
-// still reaches /show.
+// text now — it is NOT read as a card — while the reply text itself still
+// reaches /show verbatim.
 func TestGetLastAssistantReply_LegacyTagIsPlainText(t *testing.T) {
 	teardown := setupTestDBForPushCommands(t)
 	defer teardown()

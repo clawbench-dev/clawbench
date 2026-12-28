@@ -1824,12 +1824,12 @@ func TestGetLiveRunStates_ResolvesQuestionByIdOrder(t *testing.T) {
 
 	states := service.GetLiveRunStates(sid)
 	require.Len(t, states, 1, "the streaming row must be reported")
-	msgID, qID, qContent, speaker := states[0].MessageID, states[0].QuestionID, states[0].QuestionContent, states[0].SpeakerID
+	msgID, q, speaker := states[0].MessageID, states[0].Question, states[0].SpeakerID
 	require.NotZero(t, msgID, "the streaming row must be reported")
-	require.NotZero(t, qID, "the question must be found by id order")
-	assert.Equal(t, "what is 2+2?", qContent)
+	require.NotNil(t, q, "the question must be found by id order")
+	assert.Equal(t, "what is 2+2?", q.Content)
 	assert.Equal(t, "", speaker, "an ordinary turn carries no group speaker")
-	assert.Less(t, qID, msgID, "the question must precede the reply it anchors")
+	assert.Less(t, q.MessageID, msgID, "the question must precede the reply it anchors")
 
 	// An idle session reports nothing: emitting a stream_start for it would open
 	// a phantom placeholder on the client. Release the runner too — otherwise
@@ -1949,8 +1949,9 @@ func TestGetLiveRunStates_ReturnsAllConcurrentStreams(t *testing.T) {
 	assert.Equal(t, "member-a", states[1].SpeakerID)
 	assert.Greater(t, states[0].MessageID, states[1].MessageID, "newest row first")
 	for _, st := range states {
-		assert.Equal(t, "q", st.QuestionContent, "each stream anchors to the shared question")
-		assert.NotZero(t, st.QuestionID)
+		require.NotNil(t, st.Question, "each stream anchors to the shared question")
+		assert.Equal(t, "q", st.Question.Content)
+		assert.NotZero(t, st.Question.MessageID)
 	}
 }
 
@@ -1985,9 +1986,47 @@ func TestGetLiveRunStates_CarriesQuestionFiles(t *testing.T) {
 
 	states := service.GetLiveRunStates(sid)
 	require.Len(t, states, 1)
-	require.Len(t, states[0].QuestionFiles, 1,
+	require.NotNil(t, states[0].Question)
+	require.Len(t, states[0].Question.Files, 1,
 		"the recovery question must carry the row's attachments")
-	assert.Equal(t, "/project/.clawbench/uploads/image_25.png", states[0].QuestionFiles[0].Path)
+	assert.Equal(t, "/project/.clawbench/uploads/image_25.png", states[0].Question.Files[0].Path)
+}
+
+// TestGetLiveRunStates_CarriesQuestionTags pins the question row's source /
+// agent_id / session_id on the recovery state. They ride the same
+// UserMessageData the live broadcast sends, so a workflow step prompt recovered
+// by a late subscriber still renders as the folded system row (and stays
+// attributed to its node session) instead of degrading to a plain user bubble
+// until a reload.
+func TestGetLiveRunStates_CarriesQuestionTags(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "codebuddy", "Node prompt")
+	pid := store.ProjectIDForTest(t, "/project")
+
+	_, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming, source, agent_id, injected) VALUES (?, 'workflow', ?, 'user', '这一步的提示词', 0, 'workflow_prompt', 'node-sess-1', 1)",
+		pid, sid,
+	)
+	require.NoError(t, err)
+	_, err = store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming) VALUES (?, 'workflow', ?, 'assistant', '', 1)",
+		pid, sid,
+	)
+	require.NoError(t, err)
+
+	if _, created := service.TryClaimSessionRun(sid); !created {
+		t.Fatal("setup: expected to win the claim")
+	}
+	t.Cleanup(func() { service.SetSessionRunning(sid, false, true) })
+
+	states := service.GetLiveRunStates(sid)
+	require.Len(t, states, 1)
+	q := states[0].Question
+	require.NotNil(t, q)
+	assert.Equal(t, "workflow_prompt", q.Source, "the source tag must survive the recovery path")
+	assert.Equal(t, "node-sess-1", q.SpeakerID)
+	assert.Equal(t, sid, q.SessionID, "sessionId is the row's own session")
+	assert.True(t, q.Injected)
 }
 
 // TestGetLiveRunStates_IgnoresOrphanStreamingRow pins the fix for "the session
@@ -2029,7 +2068,8 @@ func TestGetLiveRunStates_IgnoresOrphanStreamingRow(t *testing.T) {
 
 	states = service.GetLiveRunStates(sid)
 	require.Len(t, states, 1, "a live turn must still be reported")
-	assert.Equal(t, "q", states[0].QuestionContent)
+	require.NotNil(t, states[0].Question)
+	assert.Equal(t, "q", states[0].Question.Content)
 }
 
 // TestUnread_MarkReadAfterCompletionClearsBadge is the counterpart: once the

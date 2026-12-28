@@ -137,6 +137,9 @@
         :sessionSpeaker="sessionSpeaker"
         :hostMemberId="hostMemberId"
         :isGroupSession="isGroupSession"
+        :hideSessionActions="hideSessionActions"
+        :allowQuote="allowQuote"
+        :allowFork="allowFork"
         :userNickname="userNickname"
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
@@ -145,8 +148,8 @@
         @quote-message="(msg, el) => $emit('quote-message', msg, el)"
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
+        @open-session="$emit('open-session', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
-        @workflow-confirm-submitted="$emit('workflow-confirm-submitted', $event)"
         @render-flush="emit('render-flush')"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
@@ -333,6 +336,15 @@ const props = defineProps({
   /** Group-chat session: the single-agent welcome card and the per-message
    *  fork/rewind actions are suppressed (see ChatMessageItem). */
   isGroupSession: { type: Boolean, default: false },
+  /** Workflow run session: hides the per-message fork/rewind/quote actions and
+   *  the warning cards' reset / continue buttons. A run session is an
+   *  aggregation of node sessions — branching or truncating it would break the
+   *  run's node bookkeeping. */
+  hideSessionActions: { type: Boolean, default: false },
+  /** 工作流节点视图：引用消息放行（回退仍按 hideSessionActions 隐藏）。 */
+  allowQuote: { type: Boolean, default: false },
+  /** 工作流节点视图：分叉单独放行（回退仍隐藏）。 */
+  allowFork: { type: Boolean, default: false },
   /** Group-chat roster (active members, host flagged). Drives the empty-state
    *  avatar stack; empty for non-group sessions. */
   groupMembers: { type: Array, default: () => [] },
@@ -347,7 +359,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'file-open', 'load-more', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config', 'workflow-confirm-submitted'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'file-open', 'load-more', 'task-card-click', 'open-app', 'open-session', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config'])
 
 const messagesRef = ref(null)
 

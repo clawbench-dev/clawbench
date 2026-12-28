@@ -17,8 +17,9 @@ import type {
 import i18n from '@/i18n'
 import { useAgents } from '@/composables/useAgents'
 
-/** 节点 `data` 里放的就是服务端节点字段（除 x/y）。 */
-export type FlowNodeData = Omit<WorkflowNode, 'x' | 'y'>
+/** 节点 `data` 里放的就是服务端节点字段（除 x/y）。`runStatus` 只存在于只读
+ *  快照页（来自那次运行的 nodeStatuses），不是图的一部分、不会被保存。 */
+export type FlowNodeData = Omit<WorkflowNode, 'x' | 'y'> & { runStatus?: string }
 
 export const CURRENT_GRAPH_VERSION = 1
 
@@ -47,29 +48,20 @@ export function defaultAgentIdForNewNode(): string {
   return usable[0]?.id ?? ''
 }
 
-export function createNode(type: NodeType, index = 1): FlowNodeData {
-  const base: FlowNodeData = {
+export function createNode(index = 1): FlowNodeData {
+  return {
     id: newNodeId(),
-    type,
-    name: type === 'agent'
-      ? i18n.global.t('workflow.node.defaultAgentName', { n: index })
-      : i18n.global.t('workflow.node.defaultScriptName', { n: index }),
+    type: 'agent',
+    name: i18n.global.t('workflow.node.defaultAgentName', { n: index }),
+    agentId: defaultAgentIdForNewNode(),
+    model: '',
+    prompt: SELF_CHECK_TEMPLATE,
+    allowQuestion: true,
+    confirmBeforeHandoff: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
   }
-  if (type === 'agent') {
-    base.agentId = defaultAgentIdForNewNode()
-    base.model = ''
-    base.prompt = SELF_CHECK_TEMPLATE
-    base.allowQuestion = false
-  } else {
-    base.scriptLanguage = 'shell'
-    base.script = ''
-    base.timeoutSec = 900
-  }
-  return base
 }
 
 export function createEdge(from: string, to: string): Omit<WorkflowEdge, 'id'> {
@@ -134,6 +126,9 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
       // 清，dirty 快照就跟着变了——「刚保存完又显示未保存」。这里剥掉。
       const nodeData = { ...(n.data as FlowNodeData & { errorText?: string }) }
       delete nodeData.errorText
+      // runStatus 是只读快照页按某次运行画上去的临时标记（跟 errorText 一样
+      // 不属于图）：不剥掉，保存时会带上未知键，而且切状态会把「未保存」点亮。
+      delete nodeData.runStatus
       return {
         ...nodeData,
         id: n.id,
@@ -156,7 +151,10 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
 
 /**
  * 补齐服务端可能省略的字段。后端用 `omitempty`，读回来的节点可能没有
- * `confirm` / `maxRetries` 等键；data 里必须有完整形状，配置面板才不用到处判空。
+ * `maxRetries` 等键；data 里必须有完整形状，配置面板才不用到处判空。
+ *
+ * 节点级「交接前问我」现在是 `confirmBeforeHandoff`（缺省关）；旧的 `confirm`
+ * 键读进来照旧忽略、保存时也不写（后端解码同样忽略它）。
  */
 export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; type: NodeType; name: string }): FlowNodeData {
   return {
@@ -168,27 +166,17 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     thinkingEffort: data.thinkingEffort ?? '',
     modeId: data.modeId ?? '',
     prompt: data.prompt ?? '',
-    allowQuestion: data.allowQuestion ?? false,
-    scriptLanguage: data.scriptLanguage ?? 'shell',
-    script: data.script ?? '',
+    allowQuestion: data.allowQuestion ?? true,
+    confirmBeforeHandoff: data.confirmBeforeHandoff ?? false,
     maxRetries: data.maxRetries ?? 0,
     retryDelaySec: data.retryDelaySec ?? 2,
-    timeoutSec: data.timeoutSec ?? (data.type === 'script' ? 900 : 1800),
-    confirm: {
-      enabled: data.confirm?.enabled ?? false,
-      rejectTo: data.confirm?.rejectTo ?? '',
-      maxReworks: data.confirm?.maxReworks ?? 2,
-    },
+    timeoutSec: data.timeoutSec ?? 1800,
   }
 }
 
 export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
-  // 旧版「标签匹配」在界面里统一呈现为「条件提示词」：把原来的标签拼成一句
-  // 可编辑的条件，保存后就是新的 prompt 条件。
   let condition: WorkflowEdge['condition']
-  if (e.condition?.type === 'route') {
-    condition = { type: 'prompt', prompt: (e.condition.values ?? []).join(' 或 ') }
-  } else if (e.condition?.type === 'prompt') {
+  if (e.condition?.type === 'prompt') {
     condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }
   } else {
     condition = { type: 'none', prompt: '' }
@@ -212,9 +200,6 @@ export function edgeDisplayLabel(e: WorkflowEdge, t: (key: string) => string): s
   if (e.condition?.type === 'prompt' && e.condition.prompt?.trim()) {
     const cond = e.condition.prompt.trim()
     return cond.length > 16 ? cond.slice(0, 16) + '…' : cond
-  }
-  if (e.condition?.type === 'route' && e.condition.values?.length) {
-    return t('workflow.edge.condRoute') + ' ' + e.condition.values.join('/')
   }
   if (e.when === 'failure') return t('workflow.edge.whenFailure')
   return t('workflow.edge.whenSuccess')
@@ -242,10 +227,161 @@ export function ancestorsOf(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, nodeI
   return seen
 }
 
-/** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
-export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+/**
+ * 这条边在图上算不算「松判据下的环边」（与服务端 `graphIndex.isCycleEdge` 一致）：
+ * 目标能沿有向边走回源，或自环。
+ *
+ * 这个判据比较松：一个环里的每条边、二元互指的两条边都满足。它**不是**回边
+ * 判据（那个是收紧后的 `computeBackEdges`）；它只管画布走线与分道的形状——
+ * 画布要挑出真正往回画的那一条，见 `isBackEdgeToDraw`。
+ */
+export function isLoopEdge(
+  edges: Array<{ from: string; to: string }>,
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return true
+  const children = new Map<string, string[]>()
+  for (const e of edges) {
+    const list = children.get(e.from) ?? []
+    list.push(e.to)
+    children.set(e.from, list)
+  }
+  const seen = new Set<string>()
+  const stack = [...(children.get(to) ?? [])]
+  while (stack.length) {
+    const cur = stack.pop()!
+    if (cur === from) return true
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    for (const nxt of children.get(cur) ?? []) stack.push(nxt)
+  }
+  return false
+}
+
+/**
+ * 画布上要不要把这条边画成「绕下面回去」的回边：图上算回边，且目标确实在源的
+ * 上游一侧（自环除外）。
+ *
+ * 只按图上判据的话，二元互指（动手实现 ⇄ 代码评审）两条边都会绕行、都画虚线，
+ * 往下的那条普通连线就被误标成回边。这里按位置挑：目标在源左边（或同列时在
+ * 上方）才算往回；否则按普通连线画。
+ */
+export function isBackEdgeToDraw(
+  edges: Array<{ from: string; to: string }>,
+  edge: { from: string; to: string },
+  pos: { fromX?: number; fromY?: number; toX?: number; toY?: number },
+): boolean {
+  if (!isLoopEdge(edges, edge.from, edge.to)) return false
   if (edge.from === edge.to) return true
-  return ancestorsOf(graph, edge.from).has(edge.to)
+  const { fromX, fromY, toX, toY } = pos
+  if (fromX === undefined || toX === undefined) return true
+  if (toX < fromX) return true
+  if (toX > fromX) return false
+  if (fromY === undefined || toY === undefined) return true
+  return toY < fromY
+}
+
+/**
+ * 回边判据（与服务端 `graphIndex.computeBackEdges` 一致）：**从入口做 DFS，一条
+ * 边指向「当前递归路径上还在走的节点」（灰色）就是回边**——它收口了一个环，
+ * 把流程送回上游。自环也算。
+ *
+ * 为什么不能用可达性判据（「目标能走回源」）：简单环 a→b→c→a 里三条边都满足
+ * 它，于是正向的 a→b 也被当成回边、也显示「循环上限」，用户配在收口边 c→a 上
+ * 的上限就不生效。按 DFS 标，环里只有收口的那一条算：
+ *  - a→b→c→a：只有 c→a 是回边；
+ *  - a→b、b→a 互指：只有后走到的 b→a 是回边（节点顺序定谁先被走到）；
+ *  - 链 a→b：一条都不是；自环：是。
+ *
+ * 它只决定「是不是回边 / 要不要显示循环上限」。画布挑哪条边画绕行（位置收窄）
+ * 与环里的边（松口径）各有自己的函数，见 `isBackEdgeToDraw` / `isLoopEdge`。
+ *
+ * `nodeIds` 是 DFS 的起点顺序（服务端用图的节点顺序；不传就按边里首次出现的
+ * 顺序）。返回的是 `edges` 里回边的下标集合。
+ */
+export function computeBackEdges(
+  edges: Array<{ from: string; to: string }>,
+  nodeIds: string[] = [],
+): Set<number> {
+  const order: string[] = []
+  const seenNode = new Set<string>()
+  const add = (id: string) => {
+    if (!seenNode.has(id)) {
+      seenNode.add(id)
+      order.push(id)
+    }
+  }
+  for (const id of nodeIds) add(id)
+  for (const e of edges) {
+    add(e.from)
+    add(e.to)
+  }
+  const out = new Map<string, number[]>()
+  edges.forEach((e, i) => {
+    const list = out.get(e.from) ?? []
+    list.push(i)
+    out.set(e.from, list)
+  })
+  const WHITE = 0
+  const GRAY = 1
+  const BLACK = 2
+  const color = new Map<string, number>()
+  const back = new Set<number>()
+  const visit = (u: string) => {
+    color.set(u, GRAY)
+    for (const i of out.get(u) ?? []) {
+      const e = edges[i]
+      if (e.from === e.to) {
+        back.add(i)
+        continue
+      }
+      const c = color.get(e.to) ?? WHITE
+      if (c === GRAY) back.add(i)
+      else if (c === WHITE) visit(e.to)
+    }
+    color.set(u, BLACK)
+  }
+  for (const id of order) {
+    if ((color.get(id) ?? WHITE) === WHITE) visit(id)
+  }
+  return back
+}
+
+/** 这条边是不是回边（按 `computeBackEdges` 的 DFS 判据）。 */
+export function isBackEdgeIn(
+  edges: Array<{ from: string; to: string }>,
+  edge: { from: string; to: string },
+  nodeIds: string[] = [],
+): boolean {
+  if (edge.from === edge.to) return true
+  const idx = edges.findIndex((e) => e.from === edge.from && e.to === edge.to)
+  if (idx < 0) return false
+  return computeBackEdges(edges, nodeIds).has(idx)
+}
+
+/** 目标在上游 = 这条边是回边（spec 8.4「回边指向上游、maxLoops 计在它头上」）。 */
+export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+  const edges = graph.edges ?? []
+  return isBackEdgeIn(edges, edge, (graph.nodes ?? []).map((n) => n.id))
+}
+
+/**
+ * 同一对节点之间同方向只允许一条边（A→B 只有一条；B→A 是另一条）。
+ * 返回多出来的那些边（第一条保留，之后同向的都算重复）。
+ */
+export function duplicateDirectedEdges(
+  edges: Array<{ id: string; from: string; to: string }>,
+): Array<{ id: string; from: string; to: string; firstId: string }> {
+  const first = new Map<string, string>()
+  const out: Array<{ id: string; from: string; to: string; firstId: string }> = []
+  for (const e of edges) {
+    const key = `${e.from}->${e.to}`
+    const prev = first.get(key)
+    if (prev) out.push({ ...e, firstId: prev })
+    else first.set(key, e.id)
+  }
+  return out
 }
 
 /** 自环边（from === to）在 Vue Flow 里需要显式的 handle 才能画出弧线。 */

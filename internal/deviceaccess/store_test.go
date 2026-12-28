@@ -25,6 +25,7 @@ CREATE TABLE connection_devices (
     platform TEXT NOT NULL DEFAULT '',
     capabilities TEXT NOT NULL DEFAULT '[]',
     credential_hash TEXT NOT NULL DEFAULT '',
+    name_customized INTEGER NOT NULL DEFAULT 0,
     generation INTEGER NOT NULL DEFAULT 1,
     revoked INTEGER NOT NULL DEFAULT 0,
     last_seen_at DATETIME,
@@ -154,7 +155,7 @@ func TestEnsureNativeDeviceInsertsThenReusesSameID(t *testing.T) {
 	second, err := EnsureNativeDevice("install-abc", "书房的新名字", "windows", []string{"serial"})
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, second.ID, "the same local id must resolve to the same device")
-	assert.Equal(t, "书房的新名字", second.Name)
+	assert.Equal(t, "书房的新名字", second.Name, "an un-customized name follows the reported value")
 	assert.Equal(t, "windows", second.Platform)
 	assert.Equal(t, []string{"serial"}, second.Capabilities)
 	require.Equal(t, 1, countDevices(t), "no second row for the same local id")
@@ -179,6 +180,64 @@ func TestEnsureNativeDeviceInsertsThenReusesSameID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "install-abc", got.LocalID)
 	assert.Equal(t, "native", got.Kind)
+}
+
+func TestRenameDeviceCustomizedNameWinsOverReportedName(t *testing.T) {
+	setupDeviceDB(t)
+
+	d, err := EnsureNativeDevice("install-abc", "HZ-NET02-0003", "win32-x64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	assert.False(t, d.NameCustomized)
+
+	renamed, err := RenameDevice(d.ID, "  书房的电脑  ")
+	require.NoError(t, err)
+	assert.Equal(t, "书房的电脑", renamed.Name, "the name is trimmed")
+	assert.True(t, renamed.NameCustomized)
+	assert.Equal(t, d.ID, renamed.ID, "renaming never changes the identity")
+	assert.Equal(t, "install-abc", renamed.LocalID)
+
+	// A reconnect reporting the machine name must not overwrite the user's name.
+	again, err := EnsureNativeDevice("install-abc", "HZ-NET02-0003", "win32-x64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	assert.Equal(t, "书房的电脑", again.Name, "a customized name wins over the reported name")
+	assert.True(t, again.NameCustomized)
+
+	// A standalone bridge reporting its hostname is also a no-op after rename.
+	conn, _, err := RegisterDeviceCredential("", "Bridge", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	require.NoError(t, ReportDeviceName(conn.ID, "lab-box"))
+	got, err := GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "lab-box", got.Name, "an un-customized bridge takes the reported hostname")
+	_, err = RenameDevice(conn.ID, "机房那台电脑")
+	require.NoError(t, err)
+	require.NoError(t, ReportDeviceName(conn.ID, "lab-box-renamed"))
+	got, err = GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", got.Name, "a customized bridge name is not overwritten by the reported hostname")
+
+	// Validation: empty / over-long names are invalid; unknown id is not found.
+	_, err = RenameDevice(d.ID, "   ")
+	assert.ErrorIs(t, err, ErrInvalid, "empty name")
+	_, err = RenameDevice(d.ID, strings.Repeat("长", 101))
+	assert.ErrorIs(t, err, ErrInvalid, "name over 100 runes")
+	_, err = RenameDevice("nope", "x")
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = RenameDevice("", "x")
+	assert.ErrorIs(t, err, ErrInvalid)
+
+	// ReportDeviceName ignores an empty name and an unknown device.
+	require.NoError(t, ReportDeviceName(conn.ID, "   "))
+	require.NoError(t, ReportDeviceName("nope", "x"))
+
+	// A revoked (deleted) device is not found: it is no longer in the list, so
+	// renaming it must not succeed behind the user's back.
+	require.NoError(t, RevokeDevice(conn.ID))
+	_, err = RenameDevice(conn.ID, "改名已删设备")
+	assert.ErrorIs(t, err, ErrNotFound, "a revoked device cannot be renamed")
+	after, err := GetDevice(conn.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", after.Name, "the revoked device keeps its previous name")
 }
 
 func TestEnsureNativeDeviceRejectsInvalidLocalID(t *testing.T) {
@@ -217,16 +276,24 @@ func TestEnsureNativeDeviceConcurrentCallIsSerialized(t *testing.T) {
 	assert.Equal(t, 1, countDevices(t))
 }
 
-func TestRevokeDeviceRefusesNative(t *testing.T) {
+// TestRevokeDeviceRemovesNativeAndReconnectRestores: a native client can be
+// deleted like any device; the next time it connects EnsureNativeDevice clears
+// the flag and the same row (same id) comes back.
+func TestRevokeDeviceRemovesNativeAndReconnectRestores(t *testing.T) {
 	setupDeviceDB(t)
 
 	native, err := EnsureNativeDevice("install-abc", "本机", "linux", []string{"tcp_stream"})
 	require.NoError(t, err)
-	assert.ErrorIs(t, RevokeDevice(native.ID), ErrNativeNotRevocable)
+	assert.NoError(t, RevokeDevice(native.ID))
 	after, err := GetDevice(native.ID)
 	require.NoError(t, err)
-	assert.False(t, after.Revoked)
-	assert.Equal(t, native.Generation, after.Generation, "a refused revoke must not advance the generation")
+	assert.True(t, after.Revoked)
+	assert.Equal(t, native.Generation+1, after.Generation, "a delete advances the generation")
+
+	again, err := EnsureNativeDevice("install-abc", "本机", "linux", []string{"tcp_stream"})
+	require.NoError(t, err)
+	assert.Equal(t, native.ID, again.ID)
+	assert.False(t, again.Revoked, "reconnecting brings a deleted client back")
 
 	assert.ErrorIs(t, RevokeDevice("no-such-device"), ErrNotFound)
 	assert.ErrorIs(t, RevokeDevice(""), ErrNotFound)

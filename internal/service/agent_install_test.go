@@ -321,3 +321,18 @@ func TestTailBuffer_NoMarkerWhenItFits(t *testing.T) {
 	_, _ = b.Write([]byte("  done  "))
 	assert.Equal(t, "done", b.String())
 }
+
+func TestRunAgentInstallCommand_LoginShell(t *testing.T) {
+	if platform.IsWindows() {
+		t.Skip("requires a POSIX shell")
+	}
+	// ResolveLoginShell may prefer /etc/passwd over $SHELL; the command below is
+	// shell-agnostic on purpose, so this guards pipeline + quoting support
+	// whichever login shell resolves.
+	t.Setenv("SHELL", "/bin/sh")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := runAgentInstallCommand(ctx, `printf '%s\n' 'path with spaces' | cat`)
+	require.NoError(t, err)
+	assert.Equal(t, "path with spaces", output)
+}

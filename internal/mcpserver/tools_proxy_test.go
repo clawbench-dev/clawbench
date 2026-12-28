@@ -388,8 +388,8 @@ func TestAddPortMappingSerialSpec(t *testing.T) {
 	assert.Equal(t, true, got["ok"])
 }
 
-// TestAddPortMappingBridgeRequiresDeviceID 钉住 bridge 必须配 device_id，
-// 且 forward 不能是 bridge —— 都在本地拦下，不打到主进程。
+// TestAddPortMappingBridgeRequiresDeviceID 钉住 bridge 必须配 device_id
+// （方向不限，两个方向都能挂桥接器），都在本地拦下，不打到主进程。
 func TestAddPortMappingBridgeRequiresDeviceID(t *testing.T) {
 	env := newProxyToolEnv(t, nil)
 	_, res := callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
@@ -397,13 +397,6 @@ func TestAddPortMappingBridgeRequiresDeviceID(t *testing.T) {
 	})
 	require.NotNil(t, res)
 	assert.True(t, res.IsError)
-	assert.Empty(t, env.requests)
-
-	_, res = callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
-		"port": 22, "direction": "forward", "target_kind": "bridge", "device_id": "dev-1",
-	})
-	require.NotNil(t, res)
-	assert.True(t, res.IsError, "forward 的对端永远是本机客户端")
 	assert.Empty(t, env.requests)
 
 	_, res = callProxyTool(t, env.gw, "add_port_mapping", map[string]any{

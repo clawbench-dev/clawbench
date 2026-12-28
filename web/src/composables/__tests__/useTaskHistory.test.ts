@@ -330,6 +330,51 @@ describe('useTaskHistory', () => {
       expect(loadingMoreDuringFetch).toBe(true)
       expect(history.loadingMore.value).toBe(false)
     })
+
+    it('sets loadMoreError on failure and keeps hasMore true', async () => {
+      const { history } = createHistory()
+      mockApiGet.mockResolvedValue({
+        executions: [
+          { id: 1, sessionId: 's1', status: 'completed', content: 'done1', createdAt: '2026-01-02', isUnread: false },
+        ],
+        hasMore: true,
+      })
+      await history.loadExecutions()
+
+      mockApiGet.mockRejectedValue(new Error('network down'))
+      await history.loadMoreExecutions()
+
+      expect(history.loadMoreError.value).toBe('task.exec.loadMoreFailed')
+      expect(history.hasMore.value).toBe(true)
+      expect(history.loadingMore.value).toBe(false)
+    })
+
+    it('retryLoadMoreExecutions clears the error and fetches the next page', async () => {
+      const { history } = createHistory()
+      mockApiGet.mockResolvedValue({
+        executions: [
+          { id: 1, sessionId: 's1', status: 'completed', content: 'done1', createdAt: '2026-01-02', isUnread: false },
+        ],
+        hasMore: true,
+      })
+      await history.loadExecutions()
+
+      mockApiGet.mockRejectedValue(new Error('blip'))
+      await history.loadMoreExecutions()
+      expect(history.loadMoreError.value).not.toBe('')
+
+      mockApiGet.mockResolvedValue({
+        executions: [
+          { id: 2, sessionId: 's2', status: 'completed', content: 'done2', createdAt: '2026-01-01', isUnread: false },
+        ],
+        hasMore: false,
+      })
+      await history.retryLoadMoreExecutions()
+
+      expect(history.loadMoreError.value).toBe('')
+      expect(history.executions.value.length).toBe(2)
+      expect(history.hasMore.value).toBe(false)
+    })
   })
 
   describe('reloadExecutions', () => {

@@ -17,6 +17,8 @@
 ClawBench 判定「专家没提供过这个模型」遂不切换，每轮发出去的都是上游报 `modelNotFound` 的那个 id）。
 清单为空时仍退回原来的发现逻辑（只注入端点与密钥）。
 
+**内置专家不绑定提供商**（issue #753）：它自己调端点，模型 id 带 `p<providerID>:` 前缀，用哪个端点由模型本身决定。因此它没有 `preferred_model` 时，`Agent.DefaultModelID()` 回落到已配提供商清单里的那一个（先找标了默认的，再取第一个）——不回落的后果是：后台新建的会话（引用问答栏的「新会话」那一行，不带模型 id）一发送就报「内置专家还没配模型提供商」。同理 `builtintask` 的可用性判定也改为「有绑定或有带提供商的默认模型」即可。
+
 ## 数据模型
 
 表 `providers`（DDL 常量 `service.ProvidersDDL`）：
@@ -48,7 +50,7 @@ ClawBench 判定「专家没提供过这个模型」遂不切换，每轮发出�
 | codebuddy | **配置目录**（+ 私有协议） | `models.json`（逐模型 `url`）+ `CODEBUDDY_CONFIG_DIR`；环境变量 `CODEBUDDY_*` 仍作为兜底；私有协议走 `CODEBUDDY_API_KEY` + `CODEBUDDY_INTERNET_ENVIRONMENT`（按 provider 的 `deployment` 选版本，企业版地址经 `--settings` 传入） |
 | opencode / mimo / pi / zcode | anthropic、openai | `ANTHROPIC_*` / `OPENAI_*` |
 | omp | anthropic、openai | `ANTHROPIC_*` / `OPENAI_*` |
-| kimi | **配置目录**（+ OpenAI 环境变量） | `config.toml` + `KIMI_SHARE_DIR`；`KIMI_BASE_URL` / `KIMI_API_KEY` 仅 `type="kimi"` 时生效 |
+| kimi | **配置目录**（+ OpenAI 环境变量） | `config.toml` + `KIMI_CODE_HOME`；Kimi Code 2.x 使用 `.kimi-code` 作为配置根目录 |
 | pi | **配置目录** | `models.json` + `PI_CODING_AGENT_DIR` |
 | dsh / hermes | openai | `OPENAI_BASE_URL` / `OPENAI_API_KEY` |
 | grok | openai | `GROK_XAI_API_BASE_URL` / `XAI_API_KEY` |
@@ -120,11 +122,11 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 ## 配置目录模式（codebuddy / kimi / pi / claude）
 
-这四个后端有**配置目录开关**（`CODEBUDDY_CONFIG_DIR` / `KIMI_SHARE_DIR` / `PI_CODING_AGENT_DIR` / `CLAUDE_CONFIG_DIR`），
+这四个后端有**配置目录开关**（`CODEBUDDY_CONFIG_DIR` / `KIMI_CODE_HOME` / `PI_CODING_AGENT_DIR` / `CLAUDE_CONFIG_DIR`），
 所以不需要像 codex 那样改用户的文件：每个专家在 `{data-dir}/providers/agents/<agent-id>/` 下拿到一个**私有目录**，
 里面只写 ClawBench 自己的那一个文件，其余条目**符号链接**回用户自己的配置目录。
 
-- 为什么用符号链接而不是复制：这些目录里有登录态（kimi 的 `credentials` / `device_id`）和用户技能，
+- 为什么用符号链接而不是复制：这些目录里有登录态（Kimi Code 的 `device_id` / 会话状态）和用户技能，
   codebuddy 那份实测 18 GB（blobs / file-history）。复制会既占空间又把登录冻结在复制那一刻。
 - 为什么用目录而不是改用户文件：用户那份是**全局唯一**的，两个专家无法指向不同提供商（codex 的已知限制就是这么来的）。
   私有目录让「一专家一提供商」真正成立。
@@ -144,7 +146,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 - **codebuddy**：每个模型自带 `url`，且这个 `url` 的优先级**高于** `CODEBUDDY_BASE_URL`——这是它能做多提供商的唯一通道。
   它的请求路径恒为 `/chat/completions`，`models.json` 里的 `provider` 字段填 `"anthropic"` 也照样走这条路径，
   所以能力表里它**只声明 OpenAI**（之前被错标成 Anthropic，界面上能选到一个永远不通的组合）。
-- **kimi**：`KIMI_*` 变量只在配置里 `type = "kimi"` 时生效，`type = "anthropic"` 时**完全不读环境变量**。
+- **kimi**：Kimi Code 2.x 通过 `KIMI_CODE_HOME` 选择配置根目录，端点和密钥由该目录下的 `config.toml` 提供。
   因此 `ANTHROPIC_*` 那行注入已从能力表删除——它以前让绑定「成功」而端点被静默忽略。
   隔离目录必须包含 `credentials` / `device_id`（已由符号链接覆盖），否则 `session/new` 直接 `-32000`。
 - **pi**：模型寻址是 `<provider>/<model>`，所以选择器下发的是 `clawbench/<model>`（`ProviderModelIDFor`）。

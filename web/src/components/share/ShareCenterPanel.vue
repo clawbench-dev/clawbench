@@ -374,6 +374,7 @@ import { useToast } from '@/composables/useToast'
 import { useShareCenter, type ShareItem } from '@/composables/useShareCenter'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
 import { onShareChanged } from '@/composables/useShareEvents'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { openFilePath } from '@/composables/useFilePathAnnotation'
 import type { ShareLink } from '@/composables/useShareLinks'
 import { directDownloadUrl } from '@/composables/useShareLinks'
@@ -838,6 +839,12 @@ watch(
     if (active) void reload()
   },
 )
+
+// 页签开着时一轮 AI 结束可能改过分享（AI 用工具生成/撤销分享链接）：重取一次。
+useDataRefresh(['project'], () => {
+  if (!props.active) return
+  void reload()
+})
 </script>
 
 <style scoped>

@@ -489,7 +489,7 @@ const groupMembers = ref<ShareGroupMember[]>([])
 // reliable group signal: `groupMembers` is the ACTIVE roster, so a group whose
 // members are all disabled comes back empty — deriving the flag from it would make
 // that thread render as a single-agent session, and the reader would then see
-// raw <clawbench-mention> routing tags instead of resolved @-chips.
+// raw group-mention routing blocks instead of resolved @-chips.
 const sessionType = ref('')
 const isGroupShare = computed(() => sessionType.value === 'group')
 // AvatarStack resolves avatars from agentId via useAgents, which the anonymous

@@ -32,7 +32,7 @@ func parseExampleData(t *testing.T, spec Spec) map[string]any {
 // no prompt. (A platform-authored card is checked by its validator directly:
 // Extract refuses model fences for it by design.)
 func TestBuiltinExamplesAreValid(t *testing.T) {
-	for _, tag := range []string{"scheduled-task", "ask", "confirm", TagSecret} {
+	for _, tag := range []string{"scheduled-task", "ask", "confirm", TagHandoff, TagSecret} {
 		spec, ok := Get(tag)
 		if !ok {
 			t.Fatalf("built-in %q is not registered", tag)
@@ -388,5 +388,79 @@ func TestSpecAuthoredAndChannelRules(t *testing.T) {
 				t.Fatalf("Validate = %v, want error containing %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestHandoffCardParsesFromFence(t *testing.T) {
+	payload := `{"card":"handoff","data":{"handoff":"## 结论\n做完了","routes":["e1","e2"]}}`
+	ms := Extract(block(payload))
+	if len(ms) != 1 || !ms[0].Parsed {
+		t.Fatalf("handoff block was not parsed: %+v", ms)
+	}
+	if ms[0].Tag != TagHandoff {
+		t.Fatalf("tag = %q", ms[0].Tag)
+	}
+	if got, _ := ms[0].Attrs["handoff"].(string); got != "## 结论\n做完了" {
+		t.Fatalf("handoff = %q", got)
+	}
+	routes, _ := ms[0].Attrs["routes"].([]any)
+	if len(routes) != 2 || routes[0] != "e1" || routes[1] != "e2" {
+		t.Fatalf("routes = %+v", ms[0].Attrs["routes"])
+	}
+	// 没写 routes 时只有 handoff。
+	plain := Extract(block(`{"card":"handoff","data":{"handoff":"给下一步"}}`))
+	if len(plain) != 1 || !plain[0].Parsed {
+		t.Fatalf("handoff without routes: %+v", plain)
+	}
+	if _, has := plain[0].Attrs["routes"]; has {
+		t.Fatalf("routes should be absent: %+v", plain[0].Attrs)
+	}
+}
+
+func TestHandoffPayloadRejections(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		reason  string
+	}{
+		{"missing handoff", `{"card":"handoff","data":{"routes":["e1"]}}`, ReasonMissingAttr},
+		{"blank handoff", `{"card":"handoff","data":{"handoff":"  "}}`, ReasonMissingAttr},
+		{"handoff not string", `{"card":"handoff","data":{"handoff":1}}`, ReasonBadAttribute},
+		{"unknown key", `{"card":"handoff","data":{"handoff":"x","extra":1}}`, ReasonBadAttribute},
+		{"routes not array", `{"card":"handoff","data":{"handoff":"x","routes":"e1"}}`, ReasonBadAttribute},
+		{"route not string", `{"card":"handoff","data":{"handoff":"x","routes":[1]}}`, ReasonBadAttribute},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ms := Extract(block(c.payload))
+			if len(ms) != 1 || ms[0].Parsed || ms[0].Reason != c.reason {
+				t.Fatalf("Extract = %+v, want unparsed with reason %q", ms, c.reason)
+			}
+		})
+	}
+}
+
+func TestHandoffAnswers(t *testing.T) {
+	spec, ok := Get(TagHandoff)
+	if !ok {
+		t.Fatal("handoff spec missing")
+	}
+	if !spec.Answerable || spec.Channel != ChannelHandoff || spec.Authored != AuthoredModel {
+		t.Fatalf("spec = %+v", spec)
+	}
+	data := map[string]any{"handoff": "x"}
+	got, err := ValidateAnswers(spec, data, []Answer{{ID: "submit", Selected: []string{"submit"}}})
+	if err != nil || len(got) != 1 || got[0].ID != "submit" || got[0].Selected[0] != "submit" {
+		t.Fatalf("validate = %+v, %v", got, err)
+	}
+	for _, bad := range [][]Answer{
+		nil,
+		{{ID: "decision", Selected: []string{"submit"}}},
+		{{ID: "submit", Selected: []string{"yes"}}},
+		{{ID: "submit", Selected: []string{"submit"}, Custom: "备注"}},
+	} {
+		if _, err := ValidateAnswers(spec, data, bad); err == nil {
+			t.Fatalf("answers %+v accepted", bad)
+		}
 	}
 }

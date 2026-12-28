@@ -790,7 +790,9 @@ func (st *responsesStreamState) finishItem(ctx context.Context, ch chan<- Event,
 // finishStream reports how the stream ended once the body is exhausted.
 func (c *responsesClient) finishStream(ctx context.Context, ch chan<- Event, st *responsesStreamState, scanner *bufio.Scanner) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
-		emitTerminal(ctx, ch, fmt.Errorf("responses: read stream: %w", err))
+		// A read error is a dropped connection mid-stream: mark it ErrIncomplete
+		// so a caller that may repeat the call retries it (see openai.go).
+		emitTerminal(ctx, ch, fmt.Errorf("responses: read stream: %w: %w", err, ErrIncomplete))
 		return
 	}
 	if st.usage != nil {
@@ -810,7 +812,7 @@ func (c *responsesClient) finishStream(ctx context.Context, ch chan<- Event, st 
 		// is a body cut off mid-stream, not a finished reply. Reporting it as
 		// done would store a half-written answer as if it were complete.
 		if st.sawContent || st.sawReasoning || len(st.seenCall) > 0 {
-			emitTerminal(ctx, ch, fmt.Errorf("responses: stream ended before the response completed; the reply is incomplete"))
+			emitTerminal(ctx, ch, fmt.Errorf("responses: stream ended before the response completed; %w", ErrIncomplete))
 			return
 		}
 	}

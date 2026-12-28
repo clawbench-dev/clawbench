@@ -76,7 +76,10 @@ func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Con
 
 // registerBridgeMapping registers a reverse bridge mapping through the
 // registry used by the handler tests.
-func registerBridgeMapping(t *testing.T, deviceID string, port int, protocol, host, name string) int {
+func registerBridgeMapping(t *testing.T, deviceID string, host string) int {
+	const port = 22
+	const protocol = model.ProtoTCP
+	const name = "SSH"
 	t.Helper()
 	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
 		Port:       port,
@@ -91,6 +94,35 @@ func registerBridgeMapping(t *testing.T, deviceID string, port int, protocol, ho
 	return localPort
 }
 
+// TestDeviceWSConnectorReportsHostname: a standalone bridge reports its
+// hostname on every connect; it becomes the default name until the user renames
+// the device, after which a reconnect reporting the hostname no longer
+// overwrites the chosen name.
+func TestDeviceWSConnectorReportsHostname(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Bridge", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	conn, _, err := dialDeviceWSRaw(t, "name=lab-box", http.Header{"Authorization": []string{"Bearer " + credential}})
+	require.NoError(t, err)
+	got, err := deviceaccess.GetDevice(device.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "lab-box", got.Name, "the reported hostname becomes the default name")
+	waitDeviceGone(t, device.ID, conn)
+
+	_, err = deviceaccess.RenameDevice(device.ID, "机房那台电脑")
+	require.NoError(t, err)
+	conn, _, err = dialDeviceWSRaw(t, "name=lab-box", http.Header{"Authorization": []string{"Bearer " + credential}})
+	require.NoError(t, err)
+	got, err = deviceaccess.GetDevice(device.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "机房那台电脑", got.Name, "a user-chosen name wins over the reported hostname")
+	waitDeviceGone(t, device.ID, conn)
+}
+
 // TestDeviceWSReceivesProbeAndReportsReachable proves the probe is dispatched
 // to the exact connected device and its answer is returned, not dialed by the
 // server.
@@ -101,9 +133,9 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "192.168.1.50", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "192.168.1.50")
 
 	conn := dialDeviceWS(t, credential)
 	deadline := time.Now().Add(2 * time.Second)
@@ -160,10 +192,10 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	// lan_scan only: no tcp_probe.
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan"})
+	// lan_scan only: no tcp_probe (tcp_stream so the bridge mapping registers).
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "10.0.0.5")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,
@@ -179,9 +211,9 @@ func TestConnectionTestBridgeOfflineIs409(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+	localPort := registerBridgeMapping(t, device.ID, "10.0.0.5")
 
 	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"local_port": localPort,
@@ -208,7 +240,7 @@ func TestConnectionTestLocalForwardDialsFromServer(t *testing.T) {
 	}()
 	port := listener.Addr().(*net.TCPAddr).Port
 	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
-		Port: port, Host: "127.0.0.1", Name: "echo", Protocol: model.ProtoHTTP,
+		Port: port, Host: "127.0.0.1", Name: "echo", Protocol: model.ProtoTCP,
 		Direction: model.DirectionForward, TargetKind: model.TargetKindLocal,
 	})
 	require.NoError(t, err)
@@ -240,13 +272,13 @@ func TestConnectionTestLocalReverseAndSerialAreBadRequest(t *testing.T) {
 	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream", "serial"})
 	require.NoError(t, err)
 
 	// A reverse mapping whose far end is a client cannot be reached by the
 	// server itself.
 	reverseLocal, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
-		Port: 22, Host: "", Name: "reverse", Protocol: model.ProtoSSH,
+		Port: 22, Host: "", Name: "reverse", Protocol: model.ProtoTCP,
 		Direction: model.DirectionReverse, TargetKind: model.TargetKindLocal,
 	})
 	require.NoError(t, err)

@@ -11,6 +11,18 @@
         </button>
       </div>
       <div class="forge-detail-actions">
+        <!-- Re-read the item and its comments in place. Visible even in the
+             error state: there it retries the initial load instead. -->
+        <button
+          class="forge-icon-btn refresh-spin"
+          :class="{ 'refresh-spin--active': refreshBusy }"
+          :title="t('common.refresh')"
+          :aria-label="t('common.refresh')"
+          :disabled="refreshBusy"
+          @click="onRefresh"
+        >
+          <RefreshCw :size="15" />
+        </button>
         <!-- Translate the body with the summary model. The target is the
              interface language (no picker); the result keeps the markdown
              layout. -->
@@ -231,6 +243,7 @@ import { computed, onMounted, ref, watch, nextTick, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ChevronLeft, ChevronRight, ExternalLink, MessageSquare, AlertCircle, Activity, Languages,
+  RefreshCw,
 } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -285,6 +298,25 @@ const ciOpen = ref(false)
 function toggleCi() {
   ciOpen.value = !ciOpen.value
   if (ciOpen.value) void ci.load(props.type, props.number)
+}
+
+/** The header's refresh button spins for the initial retry too. */
+const refreshBusy = computed(() => detail.loading.value || detail.refreshing.value)
+
+async function onRefresh() {
+  if (refreshBusy.value) return
+  // Nothing on screen yet (the load failed): a refresh is a retry.
+  if (!detail.item.value) {
+    void detail.open(props.type, props.number)
+    return
+  }
+  const ok = await detail.refresh()
+  if (!ok) {
+    toast.show(t('forge.detail.refreshFailed'), { type: 'error', icon: 'warning' })
+    return
+  }
+  // An expanded CI section is its own cached request; keep it in step.
+  if (ciOpen.value && props.type === 'pr') void ci.load(props.type, props.number, true)
 }
 
 // A different item must not inherit the previous one's runs.

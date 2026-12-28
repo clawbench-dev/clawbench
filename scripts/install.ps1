@@ -379,7 +379,7 @@ if (-not $nodeExe) {
       Save-WithProgress -Uri $url -OutFile $zip -TimeoutSec $DownloadTimeoutSec
     } catch {
       if ($MirrorBase -ne $MirrorAlt) {
-        Write-Info '镜像下载失败，换官方源重试'
+        Write-Warn "镜像下载失败：$($_.Exception.Message)，换官方源重试"
         $MirrorBase = $MirrorAlt
         $url = "$MirrorBase/$version/$file"
         Write-Info "开始下载：$url"
@@ -397,6 +397,7 @@ if (-not $nodeExe) {
     }
 
     # 校验和能拿到就校验；拿不到不阻断（镜像偶尔抽风）
+    Write-Info '校验 Node.js 安装包...'
     $expected = $null
     try {
       $sums = (Invoke-WebRequest -Uri "$MirrorBase/$version/SHASUMS256.txt" -UseBasicParsing -TimeoutSec 30).Content
@@ -412,6 +413,7 @@ if (-not $nodeExe) {
       if ($expected -ne $actual) { Fail 'Node.js 安装包校验失败（下载不完整），请重试' }
     }
 
+    Write-Info '解压 Node.js 安装包...'
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $inner = Join-Path $tmp "node-$version-win-$nodeArch"
     if (-not (Test-Path $inner)) { Fail '解压后没找到 Node.js 目录' }
@@ -479,9 +481,13 @@ Write-Info '这一步要下载约 150MB：国内镜像通常一两分钟，期�
 Write-Info '若长时间无任何输出，可以按 Ctrl+C 中断后重试本脚本（已下载的内容会缓存复用）。'
 New-Item -ItemType Directory -Path $NpmPrefix -Force | Out-Null
 
+Write-Info "npm 下载源：$NpmRegistry（下面会显示请求及重试日志）"
 & $npmCmd install -g $npmSpec `
   --prefix $NpmPrefix `
   --registry $NpmRegistry `
+  --loglevel verbose `
+  --fetch-retries 1 `
+  --fetch-timeout 300000 `
   --no-fund `
   --no-audit
 

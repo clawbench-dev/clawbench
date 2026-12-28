@@ -1,27 +1,32 @@
 <template>
   <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
-  <div class="wf-node" :class="[`wf-node--${type}`, `is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError }]">
+  <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running', 'wf-waiting-surface': isWaiting }]">
+    <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
-      <component :is="type === 'script' ? TerminalSquare : Bot" class="wf-node-icon" :size="13" />
+      <Bot class="wf-node-icon" :size="13" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
       <span v-if="hasError" class="wf-node-error" :title="errorMessage">!</span>
     </div>
     <div class="wf-node-meta">
-      <span v-if="type === 'agent'" class="wf-node-agent">
+      <span class="wf-node-agent">
         <AgentIcon v-if="data.agentId" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
         <span class="wf-node-agent-name">{{ data.agentId ? agentNameOf(data.agentId) : t('workflow.node.noAgent') }}</span>
       </span>
-      <span v-else class="wf-node-agent">
-        <span class="wf-node-agent-name">{{ data.scriptLanguage === 'python' ? 'Python' : 'Shell' }}</span>
-      </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
+        <CheckCircle2 v-if="status === 'succeeded'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
+        <XCircle v-else-if="status === 'failed'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
+        <CircleMinus v-else-if="status === 'skipped'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
         {{ t(`workflow.status.${runStatusKey(status)}`) }}
       </span>
-      <Lock v-if="data.confirm?.enabled" class="wf-node-badge" :size="11" :title="t('workflow.node.confirmEnabled')" />
-      <MessageCircleQuestion v-if="data.allowQuestion" class="wf-node-badge" :size="11" :title="t('workflow.node.allowQuestion')" />
     </div>
   </div>
   <Handle type="source" :position="Position.Right" class="wf-handle wf-handle-out" />
+  <Handle
+    type="source"
+    :position="Position.Bottom"
+    :id="SELF_LOOP_CONDITION_HANDLE"
+    class="wf-handle wf-handle-loop"
+  />
 </template>
 
 <script setup lang="ts">
@@ -36,11 +41,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
-import { Bot, Lock, MessageCircleQuestion, TerminalSquare } from 'lucide-vue-next'
+import '@/assets/workflow-running.css'
+import '@/assets/workflow-status.css'
+import { Bot, CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
 import type { FlowNodeData } from './graphAdapter'
+import { SELF_LOOP_CONDITION_HANDLE } from './graphAdapter'
 
 const props = defineProps<{
   data: FlowNodeData
@@ -53,12 +61,12 @@ const props = defineProps<{
 const { t } = useI18n()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
-const type = computed(() => (props.type === 'workflowNode' ? props.data.type : props.type ?? props.data.type))
-// 运行全景图把状态/错误挂在 data 上（Vue Flow 只透传 data/type/selected）。
+// 状态/错误也挂在 data 上（Vue Flow 只透传 data/type/selected 等固定 props）。
 const status = computed(() => props.runStatus || ((props.data as FlowNodeData & { runStatus?: string })?.runStatus ?? ''))
+/** 「等你回答」：整张节点卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+const isWaiting = computed(() => status.value === 'waiting_input')
 const errorMessage = computed(() => props.errorText || ((props.data as FlowNodeData & { errorText?: string })?.errorText ?? ''))
 const hasError = computed(() => !!errorMessage.value)
-
 function backendOf(id: string) {
   return getAgent(id) ? getAgentBackend(id) : ''
 }
@@ -93,7 +101,8 @@ function avatarOf(id: string) {
 }
 
 .wf-node.has-error {
-  border-color: var(--color-danger, #d33);
+  /* 有错误信息：跟失败态同一套——中性边框 + 左侧红竖条，不整圈红。 */
+  border-left: calc(3 * var(--dp)) solid var(--color-danger, #d33);
 }
 
 .wf-node.is-running {
@@ -104,9 +113,8 @@ function avatarOf(id: string) {
   border-color: var(--color-success, #2f9e44);
 }
 
-.wf-node.is-failed {
-  border-color: var(--color-danger, #d33);
-}
+/* 失败态的外形（左侧红竖条）在全局 workflow-status.css 里声明一次；
+   这里不能再写 border-color，否则简写会把它重置回中性色。 */
 
 .wf-node.is-skipped {
   border-style: dashed;
@@ -123,10 +131,6 @@ function avatarOf(id: string) {
 .wf-node-icon {
   flex: none;
   color: var(--text-muted);
-}
-
-.wf-node--script .wf-node-icon {
-  color: var(--accent-color);
 }
 
 .wf-node-name {
@@ -175,6 +179,9 @@ function avatarOf(id: string) {
 
 .wf-node-status {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
   padding: 0 4px;
   border-radius: var(--radius-xs);
   background: var(--bg-hover);

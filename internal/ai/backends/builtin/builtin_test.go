@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"clawbench/internal/agentcore"
+	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 )
@@ -595,5 +596,133 @@ func TestTranslate_ToolUpdateKeepsCardOpen(t *testing.T) {
 	}
 	if got[0].Tool.ID != "c1" {
 		t.Fatalf("id = %q, want c1 (the frame must update the existing block)", got[0].Tool.ID)
+	}
+}
+
+// TestTranslate_ToolArgsPartialFillsTheCard pins that the streaming partial
+// arguments reach the card: the start frame has none, so a round that asks for
+// hundreds of calls (and takes minutes to write them) otherwise shows blank
+// spinning cards until the whole round ends.
+func TestTranslate_ToolArgsPartialFillsTheCard(t *testing.T) {
+	tr := &translator{}
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolArgsPartial,
+		ToolCallID: "c1",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"ls","description":"查看目录"}`,
+	})
+	if len(got) != 1 || got[0].Tool == nil {
+		t.Fatalf("expected one tool_use event, got %+v", got)
+	}
+	if got[0].Type != "tool_use" {
+		t.Fatalf("event type = %q, want tool_use", got[0].Type)
+	}
+	if got[0].Tool.Done {
+		t.Fatal("a partial frame must not be marked done — nothing has run yet")
+	}
+	if got[0].Tool.Input != `{"command":"ls","description":"查看目录"}` {
+		t.Fatalf("the partial input must be forwarded verbatim, got %q", got[0].Tool.Input)
+	}
+}
+
+// TestTranslate_ClosesReasoningBeforePartialArgs pins that a partial argument
+// frame (the first visible thing after reasoning) closes the thinking block
+// like every other content event.
+func TestTranslate_ClosesReasoningBeforePartialArgs(t *testing.T) {
+	tr := &translator{}
+	tr.translate(agentcore.Event{Kind: agentcore.EventReasoning, Reasoning: "hmm"})
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolArgsPartial,
+		ToolCallID: "c1",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"ls"}`,
+	})
+	if len(got) != 2 || got[0].Type != "thinking_done" {
+		t.Fatalf("a partial args frame must close the thinking block first, got %+v", got)
+	}
+}
+
+// TestBuildSpec_HarnessBudgetsOverrideAgentColumns：预算归框架，不归专家。
+// 同一框架下的所有专家共用一套预算，所以 spec 里的 Policy 必须带框架的值，
+// 而不是专家行上残留的旧列。
+func TestBuildSpec_HarnessBudgetsOverrideAgentColumns(t *testing.T) {
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	prevProviders := model.ListProviders()
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 1, Name: "test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "http://127.0.0.1:1", APIKey: "k", Models: []string{"test-model"}, DefaultModel: "test-model",
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(prevProviders) })
+
+	const harnessID = "harness-budgets-test"
+	prevHarnesses := model.GetHarnessList()
+	prevMap := map[string]*model.Harness{}
+	for _, h := range prevHarnesses {
+		prevMap[h.ID] = h
+	}
+	model.ReplaceHarnesses(map[string]*model.Harness{
+		harnessID: {
+			ID: harnessID, Vendor: "clawbench", Name: "H",
+			ToolBudgets: model.ToolBudgets{MaxRounds: 7, MaxToolCalls: 77, BashTimeoutSec: 99},
+		},
+	}, []*model.Harness{{ID: harnessID, Vendor: "clawbench", Name: "H"}})
+	t.Cleanup(func() { model.ReplaceHarnesses(prevMap, prevHarnesses) })
+
+	const id = "builtin-harness-budget-test"
+	pid := int64(1)
+	model.Agents[id] = &model.Agent{
+		ID: id, Backend: BackendID, BuiltinBackend: true, HarnessID: harnessID,
+		ProviderID: &pid, PreferredModel: "test-model",
+		ToolPolicy: model.ToolPolicy{
+			Allow: []string{model.CapFSRead}, MaxRounds: 1, MaxToolCalls: 2, BashTimeoutSec: 3,
+		},
+	}
+	defer delete(model.Agents, id)
+
+	spec, err := buildSpec(ai.ChatRequest{AgentID: id, Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("buildSpec: %v", err)
+	}
+	if spec.Policy.MaxRounds != 7 || spec.Policy.MaxToolCalls != 77 || spec.Policy.BashTimeoutSec != 99 {
+		t.Fatalf("harness budgets must override the agent columns, got %+v", spec.Policy)
+	}
+	if len(spec.Policy.Allow) != 1 || spec.Policy.Allow[0] != model.CapFSRead {
+		t.Fatalf("capability grant stays on the agent, got %+v", spec.Policy.Allow)
+	}
+}
+
+// TestFoldSummaryUsage_MergesEveryCounter：一次摘要重试的用量要累进总账，
+// 而 PromptTotal 取较大者、模型名与请求号取非空值——这些字段写丢了，
+// 账本上的 token 就少算了。
+func TestFoldSummaryUsage_MergesEveryCounter(t *testing.T) {
+	dst := llm.Usage{
+		InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4,
+		CacheMissTokens: 5, ThoughtTokens: 6, PromptTotal: 10,
+	}
+	src := llm.Usage{
+		InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheWriteTokens: 40,
+		CacheMissTokens: 50, ThoughtTokens: 60, PromptTotal: 100,
+		ResponseModelID: "m-1", RequestID: "req-1",
+	}
+
+	foldSummaryUsage(&dst, src)
+
+	if dst.InputTokens != 11 || dst.OutputTokens != 22 || dst.CacheReadTokens != 33 ||
+		dst.CacheWriteTokens != 44 || dst.CacheMissTokens != 55 || dst.ThoughtTokens != 66 {
+		t.Fatalf("counters must add up, got %+v", dst)
+	}
+	if dst.PromptTotal != 100 {
+		t.Fatalf("PromptTotal takes the larger value, got %d", dst.PromptTotal)
+	}
+	if dst.ResponseModelID != "m-1" || dst.RequestID != "req-1" {
+		t.Fatalf("model id and request id must be carried, got %+v", dst)
+	}
+
+	// 空字段不覆盖已有值。
+	foldSummaryUsage(&dst, llm.Usage{PromptTotal: 5})
+	if dst.PromptTotal != 100 || dst.ResponseModelID != "m-1" || dst.RequestID != "req-1" {
+		t.Fatalf("empty source fields must not overwrite, got %+v", dst)
 	}
 }

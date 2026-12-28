@@ -6,22 +6,13 @@
  * 所有组件只依赖这个模块，服务端字段有微调时只改这里。后端的 Go 类型在
  * `internal/plugin/workflow/types.go` / `store.go`，字段名以那边为准。
  */
-import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 
 // ───────────────────────────── 图 ─────────────────────────────
 
-export type NodeType = 'agent' | 'script'
+export type NodeType = 'agent'
 export type EdgeWhen = 'success' | 'failure' | 'always'
-export type ConditionType = 'none' | 'route' | 'prompt'
-export type ScriptLanguage = 'shell' | 'python'
-
-export interface ConfirmConfig {
-  enabled: boolean
-  /** 打回目标节点 id，必须是上游 agent 节点。 */
-  rejectTo: string
-  /** 打回预算，0–5。 */
-  maxReworks: number
-}
+export type ConditionType = 'none' | 'prompt'
 
 export interface WorkflowNode {
   id: string
@@ -37,22 +28,22 @@ export interface WorkflowNode {
   /** 本步骤的模式覆盖（空 = 跟智能体默认）。 */
   modeId?: string
   prompt?: string
+  /** 节点级「允许提问」开关（缺省 = 开）。只在交互式运行下生效；无人值守一律不许提问。 */
   allowQuestion?: boolean
-  /** 旧版入口澄清开关：仅为兼容老数据保留，新界面改用 allowQuestion + 提示词。 */
-  // ── script ──
-  scriptLanguage?: ScriptLanguage
-  script?: string
+  /** 节点级「交接前问我」开关（缺省 = 关）。开着：交互式下 AI 写出交接卡后停下来等你点「提交到下一步」；无人值守不问。 */
+  confirmBeforeHandoff?: boolean
+  // 旧的 clarify / confirm / confirmBeforeNext 已删除（现在叫 confirmBeforeHandoff）：老图里多出来的
+  // 键读进来忽略、保存时不再写，后端解码同样忽略它们。
+  // 脚本节点也整个删了（节点只有专家一种）：老图里的 scriptLanguage / script
+  // 读进来忽略、保存时不再写。
   // ── 通用 ──
   maxRetries?: number
   retryDelaySec?: number
   timeoutSec?: number
-  confirm: ConfirmConfig
 }
 
 export interface WorkflowCondition {
   type: ConditionType
-  /** 旧版标签匹配（只读兼容）。 */
-  values?: string[]
   /** 条件提示词：用户写的白话条件。 */
   prompt?: string
 }
@@ -82,7 +73,6 @@ export type RunStatus =
   | 'pending'
   | 'running'
   | 'waiting_input'
-  | 'waiting_approval'
   | 'succeeded'
   | 'failed'
   | 'cancelled'
@@ -93,7 +83,6 @@ export type NodeStatus =
   | 'pending'
   | 'running'
   | 'waiting_input'
-  | 'waiting_approval'
   | 'succeeded'
   | 'failed'
   | 'skipped'
@@ -119,6 +108,8 @@ export interface RunNode {
   error: string
   startedAt: string
   finishedAt: string
+  /** 这一行的来历：空 = 引擎正常执行；'rerun' = 用户点交接卡「从节点重跑」补的那一行。 */
+  origin?: string
 }
 
 export interface WorkflowProgress {
@@ -147,6 +138,8 @@ export interface WorkflowRun {
   status: RunStatus
   waitReason: string
   trigger: string
+  /** 这次运行是无人值守（审批自动通过、提问跳过、流转不确认）。定时触发默认 true。 */
+  unattended?: boolean
   sessionId: string
   totalNodes: number
   doneNodes: number
@@ -161,7 +154,7 @@ export interface WorkflowRun {
   counts?: RunCounts
   /** 详情接口才有：节点执行记录。 */
   nodes?: RunNode[]
-  /** 详情接口才有：运行快照图（全景图用）。 */
+  /** 详情接口才有：运行快照图（只读快照页与运行头像栈用）。 */
   graph?: WorkflowGraph
   /** 详情接口才有：快照里每个节点当前状态（含跳过的节点）。 */
   nodeStatuses?: Record<string, NodeStatus>
@@ -202,8 +195,12 @@ export interface WorkflowSummary {
   /** 非空表示来自托管应用（只读，卸载应用时收回）。 */
   sourceApp?: string
   sourceKey?: string
+  /** 作用域：project（项目，只属于当前项目，默认）或 global（所有项目可见）。 */
+  scope: WorkflowScope
   updatedAt: string
 }
+
+export type WorkflowScope = 'project' | 'global'
 
 export interface WorkflowDetail extends WorkflowSummary {
   graph: WorkflowGraph
@@ -215,6 +212,35 @@ export interface CheckIssue {
   message: string
   /** `structure`（保存时拦）或 `config`（运行前拦）。 */
   kind?: 'structure' | 'config'
+}
+
+/** 快照下面挂的一条运行（快照列表里展开后看到的行）。 */
+export interface SnapshotRun {
+  id: string
+  status: RunStatus | string
+  trigger: string
+  sessionId: string
+  startedAt: string
+  finishedAt: string
+}
+
+/** 一份按内容去重的运行快照（`GET /api/workflows/{id}/snapshots`）。 */
+export interface WorkflowSnapshot {
+  /** 内容指纹：同一份图永远同一个 key。 */
+  key: string
+  graph: WorkflowGraph
+  nodeCount: number
+  edgeCount: number
+  agents: string[]
+  runCount: number
+  firstUsedAt: string
+  lastUsedAt: string
+  runs: SnapshotRun[]
+}
+
+export async function listWorkflowSnapshots(workflowId: string): Promise<WorkflowSnapshot[]> {
+  const data = await apiGet<Record<string, unknown>>(`/api/workflows/${encodeURIComponent(workflowId)}/snapshots`)
+  return asArray<WorkflowSnapshot>(data, 'snapshots')
 }
 
 /**
@@ -245,6 +271,7 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
     lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
     sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
     sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
+    scope: detail.scope === 'global' ? 'global' : 'project',
     updatedAt: String(detail.updatedAt ?? ''),
   }
 }
@@ -275,6 +302,7 @@ export interface CreateWorkflowInput {
   name: string
   description?: string
   graph: WorkflowGraph
+  scope?: WorkflowScope
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<WorkflowDetail> {
@@ -282,8 +310,13 @@ export async function createWorkflow(input: CreateWorkflowInput): Promise<Workfl
   return getWorkflow(String(detail.id))
 }
 
-export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph }): Promise<void> {
+export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<void> {
   await apiPut(`/api/workflows/${encodeURIComponent(id)}`, input)
+}
+
+/** 只改作用域（项目 / 全局）：后端 PATCH 只动传了的字段，不用带图。 */
+export async function setWorkflowScope(id: string, scope: WorkflowScope): Promise<void> {
+  await apiPatch(`/api/workflows/${encodeURIComponent(id)}`, { scope })
 }
 
 export async function deleteWorkflow(id: string): Promise<void> {
@@ -296,8 +329,7 @@ export async function deleteWorkflow(id: string): Promise<void> {
  * 后端补 PATCH 后改成直接 PATCH 即可。
  */
 export async function renameWorkflow(id: string, name: string): Promise<void> {
-  const detail = await getWorkflow(id)
-  await saveWorkflow(id, { name, description: detail.description, graph: detail.graph })
+  await apiPatch(`/api/workflows/${encodeURIComponent(id)}`, { name })
 }
 
 export async function generateWorkflowName(id: string): Promise<string> {
@@ -307,7 +339,8 @@ export async function generateWorkflowName(id: string): Promise<string> {
 
 export async function duplicateWorkflow(id: string, name: string): Promise<WorkflowDetail> {
   const src = await getWorkflow(id)
-  return createWorkflow({ name, description: src.description, graph: src.graph })
+  // 复制出来的是自己项目里的流程（不改到共享的全局流程）。
+  return createWorkflow({ name, description: src.description, graph: src.graph, scope: 'project' })
 }
 
 /** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */
@@ -387,34 +420,40 @@ export async function pauseRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
 }
 
-export async function chatWithNode(runId: string, nodeId: string, message: string, iteration?: number): Promise<void> {
-  const body: { message: string; iteration?: number } = { message }
-  if (iteration !== undefined) body.iteration = iteration
+/**
+ * 在某个节点上追问（发给它那次执行的会话）。
+ *
+ * `execId` 可选：给了就定位到那次具体执行的会话（同一个节点跑过多轮时，点开
+ * 较早那次执行发消息不能写进最新那条）；不给由服务端取该节点最近一次执行。
+ */
+export async function chatWithNode(
+  runId: string,
+  nodeId: string,
+  message: string,
+  files: unknown[] = [],
+  execId = '',
+): Promise<void> {
+  const body: Record<string, unknown> = { message, files }
+  if (execId) body.execId = execId
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
+}
+
+/** 给一条还停在「待开始」的手动运行填初始输入并开始跑（空串 = 不填，直接开始）。 */
+export async function startPendingRun(runId: string, input = ''): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/start`, { input })
 }
 
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
 }
 
-export async function retryNode(runId: string, nodeId: string): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/retry`, {})
+/** 切换本次运行的无人值守模式（只管这一次运行，不写回流程配置）。 */
+export async function setRunUnattended(runId: string, enabled: boolean): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/unattended`, { enabled })
 }
 
 export async function answerQuestion(runId: string, nodeId: string, answer: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
-}
-
-export type ConfirmAction = 'approve' | 'reject' | 'abort'
-
-export async function confirmNode(
-  runId: string,
-  nodeId: string,
-  action: ConfirmAction,
-  comment = '',
-  attachments: string[] = [],
-): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/confirm`, { nodeId, action, comment, attachments })
 }
 
 // ───────────────────────────── 运行状态展示 ─────────────────────────────
@@ -428,8 +467,6 @@ export function runStatusKey(status: RunStatus | NodeStatus | string): string {
       return 'running'
     case 'waiting_input':
       return 'waitingInput'
-    case 'waiting_approval':
-      return 'waitingApproval'
     case 'succeeded':
       return 'succeeded'
     case 'failed':
@@ -455,7 +492,6 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
     case 'running':
       return 'running'
     case 'waiting_input':
-    case 'waiting_approval':
       return 'waiting'
     case 'succeeded':
       return 'ok'
@@ -470,7 +506,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'waiting_approval' || status === 'paused'
+  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'paused'
 }
 
 

@@ -50,7 +50,7 @@ func TestGroupForkBackground_AllFirstSpeakersReceiveIt(t *testing.T) {
 	var prompts []seen
 
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="A">请表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请表态", "A"), gEnd + " 结束"},
 		mA:     {"A 的观点"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
@@ -97,7 +97,7 @@ func TestGroupForkBackground_NotReinjectedAfterSuccess(t *testing.T) {
 
 	var prompts []string
 	script := map[string][]string{
-		hostID: {`<clawbench-group-end/> 第一轮结束`, `<clawbench-group-end/> 第二轮结束`},
+		hostID: {gEnd + " 第一轮结束", gEnd + " 第二轮结束"},
 	}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
@@ -202,7 +202,7 @@ func TestGroupForkBackground_OrdinaryGroupHasNone(t *testing.T) {
 	}
 
 	var prompts []string
-	script := map[string][]string{hostID: {`<clawbench-group-end/> 结束`}}
+	script := map[string][]string{hostID: {gEnd + " 结束"}}
 	base, _ := newScriptedRunner(t, groupID, project, script)
 	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
 		prompts = append(prompts, turn.Prompt)
@@ -312,4 +312,49 @@ func TestClearForkContext_EndsInjection(t *testing.T) {
 
 	req := BuildChatRequest("下一轮", "sess-bg4", "/proj", "codebuddy", "", "", "", "", "/proj", false)
 	assert.Empty(t, req.ForkContext)
+}
+
+// A forked session's one-off note rides the prompt on the first turn only and
+// is cleared after a clean turn (same lifecycle as the fork background).
+func TestBuildChatRequest_ForkNoteRidesTheFirstTurn(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-note",
+	)
+	require.NoError(t, err)
+	SetForkNote("sess-note", "不要再输出 handoff 交接卡")
+
+	req := BuildChatRequest("新问题", "sess-note", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.Contains(t, req.Prompt, "不要再输出 handoff 交接卡")
+
+	ClearForkNote("sess-note")
+	req = BuildChatRequest("下一轮", "sess-note", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.NotContains(t, req.Prompt, "不要再输出 handoff 交接卡")
+}
+
+// 节点会话分叉成单聊后，真正的首轮请求必须同时带上：复制行渲染出的背景
+// （外部后端 ForkContext）与 fork_note（prompt 最前面的提示）。
+func TestBuildChatRequest_WorkflowNodeForkCarriesBackgroundAndNote(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type) VALUES (?, 1, 'codebuddy', 'T', '', 'default', '', 'chat')",
+		"sess-node-fork",
+	)
+	require.NoError(t, err)
+	_, err = AddChatMessageWithAgent("/proj", "codebuddy", "sess-node-fork", "user", "节点的追问", nil, false, "", "")
+	require.NoError(t, err)
+	_, err = AddChatMessageWithAgent("/proj", "codebuddy", "sess-node-fork", "assistant",
+		`{"blocks":[{"type":"text","text":"节点的产出"}]}`, nil, false, "", "")
+	require.NoError(t, err)
+	SetForkNote("sess-node-fork", "不要再输出 handoff 交接卡")
+
+	req := BuildChatRequest("接着干", "sess-node-fork", "/proj", "codebuddy", "", "", "", "", "/proj", false)
+	assert.Contains(t, req.ForkContext, "节点的产出")
+	assert.True(t, strings.HasPrefix(req.Prompt, "不要再输出 handoff 交接卡"),
+		"the fork note must lead the first prompt, got %q", req.Prompt)
 }

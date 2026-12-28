@@ -12,8 +12,8 @@ func init() { register(toolsConnections) }
 
 // connectionDevice is one bridge device as GET /api/connections/devices returns
 // it. Native entries (this machine + every connected client) are registered by
-// the server automatically and cannot be revoked; standalone bridges are paired
-// with a one-time code.
+// the server automatically and reappear after being deleted once they
+// reconnect; standalone bridges are paired with a one-time code.
 type connectionDevice struct {
 	ID           string   `json:"id"`
 	LocalID      string   `json:"local_id"`
@@ -36,7 +36,7 @@ type testMappingArgs struct {
 func toolsConnections(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name:        "list_devices",
-		Description: "List the bridges (native clients auto-registered by the server, plus standalone bridges paired by code) with stable device IDs, online state and capabilities. Native entries cannot be revoked; only standalone bridges can. A listed device is not automatically authorized for an operation; specify its exact ID and let the server check access.",
+		Description: "List the bridges (native clients auto-registered by the server, plus standalone bridges paired by code) with stable device IDs, online state and capabilities. A device deleted by the user disappears from this list; a native client reappears once it reconnects. A listed device is not automatically authorized for an operation; specify its exact ID and let the server check access.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		var out struct {
 			Devices []connectionDevice `json:"devices"`
@@ -50,7 +50,7 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name:        "scan_device_network",
-		Description: "Ask ONE exact bridge device to scan the LAN segment of its own network interface. Requires device_id and user confirmation; the device validates the CIDR against its own NICs and must have the lan_scan capability (an offline device is an error). Results are candidates only and are not saved automatically — to expose one, add a reverse port mapping pointing at it. Never substitutes another online client.",
+		Description: "Ask ONE exact bridge device to scan every LAN subnet its own network interfaces are on (empty cidr = all of them, merged). Requires device_id and user confirmation; the device validates the CIDR against its own NICs and must have the lan_scan capability (an offline device is an error). Scanning opens TCP connections to many addresses on that subnet, which some network security policies block or alert on — make sure it is the user's own network. Results are candidates only and are not saved automatically — to expose one, add a reverse port mapping pointing at it. Never substitutes another online client.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args struct {
 		DeviceID string `json:"device_id" jsonschema:"执行扫描的稳定设备 ID"`
 		CIDR     string `json:"cidr,omitempty" jsonschema:"可选网段；空 = 该设备自动选中的网卡网段。必须是该设备网卡所在网段"`

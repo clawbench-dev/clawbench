@@ -174,7 +174,7 @@ func TestFreeLoop_UserMentionSpeaksOnlyTarget(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 请你说说`
+	msg := (gm("", byName["A"]) + " 请你说说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 1 || (*order)[0] != byName["A"] {
@@ -190,14 +190,14 @@ func TestFreeLoop_MemberMentionRelays(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">B 你补充</clawbench-mention>`},
+		byName["A"]: {gm("B 你补充", "B")},
 		byName["B"]: {"B 补充完毕"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	want := []string{byName["A"], byName["B"]}
@@ -221,11 +221,11 @@ func TestFreeLoop_AlreadySpokenMayBeMentionedAgain(t *testing.T) {
 
 	script := map[string][]string{
 		byName["A"]: {
-			`<clawbench-mention targets="B">轮到 B</clawbench-mention>`,
-			`<clawbench-mention targets="B">又轮到 B</clawbench-mention>`,
+			gm("轮到 B", "B"),
+			gm("又轮到 B", "B"),
 		},
 		byName["B"]: {
-			`<clawbench-mention targets="A">轮到 A</clawbench-mention>`,
+			gm("轮到 A", "A"),
 			"B 收尾",
 		},
 	}
@@ -233,7 +233,7 @@ func TestFreeLoop_AlreadySpokenMayBeMentionedAgain(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	want := []string{byName["A"], byName["B"], byName["A"], byName["B"]}
@@ -262,14 +262,14 @@ func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
 	// script)" reply, which would end the relay naturally).
 	script := map[string][]string{
 		byName["A"]: {
-			`<clawbench-mention targets="B">继续</clawbench-mention>`,
-			`<clawbench-mention targets="B">继续</clawbench-mention>`,
-			`<clawbench-mention targets="B">继续</clawbench-mention>`,
+			gm("继续", "B"),
+			gm("继续", "B"),
+			gm("继续", "B"),
 		},
 		byName["B"]: {
-			`<clawbench-mention targets="A">继续</clawbench-mention>`,
-			`<clawbench-mention targets="A">继续</clawbench-mention>`,
-			`<clawbench-mention targets="A">继续</clawbench-mention>`,
+			gm("继续", "A"),
+			gm("继续", "A"),
+			gm("继续", "A"),
 		},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
@@ -279,7 +279,7 @@ func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 3 {
@@ -307,14 +307,14 @@ func TestFreeLoop_MemberMentionsUserStops(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="User">该你说了</clawbench-mention>`},
+		byName["A"]: {gm("该你说了", "User")},
 		byName["B"]: {"B 不应发言"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 1 || (*order)[0] != byName["A"] {
@@ -341,14 +341,14 @@ func TestFreeLoop_SelfMentionDropped(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="A">我自己接着说</clawbench-mention>`},
+		byName["A"]: {gm("我自己接着说", "A")},
 		byName["B"]: {"B 不应发言"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 1 {
@@ -364,14 +364,14 @@ func TestFreeLoop_UnknownMentionNotifies(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="Ghost">幽灵你在吗</clawbench-mention>`},
+		byName["A"]: {gm("幽灵你在吗", "Ghost")},
 		byName["B"]: {"B 不应发言"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 1 {
@@ -404,7 +404,7 @@ func TestFreeLoop_UserMentionsMultipleInOrder(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["B"] + `,` + byName["A"] + `"></clawbench-mention> 你俩说`
+	msg := (gm("", byName["B"], byName["A"]) + " 你俩说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	want := []string{byName["B"], byName["A"]}
@@ -442,7 +442,7 @@ func TestFreeLoop_SeedUsesFreeModePrompt(t *testing.T) {
 	}
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -475,7 +475,7 @@ func TestFreeLoop_PeerMentionInLaterOuterGroupNotDuplicated(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">B 你补充</clawbench-mention>`},
+		byName["A"]: {gm("B 你补充", "B")},
 		byName["B"]: {"B 说完了"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
@@ -483,8 +483,7 @@ func TestFreeLoop_PeerMentionInLaterOuterGroupNotDuplicated(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 	// TWO independent tags → outer queue [[A],[B]] (NOT one merged group).
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention>` +
-		`<clawbench-mention targets="` + byName["B"] + `"></clawbench-mention> 你俩说`
+	msg := (gm("", byName["A"]) + gm("", byName["B"]) + " 你俩说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	want := []string{byName["A"], byName["B"]}
@@ -508,7 +507,7 @@ func TestFreeLoop_PeerMentionWithinGroupNotDuplicated(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">B 你补充</clawbench-mention>`},
+		byName["A"]: {gm("B 你补充", "B")},
 		byName["B"]: {"B 说完了"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
@@ -517,7 +516,7 @@ func TestFreeLoop_PeerMentionWithinGroupNotDuplicated(t *testing.T) {
 	o.runTurn = runner
 	// One tag naming BOTH A and B (A first). A @s B while B is still waiting in
 	// the same group.
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `"></clawbench-mention> 你俩说`
+	msg := (gm("", byName["A"], byName["B"]) + " 你俩说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 2 {
@@ -541,7 +540,7 @@ func TestFreeLoop_PrivateNoteDeliveredToTarget(t *testing.T) {
 
 	script := map[string][]string{
 		byName["A"]: {
-			`<clawbench-mention targets="B">B 你补充</clawbench-mention><clawbench-mention targets="B" private>SECRET_FOR_B</clawbench-mention>`,
+			gm("B 你补充", "B") + gmPriv("SECRET_FOR_B", "B"),
 		},
 		byName["B"]: {"B 补充完毕"},
 	}
@@ -556,7 +555,7 @@ func TestFreeLoop_PrivateNoteDeliveredToTarget(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if !strings.Contains(bPrompt, "SECRET_FOR_B") {
@@ -572,7 +571,7 @@ func TestFreeLoop_PublicMentionNotDeliveredAsNote(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">PUBLIC_DIRECTIVE</clawbench-mention>`},
+		byName["A"]: {gm("PUBLIC_DIRECTIVE", "B")},
 		byName["B"]: {"B 说完"},
 	}
 	base, _ := freeScriptedRunner(t, project, groupID, script)
@@ -586,7 +585,7 @@ func TestFreeLoop_PublicMentionNotDeliveredAsNote(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	// The public directive reaches B through the timeline (readable @name
@@ -618,14 +617,14 @@ func TestFreeLoop_UnknownNoteTargetNotStored(t *testing.T) {
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="Ghost" private>SECRET_GHOST</clawbench-mention>`},
+		byName["A"]: {gmPriv("SECRET_GHOST", "Ghost")},
 		byName["B"]: {"B 说"},
 	}
 	runner, _ := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if got := pendingBccForTarget(groupID, "Ghost"); len(got) != 0 {
@@ -680,7 +679,7 @@ func TestStoreRouteNotes_DropsNoteToDisabledMember(t *testing.T) {
 				t.Fatalf("ListGroupMembers: %v", err)
 			}
 			byID, byNameMap := memberLookups(members)
-			route := grouprouting.Parse(`<clawbench-mention targets="` + tc.target(disabledID) + `" private>给被禁用的成员</clawbench-mention>`)
+			route := grouprouting.Parse(gmPriv("给被禁用的成员", tc.target(disabledID)))
 			storeRouteNotes(groupID, route, groupUserTargetID, byID, byNameMap,
 				NewGroupOrchestrator(groupID).notePolicy(groupUserTargetID, byID))
 
@@ -737,7 +736,7 @@ func TestStoreRouteNotes_StoresNoteToActiveMemberByID(t *testing.T) {
 
 	members, _ := ListGroupMembers(groupID)
 	byID, byNameMap := memberLookups(members)
-	route := grouprouting.Parse(`<clawbench-mention targets="` + activeID + `" private>给在场者</clawbench-mention>`)
+	route := grouprouting.Parse(gmPriv("给在场者", activeID))
 	storeRouteNotes(groupID, route, groupUserTargetID, byID, byNameMap,
 		NewGroupOrchestrator(groupID).notePolicy(groupUserTargetID, byID))
 
@@ -751,10 +750,10 @@ func TestStoreRouteNotes_StoresNoteToActiveMemberByID(t *testing.T) {
 // the relay.
 func TestBuildFreeMemberSystemPrompt(t *testing.T) {
 	p := BuildFreeMemberSystemPrompt([]HostMemberInfo{{Name: "A"}, {Name: "B"}}, "A")
-	if !strings.Contains(p, "clawbench-mention") {
-		t.Fatalf("free prompt must teach the mention tag; got %q", p)
+	if !strings.Contains(p, `"schedule":"group-mention"`) {
+		t.Fatalf("free prompt must teach the mention block; got %q", p)
 	}
-	if !strings.Contains(p, "不要输出任何 mention 标签") && !strings.Contains(p, "不需要") {
+	if !strings.Contains(p, "不要输出任何路由块") && !strings.Contains(p, "不需要") {
 		t.Fatalf("free prompt must state that not @-ing ends the relay; got %q", p)
 	}
 	if !strings.Contains(p, "B") {
@@ -816,7 +815,7 @@ func TestHostMode_IgnoresHumanMention(t *testing.T) {
 
 	// The host routes to B; the user @-mentioned A, which must be ignored.
 	script := map[string][]string{
-		hostID: {`<clawbench-mention targets="B">请 B 表态</clawbench-mention>`, `<clawbench-group-end/> 结束`},
+		hostID: {gm("请 B 表态", "B"), gEnd + " 结束"},
 		mA:     {"A 说（不应发生）"},
 		mB:     {"B 说"},
 	}
@@ -824,7 +823,7 @@ func TestHostMode_IgnoresHumanMention(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + mA + `"></clawbench-mention> 我说`
+	msg := (gm("", mA) + " 我说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	for _, id := range *order {
@@ -862,7 +861,7 @@ func TestFreeLoop_ParallelGroupMembersDoNotSeeEachOther(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 	// The user @-mentions A and B in ONE parallel tag → they run concurrently.
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `" mode="parallel">同时回答</clawbench-mention> 开始`
+	msg := (gmPar("同时回答", byName["A"], byName["B"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -917,7 +916,7 @@ func TestFreeLoop_ParallelWithUserRunsMembersConcurrently(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 	// User named LAST, with the AI members in one parallel tag.
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `,User" mode="parallel">同时</clawbench-mention> 开始`
+	msg := (gmPar("同时", byName["A"], byName["B"], "User") + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -974,7 +973,7 @@ func TestFreeLoop_ParallelUserFirstStillSpeaksMembers(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 	// User named FIRST, then the two members.
-	msg := `<clawbench-mention targets="User,` + byName["A"] + `,` + byName["B"] + `" mode="parallel">同时</clawbench-mention> 开始`
+	msg := (gmPar("同时", "User", byName["A"], byName["B"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -1033,7 +1032,7 @@ func TestFreeLoop_ParallelRespectsLaunchCap(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `,` + byName["B"] + `,` + byName["C"] + `,` + byName["D"] + `" mode="parallel">同时回答</clawbench-mention> 开始`
+	msg := (gmPar("同时回答", byName["A"], byName["B"], byName["C"], byName["D"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -1108,8 +1107,7 @@ func TestFreeLoop_ParallelSwitchMergesUserMentions(t *testing.T) {
 	o.runTurn = runner
 	// Two SEPARATE tags (exactly what the member cards serialize to) — the
 	// switch must still merge them into one parallel group.
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> ` +
-		`<clawbench-mention targets="` + byName["B"] + `"></clawbench-mention> 同时回答`
+	msg := (gm("", byName["A"]) + " " + gm("", byName["B"]) + " 同时回答")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if *peak < 2 {
@@ -1163,14 +1161,14 @@ func TestFreeLoop_ParallelSwitchOffDoesNotOverrideAgentMode(t *testing.T) {
 	// Switch stays at its default (false).
 
 	runner, _, peak, prompts := peakConcurrencyRunner(t, project, groupID, map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="` + byName["B"] + `,` + byName["C"] + `" mode="parallel">你们同时说</clawbench-mention>`},
+		byName["A"]: {gmPar("你们同时说", byName["B"], byName["C"])},
 		byName["B"]: {"B 的回答"},
 		byName["C"]: {"C 的回答"},
 	})
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
 	// The user seeds ONLY A; the parallel tag comes from A's own output.
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if *peak < 2 {
@@ -1195,8 +1193,7 @@ func TestFreeLoop_ParallelSwitchOffUserMentionsSequential(t *testing.T) {
 	})
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> ` +
-		`<clawbench-mention targets="` + byName["B"] + `"></clawbench-mention> 依次说`
+	msg := (gm("", byName["A"]) + " " + gm("", byName["B"]) + " 依次说")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if *peak != 1 {
@@ -1303,14 +1300,14 @@ func TestFreeLoop_NaturalExhaustionAnnouncesUserTurn(t *testing.T) {
 
 	// A @s B; B @s nobody → the relay drains naturally.
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">B 你补充</clawbench-mention>`},
+		byName["A"]: {gm("B 你补充", "B")},
 		byName["B"]: {"B 说完了，没有要点名的人"},
 	}
 	runner, order := freeScriptedRunner(t, project, groupID, script)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if len(*order) != 2 {
@@ -1335,7 +1332,7 @@ func TestHostLoop_EndSignalAnnouncesUserTurn(t *testing.T) {
 	}
 
 	script := map[string][]string{
-		hostID: {`讨论充分。<clawbench-group-end/> 结论：可以发布。`},
+		hostID: {"讨论充分。" + gEnd + " 结论：可以发布。"},
 	}
 	runner, _ := newScriptedRunner(t, groupID, project, script)
 
@@ -1357,15 +1354,15 @@ func TestFreeLoop_SpeechCapAnnouncesUserTurn(t *testing.T) {
 
 	// Both always @ the other, so only the cap can stop the relay.
 	script := map[string][]string{
-		byName["A"]: {`<clawbench-mention targets="B">继续</clawbench-mention>`, `<clawbench-mention targets="B">继续</clawbench-mention>`},
-		byName["B"]: {`<clawbench-mention targets="A">继续</clawbench-mention>`, `<clawbench-mention targets="A">继续</clawbench-mention>`},
+		byName["A"]: {gm("继续", "B"), gm("继续", "B")},
+		byName["B"]: {gm("继续", "A"), gm("继续", "A")},
 	}
 	runner, _ := freeScriptedRunner(t, project, groupID, script)
 	setGroupMaxSpeechesForTest(t, 2)
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if got := countUserTurnLines(t, groupID); got != 1 {
@@ -1392,7 +1389,7 @@ func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
 		mu.Unlock()
 		text := "我需要你拍板"
 		if turn.MemberRowID == byName["A"] {
-			text = "我需要你拍板 <clawbench-mention targets=\"" + byName["B"] + "\">B 你说</clawbench-mention>"
+			text = ("我需要你拍板 " + gm("B 你说", byName["B"]))
 		}
 		content := askQuestionBlocks(text)
 		if _, err := AddChatMessageWithAgent(project, "claude", groupID, "assistant",
@@ -1404,7 +1401,7 @@ func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	mu.Lock()
@@ -1431,43 +1428,6 @@ func askQuestionBlocks(text string) string {
 	return string(b)
 }
 
-// A raw <clawbench-ask-question> text block (pre-conversion) must ALSO hand the
-// floor back — a conversion gap must not silently drop the hand-back.
-func TestFreeLoop_RawAskQuestionTagHandsBack(t *testing.T) {
-	testfixtures.GroupDB(t)
-	project := "/tmp/free-ask-raw"
-	groupID, byName := createFreeGroup(t, project, "A", "B")
-
-	var order []string
-	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
-		order = append(order, turn.MemberRowID)
-		text := "请选择"
-		if turn.MemberRowID == byName["A"] {
-			// The raw tag AND an @ of B in the same output: the ask-question
-			// hand-back must beat the mention (otherwise B is queued and speaks).
-			text = `<clawbench-ask-question>` + "\n- 选项一\n- 选项二\n" + `</clawbench-ask-question>` +
-				` <clawbench-mention targets="` + byName["B"] + `">B 你说</clawbench-mention>`
-		}
-		if _, err := AddChatMessageWithAgent(project, "claude", groupID, "assistant",
-			assistantText(text), nil, false, "", turn.MemberRowID); err != nil {
-			return groupMemberResult{Err: err.Error()}
-		}
-		return groupMemberResult{}
-	}
-
-	o := NewGroupOrchestrator(groupID)
-	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
-	_ = runGroupTurnForTest(t, o, project, msg, nil)
-
-	if len(order) != 1 || order[0] != byName["A"] {
-		t.Fatalf("a raw ask-question tag must stop the relay, order=%v", order)
-	}
-	if got := countUserTurnLines(t, groupID); got != 1 {
-		t.Fatalf("a raw ask-question hand-back must write exactly one user-turn line, got %d", got)
-	}
-}
-
 // During a multi-message drain each queued message is its own turn, so the
 // "轮到用户发言" line must NOT be written between two of the user's own queued
 // messages — only once, after the last. A line mid-drain would falsely claim
@@ -1490,7 +1450,7 @@ func TestFreeLoop_QueuedMessageSuppressesMidDrainLine(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	_ = runGroupTurnForTest(t, o, project, msg, nil)
 
 	if got := countUserTurnLines(t, groupID); got != 0 {
@@ -1515,7 +1475,7 @@ func TestFreeLoop_CancelledTurnDoesNotAnnounceUserTurn(t *testing.T) {
 
 	o := NewGroupOrchestrator(groupID)
 	o.runTurn = runner
-	msg := `<clawbench-mention targets="` + byName["A"] + `"></clawbench-mention> 开始`
+	msg := (gm("", byName["A"]) + " 开始")
 	res := runGroupTurnForTest(t, o, project, msg, nil)
 	if res.CancelReason == "" {
 		t.Fatal("precondition: the turn must be cancelled")
@@ -1600,14 +1560,14 @@ func TestStoreRouteNotes_HostModeDropsMemberToMember(t *testing.T) {
 	o := NewGroupOrchestrator(groupID)
 
 	// A → B: forbidden, must not be stored.
-	toPeer := grouprouting.Parse(`<clawbench-mention targets="B" private>只给B</clawbench-mention>`)
+	toPeer := grouprouting.Parse(gmPriv("只给B", "B"))
 	storeRouteNotes(groupID, toPeer, byName["A"], byID, byNameMap, o.notePolicy(byName["A"], byID))
 	if got := pendingBccForTarget(groupID, "B"); len(got) != 0 {
 		t.Fatalf("a member→member note must be dropped in host mode, got %v", got)
 	}
 
 	// A → host: allowed, stored and attributed to A.
-	toHost := grouprouting.Parse(`<clawbench-mention targets="Host" private>只给主持人</clawbench-mention>`)
+	toHost := grouprouting.Parse(gmPriv("只给主持人", "Host"))
 	storeRouteNotes(groupID, toHost, byName["A"], byID, byNameMap, o.notePolicy(byName["A"], byID))
 	got := pendingBccForTarget(groupID, "Host")
 	if len(got) != 1 || got[0].Content != "只给主持人" {
@@ -1630,7 +1590,7 @@ func TestStoreRouteNotes_HostNoteIsStampedAsHost(t *testing.T) {
 	byID, byNameMap := memberLookups(members)
 	o := NewGroupOrchestrator(groupID)
 
-	route := grouprouting.Parse(`<clawbench-mention targets="A" private>你的词是西瓜</clawbench-mention>`)
+	route := grouprouting.Parse(gmPriv("你的词是西瓜", "A"))
 	storeRouteNotes(groupID, route, hostID, byID, byNameMap, o.notePolicy(hostID, byID))
 
 	got := pendingBccForTarget(groupID, "A")
@@ -1653,7 +1613,7 @@ func TestStoreUserNotes_HostModeUserMayBriefAnyMember(t *testing.T) {
 	members, _ := ListGroupMembers(groupID)
 	byID, byNameMap := memberLookups(members)
 	o := NewGroupOrchestrator(groupID)
-	o.userMessage = `<clawbench-mention targets="` + byName["B"] + `" private>用户密送给B</clawbench-mention>`
+	o.userMessage = gmPriv("用户密送给B", byName["B"])
 	o.storeUserNotes(groupID, byID, byNameMap)
 
 	got := pendingBccForTarget(groupID, "B")
@@ -1681,15 +1641,15 @@ func TestHostLoop_MemberNotePolicyEnforcedEndToEnd(t *testing.T) {
 
 	script := map[string][]string{
 		hostID: {
-			`<clawbench-mention targets="A">A 先说</clawbench-mention>`,
+			gm("A 先说", "A"),
 			// Round 2: call on B so the peer note (if wrongly stored) would be
 			// delivered on this very turn.
-			`<clawbench-mention targets="B">B 请发言</clawbench-mention>`,
-			`讨论充分。<clawbench-group-end/> 结论。`,
+			gm("B 请发言", "B"),
+			"讨论充分。" + gEnd + " 结论。",
 		},
 		byName["A"]: {
-			`<clawbench-mention targets="B" private>PEER_SECRET</clawbench-mention>` +
-				`<clawbench-mention targets="Host" private>UPWARD_SECRET</clawbench-mention> A 发言`,
+			gmPriv("PEER_SECRET", "B") +
+				gmPriv("UPWARD_SECRET", "Host") + " A 发言",
 		},
 		byName["B"]: {"B 发言"},
 	}

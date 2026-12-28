@@ -55,6 +55,20 @@ type TurnSpec struct {
 	// exact behavior.
 	TimelineSessionID string
 
+	// PersistSessionID, when non-empty, splits the two things TimelineSessionID
+	// used to do at once: chat_history rows go HERE while events are still
+	// broadcast on TimelineSessionID.
+	//
+	// A workflow node turn needs exactly that split. One node execution is one
+	// ordinary session of its own (its own chat_history, its own backend
+	// connection), but the run panel the user is looking at is subscribed to
+	// the RUN session — so the stream must keep arriving there while the
+	// messages land on the node session. Without the split the run timeline
+	// would stay empty until a reload.
+	//
+	// Empty means "same as TimelineSessionID".
+	PersistSessionID string
+
 	// SpeakerID is the member session row id of whoever produced this turn's
 	// output. It is written to chat_history.agent_id (speaker attribution) and
 	// broadcast on stream_start. Empty for ordinary single-agent turns.
@@ -159,7 +173,7 @@ type TurnResult struct {
 	MsgID int64
 
 	// GoalSatisfied is true when this turn's final output carried the
-	// auto-cruise completion signal <clawbench-goal-satisfied/>. Single-chat
+	// auto-cruise completion signal (the goal-satisfied block). Single-chat
 	// cruise reads it to decide whether a CONFIRMATION round ends the run
 	// (see cruise.go). It is a per-turn fact: a signal in an ordinary reply
 	// does NOT end the run — only a confirmation round's signal does — but the
@@ -274,7 +288,7 @@ func persistTurnWarning(projectPath, backend, timelineSessionID, speakerID, errM
 func (s TurnSpec) failTurn(err error, key string) TurnResult {
 	errMsg := s.localize(err, key, map[string]any{"Error": err.Error()})
 	emitDrainEvent(s.effectiveTimelineSessionID(), ai.StreamEvent{Type: eventTypeError, Error: errMsg})
-	persistTurnWarning(s.ProjectPath, s.BackendName, s.effectiveTimelineSessionID(), s.SpeakerID, errMsg)
+	persistTurnWarning(s.ProjectPath, s.BackendName, s.effectivePersistSessionID(), s.SpeakerID, errMsg)
 	return TurnResult{Err: errMsg}
 }
 
@@ -287,11 +301,15 @@ func (s TurnSpec) failTurn(err error, key string) TurnResult {
 // return it directly (no executor was created).
 func runTurnStart(spec TurnSpec) *activeTurn {
 	runStart := time.Now()
+	spec.ChatReq.AwaitBackground = spec.ChatReq.AwaitBackground || spec.ExecutionID > 0
 
 	// Per-turn context: lets "interrupt and send" stop just THIS turn while the
 	// caller's context stays alive for the next queued message.
-	turnCtx, turnCancel := context.WithCancel(spec.Ctx)
-	turnID := RegisterSessionTurnCancel(spec.SessionID, turnCancel)
+	turnCtx, cancelTurn := context.WithCancelCause(spec.Ctx)
+	turnCancel := func() { cancelTurn(nil) }
+	turnID := registerSessionTurnCancel(spec.SessionID, turnCancel, func() {
+		cancelTurn(ai.ErrUserStoppedTurn)
+	})
 
 	// NOTE: turnCancel is deliberately NOT deferred here. The outcome
 	// classification reads turnCtx.Err() to tell a user cancel from a normal
@@ -341,7 +359,7 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 	// placeholder lands on the TIMELINE session (group for group turns) and is
 	// attributed to the speaker (member row id; empty for single-agent turns).
 	emptyContent, _ := json.Marshal(map[string]any{contentKeyBlocks: []any{}})
-	streamingMsgID, err := AddChatMessageWithAgent(spec.ProjectPath, spec.BackendName, spec.effectiveTimelineSessionID(),
+	streamingMsgID, err := AddChatMessageWithAgent(spec.ProjectPath, spec.BackendName, spec.effectivePersistSessionID(),
 		roleAssistant, string(emptyContent), nil, true, "", spec.SpeakerID)
 	if err != nil {
 		slog.Error("failed to create streaming assistant placeholder",
@@ -375,8 +393,12 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 	// has a streaming=1 row or a stream_start event arrives. It is broadcast on
 	// the TIMELINE session and carries the speaker for group attribution.
 	ws.EmitToSession(spec.effectiveTimelineSessionID(), ai.StreamEvent{
-		Type:        "stream_start",
-		StreamStart: &ai.StreamStartData{MessageID: streamingMsgID, SpeakerID: spec.SpeakerID},
+		Type: "stream_start",
+		StreamStart: &ai.StreamStartData{
+			MessageID: streamingMsgID,
+			SpeakerID: spec.SpeakerID,
+			SessionID: spec.effectivePersistSessionID(),
+		},
 	})
 
 	execCfg := RunConfig{
@@ -385,6 +407,7 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 		BackendName:            spec.BackendName,
 		SessionID:              spec.SessionID,
 		TimelineSessionID:      spec.effectiveTimelineSessionID(),
+		PersistSessionID:       spec.effectivePersistSessionID(),
 		SpeakerID:              spec.SpeakerID,
 		SuppressRecommendation: spec.SuppressRecommendation,
 		AgentID:                agentID,
@@ -531,6 +554,7 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// member as having consumed it.
 	if result.CancelReason == "" && result.Err == "" && !result.Empty {
 		ClearForkContext(at.spec.SessionID)
+		ClearForkNote(at.spec.SessionID)
 		// A backend-native fork's text fallback is only for its first turn; the
 		// agent-side session now holds the context, so stop carrying it.
 		ClearBackendForkPending(at.spec.SessionID)
@@ -546,6 +570,15 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 		return s.TimelineSessionID
 	}
 	return s.SessionID
+}
+
+// effectivePersistSessionID is where this turn's chat_history rows are written.
+// See TurnSpec.PersistSessionID.
+func (s TurnSpec) effectivePersistSessionID() string {
+	if s.PersistSessionID != "" {
+		return s.PersistSessionID
+	}
+	return s.effectiveTimelineSessionID()
 }
 
 // cancelTurnCards closes the answerable cards the given turn opened and left

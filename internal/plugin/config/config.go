@@ -85,6 +85,7 @@ var all = []*Feature{
 	SelfImprove,
 	PdfTrans,
 	Browser,
+	Todo,
 	Workflow,
 }
 

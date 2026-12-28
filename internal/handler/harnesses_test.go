@@ -155,6 +155,58 @@ func TestHarnessesPatch_RenamesInstance(t *testing.T) {
 	assert.Equal(t, "Claude Renamed", h.Name)
 }
 
+// TestHarnessesPatch_ToolBudgets pins the budget set on the harness: it is
+// stored, echoed by GET, and clamped to the timeout cap.
+func TestHarnessesPatch_ToolBudgets(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id": "claude",
+		"tool_budgets": map[string]any{
+			"maxRounds": 12, "maxToolCalls": 40, "maxSubagents": 3,
+			"maxParallelSubagents": 2, "bashTimeoutSec": 60,
+		},
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	h := model.GetHarness("claude")
+	require.NotNil(t, h)
+	assert.Equal(t, 12, h.ToolBudgets.MaxRounds)
+	assert.Equal(t, 40, h.ToolBudgets.MaxToolCalls)
+	assert.Equal(t, 3, h.ToolBudgets.MaxSubagents)
+	assert.Equal(t, 2, h.ToolBudgets.MaxParallelSubagents)
+	assert.Equal(t, 60, h.ToolBudgets.BashTimeoutSec)
+
+	// The GET payload carries them back so the settings page reads one source.
+	getReq := newRequest(t, http.MethodGet, "/api/harnesses", nil)
+	withAuthCookie(getReq, model.SessionToken)
+	gw := callHandler(ServeHarnesses, getReq)
+	require.Equal(t, http.StatusOK, gw.Code)
+	for _, hj := range decodeHarnesses(t, gw.Body.Bytes()) {
+		if hj.ID == "claude" {
+			assert.Equal(t, 12, hj.ToolBudgets.MaxRounds)
+			assert.Equal(t, 60, hj.ToolBudgets.BashTimeoutSec)
+			return
+		}
+	}
+	t.Fatal("claude harness missing from the GET payload")
+}
+
+// A negative budget is a 400, not a silently clamped value.
+func TestHarnessesPatch_ToolBudgetsRejectsNegative(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":           "claude",
+		"tool_budgets": map[string]any{"maxRounds": -1},
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
 // The ACP command of a spec-backed vendor is discovery-owned: an edit here
 // would be reverted by the next scan, so it is refused rather than accepted.
 func TestHarnessesPatch_RefusesCommandForSpecBackedVendor(t *testing.T) {

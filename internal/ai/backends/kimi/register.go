@@ -58,20 +58,18 @@ func init() {
 			// endpoint on every turn. The config directory below is the only
 			// channel that actually reaches kimi's Anthropic path.
 			//
-			// KIMI_SHARE_DIR replaces the whole ~/.kimi tree, which is also
-			// where the login lives: credentials/ and device_id must be present
-			// in the isolated directory or session/new answers -32000
-			// Authentication required even with a custom provider configured.
-			// The directory setup symlinks them back from the user's own
-			// ~/.kimi.
+			// KIMI_CODE_HOME replaces the whole ~/.kimi-code tree, which is also
+			// where the login lives: device_id and session state must be present
+			// in the isolated directory so Kimi Code keeps the user's login.
+			// The directory setup symlinks those entries back from ~/.kimi-code.
 			OpenAI:                  model.ProtoEnv("KIMI_BASE_URL", "KIMI_API_KEY", ""),
-			ConfigDirEnv:            "KIMI_SHARE_DIR",
+			ConfigDirEnv:            "KIMI_CODE_HOME",
 			ConfigDirFile:           "config.toml",
 			ConfigDirProtocols:      []string{model.ProviderProtocolOpenAI, model.ProviderProtocolAnthropic},
 			ConfigDirProviderID:     "clawbench",
 			ConfigDirSecretInFile:   true,
 			ConfigDirDeclaresModels: true,
-			UserConfigDir:           ".kimi",
+			UserConfigDir:           ".kimi-code",
 			ConfigDirRender:         ConfigTOMLContent,
 		},
 	})

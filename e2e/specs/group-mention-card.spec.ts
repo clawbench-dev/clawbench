@@ -5,7 +5,7 @@ import { ChatPage } from '../pages/chat.page'
  * Real-UI verification for the group @ member card.
  *
  * Before this feature, picking a member from the @ menu wrote the raw protocol
- * tag into the textarea (`<clawbench-mention targets="…">…</clawbench-mention>`),
+ * block into the textarea (a cb-schedule group-mention block),
  * which the user had to read while composing. The card replaces it: the textarea
  * stays clean, a member card renders in the attachment strip, and the tag is
  * serialized only at send time.
@@ -59,7 +59,7 @@ test.describe.serial('group @ member card (UI)', () => {
     await expect(textarea).toHaveValue('请')
 
     // (1) The textarea must NOT contain the protocol tag — the whole point.
-    await expect(textarea).not.toHaveValue(/clawbench-mention/)
+    await expect(textarea).not.toHaveValue(/group-mention/)
 
     // (2) A member card renders in the attachment strip.
     const card = page.locator('.chat-attachment-tags .mention-card')
@@ -75,7 +75,7 @@ test.describe.serial('group @ member card (UI)', () => {
     const userBubble = page.locator('.chat-message.user').last()
     await expect(userBubble).toBeVisible({ timeout: 10000 })
     await expect(userBubble).toContainText('@', { timeout: 10000 })
-    await expect(userBubble).not.toContainText('clawbench-mention')
+    await expect(userBubble).not.toContainText('group-mention')
 
     // (4) The named member produced a timeline row (the @ routed to it).
     await expect(page.locator('.chat-message.assistant').first()).toBeVisible({ timeout: 60000 })

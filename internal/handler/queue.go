@@ -370,6 +370,11 @@ func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 // AIChat can resolve an explicit project for a cross-project reply. Keep the
 // verified project and session together when validating its attachments.
 func enqueueOwnedSession(w http.ResponseWriter, r *http.Request, projectPath, sessionID string) {
+	// 工作流运行会话不接受排队消息（同 /api/ai/chat：时间线由引擎写，答案走
+	// workflow-runs 的 answer 接口）。
+	if rejectWorkflowRunSession(w, r, sessionID) {
+		return
+	}
 	// Verify the session exists and resolve its backend/agent.
 	info := service.GetSessionFullInfo(sessionID)
 	if info == nil {

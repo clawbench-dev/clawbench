@@ -576,7 +576,9 @@ export function useSessionManager(options: UseSessionManagerOptions) {
   async function forkSession(sessionId: string, beforeMessageId?: number, target?: ForkTarget): Promise<boolean> {
     cleanupActiveStream()
     _clearInputState()
-    clearPendingMessages()
+    // 清理的是被分叉的那条会话的排队消息：节点视图里分叉的是节点会话，
+    // 不是面板上挂着的运行会话。
+    clearPendingMessages(sessionId)
     return await forkSessionCore(sessionId, beforeMessageId, target)
   }
 

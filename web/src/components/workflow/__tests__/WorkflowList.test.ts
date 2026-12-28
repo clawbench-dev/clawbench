@@ -21,7 +21,9 @@ const {
   mockDuplicateWorkflow,
   mockRenameWorkflow,
   mockGenerateWorkflowName,
+  mockSetWorkflowScope,
   mockPrompt,
+  mockConfirm,
   mockToastShow,
 } = vi.hoisted(() => ({
   mockListWorkflows: vi.fn(),
@@ -30,7 +32,9 @@ const {
   mockDuplicateWorkflow: vi.fn(),
   mockRenameWorkflow: vi.fn(),
   mockGenerateWorkflowName: vi.fn(),
+  mockSetWorkflowScope: vi.fn(),
   mockPrompt: vi.fn(),
+  mockConfirm: vi.fn(),
   mockToastShow: vi.fn(),
 }))
 
@@ -44,20 +48,24 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     duplicateWorkflow: mockDuplicateWorkflow,
     renameWorkflow: mockRenameWorkflow,
     generateWorkflowName: mockGenerateWorkflowName,
+    setWorkflowScope: mockSetWorkflowScope,
   }
 })
 
 vi.mock('@/composables/useAgents', () => ({
+  // AvatarStack 直接从模块里命名导入 getAgentAvatar，因此 mock 需同时导出它。
+  getAgentAvatar: () => '',
   useAgents: () => ({
     getAgent: (id: string) => (id === 'codebuddy' ? { id } : undefined),
     getAgentName: (id: string) => (id === 'codebuddy' ? 'CodeBuddy' : id),
+    getAgentBackend: (id: string) => (id === 'codebuddy' ? 'codebuddy' : ''),
     defaultAgentId: ref('codebuddy'),
     selectableAgents: ref([{ id: 'codebuddy', name: 'CodeBuddy' }]),
   }),
 }))
 
 vi.mock('@/composables/useDialog', () => ({
-  useDialog: () => ({ prompt: mockPrompt }),
+  useDialog: () => ({ prompt: mockPrompt, confirm: mockConfirm }),
 }))
 
 vi.mock('@/composables/useToast', () => ({
@@ -76,6 +84,7 @@ function summary(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
     nodeCount: 3,
     edgeCount: 2,
     agents: ['codebuddy', 'ghost-agent'],
+    scope: 'project',
     updatedAt: '2026-12-23T00:00:00Z',
     ...overrides,
   }
@@ -101,6 +110,7 @@ describe('WorkflowList', () => {
     vi.clearAllMocks()
     mockListWorkflows.mockResolvedValue([])
     mockPrompt.mockResolvedValue(null)
+    mockConfirm.mockResolvedValue(true)
   })
 
   afterEach(() => {
@@ -130,18 +140,18 @@ describe('WorkflowList', () => {
     const icon = wrapper.find('.wf-list-header .panel-header-icon')
     expect(icon.exists()).toBe(true)
     expect(icon.find('svg').exists()).toBe(true)
-    expect(wrapper.find('.workflow-list-title').text()).toBe('workflow.list.title')
+    expect(wrapper.find('.workflow-list-title').text()).toBe('nav.workflow')
     expect(wrapper.find('.wf-list-count').text()).toContain('workflow.list.count')
 
     const cards = wrapper.findAll('.workflow-card')
     expect(cards).toHaveLength(3)
     expect(cards[0].find('.workflow-card-name').text()).toBe('Review flow')
-    expect(cards[0].find('.wf-fact-agents').text()).toContain('CodeBuddy')
-    expect(cards[0].find('.wf-fact-agents').text()).toContain('ghost-agent')
+    // 卡片上的智能体改成了头像堆叠（AvatarStack），名字在 title 里。
+    expect(cards[0].find('.wf-fact-agents').attributes('title')).toContain('CodeBuddy')
+    expect(cards[0].find('.wf-fact-agents').attributes('title')).toContain('ghost-agent')
     expect(cards[1].find('.wf-app-badge').exists()).toBe(true)
-    expect(cards[1].find('.workflow-card-run').attributes('data-tone')).toBe('running')
-    expect(cards[1].find('.workflow-card-run-label').text()).toContain('1/4')
-    expect(cards[2].find('.workflow-card-run').attributes('data-tone')).toBe('bad')
+    // 运行状态不在列表卡片上显示（归档/删除会话以取消运行为准）。
+    expect(cards[1].find('.workflow-card-run').exists()).toBe(false)
 
     await cards[0].trigger('click')
     expect(wrapper.emitted('open')).toEqual([['wf-1']])
@@ -164,12 +174,30 @@ describe('WorkflowList', () => {
     expect(wrapper.emitted('created')).toEqual([['wf-new']])
   })
 
+  it('refreshes the list from the header button without swapping in the skeleton', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-2', name: 'Fresh' })])
+    const btn = wrapper.find('[data-action="workflow-list-refresh"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('title')).toBe('common.refresh')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockListWorkflows).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
+  })
+
   it('falls back to the empty state when loading fails', async () => {
     mockListWorkflows.mockRejectedValue(new Error('boom'))
     const wrapper = mountList()
     await flushPromises()
     expect(wrapper.find('.workflow-cards').exists()).toBe(false)
-    expect(wrapper.find('.workflow-new-btn').exists()).toBe(true)
+    // 新建按钮在共享 ActionBar 里（fceae11b6 之后 class 从 workflow-new-btn 改成 header-btn）。
+    expect(wrapper.find('[data-action="workflow-new"]').exists()).toBe(true)
   })
 
   it('duplicates and deletes from the card context menu', async () => {
@@ -190,13 +218,50 @@ describe('WorkflowList', () => {
     await wrapper.findAll('.workflow-card-more')[1].trigger('click')
     await nextTick()
     menuItem('common.delete').click()
-    await nextTick()
-    const confirm = document.body.querySelector('.fbtn-danger') as HTMLElement
-    expect(confirm).not.toBeNull()
-    confirm.click()
     await flushPromises()
+    // 删除确认走全站统一的确认对话框（useDialog.confirm），不再自建模态框。
+    expect(mockConfirm).toHaveBeenCalled()
     expect(mockDeleteWorkflow).toHaveBeenCalledWith('wf-1')
     expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+  })
+
+  it('clamps the card menu inside the viewport when the ⋮ sits at the right edge', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    const origW = window.innerWidth
+    const origH = window.innerHeight
+    const origOW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
+    const origOH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { value: 140, configurable: true })
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { value: 120, configurable: true })
+    try {
+      const btn = wrapper.find('.workflow-card-more').element as HTMLElement
+      // The ⋮ button of a card on a 390px phone sits at the panel's right edge.
+      btn.getBoundingClientRect = () => ({
+        right: 380, bottom: 800, left: 360, top: 780, width: 20, height: 20, x: 360, y: 780, toJSON: () => ({}),
+      }) as DOMRect
+      await wrapper.find('.workflow-card-more').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const menu = document.body.querySelector('.context-menu.visible') as HTMLElement
+      expect(menu).toBeTruthy()
+      const left = parseFloat(menu.style.left)
+      const top = parseFloat(menu.style.top)
+      expect(left).toBeLessThanOrEqual(390 - 140 - 8)
+      expect(top).toBeLessThanOrEqual(844 - 120 - 8)
+      expect(left).toBeGreaterThanOrEqual(8)
+      expect(top).toBeGreaterThanOrEqual(8)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true })
+      if (origOW) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOW)
+      if (origOH) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOH)
+    }
   })
 
   it('renames through the dialog prompt and reloads via exposed method', async () => {
@@ -218,4 +283,39 @@ describe('WorkflowList', () => {
     await flushPromises()
     expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
   })
+
+  it('toggles the scope badge on a card and saves immediately', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    mockSetWorkflowScope.mockResolvedValue(undefined)
+    const wrapper = mountList()
+    await flushPromises()
+
+    const badge = wrapper.find('[data-role="workflow-scope-toggle"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toContain('common.scopeProject')
+    expect(badge.classes()).not.toContain('is-global')
+
+    await badge.trigger('click')
+    await flushPromises()
+    expect(mockSetWorkflowScope).toHaveBeenCalledWith('wf-1', 'global')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('common.scopeGlobal')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').classes()).toContain('is-global')
+    // 点胶囊不能打开画布。
+    expect(wrapper.emitted('open')).toBeUndefined()
+
+    // 再点一次改回局部。
+    await wrapper.find('[data-role="workflow-scope-toggle"]').trigger('click')
+    await flushPromises()
+    expect(mockSetWorkflowScope).toHaveBeenLastCalledWith('wf-1', 'project')
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').text()).toContain('common.scopeProject')
+  })
+
+  it('keeps the app badge instead of a scope toggle for app-provided flows', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ sourceApp: 'app-x' })])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.find('.wf-app-badge').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-scope-toggle"]').exists()).toBe(false)
+  })
+
 })

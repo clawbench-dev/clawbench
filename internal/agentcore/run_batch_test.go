@@ -588,3 +588,77 @@ func TestRun_ClosingRoundCapsOutputAndDropsReasoning(t *testing.T) {
 		t.Fatalf("closing round declared %d tools, want none", len(last.Tools))
 	}
 }
+
+// TestRun_InvalidArgumentsNeverReachTheTool pins the pre-execution schema
+// check: a misspelled argument key is refused before the tool runs, with a
+// message naming the offending field, so the model can correct itself.
+//
+// The case this exists for: write called with {"path","fileContent"} decoded
+// with Content == "" and overwrote the file with zero bytes, reporting success.
+func TestRun_InvalidArgumentsNeverReachTheTool(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "a.txt")
+	writeFile(t, root, "original content")
+
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("c1", "write", `{"path":"a.txt","fileContent":"new"}`),
+		textRound("fixed"),
+	}}
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client: client, Prompt: "write a.txt", WorkDir: root,
+		Policy: model.ToolPolicy{Allow: []string{model.CapFSWrite}},
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected the run to finish, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	body, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "original content" {
+		t.Fatalf("a refused call must not touch the file, got %q", body)
+	}
+
+	second := client.request(1)
+	var texts []string
+	for _, m := range second.Messages {
+		for _, p := range m.Parts {
+			if p.ToolResult != nil {
+				for _, rp := range p.ToolResult.Parts {
+					texts = append(texts, rp.Text)
+				}
+			}
+		}
+	}
+	joined := strings.Join(texts, "\n")
+	if !strings.Contains(joined, "fileContent: unknown argument") {
+		t.Fatalf("the refusal must name the misspelled key, got %q", joined)
+	}
+	if !strings.Contains(joined, "content: required argument is missing") {
+		t.Fatalf("the refusal must name the missing required key, got %q", joined)
+	}
+}
+
+// TestRun_ValidArgumentsStillReachTheTool guards the other side: the check must
+// not refuse a well-formed call.
+func TestRun_ValidArgumentsStillReachTheTool(t *testing.T) {
+	root := t.TempDir()
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("c1", "write", `{"path":"made.txt","content":"hello"}`),
+		textRound("done"),
+	}}
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client: client, Prompt: "write", WorkDir: root,
+		Policy: model.ToolPolicy{Allow: []string{model.CapFSWrite}},
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected the run to finish, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "made.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "hello" {
+		t.Fatalf("a valid call must run, got %q", body)
+	}
+}

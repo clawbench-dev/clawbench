@@ -20,6 +20,9 @@ vi.mock('@/composables/useAgents', () => ({
     getAgent: () => ({ id: 'a1', backend: 'claude', mcpServers: { mode: 'all' } }),
     getAgentThinkingEffortLevelsIncludingACP: () => ['low', 'high'],
     getAgentAvailableModes: () => [{ id: 'plan', name: 'Plan' }],
+    getDefaultModelId: () => 'mock-pro',
+    getEffectiveThinkingEffortForModel: () => 'high',
+    getEffectiveModeId: () => 'plan',
   }),
 }))
 vi.mock('@/composables/useSettingsConfig', () => ({
@@ -38,6 +41,19 @@ vi.mock('@/composables/useAgentSkills', () => ({
     toggle: vi.fn(),
   }),
 }))
+vi.mock('@/composables/useAgentKb', () => ({
+  useAgentKb: () => ({
+    rows: ref([]),
+    projectPath: ref(''),
+    loaded: ref(true),
+    loading: ref(false),
+    saving: ref(false),
+    error: ref(''),
+    selectedCount: ref(0),
+    toggle: vi.fn(),
+    bulk: vi.fn(),
+  }),
+}))
 
 function mountInspector() {
   const node = {
@@ -49,16 +65,14 @@ function mountInspector() {
     agentId: 'a1',
     model: 'mock-pro',
     prompt: '执行 {{input}}，参考 {{prev}} 和 {{step:n0}}',
-    allowQuestion: false,
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
   return mount(NodeInspector, {
     props: {
       node,
-      upstreamAgents: [{ id: 'n0', name: '准备' }],
       prevNodes: [{ id: 'n0', name: '准备' }],
       readonly: false,
     },
@@ -66,6 +80,7 @@ function mountInspector() {
       stubs: {
         AgentMCPDrawer: true,
         AgentSkillsDrawer: true,
+        AgentKBDrawer: true,
         AgentIcon: { template: '<span class="agent-icon-stub" />' },
       },
     },
@@ -73,14 +88,11 @@ function mountInspector() {
 }
 
 describe('NodeInspector', () => {
-  it('shows inserted prompt variables as hoverable chips with explanations', () => {
+  it('leaves the variable list to the prompt editor drawer (not repeated in the panel)', () => {
     const wrapper = mountInspector()
-    const chips = wrapper.findAll('.wf-var-chip')
-    expect(chips.map((c) => c.text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
-    expect(chips[0].attributes('title')).toBe('workflow.node.varInputHint')
-    expect(chips[1].attributes('title')).toBe('workflow.node.varPrevHint')
-    expect(chips[2].attributes('title')).toContain('workflow.node.varStepTitle')
-    expect(chips[2].attributes('title')).toContain('准备')
+    expect(wrapper.findAll('.wf-var-row').length).toBe(0)
+    // 变量清单只出现在提示词编辑抽屉的工具栏里
+    expect(wrapper.find('[data-role="workflow-prompt-preview"]').exists()).toBe(true)
   })
 
   it('renders the agent icon in the trigger and in dropdown options', async () => {
@@ -92,11 +104,117 @@ describe('NodeInspector', () => {
     wrapper.unmount()
   })
 
-  it('offers thinking effort, mode and MCP/skills capabilities', () => {
+  it('splits the panel into a basic and an advanced tab', async () => {
     const wrapper = mountInspector()
-    const html = wrapper.html()
-    expect(html).toContain('workflow.node.thinkingEffort')
-    expect(html).toContain('workflow.node.mode')
-    expect(html).toContain('workflow.node.capabilities')
+    const tabs = wrapper.findAll('.segmented-tab')
+    expect(tabs.map((x) => x.text())).toEqual(['workflow.node.basicTab', 'workflow.node.advancedTab'])
+    // 基础页：名称 / 专家 / 提示词 / 允许提问 / 交接前问我。
+    // 两个开关都是节点级配置（「允许提问」缺省开、「交接前问我」缺省关）。
+    const basic = wrapper.html()
+    expect(basic).toContain('workflow.node.allowQuestion')
+    expect(basic).toContain('workflow.node.allowQuestionHint')
+    expect(basic).toContain('workflow.node.confirmBeforeHandoff')
+    expect(basic).toContain('workflow.node.confirmBeforeHandoffHint')
+    // 能力、模型 / 思考深度 / 模式与执行设置不在基础页
+    expect(basic).not.toContain('workflow.node.capabilities')
+    expect(basic).not.toContain('workflow.node.execSection')
+    expect(basic).not.toContain('workflow.node.model')
+    expect(basic).not.toContain('workflow.node.thinkingEffort')
+    expect(basic).not.toContain('workflow.node.mode')
+
+    await tabs[1].trigger('click')
+    const advanced = wrapper.html()
+    expect(advanced).toContain('workflow.node.capabilities')
+    expect(advanced).toContain('workflow.node.execSection')
+    expect(advanced).toContain('workflow.node.model')
+    expect(advanced).toContain('workflow.node.thinkingEffort')
+    expect(advanced).toContain('workflow.node.mode')
+    expect(advanced).not.toContain('workflow.node.allowQuestion')
+    expect(advanced).not.toContain('workflow.node.confirmBeforeHandoff')
+  })
+
+  // 「允许提问」开关：缺省是开（node.allowQuestion 没写时勾选），能关掉。
+  it('renders the allow-question switch on by default and can be turned off', async () => {
+    const wrapper = mountInspector()
+    const rows = wrapper.findAll('.wf-switch-row')
+    expect(rows.length).toBe(2)
+    const input = wrapper.find('[data-role="workflow-allow-question"]')
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    await input.setValue(false)
+    expect(wrapper.props('node').allowQuestion).toBe(false)
+    await input.setValue(true)
+    expect(wrapper.props('node').allowQuestion).toBe(true)
+    // 说明文字在开关下方的提示块里，不塞进 label。
+    expect(wrapper.findAll('.wf-info-banner')[0].text()).toContain('workflow.node.allowQuestionHint')
+    expect(wrapper.findAll('.wf-switch-label')[0].text()).toBe('workflow.node.allowQuestion')
+  })
+
+  // 「交接前问我」是节点级开关，缺省关（node.confirmBeforeHandoff 没写时不勾）。
+  it('renders the confirm-before-handoff switch off by default and can be turned on', async () => {
+    const wrapper = mountInspector()
+    const input = wrapper.find('[data-role="workflow-confirm-before-handoff"]')
+    expect((input.element as HTMLInputElement).checked).toBe(false)
+    await input.setValue(true)
+    expect(wrapper.props('node').confirmBeforeHandoff).toBe(true)
+    await input.setValue(false)
+    expect(wrapper.props('node').confirmBeforeHandoff).toBe(false)
+    expect(wrapper.findAll('.wf-info-banner')[1].text()).toContain('workflow.node.confirmBeforeHandoffHint')
+    expect(wrapper.findAll('.wf-switch-label')[1].text()).toBe('workflow.node.confirmBeforeHandoff')
+  })
+
+  it('shows the knowledge-base capability row next to MCP and skills', async () => {
+    const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const rows = wrapper.findAll('.wf-cap-row')
+    // MCP / 技能 / 知识库 三行，知识库那行复用设置页的抽屉。
+    expect(rows.length).toBe(3)
+    expect(rows[2].text()).toContain('settings.items.kbAgentSection')
+    expect(rows[2].text()).toContain('settings.items.kbAgentCount')
+  })
+
+  it('puts the capability rows in their own card', async () => {
+    const wrapper = mountInspector()
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const card = wrapper.find('.wf-cap-card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('workflow.node.capabilities')
+    expect(card.findAll('.wf-cap-row').length).toBe(3)
+  })
+
+  // 只读（快照页）：三行能力的按钮仍可点开查看，文案换成「查看」。
+  it('keeps the capability buttons clickable in readonly mode and labels them view', async () => {
+    const node = {
+      id: 'n1',
+      type: 'agent',
+      name: '步骤一',
+      x: 0,
+      y: 0,
+      agentId: 'a1',
+      model: 'mock-pro',
+      prompt: '执行',
+      maxRetries: 0,
+      retryDelaySec: 2,
+      timeoutSec: 1800,
+    }
+    const wrapper = mount(NodeInspector, {
+      props: { node, prevNodes: [], readonly: true },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    await wrapper.findAll('.segmented-tab')[1].trigger('click')
+    const buttons = wrapper.findAll('.wf-cap-btn')
+    expect(buttons.length).toBe(3)
+    expect(buttons.every((b) => !(b.element as HTMLButtonElement).disabled)).toBe(true)
+    expect(buttons[0].text()).toBe('workflow.node.view')
+    // 抽屉本身也带着只读标记打开
+    expect(wrapper.findComponent({ name: 'AgentMCPDrawer' }).props('readonly')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentSkillsDrawer' }).props('readonly')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentKBDrawer' }).props('readonly')).toBe(true)
   })
 })

@@ -770,6 +770,7 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 		acp_delete_session_confirmed BOOLEAN NOT NULL DEFAULT false,
 		acp_fork_session_probed BOOLEAN NOT NULL DEFAULT false,
 		acp_fork_session_confirmed BOOLEAN NOT NULL DEFAULT false,
+		tool_budgets TEXT NOT NULL DEFAULT '{}',
 		updated_at DATETIME
 	)`)
 	require.NoError(t, err)

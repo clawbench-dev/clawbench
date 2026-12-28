@@ -172,7 +172,7 @@ func (w *QueueReaper) reap() {
 	for _, sid := range sessionIDs {
 		// Re-check running state here rather than filtering in SQL: the flag
 		// lives in memory, and a session may have been claimed since the scan.
-		if IsSessionRunning(sid) || queuePaused(sid) {
+		if IsSessionRunning(sid) || queuePaused(sid) || isStopSettling(sid) {
 			continue
 		}
 		if w.reapFn(sid) {
@@ -300,7 +300,7 @@ func EnsureConsumer(sessionID string) bool {
 			slog.Error("queue reaper: dequeue failed, releasing claim",
 				slog.String("session", sessionID), slog.String("err", err.Error()))
 		}
-		FinishClaimedSessionRun(runCtx, sessionID)
+		ReleaseUnusedClaim(runCtx, sessionID)
 		return false
 	}
 

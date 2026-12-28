@@ -120,7 +120,7 @@ func TestSSHConnectViaMapping_ReachesTheTargetThroughTheMapping(t *testing.T) {
 	dev := egressDevice(t, "Office bridge", []string{"tcp_probe", "tcp_stream"})
 	attachBridgeDevice(t, dev.ID, sshSrv.addr)
 	host, port := splitAddr(t, sshSrv.addr)
-	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoSSH, host, port)
+	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoTCP, host, port)
 
 	created := mustCreateConn(t, sshconn.Connection{
 		Name: "via-bridge", Host: "10.0.0.5", Port: 22, Username: "dev",
@@ -183,7 +183,7 @@ func TestSSHConnectViaMapping_DisabledMappingIsRefused(t *testing.T) {
 	reg := withProxyRegistry(t)
 
 	dev := egressDevice(t, "Bridge", []string{"tcp_probe", "tcp_stream"})
-	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoSSH, "10.0.0.5", 22)
+	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoTCP, "10.0.0.5", 22)
 	require.NoError(t, reg.SetPortEnabled(localPort, false))
 
 	created := mustCreateConn(t, sshconn.Connection{
@@ -218,7 +218,7 @@ func TestSSHConnectViaMapping_NonBridgeMappingIsRefused(t *testing.T) {
 		Port:      22,
 		Host:      "127.0.0.1",
 		Name:      "local-ssh",
-		Protocol:  model.ProtoSSH,
+		Protocol:  model.ProtoTCP,
 		Direction: model.DirectionReverse,
 	})
 	require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestSSHConnectViaMapping_OfflineBridgeFails(t *testing.T) {
 	reg := withProxyRegistry(t)
 
 	dev := egressDevice(t, "Offline bridge", []string{"tcp_probe", "tcp_stream"})
-	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoSSH, "10.0.0.5", 22)
+	localPort := registerBridgeMapping(t, reg, dev.ID, model.ProtoTCP, "10.0.0.5", 22)
 
 	created := mustCreateConn(t, sshconn.Connection{
 		Name: "offline-bridge", Host: "10.0.0.5", Port: 22, Username: "dev",

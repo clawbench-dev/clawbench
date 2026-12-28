@@ -12,13 +12,14 @@ import (
 
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/middleware"
+	"clawbench/internal/portregistry"
 
 	"github.com/coder/websocket"
 )
 
 // deviceWSCommand is one server → device command frame.
 type deviceWSCommand struct {
-	Type      string `json:"type"` // "probe" | "scan"
+	Type      string `json:"type"` // "probe" | "scan" | "list_interfaces"
 	ID        string `json:"id"`
 	ServiceID string `json:"service_id,omitempty"`
 	Host      string `json:"host,omitempty"`
@@ -58,6 +59,30 @@ type deviceWSStreamFrame struct {
 	Error string `json:"error,omitempty"`
 }
 
+// handleDeviceInboundOpen serves a stream_open frame the DEVICE sent: it
+// accepted a TCP connection on a forward bridge listener the server asked it to
+// open. The target comes from the mapping the server stored for that listening
+// port (the device cannot name an address), so the server answers with
+// stream_ready and dials the target itself.
+func handleDeviceInboundOpen(deviceID string, frame deviceWSStreamFrame, write func(any) bool) {
+	if frame.StreamID == "" || frame.Port <= 0 {
+		return
+	}
+	open := portregistry.ProxyService
+	if open == nil {
+		write(deviceWSStreamFrame{Type: "stream_ready", StreamID: frame.StreamID, OK: false, Error: "port registry unavailable"})
+		return
+	}
+	st := open.OpenInboundBridgeStream(deviceID, frame.StreamID, frame.Port)
+	if st.DeviceErr != "" {
+		write(deviceWSStreamFrame{Type: "stream_ready", StreamID: frame.StreamID, OK: false, Error: st.DeviceErr})
+		return
+	}
+	// The broker already sent stream_ready(OK) on the device channel; the
+	// handshake here is complete and the pump runs in its own goroutine.
+	go st.Run()
+}
+
 // ServeConnectionDeviceWS is the authenticated command channel for a device
 // (native client or connector). A device authenticates with its one-time
 // issued Bearer credential, then receives only commands addressed to its own
@@ -82,6 +107,14 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 			return
 		}
 		device = d
+		// A standalone bridge reports its hostname on every reconnect; it only
+		// becomes the default name (a user-renamed bridge keeps its name).
+		if reported := r.URL.Query().Get("name"); reported != "" {
+			_ = deviceaccess.ReportDeviceName(d.ID, reported)
+			if updated, gErr := deviceaccess.GetDevice(d.ID); gErr == nil {
+				device = updated
+			}
+		}
 	case middleware.IsAuthenticated(r) && strings.TrimSpace(r.URL.Query().Get("local_id")) != "":
 		// A native client (desktop / Android / HarmonyOS) authenticates with
 		// its login session and registers itself as a bridge from its own
@@ -153,7 +186,7 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 		// The open frame carries the target endpoint taken from the registered
 		// service, never a caller-supplied address.
 		return writeFrame(deviceWSStreamFrame{
-			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close / stream_credit
+			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close / stream_credit / stream_ready
 			StreamID:  f.StreamID,
 			ServiceID: f.ServiceID,
 			Protocol:  f.Protocol,
@@ -162,6 +195,8 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 			Port:      f.Port,
 			Data:      f.Data,
 			Bytes:     f.Bytes,
+			OK:        f.OK,
+			Error:     f.Error,
 		})
 	}
 
@@ -216,6 +251,12 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 		var stream deviceWSStreamFrame
 		if jErr := json.Unmarshal(data, &stream); jErr == nil && stream.Type != "" {
 			switch stream.Type {
+			case "stream_open":
+				// The DEVICE opened this stream: it accepted a TCP connection on
+				// a listener the server told it to open (a forward mapping whose
+				// far end is this bridge). The target comes from the mapping the
+				// server stored for that listening port.
+				handleDeviceInboundOpen(device.ID, stream, writeFrame)
 			case "stream_ready":
 				session.Resolve(deviceaccess.DeviceResult{ID: stream.StreamID, OK: stream.OK, Error: stream.Error})
 			case "stream_data":

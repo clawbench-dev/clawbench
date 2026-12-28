@@ -30,12 +30,27 @@ func newAgentConfigSession(t *testing.T, host *agentHost) *mcp.ClientSession {
 	return session
 }
 
+// harnessPayload 是假主进程的 GET /api/harnesses 响应：框架级工具预算在这里。
+func harnessPayload() map[string]any {
+	return map[string]any{
+		"harnesses": []any{
+			map[string]any{
+				"id": "codebuddy", "name": "CodeBuddy",
+				"toolBudgets": map[string]any{"maxRounds": 5, "maxParallelSubagents": 3},
+			},
+		},
+	}
+}
+
 // TestGetAgent_ShowsSkillsToolPolicyAndProvider 确认详情把新增的几块如实带出。
 func TestGetAgent_ShowsSkillsToolPolicyAndProvider(t *testing.T) {
 	host := newAgentHost(t)
 	host.handle = func(method, path string, _ map[string]any) any {
-		if method == http.MethodGet && path == "/api/agents" {
+		switch {
+		case method == http.MethodGet && path == "/api/agents":
 			return agentListPayload()
+		case method == http.MethodGet && path == "/api/harnesses":
+			return harnessPayload()
 		}
 		return nil
 	}
@@ -45,8 +60,10 @@ func TestGetAgent_ShowsSkillsToolPolicyAndProvider(t *testing.T) {
 	require.Equal(t, []any{"deploy", "review"}, out["skillAllow"])
 	policy := out["toolPolicy"].(map[string]any)
 	require.Equal(t, []any{"fs.read"}, policy["allow"])
-	require.EqualValues(t, 5, policy["maxRounds"])
 	require.Equal(t, true, policy["restrictToWorkDir"])
+	budgets := policy["toolBudgets"].(map[string]any)
+	require.EqualValues(t, 5, budgets["maxRounds"], "预算来自智能体运行框架，不是专家行")
+	require.EqualValues(t, 3, budgets["maxParallelSubagents"])
 	require.EqualValues(t, 7, out["providerId"])
 	require.Equal(t, "bottts", out["avatarStyle"])
 	require.Equal(t, true, out["hasAvatar"])
@@ -83,16 +100,18 @@ func TestUpdateAgent_NewFieldsReachPatch(t *testing.T) {
 	require.Equal(t, "", body["avatar"])
 }
 
-// TestUpdateAgent_ToolPolicyMergesCurrent 是关键回归：只改 allow 不能把预算与
-// 沙箱开关清零。
+// TestUpdateAgent_ToolPolicyMergesCurrent 是关键回归：只改 allow 不能把沙箱
+// 开关清零。
 func TestUpdateAgent_ToolPolicyMergesCurrent(t *testing.T) {
 	host := newAgentHost(t)
 	host.handle = func(method, path string, body map[string]any) any {
 		switch {
 		case method == http.MethodGet && path == "/api/agents":
 			return agentListPayload()
+		case method == http.MethodGet && path == "/api/harnesses":
+			return harnessPayload()
 		case method == http.MethodPatch && path == "/api/agents":
-			return map[string]any{"id": "codebuddy", "name": "CB", "backend": "codebuddy", "toolPolicy": body["tool_policy"]}
+			return map[string]any{"id": "codebuddy", "name": "CB", "backend": "codebuddy", "harnessId": "codebuddy", "toolPolicy": body["tool_policy"]}
 		}
 		return nil
 	}
@@ -105,13 +124,49 @@ func TestUpdateAgent_ToolPolicyMergesCurrent(t *testing.T) {
 		},
 	})
 	// 返回值也带上合并后的授权，模型不用再 get_agent 就能确认。
-	require.EqualValues(t, 5, out["agent"].(map[string]any)["toolPolicy"].(map[string]any)["maxRounds"])
+	policyOut := out["agent"].(map[string]any)["toolPolicy"].(map[string]any)
+	require.EqualValues(t, 5, policyOut["toolBudgets"].(map[string]any)["maxRounds"])
 	calls := host.callsFor(http.MethodPatch, "/api/agents")
 	require.Len(t, calls, 1)
 	policy := calls[0].Body["tool_policy"].(map[string]any)
 	require.Equal(t, []any{"fs.read", "exec"}, policy["allow"])
-	require.EqualValues(t, 5, policy["maxRounds"], "没传的预算必须沿用当前值")
 	require.Equal(t, true, policy["restrictToWorkDir"], "没传的沙箱开关必须沿用当前值")
+	require.NotContains(t, policy, "maxRounds", "预算不在专家这一层了")
+}
+
+// TestUpdateAgent_ToolBudgetsGoToTheHarness 确认预算写到框架上（同一框架下所有
+// 专家共用），只传了的字段合并，其余沿用当前值。
+func TestUpdateAgent_ToolBudgetsGoToTheHarness(t *testing.T) {
+	host := newAgentHost(t)
+	host.handle = func(method, path string, body map[string]any) any {
+		switch {
+		case method == http.MethodGet && path == "/api/agents":
+			return agentListPayload()
+		case method == http.MethodGet && path == "/api/harnesses":
+			return harnessPayload()
+		case method == http.MethodPatch && path == "/api/harnesses":
+			return map[string]any{"harness": map[string]any{"id": "codebuddy"}}
+		case method == http.MethodPatch && path == "/api/agents":
+			return map[string]any{"id": "codebuddy", "name": "CB", "backend": "codebuddy", "harnessId": "codebuddy"}
+		}
+		return nil
+	}
+	session := newAgentSession(t, host)
+
+	callOK(t, session, "update_agent", map[string]any{
+		"agent_id":     "codebuddy",
+		"tool_budgets": map[string]any{"maxToolCalls": 40},
+	})
+	hCalls := host.callsFor(http.MethodPatch, "/api/harnesses")
+	require.Len(t, hCalls, 1)
+	require.Equal(t, "codebuddy", hCalls[0].Body["id"])
+	budgets := hCalls[0].Body["tool_budgets"].(map[string]any)
+	require.EqualValues(t, 40, budgets["maxToolCalls"])
+	require.EqualValues(t, 5, budgets["maxRounds"], "没传的预算沿用框架当前值")
+	require.EqualValues(t, 3, budgets["maxParallelSubagents"])
+	// 预算不进专家 PATCH body；只改预算时连专家 PATCH 都不发。
+	aCalls := host.callsFor(http.MethodPatch, "/api/agents")
+	require.Empty(t, aCalls, "预算只写框架，不该再改专家行")
 }
 
 func TestUpdateAgent_ToolPolicyRejectsUnknownCapability(t *testing.T) {

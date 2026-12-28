@@ -504,7 +504,7 @@ func AddChatMessage(projectPath, backend, sessionID, role, content string, files
 // agentID is written to chat_history.agent_id. For a group-chat member turn it
 // is the member session ROW id (see design §4.3), NOT a real agent id; for
 // ordinary single-agent turns it is empty.
-func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content string, files []model.FileEntry, streaming bool, fallbackTitle, agentID string) (int64, error) {
+func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content string, files []model.FileEntry, streaming bool, fallbackTitle, agentID string, source ...string) (int64, error) {
 	// Guard: reject messages to archived sessions
 	var isArchived int
 	if err := store.ReadDB().QueryRow("SELECT archived FROM chat_sessions WHERE id = ?", sessionID).Scan(&isArchived); err == nil && isArchived == 1 {
@@ -533,7 +533,7 @@ func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content stri
 	defer store.WriteUnlock()
 	defer tx.Rollback()
 
-	msgID, titled, txErr = insertChatMessageTx(tx, projectID, backend, sessionID, role, content, files, streamingInt, fallbackTitle, agentID, false)
+	msgID, titled, txErr = insertChatMessageTx(tx, projectID, backend, sessionID, role, content, files, streamingInt, fallbackTitle, agentID, false, source...)
 	if txErr != nil {
 		return 0, txErr
 	}
@@ -557,6 +557,13 @@ func AddChatMessageWithAgent(projectPath, backend, sessionID, role, content stri
 		slog.Bool("streaming", streaming))
 	return msgID, nil
 }
+
+// MessageSourceWorkflowPrompt marks a chat_history row that is a workflow
+// node's own prompt for this turn. The row stays an ordinary user message (the
+// model answers it, and the built-in backend replays it as history); the tag
+// only tells the UI to fold it into one system-style line whose click opens
+// the full prompt in a modal.
+const MessageSourceWorkflowPrompt = "workflow_prompt"
 
 // AddSystemMessage appends a role='system' timeline row to a session.
 //
@@ -1940,6 +1947,12 @@ func GetLatestUserModel(agentID, projectPath string) string {
 	return modelID
 }
 
+// agentSource 的合法取值：default（自动分配的智能体）/ user（用户手动选的）。
+const (
+	AgentSourceDefault = "default"
+	AgentSourceUser    = "user"
+)
+
 // CreateSession creates a new chat session and returns its ID.
 // agentSource tracks how the agent was chosen: "default" (auto-assigned) or "user" (manually selected).
 // sessionType is "chat" or "scheduled"; empty string defaults to "chat".
@@ -2181,6 +2194,9 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 		slog.Warn("archive: failed to cancel scheduled messages",
 			slog.String("session", sessionID), slog.String("error", cancelErr.Error()))
 	}
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
+	}
 	return nil
 }
 
@@ -2211,8 +2227,18 @@ func DeleteSession(projectPath, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	defer store.WriteUnlock()
-	defer tx.Rollback()
+	// writeMu is held from WriteBegin until the explicit WriteUnlock below:
+	// the WorkflowRunCancelHook takes the same global write lock (it cancels
+	// the run via store.WriteExec), and writeMu is a non-reentrant Mutex — a
+	// hook called while still holding it wedges every writer in the process
+	// (no CPU, no error: messages stop getting replies).
+	unlocked := false
+	defer func() {
+		_ = tx.Rollback() // no-op after Commit
+		if !unlocked {
+			store.WriteUnlock()
+		}
+	}()
 
 	res, err := tx.Exec(
 		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ? AND deleted_at IS NULL",
@@ -2253,6 +2279,14 @@ func DeleteSession(projectPath, sessionID string) error {
 	)
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	// Release the global writeMu BEFORE the workflow hook: it cancels the run
+	// through store.WriteExec, which locks writeMu again — non-reentrant, so
+	// calling it while still holding the lock deadlocks the whole process.
+	store.WriteUnlock()
+	unlocked = true
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
 	}
 	return nil
 }
@@ -2887,6 +2921,58 @@ func GetForkContext(sessionID string) string {
 	return text
 }
 
+// forkNoteKey is the context_state field carrying an extra instruction to
+// prepend to the forked session's first turn (e.g. "this came from a workflow
+// node, do not write handoff cards"). Kept separate from fork_context so the
+// copied message rows stay visible as a normal conversation while the note still
+// rides the prompt.
+const forkNoteKey = "fork_note"
+
+// SetForkNote stores the first-turn note for a forked session.
+func SetForkNote(sessionID, text string) {
+	if sessionID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	payload, err := json.Marshal(text)
+	if err != nil {
+		slog.Warn("setForkNote: marshal failed", "err", err, "sid", sessionID)
+		return
+	}
+	PatchContextStateMerge(sessionID, map[string]string{forkNoteKey: string(payload)})
+}
+
+// GetForkNote returns the pending first-turn note for a session, or "".
+func GetForkNote(sessionID string) string {
+	if sessionID == "" || !store.ReadDBReady() {
+		return ""
+	}
+	var raw string
+	if err := store.ReadDB().QueryRow(
+		"SELECT COALESCE(json_extract(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END, '$.fork_note'), '') FROM chat_sessions WHERE id = ?",
+		sessionID,
+	).Scan(&raw); err != nil || raw == "" {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal([]byte(raw), &text); err != nil {
+		return raw
+	}
+	return text
+}
+
+// ClearForkNote drops a session's pending first-turn note.
+func ClearForkNote(sessionID string) {
+	if sessionID == "" || !store.DBReady() {
+		return
+	}
+	if _, err := store.WriteExec(
+		"UPDATE chat_sessions SET context_state = json_remove(context_state, '$.fork_note') WHERE id = ? AND json_valid(NULLIF(context_state, '')) AND json_extract(context_state, '$.fork_note') IS NOT NULL",
+		sessionID,
+	); err != nil {
+		slog.Warn("clearForkNote: write failed", "err", err, "sid", sessionID)
+	}
+}
+
 // ClearForkContext drops a session's pending fork background.
 //
 // Called after a SUCCESSFUL turn for single-chat targets. The read gate alone
@@ -3137,6 +3223,27 @@ func GetSessionConfigOptionPicks(sessionID string) map[string]string {
 		out[id] = value
 	}
 	return out
+}
+
+// PersistModePick records the mode a session is set to (a user pick or the mode
+// a turn is about to run with).
+//
+// Only currentModeId is written: the availableModes list belongs to whatever
+// the agent advertised, and mergeModePatchIntoDB keeps the stored list when the
+// incoming patch carries none (see patchContextStateMerge).
+//
+// Lives here next to PersistThinkingEffortPick — the two are written from the
+// same places (the session update endpoints and the workflow node's own
+// configuration) and splitting them across packages is how they drifted.
+func PersistModePick(sessionID, modeID string) {
+	if sessionID == "" {
+		return
+	}
+	// ModeStatePersist carries two strings, so the marshal cannot fail; the
+	// shape still goes through json.Marshal so the stored JSON matches the one
+	// buildContextStatePatch writes (mergeModePatchIntoDB reads both).
+	patchJSON, _ := json.Marshal(&ModeStatePersist{CurrentModeID: modeID})
+	PatchContextStateMerge(sessionID, map[string]string{"mode": string(patchJSON)})
 }
 
 // PersistThinkingEffortPick records an EXPLICIT user effort pick for a session.
@@ -3518,9 +3625,9 @@ func GetStreamingMessageID(sessionID string) int64 {
 // turn, and without the speaker the placeholder it creates is speakerless —
 // the group speaker header then stays missing for the rest of the turn (the
 // frontend's db_load merge can heal it only because it also adopts agentId;
-// see rebuildFromDb). QuestionFiles and QuestionSource travel with it because the
-// recovery user_message is the only payload a late subscriber gets for the
-// question bubble.
+// see rebuildFromDb). Question carries the whole question row (same
+// UserMessageData the live broadcast sends) for the same reason: the recovery
+// user_message is the only payload a late subscriber gets for the bubble.
 func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	states := queryLiveStreamRows(sessionID)
 
@@ -3545,24 +3652,35 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	// still open holds one connection per in-flight stream.
 	for i := range states {
 		var qID int64
-		var qContent, qSource string
-		var qFilesJSON sql.NullString
-		// `files` is read here because the recovery user_message is the ONLY
-		// thing a late subscriber gets for the question bubble: a client that
-		// was on another session when the turn started never sees the live
-		// user_message (the hub drops it with reason=no_subscribers), so this
-		// payload is what builds the bubble. Without the attachments a queued
-		// image message rendered as text only.
+		var qContent string
+		var qFilesJSON, qSource, qAgentID sql.NullString
+		var qInjected int
+		var qSessionID string
+		// Read EVERY column the live broadcast carries: this recovery
+		// user_message is the ONLY thing a late subscriber gets for the
+		// question bubble (a client on another session never sees the live
+		// event — the hub drops it with reason=no_subscribers), so a field
+		// left out here makes the recovered bubble differ from the live one
+		// until a reload. It is the same UserMessageData struct either way.
+		// 问题也在同一个会话集合里找：工作流节点轮的提问落在节点会话里。
+		qArgs := append(liveStreamSessionArgs(sessionID), states[i].MessageID)
 		if qErr := store.ReadDB().QueryRow(
-			"SELECT id, content, files, COALESCE(source, '') FROM chat_history WHERE session_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
-			sessionID, states[i].MessageID,
-		).Scan(&qID, &qContent, &qFilesJSON, &qSource); qErr == nil {
-			states[i].QuestionID = qID
-			states[i].QuestionContent = qContent
-			states[i].QuestionSource = qSource
-			if qFilesJSON.Valid && qFilesJSON.String != "" {
-				states[i].QuestionFiles = unmarshalFilesJSON(qFilesJSON.String)
+			"SELECT id, content, files, injected, source, agent_id, session_id FROM chat_history WHERE session_id IN ("+liveStreamSessionInClause(sessionID)+
+				") AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1",
+			qArgs...,
+		).Scan(&qID, &qContent, &qFilesJSON, &qInjected, &qSource, &qAgentID, &qSessionID); qErr == nil {
+			q := &ai.UserMessageData{
+				MessageID: qID,
+				Content:   qContent,
+				Injected:  qInjected != 0,
+				Source:    qSource.String,
+				SpeakerID: qAgentID.String,
+				SessionID: qSessionID,
 			}
+			if qFilesJSON.Valid && qFilesJSON.String != "" {
+				q.Files = unmarshalFilesJSON(qFilesJSON.String)
+			}
+			states[i].Question = q
 		}
 	}
 	return states
@@ -3572,9 +3690,14 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 // first) and closes its cursor before returning, so the caller may issue further
 // queries without holding a read-pool connection.
 func queryLiveStreamRows(sessionID string) []ws.LiveStreamState {
+	// 工作流运行会话的流式行落在**节点会话**里（一次执行一条会话），所以它的
+	// 订阅补发要跨会话查：只查运行会话自己的 chat_history 永远查不到，运行中
+	// 切过来或者重连回来就看不到那个正在生成的气泡。
 	rows, err := store.ReadDB().Query(
-		"SELECT id, COALESCE(agent_id, '') FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 1 ORDER BY id DESC",
-		sessionID,
+		`SELECT id, COALESCE(agent_id, '') FROM chat_history
+		  WHERE session_id IN (`+liveStreamSessionInClause(sessionID)+`)
+		    AND role = 'assistant' AND streaming = 1 ORDER BY id DESC`,
+		liveStreamSessionArgs(sessionID)...,
 	)
 	if err != nil {
 		return nil
@@ -3751,13 +3874,29 @@ func HardDeleteSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	defer store.WriteUnlock()
-	defer tx.Rollback()
+	// writeMu is held from WriteBegin until the explicit WriteUnlock below:
+	// the WorkflowRunCancelHook takes the same non-reentrant write lock, so
+	// calling it while still holding it deadlocks every writer in the process.
+	unlocked := false
+	defer func() {
+		_ = tx.Rollback() // no-op after Commit
+		if !unlocked {
+			store.WriteUnlock()
+		}
+	}()
 
 	if err := HardDeleteSessionTx(tx, sessionID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	store.WriteUnlock()
+	unlocked = true
+	if WorkflowRunCancelHook != nil {
+		WorkflowRunCancelHook(sessionID)
+	}
+	return nil
 }
 
 // HardDeleteSessionTx lets delegation remove the archived member and its reports atomically.
@@ -3805,6 +3944,9 @@ func HardDeleteSessionTx(tx *sql.Tx, sessionID string) error {
 	// they would linger forever (the table has no FK to chat_sessions).
 	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id = ?", sessionID)
 	_, err = tx.Exec("DELETE FROM chat_sessions WHERE id = ?", sessionID)
+	if err != nil {
+		return err
+	}
 	return err
 }
 

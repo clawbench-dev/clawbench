@@ -166,6 +166,12 @@ func listenWithRetry(addr string) (net.Listener, error) {
 	}
 }
 
+// Protocol returns the scheme the proxy reaches its target with: "http" or
+// "https".
+func (rp *ReverseProxy) Protocol() string {
+	return rp.protocol
+}
+
 // Serve starts accepting connections. Blocks until the listener is closed.
 func (rp *ReverseProxy) Serve() {
 	if err := rp.server.Serve(rp.listener); err != nil && err != http.ErrServerClosed {

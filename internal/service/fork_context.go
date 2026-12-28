@@ -274,7 +274,7 @@ func groupForkRole(m model.ChatMessage, names map[string]string) string {
 // question cards kept as prose (they are part of what was discussed), and user
 // attachments summarized the same way the live injection does.
 func groupForkBody(m model.ChatMessage, names map[string]string) string {
-	text := strings.TrimSpace(stripAskQuestionTags(ExtractPlainText(m.Content)))
+	text := strings.TrimSpace(ExtractPlainText(m.Content))
 	if m.Role == roleUser {
 		text = renderMentionsReadable(userTextWithAttachments(text, m.Files), names)
 	} else {

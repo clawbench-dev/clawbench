@@ -43,6 +43,9 @@ const (
 	ScheduledReasonSessionDeleted  = "session_deleted"
 	ScheduledReasonExpired         = "expired"
 	ScheduledReasonDeliverFailed   = "deliver_failed"
+	// ScheduledReasonNodeExecutionEnded：定时投给某条节点会话的消息到点时，
+	// 那次节点执行早已结束（不能复活）。
+	ScheduledReasonNodeExecutionEnded = "node_execution_ended"
 )
 
 // Limits. The lead time matches the product rule ("pick a time, up to a month
@@ -449,6 +452,27 @@ func deliverScheduledMessage(row ScheduledMessageRow, now time.Time) {
 			reason = ScheduledReasonSessionArchived
 		}
 		finishScheduledMessage(row.ID, ScheduledStatusCancelled, reason)
+		return
+	}
+	// 节点会话（隐藏行）：走工作流插件，才知道那次执行还在不在——直接
+	// 投递会给它起一条脱离工作流的普通对话。
+	//
+	// hook 自己分成两段：廉价的判定（一次 DB 读，同步返回取消原因）与真正跑
+	// 那一轮 AI（hook 内部异步做，不卡调度 worker 的 10 秒扫描）。所以这里必须
+	// **同步调用** hook 拿判定结果：到点时那次执行已经结束的，要把这条定时消息
+	// 记成已取消并写明原因（node_execution_ended），不能一律记成已发送然后静默
+	// 丢掉（hooks.go 与 workflow.md 都是这个口径）。
+	if GetSessionType(row.SessionID) == store.SessionTypeWorkflowNode {
+		hook := WorkflowNodeSessionChatHook
+		if hook == nil {
+			finishScheduledMessage(row.ID, ScheduledStatusCancelled, ScheduledReasonSessionMissing)
+			return
+		}
+		if reason := hook(row.SessionID, row.Content, row.Files); reason != "" {
+			finishScheduledMessage(row.ID, ScheduledStatusCancelled, reason)
+			return
+		}
+		finishScheduledMessage(row.ID, ScheduledStatusSent, "")
 		return
 	}
 	// A group is driven by its orchestrator, not by a single host turn — the

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -630,7 +631,7 @@ func TestVoiceTurnWS_SayPersistsAndAnnouncesUserMessage(t *testing.T) {
 		if !ok || data.EventType != "user_message" {
 			continue
 		}
-		if payload, ok := data.Payload.(map[string]any); ok && payload["content"] == "你好" {
+		if payload, ok := data.Payload.(*ai.UserMessageData); ok && payload.Content == "你好" {
 			announced = true
 		}
 	}

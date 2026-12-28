@@ -32,7 +32,7 @@ func writeApp(t *testing.T, appsDir, appID string, wfJSON string) *apphost.Regis
 
 const appWorkflowJSON = `{"version":1,"nodes":[
   {"id":"n1","type":"agent","name":"写","x":40,"y":60,"agentId":"a1","prompt":"写周报"},
-  {"id":"n2","type":"script","name":"存","x":260,"y":60,"script":"echo done"}
+  {"id":"n2","type":"agent","name":"存","x":260,"y":60,"agentId":"a1","prompt":"存起来"}
 ],"edges":[{"id":"e1","from":"n1","to":"n2"}]}`
 
 func TestSyncAppCreatesReadOnlyGlobalWorkflow(t *testing.T) {
@@ -82,7 +82,7 @@ func TestSyncAppUpdatesAndRemoves(t *testing.T) {
 	// 改清单：换名字、换图。
 	dir := filepath.Join(appsDir, "demo-app")
 	manifest := `{"id":"demo-app","name":"测试应用","kind":"frontend","workflows":[` +
-		`{"id":"weekly","name":"周报 v2","graph":{"version":1,"nodes":[{"id":"n1","type":"script","script":"echo v2"}],"edges":[]}}` +
+		`{"id":"weekly","name":"周报 v2","graph":{"version":1,"nodes":[{"id":"n1","type":"agent","agentId":"a1","prompt":"v2"}],"edges":[]}}` +
 		`]}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644))
 	require.NoError(t, reg.Reload())
@@ -108,13 +108,13 @@ func TestSyncAppRejectsInvalidGraph(t *testing.T) {
 	appsDir := t.TempDir()
 
 	// 未知字段（后端拒绝拼错的字段名）。
-	reg := writeApp(t, appsDir, "bad-app", `{"version":1,"nodes":[{"id":"n1","type":"script","script":"x","bogus":1}],"edges":[]}`)
+	reg := writeApp(t, appsDir, "bad-app", `{"version":1,"nodes":[{"id":"n1","type":"agent","prompt":"x","bogus":1}],"edges":[]}`)
 	err := SyncApp(reg, "bad-app")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bogus")
 
 	// 结构错误：边指向不存在的节点。
-	reg2 := writeApp(t, t.TempDir(), "bad-app2", `{"version":1,"nodes":[{"id":"n1","type":"script","script":"x"}],"edges":[{"id":"e1","from":"n1","to":"nope"}]}`)
+	reg2 := writeApp(t, t.TempDir(), "bad-app2", `{"version":1,"nodes":[{"id":"n1","type":"agent","prompt":"x"}],"edges":[{"id":"e1","from":"n1","to":"nope"}]}`)
 	err = SyncApp(reg2, "bad-app2")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "不存在")
@@ -269,10 +269,10 @@ func TestCreateRun_AppWorkflowRunsInAnyProject(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 
-	// 一张只含 script 节点的图（不需要真实专家，测试库里没有 agent 集合）。
+	// 一张专家节点的图（配置检查只看专家是否存在，库里没装 agent 集合时放行）。
 	appsDir := t.TempDir()
 	reg := writeApp(t, appsDir, "demo-app", `{"version":1,"nodes":[
-		{"id":"n1","type":"script","name":"存","x":40,"y":60,"scriptLanguage":"shell","script":"echo done"}
+		{"id":"n1","type":"agent","name":"存","x":40,"y":60,"agentId":"a1","prompt":"存起来"}
 	],"edges":[]}`)
 	require.NoError(t, SyncApp(reg, "demo-app"))
 

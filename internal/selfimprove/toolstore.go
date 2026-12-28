@@ -83,7 +83,12 @@ func (memoryToolStore) Check(fact tools.MemoryFact) error {
 	if err != nil {
 		return err
 	}
-	if _, exists := findLiveBySubject(list, fact.Subject); exists {
+	if i, exists := findLiveBySubject(list, fact.Subject); exists {
+		if list[i].Pinned {
+			// Pinned = locked: the user froze this entry, the agent may not
+			// revise it through a same-subject add.
+			return fmt.Errorf("这条记忆「%s」已被用户钉住，不能修改，跳过它。", list[i].Subject)
+		}
 		// A replacement is not a new entry, so the cap does not apply.
 		return nil
 	}
@@ -118,6 +123,9 @@ func (memoryToolStore) Archive(scope string, projectID int64, id, reason string)
 	if err := DeleteMemory(s, pid, id, DeletedByAI, reason, time.Now()); err != nil {
 		if errors.Is(err, ErrMemoryNotFound) {
 			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
+		}
+		if errors.Is(err, ErrMemoryPinned) {
+			return fmt.Errorf("记忆 %s 已被用户钉住，不能删除，跳过它。", id)
 		}
 		return err
 	}
@@ -169,9 +177,13 @@ func (memoryToolStore) List(scope string, projectID int64) ([]string, error) {
 		}
 		// The id is in the line so the model can archive a specific entry
 		// (action=archive takes an id, and the self-check archives the entry it
-		// just wrote).
-		out = append(out, fmt.Sprintf("- [%s] %s（主题「%s」，id %s，确认过 %d 次）",
-			kindLabel(e.Kind), e.Content, e.Subject, e.ID, e.ConfirmedCount))
+		// just wrote). A pinned entry is marked so the model leaves it alone.
+		pin := ""
+		if e.Pinned {
+			pin = "，已钉住、不可删改"
+		}
+		out = append(out, fmt.Sprintf("- [%s] %s（主题「%s」，id %s，确认过 %d 次%s）",
+			kindLabel(e.Kind), e.Content, e.Subject, e.ID, e.ConfirmedCount, pin))
 	}
 	return out, nil
 }

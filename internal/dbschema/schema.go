@@ -430,6 +430,22 @@ CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at
 CREATE INDEX IF NOT EXISTS idx_notifications_filter ON notifications(project_id, kind, created_at);
 `
 
+const TodosDDL = `
+CREATE TABLE IF NOT EXISTS todos (
+	id                INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id        INTEGER NOT NULL DEFAULT 0,
+	title             TEXT NOT NULL,
+	detail            TEXT NOT NULL DEFAULT '',
+	status            TEXT NOT NULL DEFAULT 'open',
+	due_date          TEXT NOT NULL DEFAULT '',
+	created_at        TEXT NOT NULL,
+	updated_at        TEXT NOT NULL,
+	done_at           TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_todos_project_status
+	ON todos(project_id, status, created_at DESC, id DESC);
+`
+
 const ProjectForgesDDL = `
 CREATE TABLE IF NOT EXISTS project_forges (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -532,6 +548,7 @@ CREATE TABLE IF NOT EXISTS harnesses (
 	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
 	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
 	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	tool_budgets TEXT NOT NULL DEFAULT '{}',  -- per-turn tool budgets (see model.ToolBudgets)
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -752,6 +769,7 @@ CREATE TABLE IF NOT EXISTS connection_devices (
     capabilities TEXT NOT NULL DEFAULT '[]',
     credential_hash TEXT NOT NULL DEFAULT '',
     local_id TEXT NOT NULL DEFAULT '',
+    name_customized INTEGER NOT NULL DEFAULT 0,
     generation INTEGER NOT NULL DEFAULT 1,
     revoked INTEGER NOT NULL DEFAULT 0,
     last_seen_at DATETIME,
@@ -865,6 +883,10 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     input         TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL,
     wait_reason   TEXT NOT NULL DEFAULT '',
+    -- unattended=1 表示这次运行是无人值守：审批自动通过、节点提问跳过、
+    -- 流转不确认（修改意见由 AI 自己决定什么时候往下走）。定时触发的运行
+    -- 建出来就是 1；手动运行默认 0，执行中可以临时打开，只管这一次运行。
+    unattended    INTEGER NOT NULL DEFAULT 0,
     trigger       TEXT NOT NULL DEFAULT 'manual',
     trigger_ref   TEXT NOT NULL DEFAULT '',
     session_id    TEXT NOT NULL DEFAULT '',
@@ -905,7 +927,8 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     output       TEXT NOT NULL DEFAULT '',
     error        TEXT NOT NULL DEFAULT '',
     started_at   DATETIME NOT NULL DEFAULT '',
-    finished_at  DATETIME NOT NULL DEFAULT ''
+    finished_at  DATETIME NOT NULL DEFAULT '',
+    origin       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_run ON workflow_run_nodes(run_id, node_id, iteration);
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(session_id);

@@ -6,7 +6,7 @@ import { setGroupMaxSpeeches, restoreGroupMaxSpeeches } from '../helpers/group-c
  * E2E for the group host's private notes (密送 / BCC).
  *
  * The host may address a note to a named member only:
- *   <clawbench-mention targets="A">只有 A 看得到的内容</clawbench-mention>
+ *   a cb-schedule block: {"schedule":"group-mention","data":{"targets":["A"],"private":true,"text":"只有 A 看得到的内容"}}
  *
  * Two contracts are verified end to end:
  *   1. DISPLAY — the note renders as a collapsed card INSIDE the host's bubble
@@ -76,7 +76,7 @@ test.describe.serial('group chat private notes (bcc)', () => {
     //     message body (DOMPurify would otherwise unwrap the tag).
     const contentText = await hostBubble.locator('.msg-content-wrapper').innerText()
     expect(contentText).not.toContain('SECRET_BCC_FOR_')
-    expect(contentText).not.toContain('clawbench-mention')
+    expect(contentText).not.toContain('group-mention')
 
     // (4) Expanding reveals the note (the user can audit it).
     await hostBubble.locator('.msg-bcc-header').click()

@@ -43,12 +43,14 @@ func applyMemberResumeOverrides(req *ai.ChatRequest, externalSessionID string, i
 
 // ApplyNodeResumeOverrides fixes the resume flags for a workflow node turn.
 //
-// A node session stores no chat messages (the run timeline does), so
-// BuildChatRequest's SessionHasAssistant(nodeSessionID) is false and a second
-// turn on the same node would start a brand-new CLI/ACP session — the model
-// would lose the question it just asked. Group members have the same shape and
-// are fixed by applyMemberResumeOverrides; this is the exported entry point the
-// workflow runner uses after BuildChatRequest.
+// A node session's memory signal is its own external_session_id (connection
+// semantics), the same shape as a group member row. One node EXECUTION is one
+// session and it does now keep its own chat_history, but "resume this backend
+// session" is still decided by the external id: the 2nd turn of the same
+// execution (answering a question, resuming after a restart) must resume the
+// CLI/ACP session the first turn opened, or the model loses the question it
+// just asked. This is the exported entry point the workflow runner uses after
+// BuildChatRequest.
 func ApplyNodeResumeOverrides(req *ai.ChatRequest, sessionID, agentID string) {
 	applyMemberResumeOverrides(req, store.GetExternalSessionID(sessionID), resolveIsACP(agentID))
 }

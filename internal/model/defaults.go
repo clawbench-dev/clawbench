@@ -231,6 +231,21 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if !presence["chat.auto_rename_enabled"] {
 		cfg.Chat.AutoRenameEnabled = true
 	}
+	// chat.compaction.enabled: default ON for the same reason — a config that
+	// never wrote the block must keep compacting (the bool zero would read as
+	// "off" and turn compaction off for every existing install).
+	//
+	// Only an explicit `enabled` key can turn it off. Testing "the whole block
+	// is absent" instead broke every config that wrote just a tuning key (the
+	// settings page PATCHes reserve_tokens alone): the block then exists without
+	// `enabled`, and the zero value silently disabled compaction after a restart.
+	if !presence["chat.compaction.enabled"] {
+		cfg.Chat.Compaction.Enabled = true
+	}
+	// Mark presence either way: after defaults the block IS configured (the
+	// default itself counts), so an explicit false with both knobs at 0 still
+	// reads as configured and can turn compaction off.
+	cfg.Chat.Compaction.EnabledSet = true
 	// --- User identity ---
 	// The nickname is NOT defaulted to "User" here. The literal is a fallback
 	// applied where the name is actually used (group routing's

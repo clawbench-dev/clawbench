@@ -73,7 +73,7 @@ type ProviderEnvSpec struct {
 	ConfigFileRestore func() error
 
 	// ConfigDirEnv names the environment variable that relocates this backend's
-	// whole config directory (kimi's KIMI_SHARE_DIR, pi's PI_CODING_AGENT_DIR,
+	// whole config directory (Kimi Code's KIMI_CODE_HOME, pi's PI_CODING_AGENT_DIR,
 	// codebuddy's CODEBUDDY_CONFIG_DIR).
 	//
 	// A relocatable directory is strictly better than editing the user's own
@@ -112,7 +112,7 @@ type ProviderEnvSpec struct {
 	ConfigDirSecretInFile bool
 	// UserConfigDir is the path of the backend's own config directory,
 	// relative to the user's home, that ClawBench symlinks the per-agent copy
-	// back to (".kimi", ".pi/agent", ".codebuddy", ".claude").
+	// back to (".kimi-code", ".pi/agent", ".codebuddy", ".claude").
 	//
 	// Declared here rather than in a switch in internal/service so that a new
 	// relocatable backend only edits its own registration: the service layer
@@ -675,7 +675,7 @@ func ProviderConfigProviderID(backendID string) string {
 }
 
 // ProviderUserConfigDir returns the backend's own config directory relative to
-// the user's home (".kimi", ".claude", …), or "" when it declares none.
+// the user's home (".kimi-code", ".claude", …), or "" when it declares none.
 //
 // The caller joins it onto the home directory; keeping it relative is what lets
 // tests point $HOME at a temp dir.

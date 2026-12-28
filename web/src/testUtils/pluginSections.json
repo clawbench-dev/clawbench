@@ -54,6 +54,10 @@
       "section": "terminal"
     },
     {
+      "id": "todo",
+      "section": "todo"
+    },
+    {
       "id": "webdav",
       "section": "webdav"
     },

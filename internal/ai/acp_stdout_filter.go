@@ -60,6 +60,9 @@ type acpStdoutFilter struct {
 	src       io.Reader
 	startOnce sync.Once
 
+	// replies counts the prompt responses read so far. Used by the pump only.
+	replies int
+
 	// cachedModels holds the models extracted from the SessionModelState extension
 	// in a session/new or session/resume response. The ACP schema does not model a
 	// "models" field on NewSessionResponse/ResumeSessionResponse, so we
@@ -114,7 +117,10 @@ func (f *acpStdoutFilter) pump(src io.Reader) {
 		// Rewrite Claude Code's `asyncTasks` session_info_update frames into the
 		// shape the SDK can decode (see acp_async_tasks.go), so a background
 		// task's start/finish reaches the client instead of being dropped.
-		fixed = normalizeAsyncTaskUpdate(fixed)
+		if isPromptReply(fixed) {
+			f.replies++
+		}
+		fixed = normalizeAsyncTaskUpdate(fixed, f.replies)
 
 		// Extract SessionModelState from session/new or session/resume responses.
 		// Some agents (e.g., kimi) return a "models" field that the ACP Go SDK

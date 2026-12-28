@@ -72,7 +72,8 @@ func ConfirmMemory(scope Scope, projectID int64, id string, src MemorySource, no
 func WeakestMemory(list []MemoryEntry) (MemoryEntry, bool) {
 	var live []MemoryEntry
 	for _, e := range list {
-		if e.Live() {
+		// A pinned entry is not a candidate: the user said it stays.
+		if e.Live() && !e.Pinned {
 			live = append(live, e)
 		}
 	}
