@@ -2071,7 +2071,8 @@ onBeforeUnmount(() => {
 
 .chat-system-row--prompt:hover {
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  /* background-color（不是 background）：简写会把只读壳的斜纹 background-image 抹掉。 */
+  background-color: color-mix(in srgb, var(--text-muted) 18%, transparent);
 }
 
 .chat-system-chevron {
@@ -2102,24 +2103,40 @@ onBeforeUnmount(() => {
 }
 
 /* ── 只读壳的斜纹（docs/plans/2026-12-27-session-readonly-shell-design.md）──
-   铺在 AI 气泡与系统行上（不是面板背景）：气泡是不透明实底，画在面板上会被
-   气泡挡掉大半，只剩气泡之间的空隙看得到。用户气泡不铺——纯蓝底上 5% 的淡条
-   纹看不出来还显脏。两种只读只换条纹颜色：定时任务 = 琥珀，归档 = 中性灰。
-   颜色全混主题 token，36 套主题（含暗色）都成立。
+   助手气泡、系统行与用户气泡都铺 45° 斜纹（不是面板背景：气泡是不透明实底，
+   画在面板上会被挡掉大半）。色相跟主题的 --accent-color 走，归档会话换成主题
+   的中性灰 --text-muted —— 36 套主题各自协调，不再写死琥珀。
+   两处配方不同，因为两种气泡的底色明度差很远：
+     - 助手气泡 / 系统行底色浅（--bg-tertiary）：色相直接混 12%。
+     - 用户气泡底色深（--user-msg-color 在 36 套主题里都是深蓝 / 深绿 / 深棕）：
+       色相先混 20% 白提亮，再以 16% 铺上去 —— 直接混色相在深底上对比度 1.0，
+       肉眼看不见（实测跨主题 1.195–1.496）。
    放在全局样式块：.msg-card 是 v-html 之外本组件渲染的节点，scoped 也能中，
    但按祖先 .chat-readonly-shell 收口，任何宿主挂了这层壳都生效。 */
+.chat-readonly-shell {
+  --readonly-stripe-hue: var(--accent-color, #4a90d9);
+  /* 用户气泡专用：先提亮再铺（见上）。 */
+  --readonly-stripe-on-user: color-mix(in srgb, var(--readonly-stripe-hue) 20%, white);
+}
+
+.chat-readonly-shell[data-readonly-mode="archived"] {
+  --readonly-stripe-hue: var(--text-muted, #6c757d);
+}
+
 .chat-readonly-shell .chat-message.assistant .msg-card,
 .chat-readonly-shell .chat-system-row {
-  --readonly-stripe: color-mix(in srgb, var(--color-warning, #e08a00) 6%, transparent);
   background-image: repeating-linear-gradient(
     45deg,
     transparent 0 6px,
-    var(--readonly-stripe) 6px 12px
+    color-mix(in srgb, var(--readonly-stripe-hue) 12%, transparent) 6px 12px
   );
 }
 
-.chat-readonly-shell[data-readonly-mode="archived"] .chat-message.assistant .msg-card,
-.chat-readonly-shell[data-readonly-mode="archived"] .chat-system-row {
-  --readonly-stripe: color-mix(in srgb, var(--text-primary) 4%, transparent);
+.chat-readonly-shell .chat-message.user .msg-card {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--readonly-stripe-on-user) 16%, transparent) 6px 12px
+  );
 }
 </style>

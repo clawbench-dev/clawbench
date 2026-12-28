@@ -44,22 +44,27 @@ describe('chat read-only shell wiring', () => {
     expect(panelCode.indexOf('<ChatReadOnlyFooter')).toBeGreaterThan(panelCode.indexOf('<ChatInputBar'))
   })
 
-  it('只读壳的斜纹铺在 AI 气泡 + 系统行上（两种只读只换颜色），面板背景不铺、无左缘竖线', () => {
+  it('只读壳的斜纹铺在助手气泡 + 系统行 + 用户气泡上，色相跟主题 accent 走', () => {
     // 面板根节点只留钩子（类 + data-readonly-mode），斜纹不在面板背景上
     expect(panelCode).toContain("'chat-readonly-shell': isReadOnlySession")
     expect(panelCode).toContain(':data-readonly-mode="isReadOnlySession ? readOnlyMode : null"')
     expect(panelCode).not.toContain('repeating-linear-gradient')
-    expect(panelCode).not.toContain('--readonly-stripe')
     // 竖线只在顶部条（ChatReadOnlyBanner）上
     expect(panelCode).not.toContain('--readonly-edge')
 
     const itemCode = stripComments(readWebFile('src/components/chat/ChatMessageItem.vue'))
+    // 三种表面都铺
     expect(itemCode).toContain('.chat-readonly-shell .chat-message.assistant .msg-card')
     expect(itemCode).toContain('.chat-readonly-shell .chat-system-row')
-    expect(itemCode).toContain('.chat-readonly-shell[data-readonly-mode="archived"] .chat-message.assistant .msg-card')
+    expect(itemCode).toContain('.chat-readonly-shell .chat-message.user .msg-card')
+    // 色相来自主题：定时任务 = --accent-color，归档 = --text-muted（不再写死琥珀）
+    expect(itemCode).toContain('--readonly-stripe-hue: var(--accent-color')
+    expect(itemCode).toContain('.chat-readonly-shell[data-readonly-mode="archived"]')
+    expect(itemCode).toContain('--readonly-stripe-hue: var(--text-muted')
+    expect(itemCode).not.toContain('--color-warning')
+    // 用户气泡底色深：色相先混白提亮再铺，否则对比度 1.0 看不见
+    expect(itemCode).toContain('--readonly-stripe-on-user: color-mix(in srgb, var(--readonly-stripe-hue) 20%, white)')
     expect(itemCode).toContain('repeating-linear-gradient')
-    // 用户气泡不铺（纯蓝底上看不出淡条纹）
-    expect(itemCode).not.toContain('.chat-readonly-shell .chat-message.user')
   })
 
   it('只读会话不渲染输入栏、队列条、计划/团队/群面板', () => {

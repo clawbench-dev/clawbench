@@ -5,7 +5,7 @@
         它只回答「这是什么」，动作按钮（继续对话 / 返回任务 / 恢复会话）全在底部
         的 ChatReadOnlyFooter —— 与工作流运行概览「状态在顶、命令在底」同一套。
 
-        两种只读靠色系区分：定时任务 = 琥珀（color-warning），归档 = 中性灰。
+        两种只读靠色系区分：定时任务 = 主题强调色（accent-color），归档 = 中性灰。
         顶部条自己带淡底 + 左缘 3px 竖线；消息区（AI 气泡与系统行）的斜纹由
         ChatMessageItem 的全局样式按 .chat-readonly-shell 祖先收口，颜色同色系。 -->
   <div
@@ -36,7 +36,7 @@
  *
  * 两种会话共用它，区别只在文案与色系：
  *   - scheduled：定时任务的一次执行（会话类型 scheduled / workflow_cron，本来
- *     就不在会话列表里）→ 琥珀色，「⏰ 任务名 · 实际执行时间」
+ *     就不在会话列表里）→ 主题强调色，「⏰ 任务名 · 实际执行时间」
  *   - archived：归档会话（在会话检索里搜到，点「查看」进来的）
  *     → 中性灰 + 淡斜纹，「已归档 · 只读查看，恢复后才能继续对话」
  *
@@ -64,9 +64,10 @@ const taskTitle = computed(() => {
 </script>
 
 <style scoped>
-/* 色系：定时任务 = 琥珀，归档 = 中性灰。混进主题 token，36 套主题都成立。 */
+/* 色系：定时任务跟主题的 --accent-color 走（与气泡斜纹同色相），归档 = 主题的
+   中性灰 --text-muted。混进主题 token，36 套主题各自协调。 */
 .chat-readonly-banner {
-  --readonly-accent: var(--color-warning, #e08a00);
+  --readonly-accent: var(--accent-color, #4a90d9);
   --readonly-tint: color-mix(in srgb, var(--readonly-accent) 8%, var(--bg-secondary));
   --readonly-edge: color-mix(in srgb, var(--readonly-accent) 70%, transparent);
   position: sticky;
@@ -92,11 +93,12 @@ const taskTitle = computed(() => {
   --readonly-accent: var(--text-muted);
   --readonly-tint: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
   --readonly-edge: color-mix(in srgb, var(--text-muted) 55%, transparent);
-  /* 归档：极淡 45° 斜纹，「冻结」感（同一套用 color-mix，随主题走）。 */
+  /* 归档：极淡 45° 斜纹，「冻结」感；色相与气泡斜纹同源（--readonly-accent =
+     --text-muted），两处看起来是同一套。 */
   background-image: repeating-linear-gradient(
     45deg,
     transparent 0 6px,
-    color-mix(in srgb, var(--text-primary) 3%, transparent) 6px 12px
+    color-mix(in srgb, var(--readonly-accent) 10%, transparent) 6px 12px
   );
   border-bottom-color: var(--border-color);
 }
