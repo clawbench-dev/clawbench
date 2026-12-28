@@ -343,7 +343,33 @@ describe('TodoPanel', () => {
     expect(w.find('.todo-editor [data-action="todo-save"]').exists()).toBe(false)
     await w.find('[data-action="todo-save"]').trigger('click')
     await flushPromises()
-    expect(mockCreate).toHaveBeenCalledWith({ title: '新待办', detail: '', dueDate: '' })
+    expect(mockCreate).toHaveBeenCalledWith({ title: '新待办', detail: '', dueDate: '', scope: 'project' })
+  })
+
+  it('shows the scope badge in the editor and saves the chosen scope', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="new"]').trigger('click')
+    const badge = w.find('[data-role="todo-form-scope-toggle"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.attributes('data-scope')).toBe('project')
+    await badge.trigger('click')
+    expect(w.find('[data-role="todo-form-scope-toggle"]').attributes('data-scope')).toBe('global')
+    await w.find('#todo-title-input').setValue('全局待办')
+    await w.find('[data-action="todo-save"]').trigger('click')
+    await flushPromises()
+    expect(mockCreate).toHaveBeenCalledWith({ title: '全局待办', detail: '', dueDate: '', scope: 'global' })
+
+    // 编辑时预填当前作用域，改了随保存一起 PATCH。
+    items.value = [todo({ scope: 'global' })]
+    const w2 = mountPanel()
+    await flushPromises()
+    await w2.find('.todo-actions .icon-btn:nth-child(2)').trigger('click')
+    expect(w2.find('[data-role="todo-form-scope-toggle"]').attributes('data-scope')).toBe('global')
+    await w2.find('[data-role="todo-form-scope-toggle"]').trigger('click')
+    await w2.find('[data-action="todo-save"]').trigger('click')
+    await flushPromises()
+    expect(mockPatch).toHaveBeenLastCalledWith(1, expect.objectContaining({ scope: 'project' }))
   })
 
   it('picking a due date and saving keeps it in the PATCH', async () => {

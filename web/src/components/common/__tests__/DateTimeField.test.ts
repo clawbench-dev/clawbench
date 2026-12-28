@@ -39,20 +39,28 @@ describe('DateTimeField', () => {
     expect(change).toHaveBeenCalledOnce()
   })
 
-  it('discards a draft on outside press and never clears a date editor', async () => {
+  it('commits the picked day when focus moves elsewhere and never clears a date editor', async () => {
     const w = await open('date', '')
     el('.u431-nav:last-child').click()
     await nextTick()
+    const picked = el('.u431-d:not(:disabled)').dataset.date
     el('.u431-d').click()
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await nextTick()
     expect(w.get('input').attributes('aria-expanded')).toBe('false')
-    expect(w.emitted('update:modelValue')).toBeUndefined()
+    // 点别处（例如表单的「保存」按钮）视为确定，不能把刚选的日子丢掉。
+    expect(w.emitted('update:modelValue')).toEqual([[picked]])
     // date anchors are non-empty values: no Clear button, and an unset date is not confirmable.
     await w.get('input').trigger('keydown', { key: 'Enter' })
     expect(el('.picker-actions button').textContent).not.toBe('Clear')
     expect(el('[data-action="picker-clear"]')).toBeNull()
     expect(el('[data-action="picker-ok"]').hasAttribute('disabled')).toBe(true)
+    // 弹层里那个「取消」仍然是放弃。
+    const w2 = await open('date', '2024-01-31')
+    el('.u431-d[data-date="2024-01-10"]').click()
+    await nextTick()
+    el('[data-action="picker-cancel"]').click()
+    expect(w2.emitted('update:modelValue')).toBeUndefined()
   })
 
   it('clears a time editor and hides the empty selection marker', async () => {

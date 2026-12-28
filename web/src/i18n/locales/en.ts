@@ -2447,6 +2447,7 @@ export default {
     loading: 'Loading…',
     scopeProjectHint: 'Project-level: only the current project can see it. Click to make it global',
     scopeGlobalHint: 'Global-level: every project can see it. Click to make it project-level',
+    scopeLabel: 'Scope',
     searchPlaceholder: 'Search title or notes…',
     searchClear: 'Clear search',
     searchHint: 'Showing all statuses while searching',

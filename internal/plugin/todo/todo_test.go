@@ -162,6 +162,31 @@ func TestGlobalScopeTodosAreVisibleEverywhere(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
+// 新建时就可以指定作用域：scope 缺省 = 项目级，global 落 project_id = 0，非法值 400。
+func TestCreateWithScope(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "项目级的事", "scope": "project"}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "project", decodeTodo(t, w).Scope)
+
+	w = doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "全局的事", "scope": "global"}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	global := decodeTodo(t, w)
+	require.Equal(t, "global", global.Scope)
+	require.EqualValues(t, 0, global.ProjectID)
+
+	// 别的项目也能看到这条全局待办。
+	other := handlertest.CanonPath(t.TempDir())
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "占位"}, other)
+	w = doReq(t, http.MethodGet, "/api/todos/"+itoa(global.ID), nil, other)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	w = doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "x", "scope": "team"}, env.ProjectDir)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
 func TestCreateValidation(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

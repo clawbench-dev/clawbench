@@ -153,6 +153,18 @@
           <DateTimeField id="todo-due-input" v-model="form.dueDate" type="date" :label="t('todo.fieldDue')" class="todo-field-date" />
           <button v-if="form.dueDate" type="button" class="fbtn" data-action="todo-due-clear" @click="form.dueDate = ''">{{ t('todo.dueClear') }}</button>
         </div>
+        <!-- 作用域：和知识库 / 工作流同一枚 ScopeBadge，点一下在项目级 / 全局级之间切换，
+             说明放悬停提示里。新建和编辑都能改（后端 PATCH 本来就收 scope）。 -->
+        <div class="todo-field-label">{{ t('todo.scopeLabel') }}</div>
+        <div class="todo-scope-row">
+          <ScopeBadge
+            data-role="todo-form-scope-toggle"
+            :scope="form.scope"
+            :hint="form.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
+            interactive
+            @click="form.scope = form.scope === 'global' ? 'project' : 'global'"
+          />
+        </div>
       </div>
       <template #footer>
         <button type="button" class="fbtn" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
@@ -326,13 +338,14 @@ async function refresh() {
 const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const saving = ref(false)
-const form = reactive({ title: '', detail: '', dueDate: '' })
+const form = reactive({ title: '', detail: '', dueDate: '', scope: 'project' as 'project' | 'global' })
 
 function openCreate() {
   editingId.value = null
   form.title = ''
   form.detail = ''
   form.dueDate = ''
+  form.scope = 'project'
   editorOpen.value = true
 }
 function openEdit(todo: TodoItem) {
@@ -340,6 +353,7 @@ function openEdit(todo: TodoItem) {
   form.title = todo.title
   form.detail = todo.detail
   form.dueDate = todo.dueDate
+  form.scope = todo.scope === 'global' ? 'global' : 'project'
   editorOpen.value = true
 }
 function closeEditor() {
@@ -351,9 +365,9 @@ async function submitEditor() {
   saving.value = true
   try {
     if (editingId.value) {
-      await patchTodo(editingId.value, { title, detail: form.detail, dueDate: form.dueDate })
+      await patchTodo(editingId.value, { title, detail: form.detail, dueDate: form.dueDate, scope: form.scope })
     } else {
-      await createTodo({ title, detail: form.detail, dueDate: form.dueDate })
+      await createTodo({ title, detail: form.detail, dueDate: form.dueDate, scope: form.scope })
     }
     editorOpen.value = false
   } catch (err) {
@@ -567,6 +581,7 @@ onUnmounted(() => {
   min-height: 0;
 }
 .todo-due-row { display: flex; align-items: center; gap: var(--space-4); }
+.todo-scope-row { display: flex; align-items: center; }
 /* 日期框外观归 DateTimeField 自己（.picker-field），这里只把它拉齐到本表单的
    字段规格：和上面 .form-input 同高、同字号（它自己不声明字号，会继承成 15dp
    的基础字号，比旁边的输入框大一圈）。DateTimeField 是多根节点组件，

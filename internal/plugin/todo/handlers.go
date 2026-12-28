@@ -70,12 +70,23 @@ func serveCreate(w http.ResponseWriter, r *http.Request) {
 		Title   string `json:"title"`
 		Detail  string `json:"detail"`
 		DueDate string `json:"dueDate"`
+		Scope   string `json:"scope"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
+	// scope 缺省 = 项目级（照工作流 / 知识库的新建口径）；global 落 project_id = 0。
+	targetProjectID := projectID
+	if strings.TrimSpace(req.Scope) != "" {
+		pid, err := scopeProjectID(req.Scope, projectID)
+		if err != nil {
+			writeTodoErr(w, r, err)
+			return
+		}
+		targetProjectID = pid
+	}
 	t, err := createTodo(todoCreate{
-		ProjectID: projectID,
+		ProjectID: targetProjectID,
 		Title:     req.Title,
 		Detail:    req.Detail,
 		DueDate:   req.DueDate,

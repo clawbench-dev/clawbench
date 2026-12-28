@@ -11675,7 +11675,8 @@ paths:
       summary: 新建待办
       description: |
         新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
-        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。
+        `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。`scope` 可空，缺省 `project`（当前项目）；
+        `global` → project_id 置 0（所有项目可见），非法值 400。
       operationId: todosCreate
       requestBody:
         required: true
@@ -11691,11 +11692,14 @@ paths:
                   type: string
                 dueDate:
                   type: string
+                scope:
+                  type: string
+                  enum: [project, global]
       responses:
         "200":
           description: 新建成功
         "400":
-          description: 标题缺失/超长，或 dueDate 格式不对
+          description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 

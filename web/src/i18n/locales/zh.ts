@@ -2469,6 +2469,7 @@ export default {
     loading: '加载中…',
     scopeProjectHint: '项目级：只有当前项目能看到。点一下改成全局级',
     scopeGlobalHint: '全局级：所有项目都能看到。点一下改回项目级',
+    scopeLabel: '归属',
     searchPlaceholder: '搜索标题或说明…',
     searchClear: '清除搜索',
     searchHint: '搜索时显示全部状态',
