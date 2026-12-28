@@ -38,15 +38,14 @@
             <button
               v-if="isLongOutput(run.input)"
               type="button"
-              class="wf-output-toggle"
+              class="wf-fold-bar"
               data-action="workflow-toggle-input"
-              :title="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
-              :aria-label="inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
-              v-tip
+              :aria-expanded="inputExpanded"
               @click="inputExpanded = !inputExpanded"
             >
-              <Minimize2 v-if="inputExpanded" :size="13" />
-              <Maximize2 v-else :size="13" />
+              <span>{{ inputExpanded ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}</span>
+              <ChevronUp v-if="inputExpanded" :size="12" class="wf-fold-chevron" />
+              <ChevronDown v-else :size="12" class="wf-fold-chevron" />
             </button>
           </div>
         </div>
@@ -63,7 +62,7 @@
            顺序就是当时发生的顺序，不按图的结构折回去。
            左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
            是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
-           点卡片本身只展开/收起它的产出；进该次执行的会话走右上角那个图标按钮。 -->
+           展开 / 收起只看卡片底部那条「展开 / 收起」；进该次执行的会话走右上角那个图标按钮。 -->
       <div
         v-for="row in rows"
         :key="row.key"
@@ -94,11 +93,10 @@
           </div>
           <div
             class="wf-structure-row"
-            :class="{ 'has-expandable-output': isLongOutput(row.output), 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
+            :class="{ 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
             :data-status="row.status"
             :data-node-id="row.nodeId"
             :data-exec-id="row.execId"
-            @click="onRowClick(row)"
           >
             <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
             <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
@@ -149,26 +147,29 @@
                 <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
                 <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
               </div>
-              <div v-if="row.output" class="wf-structure-row-output" @click="onOutputClick">
+              <div v-if="row.output" class="wf-structure-row-output">
                 <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
                   <div class="wf-output-md markdown-body" v-html="outputHtml(row.output)"></div>
                 </div>
-                <button
-                  v-if="isLongOutput(row.output)"
-                  type="button"
-                  class="wf-output-toggle"
-                  data-action="workflow-toggle-output"
-                  :title="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
-                  :aria-label="expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput')"
-                  v-tip
-                  @click.stop="toggleOutput(row.key)"
-                >
-                  <Minimize2 v-if="expandedOutputs.has(row.key)" :size="13" />
-                  <Maximize2 v-else :size="13" />
-                </button>
               </div>
-              <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
+              <div
+                v-if="row.error"
+                class="wf-structure-row-error"
+                :class="{ 'is-collapsed': isCollapsed(row) }"
+              >{{ row.error }}</div>
             </div>
+            <button
+              v-if="isFoldable(row)"
+              type="button"
+              class="wf-fold-bar"
+              data-action="workflow-toggle-output"
+              :aria-expanded="expandedOutputs.has(row.key)"
+              @click.stop="toggleOutput(row.key)"
+            >
+              <span>{{ expandedOutputs.has(row.key) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}</span>
+              <ChevronUp v-if="expandedOutputs.has(row.key)" :size="12" class="wf-fold-chevron" />
+              <ChevronDown v-else :size="12" class="wf-fold-chevron" />
+            </button>
           </div>
         </div>
       </div>
@@ -187,7 +188,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { ArrowUpRight, CheckCircle2, CircleMinus, Eye, Maximize2, MessageSquareText, Minimize2, XCircle } from 'lucide-vue-next'
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, CircleMinus, Eye, MessageSquareText, XCircle } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
@@ -322,11 +323,6 @@ function isWaiting(status: NodeStatus): boolean {
   return status === 'waiting_input'
 }
 
-function truncate(text: string, max = 200): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim()
-  return oneLine.length > max ? oneLine.slice(0, max) + '…' : oneLine
-}
-
 // ── 节点产出：Markdown 渲染 + 长文折叠 ──
 //
 // 预览复用聊天/任务页那套渲染（renderMarkdownHtml），但跳过聊天增强
@@ -355,9 +351,14 @@ function isLongOutput(text: string): boolean {
 
 const expandedOutputs = ref(new Set<string>())
 
+/** 这一行有没有可折叠的长正文（输出或错误）。短内容不显示底部折叠条。 */
+function isFoldable(row: Row): boolean {
+  return isLongOutput(row.output) || isLongOutput(row.error)
+}
+
 /** 展开状态按**这一次执行**记（同节点跑多遍是多个独立折叠项）。 */
 function isCollapsed(row: Row): boolean {
-  return isLongOutput(row.output) && !expandedOutputs.value.has(row.key)
+  return isFoldable(row) && !expandedOutputs.value.has(row.key)
 }
 
 function toggleOutput(key: string) {
@@ -365,17 +366,6 @@ function toggleOutput(key: string) {
   if (next.has(key)) next.delete(key)
   else next.add(key)
   expandedOutputs.value = next
-}
-
-function onRowClick(row: Row) {
-  // 整张卡片点击 = 展开 / 收起产出；要进节点会话点右上角那个图标按钮。
-  if (isLongOutput(row.output)) toggleOutput(row.key)
-}
-
-/** 点输出里的链接 / 按钮（如「展开」）不要再触发卡片自己的展开切换。 */
-function onOutputClick(event: MouseEvent) {
-  const target = event.target as Element | null
-  if (target?.closest('a, .md-external-link, button')) event.stopPropagation()
 }
 </script>
 
@@ -417,30 +407,31 @@ function onOutputClick(event: MouseEvent) {
 }
 
 .wf-open-node-btn {
-  /* 节点卡片右上角的「进入会话」：纯图标按钮，28dp 方形、无边框无底色、
-     图标居中，文字只在悬停提示（v-tip）与 aria-label 里。 */
+  /* 节点卡片右上角的「进入会话」：圆形图标按钮，28dp、带边框和底色、图标居中，
+     文字只在悬停提示（v-tip）与 aria-label 里。 */
   width: calc(28 * var(--dp));
   height: calc(28 * var(--dp));
-  border: none;
-  background: none;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
   color: var(--accent-color);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-sm);
-  transition: background var(--duration-base);
+  border-radius: 50%;
+  transition: background var(--duration-base), border-color var(--duration-base);
 }
 
 @media (hover: hover) {
   .wf-open-node-btn:hover {
-    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
+    border-color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-primary));
   }
 }
 
 .wf-open-node-btn:focus-visible {
-  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
-  outline: none;
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 .wf-status-dot {
@@ -532,10 +523,6 @@ function onOutputClick(event: MouseEvent) {
 
 .wf-timeline-dot.is-input {
   background: var(--accent-color);
-}
-
-.wf-structure-row.has-expandable-output {
-  cursor: pointer;
 }
 
 .wf-structure-list {
@@ -852,31 +839,36 @@ function onOutputClick(event: MouseEvent) {
   margin-bottom: 0;
 }
 
-.wf-output-toggle {
-  /* 展开 / 收起：纯图标按钮（最大化 / 最小化），文字只在悬停提示（v-tip）与 aria-label 里。 */
-  display: inline-flex;
+/* 卡片底部那条展开 / 收起：同聊天工具调用底部那条「收起」，收起态写「展开」、
+   展开态写「收起」，位置始终在卡片最底部。 */
+.wf-fold-bar {
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  margin-top: var(--space-1);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
   background: none;
-  color: var(--accent-color);
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 32%, var(--border-color));
   cursor: pointer;
+  transition: color var(--duration-base);
 }
 
-@media (hover: hover) {
-  .wf-output-toggle:hover {
-    background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
-  }
+.wf-fold-bar:hover {
+  color: var(--text-secondary);
 }
 
-.wf-output-toggle:focus-visible {
-  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
-  outline: none;
+.wf-fold-bar:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+
+.wf-fold-chevron {
+  flex: none;
 }
 
 .wf-structure-row-error {
@@ -884,6 +876,15 @@ function onOutputClick(event: MouseEvent) {
   font-size: var(--font-size-xs);
   /* 失败卡片里的错误正文用普通文字色：失败由上面的 ✕ 状态与左侧红竖条表达。 */
   color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wf-structure-row-error.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 
 .wf-structure-row-actions {
