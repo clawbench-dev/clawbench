@@ -77,3 +77,30 @@ func withHarness(t *testing.T, h *model.Harness) {
 	model.AddHarness(h)
 	t.Cleanup(func() { model.DeleteHarness(h.ID) })
 }
+
+// Describe 里 /api/harnesses 这一支要真的把框架描述拼进去——弹窗只写
+// 「修改智能体运行框架配置」时用户不知道改的是哪台。
+func TestDescribeRoutesHarnessPatch(t *testing.T) {
+	withHarness(t, &model.Harness{ID: "h-route", Vendor: "custom-acp", Name: "我的工具"})
+	req := harnessPatchReq(t, map[string]any{
+		"id":   "h-route",
+		"name": "Renamed",
+	})
+	desc := Describe(Rule{Title: "修改智能体运行框架配置"}, req)
+	assert.Contains(t, desc, "「我的工具」", "描述里要点出被改的框架")
+	assert.Contains(t, desc, "名称")
+}
+
+// 请求体读不出来时退回「没有描述」，不能挡住弹窗。
+func TestDescribeHarnessBodyReadError(t *testing.T) {
+	req := harnessPatchReq(t, map[string]any{"id": "h-x"})
+	req.Body = failingReader{}
+	assert.Equal(t, "", describeHarness(req))
+}
+
+// 只带 id、不带任何待改字段：只说清是哪台，不硬编「改了某某」。
+func TestDescribeHarnessNoFieldChanges(t *testing.T) {
+	withHarness(t, &model.Harness{ID: "h-nofields", Vendor: "custom-acp", Name: "空改"})
+	desc := describeHarness(harnessPatchReq(t, map[string]any{"id": "h-nofields"}))
+	assert.Equal(t, "智能体运行框架「空改」", desc)
+}

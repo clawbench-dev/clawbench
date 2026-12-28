@@ -53,7 +53,7 @@ const (
 	// whitelist: a scheduled run is reached from the task detail (its execution
 	// row points at this session), never from the conversation list — the list
 	// would otherwise fill up with one row per scheduled run. Keep every
-	// "is this a workflow run session?" check recognising BOTH types.
+	// "is this a workflow run session?" check recognizing BOTH types.
 	SessionTypeWorkflowCron = "workflow_cron"
 	// SessionTypeWorkflowNode is a HIDDEN chat_sessions row that owns one
 	// workflow node's backend connection (and its external session id). It

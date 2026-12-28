@@ -75,16 +75,10 @@ func ServeSessionSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionType := service.GetSessionType(sessionID)
-	agentID := ""
-	backendName := ""
-	modelID := ""
-	autoApprove := false
-	if info != nil {
-		agentID = info.AgentID
-		backendName = info.Backend
-		modelID = info.Model
-		autoApprove = info.AutoApprove
-	}
+	agentID := info.AgentID
+	backendName := info.Backend
+	modelID := info.Model
+	autoApprove := info.AutoApprove
 	if agentID == "" {
 		agentID = service.GetSessionAgentIDAny(sessionID)
 	}

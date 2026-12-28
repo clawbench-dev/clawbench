@@ -7295,10 +7295,10 @@ func TestGetContextStateAny_ReadsArchivedSession(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Nil(t, service.GetContextState(sid), "the active-only reader must not see an archived row")
-	any := service.GetContextStateAny(sid)
-	require.NotNil(t, any, "the read-only reader must still describe an archived session")
-	assert.NotNil(t, any.Mode)
-	assert.Equal(t, "plan", any.Mode.CurrentModeID)
+	state := service.GetContextStateAny(sid)
+	require.NotNil(t, state, "the read-only reader must still describe an archived session")
+	assert.NotNil(t, state.Mode)
+	assert.Equal(t, "plan", state.Mode.CurrentModeID)
 }
 
 func TestLookupSessionProjectPathActive_DBError(t *testing.T) {

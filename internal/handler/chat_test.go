@@ -5133,7 +5133,7 @@ func TestAIChat_Get_ArchivedSessionReadableWithIncludeArchived(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sessionID))
 
-	// Without include_archived: still 404 (unchanged behaviour).
+	// Without include_archived: still 404 (unchanged behavior).
 	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat?session_id="+sessionID, nil), env.ProjectDir)
 	w := callHandler(AIChat, req)
 	assert.Equal(t, http.StatusNotFound, w.Code, "an archived session stays invisible to the normal path")
