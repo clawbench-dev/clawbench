@@ -351,6 +351,9 @@ test('returning to the lead restores normal direct sending and leaves the member
   expect(await sent.json()).toMatchObject({ sessionId: leadId, started: true })
   await expect(chat.getLastUserMessage()).toContainText(message)
   await expectMockReply(chat)
+  // The collapsed group bar must leave the top of the transcript unobstructed.
+  const barBottom = await page.locator('.delegate-panel').evaluate(el => el.getBoundingClientRect().bottom)
+  expect(await page.locator('.chat-messages').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(barBottom)
   await expect.poll(() => history(page, leadId)).toMatchObject({
     sessionType: 'chat', agentId: 'acp-mock', running: false, queue: [],
     messages: [

@@ -3,14 +3,13 @@ import { readWebFile } from '@/testUtils/readWebFile'
 
 const source = readWebFile('src/components/delegate/DelegatePanel.vue')
 
-describe('DelegatePanel overlay layout', () => {
-  it('removes the panel from chat flow and anchors it to the chat card gutter', () => {
+describe('DelegatePanel layout', () => {
+  it('reserves the full header height above the chat and aligns it to the card gutter', () => {
     const panel = source.match(/\.delegate-panel\s*\{([\s\S]*?)\n\}/)
     expect(panel).not.toBeNull()
-    expect(panel![1]).toMatch(/position:\s*absolute/)
-    expect(panel![1]).toMatch(/top:\s*var\(--space-3\)/)
-    expect(panel![1]).toMatch(/left:\s*var\(--chat-content-card-gutter\)/)
-    expect(panel![1]).toMatch(/right:\s*var\(--chat-content-card-gutter\)/)
+    expect(panel![1]).toMatch(/position:\s*relative/)
+    expect(panel![1]).toMatch(/flex:\s*none/)
+    expect(panel![1]).toMatch(/margin:\s*var\(--space-3\) var\(--chat-content-card-gutter\) 0;/)
   })
 
   it('positions the expanded roster below the header without adding flow height', () => {

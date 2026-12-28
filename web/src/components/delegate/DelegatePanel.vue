@@ -251,10 +251,10 @@ async function stop(id: string) {
 <style scoped>
 .delegate-panel {
   container-type: inline-size;
-  position: absolute;
-  top: var(--space-3);
-  left: var(--chat-content-card-gutter);
-  right: var(--chat-content-card-gutter);
+  /* Reserve the header's natural height, even when metrics wrap. Only the roster floats. */
+  position: relative;
+  flex: none;
+  margin: var(--space-3) var(--chat-content-card-gutter) 0;
   min-width: 0;
   z-index: 20;
   overflow: visible;
