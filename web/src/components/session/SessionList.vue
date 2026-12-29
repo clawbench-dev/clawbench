@@ -72,173 +72,64 @@
           @end="onDragEnd"
         >
           <template v-for="row in visibleRows" :key="row.session.id">
-            <div
+            <SessionRow
               :data-session-id="row.session.id"
-              class="session-row"
               :class="[rowClasses(row), { 'is-quote-drop': quoteDropSessionId === row.session.id }]"
+              :session="row.session"
+              :active="row.session.id === currentSessionId"
+              :running="row.running"
+              :blocked="row.blocked"
+              :status="row.status"
+              :depth="row.depth"
+              :is-anchor="row.isAnchor"
+              :child-count="row.childCount"
+              :collapsed="isForkCollapsed(row.session.id)"
+              :show-project-tag="false"
+              :workflow-stack-members="workflowStackMembers(row.session.id)"
+              :workflow-tone="workflowRowTone(row.session.id)"
+              :workflow-status-text="workflowRowStatusText(row.session.id)"
+              :workflow-round-text="workflowRowRoundText(row.session.id)"
               @dragover="onRowDropOver($event, row.session.id)"
               @dragleave="onRowDragLeave(row.session.id)"
               @drop="onRowDrop($event, row.session.id)"
+              @select="selectSession(row.session.id, row.session.backend)"
+              @menu="showMenuFromButton"
+              @toggle-fork="toggleForkCollapsed"
             >
-              <!-- The edge carries exactly ONE signal. A running row gets the
-                   travelling comet (driven by v-running-sweep); a blocked row
-                   gets a full-width amber bar breathing in place instead.
-
-                   These are two separate elements on purpose, not one element
-                   restyled: the directive writes `transform` through the Web
-                   Animations API, which outranks any plain CSS `transform`, so
-                   a single element would keep travelling even when blocked. -->
-              <span v-if="row.running" class="session-running-line" :class="{ 'is-blocked': row.blocked }">
-                <i v-if="row.blocked" class="session-running-band"></i>
-                <i v-else v-running-sweep class="session-running-band"></i>
-              </span>
-              <!-- 主行（会话格 + ⋮）单独包一层：.session-row 是竖排（主行 + 子行），
-                   这一层负责把会话格与 ⋮ 横排。运行光带挂在整块 .session-row 的
-                   底边，跟普通会话行一致（子行只是行里的一部分，不另画光带）。 -->
-              <div class="session-row-main">
+              <template #after>
+                <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
+                     （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
+                     跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
                 <div
-                  class="session-item"
-                :class="{ active: row.session.id === currentSessionId }"
-                @click="selectSession(row.session.id, row.session.backend)"
-              >
-                <div class="session-item-info">
-                  <div class="session-item-header">
-                    <span class="session-item-title">{{ row.session.title }}</span>
-                    <!-- Generation chip, shown from the SECOND generation on.
-                         A direct fork (depth 1) needs no label: the indent, the
-                         tree rail and the anchor's "N forks" count already say
-                         "this hangs off that row" three times over, and the chip
-                         spends the title line's scarcest space repeating it. Only
-                         a fork OF a fork carries a fact the structure cannot
-                         express — that it is not a sibling of the rows above it. -->
-                    <span v-if="row.depth > 1" class="session-fork-gen" :title="t('session.forkGenerationTitle', { n: row.depth })">{{ t('session.forkGeneration', { n: row.depth }) }}</span>
-                  </div>
-                  <div class="session-item-meta">
-                    <span class="session-item-time">{{ formatRelativeTime(row.session.updatedAt) }}</span>
-                    <!-- Workflow runs are sessions with the same stacked-agent preview a
-                         group row uses: the agents its graph runs. The run's identity is
-                         the flow, not an agent, so the single-agent chip below is skipped
-                         for workflow rows. -->
-                    <span v-if="(row.session.sessionType === 'workflow' || row.session.sessionType === 'workflow_cron')" class="session-item-group">
-                      <Network :size="12" />
-                      <AvatarStack v-if="workflowStackMembers(row.session.id).length" class="group-member-stack" :members="workflowStackMembers(row.session.id)" size="sm" :max="4" />
-                    </span>
-                    <!-- Group rows swap the single-agent chip for a group glyph
-                         plus a stacked member preview: a group's agentId is its
-                         HOST, so the agent chip would read as a 1:1 chat. -->
-                    <span v-if="workflowRows[row.session.id] && workflowRowMetaVisible(row.session.id)" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
-                      <template v-if="workflowRowShowsStatus(row.session.id)">
-                        <span class="session-wf-dot"></span>
-                        {{ workflowStatusLabel(row.session.id) }}
-                      </template>
-                      <template v-if="workflowRows[row.session.id].round > 0">
-                        <span v-if="workflowRowShowsStatus(row.session.id)" class="session-wf-meta-sep">·</span>
-                        {{ t('workflow.run.round', { n: workflowRows[row.session.id].round + 1 }) }}
-                      </template>
-                    </span>
-                    <span v-if="row.session.sessionType === 'group'" class="session-item-group">
-                      <Users :size="12" />
-                      <GroupMemberStack :members="row.session.groupMembers || []" />
-                    </span>
-                    <span v-else-if="(row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
-                    <!-- Group mode: an independent tag with its own glyph, so it
-                         reads as metadata about the group rather than a suffix
-                         of the member stack. Omitted when the mode is unknowable
-                         (empty roster) — never guessed. -->
-                    <span v-if="row.session.sessionType === 'group' && groupModeLabel(row.session)" class="session-item-group-mode">
-                      <component :is="groupModeIcon(row.session)" :size="10" />
-                      {{ groupModeLabel(row.session) }}
-                    </span>
-                    <!-- A group's `model` is the HOST's model, not a property of
-                         the group; showing it beside the member stack reads as
-                         "the group runs on one model". Suppressed for groups. -->
-                    <span v-if="row.session.model && row.session.sessionType !== 'group' && (row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
-                  </div>
-                  <!-- Fork-group toggle, inlined on the anchor row itself.
-                       A separate header row made the group read as "a session,
-                       then an unrelated section"; putting the control inside the
-                       row means the anchor IS the group, so there is only one
-                       thing on screen in both states.
-
-                       It is a real <button> so it can be tabbed to, and
-                       @click.stop keeps it from also selecting the session
-                       underneath (the row's own click handler). It deliberately
-                       carries no `.session-item`, because keyboard navigation
-                       maps its index onto querySelectorAll('.session-item') —
-                       an extra match here would shift every row after it. -->
+                  v-if="activeWorkflowNodes[row.session.id]?.length"
+                  class="session-wf-nodes"
+                  data-role="workflow-active-nodes"
+                >
                   <button
-                    v-if="row.isAnchor"
-                    class="session-fork-toggle"
-                    :class="{ collapsed: isForkCollapsed(row.session.id) }"
-                    :aria-expanded="!isForkCollapsed(row.session.id)"
-                    :title="t('session.forkGroupTitle')"
-                    @click.stop="toggleForkCollapsed(row.session.id)"
+                    v-for="node in activeWorkflowNodes[row.session.id]"
+                    :key="node.id"
+                    type="button"
+                    class="session-wf-child"
+                    :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
+                    :data-node-id="node.nodeId"
+                    @click.stop="openWorkflowNodeFromList(row.session, node)"
                   >
-                    <ChevronDown :size="11" class="fork-toggle-chevron" />
-                    <Split :size="11" />
-                    <span>{{ t('session.forkCount', { n: row.childCount }) }}</span>
+                    <span class="session-wf-child-avatar">
+                      <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
+                    </span>
+                    <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
+                    <span class="session-wf-child-status">
+                      <span
+                        class="li-spinner session-wf-child-ring"
+                        :class="{ 'is-waiting': node.status === 'waiting_input' }"
+                        aria-hidden="true"
+                      ></span>
+                      {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
+                    </span>
                   </button>
-                  <div v-if="row.session.tags && row.session.tags.length" class="session-item-tags">
-                    <span
-                      v-for="tag in row.session.tags"
-                      :key="tag.name"
-                      class="session-tag"
-                      :style="tagAccentStyle(tag.name)"
-                    >{{ tag.name }}</span>
-                  </div>
                 </div>
-                <!-- Status slot on the right: pending shield / unread dot.
-                     A running row renders nothing here — the bottom-edge comet
-                     already carries "work is progressing". -->
-                <span
-                  v-if="row.status"
-                  class="session-status"
-                  :class="`is-${row.status}`"
-                  :title="statusLabel(row.status)"
-                  :aria-label="statusLabel(row.status)"
-                  role="img"
-                >
-                  <ShieldAlert v-if="row.status === 'pending'" :size="14" />
-                </span>
-              </div>
-                <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
-                     移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
-                <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
-                  <MoreVertical :size="15" />
-                </button>
-              </div>
-              <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
-                   （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
-                   跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
-              <div
-                v-if="activeWorkflowNodes[row.session.id]?.length"
-                class="session-wf-nodes"
-                data-role="workflow-active-nodes"
-              >
-                <button
-                  v-for="node in activeWorkflowNodes[row.session.id]"
-                  :key="node.id"
-                  type="button"
-                  class="session-wf-child"
-                  :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
-                  :data-node-id="node.nodeId"
-                  @click.stop="openWorkflowNodeFromList(row.session, node)"
-                >
-                  <span class="session-wf-child-avatar">
-                    <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
-                  </span>
-                  <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
-                  <span class="session-wf-child-status">
-                    <span
-                      class="li-spinner session-wf-child-ring"
-                      :class="{ 'is-waiting': node.status === 'waiting_input' }"
-                      aria-hidden="true"
-                    ></span>
-                    {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
-                  </span>
-                </button>
-              </div>
-            </div>
+              </template>
+            </SessionRow>
           </template>
         </VueDraggable>
       </template>
@@ -352,19 +243,16 @@
 import { ref, reactive, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
-import { Archive, ChevronDown, Pin, PinOff, PencilLine, MessageSquareShare, Tags, Trash2, MoreVertical, Split, Users, Crown, AtSign, ShieldAlert, FolderInput } from 'lucide-vue-next'
+import { Archive, Pin, PinOff, PencilLine, MessageSquareShare, Tags, Trash2, FolderInput } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import SessionRow from '@/components/session/SessionRow.vue'
 import SessionTagDialog from '@/components/session/SessionTagDialog.vue'
 import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import AvatarStack from '@/components/common/AvatarStack.vue'
-import { Network } from 'lucide-vue-next'
 import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
-import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
-import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionShare } from '@/composables/useSessionShare'
 import { useListNav } from '@/composables/useListNav'
@@ -380,12 +268,11 @@ import { hasItemDragData, hasPendingItemDrag, readItemDragData, takePendingItemD
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
-import { formatRelativeTime } from '@/utils/format.ts'
 import { baseName } from '@/utils/path.ts'
 import { apiPatch, apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
-import { rowStatus, statusLabelKey } from '@/utils/sessionRowStatus'
+import { rowStatus } from '@/utils/sessionRowStatus'
 import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
 import { toFixedCSS } from '@/composables/useSettingsConfig'
 import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
@@ -428,7 +315,7 @@ const emit = defineEmits(['select', 'archive', 'destroy'])
 const DRAG_FALLBACK_TOLERANCE = 12
 
 const { t } = useI18n()
-const { getAgentBackend, getAgentName, getAgentAvatar, getAgentModel } = useAgents()
+const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 const { isSessionShared, setSharedSessionIds, resetSessionShareState } = useSessionShare()
 const dialog = useDialog()
 const toast = useToast()
@@ -650,89 +537,6 @@ function expandGroupOf(sessionId) {
 
 
 /**
- * The group's chat mode, derived from the member preview: the preview's
- * `isHost` is read straight from the group row's authoritative host pointer
- * (see service.GroupMembersForGroups), so a member carrying it means host mode
- * and a non-empty roster without one means free mode.
- *
- * Returns '' when the mode cannot be told apart — an empty roster (a preview
- * fetch that failed, or a free group whose members are all disabled). The chip is then
- * simply omitted rather than guessed: showing the wrong mode is worse than
- * showing none.
- */
-function groupModeOf(session) {
-  const members = session.groupMembers || []
-  if (members.length === 0) return ''
-  return members.some(m => m.isHost) ? 'host' : 'free'
-}
-
-/** Display label for a group row's mode chip ('' when unknown). */
-function groupModeLabel(session) {
-  const mode = groupModeOf(session)
-  if (mode === 'host') return t('group.hostMode')
-  if (mode === 'free') return t('group.freeMode')
-  return ''
-}
-
-/** Icon for a group row's mode chip: a crown for the host, an @ for the
- *  free-mode relay (members @-mention each other to hand over the floor). */
-function groupModeIcon(session) {
-  return groupModeOf(session) === 'host' ? Crown : AtSign
-}
-
-/** Tooltip / aria label for a status slot (see utils/sessionRowStatus). */
-function statusLabel(status) {
-  return t(statusLabelKey(status))
-}
-
-/**
- * Agent display identity for a session row's chip.
- *
- * The local agent list is scoped to the CURRENT project, so a row from another
- * project may name an agent that is scoped to ITS project and absent from the
- * list — `getAgentName` then falls back to the raw id and `getAgentBackend`
- * returns '', which also degrades the icon to an initial letter. The server
- * therefore ships the identity on the session row itself.
- *
- * Order differs per field on purpose: the name prefers the server (it resolves
- * against the full registry, which the local list cannot), while the avatar
- * prefers the local agent (the server only ships an avatar for agents the
- * caller cannot resolve, so both orders agree — this one avoids shipping the
- * SVG twice when they overlap).
- *
- * `backend` prefers the agent too, so every row that resolves today renders
- * byte-identically; the row's own column is only the fallback for an agent the
- * local list does not know.
- */
-function sessionAgentName(session) {
-  return session?.agentName || getAgentName(session?.agentId) || ''
-}
-
-function sessionAgentBackend(session) {
-  return getAgentBackend(session?.agentId) || session?.backend || ''
-}
-
-function sessionAgentAvatar(session) {
-  return getAgentAvatar(session?.agentId) || session?.agentAvatar || ''
-}
-
-/**
- * Display name for a session row's model chip.
- *
- * `session.model` stores the model ID (it is what gets sent back to the agent),
- * which for ACP backends can be a variant string like cursor's "default[]" —
- * meaningless to the user. Resolve it against the agent's model list to show the
- * human name ("Auto"); fall back to the raw ID when the list has no match (the
- * model was retired, or the agents list has not loaded yet).
- */
-function sessionModelLabel(session) {
-  const id = session?.model
-  if (!id) return ''
-  const model = session.agentId ? getAgentModel(session.agentId, id) : undefined
-  return model?.name || id
-}
-
-/**
  * The rows actually rendered, in order: each top-level row followed by its
  * group members when expanded. A collapsed group's members are omitted from
  * the DOM entirely (the template v-if's on `isForkCollapsed`), never merely
@@ -854,6 +658,22 @@ function workflowStackMembers(sessionId) {
     backend: getAgentBackend(agentId),
     avatar: getAgentAvatar(agentId),
   }))
+}
+
+function workflowRowTone(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id)) return ''
+  return runStatusTone(wf.status)
+}
+function workflowRowStatusText(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id) || !workflowRowShowsStatus(id)) return ''
+  return workflowStatusLabel(id)
+}
+function workflowRowRoundText(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id) || !(wf.round > 0)) return ''
+  return t('workflow.run.round', { n: wf.round + 1 })
 }
 
 function workflowStatusLabel(sessionId) {

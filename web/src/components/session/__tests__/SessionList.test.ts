@@ -1912,7 +1912,7 @@ describe('SessionList', () => {
       // version control, not "fork this conversation", so the same action had
       // two unrelated symbols across the app. Pin them to one glyph: a future
       // "tidy up the icons" pass must not re-diverge them.
-      const src = readWebFile('src/components/session/SessionList.vue')
+      const src = readWebFile('src/components/session/SessionRow.vue')
       const chat = readWebFile('src/components/chat/ChatMessageItem.vue')
       expect(chat, 'ChatMessageItem must keep using Split for its fork button').toMatch(
         /<Split v-else :size="14" \/>/,
@@ -2248,9 +2248,10 @@ describe('SessionList', () => {
       }]
       const wrapper = await mountList({ globalScope: true })
       await flushPromises()
-      expect(wrapper.find('.global-session-item').exists()).toBe(true)
-      expect(wrapper.find('.session-item').exists()).toBe(false)
-      expect(wrapper.find('.session-list-pane--global').exists()).toBe(true)
+      expect(wrapper.find('.session-list-pane--global .session-item').exists()).toBe(true)
+      expect(wrapper.find('.session-list-pane--global .session-item-project').exists()).toBe(true)
+      // The project pane is not rendered at all in global scope.
+      expect(wrapper.findAll('.session-list-pane').length).toBe(1)
     })
 
     it('forwards the owning project path when a global row is clicked', async () => {
@@ -2262,7 +2263,7 @@ describe('SessionList', () => {
       }]
       const wrapper = await mountList({ globalScope: true })
       await flushPromises()
-      await wrapper.find('.global-session-item').trigger('click')
+      await wrapper.find('.session-list-pane--global .session-item').trigger('click')
       expect(wrapper.emitted('select')?.at(-1)).toEqual(['o1', 'cli', '/proj/other'])
     })
   })

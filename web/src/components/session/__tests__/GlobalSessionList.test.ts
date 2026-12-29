@@ -109,45 +109,58 @@ describe('GlobalSessionList', () => {
 
   it('renders a row with title, project tag and active state', () => {
     const wrapper = mountList()
-    const item = wrapper.find('.global-session-item')
+    const item = wrapper.find('.session-item')
     expect(item.exists()).toBe(true)
     expect(item.classes()).toContain('active')
-    expect(item.find('.global-session-title').text()).toBe('Session 1')
-    expect(item.find('.global-session-project').text()).toContain('a')
+    expect(item.find('.session-item-title').text()).toBe('Session 1')
+    expect(item.find('.session-item-project').text()).toContain('a')
     expect(item.attributes('title')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('marks the current project tag and shows a right-hand status slot', () => {
+  it('shows the project tag and a right-hand status slot', () => {
     const wrapper = mountList({
       sessions: [row({ unreadCount: 3, pendingCard: true })],
     })
-    const tag = wrapper.find('.global-session-project')
-    expect(tag.classes()).toContain('is-current')
+    const tag = wrapper.find('.session-item-project')
+    expect(tag.exists()).toBe(true)
     expect(tag.attributes('title')).toBe('/proj/a')
     // Pending outranks unread, and the slot is the right-hand element (not a
     // numeric badge on the title line).
-    expect(wrapper.find('.global-session-status').classes()).toContain('is-pending')
+    expect(wrapper.find('.session-status').classes()).toContain('is-pending')
     expect(wrapper.find('.global-session-badge').exists()).toBe(false)
     wrapper.unmount()
   })
 
   it('shows the unread dot on the right for unread rows', () => {
     const wrapper = mountList({ sessions: [row({ unreadCount: 2 })] })
-    expect(wrapper.find('.global-session-status').classes()).toContain('is-unread')
+    expect(wrapper.find('.session-status').classes()).toContain('is-unread')
     wrapper.unmount()
   })
 
   it('emits select with session id, backend and project path on click', async () => {
     const wrapper = mountList()
-    await wrapper.find('.global-session-item').trigger('click')
+    await wrapper.find('.session-item').trigger('click')
     expect(wrapper.emitted('select')?.at(-1)).toEqual(['s1', 'codebuddy', '/proj/a'])
+    wrapper.unmount()
+  })
+
+  it('appends the path to project tags when two projects share a directory name', () => {
+    const wrapper = mountList({
+      sessions: [
+        row({ id: 's1', projectPath: '/work/one/app', projectName: 'app', projectDisplayPath: '~/work/one/app' }),
+        row({ id: 's2', projectPath: '/work/two/app', projectName: 'app', projectDisplayPath: '~/work/two/app' }),
+      ],
+    })
+    const tags = wrapper.findAll('.session-item-project').map(el => el.text())
+    expect(tags[0]).toContain('app · ~/work/one/app')
+    expect(tags[1]).toContain('app · ~/work/two/app')
     wrapper.unmount()
   })
 
   it('shows the icon + title + description empty state when there are no sessions', () => {
     const wrapper = mountList({ sessions: [] })
-    expect(wrapper.find('.global-session-item').exists()).toBe(false)
+    expect(wrapper.find('.session-item').exists()).toBe(false)
     expect(wrapper.find('.global-session-empty').exists()).toBe(true)
     expect(wrapper.find('.global-session-empty-icon').exists()).toBe(true)
     expect(wrapper.text()).toContain('session.globalEmptyTitle')
@@ -160,9 +173,9 @@ describe('GlobalSessionList', () => {
       sessions: [row({ running: false })],
       runningSessionIds: new Set(['s1']),
     })
-    expect(wrapper.find('.global-session-item').classes()).toContain('is-running')
+    expect(wrapper.find('.session-row').classes()).toContain('running')
     expect(wrapper.find('.global-session-spin').exists()).toBe(false)
-    expect(wrapper.find('.global-session-status').exists()).toBe(false)
+    expect(wrapper.find('.session-status').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -184,7 +197,7 @@ describe('GlobalSessionList', () => {
 
   it('opens the row menu with every cross-project action', async () => {
     const wrapper = mountList()
-    await wrapper.find('.global-session-more-btn').trigger('click')
+    await wrapper.find('.session-more-btn').trigger('click')
     await flushPromises()
     const items = Array.from(document.querySelectorAll('.context-menu .context-menu-item'))
     const texts = items.map(el => el.textContent || '')
@@ -205,7 +218,7 @@ describe('GlobalSessionList', () => {
       sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b', pinned: false })],
       currentProjectPath: '/proj/a',
     })
-    await wrapper.find('.global-session-more-btn').trigger('click')
+    await wrapper.find('.session-more-btn').trigger('click')
     await flushPromises()
     const pin = Array.from(document.querySelectorAll('.context-menu-item')).find(el => (el.textContent || '').includes('common.pin')) as HTMLElement
     pin.click()
@@ -227,7 +240,7 @@ describe('GlobalSessionList', () => {
       sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b' })],
       currentProjectPath: '/proj/a',
     })
-    await wrapper.find('.global-session-more-btn').trigger('click')
+    await wrapper.find('.session-more-btn').trigger('click')
     await flushPromises()
     const archive = Array.from(document.querySelectorAll('.context-menu-item')).find(el => (el.textContent || '').includes('common.archive')) as HTMLElement
     archive.click()
@@ -247,7 +260,7 @@ describe('GlobalSessionList', () => {
       sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b' })],
       currentProjectPath: '/proj/a',
     })
-    await wrapper.find('.global-session-more-btn').trigger('click')
+    await wrapper.find('.session-more-btn').trigger('click')
     await flushPromises()
     const del = document.querySelector('.context-menu-item.danger') as HTMLElement
     del.click()
