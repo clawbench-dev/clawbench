@@ -394,7 +394,8 @@ func TestOpenClawACPProbe_L1_RawOfficial(t *testing.T) {
 	require.NoError(t, err, "session/prompt")
 	t.Logf("session/prompt resolved in %s: %s", time.Since(start), jsonStr(promptResp))
 
-	// prompt resolve 后继续收集迟到通知。
+	// prompt resolve 后继续收集迟到通知。故意等待：探针要收集「迟到通知」，
+	// 没有可观测的完成信号，这段窗口本身就是观测手段。
 	time.Sleep(openClawACPNotifyWait)
 	updates, other, requests := snapshot()
 
@@ -651,6 +652,7 @@ func TestOpenClawACPProbe_L3_ResumeIsProcessLocal(t *testing.T) {
 
 	// Kill process A hard — no graceful close, exactly what a crash/OOM looks like.
 	require.NoError(t, probeA.writer.(io.Closer).Close(), "close stdin")
+	// 故意等待：模拟进程崩溃后给桥接器 3 秒退出窗口，没有可等待的信号。
 	time.Sleep(3 * time.Second)
 
 	// --- process B: resume the same id.
@@ -682,6 +684,7 @@ func TestOpenClawACPProbe_L3_ResumeIsProcessLocal(t *testing.T) {
 	}
 
 	// History must be there: ask for the secret on the loaded session.
+	// 故意等待：session/load 返回后历史回放可能还在路上，没有完成信号。
 	time.Sleep(2 * time.Second)
 	askCtx, askCancel := context.WithTimeout(ctx, 240*time.Second)
 	defer askCancel()
@@ -690,6 +693,7 @@ func TestOpenClawACPProbe_L3_ResumeIsProcessLocal(t *testing.T) {
 		"prompt":    []any{map[string]any{"type": "text", "text": "What was the secret word? Reply with just the word."}},
 	})
 	require.NoError(t, err, "post-load prompt")
+	// 故意等待：收集 prompt 之后的迟到通知（见 openClawACPNotifyWait）。
 	time.Sleep(openClawACPNotifyWait)
 
 	updates, _, _ := probeB.snapshot()
@@ -727,6 +731,7 @@ func TestOpenClawACPProbe_L3_WrapperToolFrames(t *testing.T) {
 			"and tell me the page title. Then read the file /etc/hostname."}},
 	})
 	require.NoError(t, err, "tool prompt")
+	// 故意等待：收集 prompt 之后的迟到通知（见 openClawACPNotifyWait）。
 	time.Sleep(openClawACPNotifyWait)
 
 	updates, _, _ := probe.snapshot()
@@ -857,6 +862,7 @@ func TestOpenClawACPProbe_L4_ToolFrameShapes(t *testing.T) {
 		if err != nil {
 			t.Logf("  prompt error (recorded, not fatal): %v", err)
 		}
+		// 故意等待：给每个 probe 的迟到通知留收集窗口（无完成信号）。
 		time.Sleep(1500 * time.Millisecond)
 	}
 

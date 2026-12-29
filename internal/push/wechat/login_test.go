@@ -257,7 +257,9 @@ func TestLoginService_StartIsIdempotent(t *testing.T) {
 	second := svc.Start(context.Background())
 	assert.Equal(t, first.ID, second.ID, "an in-flight login must be reused")
 
-	// Give a hypothetical second goroutine time to reach FetchQRCode.
+	// Give a hypothetical second goroutine time to reach FetchQRCode. Intentional
+	// negative-observation window: there is no positive signal for "no second
+	// goroutine exists".
 	waitForQR(t, svc, first.ID)
 	time.Sleep(200 * time.Millisecond)
 

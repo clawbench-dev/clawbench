@@ -259,6 +259,8 @@ func TestDeleteACPSession_WaitsForInFlightProbeBeforeGating(t *testing.T) {
 	// The probe is in flight and answers "no" shortly after the delete starts:
 	// the delete must wait for that answer, then honor it.
 	go func() {
+		// Intentional: the probe answer must arrive WHILE the delete is waiting,
+		// so the delay is the stimulus under test.
 		time.Sleep(150 * time.Millisecond)
 		reg.RecordDeleteSessionProbe("cb-late", false, true)
 	}()

@@ -148,6 +148,7 @@ func TestManager_HasConnectedClients(t *testing.T) {
 	}
 
 	// Add a connected client via real WS
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -155,11 +156,15 @@ func TestManager_HasConnectedClients(t *testing.T) {
 		}
 		var wmu sync.Mutex
 		m.Subscribe(conn, &wmu, "conn-client", "")
-		time.Sleep(500 * time.Millisecond)
+		// Keep the handler alive until the test releases it: a keep-alive, not a
+		// timing wait for an assertion.
+		<-release
 		_ = conn.Close(websocket.StatusNormalClosure, "done")
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	// LIFO: runs before server.Close, which waits for the handler to return.
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -168,9 +173,9 @@ func TestManager_HasConnectedClients(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = conn.CloseNow() }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, m, "conn-client")
 
 	// At least one connected client → true
 	if !m.HasConnectedClients() {
@@ -471,7 +476,7 @@ func TestManager_Subscribe_ConnectionReplacement(t *testing.T) {
 	}
 
 	// Wait for subscription
-	time.Sleep(100 * time.Millisecond)
+	waitClientConnected(t, mgr, "replace-test")
 
 	// Verify first connection is stored
 	mgr.mu.Lock()
@@ -494,7 +499,19 @@ func TestManager_Subscribe_ConnectionReplacement(t *testing.T) {
 	defer func() { _ = conn2.Close(websocket.StatusNormalClosure, "") }()
 
 	// Wait for replacement
-	time.Sleep(100 * time.Millisecond)
+	if !waitFor(t, 3*time.Second, func() bool {
+		mgr.mu.Lock()
+		sub := mgr.subscriptions["replace-test"]
+		mgr.mu.Unlock()
+		if sub == nil {
+			return false
+		}
+		sub.mu.Lock()
+		defer sub.mu.Unlock()
+		return sub.conn != nil && sub.conn != firstConn
+	}) {
+		t.Fatal("second connection never replaced the first")
+	}
 
 	// Verify the new connection replaced the old one
 	mgr.mu.Lock()
@@ -567,6 +584,7 @@ func TestManager_HasDisconnectedClients_AllConnected(t *testing.T) {
 
 	// To simulate a connected client, we need a non-nil conn.
 	// Create a real WS server to get a real conn.
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -574,12 +592,13 @@ func TestManager_HasDisconnectedClients_AllConnected(t *testing.T) {
 		}
 		var wmu sync.Mutex
 		m.Subscribe(conn, &wmu, "connected-client", "")
-		// Keep conn alive briefly
-		time.Sleep(500 * time.Millisecond)
-		_ = conn.Close(websocket.StatusNormalClosure, "done")
+		// Keep conn alive until the test releases it (keep-alive, not a wait).
+		<-release
+		_ = conn.CloseNow()
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -588,10 +607,10 @@ func TestManager_HasDisconnectedClients_AllConnected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = conn.CloseNow() }()
 
 	// Wait for subscribe
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, m, "connected-client")
 
 	// All clients connected → should return false
 	if m.HasDisconnectedClients() {
@@ -608,6 +627,7 @@ func TestManager_HasDisconnectedClients_SomeDisconnected(t *testing.T) {
 	m.DisconnectClient("disconnected-client")
 
 	// Subscribe a connected client via a real WS
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -615,11 +635,13 @@ func TestManager_HasDisconnectedClients_SomeDisconnected(t *testing.T) {
 		}
 		var wmu sync.Mutex
 		m.Subscribe(conn, &wmu, "connected-client", "")
-		time.Sleep(500 * time.Millisecond)
-		_ = conn.Close(websocket.StatusNormalClosure, "done")
+		// Keep conn alive until the test releases it (keep-alive, not a wait).
+		<-release
+		_ = conn.CloseNow()
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -628,9 +650,9 @@ func TestManager_HasDisconnectedClients_SomeDisconnected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = conn.CloseNow() }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, m, "connected-client")
 
 	// Some clients disconnected → should return true
 	if !m.HasDisconnectedClients() {
@@ -678,7 +700,7 @@ func TestManager_BroadcastEvent_ConnectedClient(t *testing.T) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// Wait for subscription
-	time.Sleep(150 * time.Millisecond)
+	waitWriterStarted(t, m, "ws-client")
 
 	// Broadcast while connected — should send via WS and also buffer
 	msg := ServerMessage{Type: "event", ID: "evt_ws_1", Event: "session_update", Data: &SessionUpdateData{SessionID: "s1", Status: "completed"}}
@@ -780,6 +802,7 @@ func TestWriteMessage_ReturnsErrorOnClosedConnection(t *testing.T) {
 	var wmu sync.Mutex
 	var serverConn *websocket.Conn
 	subscribed := make(chan struct{}, 1)
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -788,11 +811,13 @@ func TestWriteMessage_ReturnsErrorOnClosedConnection(t *testing.T) {
 		m.Subscribe(conn, &wmu, "closed-write", "")
 		serverConn = conn
 		subscribed <- struct{}{}
-		// Keep the handler alive briefly; the test drives the connection.
-		time.Sleep(2 * time.Second)
+		// Keep the handler alive until the test releases it; the test drives the
+		// connection (keep-alive, not a wait).
+		<-release
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -826,6 +851,7 @@ func TestManager_BroadcastEvent_WriteFailureClosesConnection(t *testing.T) {
 	var wmu sync.Mutex
 	var serverConn *websocket.Conn
 	subscribed := make(chan struct{}, 1)
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -835,10 +861,12 @@ func TestManager_BroadcastEvent_WriteFailureClosesConnection(t *testing.T) {
 		m.StartWriter("failed-write", conn, &wmu)
 		serverConn = conn
 		subscribed <- struct{}{}
-		time.Sleep(2 * time.Second)
+		// Keep the handler alive until the test releases it (keep-alive, not a wait).
+		<-release
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -869,6 +897,7 @@ func TestManager_BroadcastEvent_WriteFailureClosesConnection(t *testing.T) {
 
 func TestManager_BroadcastEvent_MarshalError(t *testing.T) {
 	m := NewManagerForTest()
+	release := make(chan struct{})
 
 	// Create a subscription with a real conn so we hit the marshal path
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -878,11 +907,13 @@ func TestManager_BroadcastEvent_MarshalError(t *testing.T) {
 		}
 		var wmu sync.Mutex
 		m.Subscribe(conn, &wmu, "marshal-client", "")
-		time.Sleep(2 * time.Second)
+		// Keep the handler alive until the test releases it (keep-alive, not a wait).
+		<-release
 		_ = conn.Close(websocket.StatusNormalClosure, "done")
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -891,9 +922,9 @@ func TestManager_BroadcastEvent_MarshalError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = conn.CloseNow() }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, m, "marshal-client")
 
 	// Broadcast a message with unmarshallable Data — json.Marshal should fail
 	msg := ServerMessage{Type: "event", ID: "evt_bad", Data: make(chan int)} // channels can't be marshaled
@@ -945,6 +976,7 @@ func TestCleanupStale_ConnectedNotCleaned_BranchCoverage(t *testing.T) {
 	mgr := newTestManager()
 
 	// Create a real WS server to get a connected subscription
+	release := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -952,11 +984,13 @@ func TestCleanupStale_ConnectedNotCleaned_BranchCoverage(t *testing.T) {
 		}
 		var wmu sync.Mutex
 		mgr.Subscribe(conn, &wmu, "connected-cleanup", "")
-		time.Sleep(500 * time.Millisecond)
+		// Keep the connection alive until the test releases it (keep-alive, not a wait).
+		<-release
 		_ = conn.Close(websocket.StatusNormalClosure, "done")
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -965,9 +999,9 @@ func TestCleanupStale_ConnectedNotCleaned_BranchCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = conn.CloseNow() }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, mgr, "connected-cleanup")
 
 	// CleanupStale should not remove the connected subscription
 	mgr.CleanupStale()
@@ -1014,7 +1048,7 @@ func TestClientSubscription_AsyncSendQueue(t *testing.T) {
 	}
 	defer func() { _ = client.Close(websocket.StatusNormalClosure, "") }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitWriterStarted(t, m, "async-fifo")
 
 	// Broadcast several events in a defined order.
 	const n = 5
@@ -1043,6 +1077,7 @@ func TestClientSubscription_AsyncSendQueue(t *testing.T) {
 // reconnects instead of silently dropping events.
 func TestClientSubscription_QueueFullClosesConnection(t *testing.T) {
 	m := NewManagerForTest()
+	release := make(chan struct{})
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -1056,11 +1091,13 @@ func TestClientSubscription_QueueFullClosesConnection(t *testing.T) {
 			return
 		}
 		// No writer started — the send queue is never drained, so a broadcast
-		// beyond the queue capacity must overflow.
-		time.Sleep(2 * time.Second)
+		// beyond the queue capacity must overflow. Keep the handler alive until
+		// the test releases it (keep-alive, not a wait).
+		<-release
 	})
 	server := httptest.NewServer(handler)
 	defer server.Close()
+	defer close(release)
 
 	wsURL := "ws" + server.URL[4:]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1071,7 +1108,7 @@ func TestClientSubscription_QueueFullClosesConnection(t *testing.T) {
 	}
 	defer func() { _ = client.CloseNow() }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitClientConnected(t, m, "queue-full")
 
 	// Shrink the queue so overflow is deterministic without waiting for 256+ events.
 	m.mu.Lock()
@@ -1144,30 +1181,24 @@ func TestClientSubscription_WriterGoroutine_StopsOnDisconnect(t *testing.T) {
 		t.Fatalf("dial failed: %v", err)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	waitWriterStarted(t, m, "writer-stop")
 
 	// Client closes — server read loop exits, handler stops the writer.
 	_ = client.CloseNow()
 
-	// Give the handler time to run StopWriter.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	// Wait for the handler to run StopWriter.
+	if !waitFor(t, 3*time.Second, func() bool {
 		m.mu.Lock()
 		sub := m.subscriptions["writer-stop"]
 		m.mu.Unlock()
 		if sub == nil {
-			break
+			return true
 		}
 		sub.mu.Lock()
-		started := sub.writerStarted
-		sub.mu.Unlock()
-		if !started {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("writer goroutine did not stop after disconnect")
-		}
-		time.Sleep(20 * time.Millisecond)
+		defer sub.mu.Unlock()
+		return !sub.writerStarted
+	}) {
+		t.Fatal("writer goroutine did not stop after disconnect")
 	}
 }
 

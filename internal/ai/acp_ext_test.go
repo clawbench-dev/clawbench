@@ -51,6 +51,8 @@ func newHookClient(t *testing.T) (*ClawBenchACPClient, *recordingACPClient, func
 		_, err := agentToClientW.Write([]byte(line + "\n"))
 		require.NoError(t, err)
 	}
+	// Intentional: the fake peer writes lines into a pipe the client reads on its
+	// own goroutine; there is no ack to wait for, so a short settle is required.
 	settle := func() { time.Sleep(150 * time.Millisecond) }
 	return client, rec, func(line string) {
 		write(line)

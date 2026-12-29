@@ -1341,6 +1341,9 @@ func TestControlSession_ParkUsesCapturedClaimTimeout(t *testing.T) {
 
 	require.Eventually(t, func() bool { return tunnelClaims.Len() == 1 }, 2*time.Second, 10*time.Millisecond,
 		"the accepted connection must be parked")
+	// Intentional negative-observation window: the shortened global (1ms) would
+	// have discarded the claim by now if the park read the global instead of the
+	// value captured at construction.
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, 1, tunnelClaims.Len(),
 		"park must use the claim timeout captured at construction, not the shortened global")

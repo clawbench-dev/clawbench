@@ -30,6 +30,12 @@ type metricsTestRig struct {
 
 // testMetricsTick is deliberately much faster than the production 1s so the
 // loop's rate logic is observable within a test's lifetime.
+//
+// Every time.Sleep in this file runs inside synctest.Test, i.e. on the fake
+// clock: the sleep advances virtual time deterministically and blocks until
+// every goroutine in the bubble is idle, so these waits are NOT timing guesses
+// and do not depend on machine load. Do not convert them to polling — a poll
+// loop would never let virtual time advance.
 const testMetricsTick = 10 * time.Millisecond
 
 func newMetricsTestRig() *metricsTestRig {

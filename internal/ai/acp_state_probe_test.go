@@ -42,6 +42,8 @@ func TestWaitForProbeCommands_SeesLaterPush(t *testing.T) {
 	client.SetCommands(acpAvailableCommand("/help"))
 
 	go func() {
+		// Intentional: the later push must land INSIDE the probe window, so the
+		// delay is the stimulus the test is about.
 		time.Sleep(120 * time.Millisecond)
 		client.SetCommands(acpAvailableCommand("/help", "/skill"))
 	}()
@@ -75,6 +77,7 @@ func TestWaitForProbeCommands_RespectsContext(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// Intentional: the cancel must land while the wait is running (stimulus).
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()

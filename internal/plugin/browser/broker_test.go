@@ -469,6 +469,7 @@ func TestExec_SerialisesCommandsPerClient(t *testing.T) {
 
 	go func() { _, _ = b.Exec(context.Background(), "s2", "", "click", map[string]any{"ref": "r2"}) }()
 	// 给第二条足够的时间去排队——它不该被推送。
+	// 故意等待：断言是「排队中的命令没被推出去」这一否定结论，没有正向信号。
 	time.Sleep(80 * time.Millisecond)
 	assert.Equal(t, 1, sent.len(), "同一台设备的第二条命令必须等第一条做完")
 
@@ -556,6 +557,7 @@ func TestExec_SelectedClientGoesOfflineWhileQueued(t *testing.T) {
 		_, err := b.Exec(context.Background(), "s2", "", "click", map[string]any{"ref": "r2"})
 		done <- err
 	}()
+	// 故意等待：让第二条命令先进队列，之后才模拟掉线（这是测试的时序前提）。
 	time.Sleep(50 * time.Millisecond)
 	// 设备掉线：socket 一断既清认领也让它不在线（ws.OnClientDisconnected
 	// 走的就是 Release）。在飞的那条立刻收场（ErrPageGone），排队的那条
@@ -584,6 +586,7 @@ func TestExec_TargetTabNotOpen_AsksThatClientToOpenIt(t *testing.T) {
 			asked = append(asked, id)
 			// 客户端收到 browser_open_tab 之后做的事：把页签打开并认领。
 			go func() {
+				// 故意等待：模拟客户端收到 browser_open_tab 后稍晚才认领。
 				time.Sleep(10 * time.Millisecond)
 				b.Claim(id, "", "")
 			}()
@@ -615,6 +618,7 @@ func TestExec_AsksOnlyTheSelectedClientToOpenItsTab(t *testing.T) {
 		func(id string) {
 			asked = append(asked, id)
 			go func() {
+				// 故意等待：模拟客户端收到 browser_open_tab 后稍晚才认领。
 				time.Sleep(10 * time.Millisecond)
 				b.Claim(id, "", "")
 			}()

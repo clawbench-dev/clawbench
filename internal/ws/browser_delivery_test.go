@@ -62,7 +62,7 @@ func TestManager_SendToClientEphemeral_DeliversToConnected(t *testing.T) {
 		t.Fatalf("dial failed: %v", err)
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-	time.Sleep(150 * time.Millisecond)
+	waitWriterStarted(t, m, "browser-dev")
 
 	if !m.IsClientConnected("browser-dev") {
 		t.Fatal("连着的客户端必须判成在线")

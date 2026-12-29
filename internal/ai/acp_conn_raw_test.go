@@ -164,6 +164,7 @@ func TestACPConn_CallRaw_ContextCancel(t *testing.T) {
 	conn := liveACPConnWithPeer(t, rawRPCPeer(t, func(map[string]json.RawMessage) string { return "" }))
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// Intentional: the cancel must land while CallRaw is blocked (stimulus).
 		time.Sleep(10 * time.Millisecond)
 		cancel()
 	}()

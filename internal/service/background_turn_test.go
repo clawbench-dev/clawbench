@@ -95,13 +95,16 @@ func TestFinishedBackgroundReplyWaitsForItsTurn(t *testing.T) {
 			owner, _, _ := claimBackgroundRunner(t.Context(), sid, func() bool { return false })
 			claimed <- owner
 		}()
+		// Inside synctest.Test the clock is fake: this sleep advances virtual
+		// time and blocks until every goroutine is idle, so it is deterministic
+		// (not a timing guess). A polling loop would never let time advance.
 		time.Sleep(time.Hour)
 		registryMu.Lock()
 		beginRetireLocked(registry[sid], false)
 		second := registerRunnerLocked(sid)
 		registryMu.Unlock()
 		FinishClaimedSessionRun(first, sid)
-		time.Sleep(time.Hour)
+		time.Sleep(time.Hour) // fake-clock advance, see above
 		if len(claimed) != 0 {
 			t.Fatal("claimed a session that the next user turn owns")
 		}

@@ -106,7 +106,8 @@ func TestACPStdoutFilter_CloseUnblocksRead(t *testing.T) {
 		f.Read(buf) // should unblock when Close is called
 	}()
 
-	// Give the goroutine time to start reading
+	// Intentional: let the reader goroutine block on Read before Close; there is
+	// no signal for "the read has started".
 	time.Sleep(50 * time.Millisecond)
 
 	// Close the filter — this should unblock the Read

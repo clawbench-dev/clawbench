@@ -718,7 +718,7 @@ func TestListProjectsForPush_IndexIsStableAcrossCreate(t *testing.T) {
 	if _, err := store.ProjectIDForPath("/tmp/stable-a"); err != nil {
 		t.Fatalf("register a: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	waitNextSQLiteSecond(t)
 	if _, err := store.ProjectIDForPath("/tmp/stable-b"); err != nil {
 		t.Fatalf("register b: %v", err)
 	}
@@ -741,7 +741,7 @@ func TestListProjectsForPush_IndexIsStableAcrossCreate(t *testing.T) {
 	if target == "" {
 		t.Fatal("no project at index 2")
 	}
-	time.Sleep(1100 * time.Millisecond) // make the create's timestamp strictly newer
+	waitNextSQLiteSecond(t) // make the create's timestamp strictly newer
 	if _, _, err := CreatePushSession(target); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -768,7 +768,7 @@ func TestListProjectsForPush_OrderIsDeterministic(t *testing.T) {
 		if _, err := store.ProjectIDForPath(p); err != nil {
 			t.Fatalf("register %s: %v", p, err)
 		}
-		time.Sleep(1100 * time.Millisecond)
+		waitNextSQLiteSecond(t)
 	}
 
 	first, err := ListProjectsForPush()
@@ -1183,5 +1183,31 @@ func TestGetLastAssistantReply_NoCardUnchanged(t *testing.T) {
 	}
 	if text != "just an answer" {
 		t.Errorf("text = %q, want the reply verbatim", text)
+	}
+}
+
+// waitNextSQLiteSecond blocks until SQLite's CURRENT_TIMESTAMP has advanced by
+// at least one second. The project/session timestamps are second-precision, so
+// two rows written in the same second are indistinguishable to the ordering
+// query; polling the clock replaces a fixed 1100ms sleep.
+func waitNextSQLiteSecond(t *testing.T) {
+	t.Helper()
+	var before string
+	if err := store.ReadDB().QueryRow("SELECT CURRENT_TIMESTAMP").Scan(&before); err != nil {
+		t.Fatalf("probe sqlite clock: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var now string
+		if err := store.ReadDB().QueryRow("SELECT CURRENT_TIMESTAMP").Scan(&now); err != nil {
+			t.Fatalf("probe sqlite clock: %v", err)
+		}
+		if now != before {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("sqlite CURRENT_TIMESTAMP never advanced within 5s")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

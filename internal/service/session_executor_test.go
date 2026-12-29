@@ -276,7 +276,8 @@ func TestSessionExecutor_Finalize_DrainsUntilChannelCloses(t *testing.T) {
 		eventCh <- ai.StreamEvent{Type: "content", Content: "partial"}
 		eventCh <- ai.StreamEvent{Type: "done"}
 		// A tool_use event arrives AFTER the terminal event. Finalize must keep
-		// draining until the channel closes to capture it.
+		// draining until the channel closes to capture it. Intentional sleep:
+		// it is the stimulus that makes the late event arrive after "done".
 		time.Sleep(50 * time.Millisecond)
 		eventCh <- ai.StreamEvent{
 			Type: "tool_use",
@@ -684,7 +685,8 @@ func TestSessionExecutor_Run_ContextCancellation(t *testing.T) {
 	}
 	executor := NewSessionExecutor(ctx, cfg)
 
-	// Cancel context after a short delay
+	// Cancel context after a short delay. Intentional: the cancel must land
+	// while RunWithChannel is blocked reading events (stimulus, not a wait).
 	go func() {
 		time.Sleep(10 * time.Millisecond)
 		cancel()
@@ -1313,8 +1315,12 @@ func TestSessionExecutor_Finalize_EmptyBlocks_Timeout(t *testing.T) {
 	// Use a context that has timed out (DeadlineExceeded)
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
 	defer cancel()
-	time.Sleep(time.Millisecond) // ensure deadline exceeded
-	_ = ctx.Err()                // drain
+	// Wait for the deadline to actually pass instead of assuming 1ms is enough.
+	deadline := time.Now().Add(2 * time.Second)
+	for ctx.Err() == nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	_ = ctx.Err() // drain
 
 	cfg := RunConfig{
 		Mode:        ModeInteractive,
@@ -1875,7 +1881,8 @@ func TestSessionExecutor_RunWithChannel_TickerFlush(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		// Wait for the ticker to fire (1 second) before sending done
+		// Wait for the ticker to fire (1 second) before sending done. Intentional
+		// sleep: it is the stimulus that lets the periodic flush happen first.
 		time.Sleep(1500 * time.Millisecond)
 		ch <- ai.StreamEvent{Type: "done"}
 	}()

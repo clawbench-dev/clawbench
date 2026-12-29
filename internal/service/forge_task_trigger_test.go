@@ -165,7 +165,8 @@ func TestForgeTaskTrigger_PipelineDoesNotFireIssueOrPRTask(t *testing.T) {
 			tr.HandleChange(context.Background(), triggerRepo(), pipelineTriggerItem(),
 				forge.Change{Type: forge.EventPipeline, PipelineRunID: 42})
 
-			time.Sleep(120 * time.Millisecond)
+			// No task matches, so HandleChange enqueued nothing and returned
+			// synchronously — there is no async work to wait for.
 			mu.Lock()
 			defer mu.Unlock()
 			assert.Zero(t, fired, "a pipeline event must not fire an issue/PR task")
@@ -272,7 +273,7 @@ func TestForgeTaskTrigger_PipelineDebounceStillCollapsesSameRun(t *testing.T) {
 			forge.Change{Type: forge.EventPipeline, PipelineRunID: 42, Pipeline: &forge.PipelineRun{ID: 42, Status: forge.PipelineSuccess}})
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	waitDrainIdle(t, tr, 1)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, 1, fired, "the same run must fire once")
@@ -359,8 +360,8 @@ func TestForgeTaskTrigger_SplitsIssueAndPR(t *testing.T) {
 					return len(fired) == 1
 				}, 2*time.Second, 10*time.Millisecond, "the subscribed task should fire")
 			} else {
-				// Give the async drain a chance to (wrongly) fire before asserting.
-				time.Sleep(120 * time.Millisecond)
+				// Nothing matched, so HandleChange enqueued nothing and returned
+				// synchronously — there is no async work to wait for.
 				mu.Lock()
 				defer mu.Unlock()
 				assert.Empty(t, fired, "a task subscribed to the other kind must not fire")
@@ -447,7 +448,7 @@ func TestForgeTaskTrigger_KillSwitchSuppresses(t *testing.T) {
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventCommented, Number: 1})
 
-	time.Sleep(50 * time.Millisecond)
+	// Suppressed synchronously (no enqueue), so nothing async to wait for.
 	assert.Equal(t, 0, fired, "kill-switch must prevent firing")
 }
 
@@ -467,7 +468,7 @@ func TestForgeTaskTrigger_SelfAuthoredSuppressed(t *testing.T) {
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventCommented, Number: 1, Actor: "alice"})
 
-	time.Sleep(50 * time.Millisecond)
+	// Suppressed synchronously (no enqueue), so nothing async to wait for.
 	assert.Equal(t, 0, fired, "an event authored by our own account must not fire a task")
 }
 
@@ -492,7 +493,7 @@ func TestForgeTaskTrigger_SelfAuthoredCommentOnOthersItemSuppressed(t *testing.T
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventCommented, Number: 1, Actor: "ai-bot"})
 
-	time.Sleep(50 * time.Millisecond)
+	// Suppressed synchronously (no enqueue), so nothing async to wait for.
 	assert.Equal(t, 0, fired, "the AI's own comment on another user's issue must be suppressed")
 }
 
@@ -559,7 +560,7 @@ func TestForgeTaskTrigger_DebounceCollapsesBurst(t *testing.T) {
 			forge.Change{Type: forge.EventCommented, Number: 7})
 	}
 
-	time.Sleep(80 * time.Millisecond)
+	waitDrainIdle(t, tr, 1)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, 1, fired, "a burst of comments on one item must collapse to a single fire")
@@ -676,7 +677,7 @@ func TestForgeTaskTrigger_ProjectBoundToOtherRepoIgnoresEvent(t *testing.T) {
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventCommented, Number: 1})
 
-	time.Sleep(50 * time.Millisecond)
+	// Suppressed synchronously (no enqueue), so nothing async to wait for.
 	assert.Equal(t, 0, fired, "a task whose project binds another repo must not fire")
 }
 
@@ -697,7 +698,7 @@ func TestForgeTaskTrigger_UnboundProjectNeverFires(t *testing.T) {
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventCommented, Number: 1})
 
-	time.Sleep(50 * time.Millisecond)
+	// Suppressed synchronously (no enqueue), so nothing async to wait for.
 	assert.Equal(t, 0, fired, "a task on an unbound project must not fire")
 }
 
@@ -880,8 +881,9 @@ func TestForgeTaskTrigger_OneEventFiresEachTaskOnce(t *testing.T) {
 		return len(fired) >= 3
 	}, 3*time.Second, 10*time.Millisecond)
 
-	// Give any spurious extra fires a chance to appear before asserting.
-	time.Sleep(100 * time.Millisecond)
+	// Wait for every drain loop to exit: an extra fire could only happen
+	// before that, so this replaces the "give spurious fires a chance" sleep.
+	waitDrainIdle(t, tr, 1, 2, 3)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -929,10 +931,37 @@ func TestForgeTaskTrigger_MixedSubscriptionsFireOnlySubscribed(t *testing.T) {
 		return len(fired) >= 2
 	}, 3*time.Second, 10*time.Millisecond)
 
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the two matching drains to exit before asserting the third task
+	// never fires (replaces the "give spurious fires a chance" sleep).
+	waitDrainIdle(t, tr, 1, 2)
 
 	mu.Lock()
 	defer mu.Unlock()
 	assert.ElementsMatch(t, []int64{1, 2}, fired, "only subscribed tasks fire")
 	assert.NotContains(t, fired, int64(3), "a task subscribed to another event must not fire")
+}
+
+// waitDrainIdle waits until the trigger's drain goroutine for every given task
+// id has finished (IsDraining false). Replaces sleeps that guessed how long an
+// async drain would take, and it also closes the window in which a spurious
+// extra fire could still appear.
+func waitDrainIdle(t *testing.T, tr *service.ForgeTaskTrigger, ids ...int64) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		idle := true
+		for _, id := range ids {
+			if tr.IsDraining(id) {
+				idle = false
+				break
+			}
+		}
+		if idle {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("forge task drain did not finish for tasks %v", ids)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

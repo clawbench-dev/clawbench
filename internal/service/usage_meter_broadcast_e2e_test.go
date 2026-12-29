@@ -48,7 +48,9 @@ func TestUsageMeter_TickReachesConnectedClient(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-	time.Sleep(200 * time.Millisecond) // let the handler register
+	// Intentional: the handler registers the client on its own goroutine after
+	// the WS upgrade; there is no ack frame to wait for before declaring demand.
+	time.Sleep(200 * time.Millisecond)
 
 	now := time.Now()
 	setUsageMeterRule(t, model.UsageMeterConfig{

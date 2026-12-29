@@ -193,7 +193,8 @@ func TestSessionCleanupWorker_StartStop(t *testing.T) {
 	w.Start()
 	assert.True(t, w.running)
 
-	// Wait for startup delay
+	// Wait for startup delay. Intentional: the worker's startup delay (50ms) is
+	// the fixture; this lets it elapse before Stop.
 	time.Sleep(50 * time.Millisecond)
 
 	w.Stop()
@@ -236,6 +237,7 @@ func TestSessionCleanupWorker_StopBeforeStartup(t *testing.T) {
 	w.interval = 1 * time.Hour
 
 	w.Start()
+	// Intentional: let the worker goroutine start before Stop (no signal for it).
 	time.Sleep(20 * time.Millisecond)
 	w.Stop()
 

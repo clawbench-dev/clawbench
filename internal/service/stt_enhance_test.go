@@ -248,7 +248,8 @@ func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 	limits := stt.Limits{MaxContextRunes: 200}
 	_, first := STTEnhancement(project, limits)
 	_, second := STTEnhancement(project, limits)
-	time.Sleep(50 * time.Millisecond) // give a stray goroutine a chance to run
+	// 故意等待：给可能存在的后台 goroutine 一个运行窗口（否定断言，无正向信号）。
+	time.Sleep(50 * time.Millisecond)
 	if calls != 0 {
 		t.Fatalf("model called %d times with no model configured", calls)
 	}
@@ -418,6 +419,7 @@ func TestSTTEnhancementStaleSnapshotDoesNotResummarize(t *testing.T) {
 	// 即使调用方拿着「还没摘要」的旧快照来（老签名会直接把这份快照传进来），
 	// 也不能再为同一份文档起一次模型调用。
 	sttEnhanceSummarizeInBackground(project, name, doc, size, modTime, modelKey)
+	// 故意等待：给后台 goroutine 一个运行窗口，断言「没有再次调用模型」（否定断言）。
 	time.Sleep(50 * time.Millisecond)
 	if calls != 0 {
 		t.Fatalf("model called %d times for an already-summarized document, want 0", calls)

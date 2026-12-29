@@ -405,6 +405,8 @@ func TestStartRestartResume_HonoursTheDelay(t *testing.T) {
 	)
 	startRestartResume(delay, ResumeInterruptedSession)
 
+	// Intentional negative-observation window: the worker is a goroutine and
+	// "nothing happened yet" can only be shown by waiting out a window.
 	time.Sleep(observeFor)
 	if n := launched.count(); n != 0 {
 		t.Fatalf("nothing may be resumed during the delay, got %d launches after %v (delay %v)",
@@ -438,7 +440,9 @@ func TestStartRestartResume_AbortsOnShutdown(t *testing.T) {
 	startRestartResume(120*time.Millisecond, ResumeInterruptedSession)
 	MarkShuttingDown()
 
-	// Wait past the delay, then confirm nothing was started.
+	// Wait past the delay, then confirm nothing was started. Intentional
+	// negative-observation window: there is no positive signal for "the aborted
+	// worker did nothing", only the fact that the delay has elapsed.
 	time.Sleep(300 * time.Millisecond)
 	if n := launched.count(); n != 0 {
 		t.Fatalf("a shutdown must abort the resume, got %d launches", n)

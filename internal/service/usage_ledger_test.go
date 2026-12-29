@@ -322,7 +322,9 @@ func TestSaveMetadata_CreatedAtFollowsMessageCompletion(t *testing.T) {
 	assert.True(t, ledgerCreatedAt(t, db, msgID).Equal(want),
 		"the ledger is stamped with the message's own completion time, got %v", ledgerCreatedAt(t, db, msgID))
 
-	// A re-save must not move it.
+	// A re-save must not move it. Intentional: the point is that created_at
+	// stays pinned even after real wall-clock time has moved on, so waiting a
+	// second is the stimulus (the column is second-precision).
 	time.Sleep(1100 * time.Millisecond)
 	require.NoError(t, service.SaveMetadata(msgID, &ai.Metadata{InputTokens: 20}))
 	assert.True(t, ledgerCreatedAt(t, db, msgID).Equal(want), "a re-save must not re-stamp created_at")

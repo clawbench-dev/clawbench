@@ -32,6 +32,7 @@ func TestBrokerErrorBranches(t *testing.T) {
 	// Client reports failure without a message -> default message.
 	env = newBrokerEnv(t, 2*time.Second, "c1")
 	go func() {
+		// 故意等待：结果要在 Request 阻塞等待期间回来（这是测试的时序前提）。
 		time.Sleep(20 * time.Millisecond)
 		_ = env.b.Resolve(ClientResult{ID: env.lastCommand().ID, OK: false})
 	}()
@@ -42,6 +43,7 @@ func TestBrokerErrorBranches(t *testing.T) {
 	// Client reports OK with no result.
 	env = newBrokerEnv(t, 2*time.Second, "c1")
 	go func() {
+		// 故意等待：结果要在 Request 阻塞等待期间回来（这是测试的时序前提）。
 		time.Sleep(20 * time.Millisecond)
 		_ = env.b.Resolve(ClientResult{ID: env.lastCommand().ID, OK: true})
 	}()
@@ -54,6 +56,7 @@ func TestBrokerErrorBranches(t *testing.T) {
 	env = newBrokerEnv(t, 2*time.Second, "c1")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// 故意等待：取消要落在 Request 阻塞等待期间（这是测试的时序前提）。
 		time.Sleep(20 * time.Millisecond)
 		cancel()
 	}()
@@ -65,6 +68,7 @@ func TestBrokerErrorBranches(t *testing.T) {
 	// Only Close() is reported as the server shutting down.
 	env = newBrokerEnv(t, 2*time.Second, "c1")
 	go func() {
+		// 故意等待：Close 要落在 Request 阻塞等待期间（这是测试的时序前提）。
 		time.Sleep(20 * time.Millisecond)
 		env.b.Close()
 	}()

@@ -111,6 +111,8 @@ func TestCleanupOrphansHelper(t *testing.T) {
 		return
 	}
 	// Give the intermediate sh time to exit so we are truly re-parented to PID 1.
+	// Intentional: this helper process re-execs itself and has no other signal
+	// for "the parent sh has exited".
 	time.Sleep(500 * time.Millisecond)
 
 	CleanupOrphans()

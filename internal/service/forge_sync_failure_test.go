@@ -115,8 +115,8 @@ func TestForgeTaskTrigger_SelfOpenedIssueIsSuppressed(t *testing.T) {
 	require.Equal(t, forge.EventOpened, changes[0].Type)
 
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1), changes[0])
-	time.Sleep(50 * time.Millisecond)
 
+	// Suppressed synchronously (nothing enqueued), so nothing async to wait for.
 	assert.Equal(t, 0, fired,
 		"an issue opened by the credential's own account must not fire: that is the anti-recursion guard")
 }
@@ -140,8 +140,15 @@ func TestForgeTaskTrigger_OthersIssueFires(t *testing.T) {
 	require.Len(t, changes, 1)
 
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1), changes[0])
-	time.Sleep(50 * time.Millisecond)
 
+	// Wait for the async drain to call fire (IsDraining flips false when done).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if fired == 1 && !tr.IsDraining(1) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	assert.Equal(t, 1, fired, "an issue opened by another account must fire")
 }
 
@@ -164,7 +171,13 @@ func TestForgeTaskTrigger_UnknownIdentityFailsOpen(t *testing.T) {
 
 	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
 		forge.Change{Type: forge.EventOpened, Number: 1, Actor: "me"})
-	time.Sleep(50 * time.Millisecond)
 
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if fired == 1 && !tr.IsDraining(1) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	assert.Equal(t, 1, fired, "an unresolved credential identity must not suppress the event")
 }
