@@ -6,6 +6,7 @@ import {
   hasChatScrollPosition,
   shouldRestoreChatScroll,
   _resetChatScrollMemory,
+  _reloadChatScrollMemory,
 } from '../chatScrollMemory'
 
 const entry = (scrollTop: number) => ({ scrollTop, anchorKey: '', anchorOffset: 0, ratio: 0 })
@@ -62,6 +63,48 @@ describe('chatScrollMemory', () => {
     expect(hasChatScrollPosition('s0')).toBe(false)
     expect(hasChatScrollPosition('s1')).toBe(true)
     expect(hasChatScrollPosition('s100')).toBe(true)
+  })
+})
+
+describe('chatScrollMemory persistence (issue #877)', () => {
+  beforeEach(() => {
+    _resetChatScrollMemory()
+  })
+
+  it('survives a simulated page reload via localStorage', () => {
+    const saved = { scrollTop: 640, anchorKey: 'db-9', anchorOffset: 24, ratio: 0.4, tailId: '12' }
+    saveChatScrollPosition('s1', saved)
+
+    // Drop the in-memory cache like a WebView reload would, then read back.
+    _reloadChatScrollMemory()
+
+    expect(getChatScrollPosition('s1')).toEqual(saved)
+    expect(hasChatScrollPosition('s1')).toBe(true)
+  })
+
+  it('clear removes the persisted entry across a reload', () => {
+    saveChatScrollPosition('s1', entry(500))
+    clearChatScrollPosition('s1')
+
+    _reloadChatScrollMemory()
+
+    expect(hasChatScrollPosition('s1')).toBe(false)
+  })
+
+  it('ignores a corrupt persisted payload without throwing', () => {
+    localStorage.setItem('clawbenchChatScrollMemory', '{not valid json')
+    expect(() => _reloadChatScrollMemory()).not.toThrow()
+    expect(hasChatScrollPosition('s1')).toBe(false)
+  })
+
+  it('drops persisted entries with non-finite geometry', () => {
+    localStorage.setItem('clawbenchChatScrollMemory', JSON.stringify([
+      ['bad', { scrollTop: 100, anchorKey: '', anchorOffset: null, ratio: 0.1 }],
+      ['good', entry(100)],
+    ]))
+    _reloadChatScrollMemory()
+    expect(hasChatScrollPosition('bad')).toBe(false)
+    expect(hasChatScrollPosition('good')).toBe(true)
   })
 })
 
