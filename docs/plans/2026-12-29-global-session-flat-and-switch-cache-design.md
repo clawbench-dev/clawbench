@@ -37,7 +37,7 @@
 | D16 | 本期保留「换 `projectKey` 重建整棵界面树」的机制，只把等待数据变成用快照先画；拆细重建范围后置为后续可选优化 | 改动小、风险低，先拿到「不等数据」的收益 |
 | D17 | 后端只删不加：删除仅供旧「其他项目卡片」展开使用的 `GET /api/ai/sessions/by-project`（handler、路由、OpenAPI、测试）；保留 `overview`（新全局视图 + Android/桌面悬浮窗共用）与 `POST /api/project`；`overview` 响应结构不变，不加服务端缓存 | 旧接口唯一调用方是 `OtherProjectCards.vue`，随旧设计一起删除；两个保留接口都够用且都很轻 |
 | D18 | 窄屏（抽屉）不显示全局开关，固定显示本项目会话；删除页签后抽屉只剩本项目列表 | issue 要求窄屏保持现状 |
-| D19 | 设置页删除「其他项目会话的展示方式」这一行及对应 i18n 文案 | 配置项随旧设计一起删除，不留死设置 |
+| D19 | 设置页删除整个「其他项目卡片」配置块（展示方式、卡片上限、活跃窗口三行）及对应 i18n 文案 | 配置项随旧设计一起删除，不留死设置 |
 | D20 | 新增日志走 `appLog`；新增/修改功能必须带单测；纯前端改完必须 `npm run build` | 项目硬约束 |
 
 ---
@@ -292,7 +292,7 @@ ProjectSnapshot {
 ## 7. 实施拆分
 
 1. **数据层**：重写 `useCrossProjectSessions.ts` 为全局活跃会话平铺（含当前项目、去重、排序、项目标签字段），补单测。
-2. **配置与旧设计清理**：新增 `localConfig.sessionGlobalScope`，删除 `sessionOtherProjectMode`、设置页选项、旧组件与相关 i18n/测试；同步清理 `SessionDrawer` 页签；**删除后端 `by-project` 旧接口（handler / 路由 / OpenAPI / 测试）**。
+2. **配置与旧设计清理**：新增 `localConfig.sessionGlobalScope`，删除 `sessionOtherProjectMode`、设置页整个「其他项目卡片」配置块、旧组件与相关 i18n/测试；同步清理 `SessionDrawer` 页签；**删除后端 `by-project` 旧接口（handler / 路由 / OpenAPI / 测试）**。
 3. **底部滑块与全局列表**：新增 `SessionScopeSwitch.vue` 放侧栏底部并接线 `localConfig`；新增 `GlobalSessionList.vue`；`SessionList` 按 `globalScope` 分支渲染；窄屏不受影响。
 4. **键盘导航与可访问性**：全局列表独立 `useListNav`，Enter 只确认高亮行，当前行滚动定位。
 5. **快照缓存模块**：新增 `useProjectSwitchCache.ts`（LRU 5、版本号、大小限制、接口），补单测。
@@ -323,7 +323,7 @@ ProjectSnapshot {
 - [ ] 切到全局后，主列表显示所有项目（含当前项目）的活跃会话，按 `updatedAt` 降序，每行有项目名标签。
 - [ ] 点击别的项目的行，一次点击切到该项目并打开目标会话；点击当前项目的行直接打开，不触发项目切换。
 - [ ] 全局/本项目选择刷新页面后仍保留（本机记忆）；滑块有平移动画，选中态清晰。
-- [ ] 全局视图下不再出现旧的「其他项目卡片」与底部页签；设置页不再有「其他项目会话的展示方式」；`/api/ai/sessions/by-project` 已删除（请求返回 404），OpenAPI 与路由守卫测试通过。
+- [ ] 全局视图下不再出现旧的「其他项目卡片」与底部页签；设置页不再有「其他项目卡片」整块配置；`/api/ai/sessions/by-project` 已删除（请求返回 404），OpenAPI 与路由守卫测试通过。
 - [ ] 全局列表运行中/未读状态随 WS 实时更新；加载失败保留上次列表。
 - [ ] 键盘上下键在全局列表内独立导航，Enter 只在有高亮行时生效，不会串到本项目列表。
 - [ ] 访问过的项目切回时：缓存命中立即显示上次内容，不等会话/工作区接口；随后后台刷新完成，无闪烁、无旧项目残留。
