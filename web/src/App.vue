@@ -6405,7 +6405,7 @@ onUnmounted(() => {
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-primary);
+    color: var(--text-secondary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
     padding: calc(3 * var(--dp)) var(--space-2);
@@ -6430,6 +6430,7 @@ onUnmounted(() => {
 }
 .chat-title-name-btn > svg {
     flex: none;
+    color: var(--text-secondary);
 }
 /* Re-open button for the collapsed session sidebar, right-most in the bar.
    Icon-only box, muted at rest, accent on hover/focus; owns `margin-left: auto`
