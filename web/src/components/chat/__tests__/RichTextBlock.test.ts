@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en'
 import RichTextBlock from '../RichTextBlock.vue'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { configureMarkedRenderer } from '@/utils/markedConfig'
 import { splitTableBlocks } from '@/utils/tableBlockSplit'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
@@ -66,6 +67,39 @@ describe('RichTextBlock', () => {
     expect(wrapper.find('.dt').exists()).toBe(true)
     expect(wrapper.find('.dt').classes()).not.toContain('is-data')
     expect(wrapper.find('.dt-bar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps table-cell links clickable after the turn settles', async () => {
+    configureMarkedRenderer()
+    const md = [
+      '| 项目 | 链接 |',
+      '| --- | --- |',
+      '| A | https://example.com/a |',
+      '| B | [文档](https://example.com/doc) |',
+      '| C | github.com/foo/bar |',
+    ].join('\n')
+    const html = renderMarkdownHtml(md)
+    const wrapper = mountBlock(html, true)
+    expect(wrapper.findAll('table .md-external-link')).toHaveLength(3)
+    await wrapper.setProps({ streaming: false })
+
+    const links = wrapper.findAll('.dt-grid .md-external-link')
+    expect(links).toHaveLength(3)
+    expect(links.map(l => l.attributes('data-href'))).toEqual([
+      'https://example.com/a',
+      'https://example.com/doc',
+      'https://github.com/foo/bar',
+    ])
+    expect(links[1].text()).toBe('文档')
+
+    // 排序 / 筛选 / 复制读的是纯文本 rows，不夹带链接标记
+    const table = splitTableBlocks(html, true).find(s => s.kind === 'table')
+    expect(table?.rows.map(r => r[1])).toEqual([
+      'https://example.com/a',
+      '文档',
+      'github.com/foo/bar',
+    ])
     wrapper.unmount()
   })
 
