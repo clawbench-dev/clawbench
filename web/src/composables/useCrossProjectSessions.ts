@@ -12,7 +12,7 @@
  * subscriptions live at module top level so component unmounts never detach
  * them. Paging state itself comes from the shared usePagedSessionList.
  */
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
 import { baseName, normalizeSlashes } from '@/utils/path.ts'
@@ -104,10 +104,14 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
 }
 
 const sort = useSessionSort()
+// Tag filter shared with the global filter bar ('' = no filter). Part of the
+// fetch key so changing it re-fetches from page 1.
+const activeTag = ref('')
 
 const pager = usePagedSessionList<CrossProjectSession>({
   fetchPage: async (cursor) => {
     const params = new URLSearchParams({ limit: String(GLOBAL_PAGE_SIZE), ...sort.params.value })
+    if (activeTag.value) params.set('tag', activeTag.value)
     if (cursor) {
       params.set('cursor', cursor.cursor)
       params.set('cursor_id', cursor.cursorId)
@@ -165,7 +169,7 @@ export function scheduleRefresh(): void {
 }
 
 watch(
-  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.emptyLast.value],
+  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.emptyLast.value, () => activeTag.value],
   () => { refresh() },
 )
 
@@ -183,5 +187,5 @@ export function resetCrossProjectSessionsForTest(): void {
 }
 
 export function useCrossProjectSessions() {
-  return { sessions, loading, loadingMore, hasMore, loaded, total, refresh, loadMore, scheduleRefresh }
+  return { sessions, loading, loadingMore, hasMore, loaded, total, refresh, loadMore, scheduleRefresh, activeTag }
 }

@@ -29,6 +29,10 @@ const (
 type SessionSortSpec struct {
 	Mode      string
 	EmptyLast bool
+	// TagName, when non-empty, restricts the list to sessions carrying a tag of
+	// that name visible in the caller's scope (project list: the project's own
+	// or a global tag; global list: the session's own project's or global).
+	TagName string
 	// Keyset cursor of the last row of the previous page. CursorEmpty is nil
 	// for a first page; a nil cursor key makes the predicate incomplete and the
 	// caller falls back to the legacy timestamp-only predicate.

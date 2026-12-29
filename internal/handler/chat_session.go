@@ -356,6 +356,7 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	spec.Cursor = params.cursor
 	spec.CursorID = params.cursorID
 	spec.CursorPinned = params.cursorPinned
+	spec.TagName = strings.TrimSpace(r.URL.Query().Get("tag"))
 	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned, spec)
 	if err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
@@ -1957,11 +1958,17 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 		// selectable candidate (including unused global tags), while the filter
 		// bar must not offer a tag that would always yield an empty list.
 		inUse := r.URL.Query().Get("inUse") == "1"
+		global := r.URL.Query().Get("scope") == "global"
 		var tags []service.SessionTag
 		var err error
-		if inUse {
+		switch {
+		case inUse && global:
+			// The global session list's filter bar: tags carried by sessions in
+			// any project.
+			tags, err = service.ListGlobalTagsInUse()
+		case inUse:
 			tags, err = service.ListProjectTagsInUse(projectPath)
-		} else {
+		default:
 			tags, err = service.ListSessionTags(projectPath)
 		}
 		if err != nil {

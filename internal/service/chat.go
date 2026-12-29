@@ -1481,6 +1481,16 @@ const globalPagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_i
 		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
 
+// globalTagFilterSQL narrows the global list to sessions carrying a tag of the
+// given name. A tag definition is visible to a session when it is global or
+// belongs to that session's own project (mirrors ListGlobalTagsInUse).
+const globalTagFilterSQL = ` AND EXISTS (
+			SELECT 1 FROM session_tag_links l
+			JOIN session_tags t ON t.id = l.tag_id
+			WHERE l.session_id = s.id
+			  AND t.name = ? COLLATE NOCASE
+			  AND (t.scope = 'global' OR t.project_id = s.project_id))`
+
 // GetGlobalSessionsPaged returns one page of every project's sessions, pinned
 // first then most recent (per sessionOrderColumn), with a keyset cursor on
 // (pinned, timestamp, id). limit <= 0 returns an empty page (callers must page).
@@ -1495,6 +1505,10 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 		s.Cursor = cursor
 		s.CursorID = cursorID
 		s.CursorPinned = cursorPinned
+		if s.TagName != "" {
+			query += globalTagFilterSQL
+			args = append(args, s.TagName)
+		}
 		if cursor != "" && cursorID != "" {
 			if pred, predArgs, ok := sessionListCursorPredicate(s, false); ok {
 				query += " AND " + pred
@@ -1659,6 +1673,46 @@ func ListProjectTagsInUse(projectPath string) ([]SessionTag, error) {
 		} else {
 			t.Scope = SessionTagScopeProject
 			t.ProjectPath = projectPath
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
+}
+
+// ListGlobalTagsInUse returns the tags actually carried by at least one active
+// chat session in ANY project, most-used first, then by name. This is the
+// global list's filter bar: a tag definition is visible to a session when it
+// is global or belongs to that session's own project, so the count on a chip
+// equals the number of sessions clicking it returns.
+func ListGlobalTagsInUse() ([]SessionTag, error) {
+	rows, err := store.ReadDB().Query(`
+		SELECT MIN(t.name) AS name,
+		       MIN(CASE WHEN t.scope = 'global' THEN 0 ELSE 1 END) AS is_project,
+		       COUNT(DISTINCT s.id) AS cnt
+		FROM session_tags t
+		JOIN session_tag_links l ON l.tag_id = t.id
+		JOIN chat_sessions s ON s.id = l.session_id
+		WHERE (t.scope = 'global' OR t.project_id = s.project_id)
+		  AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)
+		GROUP BY t.name COLLATE NOCASE
+		ORDER BY cnt DESC, name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	tags := []SessionTag{}
+	for rows.Next() {
+		var t SessionTag
+		var isProject int
+		if err := rows.Scan(&t.Name, &isProject, &t.Count); err != nil {
+			return nil, err
+		}
+		if isProject == 0 {
+			t.Scope = SessionTagScopeGlobal
+			t.ProjectPath = ""
+		} else {
+			t.Scope = SessionTagScopeProject
 		}
 		tags = append(tags, t)
 	}

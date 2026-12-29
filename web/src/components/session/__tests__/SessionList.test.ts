@@ -62,6 +62,7 @@ const { mockGetAgentBackend, mockGetAgentName, mockGetAgentModel, mockDialogHold
     loading: null,
     loaded: null,
     total: null,
+    activeTag: null,
     refresh: vi.fn(),
     scheduleRefresh: vi.fn(),
   }
@@ -171,6 +172,7 @@ vi.mock('@/composables/useCrossProjectSessions', async () => {
   mockCrossState.loading = ref(false)
   mockCrossState.loaded = ref(true)
   mockCrossState.total = ref(0)
+  mockCrossState.activeTag = ref('')
   return { useCrossProjectSessions: () => mockCrossState }
 })
 vi.mock('@/utils/format', () => ({ formatRelativeTime: (d: string) => d || 'now' }))
@@ -3338,12 +3340,20 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
 
-    it('hides the filter bar in the global view (tags are project-scoped)', async () => {
+    it('shows the filter bar in the global view, asking for cross-project tags', async () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList({ globalScope: true })
       await wrapper.vm.loadSessions()
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
+      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
+      const tagCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/session/tags'))
+      expect(String(tagCall![0])).toContain('scope=global')
+      // Clicking a chip sets the global list's tag filter (which refetches the
+      // global list with tag=).
+      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
+      expect(mockCrossState.activeTag.value).toBe('bug')
       wrapper.unmount()
     })
   })

@@ -3,12 +3,11 @@
     <!-- Tag filter bar. Sits above the scroll area (not inside the pane) so it
          stays visible while the list scrolls, and is shared by both hosts
          (pinned sidebar and mobile drawer) since they both render SessionList.
-         Hidden in the global view: tags are project-scoped and the global list
-         spans projects. -->
+         Shown in both views: the global view filters across every project by
+         tag (global tags + each session's own project tag). -->
     <SessionTagFilterBar
-      v-if="!globalScope"
       :tags="filterTags"
-      :active-tag="activeTag"
+      :active-tag="activeTagShown"
       @toggle="toggleTagFilter"
     />
 
@@ -157,89 +156,7 @@
     </div>
     </div><!-- /session-list-body -->
 
-    <!-- Session menu (pin/rename/tags/archive/remove), opened from the row's ⋮
-         button or a right-click on the row. Reuses the shared file-manager
-         context menu (.context-menu / .context-menu-item in css/components.css)
-         so positioning, styling and viewport clamping stay in one place. -->
-    <Teleport to="body">
-      <div v-if="contextMenu.visible" class="context-menu visible" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
-        <div class="context-menu-item" @click.stop="togglePin(contextMenu.sessionId, contextMenu.pinned)">
-          <component :is="contextMenu.pinned ? PinOff : Pin" :size="14" />
-          {{ contextMenu.pinned ? t('common.unpin') : t('common.pin') }}
-        </div>
-        <div class="context-menu-item" @click.stop="renameSessionFromMenu(contextMenu.sessionId)">
-          <PencilLine :size="14" />
-          {{ t('common.rename') }}
-        </div>
-        <div class="context-menu-item" @click.stop="openTagDialogFromMenu(contextMenu.sessionId)">
-          <Tags :size="14" />
-          {{ t('common.setTags') }}
-        </div>
-        <!-- Re-bind the conversation to another existing project, history kept
-             (issue #685). A group moves as a whole (timeline + all member rows);
-             task executions belong to their task and do not get this entry. -->
-        <div
-          v-if="canMoveFromMenu"
-          class="context-menu-item"
-          data-menu-item="move-project"
-          @click.stop="openMoveDialogFromMenu(contextMenu.sessionId)"
-        >
-          <FolderInput :size="14" />
-          {{ t('sessionMove.title') }}
-        </div>
-        <!-- Doubles as the share-state indicator (mirrors the file header's
-             "Share link" item): highlighted, with a trailing check, when this
-             conversation already has a live public link. The label itself stays
-             plain — the check is the same "this option is on" language the file
-             menu uses for word wrap / line numbers.
-             Gone entirely when the 分享 master switch is off: turning it off
-             revokes every conversation link server-side, so the entry could
-             only open a dialog that cannot publish. -->
-        <div
-          v-if="shareAllowed && canShareFromMenu"
-          class="context-menu-item"
-          :class="{ active: isSessionShared(contextMenu.sessionId) }"
-          @click.stop="openShareDialogFromMenu(contextMenu.sessionId)"
-        >
-          <MessageSquareShare :size="14" />
-          {{ t('sessionShare.button') }}
-          <span v-if="isSessionShared(contextMenu.sessionId)" class="wrap-check">✓</span>
-        </div>
-        <div class="context-menu-item" @click.stop="archiveFromMenu(contextMenu.sessionId)">
-          <Archive :size="14" />
-          {{ t('common.archive') }}
-        </div>
-        <div class="context-menu-divider" />
-        <div class="context-menu-item danger" @click.stop="destroyFromMenu(contextMenu.sessionId)">
-          <Trash2 :size="14" />
-          {{ t('chat.actions.destroySession') }}
-        </div>
-      </div>
-      <!-- Full-viewport click-catcher: one tap/click anywhere dismisses the menu. -->
-      <div v-if="contextMenu.visible" class="ctx-overlay" @click="closeContextMenu" />
-    </Teleport>
-
-    <SessionMoveDialog
-      :open="moveDialog.open"
-      :session-id="moveDialog.sessionId"
-      :current-path="moveDialog.currentPath"
-      :project-path="moveDialog.projectPath"
-      @close="moveDialog.open = false"
-      @moved="handleSessionMoved"
-    />
-    <SessionTagDialog
-      :open="tagDialog.open"
-      :session-id="tagDialog.sessionId"
-      :project-path="tagDialog.projectPath"
-      :initial-tags="tagDialog.initialTags"
-      @close="tagDialog.open = false"
-    />
-    <SessionShareDialog
-      :open="shareDialog.open"
-      :session-id="shareDialog.sessionId"
-      :project-path="shareDialog.projectPath"
-      @close="shareDialog.open = false"
-    />
+    <SessionRowMenu :actions="rowActions" />
   </div>
 </template>
 
@@ -247,12 +164,9 @@
 import { ref, reactive, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
-import { Archive, Pin, PinOff, PencilLine, MessageSquareShare, Tags, Trash2, FolderInput } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SessionRow from '@/components/session/SessionRow.vue'
-import SessionTagDialog from '@/components/session/SessionTagDialog.vue'
-import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
-import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
+import SessionRowMenu from '@/components/session/SessionRowMenu.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
@@ -330,6 +244,7 @@ const {
   loadingMore: globalLoadingMore,
   hasMore: globalHasMore,
   loadMore: loadMoreGlobalSessions,
+  activeTag: globalActiveTag,
 } = useCrossProjectSessions()
 
 // ── Dropping a quote onto a row ─────────────────────────────────────────────
@@ -485,8 +400,11 @@ const refreshing = ref(false) // a reload (loadSessions) is in flight
 const projectSentinel = ref(null)
 const PROJECT_PAGE_SIZE = 30
 // Tag filter. Single-select: '' means no filter. Sent to the server so the
-// returned set matches what the chips promise.
+// returned set matches what the chips promise. The global view keeps its own
+// selection (in useCrossProjectSessions) so switching scope does not carry a
+// filter from one list to the other.
 const activeTag = ref('')
+const activeTagShown = computed(() => (props.globalScope ? globalActiveTag.value : activeTag.value))
 // Tags in use in the current project (with session counts), for the filter bar.
 const filterTags = ref([])
 const listRef = ref(null)
@@ -868,8 +786,11 @@ async function loadFilterTags() {
   let tags
   try {
     // Coalesced: both SessionList instances (sidebar + drawer) load tags on
-    // mount and on every sessionListVersion bump.
-    const res = await coalescedJson('/api/ai/session/tags?inUse=1')
+    // mount and on every sessionListVersion bump. In the global view the chips
+    // come from every project (scope=global), so a tag used in another project
+    // is offered here too.
+    const url = props.globalScope ? '/api/ai/session/tags?inUse=1&scope=global' : '/api/ai/session/tags?inUse=1'
+    const res = await coalescedJson(url)
     tags = res.tags || []
   } catch (err) {
     // Keep the previous chips on failure. Treating an error as "no tags" would
@@ -879,6 +800,12 @@ async function loadFilterTags() {
     return
   }
   filterTags.value = tags
+  if (props.globalScope) {
+    if (globalActiveTag.value && !tags.some(tg => tg.name === globalActiveTag.value)) {
+      globalActiveTag.value = ''
+    }
+    return
+  }
   if (activeTag.value && !tags.some(tg => tg.name === activeTag.value)) {
     activeTag.value = ''
   }
@@ -886,6 +813,10 @@ async function loadFilterTags() {
 
 /** Apply/clear the tag filter from a chip click (single-select toggle). */
 function toggleTagFilter(name) {
+  if (props.globalScope) {
+    globalActiveTag.value = globalActiveTag.value === name ? '' : name
+    return
+  }
   activeTag.value = activeTag.value === name ? '' : name
   loadSessions()
 }
@@ -906,34 +837,40 @@ function selectGlobalSession(sessionId, backend, projectPath) {
   emit('select', sessionId, backend, projectPath)
 }
 
-const {
-  contextMenu,
-  moveDialog,
-  tagDialog,
-  shareDialog,
-  canMoveFromMenu,
-  canShareFromMenu,
-  shareAllowed,
-  isSessionShared,
-  closeContextMenu,
-  showMenuFromButton,
-  togglePin,
-  renameSessionFromMenu,
-  openTagDialogFromMenu,
-  openMoveDialogFromMenu,
-  openShareDialogFromMenu,
-  handleSessionMoved,
-  archiveSession,
-  archiveFromMenu,
-  destroyFromMenu,
-} = useSessionRowActions({
+const rowActions = useSessionRowActions({
   getSessions: () => Array.from(sessionsById.value.values()),
   isRunning: (s) => !!(s.running || props.runningSessionIds.has(s.id)),
   onSelectMoved: (sessionId, backend, targetPath) => emit('select', sessionId, backend, targetPath),
   getCurrentSessionId: () => props.currentSessionId,
 })
-// Kept as a setup binding for tests that exercise the archive confirmation flow.
-void archiveSession
+// Destructured so the component keeps the same public surface it had when the
+// menu lived inline (tests and the row handlers reach these through the vm).
+const {
+  contextMenu,
+  showMenuFromButton,
+  shareAllowed,
+  closeContextMenu,
+  openContextMenu,
+  togglePin,
+  renameSessionFromMenu,
+  openTagDialogFromMenu,
+  openMoveDialogFromMenu,
+  openShareDialogFromMenu,
+  archiveSession,
+  archiveFromMenu,
+  destroyFromMenu,
+  canMoveFromMenu,
+  canShareFromMenu,
+  isSessionShared,
+  moveDialog,
+  tagDialog,
+  shareDialog,
+  handleSessionMoved,
+} = rowActions
+// The menu template lives in SessionRowMenu (shared with the global list);
+// these bindings stay on the component so existing callers/tests that reach
+// them through the vm keep working.
+void [openContextMenu, togglePin, renameSessionFromMenu, openTagDialogFromMenu, openMoveDialogFromMenu, openShareDialogFromMenu, archiveSession, archiveFromMenu, destroyFromMenu, moveDialog, tagDialog, shareDialog, handleSessionMoved, canMoveFromMenu, canShareFromMenu, isSessionShared]
 
 // ── Manual drag reordering (issue #492) ──
 // SortableJS reorders `sessions` (the top-level rows) in place via v-model, so
@@ -1180,6 +1117,12 @@ watch(() => store.state.sessionListVersion, async () => {
 // order, so the old page's cursor is no longer valid).
 watch([() => sort.mode.value, () => sort.emptyLast.value], () => {
   reload()
+})
+
+// Switching between the project view and the global view swaps which chip set
+// the filter bar shows (project tags vs every project's tags).
+watch(() => props.globalScope, () => {
+  loadFilterTags()
 })
 
 /**

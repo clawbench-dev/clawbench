@@ -4222,10 +4222,18 @@ paths:
         - name: empty_last
           in: query
           required: false
-          description: `1` = 空会话（没有任何消息）压到列表最后；与 `sort` 无关。
+          description: "`1` = 空会话（没有任何消息）压到列表最后；与 `sort` 无关。"
           schema:
             type: string
             enum: ["0", "1"]
+        - name: tag
+          in: query
+          required: false
+          description: |
+            仅返回带有该标签的会话（全局标签，或该会话所属项目自己的标签）。
+            在服务端过滤，`hasMore` 反映过滤后的集合；大小写不敏感。
+          schema:
+            type: string
         - name: cursor
           in: query
           required: false
@@ -4670,12 +4678,20 @@ paths:
         - name: inUse
           in: query
           description: |
-            传 `1` 时只返回「本项目已有会话在使用」的标签（带使用计数），
-            供会话列表的标签过滤栏使用；省略时返回全部可选候选（含未被使用的
-            全局标签），供标签设置弹窗使用。
+            传 `1` 时只返回「已有会话在使用」的标签（带使用计数），供会话列表的
+            标签过滤栏使用；省略时返回全部可选候选（含未被使用的全局标签），
+            供标签设置弹窗使用。与 `scope=global` 一起用时不限项目。
           schema:
             type: string
             enum: ["1"]
+        - name: scope
+          in: query
+          description: |
+            传 `global` 且 `inUse=1` 时，返回所有项目里正在使用的标签（计数按全部
+            项目合计），供全局会话列表的过滤栏使用。
+          schema:
+            type: string
+            enum: [global]
         - name: project_path
           in: query
           required: false

@@ -503,3 +503,30 @@ func TestServeSessionTags_InUseModeOnlyReturnsUsedTags(t *testing.T) {
 	assertOK(t, inUseW)
 	assert.Equal(t, []string{"inuse"}, tagNames(decodeTags(t, inUseW.Body.Bytes())))
 }
+
+// TestServeSessionTags_GlobalInUse covers the global session list's filter
+// bar: scope=global&inUse=1 returns tags carried by sessions in ANY project,
+// while the default inUse=1 view stays scoped to the cookie's project.
+func TestServeSessionTags_GlobalInUse(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	a, err := service.CreateSession(env.ProjectDir, "claude", "Local", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	b, err := service.CreateSession(otherDir, "claude", "Other", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	require.NoError(t, service.SetSessionTags(a, env.ProjectDir, []service.SessionTagRef{{Name: "here", Scope: service.SessionTagScopeProject}}))
+	require.NoError(t, service.SetSessionTags(b, otherDir, []service.SessionTagRef{{Name: "there", Scope: service.SessionTagScopeProject}}))
+
+	get := func(query string) []string {
+		req := newRequest(t, http.MethodGet, "/api/ai/session/tags?"+query, nil)
+		req = withProjectCookie(req, env.ProjectDir)
+		w := callHandler(ServeSessionTags, req)
+		assertOK(t, w)
+		return tagNames(decodeTags(t, w.Body.Bytes()))
+	}
+
+	assert.Equal(t, []string{"here"}, get("inUse=1"), "the project view only offers this project's tags")
+	assert.ElementsMatch(t, []string{"here", "there"}, get("inUse=1&scope=global"), "the global view offers every project's tags")
+}

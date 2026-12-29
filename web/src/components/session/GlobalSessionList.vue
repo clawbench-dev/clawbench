@@ -41,79 +41,7 @@
     <div ref="sentinelRef" class="global-session-sentinel" aria-hidden="true"></div>
     <div v-if="loadingMore" class="global-session-loading-more">{{ t('common.loading') }}</div>
 
-    <Teleport to="body">
-      <div
-        v-if="contextMenu.visible"
-        class="context-menu visible"
-        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-        @click.stop
-        @contextmenu.prevent.stop
-      >
-        <div class="context-menu-item" @click.stop="togglePin()">
-          <component :is="contextMenu.pinned ? PinOff : Pin" :size="14" />
-          {{ contextMenu.pinned ? t('common.unpin') : t('common.pin') }}
-        </div>
-        <div class="context-menu-item" @click.stop="renameSessionFromMenu()">
-          <PencilLine :size="14" />
-          {{ t('common.rename') }}
-        </div>
-        <div class="context-menu-item" @click.stop="openTagDialogFromMenu()">
-          <Tags :size="14" />
-          {{ t('common.setTags') }}
-        </div>
-        <div
-          v-if="canMoveFromMenu"
-          class="context-menu-item"
-          data-menu-item="move-project"
-          @click.stop="openMoveDialogFromMenu()"
-        >
-          <FolderInput :size="14" />
-          {{ t('sessionMove.title') }}
-        </div>
-        <div
-          v-if="shareAllowed && canShareFromMenu"
-          class="context-menu-item"
-          :class="{ active: isSessionShared(contextMenu.sessionId) }"
-          @click.stop="openShareDialogFromMenu()"
-        >
-          <MessageSquareShare :size="14" />
-          {{ t('sessionShare.button') }}
-          <span v-if="isSessionShared(contextMenu.sessionId)" class="wrap-check">✓</span>
-        </div>
-        <div class="context-menu-item" @click.stop="archiveFromMenu()">
-          <Archive :size="14" />
-          {{ t('common.archive') }}
-        </div>
-        <div class="context-menu-divider" />
-        <div class="context-menu-item danger" @click.stop="destroyFromMenu()">
-          <Trash2 :size="14" />
-          {{ t('chat.actions.destroySession') }}
-        </div>
-      </div>
-      <div v-if="contextMenu.visible" class="ctx-overlay" @click="closeContextMenu" />
-    </Teleport>
-
-    <SessionMoveDialog
-      :open="moveDialog.open"
-      :session-id="moveDialog.sessionId"
-      :current-path="moveDialog.currentPath"
-      :project-path="moveDialog.projectPath"
-      @close="moveDialog.open = false"
-      @moved="handleSessionMoved"
-    />
-    <SessionTagDialog
-      :open="tagDialog.open"
-      :session-id="tagDialog.sessionId"
-      :project-path="tagDialog.projectPath"
-      :initial-tags="tagDialog.initialTags"
-      @close="tagDialog.open = false"
-    />
-    <SessionShareDialog
-      :open="shareDialog.open"
-      :session-id="shareDialog.sessionId"
-      :project-path="shareDialog.projectPath"
-      @close="shareDialog.open = false"
-    />
+    <SessionRowMenu :actions="rowActions" />
   </div>
 </template>
 
@@ -123,9 +51,7 @@ import { useI18n } from 'vue-i18n'
 import { Inbox } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SessionRow from '@/components/session/SessionRow.vue'
-import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
-import SessionTagDialog from '@/components/session/SessionTagDialog.vue'
-import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
+import SessionRowMenu from '@/components/session/SessionRowMenu.vue'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
@@ -174,31 +100,13 @@ function select(session) {
   emit('select', session.id, session.backend, session.projectPath)
 }
 
-const {
-  contextMenu,
-  moveDialog,
-  tagDialog,
-  shareDialog,
-  canMoveFromMenu,
-  canShareFromMenu,
-  shareAllowed,
-  isSessionShared,
-  closeContextMenu,
-  showMenuFromButton,
-  togglePin,
-  renameSessionFromMenu,
-  openTagDialogFromMenu,
-  openMoveDialogFromMenu,
-  openShareDialogFromMenu,
-  handleSessionMoved,
-  archiveFromMenu,
-  destroyFromMenu,
-} = useSessionRowActions({
+const rowActions = useSessionRowActions({
   getSessions: () => props.sessions,
   isRunning,
   onSelectMoved: (sessionId, backend, targetPath) => emit('select', sessionId, backend, targetPath),
   getCurrentSessionId: () => props.currentSessionId,
 })
+const { showMenuFromButton } = rowActions
 
 const listNav = useListNav({
   getCount: () => props.sessions.length,
