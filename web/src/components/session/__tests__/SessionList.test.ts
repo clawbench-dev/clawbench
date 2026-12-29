@@ -1675,25 +1675,42 @@ describe('SessionList', () => {
     expect(wrapper.emitted('destroy')).toBeFalsy()
   })
 
-  it('loads the whole list in one request, without a limit or cursor', async () => {
-    // No lazy loading: the list is fetched complete so drag-reorder always has
-    // every row, and there is no cursor bookkeeping to get wrong.
+  it('loads the first page with a limit and appends the next page via the cursor', async () => {
     const s1 = sessionsFixture().s1
     const s2 = sessionsFixture().s2
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [s1, s2], hasMore: false }) })
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        sessions: [s1],
+        hasMore: true,
+        nextCursor: '2025-01-09T00:00:00Z',
+        nextCursorId: 's1',
+        nextCursorPinned: 0,
+      }),
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
 
-    const listCalls = mockFetch.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    // Every list request is the same full fetch — no second, cursor-based call.
-    expect(listCalls.length).toBeGreaterThanOrEqual(1)
-    for (const call of listCalls) {
-      const url = String(call[0])
-      expect(url).not.toContain('limit=')
-      expect(url).not.toContain('cursor')
-    }
-    expect(wrapper.vm.sessions.length).toBe(2)
+    const firstCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
+    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30')
+    expect(wrapper.vm.sessions.length).toBe(1)
+    expect(wrapper.vm.hasMore).toBe(true)
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ sessions: [s2], hasMore: false }),
+    })
+    await wrapper.vm.loadMoreSessions()
+    await flushPromises()
+
+    const calls = mockFetch.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
+    const nextUrl = String(calls[calls.length - 1][0])
+    expect(nextUrl).toContain('limit=30')
+    expect(nextUrl).toContain('cursor=2025-01-09T00%3A00%3A00Z')
+    expect(nextUrl).toContain('cursor_id=s1')
+    expect(nextUrl).toContain('cursor_pinned=0')
+    expect(wrapper.vm.sessions.map((x: any) => x.id)).toEqual(['s1', 's2'])
   })
 
   it('sends the tag filter with the full-list request', async () => {
@@ -1711,7 +1728,7 @@ describe('SessionList', () => {
     expect(listCall).toBeTruthy()
     // Exact URL: a bare `&tag=bug` glued onto the path (`/api/ai/sessions&tag=bug`)
     // is a 404 that cleared the list. `toContain('tag=bug')` alone let that slip.
-    expect(String(listCall![0])).toBe('/api/ai/sessions?tag=bug')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&tag=bug')
   })
 
   it('encodes the tag name in the filter query string', async () => {
@@ -1725,7 +1742,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?tag=a%26b+c')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&tag=a%26b+c')
   })
 
   it('omits the query string entirely when no tag filter is active', async () => {
@@ -1744,7 +1761,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30')
   })
 
   it('addSessionLocally prepends session', async () => {
@@ -2620,7 +2637,7 @@ describe('SessionList', () => {
       const title = await mockDialogHolder.lastOptions.onGenerate()
       expect(title).toBe('Generated Title')
       // The generator is bound to the session being renamed, not the current one.
-      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1')
+      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1', undefined)
     })
 
     it('rename from the menu toasts when generation yields no title', async () => {

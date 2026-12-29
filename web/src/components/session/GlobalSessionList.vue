@@ -8,7 +8,11 @@
       :meta="false"
       :label="t('common.loading')"
     />
-    <div v-else-if="sessions.length === 0" class="session-empty">{{ t('session.globalEmpty') }}</div>
+    <div v-else-if="sessions.length === 0" class="global-session-empty">
+      <Inbox :size="36" class="global-session-empty-icon" aria-hidden="true" />
+      <div class="global-session-empty-title">{{ t('session.globalEmptyTitle') }}</div>
+      <div class="global-session-empty-desc">{{ t('session.globalEmptyDesc') }}</div>
+    </div>
     <template v-else>
       <div
         v-for="(session, index) in sessions"
@@ -89,6 +93,9 @@
         </button>
       </div>
     </template>
+
+    <div ref="sentinelRef" class="global-session-sentinel" aria-hidden="true"></div>
+    <div v-if="loadingMore" class="global-session-loading-more">{{ t('common.loading') }}</div>
 
     <!-- Session actions for rows from other projects. Only archive/delete are
          offered here: pin/rename/tags/move are scoped to the project they are
@@ -173,7 +180,7 @@
 import { ref, reactive, computed, watch, nextTick } from 'vue'
 import { RunningSweepDirective } from '@/directives/runningSweep'
 import { useI18n } from 'vue-i18n'
-import { Folder, Users, MoreVertical, Archive, Trash2, ShieldAlert, Pin, PinOff, PencilLine, Tags, FolderInput, MessageSquareShare } from 'lucide-vue-next'
+import { Folder, Users, MoreVertical, Archive, Trash2, ShieldAlert, Pin, PinOff, PencilLine, Tags, FolderInput, MessageSquareShare, Inbox } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
@@ -183,6 +190,7 @@ import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useToast } from '@/composables/useToast'
 import { useSessionIdentity, renameSessionById } from '@/composables/useSessionIdentity.ts'
@@ -217,6 +225,7 @@ const sessionIdentity = useSessionIdentity()
 const { isSessionShared } = useSessionShare()
 const shareAllowed = useShareKindAllowed('sessions')
 const listRef = ref(null)
+const sentinelRef = ref(null)
 
 const pendingOps = new Set()
 
@@ -279,6 +288,25 @@ function scrollActiveIntoView() {
   }
   return false
 }
+
+const { arm: armSentinel, disarm: disarmSentinel } = useInfiniteScroll({
+  target: () => sentinelRef.value,
+  root: () => listRef.value,
+  threshold: 0.1,
+  rootMargin: '120px',
+  canLoad: () => props.hasMore && !props.loadingMore && !props.loading,
+  onLoad: () => emit('load-more'),
+})
+
+watch(
+  () => [props.sessions.length, props.hasMore, props.loading],
+  async () => {
+    await nextTick()
+    if (props.sessions.length > 0 && props.hasMore) armSentinel()
+    else disarmSentinel()
+  },
+  { immediate: true },
+)
 
 watch(() => props.currentSessionId, async (id) => {
   if (!id) return
@@ -504,6 +532,39 @@ async function destroyFromMenu() {
   display: flex;
   flex-direction: column;
   padding: var(--space-2) 0 var(--space-6);
+}
+.global-session-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(6 * var(--dp));
+  padding: calc(48 * var(--dp)) calc(20 * var(--dp));
+  text-align: center;
+  color: var(--text-muted, #8a93a3);
+}
+.global-session-empty-icon {
+  color: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  margin-bottom: calc(2 * var(--dp));
+}
+.global-session-empty-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary, #5b6472);
+}
+.global-session-empty-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  max-width: 24em;
+}
+.global-session-sentinel {
+  height: 1px;
+}
+.global-session-loading-more {
+  padding: calc(8 * var(--dp));
+  text-align: center;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #8a93a3);
 }
 .global-session-row {
   position: relative;

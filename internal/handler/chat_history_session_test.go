@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 
 	"clawbench/internal/ai"
@@ -520,6 +521,59 @@ func TestServeSessionTags_ProjectPathOverride(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	w = callHandler(ServeSessionTags, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeGlobalSessions_PaginatesAcrossProjects(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	_, err := service.CreateSession(env.ProjectDir, "claude", "Local 1", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	pinnedID, err := service.CreateSession(otherDir, "claude", "Pinned", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	require.NoError(t, service.UpdateSessionPinned(pinnedID, true))
+	_, err = service.CreateSession(otherDir, "claude", "Other 2", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=2", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+
+	var page1 struct {
+		Sessions []struct {
+			ID          string `json:"id"`
+			ProjectPath string `json:"projectPath"`
+		} `json:"sessions"`
+		HasMore       bool   `json:"hasMore"`
+		NextCursor    string `json:"nextCursor"`
+		NextCursorID  string `json:"nextCursorId"`
+		NextCursorPin int    `json:"nextCursorPinned"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page1))
+	require.Len(t, page1.Sessions, 2)
+	assert.Equal(t, pinnedID, page1.Sessions[0].ID, "pinned session leads the global list")
+	assert.NotEmpty(t, page1.Sessions[0].ProjectPath)
+	assert.True(t, page1.HasMore)
+	assert.NotEmpty(t, page1.NextCursor)
+	assert.NotEmpty(t, page1.NextCursorID)
+
+	req2 := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=2&cursor="+url.QueryEscape(page1.NextCursor)+"&cursor_id="+url.QueryEscape(page1.NextCursorID)+"&cursor_pinned="+strconv.Itoa(page1.NextCursorPin), nil)
+	req2 = withProjectCookie(req2, env.ProjectDir)
+	w2 := callHandler(ServeGlobalSessions, req2)
+	assertOK(t, w2)
+	var page2 struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+		HasMore bool `json:"hasMore"`
+	}
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &page2))
+	require.Len(t, page2.Sessions, 1)
+	assert.False(t, page2.HasMore)
+	seen := map[string]bool{page1.Sessions[0].ID: true, page1.Sessions[1].ID: true}
+	assert.False(t, seen[page2.Sessions[0].ID], "second page must not repeat a first-page row")
 }
 
 // --- ServeForkSession ---

@@ -1171,7 +1171,7 @@ const sessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_
 
 // overviewSessionsQuery is GetOverviewSessions' full query. Package-level for
 // the same reason as sessionsQueryBase.
-const overviewSessionsQuery = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, s.pinned,
+const overviewSessionsQuery = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
 		LEFT JOIN projects p ON p.id = s.project_id
@@ -1275,7 +1275,7 @@ func GetOverviewSessions() ([]model.ChatSession, error) {
 		var s model.ChatSession
 		var lastRead sql.NullTime
 		var sourceSessionID sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.Pinned, &s.UnreadCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
 			return nil, err
 		}
 		if lastRead.Valid {
@@ -1417,6 +1417,75 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 		sessions = sessions[:limit]
 	}
 
+	return sessions, hasMore, nil
+}
+
+// globalPagedSessionsQueryBase is the prefix of GetGlobalSessionsPaged's query:
+// every project's visible non-archived sessions, carrying their owning project
+// path so the global list can label each row. Ordering is pinned first, then
+// the same timestamp column the per-project list uses (created_at by default,
+// updated_at when chat.session_sort_recent is on), then id as a stable tiebreak.
+const globalPagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from,
+		` + unreadCountSubquery + `
+		FROM chat_sessions s
+		LEFT JOIN projects p ON p.id = s.project_id
+		WHERE s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
+
+// GetGlobalSessionsPaged returns one page of every project's sessions, pinned
+// first then most recent (per sessionOrderColumn), with a keyset cursor on
+// (pinned, timestamp, id). limit <= 0 returns an empty page (callers must page).
+func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPinned *bool) ([]model.ChatSession, bool, error) {
+	if limit <= 0 {
+		return []model.ChatSession{}, false, nil
+	}
+	query := globalPagedSessionsQueryBase
+	args := []interface{}{}
+	if cursor != "" && cursorID != "" {
+		orderCol := sessionOrderColumn()
+		if cursorPinned != nil {
+			pinnedInt := 0
+			if *cursorPinned {
+				pinnedInt = 1
+			}
+			query += " AND (s.pinned < ? OR (s.pinned = ? AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))))"
+			args = append(args, pinnedInt, pinnedInt, cursor, cursor, cursorID)
+		} else {
+			query += " AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))"
+			args = append(args, cursor, cursor, cursorID)
+		}
+	}
+	query += " ORDER BY s.pinned DESC, " + sessionOrderColumn() + " DESC, s.id DESC LIMIT ?"
+	args = append(args, limit+1)
+
+	rows, err := store.ReadDB().Query(query, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+
+	sessions := []model.ChatSession{}
+	for rows.Next() {
+		var s model.ChatSession
+		var lastRead sql.NullTime
+		var sourceSessionID sql.NullString
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
+			return nil, false, err
+		}
+		if lastRead.Valid {
+			s.LastReadAt = &lastRead.Time
+		}
+		if sourceSessionID.Valid {
+			s.SourceSessionID = sourceSessionID.String
+		}
+		sessions = append(sessions, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	hasMore := len(sessions) > limit
+	if hasMore {
+		sessions = sessions[:limit]
+	}
 	return sessions, hasMore, nil
 }
 

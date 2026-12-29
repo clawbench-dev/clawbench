@@ -35,8 +35,6 @@ type overviewSession struct {
 	PendingCard       bool                       `json:"pendingCard"`
 	UnreadCount       int                        `json:"unreadCount"`
 	UpdatedAt         time.Time                  `json:"updatedAt"`
-	Pinned            bool                       `json:"pinned,omitempty"`
-	Tags              []model.SessionTag         `json:"tags,omitempty"`
 	GroupMembers      []model.GroupMemberPreview `json:"groupMembers,omitempty"`
 }
 
@@ -87,7 +85,6 @@ func ServeSessionsOverview(w http.ResponseWriter, r *http.Request) {
 	// the same rule the recent-project cards below follow.
 	groups, total = dropMissingProjectDirs(groups, total)
 	attachOverviewGroupMembers(groups, groupIDs)
-	attachOverviewTags(groups)
 	groups = appendRecentProjectCards(groups, callerProject)
 	writeJSON(w, http.StatusOK, map[string]any{"projects": groups, "total": total})
 }
@@ -155,7 +152,6 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 			PendingCard:       pending,
 			UnreadCount:       s.UnreadCount,
 			UpdatedAt:         s.UpdatedAt,
-			Pinned:            s.Pinned,
 		})
 		total++
 	}
@@ -175,36 +171,6 @@ func attachOverviewGroupMembers(groups []*overviewProjectGroup, groupIDs []strin
 		for si := range groups[gi].Sessions {
 			if members := membersByGroup[groups[gi].Sessions[si].ID]; len(members) > 0 {
 				groups[gi].Sessions[si].GroupMembers = members
-			}
-		}
-	}
-}
-
-// attachOverviewTags batch-loads each overview row's tag set so the global
-// session list's menu can seed the tag dialog without a per-row request.
-func attachOverviewTags(groups []*overviewProjectGroup) {
-	ids := make([]string, 0)
-	for _, g := range groups {
-		for _, s := range g.Sessions {
-			ids = append(ids, s.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	tagsBySession, err := service.GetTagsForSessions(ids)
-	if err != nil {
-		slog.Warn("failed to load overview session tags", "error", err)
-		return
-	}
-	for gi := range groups {
-		for si := range groups[gi].Sessions {
-			if tags := tagsBySession[groups[gi].Sessions[si].ID]; len(tags) > 0 {
-				out := make([]model.SessionTag, 0, len(tags))
-				for _, t := range tags {
-					out = append(out, model.SessionTag{Name: t.Name, Scope: t.Scope})
-				}
-				groups[gi].Sessions[si].Tags = out
 			}
 		}
 	}
@@ -271,6 +237,70 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)
 	attachAgentIdentity(sessions, projectPath)
+}
+
+// sessionPageCursor builds the keyset cursor for the last row of a page. The
+// timestamp comes from the same column the list is ordered by (see
+// sessionOrderColumn) so the next page never duplicates or skips a row.
+func sessionPageCursor(last model.ChatSession) (cursor string, id string, pinned int) {
+	t := last.CreatedAt
+	if model.ChatSessionSortRecent {
+		t = last.UpdatedAt
+	}
+	if last.Pinned {
+		pinned = 1
+	}
+	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned
+}
+
+// ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
+// every project's visible non-archived sessions, pinned first then most recent.
+// Spans projects, so the caller's project cookie is only used to resolve agent
+// identity, never as a filter.
+func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	limit := 30
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if v, err := strconv.Atoi(l); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	cursor := r.URL.Query().Get("cursor")
+	cursorID := r.URL.Query().Get("cursor_id")
+	var cursorPinned *bool
+	if p := r.URL.Query().Get("cursor_pinned"); p != "" {
+		v := p == "1" || strings.EqualFold(p, "true")
+		cursorPinned = &v
+	}
+	if cursor != "" {
+		cursor = strings.ReplaceAll(cursor, "T", " ")
+		cursor = strings.TrimSuffix(cursor, "Z")
+		cursor = strings.TrimSuffix(cursor, "+00:00")
+	}
+	sessions, hasMore, err := service.GetGlobalSessionsPaged(limit, cursor, cursorID, cursorPinned)
+	if err != nil {
+		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
+		return
+	}
+	callerProject := middleware.GetProjectFromCookie(r)
+	decorateSessionRows(sessions, callerProject)
+	resp := map[string]interface{}{
+		"sessions": sessions,
+		"hasMore":  hasMore,
+	}
+	if len(sessions) > 0 {
+		cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
+		resp["nextCursor"] = cur
+		resp["nextCursorId"] = id
+		resp["nextCursorPinned"] = pinned
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
@@ -343,11 +373,18 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		}
 		decorateSessionRows(sessions, projectPath)
 		totalCount, _ := service.GetSessionCount(projectPath)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		resp := map[string]interface{}{
 			"sessions":   sessions,
 			"hasMore":    hasMore,
 			"totalCount": totalCount,
-		})
+		}
+		if len(sessions) > 0 {
+			cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
+			resp["nextCursor"] = cur
+			resp["nextCursorId"] = id
+			resp["nextCursorPinned"] = pinned
+		}
+		writeJSON(w, http.StatusOK, resp)
 
 	case http.MethodPost:
 		// Check session count limit before creating (0 = unlimited)

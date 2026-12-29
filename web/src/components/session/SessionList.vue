@@ -242,6 +242,9 @@
           </template>
         </VueDraggable>
       </template>
+      <div v-if="hasMore || loadingMore" ref="projectSentinel" class="session-load-more-sentinel">
+        <span v-if="loadingMore" class="session-load-more-text">{{ t('common.loading') }}</span>
+      </div>
 
     </div><!-- /session-list-pane -->
 
@@ -250,11 +253,14 @@
       <GlobalSessionList
         :sessions="globalSessions"
         :loading="globalLoading"
+        :loading-more="globalLoadingMore"
+        :has-more="globalHasMore"
         :current-session-id="currentSessionId"
         :current-project-path="store.state.projectRoot"
         :running-session-ids="runningSessionIds"
         :is-active="isActive"
         @select="selectGlobalSession"
+        @load-more="loadMoreGlobalSessions"
       />
     </div>
     </div><!-- /session-list-body -->
@@ -363,6 +369,7 @@ import { useAgents } from '@/composables/useAgents'
 import { useSessionShare } from '@/composables/useSessionShare'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useToast } from '@/composables/useToast'
 import { useSessionIdentity, reconcileRunningSessions, renameSessionById } from '@/composables/useSessionIdentity.ts'
@@ -434,6 +441,9 @@ const { runningSessionsVersion } = useSessionIdentity()
 const {
   sessions: globalSessions,
   loading: globalLoading,
+  loadingMore: globalLoadingMore,
+  hasMore: globalHasMore,
+  loadMore: loadMoreGlobalSessions,
 } = useCrossProjectSessions()
 
 // ── Dropping a quote onto a row ─────────────────────────────────────────────
@@ -587,6 +597,15 @@ const membersByAnchor = ref(new Map())
 const sessionsById = ref(new Map())
 const loading = ref(false)
 const refreshing = ref(false) // a reload (loadSessions) is in flight
+const loadingMore = ref(false)
+const hasMore = ref(false)
+const projectSentinel = ref(null)
+// Flat server-ordered rows across all loaded pages; grouping is rebuilt from it.
+let allFetched = []
+let projectCursor = ''
+let projectCursorId = ''
+let projectCursorPinned = null
+const PROJECT_PAGE_SIZE = 30
 // Tag filter. Single-select: '' means no filter. Sent to the server so the
 // returned set matches what the chips promise.
 const activeTag = ref('')
@@ -959,57 +978,86 @@ function findSession(sessionId) {
   return sessionsById.value.get(sessionId)
 }
 
+function applyFetchedSessions(fetched) {
+  reconcileRunningSessions(fetched)
+  // Group the server order into top-level rows + their groups. `sessions`
+  // holds the top-level rows in server order; the members hang off the map.
+  const grouping = buildSessionForkTree(fetched)
+  sessions.value = grouping.topSessions
+  membersByAnchor.value = grouping.membersByAnchor
+  sessionsById.value = grouping.byId
+  // A reload rebuilds the groups, so a member that is now the current session
+  // (opened while the previous snapshot was on screen) needs its group open.
+  expandGroupOf(props.currentSessionId)
+}
+
+function readPageCursor(data) {
+  projectCursor = String(data?.nextCursor ?? '')
+  projectCursorId = String(data?.nextCursorId ?? '')
+  projectCursorPinned = typeof data?.nextCursorPinned === 'number' ? data.nextCursorPinned : null
+}
+
+/** Query string for one page of the project list (tag filter preserved). */
+function buildListQuery(extra = {}) {
+  const params = new URLSearchParams({ limit: String(PROJECT_PAGE_SIZE), ...extra })
+  if (activeTag.value) params.set('tag', activeTag.value)
+  return `?${params.toString()}`
+}
+
 async function loadSessions() {
   // Keep the existing list on screen during background refreshes — only show
   // the loading spinner when there is nothing to render yet. This prevents the
   // "clear then refill" flash when a WS-triggered reload fires.
   //
-  // The whole list is fetched in one request (no pagination): a project has
-  // few enough sessions that paging only added cursor bookkeeping, and it made
-  // drag-reorder ambiguous (the client could not know about rows it had not
-  // loaded). Omitting `limit` selects the backend's full-list path.
+  // Paged by scroll: the first page loads here, further pages append through
+  // loadMoreSessions() as the sentinel enters view. There is no total cap.
   loading.value = sessions.value.length === 0
   refreshing.value = true
   try {
     // Coalesced: this component is mounted twice (pinned sidebar + mobile
     // drawer), and both reload on the same signals, so without this the list is
     // fetched twice for identical data.
-    const data = await coalescedJson(`/api/ai/sessions${buildTagQuery()}`)
+    const data = await coalescedJson(`/api/ai/sessions${buildListQuery()}`)
     const fetched = data.sessions || []
-    reconcileRunningSessions(fetched)
-    // Group the server order into top-level rows + their groups. `sessions`
-    // holds the top-level rows in server order; the members hang off the map.
-    const grouping = buildSessionForkTree(fetched)
-    sessions.value = grouping.topSessions
-    membersByAnchor.value = grouping.membersByAnchor
-    sessionsById.value = grouping.byId
-    // A reload rebuilds the groups, so a member that is now the current session
-    // (opened while the previous snapshot was on screen) needs its group open.
-    expandGroupOf(props.currentSessionId)
+    allFetched = fetched
+    hasMore.value = !!data.hasMore
+    readPageCursor(data)
+    applyFetchedSessions(fetched)
     if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
   } catch (err) {
     appLog.e('SessionList', 'Failed to load sessions:', err)
     sessions.value = []
+    allFetched = []
     membersByAnchor.value = new Map()
     sessionsById.value = new Map()
+    hasMore.value = false
   } finally {
     loading.value = false
     refreshing.value = false
   }
 }
 
-/**
- * The tag filter query string, or '' when no filter is applied.
- *
- * Must start with '?' — the base URL (`/api/ai/sessions`) carries no query
- * string of its own, and a bare `&tag=…` gets glued onto the path, which the
- * router answers with 404 (the failed fetch then wipes the whole list).
- * Built via URLSearchParams so later params can be appended without repeating
- * the separator by hand.
- */
-function buildTagQuery() {
-  if (!activeTag.value) return ''
-  return `?${new URLSearchParams({ tag: activeTag.value }).toString()}`
+async function loadMoreSessions() {
+  if (loadingMore.value || !hasMore.value || !projectCursor || !projectCursorId) return
+  loadingMore.value = true
+  try {
+    const data = await coalescedJson(`/api/ai/sessions${buildListQuery({
+      cursor: projectCursor,
+      cursor_id: projectCursorId,
+      ...(projectCursorPinned !== null ? { cursor_pinned: String(projectCursorPinned) } : {}),
+    })}`)
+    const fetched = data.sessions || []
+    const seen = new Set(allFetched.map(s => s.id))
+    const appended = fetched.filter(s => !seen.has(s.id))
+    allFetched = [...allFetched, ...appended]
+    hasMore.value = !!data.hasMore
+    readPageCursor(data)
+    applyFetchedSessions(allFetched)
+  } catch (err) {
+    appLog.e('SessionList', 'Failed to load more sessions:', err)
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 /**
@@ -1402,6 +1450,25 @@ useListKeys({
   nav: listNav,
 })
 
+const { arm: armProjectSentinel, disarm: disarmProjectSentinel } = useInfiniteScroll({
+  target: () => projectSentinel.value,
+  root: () => listRef.value,
+  threshold: 0.1,
+  rootMargin: '120px',
+  canLoad: () => props.globalScope === false && hasMore.value && !loadingMore.value && !loading.value,
+  onLoad: () => { void loadMoreSessions() },
+})
+
+watch(
+  () => [sessions.value.length, hasMore.value, loading.value, props.globalScope],
+  async () => {
+    await nextTick()
+    if (!props.globalScope && sessions.value.length > 0 && hasMore.value) armProjectSentinel()
+    else disarmProjectSentinel()
+  },
+  { immediate: true },
+)
+
 watch(visibleRows, () => listNav.reset())
 
 // Workflow progress chips: refresh whenever the session list is (re)built, so a
@@ -1629,6 +1696,17 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.session-load-more-sentinel {
+  display: flex;
+  justify-content: center;
+  padding: calc(10 * var(--dp));
+  min-height: calc(20 * var(--dp));
+}
+.session-load-more-text {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #8a93a3);
 }
 
 .session-rows {

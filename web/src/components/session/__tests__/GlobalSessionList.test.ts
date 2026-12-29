@@ -145,10 +145,13 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
-  it('shows the empty state when there are no active sessions', () => {
+  it('shows the icon + title + description empty state when there are no sessions', () => {
     const wrapper = mountList({ sessions: [] })
     expect(wrapper.find('.global-session-item').exists()).toBe(false)
-    expect(wrapper.text()).toContain('session.globalEmpty')
+    expect(wrapper.find('.global-session-empty').exists()).toBe(true)
+    expect(wrapper.find('.global-session-empty-icon').exists()).toBe(true)
+    expect(wrapper.text()).toContain('session.globalEmptyTitle')
+    expect(wrapper.text()).toContain('session.globalEmptyDesc')
     wrapper.unmount()
   })
 

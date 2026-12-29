@@ -4166,6 +4166,48 @@ paths:
             `total` 仍是**活跃会话**总数，不含仅最近活跃的项目，也不含目录已
             不存在的项目。
 
+  /api/ai/sessions/global:
+    get:
+      tags: [Sessions]
+      summary: 全局全部会话（分页）
+      description: |
+        跨所有项目返回未归档的可见会话，按「置顶优先，其余按最近活跃或创建时间
+        倒序（跟随 chat.session_sort_recent）」全局混排，每行带 projectPath 供前端
+        显示项目标签。使用 (pinned, 时间, id) 键集游标分页，响应带 nextCursor /
+        nextCursorId / nextCursorPinned 供下一页请求原样回传。不依赖项目 cookie
+        （只用它解析专家显示名），与 Android 悬浮窗使用的活跃概览接口互不影响。
+      operationId: sessionsGlobal
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 每页条数（默认 30，最大 200）。
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: 上一页最后一条的时间（取响应里的 nextCursor）。
+          schema:
+            type: string
+        - name: cursor_id
+          in: query
+          required: false
+          description: 上一页最后一条的会话 id（取响应里的 nextCursorId）。
+          schema:
+            type: string
+        - name: cursor_pinned
+          in: query
+          required: false
+          description: 上一页最后一条是否置顶，1 或 0（取响应里的 nextCursorPinned）。
+          schema:
+            type: string
+      responses:
+        "200":
+          description: |
+            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?}`，
+            会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
+
   /api/ai/session/settings:
     get:
       tags: [Sessions]
