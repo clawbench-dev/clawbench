@@ -28,18 +28,18 @@
       </div>
       <SessionList
         ref="listRef"
-        v-model:active-tab="activeTab"
         :current-session-id="currentSessionId"
         :running-session-ids="runningSessionIds"
         :is-active="isActive"
+        :global-scope="globalScope"
         @select="handleSelect"
         @archive="handleArchive"
         @destroy="$emit('destroy', $event)"
       />
-      <!-- Bottom tab bar (设置 → 聊天 → 其他项目卡片 → 底部页签). Rendered here,
-           outside the list's scroll area, so it stays pinned; it hides itself
-           when the setting is 'strip' or there are no other projects. -->
-      <SessionListTabs v-model:active-tab="activeTab" />
+      <!-- Bottom scope slider: this project / all projects' active sessions.
+           Rendered outside the list's scroll area so it stays pinned, and its
+           choice is remembered per device in localConfig.sessionGlobalScope. -->
+      <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
     </div>
     <!-- Shared-conversation management lives in the 分享 tab now, so this
          component no longer mounts a drawer. The root stays a single element:
@@ -54,10 +54,11 @@ import { useI18n } from 'vue-i18n'
 import { PanelLeftClose } from 'lucide-vue-next'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import SessionList from '@/components/session/SessionList.vue'
-import SessionListTabs from '@/components/session/SessionListTabs.vue'
+import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/composables/useSessionSidebar'
 import { store } from '@/stores/app.ts'
+import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
 
 defineProps({
   width: { type: Number, default: 280 },
@@ -71,10 +72,11 @@ const { t } = useI18n()
 
 const listRef = ref(null)
 const rootRef = ref(null)
-// Which pane the list shows. Owned here (not in SessionList) because the tab bar
-// is rendered outside the scroll area, and intentionally not persisted: the list
-// always opens on the current project.
-const activeTab = ref('project')
+// Remembered across project switches (per device): 'project' | 'global'.
+const globalScope = computed(() => localConfig.sessionGlobalScope === 'global')
+function setScope(scope) {
+  setLocalConfig('sessionGlobalScope', scope === 'global' ? 'global' : 'project')
+}
 // Tracks a manual refresh so the sidebar refresh button can spin for the real
 // load duration (SessionList keeps its list visible during background reloads,
 // so `loading` alone can't drive the button).
@@ -123,7 +125,7 @@ function handleArchive(sessionId, backend) {
   emit('archive', sessionId, backend)
 }
 
-defineExpose({ loadSessions: () => listRef.value?.loadSessions(), addSessionLocally: (s) => listRef.value?.addSessionLocally(s) })
+defineExpose({ loadSessions: () => listRef.value?.loadSessions(), addSessionLocally: (s) => listRef.value?.addSessionLocally(s), getSessionListSnapshot: () => listRef.value?.getSessionListSnapshot() })
 </script>
 
 <style scoped>

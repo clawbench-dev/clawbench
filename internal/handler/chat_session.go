@@ -239,45 +239,6 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	attachAgentIdentity(sessions, projectPath)
 }
 
-// ServeProjectSessions handles GET /api/ai/sessions/by-project?path=<abs path>.
-//
-// Read-only browse of ANOTHER project's sessions, reached from the session
-// list's "other projects" cards. The ordinary list endpoint resolves the
-// project from the cookie, so using it here would mean switching the whole
-// workspace (chat, files, terminal) just to read a list.
-//
-// The project must already be registered: an arbitrary path must not be usable
-// to probe the session table.
-func ServeProjectSessions(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-		return
-	}
-	projectPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if projectPath == "" {
-		model.WriteError(w, model.NewAppError(http.StatusBadRequest, "path is required", nil))
-		return
-	}
-	if _, ok, err := service.ProjectIDByPath(projectPath); err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to resolve project")))
-		return
-	} else if !ok {
-		model.WriteError(w, model.NotFound(fmt.Errorf("unknown project"), "project not found"))
-		return
-	}
-
-	sessions, err := service.GetSessions(projectPath, "")
-	if err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to load sessions")))
-		return
-	}
-	decorateSessionRows(sessions, projectPath)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sessions":   sessions,
-		"totalCount": len(sessions),
-	})
-}
-
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
 func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // multi-method session handler
 	projectPath, ok := requireProject(w, r)

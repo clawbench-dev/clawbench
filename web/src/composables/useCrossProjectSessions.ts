@@ -1,10 +1,11 @@
 /**
- * useCrossProjectSessions — cross-project "active session" overview.
+ * useCrossProjectSessions — global "active session" overview.
  *
- * Feeds the session list's bottom tab ("其他项目" / Other projects): sessions
- * in OTHER projects that are running, pending approval, or unread. The backend
- * endpoint `/api/ai/sessions/overview` already returns exactly that set grouped
- * by project (it was built for the Android floating window).
+ * Feeds the session list's global flat view: sessions across ALL projects
+ * (including the current one) that are running, pending approval, or unread,
+ * sorted by most recent activity. The backend endpoint
+ * `/api/ai/sessions/overview` already returns exactly that set (it was built
+ * for the Android floating window), grouped by project.
  *
  * Design notes:
  * - Module-level singleton: SessionList is mounted twice (sidebar + drawer) and
@@ -14,9 +15,10 @@
  *   setup() binds to that component's effect scope and is destroyed when the
  *   component unmounts — and hot project switching rebuilds the whole component
  *   subtree, so a component-scoped watcher would be killed permanently and the
- *   cross-project list would silently stop updating.
- * - The current project is excluded on the FRONTEND so the Android consumer of
- *   the same endpoint is unaffected.
+ *   list would silently stop updating.
+ * - The backend response is still grouped by project (Android consumes it in
+ *   that shape). Flattening, dedupe and global ordering happen here; the
+ *   response shape is not changed.
  */
 import { ref, computed, watch } from 'vue'
 import { store } from '@/stores/app.ts'
@@ -42,9 +44,9 @@ export interface CrossProjectSession {
    * Display name of `agentId`, supplied by the server.
    *
    * The local agent list (GET /api/agents) is scoped to the CURRENT project,
-   * but this pane lists sessions from OTHER projects — a row may therefore run
-   * an agent scoped to its own project, which the local list does not contain.
-   * Without this the row rendered a raw agent id.
+   * but this list spans projects — a row may therefore run an agent scoped to
+   * its own project, which the local list does not contain. Without this the
+   * row rendered a raw agent id.
    */
   agentName?: string
   /** Custom avatar SVG for exactly those unresolvable agents (see agentName). */
@@ -58,6 +60,12 @@ export interface CrossProjectSession {
   pendingCard: boolean
   unreadCount: number
   updatedAt: string
+  /** Absolute project path this session belongs to (identity key). */
+  projectPath: string
+  /** basename of the project path. */
+  projectName: string
+  /** Abbreviated project path (homeDir → "~", middle-truncated when long). */
+  projectDisplayPath: string
 }
 
 /** One active group member in a session-list row (mirrors the Go wire type). */
@@ -72,34 +80,16 @@ export interface GroupMemberPreview {
   isHost?: boolean
 }
 
-export interface CrossProjectGroup {
-  /** Absolute project path (identity key). */
-  name: string
-  /** basename of the project path. */
-  displayName: string
-  /** Abbreviated path (homeDir → "~", middle-truncated when long). */
-  displayPath: string
-  sessions: CrossProjectSession[]
-  /**
-   * When this project was last touched, ISO-ish timestamp. Set on BOTH kinds of
-   * card: active ones take it from their newest session, inactive ones from the
-   * server's recency query. Empty only when neither source had a usable value.
-   */
-  lastActiveAt: string
-}
-
 // ── Module-level singleton state ──
-const groups = ref<CrossProjectGroup[]>([])
+const sessions = ref<CrossProjectSession[]>([])
 const loading = ref(false)
 /** True once a fetch has completed successfully at least once. */
 const loaded = ref(false)
 
 let reloadDebounce: ReturnType<typeof setTimeout> | null = null
 
-/** Total active sessions across all other projects (tab badge). */
-const total = computed(() =>
-  groups.value.reduce((sum, g) => sum + g.sessions.length, 0),
-)
+/** Total active sessions across all projects (header count / badge). */
+const total = computed(() => sessions.value.length)
 
 /**
  * Abbreviate an absolute path for display: replace the user's home directory
@@ -134,29 +124,23 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
     pendingCard: !!raw.pendingCard,
     unreadCount: Number(raw.unreadCount ?? 0),
     updatedAt: String(raw.updatedAt ?? ''),
+    projectPath: '',
+    projectName: '',
+    projectDisplayPath: '',
   }
 }
 
 /**
- * Fetch the overview once and rebuild `groups`:
- * - exclude the current project (its sessions already show in the main list)
- * - keep BOTH kinds of group the server sends: ones with active sessions, and
- *   ones that only carry `lastActiveAt` (recently touched, nothing active now).
- *   The latter arrive without sessions on purpose — the card stays collapsed
- *   until the user opens it, so the response stays small.
- * - order: projects with active sessions first, then the merely-recent ones;
- *   within each bucket by most recent activity (the server already sends both
- *   buckets in that order, so the sort is a guard against a future reshuffle,
- *   not the source of truth)
- * - within a group: updatedAt descending (most recent activity first)
- *
- * `projectRoot`/`homeDir` are read AFTER the await on purpose: whichever
- * project is current when the response lands is the one to exclude. That also
- * means a response that was already in flight when the project changed is still
- * correctly filtered, so the caller does not need to discard it.
+ * Fetch the overview once and rebuild `sessions`:
+ * - flatten every project's active sessions, INCLUDING the current project
+ * - ignore groups that only carry `lastActiveAt` (recently touched, nothing
+ *   active now) — the global active view has no rows for them
+ * - dedupe by project path + session id (different projects may reuse an id)
+ * - order globally by updatedAt descending; ties fall back to project path and
+ *   id so refreshes do not reshuffle equal timestamps
  */
 async function fetchOverview(): Promise<void> {
-  // Bound the request: a hung server response must not leave the tab spinning
+  // Bound the request: a hung server response must not leave the list spinning
   // forever (issue #826). On timeout the caller keeps the previous snapshot and
   // logs the failure instead of clearing the section. (The abort covers waiting
   // for the response; the overview handler sends its whole body in one write.)
@@ -171,41 +155,36 @@ async function fetchOverview(): Promise<void> {
   if (!resp.ok) throw new Error(`overview HTTP ${resp.status}`)
   const data = await resp.json()
   const rawProjects: Array<Record<string, unknown>> = data.projects || []
-  const currentProject = store.state.projectRoot
   const homeDir = store.state.homeDir || ''
 
-  const next: CrossProjectGroup[] = []
+  const byKey = new Map<string, CrossProjectSession>()
   for (const p of rawProjects) {
-    const name = String(p.name ?? '')
-    if (!name || name === currentProject) continue
+    const projectPath = String(p.name ?? '')
+    if (!projectPath) continue
     const rawSessions: Array<Record<string, unknown>> = (p.sessions as Array<Record<string, unknown>>) || []
-    const serverLastActive = p.lastActiveAt ? String(p.lastActiveAt) : ''
-    // A group with neither sessions nor a recency stamp carries no information;
-    // dropping it keeps the section from rendering an empty card.
-    if (rawSessions.length === 0 && !serverLastActive) continue
-    const sessions = rawSessions.map(toSession)
-    sessions.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-    next.push({
-      name,
-      displayName: baseName(name),
-      displayPath: abbreviatePath(name, homeDir),
-      sessions,
-      // The newest session is the same fact as the server's MAX(updated_at),
-      // so an active card reads the time off its own rows and only falls back
-      // to the server's stamp.
-      lastActiveAt: sessions[0]?.updatedAt || serverLastActive,
-    })
+    if (rawSessions.length === 0) continue
+    const projectName = baseName(projectPath)
+    const projectDisplayPath = abbreviatePath(projectPath, homeDir)
+    for (const raw of rawSessions) {
+      const s = toSession(raw)
+      s.projectPath = projectPath
+      s.projectName = projectName
+      s.projectDisplayPath = projectDisplayPath
+      const key = `${projectPath}\0${s.id}`
+      if (!byKey.has(key)) byKey.set(key, s)
+    }
   }
-  // Active cards first; within each bucket newest activity first. Array#sort is
-  // stable, so the server's ordering survives ties.
+
+  const next = Array.from(byKey.values())
   next.sort((a, b) => {
-    const aActive = a.sessions.length > 0
-    const bActive = b.sessions.length > 0
-    if (aActive !== bActive) return aActive ? -1 : 1
-    return (b.lastActiveAt || '').localeCompare(a.lastActiveAt || '')
+    const byTime = (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    if (byTime !== 0) return byTime
+    const byProject = a.projectPath.localeCompare(b.projectPath)
+    if (byProject !== 0) return byProject
+    return a.id.localeCompare(b.id)
   })
 
-  groups.value = next
+  sessions.value = next
   loaded.value = true
 }
 
@@ -235,9 +214,8 @@ let rerunRequested = false
  */
 export function refresh(): Promise<void> {
   if (inFlightRefresh) {
-    // Already fetching. Its response will be filtered against the project that
-    // is current when it lands, but data may have changed since it started —
-    // so ask for one trailing pass rather than issuing a parallel request.
+    // Already fetching. Data may have changed since it started — ask for one
+    // trailing pass rather than issuing a parallel request.
     rerunRequested = true
     return inFlightRefresh
   }
@@ -250,7 +228,7 @@ export function refresh(): Promise<void> {
         try {
           await fetchOverview()
         } catch (err) {
-          // Keep the previous snapshot — a transient failure must not blank the tab.
+          // Keep the previous snapshot — a transient failure must not blank the list.
           appLog.e(TAG, 'failed to load cross-project overview', err)
         } finally {
           loading.value = false
@@ -275,7 +253,8 @@ export function scheduleRefresh(): void {
 
 // ── Module top-level side effects (see design note above) ──
 // Re-fetch when the session list version bumps (create/archive/read/completion)
-// or the current project changes (the excluded project flips).
+// or the current project changes (the current project's rows are included, but
+// the project-scoped views may have changed).
 //
 // Both signals fire from the same project switch, and Vue batches a watcher
 // whose sources change together — so watching them as one array yields a single
@@ -292,8 +271,8 @@ onEvent((event) => {
   if (event === 'session_update') scheduleRefresh()
 })
 
-// Kick off an initial load at module init so the tab badge is populated even
-// before the list is opened.
+// Kick off an initial load at module init so the list is populated even before
+// the sidebar mounts.
 refresh()
 
 /** @internal Reset all state — for tests only. */
@@ -304,11 +283,11 @@ export function resetCrossProjectSessionsForTest(): void {
   // never issue its own fetch.
   inFlightRefresh = null
   rerunRequested = false
-  groups.value = []
+  sessions.value = []
   loaded.value = false
   loading.value = false
 }
 
 export function useCrossProjectSessions() {
-  return { groups, loading, loaded, total, refresh, scheduleRefresh }
+  return { sessions, loading, loaded, total, refresh, scheduleRefresh }
 }

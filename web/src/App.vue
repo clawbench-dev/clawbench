@@ -1117,6 +1117,16 @@ import './assets/tooltip.css'
 // Dock button/badge primitives are global (shared between this file and the
 // DockTabButton component) — see the file header for why scoped rules cannot.
 import './assets/dock.css'
+import {
+  putProjectSnapshot,
+  getProjectSnapshot,
+  invalidateProjectSnapshot,
+  clearProjectSnapshots,
+  patchProjectSnapshot,
+  armChatHydration,
+  armSessionListHydration,
+  type ProjectSnapshot,
+} from './composables/useProjectSwitchCache'
 
 const isAuthenticated = ref<boolean | null>(null)
 const { t } = useI18n()
@@ -1135,12 +1145,75 @@ const chatRailLabelIsCjk = computed(() => /[\u3400-\u9fff]/.test(chatRailLabel.v
 // Arm the global 401→/login redirect only once the user is authenticated.
 // The mount-time /api/me check (isAuthenticated still null) and the login
 // page itself never trigger it.
-watch(isAuthenticated, (v) => setAuthRedirectEnabled(v === true), { immediate: true })
+watch(isAuthenticated, (v) => {
+  setAuthRedirectEnabled(v === true)
+  if (v === false) clearProjectSnapshots()
+}, { immediate: true })
 
 // SPA hot project switch: key forces Vue to destroy/rebuild the app-container subtree
 const projectKey = ref('initial')
 const switchingProject = ref(false)
 const navigationByProject = new Map()
+// Incremented on every completed project switch; background callbacks compare
+// against it so a slow response from an older switch is dropped instead of
+// painting into the newer project.
+let switchGeneration = 0
+
+/** Capture the lightweight UI state of the project being left. */
+function buildProjectSnapshot(path: string) {
+  const st = store.state
+  const snap: ProjectSnapshot = {
+    version: 1,
+    savedAt: Date.now(),
+    projectPath: path,
+    projectName: st.projectName,
+    rootPaths: [...(st.rootPaths || [])],
+    homeDir: st.homeDir,
+    limits: {
+      uploadMaxSizeMB: st.uploadMaxSizeMB,
+      uploadMaxFiles: st.uploadMaxFiles,
+      chatInitialMessages: st.chatInitialMessages,
+      chatPageSize: st.chatPageSize,
+      sessionMaxCount: st.sessionMaxCount,
+      recentProjectsMaxCount: st.recentProjectsMaxCount,
+      groupMaxMembers: st.groupMaxMembers,
+    },
+    sessionCount: st.sessionCount,
+    chatUnreadCount: st.chatUnreadCount,
+    taskUnreadCount: st.taskUnreadCount,
+    todoOpenCount: st.todoOpenCount,
+    taskRunning: st.taskRunning,
+    terminalSessionCount: st.terminalSessionCount,
+    portForwardEnabledCount: st.portForwardEnabledCount,
+    gitBranch: st.gitBranch,
+    gitHead: st.gitHead,
+    gitDirty: st.gitDirty,
+    gitWorkingTreeChangeCount: st.gitWorkingTreeChangeCount,
+    tasks: st.tasks,
+    hostApps: hostApps.value,
+  }
+  const sid = sessionIdentity.currentSessionId.value
+  if (sid) {
+    snap.currentSession = {
+      id: sid,
+      title: sessionIdentity.currentSessionTitle.value,
+      backend: sessionIdentity.currentBackend.value,
+      sessionType: sessionIdentity.currentSessionType.value,
+      archived: sessionIdentity.currentSessionArchived.value,
+      task: sessionIdentity.currentSessionTask.value,
+      agentId: sessionIdentity.currentAgentId.value,
+      modelId: sessionIdentity.currentModelId.value,
+      modelName: sessionIdentity.currentModelName.value,
+      autoApprove: sessionIdentity.autoApprove.value,
+      cruise: sessionIdentity.cruise.value,
+    }
+  }
+  const chat = chatPanelContentRef.value?.getChatSnapshot?.()
+  if (chat?.sessionId) snap.chat = chat
+  const list = sessionSidebarRef.value?.getSessionListSnapshot?.()
+  if (list) snap.sessionList = list
+  return snap
+}
 
 async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null) {
   // A live meeting cannot survive a project switch, so the switch is refused
@@ -1174,7 +1247,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   const previousProjectPath = store.state.projectRoot
   if (previousProjectPath) {
     navigationByProject.set(previousProjectPath, navigation.snapshot())
+    // Capture BEFORE setProject() clears the store. The snapshot is what lets
+    // switching back paint the previous screen immediately.
+    putProjectSnapshot(previousProjectPath, buildProjectSnapshot(previousProjectPath))
   }
+  const snapshot = getProjectSnapshot(newProjectPath)
   // Suppress panel persistence for the whole switch. setProject() below resets
   // the store, which nulls `currentFile` and fires the "file closed → fall back
   // to the file manager" watcher; without this guard that watcher would rewrite
@@ -1199,9 +1276,12 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   }
   try {
   // ── Phase 1: Fade out ──
+  // A cache hit paints the previous screen immediately, so the fixed fade wait
+  // only exists for uncached projects where the new tree would otherwise flash
+  // empty.
   switchingProject.value = true
   await nextTick()
-  await new Promise(r => setTimeout(r, 150))
+  if (!snapshot) await new Promise(r => setTimeout(r, 150))
 
   // ── Phase 2: POST to backend — now returns full init data (roots, homeDir, config) ──
   // Note: do NOT clearOpenFile() here. It runs before setProject(), so it would
@@ -1216,6 +1296,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     switchingProject.value = false
     const msgKey = (err as Error & { msgKey?: string })?.msgKey
     if (msgKey === 'NotADirectory') {
+      invalidateProjectSnapshot(newProjectPath)
       toast.show(t('appHeader.projectPathNotFound'), { icon: 'warning', type: 'error', duration: 3000 })
       fetch('/api/recent-projects', {
         method: 'DELETE',
@@ -1226,6 +1307,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
       // The project path exists in the session DB but is no longer under the
       // configured root paths — e.g. a cross-project session row pointing at a
       // project the admin has since removed from the roots.
+      invalidateProjectSnapshot(newProjectPath)
       toast.show(t('appHeader.projectPathNotAllowed'), { icon: 'warning', type: 'error', duration: 3000 })
     } else {
       toast.show(t('appHeader.switchProjectFailed', { error: (err as Error).message }), { icon: 'warning', type: 'error', duration: 3000 })
@@ -1262,6 +1344,40 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   completionPopover.reset()
   // Drop the live staged input now that it is snapshotted (see above).
   leaveInputDraft(leavingSessionId)
+  // ── Phase 3b: restore the cached snapshot (if any) ──
+  const generation = ++switchGeneration
+  const canRestoreSession = !!snapshot && (!pendingSessionId || snapshot.currentSession?.id === pendingSessionId)
+  if (snapshot) {
+    const st = store.state
+    if (typeof snapshot.sessionCount === 'number') st.sessionCount = snapshot.sessionCount
+    if (typeof snapshot.chatUnreadCount === 'number') st.chatUnreadCount = snapshot.chatUnreadCount
+    if (typeof snapshot.taskUnreadCount === 'number') st.taskUnreadCount = snapshot.taskUnreadCount
+    if (typeof snapshot.todoOpenCount === 'number') st.todoOpenCount = snapshot.todoOpenCount
+    if (typeof snapshot.taskRunning === 'boolean') st.taskRunning = snapshot.taskRunning
+    if (typeof snapshot.terminalSessionCount === 'number') st.terminalSessionCount = snapshot.terminalSessionCount
+    if (typeof snapshot.portForwardEnabledCount === 'number') st.portForwardEnabledCount = snapshot.portForwardEnabledCount
+    if (typeof snapshot.gitBranch === 'string') st.gitBranch = snapshot.gitBranch
+    if (typeof snapshot.gitHead === 'string') st.gitHead = snapshot.gitHead
+    if (typeof snapshot.gitDirty === 'boolean') st.gitDirty = snapshot.gitDirty
+    if (typeof snapshot.gitWorkingTreeChangeCount === 'number') st.gitWorkingTreeChangeCount = snapshot.gitWorkingTreeChangeCount
+    if (Array.isArray(snapshot.tasks)) st.tasks = snapshot.tasks as typeof st.tasks
+    if (canRestoreSession && snapshot.currentSession) {
+      const cs = snapshot.currentSession
+      sessionIdentity.currentSessionId.value = cs.id
+      sessionIdentity.currentSessionTitle.value = cs.title
+      sessionIdentity.currentBackend.value = cs.backend
+      sessionIdentity.currentSessionType.value = cs.sessionType
+      sessionIdentity.currentSessionArchived.value = cs.archived
+      sessionIdentity.currentSessionTask.value = cs.task as typeof sessionIdentity.currentSessionTask.value
+      sessionIdentity.currentAgentId.value = cs.agentId
+      sessionIdentity.currentModelId.value = cs.modelId
+      sessionIdentity.currentModelName.value = cs.modelName
+      sessionIdentity.autoApprove.value = cs.autoApprove
+      sessionIdentity.cruise.value = cs.cruise
+    }
+    if (canRestoreSession && snapshot.chat) armChatHydration(snapshot.chat)
+    if (snapshot.sessionList) armSessionListHydration(resolvedProjectPath, snapshot.sessionList)
+  }
   // Navigation context is a module-level singleton, so it survives the
   // keyed project subtree replacement. Never carry a return target from the
   // previous project into the newly selected project.
@@ -1322,7 +1438,15 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
   // two different conversations in one jump (the cross-project flicker).
-  await sessionIdentity.initSessionFromAPI(pendingSessionId)
+  //
+  // Snapshot hit with a matching session: identity and first screen are already
+  // on screen, so do not block the landing on this request; agents refresh in
+  // the background. Any other case keeps the blocking resolution.
+  if (snapshot && canRestoreSession && !pendingSessionId) {
+    void useAgents().loadAgents().catch(() => {})
+  } else {
+    await sessionIdentity.initSessionFromAPI(pendingSessionId)
+  }
   // Restore the new project's session draft now that identity is resolved.
   // The project switch bypasses the session manager (which does this on a
   // session switch), so the restore has to happen here; without it the
@@ -1338,7 +1462,23 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     loadConfig(),
     loadSSHInfo(),
     loadTerminalStatus(),
-  ])
+  ]).then(() => {
+    if (generation !== switchGeneration || store.state.projectRoot !== resolvedProjectPath) return
+    patchProjectSnapshot(resolvedProjectPath, {
+      sessionCount: store.state.sessionCount,
+      chatUnreadCount: store.state.chatUnreadCount,
+      taskUnreadCount: store.state.taskUnreadCount,
+      todoOpenCount: store.state.todoOpenCount,
+      taskRunning: store.state.taskRunning,
+      terminalSessionCount: store.state.terminalSessionCount,
+      portForwardEnabledCount: store.state.portForwardEnabledCount,
+      gitBranch: store.state.gitBranch,
+      gitHead: store.state.gitHead,
+      gitDirty: store.state.gitDirty,
+      gitWorkingTreeChangeCount: store.state.gitWorkingTreeChangeCount,
+      tasks: store.state.tasks,
+    })
+  })
   // Workspace restore is awaited so `currentFile` is populated BEFORE the
   // remembered panel is applied — a remembered 'view' panel is only meaningful
   // once the file it should display actually exists in state.
@@ -1362,10 +1502,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // project's tab, and writing `currentPanelTab` would record the NEWER project's
   // panel under this one's key. The latest completed switch owns the landing
   // state, so this one stands down.
-  if (store.state.projectRoot === resolvedProjectPath) {
+  if (generation === switchGeneration && store.state.projectRoot === resolvedProjectPath) {
     await appList
     // 等清单期间可能又完成了一次切换（见上面的重入守卫），重判一次再落地。
-    if (store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
+    if (generation === switchGeneration && store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
   }
   // Re-enable panel persistence before Phase 7: a pending navigation switches to
   // tasks or opens a session, and THAT landing panel is what the user should come

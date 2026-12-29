@@ -528,6 +528,7 @@
 
 <script setup>
 import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick, defineAsyncComponent } from 'vue'
+import { takeChatHydration } from '@/composables/useProjectSwitchCache'
 import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
@@ -2022,6 +2023,20 @@ const session = useChatSession({
   onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
+// Snapshot hydration from a project switch: the previous project's chat was
+// cached; show it immediately and let the mount loadHistory refresh it without
+// an overlay. Only used when the cached session matches the restored identity.
+let hydratedFromSnapshot = false
+{
+  const snap = takeChatHydration()
+  if (snap && snap.sessionId && snap.sessionId === identity.currentSessionId.value) {
+    messages.value = snap.messages
+    session.hasMore.value = snap.hasMore
+    session.oldestLoadedId.value = snap.oldestLoadedId
+    hydratedFromSnapshot = true
+  }
+}
+
 // onTurnBoundary: a producer turn just ended for the current session, which
 // means that turn's reply just finalized and stamped its completed_at. For a
 // normal session the unread query compares COALESCE(completed_at, created_at) >
@@ -2870,7 +2885,11 @@ watch(() => props.active, async (val) => {
     const isFirstOpen = !hasLoadedOnce
     // Open/Re-open: load history (with overlay, skip if unchanged) and fix stale layout state from v-show display:none
     // skipIfUnchanged=true preserves scroll position when no new messages arrived while tab was hidden
-    await session.loadHistory(isFirstOpen, true, true)
+    // Hydrated from a project-switch snapshot: skip the overlay for this first
+    // pass so the cached messages stay on screen while the refresh runs.
+    const fromSnapshot = hydratedFromSnapshot
+    hydratedFromSnapshot = false
+    await session.loadHistory(isFirstOpen, !fromSnapshot, true)
     hasLoadedOnce = true
   }
 }, { immediate: true })
@@ -4583,6 +4602,12 @@ onUnmounted(() => {
 // watcher nor onBeforeUnmount can read the id anymore).
 defineExpose({
     savePositionNow: () => messageListRef.value?.savePositionNow(),
+    getChatSnapshot: () => ({
+      sessionId: identity.currentSessionId.value,
+      messages: messages.value,
+      hasMore: session.hasMore.value,
+      oldestLoadedId: session.oldestLoadedId.value,
+    }),
 })
 </script>
 

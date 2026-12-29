@@ -1,9 +1,9 @@
 /**
- * Status language shared by the project rows and the other-project cards.
+ * Status language shared by the project rows and the global flat list.
  *
- * Leaf module (no imports): both `SessionList.vue` and `OtherProjectCards.vue`
+ * Leaf module (no imports): both `SessionList.vue` and `GlobalSessionList.vue`
  * render the same three states, and duplicating the priority rules is how the
- * two panes end up disagreeing about what "unread" means.
+ * two views end up disagreeing about what "unread" means.
  *
  * Priority is pending > unread. They are mutually exclusive by construction
  * (one slot, one state) so the two can never be confused for one another.

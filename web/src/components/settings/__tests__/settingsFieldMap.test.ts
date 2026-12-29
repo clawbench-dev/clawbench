@@ -1610,42 +1610,6 @@ describe('usage meter cycle type', () => {
 })
 
 
-// The session list's "other projects" placement is a LOCAL setting read directly
-// by two components (`SessionList` for the panes, `SessionListTabs` for the bar).
-// Pin the panel row to the values those components compare against, so a rename
-// in one place cannot silently turn the tab bar into a no-op.
-describe('session list other-project placement', () => {
-  function spec() {
-    const items = categoryItems['sessions'] ?? []
-    const found = items
-      .map(entry => (entry as any).spec)
-      .find(s => s?.key === 'sessionOtherProjectMode')
-    expect(found, 'the row must exist in 设置 → 会话管理').toBeTruthy()
-    return found
-  }
-
-  it('is a local select with exactly the two values the components understand', () => {
-    const row = spec()
-    expect(row.source).toBe('local')
-    expect(row.type).toBe('select')
-    expect(row.options.map(o => o.value)).toEqual(['strip', 'tabs'])
-  })
-
-  it('defaults to the strip, so an untouched device keeps the current layout', () => {
-    expect(localConfig.sessionOtherProjectMode).toBe('strip')
-  })
-
-  it('has both locales for the row and its options', () => {
-    const row = spec()
-    for (const locale of [zh, en]) {
-      const items = (locale as any).settings.items
-      expect(items.sessionOtherProjectMode).toBeTruthy()
-      expect(items.sessionOtherProjectModeDesc).toBeTruthy()
-      for (const opt of row.options) expect(items[opt.labelKey.split('.').pop()]).toBeTruthy()
-    }
-  })
-})
-
 // Every field of the usage-meter rule is optional; the enable switch is the only
 // on/off. These pin the panel wiring that makes that visible: the switch must be
 // part of the snapshot/save contract, and the numeric fields must accept 0
@@ -1728,7 +1692,6 @@ describe('chat and session management are separate pages', () => {
       'swipeSession',
       'chat.recent_project_cards_max_count',
       'chat.recent_project_cards_window_hours',
-      'sessionOtherProjectMode',
       // lifecycle
       'chat.auto_continue_enabled',
       'chat.auto_continue_max_retries',

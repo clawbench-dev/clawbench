@@ -43,7 +43,7 @@ import {
   abbreviatePath,
 } from '@/composables/useCrossProjectSessions'
 
-function overviewPayload(projects: Array<{ name: string; sessions: any[] }>) {
+function overviewPayload(projects: Array<{ name: string; sessions: any[]; lastActiveAt?: string }>) {
   return { ok: true, json: () => Promise.resolve({ projects, total: projects.length }) }
 }
 
@@ -65,26 +65,18 @@ describe('useCrossProjectSessions', () => {
     resetCrossProjectSessionsForTest()
   })
 
-  it('excludes the current project and keeps other groups', async () => {
+  it('includes sessions from the current project and other projects', async () => {
     mockFetch.mockResolvedValue(overviewPayload([
       { name: '/proj/a', sessions: [session('a1', '2026-01-02')] },
       { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
     ]))
     await refresh()
-    const { groups, total } = useCrossProjectSessions()
-    expect(groups.value.map(g => g.name)).toEqual(['/proj/b'])
-    expect(total.value).toBe(1)
+    const { sessions, total } = useCrossProjectSessions()
+    expect(sessions.value.map(s => s.id)).toEqual(['a1', 'b1'])
+    expect(total.value).toBe(2)
   })
 
-  it('drops groups that have no sessions after filtering', async () => {
-    mockFetch.mockResolvedValue(overviewPayload([
-      { name: '/proj/a', sessions: [session('a1', '2026-01-02')] },
-    ]))
-    await refresh()
-    expect(useCrossProjectSessions().groups.value).toEqual([])
-  })
-
-  it('sorts active groups by most recent activity and sessions by updatedAt desc', async () => {
+  it('flattens and sorts globally by updatedAt desc across projects', async () => {
     mockFetch.mockResolvedValue(overviewPayload([
       { name: '/proj/Zeta', sessions: [session('z1', '2026-01-01')] },
       { name: '/proj/alpha', sessions: [
@@ -94,73 +86,56 @@ describe('useCrossProjectSessions', () => {
       ] },
     ]))
     await refresh()
-    const { groups } = useCrossProjectSessions()
-    expect(groups.value.map(g => g.name)).toEqual(['/proj/alpha', '/proj/Zeta'])
-    expect(groups.value[0].sessions.map(s => s.id)).toEqual(['a-new', 'a-mid', 'a-old'])
+    expect(useCrossProjectSessions().sessions.value.map(s => s.id))
+      .toEqual(['a-new', 'a-mid', 'a-old', 'z1'])
   })
 
-  describe('projects with no active session', () => {
-    it('keeps a group that only carries lastActiveAt and gives it no rows', async () => {
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/quiet', sessions: [], lastActiveAt: '2026-05-01 08:00:00' },
-      ]))
-      await refresh()
-      const g = useCrossProjectSessions().groups.value[0]
-      expect(g.name).toBe('/proj/quiet')
-      expect(g.sessions).toEqual([])
-      expect(g.lastActiveAt).toBe('2026-05-01 08:00:00')
-    })
+  it('breaks updatedAt ties deterministically by project path then id', async () => {
+    mockFetch.mockResolvedValue(overviewPayload([
+      { name: '/proj/b', sessions: [session('s2', '2026-01-01')] },
+      { name: '/proj/a', sessions: [session('s3', '2026-01-01'), session('s1', '2026-01-01')] },
+    ]))
+    await refresh()
+    expect(useCrossProjectSessions().sessions.value.map(s => s.id)).toEqual(['s1', 's3', 's2'])
+  })
 
-    it('drops a group with neither sessions nor a recency stamp', async () => {
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/empty', sessions: [] },
-      ]))
-      await refresh()
-      expect(useCrossProjectSessions().groups.value).toEqual([])
-    })
+  it('keeps same-id sessions from different projects (dedupe key includes project path)', async () => {
+    mockFetch.mockResolvedValue(overviewPayload([
+      { name: '/proj/a', sessions: [session('same', '2026-02-01')] },
+      { name: '/proj/b', sessions: [session('same', '2026-01-01')] },
+    ]))
+    await refresh()
+    const rows = useCrossProjectSessions().sessions.value
+    expect(rows).toHaveLength(2)
+    expect(rows.map(r => r.projectPath)).toEqual(['/proj/a', '/proj/b'])
+  })
 
-    it('puts active projects before idle ones regardless of recency', async () => {
-      // The idle project is MORE recent than the active one on purpose: the
-      // ordering is "has activity now" first, not "touched most recently".
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/idle', sessions: [], lastActiveAt: '2026-06-01 12:00:00' },
-        { name: '/proj/active', sessions: [session('a1', '2026-01-01')] },
-      ]))
-      await refresh()
-      expect(useCrossProjectSessions().groups.value.map(g => g.name))
-        .toEqual(['/proj/active', '/proj/idle'])
-    })
+  it('ignores groups that only carry lastActiveAt (no active rows)', async () => {
+    mockFetch.mockResolvedValue(overviewPayload([
+      { name: '/proj/quiet', sessions: [], lastActiveAt: '2026-05-01 08:00:00' },
+      { name: '/proj/active', sessions: [session('a1', '2026-01-01')] },
+    ]))
+    await refresh()
+    expect(useCrossProjectSessions().sessions.value.map(s => s.id)).toEqual(['a1'])
+  })
 
-    it('orders idle projects among themselves by most recent activity', async () => {
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/older', sessions: [], lastActiveAt: '2026-05-01 08:00:00' },
-        { name: '/proj/newer', sessions: [], lastActiveAt: '2026-05-01 20:00:00' },
-      ]))
-      await refresh()
-      expect(useCrossProjectSessions().groups.value.map(g => g.name))
-        .toEqual(['/proj/newer', '/proj/older'])
-    })
+  it('drops a group with neither sessions nor a recency stamp', async () => {
+    mockFetch.mockResolvedValue(overviewPayload([
+      { name: '/proj/empty', sessions: [] },
+    ]))
+    await refresh()
+    expect(useCrossProjectSessions().sessions.value).toEqual([])
+  })
 
-    it('takes an active card\'s timestamp from its newest session', async () => {
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/active', sessions: [
-          session('old', '2026-01-01'),
-          session('new', '2026-02-01'),
-        ] },
-      ]))
-      await refresh()
-      expect(useCrossProjectSessions().groups.value[0].lastActiveAt).toBe('2026-02-01')
-    })
-
-    it('still excludes the current project when it is only idle-recent', async () => {
-      mockStore.state.projectRoot = '/proj/a'
-      mockFetch.mockResolvedValue(overviewPayload([
-        { name: '/proj/a', sessions: [], lastActiveAt: '2026-05-01 08:00:00' },
-        { name: '/proj/b', sessions: [], lastActiveAt: '2026-05-01 07:00:00' },
-      ]))
-      await refresh()
-      expect(useCrossProjectSessions().groups.value.map(g => g.name)).toEqual(['/proj/b'])
-    })
+  it('attaches project identity fields to every row', async () => {
+    mockFetch.mockResolvedValue(overviewPayload([
+      { name: '/home/u/projects/clawbench', sessions: [session('c1', '2026-01-01')] },
+    ]))
+    await refresh()
+    const s = useCrossProjectSessions().sessions.value[0]
+    expect(s.projectPath).toBe('/home/u/projects/clawbench')
+    expect(s.projectName).toBe('clawbench')
+    expect(s.projectDisplayPath).toBe('~/projects/clawbench')
   })
 
   it('maps backend/agentId/model through for row rendering', async () => {
@@ -168,7 +143,7 @@ describe('useCrossProjectSessions', () => {
       { name: '/proj/b', sessions: [session('b1', '2026-01-01', { backend: 'codebuddy', agentId: 'cb', model: 'gpt-5' })] },
     ]))
     await refresh()
-    const s = useCrossProjectSessions().groups.value[0].sessions[0]
+    const s = useCrossProjectSessions().sessions.value[0]
     expect(s.backend).toBe('codebuddy')
     expect(s.agentId).toBe('cb')
     expect(s.model).toBe('gpt-5')
@@ -184,7 +159,7 @@ describe('useCrossProjectSessions', () => {
       })] },
     ]))
     await refresh()
-    const s = useCrossProjectSessions().groups.value[0].sessions[0]
+    const s = useCrossProjectSessions().sessions.value[0]
     expect(s.agentName).toBe('视觉制作')
     expect(s.agentAvatar).toBe('<svg>x</svg>')
   })
@@ -194,7 +169,7 @@ describe('useCrossProjectSessions', () => {
       { name: '/proj/b', sessions: [session('b1', '2026-01-01', { backend: 'codebuddy', agentId: 'cb' })] },
     ]))
     await refresh()
-    const s = useCrossProjectSessions().groups.value[0].sessions[0]
+    const s = useCrossProjectSessions().sessions.value[0]
     expect(s.agentName).toBeUndefined()
     expect(s.agentAvatar).toBeUndefined()
   })
@@ -208,7 +183,7 @@ describe('useCrossProjectSessions', () => {
       { name: '/proj/b', sessions: [session('g1', '2026-01-01', { sessionType: 'group', groupMembers: members })] },
     ]))
     await refresh()
-    const s = useCrossProjectSessions().groups.value[0].sessions[0]
+    const s = useCrossProjectSessions().sessions.value[0]
     expect(s.sessionType).toBe('group')
     expect(s.groupMembers).toHaveLength(2)
     expect(s.groupMembers?.[0].name).toBe('Host')
@@ -219,19 +194,9 @@ describe('useCrossProjectSessions', () => {
       { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
     ]))
     await refresh()
-    const s = useCrossProjectSessions().groups.value[0].sessions[0]
+    const s = useCrossProjectSessions().sessions.value[0]
     expect(s.sessionType).toBeUndefined()
     expect(s.groupMembers).toBeUndefined()
-  })
-
-  it('derives displayName from basename', async () => {
-    mockFetch.mockResolvedValue(overviewPayload([
-      { name: '/home/u/projects/clawbench', sessions: [session('c1', '2026-01-01')] },
-    ]))
-    await refresh()
-    const g = useCrossProjectSessions().groups.value[0]
-    expect(g.displayName).toBe('clawbench')
-    expect(g.displayPath).toBe('~/projects/clawbench')
   })
 
   it('aborts a hung overview request and keeps the previous snapshot', async () => {
@@ -241,7 +206,7 @@ describe('useCrossProjectSessions', () => {
         { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
       ]))
       await refresh()
-      expect(useCrossProjectSessions().groups.value).toHaveLength(1)
+      expect(useCrossProjectSessions().sessions.value).toHaveLength(1)
 
       // A request that never resolves unless its signal is aborted.
       mockFetch.mockImplementationOnce((_url: string, opts?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
@@ -255,8 +220,8 @@ describe('useCrossProjectSessions', () => {
       await pending
 
       // Timed out → previous snapshot kept, spinner cleared, logged.
-      expect(useCrossProjectSessions().groups.value).toHaveLength(1)
-      expect(useCrossProjectSessions().groups.value[0].sessions[0].id).toBe('b1')
+      expect(useCrossProjectSessions().sessions.value).toHaveLength(1)
+      expect(useCrossProjectSessions().sessions.value[0].id).toBe('b1')
       expect(useCrossProjectSessions().loading.value).toBe(false)
     } finally {
       vi.useRealTimers()
@@ -268,12 +233,12 @@ describe('useCrossProjectSessions', () => {
       { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
     ]))
     await refresh()
-    expect(useCrossProjectSessions().groups.value).toHaveLength(1)
+    expect(useCrossProjectSessions().sessions.value).toHaveLength(1)
 
     mockFetch.mockRejectedValueOnce(new Error('network down'))
     await refresh()
-    expect(useCrossProjectSessions().groups.value).toHaveLength(1)
-    expect(useCrossProjectSessions().groups.value[0].sessions[0].id).toBe('b1')
+    expect(useCrossProjectSessions().sessions.value).toHaveLength(1)
+    expect(useCrossProjectSessions().sessions.value[0].id).toBe('b1')
   })
 
   it('treats a non-ok response as a failure', async () => {
@@ -283,7 +248,7 @@ describe('useCrossProjectSessions', () => {
     await refresh()
     mockFetch.mockResolvedValueOnce({ ok: false, status: 500, json: () => Promise.resolve({}) })
     await refresh()
-    expect(useCrossProjectSessions().groups.value).toHaveLength(1)
+    expect(useCrossProjectSessions().sessions.value).toHaveLength(1)
   })
 
   it('marks loaded only after a successful fetch', async () => {

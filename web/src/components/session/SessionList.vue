@@ -3,22 +3,18 @@
     <!-- Tag filter bar. Sits above the scroll area (not inside the pane) so it
          stays visible while the list scrolls, and is shared by both hosts
          (pinned sidebar and mobile drawer) since they both render SessionList.
-         In tab mode it belongs to THIS project's tab only: the other projects'
-         sessions are not described by this project's tags. -->
+         Hidden in the global view: tags are project-scoped and the global list
+         spans projects. -->
     <SessionTagFilterBar
-      v-if="!tabsMode || activeTab === 'project'"
+      v-if="!globalScope"
       :tags="filterTags"
       :active-tag="activeTag"
       @toggle="toggleTagFilter"
     />
 
-    <!-- One scroll area per tab. In strip mode the other projects' cards are
-         NOT a separate region: they sit after the project's own rows and
-         scroll with them, so there is no height budget to negotiate and
-         nothing can be squeezed. In tab mode each pane scrolls on its own. -->
     <div class="session-list-body">
     <!-- ── Project pane: one list, with derived sessions folded into groups ── -->
-    <div v-show="!tabsMode || activeTab === 'project'" ref="listRef" class="session-list-pane">
+    <div v-if="!globalScope" ref="listRef" class="session-list-pane">
       <!-- Only show the full-screen skeleton on first load / when the list is empty.
            On background refreshes the existing list stays visible so it can be
            swapped seamlessly to the new data (see loadSessions). -->
@@ -105,6 +101,22 @@
                 :class="{ active: row.session.id === currentSessionId }"
                 @click="selectSession(row.session.id, row.session.backend)"
               >
+                <!-- Left status column: running spinner / pending-unread dot /
+                     empty slot. Keeps every row's text aligned on one vertical
+                     line, matching the global list's row layout. -->
+                <span class="session-leading">
+                  <span v-if="row.running" class="session-running-spin" aria-hidden="true"></span>
+                  <span
+                    v-if="row.status"
+                    class="session-status"
+                    :class="`is-${row.status}`"
+                    :title="statusLabel(row.status)"
+                    :aria-label="statusLabel(row.status)"
+                    role="img"
+                  >
+                    <ShieldAlert v-if="row.status === 'pending'" :size="14" />
+                  </span>
+                </span>
                 <div class="session-item-info">
                   <div class="session-item-header">
                     <span class="session-item-title">{{ row.session.title }}</span>
@@ -191,26 +203,6 @@
                     >{{ tag.name }}</span>
                   </div>
                 </div>
-                <!-- Status slot. One element, two mutually exclusive states
-                     (see rowStatus): pending outranks unread. They used to
-                     share a single dot, which made "there is a reply" and "it
-                     is blocked waiting for your approval" look identical.
-
-                     A running row shows NOTHING here: the bottom-edge comet
-                     already carries "work is progressing", so a second marker
-                     in the slot would say the same thing twice. With no status
-                     the element is not rendered at all, so the slot costs the
-                     row no width. -->
-                <span
-                  v-if="row.status"
-                  class="session-status"
-                  :class="`is-${row.status}`"
-                  :title="statusLabel(row.status)"
-                  :aria-label="statusLabel(row.status)"
-                  role="img"
-                >
-                  <ShieldAlert v-if="row.status === 'pending'" :size="14" />
-                </span>
               </div>
                 <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
                      移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
@@ -254,29 +246,19 @@
         </VueDraggable>
       </template>
 
-      <!-- ── Other projects: sessions elsewhere, as cards ──
-           Strip mode (the default): the cards sit directly under the project's
-           own rows and scroll with them. Tab mode: the same cards fill their
-           own pane below (see .session-list-pane--cross). One component, two
-           placements — the card markup and its expand logic are identical. -->
-      <OtherProjectCards
-        v-if="!tabsMode && crossGroups.length > 0"
-        :groups="crossGroups"
-        @select="selectCrossSession"
-      />
     </div><!-- /session-list-pane -->
 
-    <!-- ── Other projects pane: tab mode only ──
-         A separate scroll container, so switching tabs never carries the other
-         pane's scroll position across (and the project pane's drag list is
-         never mixed with rows it does not own). -->
-    <div
-      v-if="tabsMode"
-      v-show="activeTab === 'cross'"
-      class="session-list-pane session-list-pane--cross"
-    >
-      <OtherProjectCards v-if="crossGroups.length > 0" :groups="crossGroups" @select="selectCrossSession" />
-      <div v-else class="session-empty">{{ t('session.crossEmpty') }}</div>
+    <!-- ── Global pane: every project's active sessions, flat, newest first ── -->
+    <div v-else class="session-list-pane session-list-pane--global">
+      <GlobalSessionList
+        :sessions="globalSessions"
+        :loading="globalLoading"
+        :current-session-id="currentSessionId"
+        :current-project-path="store.state.projectRoot"
+        :running-session-ids="runningSessionIds"
+        :is-active="isActive"
+        @select="selectGlobalSession"
+      />
     </div>
     </div><!-- /session-list-body -->
 
@@ -400,24 +382,25 @@ import { apiPatch, apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
 import { rowStatus, statusLabelKey } from '@/utils/sessionRowStatus'
-import OtherProjectCards from '@/components/session/OtherProjectCards.vue'
-import { toFixedCSS, localConfig } from '@/composables/useSettingsConfig'
+import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
+import { toFixedCSS } from '@/composables/useSettingsConfig'
 import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
 import { buildRenameGenerateOptions } from '@/utils/sessionRename'
+import { takeSessionListHydration } from '@/composables/useProjectSwitchCache'
 
 const props = defineProps({
   currentSessionId: String,
   runningSessionIds: { type: Set, default: () => new Set() },
   isActive: { type: Boolean, default: true },
-  /** Which pane the list shows in tab mode ('project' | 'cross'). Owned by the
-   *  host because the tab bar lives outside the list's scroll area. */
-  activeTab: { type: String, default: 'project' },
+  /** Wide-screen sidebar scope switch: true = global flat active-session list,
+   *  false = this project's sessions. Narrow hosts leave it false. */
+  globalScope: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select', 'archive', 'destroy', 'update:activeTab'])
+const emit = defineEmits(['select', 'archive', 'destroy'])
 
 /**
  * How far the pointer may travel before Sortable turns a press on the ⋮ button
@@ -451,30 +434,10 @@ const toast = useToast()
 // per-kind switch for files/meetings must not remove it.
 const shareAllowed = useShareKindAllowed('sessions')
 const { runningSessionsVersion } = useSessionIdentity()
-const { groups: crossGroups } = useCrossProjectSessions()
-
-/**
- * Where the other projects' sessions live (设置 → 聊天 → 其他项目卡片):
- *   strip — cards under this project's rows, one scroll (default)
- *   tabs  — a bottom bar switching between this project and the others
- * Read straight from the local config so flipping the setting re-lays-out an
- * already-mounted list (both hosts share this one reactive object).
- */
-const tabsMode = computed(() => localConfig.sessionOtherProjectMode === 'tabs')
-
-/**
- * In tab mode the "other projects" pane has nothing to switch to once the last
- * card goes away — the bar unmounts and the pane would be stranded. Snap back
- * to this project. Also runs when the user flips the setting back to 'strip'
- * while sitting on the cross tab.
- */
-watch(
-  [() => crossGroups.value.length, tabsMode],
-  ([count, tabs]) => {
-    if (props.activeTab === 'project') return
-    if (!tabs || count === 0) emit('update:activeTab', 'project')
-  },
-)
+const {
+  sessions: globalSessions,
+  loading: globalLoading,
+} = useCrossProjectSessions()
 
 // ── Dropping a quote onto a row ─────────────────────────────────────────────
 // A quote dragged from a commit / task / issue / meeting can be dropped on the
@@ -1093,15 +1056,15 @@ function selectSession(sessionId, backend) {
 }
 
 /**
- * Other-project row click. Emits the owning project path as a third argument so
- * App.vue can hot-switch projects before opening the session. The row's class is
- * deliberately `.pcard-row` (NOT `.session-item`): scrollActiveIntoView maps
- * useListNav's index onto `querySelectorAll('.session-item')`, and the nav count
- * only covers project rows — sharing the class would silently corrupt keyboard
- * navigation.
+ * Global row click. Emits the owning project path as a third argument so
+ * App.vue can hot-switch projects before opening the session (or open it
+ * directly when it belongs to the current project). Global rows use their own
+ * class (`.global-session-item`), never `.session-item`: scrollActiveIntoView
+ * maps useListNav's index onto `querySelectorAll('.session-item')`, and the
+ * project list's keyboard navigation must not see global rows.
  */
-function selectCrossSession(session, projectPath) {
-  emit('select', session.id, session.backend, projectPath)
+function selectGlobalSession(sessionId, backend, projectPath) {
+  emit('select', sessionId, backend, projectPath)
 }
 
 async function archiveSession(sessionId) {
@@ -1434,15 +1397,11 @@ const listNav = useListNav({
   scrollSelector: '.session-item',
   scrollContainer: () => listRef.value,
 })
-// Keyboard navigation covers the project rows only. The other-project strip is
-// deliberately outside useListNav (click/tap only) — its rows are not part of
-// the project's order, and mixing them in would make arrow keys jump between
-// projects mid-list.
-// In tab mode the project rows stay mounted (v-show) while the other pane is
-// on screen, so `isActive` alone would let arrow keys walk a list the user
-// cannot see.
+// Keyboard navigation covers the project rows only. Global rows have their own
+// useListNav instance inside GlobalSessionList; in global mode this one is
+// closed so arrow keys never walk the hidden project list.
 useListKeys({
-  isOpen: () => props.isActive && (!tabsMode.value || props.activeTab === 'project'),
+  isOpen: () => props.isActive && !props.globalScope,
   nav: listNav,
 })
 
@@ -1505,6 +1464,7 @@ watch(() => props.currentSessionId, async (id) => {
 
 /** Scroll the row carrying .session-item.active into view. */
 function scrollActiveRowIntoView() {
+  if (props.globalScope) return false
   const rows = listRef.value?.querySelectorAll('.session-row') || []
   for (const row of rows) {
     if (row.querySelector('.session-item.active')) {
@@ -1562,7 +1522,11 @@ watch(shareAllowed, (enabled, wasEnabled) => {
   else if (wasEnabled === false) void refreshSessionShares()
 })
 
-defineExpose({ loadSessions, addSessionLocally, reload })
+function getSessionListSnapshot() {
+  return { rows: sessions.value, totalCount: store.state.sessionCount }
+}
+
+defineExpose({ loadSessions, addSessionLocally, reload, getSessionListSnapshot })
 
 /**
  * 应用页用指针驱动的一次拖拽（沙箱 iframe 里的 HTML5 拖拽投递不到父页面，
@@ -1600,6 +1564,13 @@ function onItemPointerDrag(ev) {
 
 onMounted(() => {
   window.addEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
+  // Snapshot hydration from a project switch: show the previous list first,
+  // then let loadSessions() refresh it in the background.
+  const hydrated = takeSessionListHydration(store.state.projectRoot)
+  if (hydrated && Array.isArray(hydrated.rows)) {
+    sessions.value = hydrated.rows
+    if (typeof hydrated.totalCount === 'number') store.state.sessionCount = hydrated.totalCount
+  }
   loadSessions()
   loadFilterTags()
   // Seed the share badges for this project in one request.
@@ -1661,16 +1632,6 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-}
-
-/* Tab mode only. The cards ARE the whole pane, so the first card's top border
-   lands exactly on the pane's top edge — on top of the header's own divider —
-   and reads as "the card has no top". The smallest step token is enough to
-   pull the two lines apart; anything more just looks like a stray gap.
-   Strip mode needs none of this: there the cards follow the project's rows,
-   whose spacing already separates them. */
-.session-list-pane--cross {
-  padding-top: var(--space-1);
 }
 
 .session-rows {
@@ -1850,7 +1811,7 @@ onUnmounted(() => {
 .session-item {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex: 1;
   min-width: 0;
   min-height: calc(44 * var(--dp));
@@ -2129,7 +2090,29 @@ onUnmounted(() => {
   color: var(--accent-color, #0066cc);
 }
 
-/* ── Status slot: the row's right-hand signal ──
+.session-leading {
+  width: calc(14 * var(--dp));
+  flex-shrink: 0;
+  margin-right: var(--space-3);
+  padding-top: calc(4 * var(--dp));
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  align-self: stretch;
+}
+.session-running-spin {
+  width: calc(11 * var(--dp));
+  height: calc(11 * var(--dp));
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--status-dot-running, #10b981) 28%, transparent);
+  border-top-color: var(--status-dot-running, #10b981);
+  animation: session-leading-spin .9s linear infinite;
+}
+@keyframes session-leading-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Status slot: the row's left-hand signal ──
    Replaces `.session-item-badge`, which painted ONE blue dot for both "unread"
    and "pendingCard" — so "there is a reply" and "it is blocked waiting for
    your approval" were literally the same pixels. The two states are now
@@ -2161,7 +2144,6 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: calc(14 * var(--dp));
   height: calc(14 * var(--dp));
-  margin-left: var(--space-4);
   box-sizing: border-box;
 }
 
@@ -2374,7 +2356,9 @@ onUnmounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
+
+  order: 99;
+  margin-left: auto;}
 
 .session-item-agent {
   font-size: var(--font-size-2xs);
