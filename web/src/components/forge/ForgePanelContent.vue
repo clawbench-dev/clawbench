@@ -1272,9 +1272,11 @@ function formatTime(iso: string): string {
    activity tab renders its own toolbar from a child component, and a scoped rule
    only applies to the component that declares it. See the note there. */
 
-/* ── Search ── */
+/* ── Search ──
+   No top padding: the filter toolbar above already ends with a bottom inset,
+   and stacking both would double the gap between the pill and the search box. */
 .forge-search {
-  padding: var(--space-4) var(--space-6);
+  padding: 0 var(--space-6) var(--space-4);
   flex-shrink: 0;
 }
 

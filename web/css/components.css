@@ -576,9 +576,10 @@
    Kept identical across all four views on purpose: the filter affordance is the
    same control, so a per-view variant would be a gratuitous inconsistency. */
 
-/* Filter rows sit under the tab bar. */
+/* Filter rows sit under the tab bar, with the same breathing room on both sides
+   so the filter pill never touches the list (or the search field) below it. */
 .forge-toolbar {
-    padding: var(--space-4) var(--space-6) 0;
+    padding: var(--space-4) var(--space-6);
     flex-shrink: 0;
 }
 
