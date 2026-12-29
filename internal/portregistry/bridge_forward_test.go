@@ -46,33 +46,43 @@ func attachFakeForwardBridge(t *testing.T, broker *deviceaccess.Broker, deviceID
 }
 
 // waitCommand blocks for the next command of the given type (skipping others).
+// The timeout is generous (a loaded CI runner is slow); on timeout it reports
+// every command type that did arrive, so a wrong-type / missing command can be
+// told apart from "nothing happened at all".
 func (d *fakeForwardBridge) waitCommand(t *testing.T, typ string) deviceaccess.DeviceCommand {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	const timeout = 15 * time.Second
+	deadline := time.After(timeout)
+	var seen []string
 	for {
 		select {
 		case c := <-d.commands:
 			if c.Type == typ {
 				return c
 			}
+			seen = append(seen, c.Type)
 		case <-deadline:
-			t.Fatalf("no %q command within 3s", typ)
+			t.Fatalf("no %q command within %s (commands seen: %v)", typ, timeout, seen)
 		}
 	}
 }
 
-// waitFrame blocks for the next stream frame of the given kind.
+// waitFrame blocks for the next stream frame of the given kind, with the same
+// timeout / diagnostics as waitCommand.
 func (d *fakeForwardBridge) waitFrame(t *testing.T, kind string) deviceaccess.StreamFrame {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	const timeout = 15 * time.Second
+	deadline := time.After(timeout)
+	var seen []string
 	for {
 		select {
 		case f := <-d.frames:
 			if f.Kind == kind {
 				return f
 			}
+			seen = append(seen, f.Kind)
 		case <-deadline:
-			t.Fatalf("no %q frame within 3s", kind)
+			t.Fatalf("no %q frame within %s (frames seen: %v)", kind, timeout, seen)
 		}
 	}
 }
@@ -301,6 +311,14 @@ func TestBridgeForward_StartSkipsWhenDeviceCannotListen(t *testing.T) {
 
 	r := newTestRegistry(t)
 	defer r.Stop()
+	// The registry's attach hook re-issues `listen` for every forward mapping of
+	// a device that attaches, from an asynchronous goroutine. That would race the
+	// manual startBridgeForwardLocked call below (an extra `listen` could land in
+	// the channel at any moment), so unregister the hook for this test and let
+	// the test drive startBridgeForwardLocked itself.
+	if r.removeAttachHook != nil {
+		r.removeAttachHook()
+	}
 	bridge := attachFakeForwardBridge(t, broker, "dev-fwd")
 
 	localPort, err := r.RegisterMapping(MappingInput{
@@ -315,22 +333,13 @@ func TestBridgeForward_StartSkipsWhenDeviceCannotListen(t *testing.T) {
 	SetDeviceLookupForTest(func(id string) (deviceaccess.Device, error) {
 		return deviceaccess.Device{ID: id, Kind: "connector", Capabilities: []string{"tcp_probe"}}, nil
 	})
-	// notifyAttach is asynchronous: let any attach-triggered sync settle and
-	// drain it, so the channel only holds commands caused by the call below.
-	time.Sleep(50 * time.Millisecond)
-drain:
-	for {
-		select {
-		case <-bridge.commands:
-		default:
-			break drain
-		}
-	}
 	r.mu.Lock()
 	r.startBridgeForwardLocked(localPort, r.ports[localPort])
 	r.mu.Unlock()
 
 	// No second listen command is sent, and the mapping is marked inactive.
+	// A negative check needs some wait to give a wrongly sent command time to
+	// arrive; this only bounds how long a passing run waits, not correctness.
 	select {
 	case c := <-bridge.commands:
 		if c.Type == "listen" {
