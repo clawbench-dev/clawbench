@@ -9,13 +9,25 @@ import katex from 'katex'
 import { escapeHtml } from './html'
 import { EXTERNAL_LINK_CLASS, isExternalHref, LOCALHOST_LINK_ATTR } from './externalLinkNode'
 
-/** Display markup keyed by the original row, independent of sorting and paging. */
+/** Display markup of cells with math or links, keyed by the original row, independent of sorting and paging. */
 export type TableMathCells = Map<string[], string[]>
 
+/**
+ * Opening tag for a link cell. Built from the checked href instead of copied,
+ * so nothing else the source element carries reaches `v-html`.
+ */
+function linkOpenTag(link: Element): string | null {
+    const href = link.getAttribute('data-href')
+    if (!href || !isExternalHref(href)) return null
+    const title = link.getAttribute('title')
+    return `<span class="${EXTERNAL_LINK_CLASS}" data-href="${escapeHtml(href)}"`
+        + (title ? ` title="${escapeHtml(title)}"` : '')
+        + (link.hasAttribute(LOCALHOST_LINK_ATTR) ? ` ${LOCALHOST_LINK_ATTR}` : '')
+        + ' role="link" tabindex="0">'
+}
+
 function readCell(cell: Element, row: string[], mathCells?: TableMathCells): void {
-    // Formulas and external links both need their markup kept: plain text would
-    // lose the KaTeX rendering and turn link spans back into unclickable text.
-    if (!cell.querySelector('.katex') && !cell.querySelector(`.${EXTERNAL_LINK_CLASS}`)) {
+    if (!cell.querySelector(`.katex, .${EXTERNAL_LINK_CLASS}`)) {
         row.push((cell.textContent ?? '').trim())
         return
     }
@@ -25,22 +37,6 @@ function readCell(cell: Element, row: string[], mathCells?: TableMathCells): voi
         if (node.nodeType === Node.TEXT_NODE) {
             const text = node.textContent ?? ''
             if (mathCells) html += escapeHtml(text)
-            return text
-        }
-        if (node instanceof Element && node.classList.contains(EXTERNAL_LINK_CLASS)) {
-            const href = node.getAttribute('data-href') ?? ''
-            const text = node.textContent ?? ''
-            if (mathCells) {
-                if (isExternalHref(href)) {
-                    const title = node.getAttribute('title')
-                    const localhost = node.hasAttribute(LOCALHOST_LINK_ATTR) ? ` ${LOCALHOST_LINK_ATTR}` : ''
-                    html += `<span class="${EXTERNAL_LINK_CLASS}" data-href="${escapeHtml(href)}"`
-                        + `${title ? ` title="${escapeHtml(title)}"` : ''}${localhost} role="link" tabindex="0">`
-                        + `${escapeHtml(text)}</span>`
-                } else {
-                    html += escapeHtml(text)
-                }
-            }
             return text
         }
         if (node instanceof Element && node.classList.contains('katex')) {
@@ -57,6 +53,15 @@ function readCell(cell: Element, row: string[], mathCells?: TableMathCells): voi
                 })
                 return source
             }
+        }
+        const linkTag = mathCells && node instanceof Element && node.classList.contains(EXTERNAL_LINK_CLASS)
+            ? linkOpenTag(node)
+            : null
+        if (linkTag) {
+            html += linkTag
+            const label = Array.from(node.childNodes, read).join('')
+            html += '</span>'
+            return label
         }
         return Array.from(node.childNodes, read).join('')
     }
