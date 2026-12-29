@@ -1,16 +1,9 @@
 <template>
   <div class="session-list">
-    <!-- Tag filter bar. Sits above the scroll area (not inside the pane) so it
-         stays visible while the list scrolls, and is shared by both hosts
-         (pinned sidebar and mobile drawer) since they both render SessionList.
-         Shown in both views: the global view filters across every project by
-         tag (global tags + each session's own project tag). -->
-    <SessionTagFilterBar
-      :tags="filterTags"
-      :active-tag="activeTagShown"
-      @toggle="toggleTagFilter"
-    />
-
+    <!-- Tag filter used to be a chip bar pinned above the list. It now lives
+         in the footer (a 「筛选」 button next to the sort button) and opens a
+         menu — the bar ate a chunk of list height on every screen even when
+         nobody was filtering. -->
     <div class="session-list-body">
     <!-- ── Project pane: one list, with derived sessions folded into groups ── -->
     <div v-if="!globalScope" ref="listRef" class="session-list-pane">
@@ -167,7 +160,6 @@ import { VueDraggable } from 'vue-draggable-plus'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SessionRow from '@/components/session/SessionRow.vue'
 import SessionRowMenu from '@/components/session/SessionRowMenu.vue'
-import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
@@ -188,6 +180,7 @@ import { hasItemDragData, hasPendingItemDrag, readItemDragData, takePendingItemD
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
+import { projectTagFilter, globalTagFilter, tagFilterTags } from '@/composables/useSessionTagFilter'
 import { apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
@@ -244,8 +237,11 @@ const {
   loadingMore: globalLoadingMore,
   hasMore: globalHasMore,
   loadMore: loadMoreGlobalSessions,
-  activeTag: globalActiveTag,
 } = useCrossProjectSessions()
+// The global view's tag filter is part of the cross-project fetch key; the
+// project view's lives next to it in the same shared module. Both are written
+// by the footer's filter menu and read here for the `tag=` param.
+const globalActiveTag = globalTagFilter
 
 // ── Dropping a quote onto a row ─────────────────────────────────────────────
 // A quote dragged from a commit / task / issue / meeting can be dropped on the
@@ -400,13 +396,13 @@ const refreshing = ref(false) // a reload (loadSessions) is in flight
 const projectSentinel = ref(null)
 const PROJECT_PAGE_SIZE = 30
 // Tag filter. Single-select: '' means no filter. Sent to the server so the
-// returned set matches what the chips promise. The global view keeps its own
-// selection (in useCrossProjectSessions) so switching scope does not carry a
-// filter from one list to the other.
-const activeTag = ref('')
-const activeTagShown = computed(() => (props.globalScope ? globalActiveTag.value : activeTag.value))
-// Tags in use in the current project (with session counts), for the filter bar.
-const filterTags = ref([])
+// returned set matches what the filter menu promises. The two views keep
+// separate selections so switching scope does not carry a filter across; both
+// live in the shared module because the footer's filter control (a sibling of
+// this list) drives them.
+const activeTag = projectTagFilter
+// Tags in use in the displayed scope (with session counts), for the filter menu.
+const filterTags = tagFilterTags
 const listRef = ref(null)
 let reloadDebounce = null
 let removeEventHandler = null
@@ -811,16 +807,6 @@ async function loadFilterTags() {
   }
 }
 
-/** Apply/clear the tag filter from a chip click (single-select toggle). */
-function toggleTagFilter(name) {
-  if (props.globalScope) {
-    globalActiveTag.value = globalActiveTag.value === name ? '' : name
-    return
-  }
-  activeTag.value = activeTag.value === name ? '' : name
-  loadSessions()
-}
-
 function selectSession(sessionId, backend) {
   emit('select', sessionId, backend)
 }
@@ -1116,6 +1102,14 @@ watch(() => store.state.sessionListVersion, async () => {
 // The footer's sort menu changed: re-fetch from page 1 (the server owns the
 // order, so the old page's cursor is no longer valid).
 watch([() => sort.mode.value, () => sort.emptyLast.value], () => {
+  reload()
+})
+
+// The footer's tag filter menu changed the applied tag for THIS view: re-fetch
+// from page 1. (The global view's filter is part of the cross-project fetch
+// key, so useCrossProjectSessions reloads itself.)
+watch(activeTag, () => {
+  if (props.globalScope) return
   reload()
 })
 

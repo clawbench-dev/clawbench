@@ -8,6 +8,7 @@ import { LongPressDirective } from '@/directives/longPress'
 import { readWebFile } from '@/testUtils/readWebFile'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
+import { tagFilterTags, projectTagFilter, resetSessionTagFilterForTest } from '@/composables/useSessionTagFilter'
 
 // UI zoom factor driving toFixedCSS()/getZoomedViewport() in the component's
 // clamp math. Defaults to 1 (no zoom); individual tests raise it to prove the
@@ -3141,10 +3142,10 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
   })
-  describe('tag filter bar', () => {
-    // The filter bar fetches its own chip set via apiGet (global fetch) while
-    // the list uses fetch directly — route by URL so each call gets the right
-    // payload.
+  // The tag filter moved from a chip bar above the list into the footer's
+  // filter menu (SessionListFooter). These exercise the list's half of it: the
+  // in-use tag fetch, the `tag=` param, and clearing a dead filter.
+  describe('tag filter', () => {
     function routeFetch({ sessions = [], hasMore = false, tags = [] } = {}) {
       mockFetch.mockImplementation((url: string) => {
         if (String(url).includes('/api/ai/session/tags')) {
@@ -3154,16 +3155,11 @@ describe('SessionList', () => {
       })
     }
 
-    it('hides the filter bar when the project has no tags in use', async () => {
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
-      const wrapper = await mountList()
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
-      wrapper.unmount()
+    beforeEach(() => {
+      resetSessionTagFilterForTest()
     })
 
-    it('renders one chip per in-use tag and requests only in-use tags', async () => {
+    it('requests only in-use tags, with the count for each', async () => {
       routeFetch({
         sessions: [sessionsFixture().s1],
         tags: [{ name: 'bug', scope: 'project', count: 2 }, { name: 'urgent', scope: 'global', count: 1 }],
@@ -3172,46 +3168,33 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      const chips = wrapper.findAll('.session-tag-filter-chip')
-      expect(chips.length).toBe(2)
-      expect(chips[0].text()).toContain('bug')
-      // The unused-global case is excluded server-side; assert the client asks
-      // for that view rather than the full candidate list.
+      expect(tagFilterTags.value.map(t => t.name)).toEqual(['bug', 'urgent'])
       const tagCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/session/tags'))
       expect(String(tagCall![0])).toContain('inUse=1')
       wrapper.unmount()
     })
 
-    it('clicking a chip sends the tag to the server and marks it active', async () => {
+    it('has no filter bar above the list any more', async () => {
+      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('sends the applied tag to the server and refetches when it changes', async () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
       mockFetch.mockClear()
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
 
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
 
       const listCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/sessions'))
       expect(String(listCall![0])).toContain('tag=bug')
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
-      wrapper.unmount()
-    })
-
-    it('clicking the active chip again clears the filter', async () => {
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
-      const wrapper = await mountList()
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
-
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).not.toContain('active')
       wrapper.unmount()
     })
 
@@ -3220,59 +3203,39 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
+      expect(projectTagFilter.value).toBe('bug')
 
-      // The tag is deleted (or its last session dropped it): the bar would
-      // vanish, so the filter must not stay applied invisibly.
       routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
       await wrapper.vm.loadFilterTags()
       await flushPromises()
 
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
-      // And the list is no longer constrained by the dead tag.
-      mockFetch.mockClear()
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-      const listCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/sessions'))
-      expect(String(listCall![0])).not.toContain('tag=')
+      expect(tagFilterTags.value).toEqual([])
+      expect(projectTagFilter.value).toBe('')
       wrapper.unmount()
     })
 
     it('clears the filter when the project changes, even if the tag name exists there too', async () => {
-      // The new project deliberately also has a "bug" tag in use. Without the
-      // explicit clear in the projectRoot watcher, loadFilterTags would find the
-      // name present and keep the filter — carrying project A's selection into a
-      // different project, where it means nothing. (If the new project had no
-      // tags, the auto-clear would mask this and the test would pass either way.)
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
 
       mockStore.state.projectRoot = '/proj/other'
       routeFetch({ sessions: [], tags: [{ name: 'bug', scope: 'project', count: 4 }] })
       await nextTick()
       await flushPromises()
 
-      // The chip is still offered (the tag exists here) but must be INACTIVE.
-      const chip = wrapper.find('.session-tag-filter-chip')
-      expect(chip.exists()).toBe(true)
-      expect(chip.classes()).not.toContain('active')
+      // The tag is still offered (it exists here) but must be INACTIVE.
+      expect(tagFilterTags.value.some(t => t.name === 'bug')).toBe(true)
+      expect(projectTagFilter.value).toBe('')
       wrapper.unmount()
     })
 
-
     it('re-fetches the list after the applied tag disappears (no dead filter)', async () => {
-      // Regression: the chip set and the list are refreshed by the same watcher,
-      // but the list request captures activeTag synchronously. If the tag is
-      // cleared AFTER that request is issued, the list stays filtered by a tag
-      // whose chip is already gone — the user cannot clear it from the UI.
       const route = (sessions: any[], tags: any[]) => {
         mockFetch.mockImplementation((url: string) => {
           if (String(url).includes('/api/ai/session/tags')) {
@@ -3291,7 +3254,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
       expect(wrapper.vm.sessions.length).toBe(1)
 
@@ -3302,16 +3265,13 @@ describe('SessionList', () => {
       await flushPromises()
       await flushPromises()
 
-      // Bar is gone AND the list is no longer constrained by the dead tag.
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
+      // Filter is gone AND the list is no longer constrained by the dead tag.
+      expect(projectTagFilter.value).toBe('')
       expect(wrapper.vm.sessions.length).toBe(2)
       wrapper.unmount()
     })
 
-    it('keeps chips and filter when the tag fetch fails', async () => {
-      // A transient API failure must not be read as "this project has no tags":
-      // that would hide the bar and silently drop the user's filter, with no way
-      // to restore it.
+    it('keeps the tag list and filter when the tag fetch fails', async () => {
       let failTags = false
       mockFetch.mockImplementation((url: string) => {
         if (String(url).includes('/api/ai/session/tags')) {
@@ -3328,32 +3288,25 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
 
       failTags = true
       await wrapper.vm.loadFilterTags()
       await flushPromises()
 
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
+      expect(tagFilterTags.value.some(t => t.name === 'bug')).toBe(true)
+      expect(projectTagFilter.value).toBe('bug')
       wrapper.unmount()
     })
 
-    it('shows the filter bar in the global view, asking for cross-project tags', async () => {
+    it('asks for cross-project tags in the global view', async () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList({ globalScope: true })
       await wrapper.vm.loadSessions()
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
       const tagCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/session/tags'))
       expect(String(tagCall![0])).toContain('scope=global')
-      // Clicking a chip sets the global list's tag filter (which refetches the
-      // global list with tag=).
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
-      expect(mockCrossState.activeTag.value).toBe('bug')
       wrapper.unmount()
     })
   })

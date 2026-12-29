@@ -69,7 +69,7 @@ export function useSessionRowActions(options: SessionRowActionOptions) {
   })
 
   const moveDialog = reactive({ open: false, sessionId: '', currentPath: '', projectPath: '' })
-  const tagDialog = reactive({ open: false, sessionId: '', projectPath: '', initialTags: [] as string[] })
+  const tagDialog = reactive({ open: false, sessionId: '', projectPath: '', initialTags: [] as string[], sessionTitle: '' })
   const shareDialog = reactive({ open: false, sessionId: '', projectPath: '' })
 
   function findSession(sessionId: string): RowSession | undefined {
@@ -183,6 +183,7 @@ export function useSessionRowActions(options: SessionRowActionOptions) {
     tagDialog.sessionId = sessionId
     tagDialog.projectPath = projectPathOf(session)
     tagDialog.initialTags = (session.tags || []).map(tag => tag.name)
+    tagDialog.sessionTitle = session.title || ''
     tagDialog.open = true
   }
 

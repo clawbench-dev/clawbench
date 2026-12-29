@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置标签弹层 · 交互重做（示意）</title>
+<style>
+  :root { --dp: 1px; --dur: .15s; }
+  [data-theme="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-hover: #1f2630;
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent-color: #58a6ff;
+    --accent-soft: rgba(88,166,255,.14);
+    --border-color: #30363d;
+    --danger: #f85149;
+    --danger-soft: rgba(248,81,73,.12);
+    --tag-violet: #b299fb;
+    --tag-pink: #f57dbc;
+    --tag-orange: #fb923c;
+    --tag-emerald: #34d399;
+    --tag-amber: #fbbf24;
+    --tag-cyan: #22d3ee;
+    --check-on: #111;
+  }
+  [data-theme="light"] {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f6f8fa;
+    --bg-tertiary: #eaeef2;
+    --bg-hover: #f0f3f6;
+    --text-primary: #1f2328;
+    --text-secondary: #59636e;
+    --text-muted: #818b98;
+    --accent-color: #0969da;
+    --accent-soft: rgba(9,105,218,.10);
+    --border-color: #d0d7de;
+    --danger: #cf222e;
+    --danger-soft: rgba(207,34,46,.10);
+    --tag-violet: #6222f3;
+    --tag-pink: #ad125f;
+    --tag-orange: #994104;
+    --tag-emerald: #096848;
+    --tag-amber: #805205;
+    --tag-cyan: #036475;
+    --check-on: #fff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    font-size: 14px; line-height: 1.55;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  h1 { font-size: 19px; margin: 0; }
+  .topbar .spacer { flex: 1; }
+  .topbar button {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .topbar button:hover { background: var(--bg-hover); }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  h2 { font-size: 13px; margin: 28px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 10px 0 0; padding-left: 2px; }
+  .note b { color: var(--text-primary); font-weight: 600; }
+  .row { display: flex; gap: 26px; align-items: flex-start; flex-wrap: wrap; }
+
+  /* ══════════ 改动要点 ══════════ */
+  .points { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .points { grid-template-columns: 1fr; } }
+  .pcard {
+    border: 1px solid var(--border-color); border-radius: 10px;
+    background: var(--bg-secondary); padding: 10px 14px 12px;
+  }
+  .pcard h3 { margin: 0 0 6px; font-size: 12.5px; color: var(--text-muted); font-weight: 600; }
+  .pcard ul { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--text-secondary); }
+  .pcard li { margin: 3px 0; }
+  .pcard li b { color: var(--text-primary); font-weight: 600; }
+
+  /* ══════════ 选择器本体（桌面卡片 / 手机抽屉 共用） ══════════ */
+  .pk { display: flex; flex-direction: column; min-height: 0; }
+
+  .pk-head { display: flex; align-items: flex-start; gap: 8px; padding: 14px 12px 10px 16px; }
+  .pk-titles { flex: 1; min-width: 0; }
+  .pk-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .pk-sub {
+    display: block; margin-top: 2px;
+    font-size: 12px; color: var(--text-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pk-x {
+    flex-shrink: 0; width: 28px; height: 28px; padding: 0; margin-top: -2px;
+    border: none; border-radius: 7px; background: transparent;
+    color: var(--text-secondary); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .pk-x:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  /* 内容区左右各 8px 内边距 + 行内 8px = 文字与标题同一条 16px 竖线。
+     flex column + gap：每一项之间留 3px，别粘成一整块。 */
+  .pk-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 3px; }
+
+  .pk-add { padding: 0 0 5px; }
+  .pk-add-field { position: relative; display: flex; align-items: center; }
+  .pk-add-plus {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--text-muted); pointer-events: none; display: inline-flex;
+  }
+  .pk-add-input {
+    width: 100%; height: 34px; padding: 0 10px 0 32px;
+    border: 1px solid var(--border-color); border-radius: 8px;
+    background: var(--bg-primary); color: var(--text-primary);
+    font: inherit; font-size: 13px; outline: none;
+  }
+  .pk-add-input:focus { border-color: var(--accent-color); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .pk-add-input::placeholder { color: var(--text-muted); }
+  .pk-add-opts { display: none; align-items: center; gap: 8px; padding: 8px 0 0; }
+  .pk-add.typing .pk-add-opts { display: flex; }
+  .pk-seg { display: inline-grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text-primary) 9%, transparent); }
+  .pk-seg button {
+    border: none; background: transparent; color: var(--text-secondary);
+    font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .pk-seg button.on { background: var(--bg-primary); color: var(--accent-color); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .pk-add-hint { font-size: 11.5px; color: var(--text-muted); }
+
+  /* 标签行：整行就是开关，删除按钮常驻在最右 */
+  .tk-row {
+    display: flex; align-items: center; gap: 10px;
+    height: 38px; padding: 0 4px 0 8px; border-radius: 8px; cursor: pointer;
+    user-select: none; -webkit-tap-highlight-color: transparent;
+    transition: background var(--dur);
+  }
+  .tk-row:hover { background: var(--bg-hover); }
+  .tk-row.sel { background: color-mix(in srgb, var(--tc) 11%, transparent); }
+  .tk-check {
+    flex-shrink: 0; width: 18px; height: 18px; border-radius: 6px;
+    border: 1.5px solid var(--border-color);
+    display: inline-flex; align-items: center; justify-content: center;
+    color: transparent; transition: background var(--dur), border-color var(--dur), color var(--dur);
+  }
+  .tk-row.sel .tk-check { background: var(--tc); border-color: var(--tc); color: var(--check-on); }
+  .tk-name {
+    min-width: 0; font-size: 13.5px; color: var(--text-secondary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tk-row.sel .tk-name { color: var(--text-primary); font-weight: 500; }
+  /* 全局级标签才带一枚「全局」胶囊（只读标记，不可点）；项目级是默认，不标。
+     作用域在新建时选一次，建好后不再改。 */
+  .tk-scope {
+    flex-shrink: 0; font-size: 10.5px; line-height: 1; padding: 3px 5px; border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--accent-color) 45%, transparent);
+    color: var(--accent-color); background: var(--accent-soft); white-space: nowrap;
+  }
+  .tk-count { margin-left: auto; flex-shrink: 0; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+  .tk-del {
+    flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
+    background: transparent; color: var(--text-muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .tk-del:hover { color: var(--danger); background: var(--danger-soft); }
+
+  /* 行内确认：点了垃圾桶就地变成一句话，不弹二级窗 */
+  .tk-confirm {
+    display: flex; align-items: center; gap: 8px;
+    height: 38px; padding: 0 4px 0 10px; border-radius: 8px;
+    background: var(--danger-soft);
+    font-size: 12px; color: var(--text-primary);
+  }
+  .tk-confirm .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tk-confirm button {
+    flex-shrink: 0; border: 1px solid var(--border-color); background: var(--bg-secondary);
+    color: var(--text-primary); border-radius: 6px; padding: 3px 9px;
+    font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .tk-confirm button.danger { border-color: transparent; background: var(--danger); color: #fff; }
+
+  .tk-empty { font-size: 12.5px; color: var(--text-muted); padding: 12px 8px; }
+
+  .pk-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 16px 12px; border-top: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+  }
+  .pk-foot .saved { font-size: 12px; color: var(--text-muted); }
+  .pk-done {
+    border: 1px solid var(--accent-color); background: var(--accent-color); color: #fff;
+    border-radius: 8px; padding: 6px 18px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  .pk-done:hover { opacity: .9; }
+
+  /* ══════════ 桌面：居中卡片 ══════════ */
+  .card-shell {
+    width: 420px; max-width: 100%;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.35);
+    overflow: hidden;
+  }
+  .card-shell .pk-body { max-height: 320px; }
+
+  /* ══════════ 移动端：底部抽屉 ══════════ */
+  .phone {
+    width: 375px; height: 640px; border-radius: 26px;
+    border: 1px solid var(--border-color); overflow: hidden; position: relative;
+    background: var(--bg-primary);
+  }
+  .phone-bg { position: absolute; inset: 0; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .phone-bg .fake {
+    height: 46px; border-radius: 10px; background: var(--bg-secondary); border: 1px solid var(--border-color);
+    display: flex; align-items: center; padding: 0 12px; font-size: 12.5px; color: var(--text-secondary);
+  }
+  .phone-open {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+    border: 1px solid var(--accent-color); background: var(--accent-color); color: #fff;
+    border-radius: 999px; padding: 8px 20px; font: inherit; font-size: 13px; cursor: pointer; z-index: 2;
+    transition: opacity var(--dur);
+  }
+  .phone .mask {
+    position: absolute; inset: 0; background: rgba(0,0,0,.5);
+    opacity: 0; pointer-events: none; transition: opacity var(--dur);
+  }
+  .phone.open .mask { opacity: 1; pointer-events: auto; }
+  .phone.open .phone-open { opacity: 0; pointer-events: none; }
+  .phone .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: var(--bg-secondary);
+    border-top-left-radius: 16px; border-top-right-radius: 16px;
+    transform: translateY(102%); transition: transform .22s ease;
+    display: flex; flex-direction: column;
+    max-height: 82%;
+    box-shadow: 0 -10px 30px rgba(0,0,0,.35);
+  }
+  .phone.open .sheet { transform: translateY(0); }
+  .sheet-handle { width: 36px; height: 4px; border-radius: 999px; background: var(--border-color); margin: 8px auto 0; flex-shrink: 0; }
+  .phone .sheet .pk-body { max-height: 300px; }
+
+  .tag-violet { --tc: var(--tag-violet); }
+  .tag-pink { --tc: var(--tag-pink); }
+  .tag-orange { --tc: var(--tag-orange); }
+  .tag-emerald { --tc: var(--tag-emerald); }
+  .tag-amber { --tc: var(--tag-amber); }
+  .tag-cyan { --tc: var(--tag-cyan); }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>「设置标签」弹层 · 交互重做</h1>
+    <span class="spacer"></span>
+    <button id="themeBtn">切换浅色</button>
+  </div>
+  <p class="sub">一个会话的标签：选谁、新建、删定义，三件事拆开。桌面居中卡片，移动端底部抽屉（就是现有 BottomSheet 组件，窄屏抽屉、宽屏卡片自动切换）。</p>
+
+  <h2>为什么改</h2>
+  <div class="points">
+    <div class="pcard">
+      <h3>现在的毛病</h3>
+      <ul>
+        <li>每个标签上挂一个垃圾桶，一屏 6 个删除按钮；删的还是<b>标签本身</b>（所有会话一起丢），和「这条会话不要这个标签」长得一样。</li>
+        <li>新建区三件套挤一行：输入框 + 作用域胶囊 + 创建按钮，手机上压扁了。</li>
+        <li>取消 / 确定 两步走；输入框里打了字没点「创建」就按确定，会悄悄存进去。</li>
+        <li>手机上用居中模态框，上面的标签手指够不到。</li>
+      </ul>
+    </div>
+    <div class="pcard">
+      <h3>改成这样</h3>
+      <ul>
+        <li><b>一行一个标签，整行就是开关</b>：点哪都切换，选中态是勾 + 淡底。</li>
+        <li><b>新建融进列表顶部</b>：打字 → 回车就建好并自动选中；作用域只在打字后出现。</li>
+        <li><b>点完就存</b>：不用再点确定，底部只剩一个「完成」。</li>
+        <li><b>删除常驻在每行最右</b>：点了就地变成一句确认，不弹二级窗。</li>
+        <li><b>标题下带会话名</b>：知道自己在给哪条会话打标签。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>桌面（居中卡片）</h2>
+  <div class="row">
+    <div class="card-shell" id="desktopPicker"></div>
+  </div>
+  <p class="note">点任意一行切换选中；点行尾垃圾桶就地确认删除；顶部输入名字回车新建（新建时可选项目级 / 全局级）。</p>
+
+  <h2>移动端（底部抽屉）</h2>
+  <div class="row">
+    <div class="phone open" id="phone">
+      <div class="phone-bg">
+        <div class="fake">ClawBench Agent · 工作流绘画支持节点绘画搜索</div>
+        <div class="fake">确认 clawbench#883 是否已实现</div>
+        <div class="fake">企业级自动配置同步与登录方案</div>
+        <div class="fake">新会话 1</div>
+      </div>
+      <button class="phone-open" data-act="open-phone">设置标签</button>
+      <div class="mask" data-act="close-phone"></div>
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div id="mobilePicker"></div>
+      </div>
+    </div>
+    <div style="flex:1; min-width:260px">
+      <p class="note" style="margin-top:0">
+        <b>同一套内容，两种壳。</b>手机从底边升起、带拖拽手柄，点遮罩或「完成」收起；桌面上是居中卡片、右上角有 ×。<br><br>
+        选中即保存，关掉就是保存完了；底部只留一个「完成」用来退出。
+      </p>
+    </div>
+  </div>
+</main>
+
+<script>
+const TAGS = [
+  { name: 'ss',   scope: 'project', count: 3,  color: 'violet'  },
+  { name: '自动', scope: 'project', count: 12, color: 'pink'    },
+  { name: '钉钉', scope: 'project', count: 1,  color: 'orange'  },
+  { name: 'bug',  scope: 'global',  count: 8,  color: 'emerald' },
+  { name: '待确认', scope: 'project', count: 5, color: 'amber'   },
+  { name: '前端', scope: 'global',  count: 2,  color: 'cyan'    },
+];
+
+const CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+const X_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+class TagPicker {
+  constructor(root, opts) {
+    this.root = root;
+    this.closeBtn = !!opts.closeBtn;
+    this.tags = TAGS.map(t => ({ ...t }));
+    this.selected = new Set(opts.selected || ['ss', '自动']);
+    this.confirmDel = '';
+    this.draft = '';
+    this.draftScope = 'project';
+    this.typing = false;
+    this.savedAt = 0;
+    this.render();
+    root.addEventListener('click', e => this.onClick(e));
+    root.addEventListener('input', e => {
+      if (e.target.matches('.pk-add-input')) {
+        this.draft = e.target.value;
+        this.typing = this.draft.trim().length > 0;
+        this.render({ keepFocus: true });
+      }
+    });
+    root.addEventListener('keydown', e => {
+      if (e.target.matches('.pk-add-input') && e.key === 'Enter') { e.preventDefault(); this.addDraft(); }
+    });
+  }
+
+  has(name) { return this.tags.some(t => t.name === name); }
+
+  addDraft() {
+    const name = this.draft.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!name) return;
+    if (!this.has(name)) {
+      this.tags.push({ name, scope: this.draftScope, count: 0, color: 'emerald' });
+    }
+    this.selected.add(name);
+    this.draft = '';
+    this.typing = false;
+    this.savedAt = Date.now();
+    this.render();
+  }
+
+  onClick(e) {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act;
+    if (act === 'toggle') {
+      const name = el.dataset.name;
+      if (this.selected.has(name)) this.selected.delete(name); else this.selected.add(name);
+      this.savedAt = Date.now();
+      this.render();
+    } else if (act === 'ask-del') {
+      this.confirmDel = el.dataset.name; this.render();
+    } else if (act === 'cancel-del') {
+      this.confirmDel = ''; this.render();
+    } else if (act === 'del') {
+      const name = el.dataset.name;
+      this.tags = this.tags.filter(t => t.name !== name);
+      this.selected.delete(name);
+      this.confirmDel = ''; this.render();
+    } else if (act === 'scope') {
+      this.draftScope = el.dataset.scope; this.render({ keepFocus: true });
+    } else if (act === 'done' || act === 'close-phone') {
+      this.root.closest('.phone')?.classList.remove('open');
+    }
+  }
+
+  rowHtml(t) {
+    if (this.confirmDel === t.name) {
+      return `<div class="tk-confirm">
+        <span class="txt">删除「${esc(t.name)}」？会从所有会话里移除</span>
+        <button data-act="cancel-del">取消</button>
+        <button class="danger" data-act="del" data-name="${esc(t.name)}">删除</button>
+      </div>`;
+    }
+    const sel = this.selected.has(t.name);
+    return `<div class="tk-row tag-${t.color} ${sel ? 'sel' : ''}" data-act="toggle" data-name="${esc(t.name)}" role="checkbox" aria-checked="${sel}">
+      <span class="tk-check">${CHECK_SVG}</span>
+      <span class="tk-name">${esc(t.name)}</span>
+      ${t.scope === 'global' ? '<span class="tk-scope">全局</span>' : ''}
+      <span class="tk-count">${t.count} 条</span>
+      <button class="tk-del" data-act="ask-del" data-name="${esc(t.name)}" title="删除标签" aria-label="删除标签">${TRASH_SVG}</button>
+    </div>`;
+  }
+
+  render(opts = {}) {
+    const saved = this.savedAt && (Date.now() - this.savedAt < 1600);
+    this.root.innerHTML = `
+      <div class="pk">
+        <div class="pk-head">
+          <div class="pk-titles">
+            <div class="pk-title">设置标签</div>
+            <span class="pk-sub">ClawBench Agent · 工作流绘画支持节点绘画搜索</span>
+          </div>
+          ${this.closeBtn ? `<button class="pk-x" data-act="done" title="关闭" aria-label="关闭">${X_SVG}</button>` : ''}
+        </div>
+        <div class="pk-body">
+          <div class="pk-add ${this.typing ? 'typing' : ''}">
+            <div class="pk-add-field">
+              <span class="pk-add-plus">${PLUS_SVG}</span>
+              <input class="pk-add-input" type="text" maxlength="32" placeholder="新建标签，回车确认" value="${esc(this.draft)}">
+            </div>
+            <div class="pk-add-opts">
+              <div class="pk-seg">
+                <button class="${this.draftScope === 'project' ? 'on' : ''}" data-act="scope" data-scope="project">项目级</button>
+                <button class="${this.draftScope === 'global' ? 'on' : ''}" data-act="scope" data-scope="global">全局级</button>
+              </div>
+              <span class="pk-add-hint">${this.draftScope === 'global' ? '所有项目都能用' : '只有当前项目能用'}</span>
+            </div>
+          </div>
+          ${this.tags.length === 0
+            ? '<div class="tk-empty">还没有标签，在上面输入名字回车就能建一个</div>'
+            : this.tags.map(t => this.rowHtml(t)).join('')}
+        </div>
+        <div class="pk-foot">
+          <span class="saved">${saved ? '已保存' : `已选 ${this.selected.size} 个`}</span>
+          <button class="pk-done" data-act="done">完成</button>
+        </div>
+      </div>`;
+    if (opts.keepFocus) {
+      const inp = this.root.querySelector('.pk-add-input');
+      inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }
+}
+
+new TagPicker(document.getElementById('desktopPicker'), { selected: ['ss', '自动'], closeBtn: true });
+new TagPicker(document.getElementById('mobilePicker'), { selected: ['ss', '自动'] });
+
+document.getElementById('phone').addEventListener('click', e => {
+  if (e.target.closest('[data-act="open-phone"]')) document.getElementById('phone').classList.add('open');
+});
+
+document.getElementById('themeBtn').addEventListener('click', () => {
+  const html = document.documentElement;
+  const dark = html.dataset.theme === 'dark';
+  html.dataset.theme = dark ? 'light' : 'dark';
+  document.getElementById('themeBtn').textContent = dark ? '切换深色' : '切换浅色';
+});
+</script>
+</body>
+</html>

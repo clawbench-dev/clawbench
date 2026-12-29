@@ -4,6 +4,69 @@
       :model-value="modelValue"
       @update:model-value="$emit('update:modelValue', $event)"
     />
+    <!-- Tag filter: only exists while the displayed scope has tags in use.
+         It replaced the chip bar that used to sit above the list and cost
+         vertical space on every screen. -->
+    <button
+      v-if="tags.length > 0"
+      ref="filterBtnRef"
+      type="button"
+      class="session-sort-btn session-filter-btn"
+      :class="{ 'is-open': filterOpen, 'is-active': !!activeTag }"
+      :title="activeTag ? t('sessionTags.filterTitle') + ' · ' + activeTag : t('sessionTags.filterTitle')"
+      :aria-label="t('sessionTags.filterTitle')"
+      :aria-expanded="filterOpen"
+      data-role="session-tag-filter-btn"
+      @click.stop="toggleFilterMenu"
+    >
+      <Filter :size="14" />
+      <span class="session-sort-btn-label">{{ activeTag || t('sessionTags.filterButton') }}</span>
+      <ChevronDown :size="11" class="session-sort-btn-chev" />
+    </button>
+
+    <PopupMenu
+      :show="filterOpen"
+      :target-element="filterBtnRef"
+      :menu-items-count="tags.length + 1"
+      :max-width="220"
+      :scrollbar-lane="false"
+      anchor="right"
+      @update:show="filterOpen = $event"
+    >
+      <div class="session-sort-menu" role="menu">
+        <div class="session-sort-menu-head">{{ t('sessionTags.filterTitle') }}</div>
+        <button
+          v-for="tag in tags"
+          :key="tag.name"
+          type="button"
+          class="session-sort-menu-item"
+          :class="{ active: activeTag === tag.name }"
+          role="menuitemradio"
+          :aria-checked="activeTag === tag.name"
+          :data-tag-filter="tag.name"
+          @click.stop="chooseTag(tag.name)"
+        >
+          <span class="session-sort-menu-check" aria-hidden="true">
+            <Check v-if="activeTag === tag.name" :size="14" />
+          </span>
+          <span class="session-sort-menu-text">{{ tag.name }}</span>
+          <span v-if="tag.count > 0" class="session-sort-menu-desc">{{ tag.count }}</span>
+        </button>
+        <template v-if="activeTag">
+          <div class="session-sort-menu-divider" />
+          <button
+            type="button"
+            class="session-sort-menu-item"
+            role="menuitem"
+            data-tag-filter-clear
+            @click.stop="chooseTag('')"
+          >
+            <span class="session-sort-menu-check" aria-hidden="true" />
+            <span class="session-sort-menu-text">{{ t('sessionTags.filterClear') }}</span>
+          </button>
+        </template>
+      </div>
+    </PopupMenu>
     <button
       ref="sortBtnRef"
       type="button"
@@ -71,12 +134,13 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpDown, Check, ChevronDown } from 'lucide-vue-next'
+import { ArrowUpDown, Check, ChevronDown, Filter } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
 import { useSessionSort, setSessionSortMode, setEmptyLast } from '@/composables/useSessionSort'
+import { tagFilterTags, projectTagFilter, globalTagFilter } from '@/composables/useSessionTagFilter'
 
-defineProps({
+const props = defineProps({
   /** 'project' | 'global' — passed through to the scope switch. */
   modelValue: { type: String, default: 'project' },
 })
@@ -86,6 +150,25 @@ const { t } = useI18n()
 const sort = useSessionSort()
 const menuOpen = ref(false)
 const sortBtnRef = ref(null)
+const filterOpen = ref(false)
+const filterBtnRef = ref(null)
+
+// The in-use tags of the displayed scope, and the filter applied in that
+// scope (the two views keep separate selections — see useSessionTagFilter).
+const tags = tagFilterTags
+const activeTag = computed(() => (props.modelValue === 'global' ? globalTagFilter.value : projectTagFilter.value))
+
+function toggleFilterMenu() {
+  filterOpen.value = !filterOpen.value
+}
+
+/** Single-select toggle: picking the active tag again clears the filter. */
+function chooseTag(name) {
+  const next = activeTag.value === name ? '' : name
+  if (props.modelValue === 'global') globalTagFilter.value = next
+  else projectTagFilter.value = next
+  filterOpen.value = false
+}
 
 const modeOptions = computed(() => [
   { value: 'recent', label: t('session.sortRecent'), desc: t('session.sortRecentDesc') },
@@ -157,6 +240,14 @@ function toggleEmptyLast() {
 .session-sort-btn.is-open {
   color: var(--accent-color, #4a90d9);
   background: var(--bg-active, rgba(0, 0, 0, 0.08));
+}
+/* A tag filter is applied: the button states it so the list does not look
+   mysteriously short. */
+.session-filter-btn.is-active {
+  color: var(--accent-color, #4a90d9);
+}
+.session-filter-btn.is-active .session-sort-btn-label {
+  font-weight: var(--font-weight-medium);
 }
 .session-sort-btn-label {
   max-width: calc(72 * var(--dp));

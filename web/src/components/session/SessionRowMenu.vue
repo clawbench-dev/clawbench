@@ -71,6 +71,7 @@
     :session-id="actions.tagDialog.sessionId"
     :project-path="actions.tagDialog.projectPath"
     :initial-tags="actions.tagDialog.initialTags"
+    :session-title="actions.tagDialog.sessionTitle"
     @close="actions.tagDialog.open = false"
   />
   <SessionShareDialog

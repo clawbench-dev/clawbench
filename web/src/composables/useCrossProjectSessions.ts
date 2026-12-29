@@ -12,7 +12,7 @@
  * subscriptions live at module top level so component unmounts never detach
  * them. Paging state itself comes from the shared usePagedSessionList.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
 import { baseName, normalizeSlashes } from '@/utils/path.ts'
@@ -20,6 +20,7 @@ import { middleEllipsis } from '@/utils/completionMatch.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { usePagedSessionList } from '@/composables/usePagedSessionList'
 import { useSessionSort } from '@/composables/useSessionSort'
+import { globalTagFilter } from '@/composables/useSessionTagFilter'
 
 const TAG = 'CrossProjectSessions'
 const DISPLAY_PATH_MAX_LEN = 32
@@ -104,9 +105,9 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
 }
 
 const sort = useSessionSort()
-// Tag filter shared with the global filter bar ('' = no filter). Part of the
-// fetch key so changing it re-fetches from page 1.
-const activeTag = ref('')
+// Tag filter shared with the footer's filter control ('' = no filter). Part of
+// the fetch key so changing it re-fetches from page 1.
+const activeTag = globalTagFilter
 
 const pager = usePagedSessionList<CrossProjectSession>({
   fetchPage: async (cursor) => {

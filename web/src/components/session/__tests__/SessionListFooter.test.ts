@@ -14,6 +14,7 @@ vi.mock('@/composables/useSettingsConfig', () => ({
 }))
 
 import SessionListFooter from '@/components/session/SessionListFooter.vue'
+import { tagFilterTags, projectTagFilter, globalTagFilter, resetSessionTagFilterForTest } from '@/composables/useSessionTagFilter'
 
 function mountFooter(props: Record<string, unknown> = {}) {
   return mount(SessionListFooter, { props: { modelValue: 'global', ...props }, attachTo: document.body })
@@ -24,6 +25,7 @@ describe('SessionListFooter', () => {
     vi.clearAllMocks()
     localConfig.sessionSortMode = 'recent'
     localConfig.sessionSortEmptyLast = true
+    resetSessionTagFilterForTest()
     document.body.innerHTML = ''
   })
 
@@ -70,5 +72,91 @@ describe('SessionListFooter', () => {
     ;(document.querySelector('[data-sort-mode="empty-last"]') as HTMLElement).click()
     expect(setLocalConfigMock).toHaveBeenCalledWith('sessionSortEmptyLast', false)
     wrapper.unmount()
+  })
+
+  describe('tag filter button', () => {
+    it('is hidden while the scope has no tags in use', () => {
+      const wrapper = mountFooter()
+      expect(wrapper.find('[data-role="session-tag-filter-btn"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('appears next to the sort button once there are tags in use', () => {
+      tagFilterTags.value = [{ name: 'bug', scope: 'project', count: 2 }]
+      const wrapper = mountFooter()
+      const filter = wrapper.find('[data-role="session-tag-filter-btn"]')
+      expect(filter.exists()).toBe(true)
+      // Same utility-button look as the sort button beside it.
+      expect(filter.classes()).toContain('session-sort-btn')
+      wrapper.unmount()
+    })
+
+    it('opens a menu listing the in-use tags with their counts', async () => {
+      tagFilterTags.value = [
+        { name: 'bug', scope: 'project', count: 2 },
+        { name: 'urgent', scope: 'global', count: 1 },
+      ]
+      const wrapper = mountFooter()
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+
+      const items = document.querySelectorAll('[data-tag-filter]')
+      expect(items.length).toBe(2)
+      expect(items[0].textContent).toContain('bug')
+      expect(items[0].textContent).toContain('2')
+      expect(items[0].getAttribute('aria-checked')).toBe('false')
+      wrapper.unmount()
+    })
+
+    it('picks a tag for the current scope only, and toggles it off on a second pick', async () => {
+      tagFilterTags.value = [{ name: 'bug', scope: 'project', count: 1 }]
+      const wrapper = mountFooter({ modelValue: 'project' })
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+      ;(document.querySelector('[data-tag-filter="bug"]') as HTMLElement).click()
+      expect(projectTagFilter.value).toBe('bug')
+      expect(globalTagFilter.value).toBe('')
+      await nextTick()
+
+      // The applied tag is marked, and the button names it.
+      expect(wrapper.find('[data-role="session-tag-filter-btn"]').classes()).toContain('is-active')
+      expect(wrapper.find('[data-role="session-tag-filter-btn"]').text()).toContain('bug')
+
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+      ;(document.querySelector('[data-tag-filter="bug"]') as HTMLElement).click()
+      expect(projectTagFilter.value).toBe('')
+      wrapper.unmount()
+    })
+
+    it('offers a clear entry only while a filter is applied', async () => {
+      tagFilterTags.value = [{ name: 'bug', scope: 'project', count: 1 }]
+      const wrapper = mountFooter({ modelValue: 'project' })
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+      expect(document.querySelector('[data-tag-filter-clear]')).toBeNull()
+      wrapper.unmount()
+
+      projectTagFilter.value = 'bug'
+      const filtered = mountFooter({ modelValue: 'project' })
+      await filtered.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+      const clear = document.querySelector('[data-tag-filter-clear]') as HTMLElement
+      expect(clear).not.toBeNull()
+      clear.click()
+      expect(projectTagFilter.value).toBe('')
+      filtered.unmount()
+    })
+
+    it('reads and writes the global selection in the global view', async () => {
+      tagFilterTags.value = [{ name: 'urgent', scope: 'global', count: 1 }]
+      globalTagFilter.value = 'urgent'
+      const wrapper = mountFooter({ modelValue: 'global' })
+      expect(wrapper.find('[data-role="session-tag-filter-btn"]').text()).toContain('urgent')
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+      expect(document.querySelector('[data-tag-filter="urgent"]')?.getAttribute('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
   })
 })
