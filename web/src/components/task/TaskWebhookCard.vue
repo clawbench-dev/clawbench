@@ -13,7 +13,7 @@
       <span>{{ t('task.webhook.pausedNote') }}</span>
     </div>
 
-    <div class="overview-row">
+    <div class="overview-row webhook-url-row">
       <div class="overview-label">{{ t('task.webhook.url') }}</div>
       <div class="overview-value">
         <!-- Every address the server is reachable on (same widget the share
@@ -67,6 +67,20 @@ watch(
 </script>
 
 <style scoped>
+/* The URL row: the address field must take all the width the label leaves
+   over, otherwise the shared `.overview-row` (justify-content: space-between,
+   value sized to its content) leaves a dead gap between label and field. The
+   label also sits at the top rather than centred, so it stays put when the
+   "show all addresses" list expands below the field. */
+.webhook-url-row {
+  align-items: flex-start;
+}
+.webhook-url-row .overview-value {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
 .webhook-card-hint {
   font-size: var(--font-size-xs, 11px);
   line-height: 1.6;
