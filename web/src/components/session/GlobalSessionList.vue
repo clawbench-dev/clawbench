@@ -14,7 +14,12 @@
         v-for="(session, index) in sessions"
         :key="session.projectPath + '\u0000' + session.id"
         class="global-session-row"
+        :class="{ 'is-running': isRunning(session) }"
       >
+        <!-- Same bottom-edge comet as the project list (v-running-sweep). -->
+        <span v-if="isRunning(session)" class="global-session-running-line">
+          <i v-running-sweep class="global-session-running-band"></i>
+        </span>
         <button
           type="button"
           class="global-session-item"
@@ -28,27 +33,9 @@
           :data-project-path="session.projectPath"
           @click="select(session)"
         >
-          <span class="global-session-status">
-            <span v-if="isRunning(session)" class="global-session-spin" aria-hidden="true"></span>
-            <span
-              v-else-if="session.pendingCard"
-              class="global-session-dot is-pending"
-              :title="t('session.statusPending')"
-              role="img"
-            ></span>
-            <span
-              v-else-if="session.unreadCount > 0"
-              class="global-session-dot is-unread"
-              :title="t('session.statusUnread')"
-              role="img"
-            ></span>
-            <span v-else class="global-session-dot is-idle" aria-hidden="true"></span>
-          </span>
           <span class="global-session-main">
             <span class="global-session-title-line">
               <span class="global-session-title">{{ session.title }}</span>
-              <span v-if="session.unreadCount > 0" class="global-session-badge">{{ session.unreadCount }}</span>
-              <span v-if="session.pendingCard" class="global-session-badge is-pending">{{ t('session.statusPending') }}</span>
             </span>
             <span class="global-session-meta">
               <span v-if="session.sessionType === 'group'" class="global-session-agent">
@@ -76,6 +63,19 @@
               <Folder :size="11" />
               {{ session.projectName }}
             </span>
+          </span>
+          <!-- Right-hand status slot, same language as the project list:
+               pending shield / unread dot. Running rows render nothing here
+               (the bottom-edge comet carries progress). -->
+          <span
+            v-if="sessionStatus(session)"
+            class="global-session-status"
+            :class="`is-${sessionStatus(session)}`"
+            :title="t(sessionStatus(session) === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
+            :aria-label="t(sessionStatus(session) === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
+            role="img"
+          >
+            <ShieldAlert v-if="sessionStatus(session) === 'pending'" :size="14" />
           </span>
         </button>
         <button
@@ -118,8 +118,9 @@
 
 <script setup>
 import { ref, reactive, watch, nextTick } from 'vue'
+import { RunningSweepDirective } from '@/directives/runningSweep'
 import { useI18n } from 'vue-i18n'
-import { Folder, Users, MoreVertical, Archive, Trash2 } from 'lucide-vue-next'
+import { Folder, Users, MoreVertical, Archive, Trash2, ShieldAlert } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
@@ -143,6 +144,8 @@ const props = defineProps({
   runningSessionIds: { type: Set, default: () => new Set() },
   isActive: { type: Boolean, default: true },
 })
+
+const vRunningSweep = RunningSweepDirective
 
 const emit = defineEmits(['select'])
 const { t } = useI18n()
@@ -168,6 +171,12 @@ function agentBackend(session) {
 
 function agentAvatar(session) {
   return getAgentAvatar(session?.agentId) || session?.agentAvatar || ''
+}
+
+function sessionStatus(session) {
+  if (session?.pendingCard) return 'pending'
+  if ((session?.unreadCount ?? 0) > 0) return 'unread'
+  return ''
 }
 
 function modelLabel(session) {
@@ -332,9 +341,11 @@ async function destroyFromMenu() {
   padding: var(--space-2) 0 var(--space-6);
 }
 .global-session-row {
+  position: relative;
   display: flex;
   align-items: stretch;
   min-width: 0;
+  overflow: hidden;
 }
 .global-session-item {
   position: relative;
@@ -368,50 +379,56 @@ async function destroyFromMenu() {
   outline: 2px solid var(--accent-color, #0066cc);
   outline-offset: -2px;
 }
-.global-session-item.is-running::after {
-  content: '';
+.global-session-running-line {
   position: absolute;
+  bottom: 0;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: calc(2 * var(--dp));
-  background: linear-gradient(90deg, transparent, var(--status-dot-running, #10b981), #60a5fa, transparent);
-  background-size: 200% 100%;
-  animation: global-session-sweep 1.6s linear infinite;
-  opacity: .85;
+  height: calc(3 * var(--dp));
+  overflow: hidden;
   pointer-events: none;
+  z-index: 1;
 }
-@keyframes global-session-sweep {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+.global-session-running-line::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--running-track);
+}
+.global-session-running-band {
+  display: block;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, var(--running-comet) 72%, var(--running-head));
+  filter: drop-shadow(0 0 calc(4 * var(--dp)) var(--running-comet));
+  transform: translateX(-105.26%);
 }
 .global-session-status {
-  width: calc(14 * var(--dp));
   flex-shrink: 0;
-  padding-top: calc(3 * var(--dp));
-  display: flex;
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+  margin-left: var(--space-4);
+  align-self: center;
+  box-sizing: border-box;
+}
+.global-session-status.is-pending {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  color: var(--status-dot-pending, #f59e0b);
+  animation: global-session-status-pulse 1.6s ease-in-out infinite;
 }
-.global-session-spin {
-  width: calc(11 * var(--dp));
-  height: calc(11 * var(--dp));
+.global-session-status.is-unread {
   border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--status-dot-running, #10b981) 28%, transparent);
-  border-top-color: var(--status-dot-running, #10b981);
-  animation: global-session-spin .9s linear infinite;
+  background: radial-gradient(circle, var(--status-dot, #ef4444) 4px, transparent 4px);
 }
-@keyframes global-session-spin {
-  to { transform: rotate(360deg); }
+@keyframes global-session-status-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.18); opacity: 0.45; }
 }
-.global-session-dot {
-  width: calc(8 * var(--dp));
-  height: calc(8 * var(--dp));
-  border-radius: 50%;
-  margin-top: calc(4 * var(--dp));
-}
-.global-session-dot.is-unread { background: var(--status-dot, #ef4444); }
-.global-session-dot.is-pending { background: var(--status-dot-pending, #f59e0b); }
-.global-session-dot.is-idle { background: transparent; }
 .global-session-main {
   flex: 1;
   min-width: 0;
@@ -435,25 +452,6 @@ async function destroyFromMenu() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.global-session-badge {
-  flex-shrink: 0;
-  min-width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  padding: 0 calc(4 * var(--dp));
-  border-radius: calc(8 * var(--dp));
-  background: var(--status-dot, #ef4444);
-  color: #fff;
-  font-size: var(--font-size-2xs);
-  line-height: calc(16 * var(--dp));
-  text-align: center;
-  font-weight: var(--font-weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-.global-session-badge.is-pending {
-  background: color-mix(in srgb, var(--status-dot-pending, #f59e0b) 16%, transparent);
-  color: var(--status-dot-pending, #b45309);
-  border: 1px solid color-mix(in srgb, var(--status-dot-pending, #f59e0b) 42%, transparent);
 }
 .global-session-meta {
   display: flex;
@@ -487,8 +485,10 @@ async function destroyFromMenu() {
 }
 .global-session-project {
   display: inline-flex;
+  align-self: flex-start;
   align-items: center;
   gap: calc(4 * var(--dp));
+  width: fit-content;
   max-width: 100%;
   padding: calc(1 * var(--dp)) calc(6 * var(--dp)) calc(1 * var(--dp)) calc(5 * var(--dp));
   border-radius: var(--radius-xs, 5px);

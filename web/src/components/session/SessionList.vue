@@ -101,22 +101,6 @@
                 :class="{ active: row.session.id === currentSessionId }"
                 @click="selectSession(row.session.id, row.session.backend)"
               >
-                <!-- Left status column: running spinner / pending-unread dot /
-                     empty slot. Keeps every row's text aligned on one vertical
-                     line, matching the global list's row layout. -->
-                <span class="session-leading">
-                  <span v-if="row.running" class="session-running-spin" aria-hidden="true"></span>
-                  <span
-                    v-if="row.status"
-                    class="session-status"
-                    :class="`is-${row.status}`"
-                    :title="statusLabel(row.status)"
-                    :aria-label="statusLabel(row.status)"
-                    role="img"
-                  >
-                    <ShieldAlert v-if="row.status === 'pending'" :size="14" />
-                  </span>
-                </span>
                 <div class="session-item-info">
                   <div class="session-item-header">
                     <span class="session-item-title">{{ row.session.title }}</span>
@@ -203,6 +187,19 @@
                     >{{ tag.name }}</span>
                   </div>
                 </div>
+                <!-- Status slot on the right: pending shield / unread dot.
+                     A running row renders nothing here — the bottom-edge comet
+                     already carries "work is progressing". -->
+                <span
+                  v-if="row.status"
+                  class="session-status"
+                  :class="`is-${row.status}`"
+                  :title="statusLabel(row.status)"
+                  :aria-label="statusLabel(row.status)"
+                  role="img"
+                >
+                  <ShieldAlert v-if="row.status === 'pending'" :size="14" />
+                </span>
               </div>
                 <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
                      移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
@@ -1811,7 +1808,7 @@ onUnmounted(() => {
 .session-item {
   position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex: 1;
   min-width: 0;
   min-height: calc(44 * var(--dp));
@@ -2090,29 +2087,7 @@ onUnmounted(() => {
   color: var(--accent-color, #0066cc);
 }
 
-.session-leading {
-  width: calc(14 * var(--dp));
-  flex-shrink: 0;
-  margin-right: var(--space-3);
-  padding-top: calc(4 * var(--dp));
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  align-self: stretch;
-}
-.session-running-spin {
-  width: calc(11 * var(--dp));
-  height: calc(11 * var(--dp));
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--status-dot-running, #10b981) 28%, transparent);
-  border-top-color: var(--status-dot-running, #10b981);
-  animation: session-leading-spin .9s linear infinite;
-}
-@keyframes session-leading-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ── Status slot: the row's left-hand signal ──
+/* ── Status slot: the row's right-hand signal ──
    Replaces `.session-item-badge`, which painted ONE blue dot for both "unread"
    and "pendingCard" — so "there is a reply" and "it is blocked waiting for
    your approval" were literally the same pixels. The two states are now
@@ -2144,6 +2119,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: calc(14 * var(--dp));
   height: calc(14 * var(--dp));
+  margin-left: var(--space-4);
   box-sizing: border-box;
 }
 

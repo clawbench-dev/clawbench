@@ -94,15 +94,23 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
-  it('marks the current project tag and shows status badges', () => {
+  it('marks the current project tag and shows a right-hand status slot', () => {
     const wrapper = mountList({
       sessions: [row({ unreadCount: 3, pendingCard: true })],
     })
     const tag = wrapper.find('.global-session-project')
     expect(tag.classes()).toContain('is-current')
     expect(tag.attributes('title')).toBe('/proj/a')
-    expect(wrapper.find('.global-session-badge').text()).toBe('3')
-    expect(wrapper.find('.global-session-badge.is-pending').exists()).toBe(true)
+    // Pending outranks unread, and the slot is the right-hand element (not a
+    // numeric badge on the title line).
+    expect(wrapper.find('.global-session-status').classes()).toContain('is-pending')
+    expect(wrapper.find('.global-session-badge').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the unread dot on the right for unread rows', () => {
+    const wrapper = mountList({ sessions: [row({ unreadCount: 2 })] })
+    expect(wrapper.find('.global-session-status').classes()).toContain('is-unread')
     wrapper.unmount()
   })
 
@@ -120,13 +128,14 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
-  it('marks a row running from either the row or the live running set', () => {
+  it('marks a row running from either the row or the live running set without a spinner', () => {
     const wrapper = mountList({
       sessions: [row({ running: false })],
       runningSessionIds: new Set(['s1']),
     })
     expect(wrapper.find('.global-session-item').classes()).toContain('is-running')
-    expect(wrapper.find('.global-session-spin').exists()).toBe(true)
+    expect(wrapper.find('.global-session-spin').exists()).toBe(false)
+    expect(wrapper.find('.global-session-status').exists()).toBe(false)
     wrapper.unmount()
   })
 
