@@ -15,15 +15,37 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
 }))
 vi.mock('@/composables/useDialog', () => ({
-  useDialog: () => ({ confirm: mockConfirm }),
+  useDialog: () => ({ confirm: mockConfirm, prompt: vi.fn(async () => null) }),
 }))
+const { mockRename } = vi.hoisted(() => ({ mockRename: vi.fn(async () => true) }))
 vi.mock('@/composables/useSessionIdentity', async () => {
   const { ref } = await import('vue')
   const currentSessionId = ref('')
   return {
     useSessionIdentity: () => ({ currentSessionId, leaveGoneSession: mockLeaveGone }),
+    renameSessionById: mockRename,
   }
 })
+vi.mock('@/composables/useSessionShare', () => ({
+  useSessionShare: () => ({ isSessionShared: () => false, markShared: vi.fn(), markUnshared: vi.fn() }),
+}))
+vi.mock('@/composables/useFeatureFlags', async () => {
+  const { ref } = await import('vue')
+  return {
+    useShareKindAllowed: () => ref(true),
+    notifyFeatureDisabled: vi.fn(),
+  }
+})
+vi.mock('@/utils/sessionRename', () => ({ buildRenameGenerateOptions: () => ({}) }))
+vi.mock('@/components/session/SessionMoveDialog.vue', () => ({
+  default: { name: 'SessionMoveDialog', props: ['open', 'sessionId', 'currentPath', 'projectPath'], template: '<div class="move-dialog-stub" />' },
+}))
+vi.mock('@/components/session/SessionTagDialog.vue', () => ({
+  default: { name: 'SessionTagDialog', props: ['open', 'sessionId', 'projectPath', 'initialTags'], template: '<div class="tag-dialog-stub" />' },
+}))
+vi.mock('@/components/session/SessionShareDialog.vue', () => ({
+  default: { name: 'SessionShareDialog', props: ['open', 'sessionId', 'projectPath'], template: '<div class="share-dialog-stub" />' },
+}))
 vi.mock('@/composables/useSettingsConfig', () => ({
   toFixedCSS: (v: number) => v,
 }))
@@ -32,6 +54,8 @@ vi.mock('@/stores/app', async () => {
   const state = reactive({ sessionListVersion: 0, sessionCount: 0, sessionMaxCount: 15, projectRoot: '/proj/a' })
   return { store: { state } }
 })
+const { mockApiPatch } = vi.hoisted(() => ({ mockApiPatch: vi.fn(async () => ({})) }))
+vi.mock('@/utils/api', () => ({ apiPatch: mockApiPatch, apiGet: vi.fn(), apiPut: vi.fn(), apiDelete: vi.fn(), apiPost: vi.fn() }))
 vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() } }))
 vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({
@@ -155,13 +179,38 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
-  it('opens the row menu with archive and delete actions', async () => {
+  it('opens the row menu with every cross-project action', async () => {
     const wrapper = mountList()
     await wrapper.find('.global-session-more-btn').trigger('click')
     await flushPromises()
+    const items = Array.from(document.querySelectorAll('.context-menu .context-menu-item'))
+    const texts = items.map(el => el.textContent || '')
     expect(document.querySelector('.context-menu')).toBeTruthy()
-    expect(document.querySelector('.context-menu .context-menu-item')?.textContent).toContain('chat.actions.archiveSession')
+    expect(texts.some(t => t.includes('common.pin'))).toBe(true)
+    expect(texts.some(t => t.includes('common.rename'))).toBe(true)
+    expect(texts.some(t => t.includes('common.setTags'))).toBe(true)
+    expect(texts.some(t => t.includes('sessionMove.title'))).toBe(true)
+    expect(texts.some(t => t.includes('sessionShare.button'))).toBe(true)
+    expect(texts.some(t => t.includes('common.archive'))).toBe(true)
     expect(document.querySelector('.context-menu .context-menu-item.danger')?.textContent).toContain('chat.actions.destroySession')
+    wrapper.unmount()
+  })
+
+  it('pins another project session through project_path', async () => {
+    mockApiPatch.mockClear()
+    const wrapper = mountList({
+      sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b', pinned: false })],
+      currentProjectPath: '/proj/a',
+    })
+    await wrapper.find('.global-session-more-btn').trigger('click')
+    await flushPromises()
+    const pin = Array.from(document.querySelectorAll('.context-menu-item')).find(el => (el.textContent || '').includes('common.pin')) as HTMLElement
+    pin.click()
+    await flushPromises()
+    expect(mockApiPatch).toHaveBeenCalledWith(
+      expect.stringContaining('project_path=%2Fproj%2Fb'),
+      { pinned: true },
+    )
     wrapper.unmount()
   })
 
@@ -177,7 +226,7 @@ describe('GlobalSessionList', () => {
     })
     await wrapper.find('.global-session-more-btn').trigger('click')
     await flushPromises()
-    const archive = Array.from(document.querySelectorAll('.context-menu-item')).find(el => !el.classList.contains('danger')) as HTMLElement
+    const archive = Array.from(document.querySelectorAll('.context-menu-item')).find(el => (el.textContent || '').includes('common.archive')) as HTMLElement
     archive.click()
     await flushPromises()
     expect(mockConfirm).toHaveBeenCalled()

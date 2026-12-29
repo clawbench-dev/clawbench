@@ -101,9 +101,40 @@
         @click.stop
         @contextmenu.prevent.stop
       >
+        <div class="context-menu-item" @click.stop="togglePin">
+          <component :is="contextMenu.pinned ? PinOff : Pin" :size="14" />
+          {{ contextMenu.pinned ? t('common.unpin') : t('common.pin') }}
+        </div>
+        <div class="context-menu-item" @click.stop="renameFromMenu">
+          <PencilLine :size="14" />
+          {{ t('common.rename') }}
+        </div>
+        <div class="context-menu-item" @click.stop="openTagDialogFromMenu">
+          <Tags :size="14" />
+          {{ t('common.setTags') }}
+        </div>
+        <div
+          v-if="canMoveFromMenu"
+          class="context-menu-item"
+          data-menu-item="move-project"
+          @click.stop="openMoveDialogFromMenu"
+        >
+          <FolderInput :size="14" />
+          {{ t('sessionMove.title') }}
+        </div>
+        <div
+          v-if="shareAllowed && canShareFromMenu"
+          class="context-menu-item"
+          :class="{ active: isSessionShared(contextMenu.sessionId) }"
+          @click.stop="openShareDialogFromMenu"
+        >
+          <MessageSquareShare :size="14" />
+          {{ t('sessionShare.button') }}
+          <span v-if="isSessionShared(contextMenu.sessionId)" class="wrap-check">✓</span>
+        </div>
         <div class="context-menu-item" @click.stop="archiveFromMenu">
           <Archive :size="14" />
-          {{ t('chat.actions.archiveSession') }}
+          {{ t('common.archive') }}
         </div>
         <div class="context-menu-divider" />
         <div class="context-menu-item danger" @click.stop="destroyFromMenu">
@@ -113,23 +144,53 @@
       </div>
       <div v-if="contextMenu.visible" class="ctx-overlay" @click="closeContextMenu" />
     </Teleport>
+
+    <SessionMoveDialog
+      :open="moveDialog.open"
+      :session-id="moveDialog.sessionId"
+      :current-path="moveDialog.currentPath"
+      :project-path="moveDialog.projectPath"
+      @close="moveDialog.open = false"
+      @moved="handleSessionMoved"
+    />
+    <SessionTagDialog
+      :open="tagDialog.open"
+      :session-id="tagDialog.sessionId"
+      :project-path="tagDialog.projectPath"
+      :initial-tags="tagDialog.initialTags"
+      @close="tagDialog.open = false"
+    />
+    <SessionShareDialog
+      :open="shareDialog.open"
+      :session-id="shareDialog.sessionId"
+      :project-path="shareDialog.projectPath"
+      @close="shareDialog.open = false"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick } from 'vue'
 import { RunningSweepDirective } from '@/directives/runningSweep'
 import { useI18n } from 'vue-i18n'
-import { Folder, Users, MoreVertical, Archive, Trash2, ShieldAlert } from 'lucide-vue-next'
+import { Folder, Users, MoreVertical, Archive, Trash2, ShieldAlert, Pin, PinOff, PencilLine, Tags, FolderInput, MessageSquareShare } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
+import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
+import SessionTagDialog from '@/components/session/SessionTagDialog.vue'
+import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useToast } from '@/composables/useToast'
-import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
+import { useSessionIdentity, renameSessionById } from '@/composables/useSessionIdentity.ts'
+import { useSessionShare } from '@/composables/useSessionShare'
+import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
+import { buildRenameGenerateOptions } from '@/utils/sessionRename'
+import { baseName } from '@/utils/path.ts'
+import { apiPatch } from '@/utils/api.ts'
 import { toFixedCSS } from '@/composables/useSettingsConfig'
 import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { store } from '@/stores/app.ts'
@@ -153,6 +214,8 @@ const { getAgentBackend, getAgentName, getAgentAvatar, getAgentModel } = useAgen
 const dialog = useDialog()
 const toast = useToast()
 const sessionIdentity = useSessionIdentity()
+const { isSessionShared } = useSessionShare()
+const shareAllowed = useShareKindAllowed('sessions')
 const listRef = ref(null)
 
 const pendingOps = new Set()
@@ -226,7 +289,7 @@ watch(() => props.currentSessionId, async (id) => {
 defineExpose({ scrollActiveIntoView })
 
 // ── Row menu (archive / delete) ──
-const contextMenu = reactive({ visible: false, x: 0, y: 0, sessionId: '', backend: '', projectPath: '', title: '', running: false })
+const contextMenu = reactive({ visible: false, x: 0, y: 0, sessionId: '', backend: '', projectPath: '', title: '', running: false, pinned: false, sessionType: '' })
 
 function closeContextMenu() {
   contextMenu.visible = false
@@ -249,6 +312,8 @@ function showMenuFromButton(event, session) {
   contextMenu.projectPath = session.projectPath || ''
   contextMenu.title = session.title || ''
   contextMenu.running = isRunning(session)
+  contextMenu.pinned = !!session.pinned
+  contextMenu.sessionType = session.sessionType || 'chat'
   nextTick(() => clampContextMenu())
 }
 
@@ -263,6 +328,106 @@ function afterRemoved(sessionId, projectPath, data) {
     void sessionIdentity.leaveGoneSession(sessionId, data?.replacementSessionId)
   }
   store.state.sessionListVersion++
+}
+
+function findSession(sessionId) {
+  return props.sessions.find(s => s.id === sessionId)
+}
+
+const canMoveFromMenu = computed(() => {
+  const type = contextMenu.sessionType || 'chat'
+  return type === 'chat' || type === 'group' || type === 'workflow' || type === 'workflow_cron'
+})
+
+const canShareFromMenu = computed(() => {
+  const type = contextMenu.sessionType || 'chat'
+  return type !== 'workflow' && type !== 'workflow_cron'
+})
+
+async function togglePin() {
+  const { sessionId, pinned, projectPath } = contextMenu
+  closeContextMenu()
+  if (!sessionId) return
+  const next = !pinned
+  const session = findSession(sessionId)
+  if (session) session.pinned = next
+  try {
+    await apiPatch(
+      `/api/ai/session/update?session_id=${encodeURIComponent(sessionId)}&project_path=${encodeURIComponent(projectPath)}`,
+      { pinned: next },
+    )
+    store.state.sessionListVersion++
+  } catch (err) {
+    if (session) session.pinned = pinned
+    appLog.e('GlobalSessionList', 'Failed to toggle pin:', err)
+  }
+}
+
+async function renameFromMenu() {
+  const { sessionId, projectPath } = contextMenu
+  closeContextMenu()
+  const session = findSession(sessionId)
+  if (!session) return
+  const current = session.title || ''
+  const newTitle = await dialog.prompt(
+    t('chat.sessionRename.prompt'),
+    {
+      title: t('chat.sessionRename.title'),
+      value: current,
+      placeholder: t('chat.sessionRename.placeholder'),
+      confirmText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      ...buildRenameGenerateOptions(sessionId, projectPath),
+    },
+  )
+  if (newTitle === null || newTitle.trim() === '' || newTitle.trim() === current) return
+  const ok = await renameSessionById(sessionId, newTitle, projectPath)
+  if (ok) session.title = newTitle.trim()
+}
+
+const moveDialog = reactive({ open: false, sessionId: '', currentPath: '', projectPath: '' })
+function openMoveDialogFromMenu() {
+  const { sessionId, projectPath } = contextMenu
+  closeContextMenu()
+  moveDialog.sessionId = sessionId
+  moveDialog.currentPath = projectPath
+  moveDialog.projectPath = projectPath
+  moveDialog.open = true
+}
+function handleSessionMoved(targetPath) {
+  const movedId = moveDialog.sessionId
+  toast.show(t('sessionMove.success', { name: baseName(targetPath) }), {
+    icon: 'folder',
+    type: 'success',
+    duration: 2000,
+  })
+  if (movedId && movedId === props.currentSessionId) {
+    const session = findSession(movedId)
+    emit('select', movedId, session?.backend, targetPath)
+    return
+  }
+  store.state.sessionListVersion++
+}
+
+const tagDialog = reactive({ open: false, sessionId: '', projectPath: '', initialTags: [] })
+function openTagDialogFromMenu() {
+  const { sessionId, projectPath } = contextMenu
+  closeContextMenu()
+  const session = findSession(sessionId)
+  tagDialog.sessionId = sessionId
+  tagDialog.projectPath = projectPath
+  tagDialog.initialTags = (session?.tags || []).map(tag => tag.name)
+  tagDialog.open = true
+}
+
+const shareDialog = reactive({ open: false, sessionId: '', projectPath: '' })
+function openShareDialogFromMenu() {
+  const { sessionId, projectPath } = contextMenu
+  closeContextMenu()
+  if (!shareAllowed.value) { notifyFeatureDisabled(); return }
+  shareDialog.sessionId = sessionId
+  shareDialog.projectPath = projectPath
+  shareDialog.open = true
 }
 
 async function archiveFromMenu() {

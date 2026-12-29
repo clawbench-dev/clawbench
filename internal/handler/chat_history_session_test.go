@@ -457,6 +457,71 @@ func TestDestroySession_ProjectPathMismatch(t *testing.T) {
 	assert.True(t, found, "a mismatched project_path must not delete the session")
 }
 
+func TestServeAISessionUpdate_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPatch, "/api/ai/session/update?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), map[string]any{
+		"title":  "Renamed from global list",
+		"pinned": true,
+	})
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeAISessionUpdate, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+			assert.Equal(t, "Renamed from global list", row.Title)
+			assert.True(t, row.Pinned)
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestServeAISessionUpdate_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodPatch, "/api/ai/session/update?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), map[string]any{
+		"title": "Should not apply",
+	})
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeAISessionUpdate, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeSessionTags_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	_, err := store.ProjectIDForPath(otherDir)
+	require.NoError(t, err)
+	req := newRequest(t, http.MethodGet, "/api/ai/session/tags?project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionTags, req)
+	assertOK(t, w)
+
+	req = newRequest(t, http.MethodGet, "/api/ai/session/tags?project_path="+url.QueryEscape("/nonexistent/project-path"), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionTags, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
 // --- ServeForkSession ---
 
 func TestServeForkSession_OK(t *testing.T) {

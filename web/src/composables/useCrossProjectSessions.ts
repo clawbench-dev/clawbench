@@ -60,6 +60,8 @@ export interface CrossProjectSession {
   pendingCard: boolean
   unreadCount: number
   updatedAt: string
+  pinned: boolean
+  tags?: Array<{ name: string; scope?: string }>
   /** Absolute project path this session belongs to (identity key). */
   projectPath: string
   /** basename of the project path. */
@@ -124,6 +126,8 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
     pendingCard: !!raw.pendingCard,
     unreadCount: Number(raw.unreadCount ?? 0),
     updatedAt: String(raw.updatedAt ?? ''),
+    pinned: !!raw.pinned,
+    tags: Array.isArray(raw.tags) ? (raw.tags as Array<{ name: string; scope?: string }>) : undefined,
     projectPath: '',
     projectName: '',
     projectDisplayPath: '',

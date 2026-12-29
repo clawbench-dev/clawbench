@@ -73,6 +73,7 @@ import { appLog } from '@/utils/appLog'
 const props = defineProps({
   open: { type: Boolean, default: false },
   sessionId: { type: String, default: '' },
+  projectPath: { type: String, default: '' },
   /** The conversation's current project path, so it can be left out of the list. */
   currentPath: { type: String, default: '' },
 })
@@ -138,8 +139,9 @@ async function pick(path) {
   moving.value = true
   errorMsg.value = ''
   try {
+    const sourceQuery = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
     await apiPatch(
-      `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}`,
+      `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}${sourceQuery}`,
       { projectPath: path },
     )
     emit('moved', path)

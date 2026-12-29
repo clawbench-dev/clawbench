@@ -35,6 +35,8 @@ type overviewSession struct {
 	PendingCard       bool                       `json:"pendingCard"`
 	UnreadCount       int                        `json:"unreadCount"`
 	UpdatedAt         time.Time                  `json:"updatedAt"`
+	Pinned            bool                       `json:"pinned,omitempty"`
+	Tags              []model.SessionTag         `json:"tags,omitempty"`
 	GroupMembers      []model.GroupMemberPreview `json:"groupMembers,omitempty"`
 }
 
@@ -85,6 +87,7 @@ func ServeSessionsOverview(w http.ResponseWriter, r *http.Request) {
 	// the same rule the recent-project cards below follow.
 	groups, total = dropMissingProjectDirs(groups, total)
 	attachOverviewGroupMembers(groups, groupIDs)
+	attachOverviewTags(groups)
 	groups = appendRecentProjectCards(groups, callerProject)
 	writeJSON(w, http.StatusOK, map[string]any{"projects": groups, "total": total})
 }
@@ -152,6 +155,7 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 			PendingCard:       pending,
 			UnreadCount:       s.UnreadCount,
 			UpdatedAt:         s.UpdatedAt,
+			Pinned:            s.Pinned,
 		})
 		total++
 	}
@@ -171,6 +175,36 @@ func attachOverviewGroupMembers(groups []*overviewProjectGroup, groupIDs []strin
 		for si := range groups[gi].Sessions {
 			if members := membersByGroup[groups[gi].Sessions[si].ID]; len(members) > 0 {
 				groups[gi].Sessions[si].GroupMembers = members
+			}
+		}
+	}
+}
+
+// attachOverviewTags batch-loads each overview row's tag set so the global
+// session list's menu can seed the tag dialog without a per-row request.
+func attachOverviewTags(groups []*overviewProjectGroup) {
+	ids := make([]string, 0)
+	for _, g := range groups {
+		for _, s := range g.Sessions {
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	tagsBySession, err := service.GetTagsForSessions(ids)
+	if err != nil {
+		slog.Warn("failed to load overview session tags", "error", err)
+		return
+	}
+	for gi := range groups {
+		for si := range groups[gi].Sessions {
+			if tags := tagsBySession[groups[gi].Sessions[si].ID]; len(tags) > 0 {
+				out := make([]model.SessionTag, 0, len(tags))
+				for _, t := range tags {
+					out = append(out, model.SessionTag{Name: t.Name, Scope: t.Scope})
+				}
+				groups[gi].Sessions[si].Tags = out
 			}
 		}
 	}
@@ -874,6 +908,15 @@ func resolveUpdateTargetSession(w http.ResponseWriter, r *http.Request, bodySess
 	if !found {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return "", false
+	}
+	// Optional ?project_path= (the global session list) overrides the cookie
+	// project; only an exact match with the session's own project is accepted.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if projectPath != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return "", false
+		}
+		return sessionID, true
 	}
 	if cookieProject := middleware.GetProjectFromCookie(r); cookieProject != "" && projectPath != cookieProject {
 		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
@@ -1754,6 +1797,15 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 	projectPath, ok := requireProject(w, r)
 	if !ok {
 		return
+	}
+	// Optional ?project_path= (the global session list) reads/deletes a
+	// session's project-scoped tags without switching the cookie project.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if _, found, err := service.ProjectIDByPath(qp); err != nil || !found {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
 	}
 
 	switch r.Method {

@@ -108,6 +108,7 @@ import { store } from '@/stores/app.ts'
 const props = defineProps({
   open: { type: Boolean, default: false },
   sessionId: { type: String, default: '' },
+  projectPath: { type: String, default: '' },
   initialTags: { type: Array, default: () => [] },
 })
 
@@ -224,7 +225,8 @@ async function requestDelete(tag) {
   if (!confirmed) return
   errorMsg.value = ''
   try {
-    const query = `name=${encodeURIComponent(tag.name)}&scope=${encodeURIComponent(tag.scope || 'project')}`
+    const projectQuery = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const query = `name=${encodeURIComponent(tag.name)}&scope=${encodeURIComponent(tag.scope || 'project')}${projectQuery}`
     await apiDelete(`/api/ai/session/tags?${query}`)
     candidates.value = candidates.value.filter(c => c.name !== tag.name)
     selected.value = selected.value.filter(n => n !== tag.name)
@@ -241,7 +243,8 @@ async function load() {
   loading.value = true
   errorMsg.value = ''
   try {
-    const res = await apiGet(`/api/ai/session/tags`)
+    const tagsQuery = props.projectPath ? `?project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const res = await apiGet(`/api/ai/session/tags${tagsQuery}`)
     candidates.value = res?.tags || []
     // Seed the selection from the session list's already-loaded copy so the
     // dialog opens instantly; the save is authoritative either way.
@@ -272,8 +275,9 @@ async function save() {
       ? [...selected.value, pending]
       : selected.value
     const tags = names.map(name => ({ name, scope: scopeFor(name) }))
+    const projectQuery = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
     await apiPatch(
-      `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}`,
+      `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}${projectQuery}`,
       { tags }
     )
     store.state.sessionListVersion++
