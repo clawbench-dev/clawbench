@@ -9853,8 +9853,9 @@ paths:
       # — rendering all of it pushed both commands over their size budgets.
       x-prompt-note: |
         body 含 `id`。可更新字段：`name`/`specialty`/`custom_system_prompt`/`preferred_model`/
-        `preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/`acp_command`/
-        `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/
+        `preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`（配
+        `preferred_config_options_model` 指定写到哪个模型的默认值，省略写默认模型）/
+        `acp_command`/`avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/
         `project_scope`/`provider_id`/`mcp_servers`（勾选清单 `{"picked":["a"],"unpicked":["b"]}`，
         两处都没写的服务按默认表勾上）/
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
@@ -9864,7 +9865,7 @@ paths:
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
-        `acp_command`/`name`/`specialty`/`custom_system_prompt`/
+        `preferred_config_options_model`/`acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
         `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`/
         `kb_collections`。
@@ -9904,6 +9905,11 @@ paths:
         `bashTimeoutSec`），**它们会被忽略**（只做合法性校验：负数或 `bashTimeoutSec`
         超出 `0..3600` 仍返回 `400`）：工具预算已搬到智能体运行框架
         （`PATCH /api/harnesses` 的 `tool_budgets`，同一框架下所有专家共用）。
+
+        `preferred_config_options` 是高级选项（智能体自报的通用配置项）的默认值，
+        平铺的 `configId → value` 映射；默认写到该 agent 的默认模型上（设置页用的就是
+        这条路），带上 `preferred_config_options_model` 则写到指定模型上（会话抽屉里
+        点星标「设为默认」时传当前会话的模型）。服务端按目标模型实际声明的选项校验。
 
         `skip_project_context` 为布尔值：`true` 表示**不再**把项目的
         `AGENTS.md` / `CLAUDE.md` 注入该专家的系统提示词，`false` 恢复注入

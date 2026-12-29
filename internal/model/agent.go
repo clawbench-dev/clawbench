@@ -72,10 +72,12 @@ type Agent struct {
 	// "fast-mode"), value = the wire value ("on", "true", …).
 	//
 	// Keyed by model because the option LIST is model-scoped: codex only
-	// advertises "Fast mode" for models with a fast tier. Written ONLY by the
-	// settings page (the agent's default model). A pick made in a chat session
-	// stays in that session's context_state and never lands here — otherwise
-	// every other conversation on the same model would inherit it.
+	// advertises "Fast mode" for models with a fast tier. Written ONLY by an
+	// explicit "set as default" action: the settings page (the agent's default
+	// model) or the session drawer's star button (the model that session runs).
+	// A plain pick made in a chat session stays in that session's context_state
+	// and never lands here — otherwise every other conversation on the same
+	// model would inherit it.
 	PreferredConfigOptions map[string]map[string]string `json:"preferredConfigOptions,omitempty"`
 	// RuntimeSystemPrompt is the fully composed prompt (shared prefix + the
 	// user's own text). It is a RUNTIME-ONLY value: composed on every load by
@@ -649,9 +651,10 @@ func (a *Agent) EffectiveThinkingEffort() string {
 // ConfigOptionsForModel returns the agent-level DEFAULT values for its own
 // generic config options, keyed by model, or nil when none were configured.
 //
-// Only the settings page writes these (it edits the agent's default model). A
-// pick made inside a chat session lives in that session's context_state and
-// never becomes another conversation's default.
+// Written by an explicit "set as default" action: the settings page (default
+// model) or the session drawer's star button (the model that session runs). A
+// plain pick made inside a chat session lives in that session's context_state
+// and never becomes another conversation's default.
 //
 // An empty modelID is a legitimate key: some ACP agents advertise config
 // options without any model option at all (OpenClaw), so their picks are

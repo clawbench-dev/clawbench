@@ -1085,6 +1085,29 @@ export async function patchAgentFields(
 }
 
 /**
+ * Save the permanent DEFAULT for one agent-declared config option on a given
+ * model (the session drawer's star button).
+ *
+ * Same `preferred_config_options` flat map as the settings page, plus
+ * `preferred_config_options_model` so the server writes the entry for the
+ * model this session runs instead of the agent's default model. The server
+ * derives `preferredConfigOptions`/`defaultModelConfigOptions`, so re-fetch
+ * the list rather than mirroring the payload locally.
+ */
+export async function patchAgentConfigOptionDefault(
+  agentId: string,
+  modelId: string,
+  picks: Record<string, string>,
+): Promise<void> {
+  await apiPatch('/api/agents', {
+    id: agentId,
+    preferred_config_options: picks,
+    preferred_config_options_model: modelId,
+  })
+  await useAgents().loadAgents(true)
+}
+
+/**
  * Patch an agent's settings-panel configurable field on the server.
  * Supports: name, specialty, custom_system_prompt, sort_order,
  * plus the original preferred_model/preferred_thinking_effort/transport.
@@ -1535,6 +1558,7 @@ export function useSettingsConfig() {
     getServerValueWithDefault,
     setServerValue,
     patchAgentPref,
+    patchAgentConfigOptionDefault,
     patchAgentField,
     getAgentModelPref,
     getAgentThinkingPref,

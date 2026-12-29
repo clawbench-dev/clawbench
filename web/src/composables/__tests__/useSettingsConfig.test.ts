@@ -397,6 +397,21 @@ describe('useSettingsConfig', () => {
       expect(mockedApiPatch).toHaveBeenCalledWith('/api/agents', { id: 'test-agent', preferred_thinking_effort: 'high' })
       expect(mockUpdateAgentField).toHaveBeenCalledWith('test-agent', 'preferredThinkingEffort', 'high')
     })
+
+    it('patchAgentConfigOptionDefault targets the given model and re-fetches agents', async () => {
+      const { patchAgentConfigOptionDefault } = useSettingsConfig()
+      mockedApiPatch.mockResolvedValue({})
+      mockLoadAgents.mockClear()
+
+      await patchAgentConfigOptionDefault('test-agent', 'm2', { sandbox: 'true' })
+
+      expect(mockedApiPatch).toHaveBeenCalledWith('/api/agents', {
+        id: 'test-agent',
+        preferred_config_options: { sandbox: 'true' },
+        preferred_config_options_model: 'm2',
+      })
+      expect(mockLoadAgents).toHaveBeenCalledWith(true)
+    })
   })
 
   describe('concurrent setServerValue', () => {

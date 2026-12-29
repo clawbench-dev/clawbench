@@ -5,7 +5,7 @@ import SessionDrawer from '@/components/chat/SessionDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { apiPost } from '@/utils/api'
-import { patchAgentPref } from '@/composables/useSettingsConfig'
+import { patchAgentPref, patchAgentConfigOptionDefault } from '@/composables/useSettingsConfig'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 // Shared mock for the named applyRefreshedModelList export — used by both the
@@ -87,6 +87,7 @@ vi.mock('vue-i18n', () => ({
 }))
 vi.mock('@/composables/useSettingsConfig', () => ({
   patchAgentPref: vi.fn().mockResolvedValue(undefined),
+  patchAgentConfigOptionDefault: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
@@ -213,6 +214,7 @@ describe('SessionDrawer', () => {
     mockAgents.agents.value = mockAgents.agents.value.filter(a => !a.id.startsWith('tmp-'))
     mockCompactMember.mockReset().mockResolvedValue({ used: 1000, size: 200000 })
     vi.mocked(patchAgentPref).mockResolvedValue(undefined)
+    vi.mocked(patchAgentConfigOptionDefault).mockReset().mockResolvedValue(undefined)
     mockIdentity.configOptions.value = []
     mockIdentity.setConfigOptionValue.mockClear()
   })
@@ -374,6 +376,92 @@ describe('SessionDrawer', () => {
       await wrapper.findAll('.extra-config-section .thinking-item')[0].trigger('click')
 
       expect(wrapper.emitted('switch-config-option')).toBeFalsy()
+    })
+
+    it('shows the per-model default with a badge and writes the star pick for the session model', async () => {
+      const id = 'tmp-default-cfg'
+      mockAgents.agents.value.push({
+        id,
+        name: 'CodeBuddy',
+        backend: 'codebuddy',
+        models: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', default: true }],
+        thinkingEffortLevels: [],
+        preferredModel: 'claude-sonnet-4-6',
+        preferredThinkingEffort: '',
+        preferredConfigOptions: { 'claude-sonnet-4-6': { 'fast-mode': 'on' } },
+        acpCommand: 'codebuddy',
+        canRefreshModels: false,
+      } as any)
+      mockIdentity.configOptions.value = [fastMode]
+      const wrapper = mountDrawer({ agentId: id })
+
+      await wrapper.findAll('.model-tab')[3].trigger('click')
+      const rows = wrapper.findAll('.extra-config-section .thinking-item')
+      expect(rows[0].classes()).not.toContain('is-default')
+      expect(rows[1].classes()).toContain('is-default')
+      expect(rows[1].find('.default-label').exists()).toBe(true)
+      expect(rows[0].find('.set-default-btn').exists()).toBe(true)
+      expect(rows[1].find('.set-default-btn').exists()).toBe(false)
+
+      await rows[0].find('.set-default-btn').trigger('click')
+      await nextTick()
+
+      expect(patchAgentConfigOptionDefault).toHaveBeenCalledWith(
+        id,
+        'claude-sonnet-4-6',
+        { 'fast-mode': 'off' },
+      )
+      expect(wrapper.emitted('switch-config-option')?.[0]).toEqual([{ configId: 'fast-mode', value: 'off' }])
+      expect(mockToastShow).toHaveBeenCalledWith(
+        'chat.sessionSetting.setDefaultSuccess',
+        expect.objectContaining({ icon: 'star' }),
+      )
+    })
+
+    it('resolves the default model from the list when preferredModel is empty', async () => {
+      const id = 'tmp-default-cfg-fallback'
+      mockAgents.agents.value.push({
+        id,
+        name: 'CodeBuddy',
+        backend: 'codebuddy',
+        models: [{ id: 'm1', name: 'Model One', default: true }],
+        thinkingEffortLevels: [],
+        preferredModel: '',
+        preferredThinkingEffort: '',
+        preferredConfigOptions: { m1: { 'fast-mode': 'on' } },
+        acpCommand: 'codebuddy',
+        canRefreshModels: false,
+      } as any)
+      mockIdentity.configOptions.value = [fastMode]
+      const previousModelId = mockIdentity.currentModelId.value
+      mockIdentity.currentModelId.value = ''
+      try {
+        const wrapper = mountDrawer({ agentId: id })
+        await wrapper.findAll('.model-tab')[3].trigger('click')
+        const rows = wrapper.findAll('.extra-config-section .thinking-item')
+        expect(rows[1].classes()).toContain('is-default')
+
+        await rows[0].find('.set-default-btn').trigger('click')
+        await nextTick()
+        expect(patchAgentConfigOptionDefault).toHaveBeenCalledWith(
+          id,
+          'm1',
+          { 'fast-mode': 'off' },
+        )
+      } finally {
+        mockIdentity.currentModelId.value = previousModelId
+      }
+    })
+
+    it('clicking the row itself only changes the session pick, not the default', async () => {
+      mockIdentity.configOptions.value = [fastMode]
+      const wrapper = mountDrawer()
+
+      await wrapper.findAll('.model-tab')[3].trigger('click')
+      await wrapper.findAll('.extra-config-section .thinking-item')[1].trigger('click')
+
+      expect(patchAgentConfigOptionDefault).not.toHaveBeenCalled()
+      expect(mockIdentity.setConfigOptionValue).toHaveBeenCalledWith('fast-mode', 'on')
     })
 
     it('renders a boolean option as localized On/Off and sends the string form', async () => {

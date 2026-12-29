@@ -999,6 +999,27 @@ func isValidThinkingEffort(agent *model.Agent, level, sessionID string) bool {
 	return true
 }
 
+// agentOffersModel reports whether modelID is in the agent's stored model list
+// or in the list the ACP runtime reported for it.
+func agentOffersModel(agent *model.Agent, agentID, modelID string) bool {
+	if agent == nil || modelID == "" {
+		return false
+	}
+	for _, m := range agent.Models {
+		if m.ID == modelID {
+			return true
+		}
+	}
+	if mls := ai.GetAgentCapabilityRegistry().GetModelListState(agentID, ""); mls != nil {
+		for _, m := range mls.Models {
+			if m.ID == modelID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // sessionOffersThinkingEffort reports whether the model this session runs
 // advertises the level. known=false means that model's list has not been
 // learned yet (callers fall back to the agent-level registry).
@@ -1178,9 +1199,10 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 
 	// Validate and apply preferred_config_options: the defaults for the agent's
 	// own generic config options (issue #746). The body is a FLAT map of
-	// configId → value; it is stored against the agent's default model, which is
-	// what the settings page shows and what a new session starts on. Other
-	// models keep whatever their own sessions remembered.
+	// configId → value; it is stored against the agent's default model by
+	// default (what the settings page shows). The session drawer's star button
+	// targets the model the session runs instead, named by the optional
+	// `preferred_config_options_model` field.
 	if v, exists := patch["preferred_config_options"]; exists {
 		raw, _ := v.(map[string]any)
 		// Same request may switch the default model; the picks then belong to
@@ -1188,6 +1210,17 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		defaultModelID := agent.DefaultModelID()
 		if next, ok := patch["preferred_model"].(string); ok && next != "" {
 			defaultModelID = next
+		}
+		if target, hasTarget := patch["preferred_config_options_model"].(string); hasTarget {
+			// An explicit model (including "" for agents that advertise no model
+			// option at all) wins over the default model. A non-empty unknown id
+			// is rejected just like preferred_model, otherwise it would bypass
+			// all option validation (unknown model => offered list is nil).
+			if target != "" && !agentOffersModel(agent, agentID, target) && !providerBoundAfterPatch(agent, patch) {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidModelForAgent")
+				return
+			}
+			defaultModelID = target
 		}
 		picks := make(map[string]string, len(raw))
 		offered := ai.GetAgentCapabilityRegistry().GetExtraConfigOptions(agentID, defaultModelID)
@@ -1690,6 +1723,11 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		if ap.PreferredThinkingEffort != nil {
 			agent.PreferredThinkingEffort = *ap.PreferredThinkingEffort
+		}
+		if ap.ConfigOptionsForModel != nil {
+			// The DB write already succeeded above; mirror it so GET /api/agents
+			// (and the next turn's fallback) see the new default immediately.
+			agent.SetConfigOptionsForModel(ap.ConfigOptionsForModel.ModelID, ap.ConfigOptionsForModel.Picks)
 		}
 		if ap.AcpCommand != nil {
 			agent.AcpCommand = *ap.AcpCommand

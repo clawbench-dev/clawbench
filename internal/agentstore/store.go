@@ -754,7 +754,8 @@ type AgentPatch struct {
 	// ConfigOptionsForModel replaces ONE model's DEFAULT picks among the agent's
 	// own config options (issue #746). The read-modify-write runs in its own
 	// transaction, so two concurrent edits cannot overwrite each other.
-	// Only the settings page writes this — a pick made inside a session stays in
+	// Written by an explicit "set as default" action only (settings page, or
+	// the session drawer's star button); a plain pick inside a session stays in
 	// that session's context_state.
 	ConfigOptionsForModel *ConfigOptionsModelPatch
 	// AcpCommand overrides the ACP spawn command. A non-empty value is what
@@ -1024,9 +1025,10 @@ type ConfigOptionsModelPatch struct {
 // Two concurrent edits cannot lose each other's entries, because the whole
 // column is never written from a stale in-memory copy.
 func patchConfigOptionsForModel(id string, p *ConfigOptionsModelPatch) error {
-	if p.ModelID == "" {
-		return nil
-	}
+	// An empty ModelID is a legitimate key: agents that advertise config
+	// options without any model option at all (OpenClaw) store their picks
+	// under "". Refusing it made the UI report success while nothing was
+	// persisted, so the default vanished on restart.
 	tx, err := store.WriteBegin()
 	if err != nil {
 		return fmt.Errorf("patch agent %s config options by model: %w", id, err)
