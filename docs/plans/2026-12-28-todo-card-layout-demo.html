@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待办卡片 · 内容区 / 工具区重新编排（示意）</title>
+<style>
+  :root { --dp: 1px; --dur: .15s; }
+  [data-theme="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-hover: #1f2630;
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent-color: #58a6ff;
+    --accent-soft: rgba(88,166,255,.14);
+    --border-color: #30363d;
+    --danger: #f85149;
+    --warning: #d29922;
+    --success: #3fb950;
+  }
+  [data-theme="light"] {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f6f8fa;
+    --bg-tertiary: #eaeef2;
+    --bg-hover: #f0f3f6;
+    --text-primary: #1f2328;
+    --text-secondary: #59636e;
+    --text-muted: #818b98;
+    --accent-color: #0969da;
+    --accent-soft: rgba(9,105,218,.10);
+    --border-color: #d0d7de;
+    --danger: #cf222e;
+    --warning: #9a6700;
+    --success: #1a7f37;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    font-size: 14px; line-height: 1.55;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  h1 { font-size: 19px; margin: 0; }
+  .topbar .spacer { flex: 1; }
+  .topbar button {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .topbar button:hover { background: var(--bg-hover); }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  h2 { font-size: 13px; margin: 28px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; padding-left: 2px; }
+  .note b { color: var(--text-primary); font-weight: 600; }
+
+  /* ───────── 待办卡片：整卡一列（内容区 → 通栏细线 → 工具区）───────── */
+  .todo-card {
+    display: flex; flex-direction: column;
+    border: 1px solid var(--border-color); border-radius: 10px;
+    background: var(--bg-secondary);
+    margin-bottom: 8px;
+    overflow: hidden;
+    transition: background var(--dur);
+  }
+  .todo-card:hover { background: var(--bg-hover); }
+
+  /* ── 内容区：勾选圈 + 标题行 + 说明 ── */
+  .todo-top {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 9px 12px 9px 12px;
+  }
+  /* 勾选圈：贴在第一行标题的高度上 */
+  .todo-check {
+    flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px;
+    border: 1.5px solid var(--text-muted); border-radius: 50%;
+    display: grid; place-items: center; cursor: pointer; color: transparent;
+    background: transparent; padding: 0;
+  }
+  .todo-check:hover { border-color: var(--accent-color); }
+  .todo-card.done .todo-check { background: var(--success); border-color: var(--success); color: var(--bg-primary); }
+  .todo-check svg { width: 11px; height: 11px; }
+
+  .todo-body { flex: 1; min-width: 0; }
+  .todo-title-row { display: flex; align-items: flex-start; gap: 8px; }
+  .todo-title { flex: 1; min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; cursor: pointer; }
+  .todo-card.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
+
+  /* 截止日期：放标题行右端，跟标题同一条基线，扫列表时一列对齐 */
+  .todo-due {
+    flex: none; display: inline-flex; align-items: center; gap: 3px;
+    margin-top: 1px; padding: 1px 8px;
+    border: 1px solid var(--border-color); border-radius: 999px;
+    font-size: 11px; line-height: 18px; color: var(--text-secondary);
+    background: var(--bg-primary); white-space: nowrap;
+  }
+  .todo-due svg { width: 11px; height: 11px; opacity: .8; }
+  .todo-due.overdue { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-color)); color: var(--danger); font-weight: 600; }
+  .todo-due.today { border-color: color-mix(in srgb, var(--warning) 55%, var(--border-color)); color: var(--warning); font-weight: 600; }
+  .todo-card.done .todo-due { color: var(--text-muted); border-color: var(--border-color); font-weight: 400; }
+
+  .todo-detail {
+    color: var(--text-secondary); font-size: 12.5px; margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  }
+  .todo-detail.expanded { white-space: normal; overflow: visible; cursor: default; }
+  .todo-detail p { margin: 0 0 6px; }
+  .todo-detail code { background: var(--bg-tertiary); border-radius: 4px; padding: 0 4px; font-size: 12px; }
+  .todo-detail ul { margin: 0 0 6px; padding-left: 18px; }
+
+  /* ── 工具区：通栏 —— 一条 1px 细线从卡片左边缘一直到右边缘，跟内容区隔开 ── */
+  .todo-tools {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--border-color);
+  }
+  .todo-tools-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+  /* 作用域胶囊（同 ScopeBadge） */
+  .scope-badge {
+    flex: none; display: inline-flex; align-items: center; gap: 3px;
+    padding: 3px 6px 2px; border: 1px solid var(--border-color); border-radius: 999px;
+    background: var(--bg-primary); font-size: 10px; line-height: 1; color: var(--text-muted);
+    cursor: pointer; white-space: nowrap;
+  }
+  .scope-badge svg { width: 11px; height: 11px; }
+  .scope-badge.is-global { border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color)); color: var(--accent-color); }
+
+  /* 创建日期：弱化的元信息，跟作用域胶囊同排，放左端 */
+  .todo-created { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .todo-actions { display: flex; gap: 2px; margin-left: auto; }
+  .icon-btn {
+    width: 26px; height: 26px; border: 0; background: transparent; color: var(--text-muted);
+    border-radius: 6px; display: grid; place-items: center; cursor: pointer; padding: 0;
+  }
+  .icon-btn:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+  .icon-btn.danger:hover { color: var(--danger); }
+  .icon-btn svg { width: 14px; height: 14px; }
+
+  /* 已完成的卡片整体淡一点 */
+  .todo-card.done .todo-top { opacity: .85; }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>待办卡片 · 内容区 / 工具区重新编排</h1>
+    <span class="spacer"></span>
+    <button id="themeBtn">切换明暗</button>
+  </div>
+  <p class="sub">静态示意（假数据，点勾选/标题可试手）。细线是通栏的：从卡片左边缘一直到右边缘。</p>
+
+  <h2>未完成 · 有截止日期（过期标红 / 今天标黄 / 其余常态）</h2>
+
+  <!-- 已过期 -->
+  <div class="todo-card">
+    <div class="todo-top">
+      <button class="todo-check" title="标记完成"></button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">把构建脚本的旧产物清掉</div>
+          <span class="todo-due overdue" title="截止日期 2026-12-26（已过期）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            截止 12-26
+          </span>
+        </div>
+        <div class="todo-detail">把 scripts/ 下面那批老产物删掉，`build.sh` 里对应的拷贝步骤也一起去掉。</div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge" title="当前项目可见，点一下切成全局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <span class="todo-created" title="创建于 2026-12-25 10:00">12-25 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 今天到期 -->
+  <div class="todo-card">
+    <div class="todo-top">
+      <button class="todo-check" title="标记完成"></button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">给安卓端补一份权限说明</div>
+          <span class="todo-due today" title="截止日期 2026-12-28（今天到期）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            今天
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge is-global" title="所有项目可见，点一下切成项目级">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+          全局
+        </span>
+        <span class="todo-created" title="创建于 2026-12-27 09:12">12-27 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 常态截止 -->
+  <div class="todo-card">
+    <div class="todo-top">
+      <button class="todo-check" title="标记完成"></button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">端口映射面板加一个「复制地址」按钮</div>
+          <span class="todo-due" title="截止日期 2027-01-06">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            截止 2027-01-06
+          </span>
+        </div>
+        <div class="todo-detail">悬停卡片时右上角那颗按钮，点完给个 toast 说已复制。</div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge" title="当前项目可见，点一下切成全局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <span class="todo-created" title="创建于 2026-12-28 08:40">12-28 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="note"><b>截止日期</b>放标题行右端（胶囊，带日历图标）：跟标题同一条线，整个列表扫下来是一列对齐的；不设截止日期就没有这一颗，标题自然占满整行。过期红、今天黄、已完成不标色。</p>
+
+  <h2>未完成 · 没有截止日期</h2>
+
+  <div class="todo-card">
+    <div class="todo-top">
+      <button class="todo-check" title="标记完成"></button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">旧的 cron 表达式要换成 5 段式</div>
+        </div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge" title="当前项目可见，点一下切成全局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <span class="todo-created" title="创建于 2026-12-20 16:05">12-20 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="note"><b>创建日期</b>从原来正文里的灰色小字挪到工具区左端，紧挨作用域胶囊，做成同样弱化的 11px 灰字「MM-DD 创建」（跨年带年份，悬停看完整时间）。理由：它是「这卡片哪时候进来的」的次要信息，跟作用域胶囊一样属于归属/元信息，放同一条工具区里不跟标题抢注意力；原来的位置（正文下面一行）会跟截止日期混在一起，主次分不开。</p>
+
+  <h2>展开说明（Markdown 渲染）</h2>
+
+  <div class="todo-card">
+    <div class="todo-top">
+      <button class="todo-check" title="标记完成"></button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">整理待办卡片的日期口径</div>
+          <span class="todo-due overdue" title="截止日期 2026-12-26（已过期）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            截止 12-26
+          </span>
+        </div>
+        <div class="todo-detail expanded">
+          <p>三件事：</p>
+          <ul>
+            <li>截止日期只到日，<code>YYYY-MM-DD</code>，空 = 没设；</li>
+            <li>创建日期只展示，不参与排序；</li>
+            <li>完成之后不再标红标黄。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge" title="当前项目可见，点一下切成全局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <span class="todo-created" title="创建于 2026-12-25 14:30">12-25 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="note">展开后说明在内容区里往下长，通栏细线下面的工具区跟着往下推，不会跑到正文中间去。</p>
+
+  <h2>已完成</h2>
+
+  <div class="todo-card done">
+    <div class="todo-top">
+      <button class="todo-check" title="恢复未完成">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>
+      </button>
+      <div class="todo-body">
+        <div class="todo-title-row">
+          <div class="todo-title">旧的 cron 表达式要换成 5 段式</div>
+          <span class="todo-due" title="截止日期 2026-12-22">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+            截止 12-22
+          </span>
+        </div>
+        <div class="todo-detail">定时任务的 cron 解析器统一改成 5 段。</div>
+      </div>
+    </div>
+    <div class="todo-tools">
+      <div class="todo-tools-left">
+        <span class="scope-badge" title="当前项目可见，点一下切成全局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <span class="todo-created" title="创建于 2026-12-18 11:20">12-18 创建</span>
+      </div>
+      <div class="todo-actions">
+        <button class="icon-btn" title="引用到对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="note">已完成：勾填绿、标题划线、截止日期回到灰色（不标红黄），其余结构一模一样。</p>
+
+  <h2>改前（现在的样子，对照用）</h2>
+
+  <div style="display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-secondary);padding:10px 12px;margin-bottom:8px;">
+    <span style="flex:0 0 18px;width:18px;height:18px;margin-top:2px;border:1.5px solid var(--text-muted);border-radius:50%;"></span>
+    <div style="flex:1;min-width:0;">
+      <div style="font-size:13.5px;">把构建脚本的旧产物清掉</div>
+      <div style="color:var(--text-secondary);font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">把 scripts/ 下面那批老产物删掉…</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:12px;color:var(--text-muted);">
+        <span style="color:var(--danger);font-weight:600;">截止 12-26</span>
+        <span>2026-12-25 10:00</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
+        <span class="scope-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          项目
+        </span>
+        <div class="todo-actions">
+          <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+          <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">改前：截止日期跟创建日期挤在正文下方同一行（一串灰色小字），主次不分；工具区只是正文下面一行，没有任何分隔，内容一长就糊在一起。</p>
+
+  <h2>改动清单</h2>
+  <ul style="font-size:12.5px;color:var(--text-secondary);margin:0;padding-left:20px;line-height:1.9;">
+    <li>卡片拆成 <b>内容区</b>（勾选圈 + 标题行 + 说明）和 <b>工具区</b>，中间一条 1px <code>--border-color</code> <b>通栏细线</b>（从卡片左边缘到右边缘），样式同工作流卡片底栏 / 交接卡 Footer。</li>
+    <li>整卡改成纵向一列（内容区 → 细线 → 工具区），所以细线不会漏掉左边勾选圈那一列。</li>
+    <li><b>截止日期</b>从正文下方那串灰字提出来，做成带日历图标的小胶囊，放标题行右端；过期红、今天黄、已完成灰，没设就不显示。</li>
+    <li><b>创建日期</b>挪进工具区左端、作用域胶囊后面，弱化 11px 灰字「MM-DD 创建」，跨年带年份，悬停看完整时间。</li>
+    <li>工具区：左边作用域胶囊 + 创建日期，右边引用 / 编辑 / 删除三个图标按钮（靠右，跟现在一样）。</li>
+    <li>勾选圈留在卡片最左，垂直位置跟标题对齐；说明展开时在内容区里长，细线跟着往下推。</li>
+  </ul>
+</main>
+
+<script>
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    const html = document.documentElement;
+    html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+  // 示意交互：点勾选圈切完成态、点标题切说明展开
+  document.querySelectorAll('.todo-card .todo-check').forEach((btn) => {
+    btn.addEventListener('click', () => btn.closest('.todo-card').classList.toggle('done'));
+  });
+  document.querySelectorAll('.todo-card .todo-title').forEach((el) => {
+    el.addEventListener('click', () => {
+      const card = el.closest('.todo-card');
+      const detail = card.querySelector('.todo-detail');
+      if (detail) detail.classList.toggle('expanded');
+    });
+  });
+</script>
+</body>
+</html>

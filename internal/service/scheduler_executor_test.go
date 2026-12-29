@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	mail_subject TEXT NOT NULL DEFAULT '',
 	mail_body TEXT NOT NULL DEFAULT '',
 	mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+	webhook_token TEXT NOT NULL DEFAULT '',
 			app_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
@@ -608,7 +609,7 @@ func runAutoContinueTask(t *testing.T, s *Scheduler, name string) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, "/tmp", "manual", nil, nil)
+		s.executeTask(task, "/tmp", "manual", nil, nil, nil)
 	}()
 	select {
 	case <-done:
@@ -1073,7 +1074,7 @@ func TestExecuteTask_EmptyBackendAborts(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "manual", nil, nil)
+		s.executeTask(task, task.ProjectPath, "manual", nil, nil, nil)
 	}()
 	select {
 	case <-done:

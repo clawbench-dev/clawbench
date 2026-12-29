@@ -192,7 +192,7 @@ UNIQUE：`(message_id)`
 | last_read_at | DATETIME | | — | 最后阅读时间 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
-| trigger_mode | TEXT | NOT NULL | `'cron'` | 触发方式：cron / event / email（大小写敏感，`IsEventTriggered`/`IsEmailTriggered` 只认小写） |
+| trigger_mode | TEXT | NOT NULL | `'cron'` | 触发方式：cron / event / email / webhook（大小写敏感，`IsEventTriggered`/`IsEmailTriggered`/`IsWebhookTriggered` 只认小写） |
 | event_types | TEXT | NOT NULL | `''` | 事件类型列表（逗号分隔），仅 event 模式使用 |
 | mail_account_id | INTEGER | NOT NULL | `0` | 监听的邮箱账号（逻辑关联 `mail_accounts.id`），仅 email 模式使用 |
 | mail_folder | TEXT | NOT NULL | `''` | 监听的文件夹 IMAP 路径，空=收件箱 |
@@ -200,6 +200,7 @@ UNIQUE：`(message_id)`
 | mail_subject | TEXT | NOT NULL | `''` | 主题门控（子串） |
 | mail_body | TEXT | NOT NULL | `''` | 正文门控（子串） |
 | mail_has_attachment | INTEGER | NOT NULL | `0` | 是否要求带附件 |
+| webhook_token | TEXT | NOT NULL | `''` | Webhook 触发令牌（`/api/webhook/tasks/{token}` 的凭证），仅 webhook 模式使用 |
 
 索引：`idx_tasks_project(project_id, created_at DESC)`
 

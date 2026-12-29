@@ -14,8 +14,9 @@ type ScheduledTask struct {
 	CronExpr    string `json:"cronExpr"`
 	AgentID     string `json:"agentId"`
 	Prompt      string `json:"prompt"`
-	// TriggerMode selects how the task runs: "cron" (default), "event" (forge)
-	// or "email" (new mail matching the gate below).
+	// TriggerMode selects how the task runs: "cron" (default), "event" (forge),
+	// "email" (new mail matching the gate below) or "webhook" (an external
+	// POST to the task's webhook URL).
 	TriggerMode string `json:"triggerMode,omitempty"`
 	// EventTypes lists the forge event types that trigger an event task
 	// (comma-separated: opened,closed,merged,reopened,commented,pipeline_done).
@@ -40,6 +41,12 @@ type ScheduledTask struct {
 	// MailHasAttachment additionally requires at least one non-inline
 	// attachment.
 	MailHasAttachment bool `json:"mailHasAttachment,omitempty"`
+	// WebhookToken is the per-task secret carried in the public webhook URL
+	// (/api/webhook/tasks/{token}). It is generated when the task is created in
+	// webhook mode and can be regenerated (which invalidates the old URL). It is
+	// stored in the clear because the user must be able to copy the URL again;
+	// it is never logged.
+	WebhookToken string `json:"webhookToken,omitempty"`
 	// Script is an optional gating shell script run BEFORE the AI call. Exit
 	// code 0 opens the gate and the AI turn runs; any other outcome (non-zero,
 	// timeout) closes it and the run is skipped without a session. It applies
@@ -89,21 +96,37 @@ type ScheduledTask struct {
 	RunningCount      int                    `json:"runningCount,omitempty"`
 }
 
+// Trigger modes accepted in ScheduledTask.TriggerMode. Single source of truth
+// for the strings: the scheduler validates against them and the plugin package
+// dispatches on them, so a typo in either place is a compile error.
+const (
+	TriggerModeCron    = "cron"
+	TriggerModeEvent   = "event"
+	TriggerModeEmail   = "email"
+	TriggerModeWebhook = "webhook"
+)
+
 // IsEventTriggered reports whether the task runs on forge events rather than a
 // cron schedule.
 func (t *ScheduledTask) IsEventTriggered() bool {
-	return t.TriggerMode == "event"
+	return t.TriggerMode == TriggerModeEvent
 }
 
 // IsEmailTriggered reports whether the task runs when new mail arrives.
 func (t *ScheduledTask) IsEmailTriggered() bool {
-	return t.TriggerMode == "email"
+	return t.TriggerMode == TriggerModeEmail
+}
+
+// IsWebhookTriggered reports whether the task runs when an external caller
+// POSTs to its webhook URL.
+func (t *ScheduledTask) IsWebhookTriggered() bool {
+	return t.TriggerMode == TriggerModeWebhook
 }
 
 // HasEventSource reports whether the task runs on an external event rather than
-// a cron schedule. Both kinds carry no NextRunAt.
+// a cron schedule. All of these kinds carry no NextRunAt.
 func (t *ScheduledTask) HasEventSource() bool {
-	return t.IsEventTriggered() || t.IsEmailTriggered()
+	return t.IsEventTriggered() || t.IsEmailTriggered() || t.IsWebhookTriggered()
 }
 
 // EventTypeList splits the stored comma-separated event types.

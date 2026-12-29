@@ -637,7 +637,6 @@ watch(() => props.justCreated, (created) => {
   if (created) view.value = 'models'
 }, { immediate: true })
 
-
 /** The three protocols are already their own names. */
 function protocolLabel(p: string): string {
   return p

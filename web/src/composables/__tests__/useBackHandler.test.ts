@@ -128,9 +128,12 @@ describe('useBackHandler', () => {
             goBack: () => { spent.add(id); order.push(id) },
             tier,
         })
-        // Registered in ascending tier order, so registration order cannot
-        // explain the result — only the tiers can.
-        const unregs = [reg('page', 'page'), reg('inFlow', 'inFlow'), reg('drawer', 'drawer'), reg('dialog', 'dialog')]
+        // Registered in DESCENDING tier order: plain "newest registration
+        // wins" would then give the exact opposite answer, so this case only
+        // passes while the tier comparison is really doing the work. (Ascending
+        // order — the first version of this test — gave the same answer either
+        // way and passed even with the tier comparison deleted.)
+        const unregs = [reg('dialog', 'dialog'), reg('drawer', 'drawer'), reg('inFlow', 'inFlow'), reg('page', 'page')]
 
         for (let i = 0; i < 4; i++) handleBackNavigation()
         expect(order).toEqual(['dialog', 'drawer', 'inFlow', 'page'])
@@ -140,14 +143,8 @@ describe('useBackHandler', () => {
     it('rank breaks a tie inside one tier before registration order does', () => {
         const order: string[] = []
         // Both register at mount time (in-flow panels), so registration order
-        // says nothing about which is on top — rank has to decide.
-        const unregLow = registerBackHandler({
-            id: 'low',
-            canGoBack: () => true,
-            goBack: () => order.push('low'),
-            tier: 'inFlow',
-            rank: 1,
-        })
+        // says nothing about which is on top — rank has to decide. The higher
+        // rank registers FIRST on purpose: with "newest wins" it would lose.
         const unregHigh = registerBackHandler({
             id: 'high',
             canGoBack: () => true,
@@ -155,11 +152,18 @@ describe('useBackHandler', () => {
             tier: 'inFlow',
             rank: 2,
         })
+        const unregLow = registerBackHandler({
+            id: 'low',
+            canGoBack: () => true,
+            goBack: () => order.push('low'),
+            tier: 'inFlow',
+            rank: 1,
+        })
 
         handleBackNavigation()
         expect(order).toEqual(['high'])
-        unregLow()
         unregHigh()
+        unregLow()
     })
 
     it('canNavigateBack returns true if any handler can go back', () => {

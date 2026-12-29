@@ -706,8 +706,11 @@ TranslateNoModel: 还没有配置通用辅助模型，请先到「设置」里�
 TranslateEmptyText: 没有可翻译的内容
 TranslateTooLong: 内容太大，超出翻译上限
 TranslateFailed: 翻译失败，请稍后重试
-TaskTriggerModeInvalid: 触发方式只能是定时、仓库事件或邮件
+TaskTriggerModeInvalid: 触发方式只能是定时、仓库事件、邮件或 Webhook
 TaskMailAccountRequired: 邮件触发需要选择一个邮箱账号
+TaskWebhookPaused: 这个 Webhook 任务当前已暂停，不会触发
+TaskWebhookBusy: 这个任务正在执行中，请稍后再试
+TaskWebhookBodyTooLarge: 请求内容太大，最多 1 MB
 MailContextHeader: 邮件触发
 MailContextAccount: 账号
 MailContextFolder: 文件夹
@@ -717,6 +720,11 @@ MailContextSubject: 主题
 MailContextDate: 时间
 MailContextBody: 正文
 MailContextTruncated: "…（已截断）"
+WebhookContextHeader: Webhook 触发
+WebhookContextContentType: 内容类型
+WebhookContextReceivedAt: 收到时间
+WebhookContextBody: 请求内容
+WebhookContextTruncated: "…（已截断）"
 MailQuoteHeader: "-------- 原始邮件 --------"
 MailQuoteFrom: 发件人
 MailQuoteDate: 时间

@@ -146,8 +146,34 @@
             <button class="preset-btn" :class="{ active: form.triggerMode === 'email' }" @click="form.triggerMode = 'email'">
               {{ t('task.form.triggerEmail') }}
             </button>
+            <button class="preset-btn" :class="{ active: form.triggerMode === 'webhook' }" @click="form.triggerMode = 'webhook'">
+              {{ t('task.form.triggerWebhook') }}
+            </button>
           </div>
         </div>
+
+        <!-- Webhook configuration (webhook mode). The URL is the task's
+             address: the server generates the token on create, and the form
+             shows the ready-to-paste URL once the task exists. -->
+        <template v-if="form.triggerMode === 'webhook'">
+          <div class="form-group">
+            <label class="form-label">{{ t('task.form.webhookUrl') }}</label>
+            <template v-if="form.webhookToken">
+              <div class="webhook-url-row">
+                <input class="form-input webhook-url-input" type="text" readonly :value="webhookUrl" @focus="selectWebhookUrl" />
+                <button type="button" class="preset-btn" :title="t('task.form.webhookCopy')" @click="copyWebhookUrl">
+                  {{ t('task.form.webhookCopy') }}
+                </button>
+                <button type="button" class="preset-btn" :title="t('task.form.webhookRegenerate')" @click="regenerateWebhookToken">
+                  {{ t('task.form.webhookRegenerate') }}
+                </button>
+              </div>
+              <div class="form-hint">{{ t('task.form.webhookUrlHint') }}</div>
+            </template>
+            <div v-else class="form-hint">{{ t('task.form.webhookUrlPending') }}</div>
+            <div class="form-hint">{{ t('task.form.webhookHint') }}</div>
+          </div>
+        </template>
 
         <!-- Email configuration (email mode) -->
         <template v-if="form.triggerMode === 'email'">
@@ -475,7 +501,7 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { apiGet } from '@/utils/api'
+import { apiGet, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useAgents } from '@/composables/useAgents'
 import { useTaskForm } from '@/composables/useTaskForm.ts'
@@ -484,6 +510,7 @@ import { useForgeBinding } from '@/composables/useForgeBinding'
 import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, splitEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
 import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEventContextVars'
 import { gateScriptVarsFor } from '@/utils/gateScriptVars'
+import { copyText } from '@/utils/clipboard.ts'
 import { humanizeCron } from '@/utils/format.ts'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
@@ -698,6 +725,35 @@ watch(
     form.value.mailFolder = ''
   },
 )
+
+// ── Webhook trigger configuration ──
+// The token is generated server-side on create. The URL is built from the
+// browser's own origin so it always matches the address the caller must use.
+const webhookUrl = computed(() => {
+  const token = form.value.webhookToken
+  if (!token) return ''
+  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
+  return `${origin}/api/webhook/tasks/${token}`
+})
+
+function selectWebhookUrl(event) {
+  event?.target?.select?.()
+}
+
+function copyWebhookUrl() {
+  if (webhookUrl.value) copyText(webhookUrl.value)
+}
+
+async function regenerateWebhookToken() {
+  if (!form.value.id) return
+  try {
+    const res = await apiPut(`/api/tasks/${form.value.id}`, { action: 'regenerateWebhookToken' })
+    const token = res?.webhookToken
+    if (token) form.value.webhookToken = token
+  } catch (e) {
+    appLog.w('TaskForm', 'regenerate webhook token failed', e)
+  }
+}
 
 // ── Event trigger configuration ──
 // The event-type list mirrors the backend's validForgeEventTypes set.
@@ -950,6 +1006,9 @@ function validateForm() {
   } else if (form.value.triggerMode === 'email') {
     // An email task must name the mailbox it watches.
     if (!form.value.mailAccountId) e.mailAccount = t('task.form.mailAccountRequired')
+  } else if (form.value.triggerMode === 'webhook') {
+    // A webhook task needs nothing beyond a name / agent / prompt: the server
+    // generates the token (the URL) on create.
   } else if (preset.value === 'custom' && !customCron.value.trim()) {
     e.cronExpr = t('task.form.cronRequired')
   }
@@ -1336,6 +1395,19 @@ onMounted(() => {
 }
 
 /* Preset buttons */
+.webhook-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.webhook-url-input {
+  flex: 1;
+  min-width: 200px;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs, 11px);
+}
+
 .preset-buttons {
   display: flex;
   gap: var(--space-3);

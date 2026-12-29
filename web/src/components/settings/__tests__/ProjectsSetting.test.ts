@@ -121,7 +121,7 @@ describe('ProjectsSetting', () => {
     await flushPromises()
     expect(wrapper.findAll('.projects-row')).toHaveLength(2)
 
-    await wrapper.find('.projects-search__input').setValue('alp')
+    await wrapper.find('.projects-search__box input').setValue('alp')
     await flushPromises()
     const rows = wrapper.findAll('.projects-row')
     expect(rows).toHaveLength(1)
@@ -135,7 +135,7 @@ describe('ProjectsSetting', () => {
     const wrapper = mountCard()
     await flushPromises()
 
-    await wrapper.find('.projects-search__input').setValue('zzz')
+    await wrapper.find('.projects-search__box input').setValue('zzz')
     await flushPromises()
 
     expect(wrapper.findAll('.projects-row')).toHaveLength(0)

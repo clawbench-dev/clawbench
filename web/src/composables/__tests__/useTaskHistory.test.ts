@@ -771,43 +771,43 @@ describe('useTaskHistory', () => {
   })
 
   describe('openDetail — the return target for the session it opens', () => {
-  it('records the task panel as the jump origin on a narrow screen', async () => {
-    // The session opens in the chat panel, which on a narrow screen switches
-    // the tab away from the task detail. Without the origin, Back fell through
-    // to "swipe again to exit the app".
-    narrowScreen()
-    mockRecordTaskJumpOrigin.mockClear()
-    const { history } = createHistory()
-    mockApiGet.mockResolvedValue({
-      executions: [{ id: 'e1', content: 'Hello', createdAt: '2026-01-01', sessionId: 'sess-1', isUnread: false }],
-      hasMore: false,
+    it('records the task panel as the jump origin on a narrow screen', async () => {
+      // The session opens in the chat panel, which on a narrow screen switches
+      // the tab away from the task detail. Without the origin, Back fell through
+      // to "swipe again to exit the app".
+      narrowScreen()
+      mockRecordTaskJumpOrigin.mockClear()
+      const { history } = createHistory()
+      mockApiGet.mockResolvedValue({
+        executions: [{ id: 'e1', content: 'Hello', createdAt: '2026-01-01', sessionId: 'sess-1', isUnread: false }],
+        hasMore: false,
+      })
+
+      await history.loadExecutions()
+      await history.openDetail(history.executions.value[0])
+
+      expect(mockRecordTaskJumpOrigin).toHaveBeenCalledTimes(1)
+      expect(mockSwitchSession).toHaveBeenCalledWith('sess-1', undefined, { includeArchived: true })
     })
 
-    await history.loadExecutions()
-    await history.openDetail(history.executions.value[0])
+    it('does not record an origin on a wide screen, where the task panel stays visible', async () => {
+      // Wide screen: the task detail stays in the left column and its own back
+      // handler unwinds a level. Recording an origin there would make
+      // returnToOrigin() a no-op that eats a press.
+      wideScreen()
+      mockRecordTaskJumpOrigin.mockClear()
+      const { history } = createHistory()
+      mockApiGet.mockResolvedValue({
+        executions: [{ id: 'e1', content: 'Hello', createdAt: '2026-01-01', sessionId: 'sess-1', isUnread: false }],
+        hasMore: false,
+      })
 
-    expect(mockRecordTaskJumpOrigin).toHaveBeenCalledTimes(1)
-    expect(mockSwitchSession).toHaveBeenCalledWith('sess-1', undefined, { includeArchived: true })
-  })
+      await history.loadExecutions()
+      await history.openDetail(history.executions.value[0])
 
-  it('does not record an origin on a wide screen, where the task panel stays visible', async () => {
-    // Wide screen: the task detail stays in the left column and its own back
-    // handler unwinds a level. Recording an origin there would make
-    // returnToOrigin() a no-op that eats a press.
-    wideScreen()
-    mockRecordTaskJumpOrigin.mockClear()
-    const { history } = createHistory()
-    mockApiGet.mockResolvedValue({
-      executions: [{ id: 'e1', content: 'Hello', createdAt: '2026-01-01', sessionId: 'sess-1', isUnread: false }],
-      hasMore: false,
+      expect(mockRecordTaskJumpOrigin).not.toHaveBeenCalled()
     })
-
-    await history.loadExecutions()
-    await history.openDetail(history.executions.value[0])
-
-    expect(mockRecordTaskJumpOrigin).not.toHaveBeenCalled()
   })
-})
 
 describe('openDetail — ISS-015: locallyReadIds', () => {
     it('marks execution as locally read', async () => {

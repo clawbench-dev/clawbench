@@ -113,9 +113,9 @@ describe('RunStructure row layout', () => {
     expect(rowRule).toContain('flex-direction: column')
   })
 
-  // 卡片之间要留出呼吸感，右上角「进入会话」是纯图标按钮（28dp 方形、无边框无底色），
+  // 卡片之间要留出呼吸感，右上角「进入会话」是圆形图标按钮（28dp、带边框和底色），
   // 文字只在悬停提示（v-tip）与 aria-label 里。
-  it('gives the cards breathing room and the open-node button is an icon-only 28dp button', () => {
+  it('gives the cards breathing room and the open-node button is a round 28dp icon button', () => {
     const sfc = readWebFile('src/components/workflow/RunStructure.vue')
     const gapRule = sfc.match(/\.wf-timeline-gap \{[\s\S]*?\}/)?.[0] ?? ''
     const openBtnRule = sfc.match(/\.wf-open-node-btn \{[\s\S]*?\}/)?.[0] ?? ''
@@ -125,8 +125,10 @@ describe('RunStructure row layout', () => {
     expect(sfc).toMatch(/\.wf-timeline-gap-axis \{[\s\S]*?position: absolute;[\s\S]*?top: 0;[\s\S]*?bottom: 0;/)
     expect(openBtnRule).toContain('width: calc(28 * var(--dp))')
     expect(openBtnRule).toContain('height: calc(28 * var(--dp))')
-    expect(openBtnRule).toContain('border: none')
-    expect(openBtnRule).toContain('background: none')
+    // 圆形按钮：正圆、带边框、有底色
+    expect(openBtnRule).toContain('border-radius: 50%')
+    expect(openBtnRule).toContain('border: 1px solid var(--border-color)')
+    expect(openBtnRule).toContain('background: var(--bg-primary)')
     // 文字按钮那套样式已删干净
     expect(sfc).not.toContain('.wf-structure-btn-small')
     expect(sfc).not.toContain('.wf-structure-btn {')
@@ -185,58 +187,74 @@ describe('RunStructure output rendering', () => {
     expect(md.text()).not.toContain('**第二条**')
   })
 
-  // 短产出直接全显示，不给展开/收起按钮。
-  it('shows a short output in full with no expand toggle', () => {
+  // 短产出直接全显示，不给底部展开/收起条。
+  it('shows a short output in full with no expand bar', () => {
     const wrapper = mountOutput('一小段结果')
-    expect(wrapper.find('.wf-output-toggle').exists()).toBe(false)
+    expect(wrapper.find('.wf-fold-bar').exists()).toBe(false)
     expect(wrapper.find('.wf-output-box').classes()).not.toContain('is-collapsed')
   })
 
-  // 长产出默认折叠，点展开图标看全文、再点收起图标折回去。
-  it('collapses a long output by default and toggles it with a maximize/minimize icon', async () => {
+  // 长产出默认折叠 4 行，卡片底部一条「展开 / 收起」来回切换（文字 + 箭头，不再是小图标）。
+  it('collapses a long output by default and toggles it with a bottom fold bar', async () => {
     const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
     const wrapper = mountOutput(long)
     const box = () => wrapper.find('.wf-output-box')
     expect(box().classes()).toContain('is-collapsed')
     const toggle = () => wrapper.find('[data-action="workflow-toggle-output"]')
     expect(toggle().exists()).toBe(true)
-    // 纯图标：没有文字，说明在 aria-label / title（v-tip 取 title）。
-    expect(toggle().text()).toBe('')
-    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
-    expect(toggle().attributes('title')).toBe('workflow.run.expandOutput')
-    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
+    expect(toggle().classes()).toContain('wf-fold-bar')
+    // 文字直接写在按钮里：收起态「展开」，展开态「收起」。
+    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    expect(toggle().attributes('aria-expanded')).toBe('false')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-chevron-down')
+    // 折叠条是卡片的最后一个子块（在正文下面）。
+    const row = wrapper.find('.wf-structure-row')
+    expect(row.element.lastElementChild).toBe(toggle().element)
 
     await toggle().trigger('click')
     expect(box().classes()).not.toContain('is-collapsed')
-    expect(toggle().attributes('aria-label')).toBe('workflow.run.collapseOutput')
-    expect(toggle().attributes('title')).toBe('workflow.run.collapseOutput')
-    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-minimize-2')
+    expect(toggle().text()).toBe('workflow.run.collapseOutput')
+    expect(toggle().attributes('aria-expanded')).toBe('true')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-chevron-up')
     // 展开/收起不触发「进入节点会话」
     expect(wrapper.emitted('open-node')).toBeUndefined()
 
     await toggle().trigger('click')
     expect(box().classes()).toContain('is-collapsed')
-    expect(toggle().attributes('aria-label')).toBe('workflow.run.expandOutput')
-    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-maximize-2')
+    expect(toggle().text()).toBe('workflow.run.expandOutput')
+    expect(toggle().find('svg').classes().join(' ')).toContain('lucide-chevron-down')
   })
 
-  // 点卡片本身 = 展开/收起产出，不再直接跳进节点会话；只有「进入会话」按钮才发 open-node。
-  it('toggles the output on card click instead of opening the node chat', async () => {
+  // 头部不再当开关：点卡片空白处不切换折叠，只有底部折叠条和「进入会话」按钮有动作。
+  it('does not toggle the output on card click; only the bottom fold bar does', async () => {
     const long = Array.from({ length: 12 }, (_, i) => `- 第 ${i + 1} 行输出内容`).join('\n')
     const wrapper = mountOutput(long)
     const box = () => wrapper.find('.wf-output-box')
     expect(box().classes()).toContain('is-collapsed')
 
     await wrapper.find('.wf-structure-row').trigger('click')
-    expect(box().classes()).not.toContain('is-collapsed')
-    expect(wrapper.emitted('open-node')).toBeUndefined()
-
-    await wrapper.find('.wf-structure-row').trigger('click')
+    expect(box().classes()).toContain('is-collapsed')
+    await wrapper.find('.wf-structure-row-head').trigger('click')
     expect(box().classes()).toContain('is-collapsed')
     expect(wrapper.emitted('open-node')).toBeUndefined()
 
     await wrapper.find('[data-action="workflow-open-node"]').trigger('click')
     expect(wrapper.emitted('open-node')).toEqual([[{ nodeId: 'a', name: '执行', execId: 'exec-1' }]])
+  })
+
+  // 长错误也走底部折叠条：默认 4 行，展开看全文。
+  it('folds a long error with the same bottom bar', async () => {
+    const run = runWith('failed')
+    run.nodes[0].error = Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行错误说明`).join('\n')
+    const wrapper = mount(RunStructure, { props: { run } })
+    const err = () => wrapper.find('.wf-structure-row-error')
+    expect(err().classes()).toContain('is-collapsed')
+    const toggle = wrapper.find('[data-action="workflow-toggle-output"]')
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.text()).toBe('workflow.run.expandOutput')
+    await toggle.trigger('click')
+    expect(err().classes()).not.toContain('is-collapsed')
+    expect(toggle.text()).toBe('workflow.run.collapseOutput')
   })
 
   // 折叠态用行尾省略号（line-clamp），不再铺渐变色遮罩。
@@ -296,15 +314,18 @@ describe('RunStructure initial prompt card', () => {
     expect(body().classes()).toContain('is-collapsed')
     const toggle = wrapper.find('[data-action="workflow-toggle-input"]')
     expect(toggle.exists()).toBe(true)
-    // 同样是纯图标（最大化 / 最小化），文字在 aria-label / title 里。
-    expect(toggle.text()).toBe('')
-    expect(toggle.attributes('aria-label')).toBe('workflow.run.expandOutput')
-    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-maximize-2')
+    // 底部折叠条：文字 + 箭头，展开/收起都放这里。
+    expect(toggle.classes()).toContain('wf-fold-bar')
+    expect(toggle.text()).toBe('workflow.run.expandOutput')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-chevron-down')
     await toggle.trigger('click')
     expect(body().classes()).not.toContain('is-collapsed')
-    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-minimize-2')
+    expect(toggle.text()).toBe('workflow.run.collapseOutput')
+    expect(toggle.find('svg').classes().join(' ')).toContain('lucide-chevron-up')
     await toggle.trigger('click')
     expect(body().classes()).toContain('is-collapsed')
+    expect(toggle.text()).toBe('workflow.run.expandOutput')
   })
 })
 

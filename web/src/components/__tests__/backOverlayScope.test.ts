@@ -130,11 +130,21 @@ describe('no BottomSheet drawer is enumerated in App.vue', () => {
 })
 
 describe('what remains carries the tier that expresses where it stacks', () => {
+  /** One `{ open, close, tier }` object from the appOverlays literal. */
+  function overlayEntry(identifier: string): string {
+    // Split on the object braces so a tier assertion cannot be satisfied by a
+    // LATER entry (a `[\s\S]*?` match would happily reach the next row).
+    const entries = appOverlays.split(/\},\s*\{/)
+    const entry = entries.find((e) => e.includes(identifier))
+    if (!entry) throw new Error(`no appOverlays entry for ${identifier}`)
+    return entry
+  }
+
   it('registers the share modal as a dialog', () => {
     // ShareLinkDialog is a ModalDialog (z-index 2500, over the BottomSheet
     // scrim at 1000), so it must absorb the press before any drawer.
     expect(appOverlays).toContain('shareLinkOpen')
-    expect(appOverlays).toMatch(/shareLinkOpen[\s\S]*?tier:\s*'dialog'/)
+    expect(overlayEntry('shareLinkOpen')).toMatch(/tier:\s*'dialog'/)
   })
 
   it('registers the in-flow file panels in the inFlow tier', () => {
@@ -143,8 +153,8 @@ describe('what remains carries the tier that expresses where it stacks', () => {
     // same "swipe once does nothing" symptom.
     expect(appOverlays).toContain('viewSearchActive')
     expect(appOverlays).toContain('tocDockPref')
-    expect(appOverlays).toMatch(/viewSearchActive[\s\S]*?tier:\s*'inFlow'/)
-    expect(appOverlays).toMatch(/tocDockPref[\s\S]*?tier:\s*'inFlow'/)
+    expect(overlayEntry('viewSearchActive')).toMatch(/tier:\s*'inFlow'/)
+    expect(overlayEntry('tocDockPref')).toMatch(/tier:\s*'inFlow'/)
   })
 
   it('selects the TOC dock branch only on wide screens', () => {
@@ -176,7 +186,22 @@ describe('App.vue no longer dispatches overlays itself', () => {
   })
 
   it('unregisters the app overlays on teardown', () => {
-    expect(code).toContain('unregisterAppOverlayHandlers()')
+    // The call has to be INSIDE the teardown hook — `toContain` alone was
+    // satisfied by the function's own declaration further down the file.
+    const teardownAt = code.lastIndexOf('onUnmounted(')
+    expect(teardownAt, 'no teardown hook').toBeGreaterThan(-1)
+    const hookOpen = code.indexOf('{', teardownAt)
+    let depth = 0
+    let hookEnd = -1
+    for (let i = hookOpen; i < code.length; i++) {
+      if (code[i] === '{') depth++
+      else if (code[i] === '}') {
+        depth--
+        if (depth === 0) { hookEnd = i; break }
+      }
+    }
+    expect(hookEnd, 'unbalanced teardown hook').toBeGreaterThan(hookOpen)
+    expect(code.slice(hookOpen, hookEnd)).toContain('unregisterAppOverlayHandlers()')
   })
 })
 

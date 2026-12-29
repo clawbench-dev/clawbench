@@ -128,7 +128,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'back'])
 
 const closeLabel = computed(() => i18n.global.t('common.close'))
 
@@ -228,8 +228,13 @@ function registerDrawerBackHandler() {
     goBack: () => {
       // Drill-down drawers may customize the back gesture to emit an event
       // (e.g. "back") that returns to the parent drawer instead of closing.
+      //
+      // That is a level change INSIDE the drawer, not a close: the sheet stays
+      // on screen, so it must not play the 250ms slide-down + fade-out first
+      // (it would slide away and then slide back up for the new view). Only a
+      // real close animates.
       if (props.backEvent) {
-        handleClose(props.backEvent)
+        emit(props.backEvent)
       } else {
         handleClose()
       }

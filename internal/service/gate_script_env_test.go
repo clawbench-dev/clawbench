@@ -21,7 +21,7 @@ func TestRunGateScript_AppWithoutWorkspaceFails(t *testing.T) {
 	AppWorkspaceResolver = func(string) string { return "" }
 
 	task := &model.ScheduledTask{AppID: "gone", Script: "touch should-not-exist"}
-	res := runGateScript(context.Background(), task, t.TempDir(), nil, nil)
+	res := runGateScript(context.Background(), task, t.TempDir(), nil, nil, nil)
 
 	if res.Outcome != ScriptFailed {
 		t.Fatalf("outcome = %v, want failed", res.Outcome)
@@ -38,7 +38,7 @@ func TestRunGateScript_NoResolverFails(t *testing.T) {
 	AppWorkspaceResolver = nil
 
 	task := &model.ScheduledTask{AppID: "any", Script: "true"}
-	res := runGateScript(context.Background(), task, t.TempDir(), nil, nil)
+	res := runGateScript(context.Background(), task, t.TempDir(), nil, nil, nil)
 	if res.Outcome != ScriptFailed {
 		t.Fatalf("outcome = %v, want failed", res.Outcome)
 	}

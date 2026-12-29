@@ -168,25 +168,26 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			}
 		}
 		if req.TriggerMode == "" {
-			req.TriggerMode = "cron"
+			req.TriggerMode = model.TriggerModeCron
 		}
-		if req.TriggerMode != "cron" && req.TriggerMode != "event" && req.TriggerMode != "email" {
+		if req.TriggerMode != model.TriggerModeCron && req.TriggerMode != model.TriggerModeEvent &&
+			req.TriggerMode != model.TriggerModeEmail && req.TriggerMode != model.TriggerModeWebhook {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTriggerModeInvalid")
 			return
 		}
-		if req.TriggerMode == "email" && req.MailAccountID <= 0 {
+		if req.TriggerMode == model.TriggerModeEmail && req.MailAccountID <= 0 {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskMailAccountRequired")
 			return
 		}
 		// An event task is driven by forge events and needs no cron expression;
 		// a cron task still requires one.
-		if req.TriggerMode == "cron" && req.CronExpr == "" {
+		if req.TriggerMode == model.TriggerModeCron && req.CronExpr == "" {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskFieldsRequired")
 			return
 		}
 		// Validate the event subscription up front so a bad configuration is a
 		// 400 (a client error) rather than the 500 AddTask would produce.
-		if req.TriggerMode == "event" {
+		if req.TriggerMode == model.TriggerModeEvent {
 			if err := service.ValidateEventSubscription(req.EventTypes); err != nil {
 				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskEventTypesInvalid")
 				return
@@ -226,6 +227,17 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			MailHasAttachment: req.MailHasAttachment,
 			Script:            req.Script,
 			ScriptTimeout:     req.ScriptTimeout,
+		}
+
+		// A webhook task's URL is its address: generate the token when the task
+		// is created so the form can show the ready-to-paste URL right away.
+		if task.TriggerMode == model.TriggerModeWebhook {
+			token, terr := service.GenerateWebhookToken()
+			if terr != nil {
+				model.WriteError(w, model.Internal(fmt.Errorf("failed to create task: %w", terr)))
+				return
+			}
+			task.WebhookToken = token
 		}
 
 		if err := service.GlobalScheduler.AddTask(task); err != nil {
@@ -457,7 +469,9 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			// event to inject, so the prompt would execute with its placeholders
 			// unsubstituted — a meaningless run the user cannot distinguish from
 			// a real one. Refuse instead of producing it.
-			if task.IsEventTriggered() {
+			// Same reasoning for a webhook task: its prompt is written against
+			// the request body injected at trigger time.
+			if task.IsEventTriggered() || task.IsWebhookTriggered() {
 				httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "TaskEventTriggerUnsupported")
 				return
 			}
@@ -530,6 +544,17 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 				return
 			}
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+			return
+		}
+
+		if req.Action == "regenerateWebhookToken" {
+			// A webhook URL is the task's only address; regenerating it is how
+			// the user rotates a leaked one. Refused while the feature is off
+			// (it is a re-arm action) and for non-webhook tasks.
+			if rejectIfTasksDisabled(w, r) {
+				return
+			}
+			ServeWebhookTokenRegenerate(w, r, taskID, projectPath)
 			return
 		}
 
@@ -673,16 +698,31 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		// cron without supplying one must be a 400 — otherwise UpdateTask would
 		// fail on cron.ParseStandard("") and surface as a 500.
 		switch task.TriggerMode {
-		case "event":
+		case model.TriggerModeEvent:
 			if err := service.ValidateEventSubscription(task.EventTypes); err != nil {
 				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskEventTypesInvalid")
 				return
 			}
+		case model.TriggerModeEmail, model.TriggerModeWebhook:
+			// Neither needs a cron expression; their own required fields are
+			// validated below.
 		default:
 			if task.CronExpr == "" {
 				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskCronRequired")
 				return
 			}
+		}
+
+		// Switching an existing task into webhook mode needs a token: the URL is
+		// the task's only address, and an empty one would make the endpoint
+		// unreachable while the task looked configured.
+		if task.TriggerMode == model.TriggerModeWebhook && strings.TrimSpace(task.WebhookToken) == "" {
+			token, terr := service.GenerateWebhookToken()
+			if terr != nil {
+				model.WriteError(w, model.Internal(fmt.Errorf("failed to update task: %w", terr)))
+				return
+			}
+			task.WebhookToken = token
 		}
 
 		// Editing a completed task implies reactivation — the user wants it to run again.
@@ -692,7 +732,7 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			task.RunCount = 0
 		}
 
-		if task.TriggerMode == "email" && task.MailAccountID <= 0 {
+		if task.TriggerMode == model.TriggerModeEmail && task.MailAccountID <= 0 {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskMailAccountRequired")
 			return
 		}

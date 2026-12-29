@@ -109,6 +109,9 @@ func TestRegisteredRoutes_AuthFlagMatchesSpec(t *testing.T) {
 		"/api/connections/bridge/release",
 		"/api/connections/bridge/download",
 		"/bridge/",
+		// Webhook receiver: the per-task token in the URL path is the sole
+		// credential, and an external caller carries no session cookie.
+		"/api/webhook/tasks/",
 	}
 	for _, p := range publicPatterns {
 		auth, ok := got[p]
@@ -133,7 +136,7 @@ func isPublicPattern(p string) bool {
 		"/api/auth/methods", "/api/auth/enterprise/login",
 		"/api/auth/enterprise/start", "/api/auth/enterprise/callback",
 		"/api/connections/pair", "/api/connections/bridge/release",
-		"/api/connections/bridge/download", "/bridge/":
+		"/api/connections/bridge/download", "/bridge/", "/api/webhook/tasks/":
 		return true
 	}
 	return false

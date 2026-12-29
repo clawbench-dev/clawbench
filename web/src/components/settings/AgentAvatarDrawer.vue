@@ -179,7 +179,6 @@ const uploading = ref(false)
 const uploadError = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
-
 /** The seed every tile is rendered with. Shared by the grid, the upload
  *  background and the saved provenance so all three agree. */
 const effectiveSeed = computed(() => seed.value || props.agentName || 'agent')

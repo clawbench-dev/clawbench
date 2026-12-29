@@ -124,7 +124,7 @@ export function useTodos() {
     }
   }
 
-  async function createTodo(payload: { title: string; detail?: string; dueDate?: string }) {
+  async function createTodo(payload: { title: string; detail?: string; dueDate?: string; scope?: 'project' | 'global' }) {
     await apiPost('/api/todos', payload)
     await Promise.all([load(), loadOpenCount()])
   }

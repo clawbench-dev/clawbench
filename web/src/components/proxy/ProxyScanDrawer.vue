@@ -34,9 +34,8 @@
       <!-- Bridge mode with a scan result -->
       <template v-else-if="groups.length > 0">
         <div class="scan-tools">
-          <input
+          <SearchInput
             v-model="query"
-            type="text"
             class="scan-search"
             data-role="scan-search"
             :placeholder="t('proxy.scanSearchPlaceholder')"
@@ -119,6 +118,7 @@ import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import { ChevronDown, CircleAlert, Search } from 'lucide-vue-next'
 
 /** Per-device port chips shown before the "show all" link. */
@@ -411,18 +411,6 @@ const emptyText = computed(() => {
 .scan-search {
   flex: 1;
   min-width: calc(120 * var(--dp));
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-}
-
-.scan-search:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
 }
 
 .scan-unmapped {

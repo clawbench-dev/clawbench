@@ -1,5 +1,4 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { handleBackNavigation, canNavigateBack } from '../useBackHandler'
 
 // Mock useAppMode — default to web mode (isAppMode = false)
 const isAppModeRef = { value: false }
@@ -67,9 +66,6 @@ function dispatchTouch(type: string, touches: { clientX: number; clientY: number
     target.dispatchEvent(event)
 }
 
-// Track registered handlers to clean up between tests
-const cleanupFns: (() => void)[] = []
-
 describe('useEdgeSwipeBack', () => {
     let useEdgeSwipeBack: typeof import('../useEdgeSwipeBack')['useEdgeSwipeBack']
 
@@ -84,8 +80,6 @@ describe('useEdgeSwipeBack', () => {
         unmountedCallbacks.forEach(cb => cb())
         unmountedCallbacks.length = 0
         mountedCallbacks.length = 0
-        cleanupFns.forEach(fn => fn())
-        cleanupFns.length = 0
     })
 
     it('dispatches clawbench-back-press event on right-edge left swipe', () => {

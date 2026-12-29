@@ -86,7 +86,7 @@ func TestServeTasks_CreateValidation(t *testing.T) {
 			"name": "x", "agent_id": "a", "prompt": "p", "trigger_mode": "cron",
 		}, "TaskFieldsRequired"},
 		{"unknown trigger mode", map[string]any{
-			"name": "x", "agent_id": "a", "prompt": "p", "cron_expr": "* * * * *", "trigger_mode": "webhook",
+			"name": "x", "agent_id": "a", "prompt": "p", "cron_expr": "* * * * *", "trigger_mode": "nope",
 		}, "TaskTriggerModeInvalid"},
 		{"email trigger without mailbox", map[string]any{
 			"name": "x", "agent_id": "a", "prompt": "p", "trigger_mode": "email",

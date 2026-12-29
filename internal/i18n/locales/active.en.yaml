@@ -727,8 +727,11 @@ TranslateNoModel: No general helper model is configured yet — set one up in Se
 TranslateEmptyText: There is nothing to translate
 TranslateTooLong: The content is too large to translate
 TranslateFailed: Translation failed. Try again in a moment.
-TaskTriggerModeInvalid: Trigger mode must be cron, event or email
+TaskTriggerModeInvalid: Trigger mode must be cron, event, email or webhook
 TaskMailAccountRequired: Choose a mailbox for an email-triggered task
+TaskWebhookPaused: This webhook task is paused and will not fire
+TaskWebhookBusy: This task is already running, try again later
+TaskWebhookBodyTooLarge: The request body is too large (1 MB max)
 MailContextHeader: Email trigger
 MailContextAccount: Account
 MailContextFolder: Folder
@@ -738,6 +741,11 @@ MailContextSubject: Subject
 MailContextDate: Date
 MailContextBody: Body
 MailContextTruncated: "… (truncated)"
+WebhookContextHeader: Webhook trigger
+WebhookContextContentType: Content-Type
+WebhookContextReceivedAt: Received at
+WebhookContextBody: Body
+WebhookContextTruncated: "… (truncated)"
 MailQuoteHeader: "-------- Original message --------"
 MailQuoteFrom: From
 MailQuoteDate: Date

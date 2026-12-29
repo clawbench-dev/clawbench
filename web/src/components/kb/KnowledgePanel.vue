@@ -343,9 +343,9 @@
                   <option value="recent">{{ t('kb.sortRecent') }}</option>
                   <option value="name">{{ t('kb.sortName') }}</option>
                 </select>
-                <input
+                <SearchInput
                   v-model="docTagQuery"
-                  class="form-input form-input--compact kb-select kb-health-select kb-health-tag"
+                  class="kb-health-tag"
                   :placeholder="t('kb.filterTags')"
                 />
               </div>
@@ -2440,7 +2440,7 @@ defineExpose({
 }
 
 .kb-health-tag {
-  width: calc(96 * var(--dp));
+  width: calc(140 * var(--dp));
 }
 
 .kb-doc-source {

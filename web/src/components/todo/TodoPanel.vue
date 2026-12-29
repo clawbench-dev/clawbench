@@ -14,19 +14,12 @@
     </div>
 
     <div class="todo-filters">
-      <div class="todo-search">
-        <Search :size="14" class="todo-search-icon" />
-        <input
-          v-model="searchInput"
-          type="text"
-          class="todo-search-input"
-          :placeholder="t('todo.searchPlaceholder')"
-          @input="onSearchInput"
-        >
-        <button v-if="searchInput" type="button" class="todo-search-clear" :title="t('todo.searchClear')" @click="clearSearch">
-          <X :size="12" />
-        </button>
-      </div>
+      <SearchInput
+        v-model="searchInput"
+        class="todo-search"
+        :placeholder="t('todo.searchPlaceholder')"
+        @update:model-value="onSearchInput"
+      />
 
       <div class="todo-seg" :class="{ disabled: !!query.trim() }">
         <button type="button" :class="{ on: filterStatus === 'open' }" :disabled="!!query.trim()" @click="onStatusChange('open')">
@@ -78,40 +71,54 @@
         @dragstart="onDragStart(todo, $event)"
         @dragend="cleanupDragGhost()"
       >
-        <button
-          type="button"
-          class="todo-check"
-          :title="todo.status === 'open' ? t('todo.markDone') : t('todo.markOpen')"
-          @click.stop="toggleStatus(todo)"
-        >
-          <Check v-if="todo.status === 'done'" :size="11" />
-        </button>
-        <div class="todo-body">
-          <div class="todo-title" @click="toggleExpand(todo.id)" v-html="highlightText(todo.title)"></div>
-          <!-- 收起时一行省略号（纯文本预览）；展开后才按 Markdown 渲染（跟 forge 正文同一套 renderMarkdownHtml）。 -->
-          <template v-if="todo.detail">
-            <div v-if="expanded.has(todo.id)" class="todo-detail markdown-body" v-html="renderedDetail(todo.detail)"></div>
-            <div v-else class="todo-detail-preview" @click="toggleExpand(todo.id)" v-html="highlightText(previewDetail(todo.detail))"></div>
-          </template>
-          <div class="todo-meta">
-            <span v-if="todo.dueDate" class="todo-due" :class="dueClass(todo)">{{ t('todo.due', { date: dueLabel(todo.dueDate) }) }}</span>
-            <span>{{ formatDateTime(todo.createdAt) }}</span>
-          </div>
-          <!-- 卡片底部 Footer：作用域胶囊靠左，行操作按钮靠右。 -->
-          <div class="todo-footer">
-            <ScopeBadge
-              data-role="todo-scope-toggle"
-              :scope="todo.scope === 'global' ? 'global' : 'project'"
-              :hint="todo.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
-              interactive
-              :disabled="scopeBusy === todo.id"
-              @click.stop="toggleScope(todo)"
-            />
-            <div class="todo-actions">
-              <button type="button" class="icon-btn" :title="t('todo.quote')" @click.stop="quoteTodo(todo)"><MessageSquare :size="14" /></button>
-              <button type="button" class="icon-btn" :title="t('todo.edit')" @click.stop="openEdit(todo)"><Pencil :size="14" /></button>
-              <button type="button" class="icon-btn danger" :title="t('todo.delete')" @click.stop="onDelete(todo)"><Trash2 :size="14" /></button>
+        <!-- 内容区：勾选圈 + 标题行（截止胶囊在右端）+ 说明；下面是通栏细线与工具区。 -->
+        <div class="todo-top">
+          <button
+            type="button"
+            class="todo-check"
+            :title="todo.status === 'open' ? t('todo.markDone') : t('todo.markOpen')"
+            @click.stop="toggleStatus(todo)"
+          >
+            <Check v-if="todo.status === 'done'" :size="11" />
+          </button>
+          <div class="todo-body">
+            <div class="todo-title-row">
+              <div class="todo-title" @click="toggleExpand(todo.id)" v-html="highlightText(todo.title)"></div>
+              <span
+                v-if="todo.dueDate"
+                class="todo-due"
+                :class="dueClass(todo)"
+                :title="dueTitle(todo)"
+              >
+                <Calendar :size="11" />
+                {{ dueText(todo) }}
+              </span>
             </div>
+            <!-- 收起时一行省略号（纯文本预览）；展开后才按 Markdown 渲染（跟 forge 正文同一套 renderMarkdownHtml）。 -->
+            <template v-if="todo.detail">
+              <div v-if="expanded.has(todo.id)" class="todo-detail markdown-body" v-html="renderedDetail(todo.detail)"></div>
+              <div v-else class="todo-detail-preview" @click="toggleExpand(todo.id)" v-html="highlightText(previewDetail(todo.detail))"></div>
+            </template>
+          </div>
+        </div>
+        <!-- 工具区：通栏细线隔开；作用域胶囊 + 创建日期靠左，行操作按钮靠右。 -->
+        <div class="todo-footer">
+          <ScopeBadge
+            data-role="todo-scope-toggle"
+            :scope="todo.scope === 'global' ? 'global' : 'project'"
+            :hint="todo.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
+            interactive
+            :disabled="scopeBusy === todo.id"
+            @click.stop="toggleScope(todo)"
+          />
+          <span
+            class="todo-created"
+            :title="t('todo.createdTitle', { time: formatDateTimeWithYear(todo.createdAt) })"
+          >{{ t('todo.created', { date: createdLabel(todo.createdAt) }) }}</span>
+          <div class="todo-actions">
+            <button type="button" class="icon-btn" :title="t('todo.quote')" @click.stop="quoteTodo(todo)"><MessageSquare :size="14" /></button>
+            <button type="button" class="icon-btn" :title="t('todo.edit')" @click.stop="openEdit(todo)"><Pencil :size="14" /></button>
+            <button type="button" class="icon-btn danger" :title="t('todo.delete')" @click.stop="onDelete(todo)"><Trash2 :size="14" /></button>
           </div>
         </div>
       </div>
@@ -137,13 +144,25 @@
         <label class="todo-field-label" for="todo-due-input">{{ t('todo.fieldDue') }}</label>
         <div class="todo-due-row">
           <DateTimeField id="todo-due-input" v-model="form.dueDate" type="date" :label="t('todo.fieldDue')" class="todo-field-date" />
-          <button v-if="form.dueDate" type="button" class="todo-due-clear" @click="form.dueDate = ''">{{ t('todo.dueClear') }}</button>
+          <button v-if="form.dueDate" type="button" class="fbtn" data-action="todo-due-clear" @click="form.dueDate = ''">{{ t('todo.dueClear') }}</button>
         </div>
-        <div class="todo-editor-row">
-          <button type="button" class="todo-btn" @click="closeEditor">{{ t('common.cancel') }}</button>
-          <button type="button" class="todo-btn primary" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
+        <!-- 作用域：和知识库 / 工作流同一枚 ScopeBadge，点一下在项目级 / 全局级之间切换，
+             说明放悬停提示里。新建和编辑都能改（后端 PATCH 本来就收 scope）。 -->
+        <div class="todo-field-label">{{ t('todo.scopeLabel') }}</div>
+        <div class="todo-scope-row">
+          <ScopeBadge
+            data-role="todo-form-scope-toggle"
+            :scope="form.scope"
+            :hint="form.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
+            interactive
+            @click="form.scope = form.scope === 'global' ? 'project' : 'global'"
+          />
         </div>
       </div>
+      <template #footer>
+        <button type="button" class="fbtn" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
+        <button type="button" class="fbtn fbtn-primary" data-action="todo-save" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
+      </template>
     </BottomSheet>
   </div>
 </template>
@@ -151,10 +170,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ListTodo, Plus, Search, X, Check, CircleCheck, MessageSquare, Pencil, Trash2 } from 'lucide-vue-next'
+import { ListTodo, Plus, Search, Check, CircleCheck, MessageSquare, Pencil, Trash2, Calendar } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/form-controls.css'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -170,7 +190,7 @@ import { useToast } from '@/composables/useToast'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { startQuoteDrag, todoDragPayload } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
-import { formatDateTime, stripMarkdownPreview } from '@/utils/format'
+import { formatDateTimeWithYear, stripMarkdownPreview } from '@/utils/format'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 
@@ -194,7 +214,8 @@ function onStatusChange(s: 'open' | 'done') {
   setStatus(s)
 }
 let searchTimer: ReturnType<typeof setTimeout> | null = null
-function onSearchInput() {
+function onSearchInput(value: string) {
+  searchInput.value = value
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => setSearch(searchInput.value), 200)
 }
@@ -262,6 +283,26 @@ function dueClass(todo: TodoItem): string {
   if (todo.dueDate === today) return 'today'
   return ''
 }
+/** 截止胶囊的文字：今天到期直接写「今天」，其余「截止 MM-DD」（跨年带年份）。 */
+function dueText(todo: TodoItem): string {
+  return dueClass(todo) === 'today' ? t('todo.dueToday') : t('todo.due', { date: dueLabel(todo.dueDate) })
+}
+function dueTitle(todo: TodoItem): string {
+  const cls = dueClass(todo)
+  // 整句走 i18n：括号样式（全角 / 半角）随语言走，不在代码里写死。
+  if (cls === 'overdue') return t('todo.dueTitleOverdue', { date: todo.dueDate })
+  if (cls === 'today') return t('todo.dueTitleToday', { date: todo.dueDate })
+  return t('todo.dueTitle', { date: todo.dueDate })
+}
+/** 创建日期：同一年只写 MM-DD，跨年带年份；完整时间放悬停提示。 */
+function createdLabel(date: string): string {
+  if (!date) return ''
+  const d = new Date(date)
+  if (Number.isNaN(d.getTime())) return ''
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return d.getFullYear() === new Date().getFullYear() ? `${mm}-${dd}` : `${d.getFullYear()}-${mm}-${dd}`
+}
 
 /** 卡片上的作用域胶囊：点一下在「项目 / 全局」之间切换并立即保存（照工作流卡片）。 */
 const scopeBusy = ref<number | null>(null)
@@ -294,13 +335,14 @@ async function refresh() {
 const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const saving = ref(false)
-const form = reactive({ title: '', detail: '', dueDate: '' })
+const form = reactive({ title: '', detail: '', dueDate: '', scope: 'project' as 'project' | 'global' })
 
 function openCreate() {
   editingId.value = null
   form.title = ''
   form.detail = ''
   form.dueDate = ''
+  form.scope = 'project'
   editorOpen.value = true
 }
 function openEdit(todo: TodoItem) {
@@ -308,6 +350,7 @@ function openEdit(todo: TodoItem) {
   form.title = todo.title
   form.detail = todo.detail
   form.dueDate = todo.dueDate
+  form.scope = todo.scope === 'global' ? 'global' : 'project'
   editorOpen.value = true
 }
 function closeEditor() {
@@ -319,9 +362,9 @@ async function submitEditor() {
   saving.value = true
   try {
     if (editingId.value) {
-      await patchTodo(editingId.value, { title, detail: form.detail, dueDate: form.dueDate })
+      await patchTodo(editingId.value, { title, detail: form.detail, dueDate: form.dueDate, scope: form.scope })
     } else {
-      await createTodo({ title, detail: form.detail, dueDate: form.dueDate })
+      await createTodo({ title, detail: form.detail, dueDate: form.dueDate, scope: form.scope })
     }
     editorOpen.value = false
   } catch (err) {
@@ -434,20 +477,7 @@ onUnmounted(() => {
 }
 .header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 .todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
-.todo-search { position: relative; display: flex; align-items: center; flex: 0 1 260px; min-width: 150px; }
-.todo-search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
-.todo-search-input {
-  width: 100%; background: var(--bg-secondary); color: var(--text-primary);
-  border: 1px solid var(--border-color); border-radius: var(--radius-full);
-  padding: 5px 28px 5px 28px; font-size: var(--font-size-sm); outline: none;
-}
-.todo-search-input:focus { border-color: var(--accent-color); }
-.todo-search-clear {
-  position: absolute; right: 6px; width: 18px; height: 18px; padding: 0; border: 0;
-  border-radius: 50%; background: transparent; color: var(--text-muted);
-  display: grid; place-items: center; cursor: pointer;
-}
-.todo-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
+.todo-search { flex: 0 1 260px; min-width: 150px; }
 .todo-search-hint { font-size: var(--font-size-sm); color: var(--text-muted); }
 .todo-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: var(--radius-full); overflow: hidden; }
 .todo-seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; font-size: var(--font-size-sm); cursor: pointer; }
@@ -459,13 +489,19 @@ onUnmounted(() => {
 .todo-list { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 6px 14px 20px; }
 .todo-error { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .todo-row {
-  display: flex; gap: 10px; align-items: flex-start;
-  padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md);
+  display: flex; flex-direction: column;
+  /* 列表是纵向 flex，卡片不设 flex-shrink: 0 会被压到 min-content（配合 overflow: hidden
+     就是 0 高），整列塞进一屏滚不动。 */
+  flex-shrink: 0;
+  border: 1px solid var(--border-color); border-radius: var(--radius-md);
   background: var(--bg-secondary); margin-bottom: 8px;
+  overflow: hidden;
 }
 .todo-row.draggable { cursor: grab; }
 .todo-row.draggable:active { cursor: grabbing; }
 .todo-row:hover { background: var(--bg-hover); }
+/* 内容区：勾选圈 + 标题行 + 说明。 */
+.todo-top { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; }
 .todo-check {
   flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px;
   border: 1.5px solid var(--text-muted); border-radius: 50%;
@@ -475,8 +511,21 @@ onUnmounted(() => {
 .todo-check:hover { border-color: var(--accent-color); }
 .todo-row.done .todo-check { background: var(--color-success); border-color: var(--color-success); color: var(--bg-primary); }
 .todo-body { flex: 1; min-width: 0; }
-.todo-title { font-size: calc(13.5 * var(--dp)); overflow-wrap: anywhere; cursor: pointer; }
+.todo-title-row { display: flex; align-items: flex-start; gap: 8px; }
+.todo-title { flex: 1; min-width: 0; font-size: calc(13.5 * var(--dp)); overflow-wrap: anywhere; cursor: pointer; }
 .todo-row.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
+/* 截止日期：标题行右端的小胶囊（带日历图标），过期红、今天黄、已完成回到灰色。 */
+.todo-due {
+  flex: none; display: inline-flex; align-items: center; gap: 3px;
+  margin-top: 1px; padding: 1px 8px;
+  border: 1px solid var(--border-color); border-radius: 999px;
+  background: var(--bg-primary);
+  font-size: var(--font-size-xs); line-height: calc(18 * var(--dp));
+  color: var(--text-secondary); white-space: nowrap;
+}
+.todo-due.overdue { border-color: color-mix(in srgb, var(--color-danger) 55%, var(--border-color)); color: var(--color-danger); font-weight: 600; }
+.todo-due.today { border-color: color-mix(in srgb, var(--color-warning) 55%, var(--border-color)); color: var(--color-warning); font-weight: 600; }
+.todo-row.done .todo-due { color: var(--text-muted); border-color: var(--border-color); font-weight: 400; }
 .todo-detail { color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px; }
 .todo-detail-preview {
   color: var(--text-secondary); font-size: var(--font-size-sm); margin-top: 3px;
@@ -486,14 +535,17 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--accent-color) 20%, transparent);
   color: var(--accent-color); border-radius: 3px; padding: 0 2px;
 }
-.todo-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: var(--font-size-sm); color: var(--text-muted); }
-.todo-due.overdue { color: var(--color-danger); font-weight: 600; }
-.todo-due.today { color: var(--color-warning); font-weight: 600; }
 .todo-link { border: 0; background: transparent; color: var(--accent-color); cursor: pointer; padding: 0; font-size: var(--font-size-sm); }
 .todo-link:hover { text-decoration: underline; }
+/* 工具区：通栏细线从卡片左边缘到右边缘（整卡纵向一列，细线不会被勾选圈那一列断掉）。 */
 .todo-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 8px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-color);
+}
+.todo-created {
+  min-width: 0; font-size: var(--font-size-xs); color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .todo-actions { display: flex; gap: 2px; margin-left: auto; }
 .todo-actions .icon-btn { width: 26px; height: 26px; }
@@ -512,11 +564,17 @@ onUnmounted(() => {
 .todo-detail-editor :deep(.cm-content) {
   min-height: 0;
 }
-.todo-due-row { display: flex; align-items: center; gap: 8px; }
-.todo-field-date { width: auto; }
-.todo-due-clear { border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); border-radius: var(--radius-sm); padding: 3px 9px; font-size: var(--font-size-sm); cursor: pointer; }
-.todo-editor-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
-.todo-btn { border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); border-radius: var(--radius-sm); padding: 6px 14px; font-size: var(--font-size-md); cursor: pointer; }
-.todo-btn.primary { border: 0; background: var(--accent-color); color: var(--bg-primary); }
-.todo-btn:disabled { opacity: .5; cursor: not-allowed; }
+.todo-due-row { display: flex; align-items: center; gap: var(--space-4); }
+.todo-scope-row { display: flex; align-items: center; }
+/* 日期框外观归 DateTimeField 自己（.picker-field），这里只把它拉齐到本表单的
+   字段规格：和上面 .form-input 同高、同字号（它自己不声明字号，会继承成 15dp
+   的基础字号，比旁边的输入框大一圈）。DateTimeField 是多根节点组件，
+   父组件的 scoped 作用域标不到它内部的 <input> 上，所以要 :deep。 */
+.todo-editor :deep(.todo-field-date) {
+  width: auto;
+  height: var(--form-control-height);
+  padding: 0 var(--space-5);
+  font-size: var(--font-size-md);
+  line-height: var(--input-line-height);
+}
 </style>

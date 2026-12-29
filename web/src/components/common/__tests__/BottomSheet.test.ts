@@ -76,8 +76,11 @@ describe('BottomSheet back gesture', () => {
   it('back gesture emits the custom backEvent instead of close', () => {
     wrapper = mountSheet({ backEvent: 'back' })
     handleBackNavigation()
-    vi.advanceTimersByTime(300)
+    // A level change inside the drawer, not a close: the event fires at once,
+    // with no 250ms slide-down first (the sheet is staying on screen).
     expect(wrapper!.emitted('back')).toBeTruthy()
+    expect(wrapper!.emitted('close')).toBeFalsy()
+    vi.advanceTimersByTime(300)
     expect(wrapper!.emitted('close')).toBeFalsy()
   })
 

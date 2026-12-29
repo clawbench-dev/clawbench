@@ -30,6 +30,8 @@ const (
 	gateScriptMail
 	// gateScriptEvent only exists for a forge (GitHub/GitLab) event run.
 	gateScriptEvent
+	// gateScriptWebhook only exists for a webhook-triggered run.
+	gateScriptWebhook
 )
 
 // gateScriptVar describes one environment variable.
@@ -43,7 +45,7 @@ type gateScriptVar struct {
 	// ("0" is meaningful) — every other empty field is omitted so a script can
 	// test with `[ -n "$VAR" ]` and not see a misleading blank line.
 	Always bool
-	value  func(task *model.ScheduledTask, mc *MailEventContext, ec *EventContext) string
+	value  func(task *model.ScheduledTask, mc *MailEventContext, ec *EventContext, wc *WebhookEventContext) string
 }
 
 // gateScriptVars is the ordered registry. Order is stable so the form's guide
@@ -51,59 +53,75 @@ type gateScriptVar struct {
 var gateScriptVars = []gateScriptVar{
 	{
 		Name: "CLAWBENCH_TRIGGER", LabelKey: "task.form.scriptVarTrigger", Scope: gateScriptCommon,
-		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext) string {
+		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
 			return gateScriptTriggerName(t)
 		},
 	},
 	{
 		Name: "CLAWBENCH_TASK_ID", LabelKey: "task.form.scriptVarTaskId", Scope: gateScriptCommon,
-		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext) string {
+		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
 			return strconv.FormatInt(t.ID, 10)
 		},
 	},
 	{
 		Name: "CLAWBENCH_TASK_NAME", LabelKey: "task.form.scriptVarTaskName", Scope: gateScriptCommon,
-		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext) string { return t.Name },
+		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return t.Name
+		},
 	},
 	{
 		Name: "CLAWBENCH_PROJECT_PATH", LabelKey: "task.form.scriptVarProjectPath", Scope: gateScriptCommon,
-		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext) string { return t.ProjectPath },
+		value: func(t *model.ScheduledTask, _ *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return t.ProjectPath
+		},
 	},
 
 	// ── Email ────────────────────────────────────────────────────────────
 	{
 		Name: "CLAWBENCH_MAIL_ACCOUNT", LabelKey: "task.form.scriptVarMailAccount", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.AccountName },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.AccountName
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_FOLDER", LabelKey: "task.form.scriptVarMailFolder", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.Folder },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.Folder
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_FROM", LabelKey: "task.form.scriptVarMailFrom", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.From },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.From
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_TO", LabelKey: "task.form.scriptVarMailTo", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.To },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.To
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_SUBJECT", LabelKey: "task.form.scriptVarMailSubject", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.Subject },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.Subject
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_DATE", LabelKey: "task.form.scriptVarMailDate", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string { return mc.Date },
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
+			return mc.Date
+		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_HAS_ATTACHMENT", LabelKey: "task.form.scriptVarMailHasAttachment", Scope: gateScriptMail, Always: true,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string {
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
 			return scriptBoolFlag(mc.HasAttachments)
 		},
 	},
 	{
 		Name: "CLAWBENCH_MAIL_MESSAGE_ID", LabelKey: "task.form.scriptVarMailMessageId", Scope: gateScriptMail,
-		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext) string {
+		value: func(_ *model.ScheduledTask, mc *MailEventContext, _ *EventContext, _ *WebhookEventContext) string {
 			if mc.MessageID <= 0 {
 				return ""
 			}
@@ -114,19 +132,25 @@ var gateScriptVars = []gateScriptVar{
 	// ── Forge event (GitHub / GitLab) ────────────────────────────────────
 	{
 		Name: "CLAWBENCH_EVENT_TYPE", LabelKey: "task.form.scriptVarEventType", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.EventType },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.EventType
+		},
 	},
 	{
 		Name: "CLAWBENCH_REPO", LabelKey: "task.form.scriptVarRepo", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.Repo },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.Repo
+		},
 	},
 	{
 		Name: "CLAWBENCH_ITEM_TYPE", LabelKey: "task.form.scriptVarItemType", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.ItemType },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.ItemType
+		},
 	},
 	{
 		Name: "CLAWBENCH_ITEM_NUMBER", LabelKey: "task.form.scriptVarItemNumber", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			if ec.ItemNumber <= 0 {
 				return ""
 			}
@@ -135,63 +159,79 @@ var gateScriptVars = []gateScriptVar{
 	},
 	{
 		Name: "CLAWBENCH_TITLE", LabelKey: "task.form.scriptVarTitle", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.Title },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.Title
+		},
 	},
 	{
 		Name: "CLAWBENCH_URL", LabelKey: "task.form.scriptVarUrl", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.URL },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.URL
+		},
 	},
 	{
 		Name: "CLAWBENCH_AUTHOR", LabelKey: "task.form.scriptVarAuthor", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.Author },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.Author
+		},
 	},
 	{
 		Name: "CLAWBENCH_STATE", LabelKey: "task.form.scriptVarState", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.State },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.State
+		},
 	},
 	{
 		Name: "CLAWBENCH_PREV_STATE", LabelKey: "task.form.scriptVarPrevState", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.PrevState },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.PrevState
+		},
 	},
 	{
 		Name: "CLAWBENCH_LABELS", LabelKey: "task.form.scriptVarLabels", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.Labels },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.Labels
+		},
 	},
 	{
 		Name: "CLAWBENCH_ASSIGNEES", LabelKey: "task.form.scriptVarAssignees", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.Assignees },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.Assignees
+		},
 	},
 	{
 		Name: "CLAWBENCH_SOURCE_BRANCH", LabelKey: "task.form.scriptVarSourceBranch", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string { return ec.SourceBranch },
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
+			return ec.SourceBranch
+		},
 	},
 	{
 		Name: "CLAWBENCH_DRAFT", LabelKey: "task.form.scriptVarDraft", Scope: gateScriptEvent, Always: true,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return scriptBoolFlag(ec.Draft)
 		},
 	},
 	{
 		Name: "CLAWBENCH_ACTOR_IS_SELF", LabelKey: "task.form.scriptVarActorIsSelf", Scope: gateScriptEvent, Always: true,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return scriptBoolFlag(ec.ActorIsSelf)
 		},
 	},
 	{
 		Name: "CLAWBENCH_PIPELINE_STATUS", LabelKey: "task.form.scriptVarPipelineStatus", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return pipelineField(*ec, func(p *forge.PipelineRun) string { return string(p.Status) })
 		},
 	},
 	{
 		Name: "CLAWBENCH_PIPELINE_URL", LabelKey: "task.form.scriptVarPipelineUrl", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return pipelineField(*ec, func(p *forge.PipelineRun) string { return p.URL })
 		},
 	},
 	{
 		Name: "CLAWBENCH_PIPELINE_NUMBER", LabelKey: "task.form.scriptVarPipelineNumber", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return pipelineField(*ec, func(p *forge.PipelineRun) string {
 				if p.Number <= 0 {
 					return ""
@@ -202,14 +242,28 @@ var gateScriptVars = []gateScriptVar{
 	},
 	{
 		Name: "CLAWBENCH_PIPELINE_REF", LabelKey: "task.form.scriptVarPipelineRef", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return pipelineField(*ec, func(p *forge.PipelineRun) string { return p.Ref })
 		},
 	},
 	{
 		Name: "CLAWBENCH_PIPELINE_SHA", LabelKey: "task.form.scriptVarPipelineSha", Scope: gateScriptEvent,
-		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext) string {
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, ec *EventContext, _ *WebhookEventContext) string {
 			return pipelineField(*ec, func(p *forge.PipelineRun) string { return p.SHA })
+		},
+	},
+
+	// ── Webhook ──────────────────────────────────────────────────────────
+	{
+		Name: "CLAWBENCH_WEBHOOK_CONTENT_TYPE", LabelKey: "task.form.scriptVarWebhookContentType", Scope: gateScriptWebhook,
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, _ *EventContext, wc *WebhookEventContext) string {
+			return wc.ContentType
+		},
+	},
+	{
+		Name: "CLAWBENCH_WEBHOOK_RECEIVED_AT", LabelKey: "task.form.scriptVarWebhookReceivedAt", Scope: gateScriptWebhook,
+		value: func(_ *model.ScheduledTask, _ *MailEventContext, _ *EventContext, wc *WebhookEventContext) string {
+			return wc.ReceivedAt
 		},
 	},
 }
@@ -223,13 +277,15 @@ func gateScriptTriggerName(task *model.ScheduledTask) string {
 		return "email"
 	case task.IsEventTriggered():
 		return "event"
+	case task.IsWebhookTriggered():
+		return "webhook"
 	default:
 		return "cron"
 	}
 }
 
 // gateScriptInput builds the environment and stdin for one run.
-func gateScriptInput(task *model.ScheduledTask, mc *MailEventContext, ec *EventContext) ScriptInput {
+func gateScriptInput(task *model.ScheduledTask, mc *MailEventContext, ec *EventContext, wc *WebhookEventContext) ScriptInput {
 	env := make(map[string]string, len(gateScriptVars))
 	for _, v := range gateScriptVars {
 		switch v.Scope {
@@ -241,8 +297,12 @@ func gateScriptInput(task *model.ScheduledTask, mc *MailEventContext, ec *EventC
 			if ec == nil {
 				continue
 			}
+		case gateScriptWebhook:
+			if wc == nil {
+				continue
+			}
 		}
-		value := v.value(task, mc, ec)
+		value := v.value(task, mc, ec, wc)
 		if value == "" && !v.Always {
 			continue
 		}
@@ -255,6 +315,8 @@ func gateScriptInput(task *model.ScheduledTask, mc *MailEventContext, ec *EventC
 		in.Stdin = mc.Body
 	case ec != nil:
 		in.Stdin = eventScriptStdin(ec)
+	case wc != nil:
+		in.Stdin = wc.Body
 	}
 	return in
 }
@@ -307,7 +369,7 @@ func taskScriptWorkDir(task *model.ScheduledTask, projectPath string) string {
 // runGateScript runs a task's gate script in the directory that task is allowed
 // to touch.
 func runGateScript(ctx context.Context, task *model.ScheduledTask, projectPath string,
-	mc *MailEventContext, ec *EventContext,
+	mc *MailEventContext, ec *EventContext, wc *WebhookEventContext,
 ) ScriptResult {
 	dir := taskScriptWorkDir(task, projectPath)
 	if dir == "" {
@@ -318,7 +380,7 @@ func runGateScript(ctx context.Context, task *model.ScheduledTask, projectPath s
 		}
 	}
 	return RunTaskScript(ctx, task.Script, dir, scriptTimeoutDuration(task.ScriptTimeout),
-		gateScriptInput(task, mc, ec))
+		gateScriptInput(task, mc, ec, wc))
 }
 
 var errAppWorkspaceUnavailable = errors.New("app workspace is unavailable")

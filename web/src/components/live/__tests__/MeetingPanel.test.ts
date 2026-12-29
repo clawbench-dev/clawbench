@@ -31,7 +31,7 @@ vi.mock('@/composables/useLiveShare', () => ({
   useLiveShare: () => ({ state: shareState, token: shareToken }),
 }))
 
-/** The back handler the shell registers via useFeatureBackHandler. */
+/** The back handler the shell registers via usePanelBack. */
 let backHandler: { enabled: () => boolean; goBack: () => void } | null = null
 vi.mock('@/composables/useBackHandler', () => ({
   usePanelBack: vi.fn((_id: string, options: { active: () => boolean; canGoBack: () => boolean; goBack: () => void }) => {

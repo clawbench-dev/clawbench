@@ -95,7 +95,7 @@ func TestScheduler_ExecuteTaskSkippedWhileDisabled(t *testing.T) {
 	// Simulate the trigger having claimed the per-task flag before the switch
 	// went off.
 	s.taskRunning.Store(int64(1), struct{}{})
-	s.executeTask(task, "/tmp", "manual", nil, nil)
+	s.executeTask(task, "/tmp", "manual", nil, nil, nil)
 
 	var executions int
 	require.NoError(t, store.ReadDB().QueryRow(`SELECT COUNT(*) FROM task_executions`).Scan(&executions))

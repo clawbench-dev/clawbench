@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	mail_subject TEXT NOT NULL DEFAULT '',
 	mail_body TEXT NOT NULL DEFAULT '',
 	mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+	webhook_token TEXT NOT NULL DEFAULT '',
 			app_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
@@ -235,7 +236,7 @@ func TestExecuteTask_ScriptGateClosed_NoSessionNoEvent(t *testing.T) {
 	var writeMu sync.Mutex
 	sub := mgr.Subscribe(nil, &writeMu, "script-gate-client", "")
 
-	s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+	s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 
 	// No session was created.
 	var sessionCount int
@@ -310,7 +311,7 @@ func TestExecuteTask_ScriptGateOpen_RunsAI(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	// The AI turn must have started (a session exists) while it blocks on the gate.
@@ -367,7 +368,7 @@ func TestExecuteTask_ScriptPhase_VisibleButNotCounted(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	// While the script runs, the script-phase entry must be visible...
@@ -429,7 +430,7 @@ func TestExecuteTask_ScriptPhase_Cancel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	// Wait for the script-phase entry, then cancel it mid-run.
@@ -515,7 +516,7 @@ func TestExecuteTask_ScriptPhase_CancelWithoutExecutionRow(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	require.Eventually(t, func() bool {
@@ -573,7 +574,7 @@ func TestExecuteTask_ScriptTemplate_InjectedIntoPrompt(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	// The user message is written before the AI turn blocks on the gate.
@@ -675,7 +676,7 @@ func TestExecuteTask_EventTask_ScriptGateCloses(t *testing.T) {
 	require.NoError(t, s.AddTask(task))
 
 	ec := EventContext{EventType: "opened", Repo: "acme/widgets", ItemType: "issue", ItemNumber: 7, Title: "boom"}
-	s.executeTask(task, task.ProjectPath, "event", &ec, nil)
+	s.executeTask(task, task.ProjectPath, "event", &ec, nil, nil)
 
 	var status, sessionID string
 	require.NoError(t, store.ReadDB().QueryRow(
@@ -723,7 +724,7 @@ func TestExecuteTask_EmailTask_ScriptGateCloses_StaysActive(t *testing.T) {
 	task.ProjectPath = projectPath
 
 	mc := MailEventContext{Subject: "周报", From: "boss@corp.com", Body: "正文", MessageID: 11}
-	s.executeTask(task, projectPath, "email", nil, &mc)
+	s.executeTask(task, projectPath, "email", nil, &mc, nil)
 
 	var status string
 	require.NoError(t, store.ReadDB().QueryRow(
@@ -774,7 +775,7 @@ func TestExecuteTask_ScriptReadsTriggerContext(t *testing.T) {
 		Subject: "发票通知", From: "boss@corp.com", Body: "请查收附件",
 		MessageID: 3, HasAttachments: true,
 	}
-	s.executeTask(task, projectPath, "email", nil, &mc)
+	s.executeTask(task, projectPath, "email", nil, &mc, nil)
 
 	seen, err := os.ReadFile(filepath.Join(projectPath, "seen.txt"))
 	require.NoError(t, err, "the script must have run in the project directory")
@@ -826,7 +827,7 @@ func TestExecuteTask_ScriptPhase_CancelDoesNotConsumeRun(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+		s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 	}()
 
 	require.Eventually(t, func() bool {
@@ -880,7 +881,7 @@ func TestExecuteTask_ScriptGateClosed_StillConsumesRun(t *testing.T) {
 	}
 	require.NoError(t, s.AddTask(task))
 
-	s.executeTask(task, task.ProjectPath, "auto", nil, nil)
+	s.executeTask(task, task.ProjectPath, "auto", nil, nil, nil)
 
 	after, err := GetTaskByID(task.ID)
 	require.NoError(t, err)

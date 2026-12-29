@@ -7,10 +7,11 @@
 // (internal/service/gate_script_env_parity_test.go) fails if the two drift.
 //
 // Scope decides which trigger kinds see a variable:
-//   - common — cron, email and event runs alike
+//   - common — cron, email, event and webhook runs alike
 //   - mail   — only an email-triggered run
 //   - event  — only a forge (GitHub / GitLab) event run
-export type GateScriptScope = 'common' | 'mail' | 'event'
+//   - webhook — only a webhook-triggered run
+export type GateScriptScope = 'common' | 'mail' | 'event' | 'webhook'
 
 export interface GateScriptVar {
     /** The literal environment variable name, e.g. CLAWBENCH_MAIL_SUBJECT. */
@@ -52,6 +53,8 @@ export const GATE_SCRIPT_VARS: GateScriptVar[] = [
     { name: 'CLAWBENCH_PIPELINE_NUMBER', labelKey: 'task.form.scriptVarPipelineNumber', scope: 'event' },
     { name: 'CLAWBENCH_PIPELINE_REF', labelKey: 'task.form.scriptVarPipelineRef', scope: 'event' },
     { name: 'CLAWBENCH_PIPELINE_SHA', labelKey: 'task.form.scriptVarPipelineSha', scope: 'event' },
+    { name: 'CLAWBENCH_WEBHOOK_CONTENT_TYPE', labelKey: 'task.form.scriptVarWebhookContentType', scope: 'webhook' },
+    { name: 'CLAWBENCH_WEBHOOK_RECEIVED_AT', labelKey: 'task.form.scriptVarWebhookReceivedAt', scope: 'webhook' },
 ]
 
 /**
@@ -61,6 +64,7 @@ export const GATE_SCRIPT_VARS: GateScriptVar[] = [
  * value falls back to the cron set (the only one that is always valid).
  */
 export function gateScriptVarsFor(triggerMode: string | undefined): GateScriptVar[] {
-    const scope: GateScriptScope = triggerMode === 'email' ? 'mail' : triggerMode === 'event' ? 'event' : 'common'
+    const scope: GateScriptScope =
+        triggerMode === 'email' ? 'mail' : triggerMode === 'event' ? 'event' : triggerMode === 'webhook' ? 'webhook' : 'common'
     return GATE_SCRIPT_VARS.filter((v) => v.scope === 'common' || v.scope === scope)
 }

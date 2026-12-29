@@ -21,8 +21,8 @@ export interface FileVisitOptions {
   /** Ask the mounted file viewer for a fresh { scrollTop, anchor } snapshot. */
   requestScrollCapture?: () => void
   scrollToLine?: (start: number, end?: number, path?: string, anchorId?: string, lineRanges?: string) => void
+  /** Only `gt` is used here — the file-not-found toast goes through it. */
   i18n?: {
-    t?: (key: string, args?: Record<string, unknown>) => string
     gt?: (key: string, args?: Record<string, unknown>) => string
   }
   toast?: {
@@ -31,7 +31,7 @@ export interface FileVisitOptions {
 }
 
 /** The view-state a recorded visit carries, whichever stack it came from. */
-export interface VisitLocation {
+interface VisitLocation {
   path?: string
   lineStart?: number
   lineEnd?: number

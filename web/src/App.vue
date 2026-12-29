@@ -3041,10 +3041,6 @@ const disposeAndroidBackPress = useAndroidBackPress({
     requestExitConfirm,
     showExitHint: () => toast.show(t('toast.swipeAgainToExit'), { icon: 'hand', type: 'info', duration: 2000 }),
 })
-// App-root overlays that have no component of their own (the share-link dialog
-// and the two in-flow file panels) register here, in the same table as every
-// other back handler — see appOverlays below.
-registerAppOverlays()
 // F5 reloads the page unless the terminal (forwards F5 to the TUI) or the file
 // manager (refreshes its listing) already claimed the key. See the composable
 // for why the check is deferred rather than read synchronously.
@@ -4138,10 +4134,13 @@ async function handleNavigateDir(path: string) {
 // The TOC dock is wide-screen-only: on narrow screens the TOC is a BottomSheet
 // (TocDrawer) and closes through its own registration, so pairing the dock with
 // isWideScreen selects that branch.
-const appOverlays: Array<{ open: () => boolean; close: () => void; tier: BackTier; rank?: number }> = [
-  { open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false }, tier: 'dialog' },
-  { open: () => viewSearchActive.value, close: () => closeViewSearch(), tier: 'inFlow', rank: 2 },
-  { open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close(), tier: 'inFlow', rank: 1 },
+const appOverlays: Array<{ id: string; open: () => boolean; close: () => void; tier: BackTier; rank?: number }> = [
+  { id: 'share-link', open: () => shareLinkOpen.value, close: () => { shareLinkOpen.value = false }, tier: 'dialog' },
+  // The search bar lives inside the file view, and `viewSearchActive` is not
+  // cleared on a tab switch — without the visibility gate a back press on
+  // another tab would dismiss a search box the user cannot see.
+  { id: 'view-search', open: () => panelIsActive('view') && viewSearchActive.value, close: () => closeViewSearch(), tier: 'inFlow', rank: 2 },
+  { id: 'toc-dock', open: () => isWideScreen.value && effectiveTocOpen.value, close: () => tocDockPref.close(), tier: 'inFlow', rank: 1 },
 ]
 
 let unregisterAppOverlays: Array<() => void> = []
@@ -4149,7 +4148,7 @@ let unregisterAppOverlays: Array<() => void> = []
 function registerAppOverlays() {
   for (const overlay of appOverlays) {
     unregisterAppOverlays.push(registerBackHandler({
-      id: `app-overlay-${overlay.tier}-${overlay.rank ?? 0}`,
+      id: `app-overlay-${overlay.id}`,
       canGoBack: () => overlay.open(),
       goBack: () => overlay.close(),
       tier: overlay.tier,
@@ -4162,6 +4161,10 @@ function unregisterAppOverlayHandlers() {
   for (const unregister of unregisterAppOverlays) unregister()
   unregisterAppOverlays = []
 }
+
+// 必须在 appOverlays 依赖的 ref（shareLinkOpen / viewSearchActive 等）都初始化
+// 之后再登记 —— 放在 setup 前段会踩暂时性死区（TDZ）导致整个应用白屏。
+registerAppOverlays()
 
 navCoordinator = useNavigationCoordinator({
   store,
