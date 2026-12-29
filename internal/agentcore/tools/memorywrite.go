@@ -90,6 +90,10 @@ type MemoryStore interface {
 	// the text). It runs BEFORE Add so the refusal names the store's own reason
 	// rather than a write failure.
 	Check(fact MemoryFact) error
+	// Subject returns the entry's subject (its title) for one id, so the
+	// confirmation card can name the entry being archived instead of showing
+	// only its id. A miss returns false and the card degrades to the id.
+	Subject(scope string, projectID int64, id string) (string, bool)
 }
 
 // MemoryWriteTool writes or archives one memory.
@@ -302,8 +306,14 @@ func (t MemoryWriteTool) archive(env Env, args memoryWriteArgs) Result {
 	if reason == "" {
 		reason = "（未说明原因）"
 	}
+	target := "记忆 " + id
+	if t.Store != nil {
+		if subject, ok := t.Store.Subject(t.Scope, t.ProjectID, id); ok && subject != "" {
+			target = fmt.Sprintf("记忆「%s」（%s）", subject, id)
+		}
+	}
 	if err := env.confirmChange(toolMemoryWriteName, "删除记忆",
-		fmt.Sprintf("记忆 %s\n\n原因：%s", id, clipText(reason, confirmDetailMaxRunes))); err != nil {
+		fmt.Sprintf("%s\n\n原因：%s", target, clipText(reason, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "删除记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {

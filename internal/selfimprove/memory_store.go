@@ -339,6 +339,49 @@ func ListMemory(scope Scope, projectID int64) ([]MemoryEntry, error) {
 	return loadMemoryLocked(scope, projectID)
 }
 
+// FindMemorySubject returns the subject (the entry's title) of the memory with
+// this id, across every scope file. The confirm dialog uses it to name the
+// entry being deleted instead of showing only its id; a miss returns false and
+// the dialog degrades to the id.
+func FindMemorySubject(id string) (string, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" || Root() == "" {
+		return "", false
+	}
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	if list, err := loadMemoryLocked(ScopeGlobal, 0); err == nil {
+		for _, e := range list {
+			if e.ID == id && e.Subject != "" {
+				return e.Subject, true
+			}
+		}
+	}
+	entries, err := os.ReadDir(memoryDir())
+	if err != nil {
+		return "", false
+	}
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		scope, pid, ok := parseMemoryScopeFile(de.Name())
+		if !ok || scope == ScopeGlobal {
+			continue
+		}
+		list, err := loadMemoryLocked(scope, pid)
+		if err != nil {
+			continue
+		}
+		for _, e := range list {
+			if e.ID == id && e.Subject != "" {
+				return e.Subject, true
+			}
+		}
+	}
+	return "", false
+}
+
 // ListLiveMemory returns the injectable entries for a project: globals plus the
 // project's own, applied and neither merged nor archived.
 func ListLiveMemory(projectID int64) (global, project []MemoryEntry) {

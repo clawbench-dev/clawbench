@@ -274,3 +274,25 @@ func TestMemoryToolStore_PinnedIsLocked(t *testing.T) {
 		t.Fatalf("a pinned memory's content must not change: %q", entries[0].Content)
 	}
 }
+
+// The confirm card needs the entry's subject from its id: the adapter answers
+// it through the store, not through a second copy of the lookup.
+func TestMemoryToolStore_SubjectNamesTheEntry(t *testing.T) {
+	useTempDataDir(t)
+	store := NewMemoryToolStore()
+
+	id, err := store.Add(tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 .clawbench-web/。",
+		SessionID: "s1", MessageID: 1, Quote: ".clawbench-web",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if subject, ok := store.Subject(string(ScopeProject), 7, id); !ok || subject != "产物目录" {
+		t.Fatalf("Subject must name the entry, got %q %v", subject, ok)
+	}
+	if _, ok := store.Subject(string(ScopeProject), 7, "mem-nope"); ok {
+		t.Fatal("an unknown id must not resolve")
+	}
+}

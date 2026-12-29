@@ -51,6 +51,8 @@ func TestMemoryWrite_AsksUserBeforeAddAndArchive(t *testing.T) {
 		t.Fatalf("a denied archive must not touch the store, got %d", len(store.archived))
 	}
 
+	// The card must name the entry being deleted (its subject), not only its id.
+	store.subjects = map[string]string{"mem-1": "产物目录"}
 	allowedArchive := &recordingConfirmer{allow: true}
 	res = tool.Run(Env{SessionID: "sess-3", Confirm: allowedArchive}, archiveArgs)
 	if res.IsError {
@@ -58,6 +60,9 @@ func TestMemoryWrite_AsksUserBeforeAddAndArchive(t *testing.T) {
 	}
 	if len(store.archived) != 1 || store.archived[0] != "mem-1" {
 		t.Fatalf("an allowed archive must reach the store, got %v", store.archived)
+	}
+	if len(allowedArchive.calls) != 1 || !strings.Contains(allowedArchive.calls[0].detail, "产物目录") {
+		t.Fatalf("the confirm card must name the memory's subject: %+v", allowedArchive.calls)
 	}
 }
 

@@ -19,6 +19,7 @@ type fakeMemoryStore struct {
 	confirmed      []string
 	confirmQuotes  []string
 	listLines      []string
+	subjects       map[string]string
 	listErr        error
 	checkErr       error
 	addErr         error
@@ -60,6 +61,11 @@ func (f *fakeMemoryStore) List(scope string, projectID int64) ([]string, error) 
 }
 
 func (f *fakeMemoryStore) Check(fact MemoryFact) error { return f.checkErr }
+
+func (f *fakeMemoryStore) Subject(_ string, _ int64, id string) (string, bool) {
+	subject, ok := f.subjects[id]
+	return subject, ok
+}
 
 func memoryTool(store *fakeMemoryStore) MemoryWriteTool {
 	return MemoryWriteTool{Store: store, Scope: "project", ProjectID: 7, SessionID: "s1"}
