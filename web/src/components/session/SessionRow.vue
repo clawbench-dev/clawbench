@@ -14,6 +14,19 @@
               class="session-fork-gen"
               :title="t('session.forkGenerationTitle', { n: depth })"
             >{{ t('session.forkGeneration', { n: depth }) }}</span>
+            <!-- Status slot sits right after the title and before the project
+                 tag. Running rows render nothing here (the bottom comet shows
+                 progress); pending shield / unread dot carry the two states. -->
+            <span
+              v-if="status"
+              class="session-status"
+              :class="`is-${status}`"
+              :title="t(status === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
+              :aria-label="t(status === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
+              role="img"
+            >
+              <ShieldAlert v-if="status === 'pending'" :size="14" />
+            </span>
             <!-- Project tag: only the global view passes showProjectTag; the
                  project view hides it, so both views share this one row. It
                  sits at the right end of the title line. -->
@@ -102,16 +115,6 @@
             >{{ tag.name }}</span>
           </div>
         </div>
-        <span
-          v-if="status"
-          class="session-status"
-          :class="`is-${status}`"
-          :title="t(status === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
-          :aria-label="t(status === 'pending' ? 'session.statusPending' : 'session.statusUnread')"
-          role="img"
-        >
-          <ShieldAlert v-if="status === 'pending'" :size="14" />
-        </span>
       </div>
       <button
         class="session-more-btn"
@@ -539,7 +542,6 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   flex-shrink: 0;
   width: calc(14 * var(--dp));
   height: calc(14 * var(--dp));
-  margin-left: var(--space-4);
   box-sizing: border-box;
 }
 .session-status.is-pending {

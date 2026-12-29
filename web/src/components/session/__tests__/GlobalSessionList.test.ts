@@ -132,6 +132,19 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
+  it('places the status dot after the title and before the project tag', () => {
+    const wrapper = mountList({ sessions: [row({ unreadCount: 1 })] })
+    const header = wrapper.find('.session-item-header')
+    const children = Array.from(header.element.children).map(el => el.className)
+    const titleIdx = children.findIndex(c => String(c).includes('session-item-title'))
+    const statusIdx = children.findIndex(c => String(c).includes('session-status'))
+    const tagIdx = children.findIndex(c => String(c).includes('session-item-project'))
+    expect(titleIdx).toBeGreaterThanOrEqual(0)
+    expect(statusIdx).toBeGreaterThan(titleIdx)
+    expect(tagIdx).toBeGreaterThan(statusIdx)
+    wrapper.unmount()
+  })
+
   it('shows the unread dot on the right for unread rows', () => {
     const wrapper = mountList({ sessions: [row({ unreadCount: 2 })] })
     expect(wrapper.find('.session-status').classes()).toContain('is-unread')
