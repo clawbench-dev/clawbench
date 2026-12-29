@@ -4840,6 +4840,11 @@ paths:
               properties:
                 session_id:
                   type: string
+                project_path:
+                  type: string
+                  description: |
+                    会话所属项目路径。跨项目搜索里恢复归档会话时传入它，服务端
+                    只接受与会话自身项目完全一致的值（否则 403）。
       responses:
         "200":
           description: 恢复结果
@@ -12508,10 +12513,13 @@ paths:
       operationId: ragSessionSearch
       description: |
         跨会话聚合搜索并返回命中位置，供会话搜索抽屉高亮。
-        `q` 为空时进入「浏览全部」模式：列出该项目下的会话，此时
+        `q` 为空时进入「浏览全部」模式：列出会话，此时
         `archived`/`session_type`/`sort`/`cursor` 仍然生效。
-        项目范围由项目 Cookie 决定：Cookie 值为任意项目路径时只搜该项目，
-        不发送 Cookie 时跨全部项目（仅本机 AI 令牌可省略 Cookie）。
+        项目范围由 `scope` 决定：缺省/`project` 时只搜项目 Cookie 指向的
+        项目（不发送 Cookie 时跨全部项目，仅本机 AI 令牌可省略 Cookie）；
+        `all` 时放开项目过滤、跨全部项目搜索，并过滤掉目录已不存在的项目
+        的会话（避免死结果）。每条结果带 `project_path`，供前端在 `all`
+        范围下打项目标签。
         同时匹配会话名称与消息内容，名称命中排在内容命中之前；两通道都命中的
         会话只出现一次，且共用同一组过滤。按 `newest`/`oldest` 排序时名称置顶
         不再保留。RAG 未配置时仍可用名称匹配，此时 `mode` 为 `title`。
@@ -12556,6 +12564,13 @@ paths:
                   type: string
                   enum: [newest, oldest, relevance]
                   description: 排序方式，默认 `relevance`（未知值也回落到它）。
+                scope:
+                  type: string
+                  enum: [project, all]
+                  description: |
+                    项目范围。`project`（默认）只搜项目 Cookie 指向的项目；
+                    `all` 跨全部项目搜索（放开 project_id 过滤，并去掉目录已
+                    不存在的项目的结果）。
                 cursor:
                   type: string
                   description: 游标时间戳；需与 `cursor_id` 同时提供才生效。
@@ -12580,6 +12595,14 @@ paths:
         - name: session_id
           in: query
           required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          required: false
+          description: |
+            会话所属项目路径。跨项目搜索（`scope=all`）的详情预览传入它，
+            服务端只接受与会话自身项目完全一致的值（与删除会话同一约定）。
           schema:
             type: string
       responses:

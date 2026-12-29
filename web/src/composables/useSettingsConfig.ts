@@ -627,6 +627,11 @@ const localDefaults: Record<string, LocalValue> = {
   // Session list ordering (footer's sort menu): 'recent' | 'created' | 'manual'.
   // Sent to the server as `sort=`; shared by the project and global lists.
   sessionSortMode: 'recent',
+  // Which projects the session SEARCH covers (issue #883):
+  //   'project' — the default: the project the workspace cookie points at.
+  //   'all'     — every project's sessions, rows carry a project tag.
+  // A per-device display preference, remembered across openings.
+  sessionSearchScope: 'project',
   // Push sessions with no messages to the bottom of the list (footer's sort
   // menu). On by default: a freshly created placeholder must not sit above
   // conversations the user actually had.

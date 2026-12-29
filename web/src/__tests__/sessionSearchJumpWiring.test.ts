@@ -165,3 +165,53 @@ describe('session-search jump wiring', () => {
     expect(cond).not.toContain('!selectedSession?.archived')
   })
 })
+
+/**
+ * Cross-project session search (issue #883).
+ *
+ * The hit carries its owning project; every jump path must forward it, or the
+ * switch stays in the old project and the target session 403s.
+ */
+describe('cross-project search jump wiring', () => {
+  const app = readWebFile('src/App.vue')
+  const drawer = readWebFile('src/components/session/SessionSearchDrawer.vue')
+  const search = readWebFile('src/composables/useSessionSearch.ts')
+
+  function functionBody(name: string): string {
+    const start = app.indexOf(`function ${name}`)
+    expect(start).toBeGreaterThan(-1)
+    return app.slice(start, app.indexOf('\n}', start) + 2)
+  }
+
+  it('handleOpenFromSearch forwards the hit project_path to handleSessionSelect', () => {
+    const body = functionBody('handleOpenFromSearch')
+    expect(body).toContain('handleSessionSelect(session.session_id, session.backend, session.project_path')
+  })
+
+  it('a cross-project ARCHIVED hit switches projects in the read-only shell', () => {
+    const body = functionBody('handleOpenFromSearch')
+    expect(body).toContain('hotSwitchProject(session.project_path, session.session_id, null, true)')
+  })
+
+  it('handleResumeFromSearch sends project_path and forwards it on open', () => {
+    const body = functionBody('handleResumeFromSearch')
+    expect(body).toContain('project_path: session.project_path')
+    expect(body).toContain('handleSessionSelect(session.session_id, session.backend, session.project_path')
+  })
+
+  it('hotSwitchProject forwards pendingArchived as includeArchived to Phase 7', () => {
+    const body = functionBody('hotSwitchProject')
+    expect(body).toContain('includeArchived: !!pendingArchived')
+  })
+
+  it('the search composable sends scope and remembers it', () => {
+    expect(search).toContain('scope: state.scope')
+    expect(search).toContain("setLocalConfig('sessionSearchScope'")
+  })
+
+  it('the drawer offers the scope dropdown and tags cross-project rows', () => {
+    expect(drawer).toContain("data-role=\"search-scope-trigger\"")
+    expect(drawer).toContain("searchState.scope === 'all' && session.project_path")
+    expect(drawer).toContain('projectTagStyle(session.project_path')
+  })
+})

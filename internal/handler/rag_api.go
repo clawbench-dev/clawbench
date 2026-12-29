@@ -623,9 +623,19 @@ func ServeRAGSessionFirstMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify the session belongs to the authenticated project (skip for
-	// AI-token global access). Archived sessions are allowed.
-	if projectPath != "" {
+	// project_path lets a cross-project search detail view read the first
+	// message of a session that belongs to another project (same override
+	// contract as DestroySession): only an exact match with the session's own
+	// project is accepted, so it cannot widen access.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		sessionProject := service.GetSessionProjectPathIncludeArchived(sessionID)
+		if sessionProject == "" || sessionProject != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+	} else if projectPath != "" {
+		// Verify the session belongs to the authenticated project (skip for
+		// AI-token global access). Archived sessions are allowed.
 		sessionProject := service.GetSessionProjectPathIncludeArchived(sessionID)
 		if sessionProject == "" || sessionProject != projectPath {
 			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
@@ -658,6 +668,12 @@ func ServeRAGSessionFirstMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServeRAGSessionSearch handles POST /api/rag/session-search — session-aggregated RAG search.
+//
+// scope narrows or widens the project filter: "project" (default) searches the
+// project the cookie points at; "all" drops the project_id predicate so one
+// search covers every project (see issue #883). In "all" mode results whose
+// project directory no longer exists are dropped — the same rule the overview
+// list applies, so a dead project cannot fill the list with unopenable rows.
 func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -681,11 +697,20 @@ func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 		Archived         string `json:"archived"`
 		SortOrder        string `json:"sort"`
 		SessionType      string `json:"session_type"`
+		Scope            string `json:"scope"`
 		Cursor           string `json:"cursor"`
 		CursorID         string `json:"cursor_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
+	}
+
+	// "all" = cross-project: an empty projectPath means "no project filter" to
+	// every layer below (resolveSearchProjectID / GetRecentSessions /
+	// SearchSessionsByTitle all skip the predicate when it is empty).
+	allProjects := strings.EqualFold(strings.TrimSpace(req.Scope), "all")
+	if allProjects {
+		projectPath = ""
 	}
 
 	// Normalize the time-range bounds once: date-only inputs expand to the
@@ -713,6 +738,10 @@ func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		if result.Sessions == nil {
 			result.Sessions = []rag.SessionSearchResult{}
+		}
+		if allProjects {
+			result.Sessions = dropMissingProjectDirSessions(result.Sessions)
+			result.Total = len(result.Sessions)
 		}
 		attachGroupMembersToSearchResults(result.Sessions)
 		writeJSON(w, http.StatusOK, result)
@@ -748,8 +777,28 @@ func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 	if result.Sessions == nil {
 		result.Sessions = []rag.SessionSearchResult{}
 	}
+	if allProjects {
+		result.Sessions = dropMissingProjectDirSessions(result.Sessions)
+		result.Total = len(result.Sessions)
+	}
 	attachGroupMembersToSearchResults(result.Sessions)
 	writeJSON(w, http.StatusOK, result)
+}
+
+// dropMissingProjectDirSessions removes cross-project search hits whose
+// project directory no longer exists. A session in a deleted project cannot be
+// opened (hotSwitchProject rejects it), so listing it would only produce dead
+// results. Sessions with no recorded project path are kept — there is no
+// directory to check.
+func dropMissingProjectDirSessions(sessions []rag.SessionSearchResult) []rag.SessionSearchResult {
+	kept := sessions[:0]
+	for _, s := range sessions {
+		if s.ProjectPath != "" && !projectDirExists(s.ProjectPath) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // attachGroupMembersToSearchResults batch-loads the group preview and speaker

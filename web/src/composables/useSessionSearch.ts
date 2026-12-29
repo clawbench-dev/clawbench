@@ -1,5 +1,6 @@
 import { reactive, onUnmounted } from 'vue'
 import { appLog } from '@/utils/appLog'
+import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
 
 export interface MatchRange {
   start: number
@@ -81,6 +82,10 @@ const DEBOUNCE_MS = 300
 export type SessionArchiveFilter = 'all' | 'active' | 'archived'
 export type SessionSortOrder = 'relevance' | 'newest' | 'oldest'
 export type SessionTimeRange = 'all' | 'today' | '7d' | '30d' | 'custom'
+// Project scope of the search (issue #883): 'project' = the workspace's
+// project only; 'all' = every project (rows then carry project_path and the
+// drawer tags them so hits from different projects can be told apart).
+export type SessionSearchScope = 'project' | 'all'
 // 'task' is the user-facing name for sessions stored as session_type='scheduled'
 // (one per task execution); 'group' is an AI group chat. The three concrete
 // types are mutually exclusive — 'chat' is a 1:1 conversation only.
@@ -130,9 +135,13 @@ export function resolveTimeRange(
 // fetchSessionFirstMessage lazily loads a session's earliest message for the
 // browse-mode detail preview. The browse list omits message content for
 // performance, so this is called only when a session's detail view is opened.
-export async function fetchSessionFirstMessage(sessionId: string): Promise<ChunkHit | null> {
+// projectPath is the session's own project: a cross-project ("all" scope) hit
+// belongs to another project than the workspace cookie, so the request must
+// name it (the server only accepts an exact match).
+export async function fetchSessionFirstMessage(sessionId: string, projectPath?: string): Promise<ChunkHit | null> {
   try {
-    const res = await fetch(`/api/rag/session-first-message?session_id=${encodeURIComponent(sessionId)}`)
+    const projectQuery = projectPath ? `&project_path=${encodeURIComponent(projectPath)}` : ''
+    const res = await fetch(`/api/rag/session-first-message?session_id=${encodeURIComponent(sessionId)}${projectQuery}`)
     if (!res.ok) return null
     const data = await res.json()
     if (!data || !data.content) return null
@@ -166,6 +175,7 @@ export function useSessionSearch() {
     archivedFilter: 'all' as SessionArchiveFilter,
     typeFilter: 'all' as SessionTypeFilter,
     sortOrder: 'relevance' as SessionSortOrder,
+    scope: (localConfig.sessionSearchScope === 'all' ? 'all' : 'project') as SessionSearchScope,
     timeRange: 'all' as SessionTimeRange,
     customFrom: '',
     customTo: '',
@@ -209,6 +219,7 @@ export function useSessionSearch() {
       archived: state.archivedFilter,
       session_type: state.typeFilter,
       sort: state.sortOrder,
+      scope: state.scope,
     }
     const { from, to } = resolveTimeRange(state.timeRange, state.customFrom, state.customTo)
     if (from) body.from = from
@@ -328,6 +339,7 @@ export function useSessionSearch() {
     timeRange?: SessionTimeRange
     customFrom?: string
     customTo?: string
+    scope?: SessionSearchScope
   }) {
     if (filters.type !== undefined) state.typeFilter = filters.type
     if (filters.archived !== undefined) state.archivedFilter = filters.archived
@@ -335,6 +347,11 @@ export function useSessionSearch() {
     if (filters.timeRange !== undefined) state.timeRange = filters.timeRange
     if (filters.customFrom !== undefined) state.customFrom = filters.customFrom
     if (filters.customTo !== undefined) state.customTo = filters.customTo
+    if (filters.scope !== undefined) {
+      state.scope = filters.scope
+      // Remembered per device, like the list's sort menu.
+      setLocalConfig('sessionSearchScope', filters.scope)
+    }
     if (state.query.trim()) {
       search(state.query)
     } else {

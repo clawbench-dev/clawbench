@@ -1215,7 +1215,7 @@ function buildProjectSnapshot(path: string) {
   return snap
 }
 
-async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null) {
+async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null, pendingArchived?: boolean) {
   // A live meeting cannot survive a project switch, so the switch is refused
   // until it ends. Every audio segment the recorder uploads and the transcript
   // socket are answered for the CURRENT project only — the server resolves
@@ -1543,6 +1543,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
       currentSessionId: sessionIdentity.currentSessionId,
       sessionId: pendingSessionId,
       projectPath: resolvedProjectPath,
+      // An archived target (search hit from another project) opens in the
+      // read-only shell: the switch must carry includeArchived, or the history
+      // fetch answers 404 (archived rows are hidden without it) and the jump
+      // lands on a different session.
+      includeArchived: !!pendingArchived,
       switchTab,
       switchSession: sessionIdentity.switchSession,
       // Already on the target (Phase 6 resolved identity to the armed session
@@ -3532,12 +3537,25 @@ function handleOpenFromSearch(session: SessionSearchResult, messageId?: number) 
   // 归档会话：进只读壳（GET /api/ai/chat?include_archived=1），不恢复、不占
   // 会话名额。恢复是只读壳里（或检索页的「恢复会话」）的另一个动作。
   if (session.archived) {
+    // Cross-project archived hit (issue #883): the project cookie must move
+    // first, then the read-only shell opens the target — carrying
+    // includeArchived through the pending jump so the very first history load
+    // uses include_archived=1.
+    if (session.project_path && session.project_path !== store.state.projectRoot) {
+      sessionIdentity.sessionDrawer.close()
+      hotSwitchProject(session.project_path, session.session_id, null, true).catch(() => {
+        appLog.w(TAG, 'cross-project archived session switch failed')
+      })
+      return
+    }
     sessionIdentity.switchSession(session.session_id, undefined, { includeArchived: true })
     sessionIdentity.sessionDrawer.close()
     switchTab('chat')
     return
   }
-  handleSessionSelect(session.session_id, session.backend)
+  // The owning project rides along: handleSessionSelect switches projects first
+  // when it differs from the current one (cross-project search hit, issue #883).
+  handleSessionSelect(session.session_id, session.backend, session.project_path || undefined)
 }
 
 async function handleRenameSession() {
@@ -3577,7 +3595,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
     const resp = await fetch('/api/ai/session/resume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: session.session_id }),
+      body: JSON.stringify({ session_id: session.session_id, project_path: session.project_path || undefined }),
     })
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}))
@@ -3589,7 +3607,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
       return
     }
     sessionSearchDrawer.close()
-    handleSessionSelect(session.session_id, session.backend)
+    handleSessionSelect(session.session_id, session.backend, session.project_path || undefined)
   } catch {
     toast.show(gt('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
   }

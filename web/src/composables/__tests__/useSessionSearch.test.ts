@@ -15,6 +15,15 @@ vi.mock('vue', () => ({
   onUnmounted: vi.fn(),
 }))
 
+// Mock the per-device settings module (pulls in the whole i18n/agents chain).
+// `localConfig` is the shape the composable reads for the remembered scope.
+const setLocalConfigMock = vi.hoisted(() => vi.fn())
+const localConfig = vi.hoisted(() => ({ sessionSearchScope: 'project' as string }))
+vi.mock('@/composables/useSettingsConfig', () => ({
+  localConfig,
+  setLocalConfig: setLocalConfigMock,
+}))
+
 import { useSessionSearch, fetchSessionFirstMessage, resolveTimeRange } from '@/composables/useSessionSearch'
 
 describe('useSessionSearch', () => {
@@ -125,7 +134,7 @@ describe('useSessionSearch', () => {
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: 'test query', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'test query', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
       expect(state.results).toHaveLength(1)
       expect(state.results[0]).toEqual(mockResult)
@@ -145,7 +154,7 @@ describe('useSessionSearch', () => {
       await search('  test  ')
 
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'test', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'test', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -170,7 +179,7 @@ describe('useSessionSearch', () => {
       // Empty query fetches the recent-session list instead of a stale result.
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -275,7 +284,7 @@ describe('useSessionSearch', () => {
       await search('test')
 
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'test', prefer_mode: 'fts', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'test', prefer_mode: 'fts', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
   })
@@ -304,7 +313,7 @@ describe('useSessionSearch', () => {
       // Only one search should fire, with the latest query
       expect(mockFetch).toHaveBeenCalledTimes(1)
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'abc', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'abc', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -324,7 +333,7 @@ describe('useSessionSearch', () => {
       // Browse fires immediately (no debounce) since the list is preloaded.
       expect(mockFetch).toHaveBeenCalledTimes(1)
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -339,7 +348,7 @@ describe('useSessionSearch', () => {
 
       expect(mockFetch).toHaveBeenCalledTimes(1)
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance' }),
+        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project' }),
       }))
     })
   })
@@ -353,12 +362,12 @@ describe('useSessionSearch', () => {
 
       const { state, setFilters } = useSessionSearch()
       state.query = 'test'
-      await setFilters({ archived: 'archived', sort: 'oldest' })
+      await setFilters({ archived: 'archived', sort: 'oldest', scope: 'project' })
 
       expect(state.archivedFilter).toBe('archived')
       expect(state.sortOrder).toBe('oldest')
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'test', prefer_mode: 'hybrid', archived: 'archived', session_type: 'all', sort: 'oldest' }),
+        body: JSON.stringify({ q: 'test', prefer_mode: 'hybrid', archived: 'archived', session_type: 'all', sort: 'oldest', scope: 'project' }),
       }))
     })
 
@@ -369,11 +378,11 @@ describe('useSessionSearch', () => {
       })
 
       const { state, setFilters } = useSessionSearch()
-      await setFilters({ sort: 'newest' })
+      await setFilters({ sort: 'newest', scope: 'project' })
 
       expect(state.sortOrder).toBe('newest')
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'newest' }),
+        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'newest', scope: 'project' }),
       }))
     })
 
@@ -402,7 +411,7 @@ describe('useSessionSearch', () => {
 
       expect(state.typeFilter).toBe('task')
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'deploy', prefer_mode: 'hybrid', archived: 'all', session_type: 'task', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'deploy', prefer_mode: 'hybrid', archived: 'all', session_type: 'task', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -418,7 +427,7 @@ describe('useSessionSearch', () => {
 
       expect(state.typeFilter).toBe('group')
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: 'deploy', prefer_mode: 'hybrid', archived: 'all', session_type: 'group', sort: 'relevance' }),
+        body: JSON.stringify({ q: 'deploy', prefer_mode: 'hybrid', archived: 'all', session_type: 'group', sort: 'relevance', scope: 'project' }),
       }))
     })
 
@@ -476,6 +485,7 @@ describe('useSessionSearch', () => {
           archived: 'all',
           session_type: 'all',
           sort: 'relevance',
+          scope: 'project',
           from: '2024-01-01',
           to: '2024-02-01',
         }),
@@ -535,7 +545,7 @@ describe('useSessionSearch', () => {
       expect(state.hasMore).toBe(false)
       // Second request carries the last row's created_at + id as cursor.
       expect(mockFetch).toHaveBeenLastCalledWith('/api/rag/session-search', expect.objectContaining({
-        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', cursor: '2024-03-01 10:00:00', cursor_id: 's1' }),
+        body: JSON.stringify({ q: '', prefer_mode: 'hybrid', archived: 'all', session_type: 'all', sort: 'relevance', scope: 'project', cursor: '2024-03-01 10:00:00', cursor_id: 's1' }),
       }))
     })
 
@@ -572,6 +582,67 @@ describe('useSessionSearch', () => {
     })
   })
 
+  describe('scope (issue #883)', () => {
+    beforeEach(() => {
+      localConfig.sessionSearchScope = 'project'
+      setLocalConfigMock.mockClear()
+    })
+
+    it('defaults to the project scope and sends it with every request', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [], total: 0, mode: 'fts' }),
+      })
+
+      const { state, search } = useSessionSearch()
+      expect(state.scope).toBe('project')
+      await search('deploy')
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body).scope).toBe('project')
+    })
+
+    it('restores the remembered scope from localConfig', () => {
+      localConfig.sessionSearchScope = 'all'
+      const { state } = useSessionSearch()
+      expect(state.scope).toBe('all')
+    })
+
+    it('falls back to project for an unknown stored value', () => {
+      localConfig.sessionSearchScope = 'bogus'
+      const { state } = useSessionSearch()
+      expect(state.scope).toBe('project')
+    })
+
+    it('setFilters({ scope }) sends the new scope, re-runs and remembers it', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [], total: 0, mode: 'fts' }),
+      })
+
+      const { state, setFilters } = useSessionSearch()
+      state.query = 'deploy'
+      await setFilters({ scope: 'all' })
+
+      expect(state.scope).toBe('all')
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body).scope).toBe('all')
+      expect(setLocalConfigMock).toHaveBeenCalledWith('sessionSearchScope', 'all')
+    })
+
+    it('keeps the scope when other filters change', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [], total: 0, mode: 'recent' }),
+      })
+
+      const { setFilters } = useSessionSearch()
+      await setFilters({ scope: 'all' })
+      await setFilters({ archived: 'archived' })
+
+      const body = JSON.parse(mockFetch.mock.calls[1][1].body)
+      expect(body.scope).toBe('all')
+      expect(body.archived).toBe('archived')
+    })
+  })
+
   describe('fetchSessionFirstMessage', () => {
     it('maps the API response into a chunk hit', async () => {
       mockFetch.mockResolvedValue({
@@ -601,6 +672,17 @@ describe('useSessionSearch', () => {
       mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ content: 'x' }) })
       await fetchSessionFirstMessage('a/b c')
       expect(mockFetch).toHaveBeenCalledWith('/api/rag/session-first-message?session_id=a%2Fb%20c')
+    })
+
+    it('names the owning project for a cross-project preview', async () => {
+      // A cross-project ("all" scope) hit belongs to another project than the
+      // workspace cookie, so the request must carry its project_path — the
+      // server answers 403 without it.
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ content: 'x' }) })
+      await fetchSessionFirstMessage('s1', '/work/other')
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/rag/session-first-message?session_id=s1&project_path=%2Fwork%2Fother',
+      )
     })
 
     it('returns null when the session has no messages', async () => {

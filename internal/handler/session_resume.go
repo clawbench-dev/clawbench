@@ -319,6 +319,11 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		SessionID string `json:"session_id"`
+		// project_path lets a cross-project search detail view resume a session
+		// that belongs to another project (same override contract as
+		// DestroySession): only an exact match with the session's own project
+		// is accepted, so it cannot widen access.
+		ProjectPath string `json:"project_path"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -326,6 +331,13 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 	if req.SessionID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
 		return
+	}
+	if qp := service.NormalizeProjectPath(req.ProjectPath); qp != "" {
+		if sp := service.GetSessionProjectPathIncludeArchived(req.SessionID); sp == "" || sp != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
 	}
 
 	// Check session exists and belongs to project
