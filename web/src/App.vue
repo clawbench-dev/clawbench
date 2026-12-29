@@ -398,7 +398,7 @@
                        session row = quote into THAT session), so their
                        highlights must not share one range. -->
                   <div class="chat-col" :class="{ 'chat-drop-active': chatDropActive }" @dragenter="onChatColDragEnter" @dragover="onChatColDragOver" @dragleave="onChatColDragLeave" @drop="onChatColDrop">
-                  <div class="chat-title-bar">
+                  <div class="chat-title-bar" :data-state="titleBarState">
                     <!-- Session switch in flight: identity was cleared and the
                          new session's metadata has not arrived yet. Stand in
                          with a skeleton instead of flashing a placeholder (the
@@ -407,6 +407,16 @@
                       <div class="skeleton-block skeleton-circle chat-title-skeleton-avatar"></div>
                       <div class="skeleton-block chat-title-skeleton-title"></div>
                     </template>
+                    <template v-else>
+                    <!-- 只读壳（归档会话 / 定时任务执行）：顶栏换内容不换元素 ——
+                         同一个 .chat-title-bar 的第三种 / 第二种状态，底色与左缘
+                         色条由 [data-state] 给，右侧侧栏按钮照旧在。 -->
+                    <ChatReadOnlyBanner
+                      v-if="isReadOnlySession"
+                      :mode="readOnlyMode"
+                      :task-name="sessionIdentity.currentSessionTask.value?.taskName || ''"
+                      :at="sessionIdentity.currentSessionTask.value?.at || ''"
+                    />
                     <template v-else>
                     <!-- Group sessions: the header shows an overlapping avatar
                          stack (host first, then members) with a trailing "+"
@@ -479,6 +489,7 @@
                       <span class="chat-title-name-text">{{ sessionIdentity.currentSessionTitle.value || t('chat.sessionRename.untitled') }}</span>
                       <Pencil :size="12" />
                     </button>
+                    </template>
                     </template>
                     <!-- Re-open affordance for the session sidebar, right-most in
                          the bar. ONLY rendered while the sidebar is collapsed on
@@ -886,6 +897,7 @@ import InertPathPicker from './components/file/InertPathPicker.vue'
 import Lightbox from './components/media/Lightbox.vue'
 import BlockLandscape from './components/common/BlockLandscape.vue'
 import ChatPanelContent from './components/chat/ChatPanelContent.vue'
+import ChatReadOnlyBanner from './components/chat/ChatReadOnlyBanner.vue'
 import FileManagerContent from './components/file/FileManagerContent.vue'
 import FavoriteRow from './components/file/FavoriteRow.vue'
 import { useFavorites } from './composables/useFavorites'
@@ -2257,6 +2269,9 @@ const isGroupSession = computed(() => sessionIdentity.currentSessionType.value =
 const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow' || sessionIdentity.currentSessionType.value === 'workflow_cron')
 // 只读壳（归档会话 / 定时任务执行）：拖进来的附件与引用没有落点，整列不接。
 const isReadOnlySession = computed(() => sessionIdentity.currentSessionReadOnly.value)
+// 顶栏三态：普通 = normal，只读两态按模式换样式（定时任务 = scheduled，归档 = archived）。
+const readOnlyMode = computed(() => (sessionIdentity.currentSessionArchived.value ? 'archived' : 'scheduled'))
+const titleBarState = computed(() => (isReadOnlySession.value ? readOnlyMode.value : 'normal'))
 const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
   sessionIdentity.currentSessionId,
   isWorkflowSession,
@@ -6163,6 +6178,22 @@ onUnmounted(() => {
     border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
     overflow: hidden;
     white-space: nowrap;
+}
+/* 顶栏三态里只读两态的样式（docs/plans/2026-12-27-session-readonly-shell-design.md）：
+   顶栏还是同一个元素，只换底色、底边与左缘 3px 色条 —— 定时任务跟主题强调色走，
+   归档用中性灰。右侧的侧栏按钮位置不变。 */
+.chat-title-bar[data-state="scheduled"] {
+    --titlebar-state-accent: var(--accent-color, #0066cc);
+    background: color-mix(in srgb, var(--titlebar-state-accent) 8%, var(--bg-secondary));
+    border-bottom-color: color-mix(in srgb, var(--titlebar-state-accent) 30%, var(--border-color));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--titlebar-state-accent) 70%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
+}
+.chat-title-bar[data-state="archived"] {
+    --titlebar-state-accent: var(--text-muted, #6c757d);
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--titlebar-state-accent) 55%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
 }
 /* Session-switch skeleton in the chat title bar. Geometry only — the fill and
    shimmer come from the global .skeleton-block primitive (web/css/components.css),

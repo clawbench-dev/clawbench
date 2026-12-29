@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话顶栏三态 + 只读消息区底色（示意）</title>
+<style>
+  :root { --dp: 1px; --dur: .15s; --header-height: 44px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px; --radius-sm: 6px; --radius-xs: 4px; }
+  [data-theme="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-hover: #1f2630;
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent-color: #58a6ff;
+    --border-color: #30363d;
+    --user-msg-color: #1f3a5f;
+    --danger: #f85149;
+  }
+  [data-theme="light"] {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f6f8fa;
+    --bg-tertiary: #eaeef2;
+    --bg-hover: #f0f3f6;
+    --text-primary: #1f2328;
+    --text-secondary: #59636e;
+    --text-muted: #818b98;
+    --accent-color: #0969da;
+    --border-color: #d0d7de;
+    --user-msg-color: #dbe9fb;
+    --danger: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    font-size: 14px; line-height: 1.55;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  h1 { font-size: 19px; margin: 0; }
+  .topbar .spacer { flex: 1; }
+  .topbar button, .state-tabs button {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .topbar button:hover, .state-tabs button:hover { background: var(--bg-hover); }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 18px; }
+  h2 { font-size: 13px; margin: 26px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; padding-left: 2px; }
+  .note b { color: var(--text-primary); font-weight: 600; }
+
+  .state-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .state-tabs button.is-on { border-color: var(--accent-color); color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-secondary)); }
+
+  /* ══════════ 聊天面板示意 ══════════ */
+  .pane {
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    height: 520px;
+    background: var(--bg-primary);
+  }
+
+  /* ── 顶栏：同一元素，三态换样式（normal / scheduled / archived）── */
+  .chat-title-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-1) var(--space-4);
+    height: var(--header-height);
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-color);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .title-agent-btn {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: var(--space-2);
+    padding: 2px 4px; margin: -2px -4px;
+    border: none; background: none; color: inherit; font: inherit; cursor: pointer;
+    border-radius: var(--radius-sm);
+  }
+  .title-agent-btn:hover { background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
+  .agent-avatar {
+    width: 22px; height: 22px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--accent-color); color: var(--bg-primary);
+    font-size: 11px; font-weight: 700; flex: none;
+  }
+  .title-name-btn {
+    flex: 0 1 auto; min-width: 80px; max-width: 100%;
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid transparent; border-radius: var(--radius-sm);
+    background: transparent; color: var(--text-primary);
+    font-size: 13px; font-weight: 500;
+    padding: 3px 8px; cursor: pointer; min-height: 0;
+  }
+  .title-name-btn:hover { border-color: var(--border-color); background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary)); }
+  .title-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title-name-btn svg { flex: none; opacity: .65; }
+
+  /* 右侧的侧栏展开按钮：三态都在，永远靠右 */
+  .title-sidebar-btn {
+    margin-left: auto; flex-shrink: 0;
+    width: 24px; height: 24px; padding: 0;
+    border: none; background: none; color: var(--text-muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--radius-xs);
+  }
+  .title-sidebar-btn:hover { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
+
+  /* ── 只读两态：顶栏换成「这是什么」的状态样式，内容换掉，右侧按钮位置不动 ── */
+  .chat-title-bar[data-state="scheduled"] {
+    --state-accent: var(--accent-color);
+    background: color-mix(in srgb, var(--state-accent) 8%, var(--bg-secondary));
+    border-bottom-color: color-mix(in srgb, var(--state-accent) 30%, var(--border-color));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--state-accent) 70%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
+  }
+  .chat-title-bar[data-state="archived"] {
+    --state-accent: var(--text-muted);
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--state-accent) 55%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
+  }
+  .state-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  .state-glyph {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 18px; height: 18px; border-radius: var(--radius-sm);
+    background: var(--state-accent); color: var(--bg-primary);
+  }
+  .state-title { font-weight: 600; font-size: 13px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; }
+  .state-meta { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+
+  /* ── 消息区：只读时整块铺一层淡色底 + 纹理 ── */
+  .messages {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: var(--space-6);
+    display: flex; flex-direction: column; gap: var(--space-4);
+    background: var(--bg-primary);
+  }
+  /* 定时任务：主题强调色淡底 + 点阵 */
+  .pane[data-state="scheduled"] .messages {
+    --ro-hue: var(--accent-color);
+    background-color: color-mix(in srgb, var(--ro-hue) 6%, var(--bg-primary));
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--ro-hue) 14%, transparent) 1px, transparent 1px);
+    background-size: 10px 10px;
+  }
+  /* 归档：中性灰淡底 + 45° 斜纹 */
+  .pane[data-state="archived"] .messages {
+    --ro-hue: var(--text-muted);
+    background-color: color-mix(in srgb, var(--text-primary) 4%, var(--bg-primary));
+    background-image: repeating-linear-gradient(45deg, transparent 0 7px, color-mix(in srgb, var(--ro-hue) 8%, transparent) 7px 14px);
+  }
+
+  .msg { display: flex; gap: 10px; max-width: 86%; }
+  .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg-avatar {
+    width: 26px; height: 26px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; font-size: 11px; font-weight: 700;
+    background: var(--accent-color); color: var(--bg-primary);
+  }
+  .msg.user .msg-avatar { background: var(--text-muted); color: var(--bg-primary); }
+  .msg-card {
+    border-radius: 10px; padding: 9px 12px; font-size: 13px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+  }
+  .msg.user .msg-card { background: var(--user-msg-color); color: var(--text-primary); border-color: transparent; }
+  .msg-card p { margin: 0 0 6px; }
+  .msg-card p:last-child { margin-bottom: 0; }
+  .msg-card code { background: color-mix(in srgb, var(--text-primary) 10%, transparent); padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+
+  /* ── 底部命令栏（只读态）── */
+  .footer {
+    flex-shrink: 0;
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px var(--space-4);
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border-color); border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; color: var(--text-secondary);
+    background: var(--bg-primary);
+  }
+  .footer .spacer { flex: 1; }
+  .fbtn {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  .fbtn:hover { background: var(--bg-hover); }
+  .fbtn-primary { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
+  .fbtn-primary:hover { background: color-mix(in srgb, var(--accent-color) 85%, #000); }
+  .fbtn-danger { color: var(--danger); }
+  .composer {
+    flex-shrink: 0;
+    margin: 0 var(--space-4) var(--space-4);
+    border: 1px solid var(--border-color); border-radius: 12px;
+    background: var(--bg-secondary);
+    padding: 10px 12px;
+    color: var(--text-muted); font-size: 13px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .composer .send {
+    margin-left: auto; width: 26px; height: 26px; border-radius: 8px;
+    background: var(--accent-color); color: #fff; display: grid; place-items: center; font-size: 12px;
+  }
+
+  /* 三态对照表 */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 600; }
+  td code { font-size: 11.5px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>会话顶栏三态 + 只读消息区底色</h1>
+    <span class="spacer"></span>
+    <button id="themeBtn">切换浅色</button>
+  </div>
+  <p class="sub">顶栏是同一个元素，普通 / 定时任务执行 / 归档会话 三种状态换样式；右侧的「展开会话侧栏」按钮三态都在。只读时消息区整块铺淡色底 + 纹理。</p>
+
+  <div class="state-tabs" id="tabs">
+    <button data-state="normal" class="is-on">普通会话</button>
+    <button data-state="scheduled">定时任务执行</button>
+    <button data-state="archived">归档会话</button>
+  </div>
+
+  <div class="pane" id="pane" data-state="normal">
+
+    <!-- ══ 顶栏：同一个元素，data-state 换样式 ══ -->
+    <div class="chat-title-bar" id="titleBar" data-state="normal">
+      <!-- 普通态内容 -->
+      <template id="tpl-normal">
+        <button class="title-agent-btn">
+          <span class="agent-avatar">A</span>
+          <span>代码助手</span>
+        </button>
+        <button class="title-name-btn">
+          <span class="title-name-text">修复登录页刷新后白屏</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+      </template>
+      <!-- 定时任务执行态内容 -->
+      <template id="tpl-scheduled">
+        <div class="state-main">
+          <span class="state-glyph">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </span>
+          <span class="state-title">定时任务「每日备份」</span>
+          <span class="state-meta">2026-12-28 09:00</span>
+        </div>
+      </template>
+      <!-- 归档态内容 -->
+      <template id="tpl-archived">
+        <div class="state-main">
+          <span class="state-glyph">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+          </span>
+          <span class="state-title">已归档</span>
+          <span class="state-meta">只读查看，恢复后才能继续对话</span>
+        </div>
+      </template>
+
+      <!-- 右侧按钮：三态都在，靠右 -->
+      <button class="title-sidebar-btn" title="展开会话侧栏">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
+      </button>
+    </div>
+
+    <!-- ══ 消息区 ══ -->
+    <div class="messages" id="messages">
+      <div class="msg user">
+        <div class="msg-avatar">我</div>
+        <div class="msg-card"><p>帮我看看备份脚本为什么昨天没跑。</p></div>
+      </div>
+      <div class="msg">
+        <div class="msg-avatar">A</div>
+        <div class="msg-card">
+          <p>查了日志，昨天 09:00 的那次执行在 <code>rsync</code> 阶段超时退出。</p>
+          <p>建议把超时从 30 分钟提到 60 分钟，并加上失败重试。</p>
+        </div>
+      </div>
+      <div class="msg user">
+        <div class="msg-avatar">我</div>
+        <div class="msg-card"><p>好，改吧。</p></div>
+      </div>
+      <div class="msg">
+        <div class="msg-avatar">A</div>
+        <div class="msg-card"><p>已改完并测试通过。</p></div>
+      </div>
+    </div>
+
+    <!-- ══ 底部：普通态是输入栏，只读态是命令栏 ══ -->
+    <div id="footerSlot"></div>
+  </div>
+
+  <p class="note"><b>说明：</b>顶栏右侧的侧栏按钮在三种状态下位置、样式完全不变，只换左侧内容和底色 / 左缘色条。消息区底色只在只读两态出现：定时任务 = 主题强调色淡底 + 点阵，归档 = 中性灰淡底 + 斜纹（气泡纹理保留，颜色同色系）。</p>
+
+  <h2>三态对照</h2>
+  <table>
+    <thead><tr><th>元素</th><th>普通会话</th><th>定时任务执行</th><th>归档会话</th></tr></thead>
+    <tbody>
+      <tr><td>顶栏底色</td><td>--bg-secondary</td><td>强调色 8% 混底 + 左缘 3px 色条</td><td>中性灰 5% 混底 + 左缘 3px 灰条</td></tr>
+      <tr><td>顶栏左侧</td><td>智能体头像+名、会话标题+改名</td><td>⏰ 任务名 + 执行时间</td><td>归档图标 + 「已归档」+ 只读提示</td></tr>
+      <tr><td>顶栏右侧</td><td>展开侧栏按钮</td><td>同一个按钮</td><td>同一个按钮</td></tr>
+      <tr><td>消息区底色</td><td>--bg-primary</td><td>强调色 6% 混底 + 点阵</td><td>中性灰 4% 混底 + 45° 斜纹</td></tr>
+      <tr><td>底部</td><td>输入栏</td><td>继续对话 / 返回任务</td><td>恢复会话 / 删除</td></tr>
+    </tbody>
+  </table>
+</main>
+
+<script>
+  const pane = document.getElementById('pane')
+  const bar = document.getElementById('titleBar')
+  const slot = document.getElementById('footerSlot')
+
+  const FOOTERS = {
+    normal: `
+      <div class="composer">
+        <span>给 代码助手 发消息…</span>
+        <span class="send">↑</span>
+      </div>`,
+    scheduled: `
+      <div class="footer">
+        <span class="pill">会话列表</span>
+        <span class="spacer"></span>
+        <button class="fbtn fbtn-primary">继续对话</button>
+      </div>`,
+    archived: `
+      <div class="footer">
+        <span class="pill">会话列表</span>
+        <span class="spacer"></span>
+        <button class="fbtn fbtn-primary">恢复会话</button>
+        <button class="fbtn fbtn-danger">删除</button>
+      </div>`,
+  }
+
+  function setState(state) {
+    pane.dataset.state = state
+    bar.dataset.state = state
+    // 顶栏左侧内容替换，右侧按钮保留（它不在被替换的片段里）
+    bar.querySelectorAll('.title-agent-btn, .title-name-btn, .state-main').forEach(n => n.remove())
+    const tpl = document.getElementById('tpl-' + state)
+    const frag = tpl.content.cloneNode(true)
+    const sidebar = bar.querySelector('.title-sidebar-btn')
+    bar.insertBefore(frag, sidebar)
+    slot.innerHTML = FOOTERS[state]
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('is-on', b.dataset.state === state))
+  }
+
+  document.getElementById('tabs').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-state]')
+    if (btn) setState(btn.dataset.state)
+  })
+
+  const themeBtn = document.getElementById('themeBtn')
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    themeBtn.textContent = next === 'dark' ? '切换浅色' : '切换深色'
+  })
+
+  setState('normal')
+</script>
+</body>
+</html>

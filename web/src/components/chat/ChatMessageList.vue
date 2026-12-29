@@ -2270,6 +2270,13 @@ defineExpose({
   gap: var(--space-4);
 }
 
+/* 只读壳（定时任务执行）的消息区底色（docs/plans/2026-12-27-session-readonly-shell-design.md 第 7 节）：
+   定时任务执行靠**纯色淡底**区分：主题强调色 8% 混底（12% 太浓，6% 看不出），不带纹理。
+   归档会话不铺消息区背景——它的 45° 斜纹铺在消息气泡与系统行上（ChatMessageItem.vue）。 */
+.chat-readonly-shell[data-readonly-mode="scheduled"] .chat-messages {
+  background-color: color-mix(in srgb, var(--accent-color, #4a90d9) 8%, var(--bg-primary));
+}
+
 /* Message list container.
    No horizontal inset of its own: the reading measure comes from the
    scroller's padding above, so the list is exactly the 900 measure wide on a

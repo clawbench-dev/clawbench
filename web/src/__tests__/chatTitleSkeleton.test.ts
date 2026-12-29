@@ -19,7 +19,7 @@ describe('chat title bar session-switch skeleton', () => {
   /** Slice the `.chat-title-bar` block out of the template so assertions
    *  cannot match a skeleton elsewhere in App.vue. */
   function titleBarBlock(src: string): string {
-    const open = src.indexOf('<div class="chat-title-bar">')
+    const open = src.indexOf('<div class="chat-title-bar"')
     expect(open, '.chat-title-bar must exist').toBeGreaterThan(-1)
     const close = src.indexOf('<TabPanel class="chat-tab-panel"', open)
     expect(close, '.chat-title-bar must be followed by the chat TabPanel').toBeGreaterThan(open)

@@ -20,7 +20,7 @@ describe('chat title bar rename button', () => {
    *  cannot accidentally match a button elsewhere in App.vue. The title bar is
    *  immediately followed by the chat TabPanel, which bounds the slice. */
   function titleBarBlock(src: string): string {
-    const open = src.indexOf('<div class="chat-title-bar">')
+    const open = src.indexOf('<div class="chat-title-bar"')
     expect(open, '.chat-title-bar must exist').toBeGreaterThan(-1)
     const close = src.indexOf('<TabPanel class="chat-tab-panel"', open)
     expect(close, '.chat-title-bar must be followed by the chat TabPanel').toBeGreaterThan(open)

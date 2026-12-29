@@ -11,15 +11,6 @@
          Also mirrored by a sticky toast (startBusy) for the elapsed counter. -->
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
-    <!-- 只读壳提示条：这条会话不在会话列表里（定时任务的一次执行 / 归档会话）。
-         只回答「这是什么」，动作按钮在底部的 ChatReadOnlyFooter。 -->
-    <ChatReadOnlyBanner
-      v-if="isReadOnlySession"
-      :mode="readOnlyMode"
-      :task-name="identity.currentSessionTask.value?.taskName || ''"
-      :at="identity.currentSessionTask.value?.at || ''"
-    />
-
     <!-- Messages -->
     <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
          wraps the SAME message list, so node speakers render through the ordinary
@@ -557,7 +548,6 @@ import QuoteDetailDrawer from './QuoteDetailDrawer.vue'
 import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
 import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
-import ChatReadOnlyBanner from './ChatReadOnlyBanner.vue'
 import ChatReadOnlyFooter from './ChatReadOnlyFooter.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
