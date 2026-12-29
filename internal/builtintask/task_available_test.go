@@ -132,12 +132,12 @@ func TestRunBuiltinAgentTaskStats_ReturnsCountersAndEvents(t *testing.T) {
 }
 
 func TestContextWindowFor_OverrideAndFallback(t *testing.T) {
-	if got := contextWindowFor(4096, "test-model"); got != 4096 {
+	if got := contextWindowFor(4096, "test-model", nil); got != 4096 {
 		t.Fatalf("an explicit override must win, got %d", got)
 	}
 	// With no override it falls back to the model's published window. A model
 	// the catalog does not know reports 0, which is the documented "unknown".
-	if got := contextWindowFor(0, "definitely-not-in-the-catalog"); got != 0 {
+	if got := contextWindowFor(0, "definitely-not-in-the-catalog", nil); got != 0 {
 		t.Fatalf("an unknown model must report 0, got %d", got)
 	}
 }

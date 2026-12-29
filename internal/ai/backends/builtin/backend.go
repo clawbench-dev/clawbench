@@ -465,11 +465,15 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 	// The lookup takes the id AS THE REQUEST CARRIES IT, not the bare name
 	// buildClient hands the wire: a picker id carries a "p<id>:" scope the
 	// catalog does not know, and an UNKNOWN window turns compaction off — the
-	// conversation then grows until the endpoint refuses it.
-	window := model.ModelTokenWindow(req.Model)
-	if req.Model == "" {
-		window = model.ModelContextWindow(modelID)
+	// conversation then grows until the endpoint refuses it. The provider row
+	// being called decides which published window applies (dozens of providers
+	// serve the same id with different windows), with the cross-provider
+	// minimum only as the fallback.
+	windowID := req.Model
+	if windowID == "" {
+		windowID = modelID
 	}
+	window := model.ModelTokenWindowForProvider(windowID, provider)
 	// The skill and memory maintenance tools change user-owned data, so every
 	// write in an interactive turn is confirmed by the user first. The
 	// self-improvement pass runs without a Confirmer (no user to ask) and is

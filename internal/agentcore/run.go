@@ -1922,13 +1922,22 @@ func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
 	keepBudget = r.spec.CompactSettings.KeepBudgetWith(window)
 	measured := r.contextTokens(system)
 	over := measured - window
-	if over <= 0 {
-		return keepBudget, 0
+	if over < 0 {
+		over = 0
 	}
 	estimate := compaction.ConversationTokens(system, r.messages)
 	if estimate <= 0 || measured <= estimate {
 		return keepBudget, over
 	}
+	// The keep budget is expressed in the window's tokens, so it has to be
+	// converted BEFORE the split is chosen — not only when the conversation is
+	// already past the window. The gate fires at 75% of the window, and there
+	// measured sits above estimate by the transcript's token density: taking
+	// the 40% budget unscaled compared 300k measured-tokens against a 302k
+	// ESTIMATE total, so the split kept almost everything, the fold only
+	// re-summarized the previous summary, the size never moved, and every
+	// tool round paid for another dead pass (observed: tokens_before ==
+	// tokens_after == 302384 at a 750000 window).
 	scale := float64(estimate) / float64(measured)
 	return int(float64(keepBudget) * scale), int(float64(over) * scale)
 }

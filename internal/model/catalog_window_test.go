@@ -205,3 +205,102 @@ func TestOutputTokenBudgetForProvider(t *testing.T) {
 	require.Equal(t, 32000,
 		OutputTokenBudgetForProvider(&Provider{PresetID: "tiny", BaseURL: "https://tiny.example/v1"}, "m"))
 }
+
+// TestCatalogContextWindowForProvider pins the fix for a 1M-window session that
+// compacted against 750000 and compacted over and over.
+//
+// ModelContextWindow takes the SMALLEST window published for the id across every
+// provider (750000 for deepseek-v4.1-flash today, from one third-party entry)
+// even when the endpoint being called publishes 1000000. The gate at 75% of
+// 750000 fired on a healthy 576k conversation, and compaction could not fold
+// anything — so every tool round paid for another summary call.
+func TestCatalogContextWindowForProvider(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{
+			ID: "opencode", BaseURL: "https://opencode.ai/zen/go",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 1000000}},
+		},
+		{
+			ID: "regolo-ai", BaseURL: "https://api.regolo.ai/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 750000}},
+		},
+		{
+			ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 300000}},
+		},
+	})
+	// The cross-provider lookup stays the conservative minimum.
+	require.Equal(t, 300000, ModelContextWindow("deepseek-v4.1-flash"))
+
+	// The serving endpoint decides: opencode publishes 1000000 for the id.
+	require.Equal(t, 1000000, CatalogContextWindowForProvider("opencode", "https://opencode.ai/zen/go", "deepseek-v4.1-flash"))
+
+	// A hand-written row has no preset id: the host decides, and both opencode
+	// entries live on opencode.ai, so the smallest window there wins.
+	require.Equal(t, 300000, CatalogContextWindowForProvider("", "https://opencode.ai/zen/go", "deepseek-v4.1-flash"))
+
+	// An endpoint the catalog cannot name answers 0 (unknown), never a guess.
+	require.Zero(t, CatalogContextWindowForProvider("", "http://127.0.0.1:18321/v1", "deepseek-v4.1-flash"))
+	require.Zero(t, CatalogContextWindowForProvider("", "", "deepseek-v4.1-flash"))
+	require.Zero(t, CatalogContextWindowForProvider("opencode", "https://opencode.ai/zen/go", "never-heard-of"))
+}
+
+// TestModelTokenWindowForProvider_ScopedPickWins pins that a picker id ("p<id>:")
+// names its own provider row: the user's explicit pick beats the row passed in.
+func TestModelTokenWindowForProvider_ScopedPickWins(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "wide", Models: []CatalogModel{{ID: "m", Context: 1000000}}},
+		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("m", &Provider{PresetID: "wide"}),
+		"the provider row decides over the cross-provider minimum")
+
+	// A scoped id names its own provider row, which wins over the row passed in.
+	ReplaceProviders([]*Provider{
+		{ID: 1, Name: "wide-row", PresetID: "wide"},
+		{ID: 2, Name: "narrow-row", PresetID: "narrow"},
+	})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+	require.Equal(t, 1000000, ModelTokenWindowForProvider(ProviderScopedModelID(1, "m"), &Provider{PresetID: "narrow"}),
+		"the picker scope names the provider the user picked")
+	require.Equal(t, 128000, ModelTokenWindowForProvider(ProviderScopedModelID(2, "m"), &Provider{PresetID: "wide"}))
+
+	require.Equal(t, 128000, ModelTokenWindowForProvider("m", nil),
+		"no provider row falls back to the cross-provider minimum")
+}
+
+// TestModelTokenWindowForProvider_ReportedWindowWins pins the precedence: what
+// the endpoint itself reported for its models beats the catalog, which beats
+// the cross-provider minimum. The reported number describes the endpoint being
+// called, so it is the only one that cannot be wrong about it.
+func TestModelTokenWindowForProvider_ReportedWindowWins(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "p1", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	p := &Provider{ID: 1, PresetID: "p1", ModelWindows: map[string]int{"m": 400000}}
+
+	require.Equal(t, 400000, p.ReportedContextWindow("m"))
+	require.Equal(t, 400000, p.ReportedContextWindow("some-alias/m"),
+		"the reported map is keyed by the endpoint's own id, which some backends prefix")
+	require.Zero(t, p.ReportedContextWindow("other"))
+	require.Zero(t, (*Provider)(nil).ReportedContextWindow("m"))
+
+	require.Equal(t, 400000, ModelTokenWindowForProvider("m", p),
+		"the endpoint's own report outranks the catalog")
+	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 2, PresetID: "p1"}),
+		"no report falls back to the provider's catalog entry")
+	require.Zero(t, ModelTokenWindowForProvider("unknown-windowless", &Provider{ID: 3}),
+		"an endpoint that reports nothing has no window unless the catalog knows the id")
+}
+
+// TestProviderNormalized_DropsNonPositiveWindows pins that a reported window of
+// 0 (or a negative number) is stored as "not reported", never as a zero-token
+// window that would compact every message.
+func TestProviderNormalized_DropsNonPositiveWindows(t *testing.T) {
+	p := Provider{Name: "x", Protocol: ProviderProtocolOpenAI, ModelWindows: map[string]int{
+		"good": 200000, "zero": 0, "negative": -1, " ": 1000,
+	}}.Normalized()
+	require.Equal(t, map[string]int{"good": 200000}, p.ModelWindows)
+	require.Nil(t, Provider{Name: "y"}.Normalized().ModelWindows,
+		"an empty map normalizes to nil so DB JSON stays '{}'")
+}

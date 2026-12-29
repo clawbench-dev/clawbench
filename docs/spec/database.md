@@ -1114,6 +1114,7 @@ UNIQUE：`(type, key_id)`
 | base_url | TEXT | NOT NULL | `''` | 端点；空表示只注入密钥 |
 | api_key | TEXT | NOT NULL | `''` | 凭据，永不回显 |
 | auth_mode | TEXT | NOT NULL | `auto` | `auto` / `x-api-key` / `bearer` |
+| model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：本列 > models.dev 目录按该提供商查得 > 跨提供商最小值 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 

@@ -1076,7 +1076,7 @@ func TestProbeProviderModels_TruncatesUpstreamBody(t *testing.T) {
 		Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL,
 		APIKey: "k", AuthMode: model.ProviderAuthAuto,
 	}
-	_, status, err := probeProviderModels(context.Background(), p)
+	_, _, status, err := probeProviderModels(context.Background(), p)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusBadGateway, status)
 	assert.Contains(t, err.Error(), "HTTP 502")
@@ -1096,7 +1096,7 @@ func TestProbeProviderModels_PrefersJSONErrorMessage(t *testing.T) {
 		Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL,
 		APIKey: "k", AuthMode: model.ProviderAuthAuto,
 	}
-	_, _, err := probeProviderModels(context.Background(), p)
+	_, _, _, err := probeProviderModels(context.Background(), p)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid api key")
 	assert.Contains(t, err.Error(), "HTTP 401")
@@ -1563,11 +1563,96 @@ func TestParseProviderModelIDs(t *testing.T) {
 	assert.Nil(t, parseProviderModelIDs([]byte(`not json`)))
 }
 
+// TestParseProviderModels_ReadsReportedWindows pins that the probe keeps the
+// context window an endpoint declares in its model list, across the field names
+// the common provider families use. Without this the window came only from the
+// third-party catalog, which carries one number per model id across dozens of
+// providers that disagree.
+func TestParseProviderModels_ReadsReportedWindows(t *testing.T) {
+	openRouter := `{"data":[
+		{"id":"openrouter/auto","context_length":2000000,"top_provider":{"context_length":1500000}},
+		{"id":"plain","context_window":128000},
+		{"id":"no-window"}
+	]}`
+	ids, windows := parseProviderModels([]byte(openRouter))
+	require.Equal(t, []string{"openrouter/auto", "plain", "no-window"}, ids)
+	require.Equal(t, map[string]int{
+		"openrouter/auto": 2000000, // the model's own field wins over top_provider
+		"plain":           128000,
+	}, windows)
+
+	gemini := `{"models":[
+		{"name":"models/gemini-x","inputTokenLimit":1048576},
+		{"name":"models/gemini-y","input_token_limit":262144},
+		{"name":"models/gemini-z"}
+	]}`
+	ids, windows = parseProviderModels([]byte(gemini))
+	require.Equal(t, []string{"models/gemini-x", "models/gemini-y", "models/gemini-z"}, ids)
+	require.Equal(t, map[string]int{
+		"models/gemini-x": 1048576,
+		"models/gemini-y": 262144,
+	}, windows)
+
+	// vLLM reports max_model_len.
+	_, windows = parseProviderModels([]byte(`{"data":[{"id":"qwen","max_model_len":32768,"max_context_length":4096},{"id":"q2","max_input_tokens":65536}]}`))
+	require.Equal(t, map[string]int{"qwen": 32768, "q2": 65536}, windows)
+
+	// An endpoint that reports no window yields a nil map, never a zero or a
+	// guess: nil is what keeps "unknown" distinguishable from "tiny".
+	_, windows = parseProviderModels([]byte(`{"data":[{"id":"a","object":"model","owned_by":"x"}]}`))
+	require.Nil(t, windows)
+	_, windows = parseProviderModels([]byte(`{"data":[{"id":"a","context_length":0}]}`))
+	require.Nil(t, windows)
+}
+
+// An endpoint that reports windows: probing stores them on the provider and the
+// window lookup prefers them over the catalog.
+func TestProbeProviderModels_StoresReportedWindows(t *testing.T) {
+	db, err := testfixtures.InMemoryDB()
+	require.NoError(t, err)
+	cleanup := store.SetDBForTest(db, db)
+	t.Cleanup(func() {
+		cleanup()
+		_ = db.Close()
+		model.ReplaceProviders(nil)
+	})
+	model.ReplaceProviders(nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"m1","context_length":250000},{"id":"m2"}]}`)
+	}))
+	defer srv.Close()
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "Reporting", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL,
+		APIKey: "k", Models: []string{"m1", "m2"},
+	})
+	require.NoError(t, err)
+
+	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodGet, fmt.Sprintf("/api/providers/%d/models", p.ID), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Models       []string       `json:"models"`
+		ModelWindows map[string]int `json:"modelWindows"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, map[string]int{"m1": 250000}, body.ModelWindows)
+	require.Equal(t, []string{"m1", "m2"}, body.Models)
+
+	// The window is on the provider row now, and the lookup uses it.
+	stored, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"m1": 250000}, stored.ModelWindows)
+	require.Equal(t, 250000, model.GetProvider(p.ID).ReportedContextWindow("m1"),
+		"the in-memory snapshot the turn reads must carry the reported window")
+}
+
 // A gateway whose host is not even a valid URL: the catalog probe must report
 // the request-construction failure instead of silently returning "no models".
 func TestProbeProviderModels_UnbuildableRequest(t *testing.T) {
 	p := &model.Provider{Protocol: model.ProviderProtocolOpenAI, BaseURL: "http://exa mple.com", APIKey: "k"}
-	_, _, err := probeProviderModels(context.Background(), p)
+	_, _, _, err := probeProviderModels(context.Background(), p)
 	require.Error(t, err)
 }
 
@@ -1579,7 +1664,7 @@ func TestProbeProviderModels_TransportFailure(t *testing.T) {
 	srv.Close()
 
 	p := &model.Provider{Protocol: model.ProviderProtocolOpenAI, BaseURL: dead, APIKey: "k"}
-	models, status, err := probeProviderModels(context.Background(), p)
+	models, _, status, err := probeProviderModels(context.Background(), p)
 	require.Error(t, err)
 	assert.Empty(t, models)
 	assert.Zero(t, status)

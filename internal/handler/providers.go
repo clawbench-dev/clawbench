@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -409,12 +410,15 @@ func serveProviderTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	models, status, probeErr := probeProviderModels(r.Context(), &target)
+	models, windows, status, probeErr := probeProviderModels(r.Context(), &target)
 	result := map[string]any{"ok": probeErr == nil, jsonKeyStatus: status}
 	if probeErr != nil {
 		result[watchMsgError] = probeErr.Error()
 	} else {
 		result["models"] = models
+		if len(windows) > 0 {
+			result["modelWindows"] = windows
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -799,7 +803,13 @@ func clipProbeText(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int, error) {
+// probeProviderModels returns the model ids a provider advertises, plus the
+// context windows the endpoint REPORTS for them (id → tokens; nil when the
+// endpoint reports none). The windows come from the same /models response —
+// OpenRouter-style `context_length`, Gemini `inputTokenLimit`, vLLM
+// `max_model_len` — and are the most trustworthy window there is, because they
+// describe the endpoint actually being called.
+func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, map[string]int, int, error) {
 	base := strings.TrimRight(p.BaseURL, "/")
 	candidates := []string{base + "/models"}
 	if !strings.HasSuffix(base, "/v1") {
@@ -813,7 +823,7 @@ func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int,
 		//nolint:gosec // G704: the URL is the user-configured provider endpoint
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		applyProviderAuth(req, p)
 
@@ -827,43 +837,96 @@ func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int,
 		_ = resp.Body.Close()
 		lastStatus = resp.StatusCode
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return parseProviderModelIDs(body), resp.StatusCode, nil
+			models, windows := parseProviderModels(body)
+			return models, windows, resp.StatusCode, nil
 		}
 		// Same envelope-parsing and truncation as the chat probe: a gateway
 		// answering with an HTML error page used to put up to 1 MiB of markup
 		// into the settings dialog.
 		lastErr = providerProbeError(resp.StatusCode, body)
 	}
-	return nil, lastStatus, lastErr
+	return nil, nil, lastStatus, lastErr
 }
 
-// parseProviderModelIDs accepts both OpenAI ({"data":[{"id":...}]}) and Gemini
-// ({"models":[{"name":...}]}) shapes, and tolerates anything else by returning
-// an empty list (the probe still counts as reachable).
+// parseProviderModelIDs is parseProviderModels reduced to the ids.
 func parseProviderModelIDs(body []byte) []string {
+	models, _ := parseProviderModels(body)
+	return models
+}
+
+// parseProviderModels accepts both OpenAI ({"data":[{"id":…}]}) and Gemini
+// ({"models":[{"name":…}]}) shapes, and tolerates anything else by returning
+// an empty list (the probe still counts as reachable).
+//
+// It also reads the context window each model declares, when the endpoint
+// declares one. The field name differs per provider family; all of the ones a
+// gateway actually sends are checked. A response without a window field leaves
+// the map empty — "this endpoint does not report windows", never a guess.
+func parseProviderModels(body []byte) ([]string, map[string]int) {
+	// Every candidate window field a /models entry can carry. OpenRouter puts
+	// context_length both flat and under top_provider; Gemini uses
+	// inputTokenLimit (and the OpenAI-compatible Gemini gateway sends
+	// input_token_limit); vLLM sends max_model_len.
+	type modelEntry struct {
+		ID               string `json:"id"`
+		Name             string `json:"name"`
+		ContextLength    int    `json:"context_length"`
+		ContextWindow    int    `json:"context_window"`
+		MaxModelLen      int    `json:"max_model_len"`
+		MaxContextLen    int    `json:"max_context_length"`
+		MaxInputTokens   int    `json:"max_input_tokens"`
+		InputTokenLimit  int    `json:"inputTokenLimit"`
+		InputTokenLimit2 int    `json:"input_token_limit"`
+		TopProvider      *struct {
+			ContextLength int `json:"context_length"`
+		} `json:"top_provider"`
+	}
 	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
+		Data   []modelEntry `json:"data"`
+		Models []modelEntry `json:"models"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+		return nil, nil
 	}
 	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
-	for _, m := range payload.Data {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
+	windows := make(map[string]int)
+	windowOf := func(m modelEntry) int {
+		for _, n := range []int{
+			m.ContextLength, m.ContextWindow, m.MaxModelLen, m.MaxContextLen,
+			m.MaxInputTokens, m.InputTokenLimit, m.InputTokenLimit2,
+		} {
+			if n > 0 {
+				return n
+			}
 		}
+		if m.TopProvider != nil && m.TopProvider.ContextLength > 0 {
+			return m.TopProvider.ContextLength
+		}
+		return 0
+	}
+	add := func(m modelEntry) {
+		id := m.ID
+		if id == "" {
+			id = m.Name
+		}
+		if id == "" {
+			return
+		}
+		ids = append(ids, id)
+		if w := windowOf(m); w > 0 {
+			windows[id] = w
+		}
+	}
+	for _, m := range payload.Data {
+		add(m)
 	}
 	for _, m := range payload.Models {
-		if m.Name != "" {
-			ids = append(ids, m.Name)
-		}
+		add(m)
 	}
-	return ids
+	if len(windows) == 0 {
+		windows = nil
+	}
+	return ids, windows
 }
 
 // serveProviderModels returns the model ids a saved provider advertises. It is
@@ -898,7 +961,18 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
-	models, status, probeErr := probeProviderModels(r.Context(), p)
+	models, windows, status, probeErr := probeProviderModels(r.Context(), p)
+	if len(windows) > 0 {
+		// The endpoint reported context windows in its model list: remember
+		// them so compaction and the usage chip use the endpoint's own number
+		// instead of the third-party catalog. A failed probe or an endpoint
+		// that reports nothing leaves the stored windows untouched.
+		if err := service.SetProviderModelWindows(p.ID, windows); err != nil {
+			slog.Warn("provider: store reported model windows failed", "provider", p.ID, "err", err)
+		} else {
+			result["modelWindows"] = windows
+		}
+	}
 	source := "live"
 	if len(models) == 0 {
 		// The endpoint does not publish a catalog (many Anthropic-compatible

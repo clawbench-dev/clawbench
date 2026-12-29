@@ -409,6 +409,105 @@ func ModelTokenWindow(id string) int {
 	return ModelContextWindow(id)
 }
 
+// CatalogContextWindowForProvider returns the context window (in tokens) the
+// catalog publishes for modelID at ONE provider row, or 0 when it cannot name
+// one for that endpoint.
+//
+// Same rule as CatalogOutputLimitForProvider: the provider row is the
+// authority (preset id names the entry exactly; a hand-written row is matched
+// by host, smallest among providers sharing it), because the same id is
+// published by dozens of providers whose windows disagree (750000 … 1048576
+// for deepseek-v4.1-flash today). Taking the SMALLEST across every provider
+// (ModelContextWindow) made a 1M-window session on opencode.ai compact against
+// 750000 — 75% of that was 562500 measured tokens, so a healthy session was
+// compacted over and over.
+func CatalogContextWindowForProvider(presetID, baseURL, modelID string) int {
+	cat := CatalogSnapshot()
+	if cat == nil || modelID == "" {
+		return 0
+	}
+	bare := bareModelID(cat, modelID)
+	if id := strings.ToLower(strings.TrimSpace(presetID)); id != "" {
+		if p, ok := cat.Providers[id]; ok {
+			if n := providerContextWindow(p, bare); n > 0 {
+				return n
+			}
+		}
+	}
+	host := hostOf(baseURL)
+	if host == "" {
+		return 0
+	}
+	window := 0
+	for _, p := range cat.Providers {
+		if hostOf(p.BaseURL) != host {
+			continue
+		}
+		n := providerContextWindow(p, bare)
+		if n <= 0 {
+			continue
+		}
+		if window == 0 || n < window {
+			window = n
+		}
+	}
+	return window
+}
+
+// providerContextWindow reads one model's published context window out of one
+// catalog provider.
+func providerContextWindow(p CatalogProvider, modelID string) int {
+	for _, m := range p.Models {
+		if m.ID == modelID {
+			return m.Context
+		}
+	}
+	return 0
+}
+
+// ModelTokenWindowForProvider is the window lookup for a request whose serving
+// provider row is known. Order of trust: what the endpoint itself reported for
+// its models > what the catalog publishes for this provider row > the
+// cross-provider minimum (ModelTokenWindow), which is also the fallback for a
+// row the snapshot cannot name.
+//
+// id may carry a picker scope ("p2:<model>"); when it does, that provider wins
+// over the row passed in, since the scope is the user's explicit pick.
+func ModelTokenWindowForProvider(id string, p *Provider) int {
+	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
+		if pid <= 0 {
+			return 0
+		}
+		id = bare
+		if sp := GetProvider(pid); sp != nil {
+			p = sp
+		}
+	}
+	// The endpoint's own report wins: it describes the endpoint actually called.
+	// A gateway that lists windows in its model list (OpenRouter, Gemini, vLLM)
+	// is the authority; the catalog is third-party data about the id in general.
+	if p != nil {
+		if w := p.ReportedContextWindow(id); w > 0 {
+			return w
+		}
+		if w := CatalogContextWindowForProvider(p.PresetID, p.BaseURL, id); w > 0 {
+			return w
+		}
+	}
+	return ModelTokenWindow(id)
+}
+
+// ModelTokenWindowForAgent resolves the window for a model id the way a turn
+// on this agent will actually use it: the provider the id names (or the agent's
+// binding) decides, with the cross-provider minimum as the fallback.
+func ModelTokenWindowForAgent(a *Agent, modelID string) int {
+	if a == nil {
+		return ModelTokenWindow(modelID)
+	}
+	p, bare := a.ResolveProviderForModel(modelID)
+	return ModelTokenWindowForProvider(bare, p)
+}
+
 // bareModelID strips a "<provider>/" prefix when it names a catalog provider.
 //
 // Several backends address a model as "<provider>/<model>" (opencode, pi).

@@ -361,8 +361,9 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// The catalog is keyed by the model's own name, not by the provider-
 		// scoped form the picker hands out (issue #753). Looking up the scoped
 		// id would answer "unknown window" and silently fall back to the local
-		// token budget instead of letting the engine compact.
-		if model.ModelTokenWindow(agentModel) > 0 {
+		// token budget instead of letting the engine compact. The serving
+		// provider decides which published window applies.
+		if model.ModelTokenWindowForAgent(model.GetAgent(agentID), agentModel) > 0 {
 			budget = 0
 		}
 		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, budget)

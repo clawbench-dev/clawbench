@@ -83,6 +83,12 @@ type Provider struct {
 	// the provider inherit it, so a picker can never offer a model the endpoint
 	// rejects. Empty = "not curated": fall back to discovery.
 	Models []string `json:"models,omitempty"`
+	// ModelWindows are the context-window sizes (tokens) the endpoint itself
+	// reported for its models when its model list was probed (OpenRouter
+	// `context_length`, Gemini `inputTokenLimit`, vLLM `max_model_len` …).
+	// They outrank the models.dev catalog because they describe THIS endpoint.
+	// Empty when the endpoint reports no window (most OpenAI-compatible ones).
+	ModelWindows map[string]int `json:"modelWindows,omitempty"`
 	// DefaultModel is the model a bound agent uses when it has no preference of
 	// its own. Must be one of Models (Normalized enforces it).
 	DefaultModel string `json:"defaultModel,omitempty"`
@@ -123,6 +129,7 @@ func (p Provider) Normalized() Provider {
 	p.AuthMode = strings.ToLower(strings.TrimSpace(p.AuthMode))
 	p.PresetID = strings.TrimSpace(p.PresetID)
 	p.Models = normalizeModelIDs(p.Models)
+	p.ModelWindows = normalizeModelWindows(p.ModelWindows)
 	p.DefaultModel = strings.TrimSpace(p.DefaultModel)
 	if len(p.Models) == 0 {
 		p.DefaultModel = ""
@@ -358,6 +365,45 @@ func containsString(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// normalizeModelWindows trims keys and drops values that cannot be a window.
+// A non-positive number means "the endpoint did not report one".
+func normalizeModelWindows(in map[string]int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(in))
+	for k, v := range in {
+		k = strings.TrimSpace(k)
+		if k == "" || v <= 0 {
+			continue
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ReportedContextWindow returns the context window THIS endpoint reported for
+// modelID, or 0 when it reported none.
+//
+// The lookup accepts the model's own name as well as the "<provider>/<model>"
+// form some backends use: the reported map is keyed by whatever id the endpoint
+// listed, which is the model's own name.
+func (p *Provider) ReportedContextWindow(modelID string) int {
+	if p == nil || len(p.ModelWindows) == 0 || modelID == "" {
+		return 0
+	}
+	if w := p.ModelWindows[modelID]; w > 0 {
+		return w
+	}
+	if i := strings.LastIndex(modelID, "/"); i >= 0 && i+1 < len(modelID) {
+		return p.ModelWindows[modelID[i+1:]]
+	}
+	return 0
 }
 
 // Provider returns the provider this agent is bound to, or nil.

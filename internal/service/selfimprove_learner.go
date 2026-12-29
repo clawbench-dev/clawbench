@@ -42,12 +42,11 @@ const selfImproveDefaultContextWindow = 128_000
 // to selfImproveDefaultContextWindow rather than 0, which would silently turn
 // compaction off.
 func selfImproveModelWindow(modelOverride string) int {
-	if strings.TrimSpace(modelOverride) == "" {
-		if agent := model.GetAgent(builtintask.BuiltinAgentID); agent != nil {
-			modelOverride = agent.DefaultModelID()
-		}
+	agent := model.GetAgent(builtintask.BuiltinAgentID)
+	if strings.TrimSpace(modelOverride) == "" && agent != nil {
+		modelOverride = agent.DefaultModelID()
 	}
-	if w := model.ModelTokenWindow(modelOverride); w > 0 {
+	if w := model.ModelTokenWindowForAgent(agent, modelOverride); w > 0 {
 		return w
 	}
 	return selfImproveDefaultContextWindow
