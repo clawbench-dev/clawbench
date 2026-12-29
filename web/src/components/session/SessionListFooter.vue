@@ -125,7 +125,7 @@ function toggleEmptyLast() {
   display: flex;
   align-items: center;
   gap: var(--space-2, 4px);
-  padding: 0 var(--space-4, 8px) 0 0;
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
   background: var(--bg-primary, #fff);
   border-top: 1px solid var(--border-color, #dee2e6);
   min-height: calc(36 * var(--dp));
