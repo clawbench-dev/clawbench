@@ -16782,6 +16782,18 @@ paths:
                     enum: [fetch_failed]
                   message:
                     type: string
+        "500":
+          description: 读取或写入本地 config.yaml 失败
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [read_failed, write_failed]
+                  message:
+                    type: string
 
 components:
   securitySchemes:

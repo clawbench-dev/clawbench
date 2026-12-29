@@ -2,11 +2,13 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 
@@ -378,6 +380,132 @@ func TestConfigCenterRestoreKeepsLocalEditsAfterLogin(t *testing.T) {
 	}
 }
 
+func TestConfigCenterUserConfigInvalidIsRejected(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"identity": "alice",
+			"config": map[string]any{
+				"tts":  map[string]any{"engine": "bogus"},
+				"chat": map[string]any{"page_size": 1.5},
+			},
+		})
+	}))
+	defer center.Close()
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Chat.PageSize = 20
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+
+	fetchUserConfigAfterLogin("alice")
+	if model.ConfigInstance.Chat.PageSize != 20 || model.ConfigInstance.TTS.Engine != "" || userConfigApplied {
+		t.Fatalf("invalid user config applied: page=%d engine=%q applied=%v",
+			model.ConfigInstance.Chat.PageSize, model.ConfigInstance.TTS.Engine, userConfigApplied)
+	}
+}
+
+func TestConfigCenterSyncWriteFailureRestoresUserOverride(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	origWrite := writeConfigYAML
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+		writeConfigYAML = origWrite
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	model.DataDir = t.TempDir()
+	cfgDir := filepath.Join(model.DataDir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("port: 20000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": 9, "config": map[string]any{"tts": map[string]any{"engine": "edge"}}})
+	}))
+	defer center.Close()
+
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Port = 20000
+	model.ConfigInstance.Chat.PageSize = 77
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+	baseCfg := model.Config{}
+	baseCfg.Chat.PageSize = 20
+	userConfigBaseline = &baseCfg
+	userConfigPatch = map[string]any{"chat": map[string]any{"page_size": 77}}
+	userConfigApplied = true
+	writeConfigYAML = func(map[string]any) error { return errors.New("disk full") }
+
+	rec := httptest.NewRecorder()
+	ServeConfigCenter(rec, httptest.NewRequest(http.MethodPost, "/api/config-center", http.NoBody))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 body=%s", rec.Code, rec.Body.String())
+	}
+	if !userConfigApplied || model.ConfigInstance.Chat.PageSize != 77 {
+		t.Fatalf("user override lost after write failure: applied=%v page=%d", userConfigApplied, model.ConfigInstance.Chat.PageSize)
+	}
+}
+
+func TestConfigCenterSyncRestartRequiredByColdFields(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	model.DataDir = t.TempDir()
+	cfgDir := filepath.Join(model.DataDir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("port: 20000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 3,
+			"config": map[string]any{
+				"chat":      map[string]any{"page_size": 40},
+				"log_level": "debug",
+			},
+		})
+	}))
+	defer center.Close()
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Port = 20000
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+
+	rec := httptest.NewRecorder()
+	ServeConfigCenter(rec, httptest.NewRequest(http.MethodPost, "/api/config-center", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		RestartRequired bool     `json:"restart_required"`
+		ColdFields      []string `json:"changed_cold_fields"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.RestartRequired || len(out.ColdFields) != 1 || out.ColdFields[0] != "log_level" {
+		t.Fatalf("restart classification = %+v", out)
+	}
+}
+
 func TestConfigCenterSyncNotConfigured(t *testing.T) {
 	orig := model.ConfigInstance.ConfigCenter
 	t.Cleanup(func() { model.ConfigInstance.ConfigCenter = orig })
@@ -388,4 +516,37 @@ func TestConfigCenterSyncNotConfigured(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
 	}
+}
+
+func TestFetchUserConfigAfterLoginAsyncAppliesInBackground(t *testing.T) {
+	origCfg := model.ConfigInstance
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"identity": "alice",
+			"config":   map[string]any{"chat": map[string]any{"page_size": 66}},
+		})
+	}))
+	defer center.Close()
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Chat.PageSize = 20
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+
+	fetchUserConfigAfterLoginAsync("alice")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		configMutex.RLock()
+		got := model.ConfigInstance.Chat.PageSize
+		configMutex.RUnlock()
+		if got == 66 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("async user config not applied, page_size=%d", model.ConfigInstance.Chat.PageSize)
 }

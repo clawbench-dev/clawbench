@@ -2758,7 +2758,15 @@ func applySTTTencentPatch(cfg *model.STTTencentConfig, patch map[string]any) {
 	}
 }
 
-func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo // exhaustive config validation
+func validatePatchValues(patch map[string]any) error {
+	return validatePatchValuesMode(patch, false)
+}
+
+// validatePatchValuesMode is validatePatchValues with remote mode for the
+// enterprise config center: environment-dependent checks (installed MCP
+// commands, local agent set, local nickname collisions) are skipped so the
+// same shared config validates identically on every node and in startup.
+func validatePatchValuesMode(patch map[string]any, remote bool) error { //nolint:gocognit,gocyclo // exhaustive config validation
 	// language: only locales the bundled translation tables actually carry.
 	// An unknown value would make every background-localized string fall back
 	// to the message key, so it is rejected rather than stored.
@@ -2778,7 +2786,7 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			// normalizeUserIdentityInPatch. An empty value means "use the
 			// fallback", which is the reserved "User" name — no collision check
 			// is needed for the empty string itself.
-			if v != "" && agentstore.AgentNameTaken(v, "") {
+			if !remote && v != "" && agentstore.AgentNameTaken(v, "") {
 				return errUserNicknameTaken
 			}
 		}
@@ -3047,8 +3055,10 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 				// configuration mistake and the only one we can catch before the
 				// agent tries to start it — failing here turns a silent no-op into
 				// an error at save time.
-				if _, err := exec.LookPath(srv.Command); err != nil {
-					return fmt.Errorf("mcp.servers[%d].command %q not found in PATH", i, srv.Command)
+				if !remote {
+					if _, err := exec.LookPath(srv.Command); err != nil {
+						return fmt.Errorf("mcp.servers[%d].command %q not found in PATH", i, srv.Command)
+					}
 				}
 			}
 		}
@@ -3202,7 +3212,7 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 	}
 
 	// 3. default_agent must be an existing, enabled agent ID.
-	if v, ok := patch["default_agent"].(string); ok && v != "" {
+	if v, ok := patch["default_agent"].(string); ok && v != "" && !remote {
 		if model.AgentSetLoaded() && !model.HasAgent(v) {
 			list := model.GetAgentList()
 			available := make([]string, 0, len(list))

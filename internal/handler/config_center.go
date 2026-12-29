@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/configcenter"
 	"clawbench/internal/model"
+	"clawbench/internal/plugins"
 
 	"gopkg.in/yaml.v3"
 )
@@ -106,8 +109,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_config", "message": err.Error()})
 		return
 	}
-	restoreUserConfigBaselineLocked()
-
+	prevUserBaseline, prevUserPatch, prevUserApplied := userConfigBaseline, userConfigPatch, userConfigApplied
 	snapshot := model.ConfigInstance
 	snapshotTasks := model.TasksEnabled
 	snapshotShare := model.ShareEnabled
@@ -117,10 +119,14 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 		model.TasksEnabled = snapshotTasks
 		model.ShareEnabled = snapshotShare
 		model.FeaturePolicy = snapshotPolicy
+		userConfigBaseline = prevUserBaseline
+		userConfigPatch = prevUserPatch
+		userConfigApplied = prevUserApplied
 		model.PublishMCPSnapshot(model.ConfigInstance.MCP)
 		model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
 		applyHotReloadGlobals()
 	}
+	restoreUserConfigBaselineLocked()
 	if err := applyConfigCenterPatch(patch); err != nil {
 		rollback()
 		recordConfigCenterErrorLocked(centerURL, err)
@@ -138,8 +144,24 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "write_failed", "message": err.Error()})
 		return
 	}
+	// Persisted config changed: run the same post-write side effects as the
+	// settings PATCH (feature switches revoke/stop workers, timezone reschedule,
+	// prune removed MCP servers).
+	warnings := applyPluginDisableEffects(patch)
+	warnings = append(warnings, applyUnclaimedConfigEffects(patch)...)
+	if _, ok := patch["mcp"]; ok {
+		if _, perr := agentstore.PruneMCPServers(model.MCPServerExists); perr != nil {
+			warnings = append(warnings, perr.Error())
+		}
+	}
+	for _, warning := range warnings {
+		slog.Warn("config center: hot reload warning", "warning", warning)
+	}
+	coldFields := configCenterColdFields(patch)
+
 	// The user override is in memory only; a new sync replaces the base config,
-	// so the old baseline is no longer meaningful.
+	// so the old baseline is no longer meaningful. If someone is logged in,
+	// fetch their override again against the new base.
 	userConfigApplied = false
 	userConfigBaseline = nil
 	userConfigPatch = nil
@@ -150,12 +172,50 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	model.PublishMCPSnapshot(model.ConfigInstance.MCP)
 	model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
 	applyHotReloadGlobals()
+	identity := model.ConfigInstance.Auth.Enterprise.Identity
+	startUserConfigFetchLocked(enterpriseIdentityKey(&identity), centerURL)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"changed":          true,
-		"version":          boot.Version,
-		"last_sync_at":     model.ConfigInstance.ConfigCenter.LastSyncAt,
-		"restart_required": true,
+		"changed":             true,
+		"version":             boot.Version,
+		"last_sync_at":        model.ConfigInstance.ConfigCenter.LastSyncAt,
+		"restart_required":    len(coldFields) > 0,
+		"changed_cold_fields": coldFields,
+		"warnings":            warnings,
 	})
+}
+
+// configCenterColdFields lists the leaf paths in patch that still need a
+// restart. Auth, markets and sync metadata are applied in memory here and
+// count as hot; everything else follows the settings PATCH classification.
+func configCenterColdFields(patch map[string]any) []string {
+	cold := make([]string, 0)
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for k, v := range m {
+			path := k
+			if prefix != "" {
+				path = prefix + "." + k
+			}
+			if path == "auth" || path == "markets" || path == "config_center" {
+				continue
+			}
+			if nested, ok := v.(map[string]any); ok {
+				if path == "helper_model.tasks" {
+					// Scene ids are dynamic; model/provider_id leaves are hot.
+					continue
+				}
+				walk(path, nested)
+				continue
+			}
+			if hotReloadFields[path] || plugins.IsFeatureSwitchPath(path) || isHelperModelTaskPath(path) {
+				continue
+			}
+			cold = append(cold, path)
+		}
+	}
+	walk("", patch)
+	sort.Strings(cold)
+	return cold
 }
 
 func configCenterMeta(centerURL string, version int, lastError string) map[string]any {
@@ -229,15 +289,32 @@ func buildConfigCenterWritePatch(patch map[string]any) map[string]any {
 	return writePatch
 }
 
-// validateConfigCenterPatch runs the settings value rules and parses the
-// auth/markets blocks before anything is mutated.
+// validateConfigCenterPatch runs the shared value rules and parses the
+// auth/markets blocks before anything is mutated. Runtime paths additionally
+// require a local password when enabling enterprise login.
 func validateConfigCenterPatch(patch map[string]any) error {
-	if err := validatePatchValues(patch); err != nil {
+	return validateConfigCenterPatchWithOptions(patch, true)
+}
+
+// ValidateRemoteConfigCenterPatch is the startup entry point: the shared value
+// rules only. Auth/markets structure and enterprise-login semantics are
+// validated on the merged config (so a partial remote block can rely on local
+// values), and a fresh install's auto-password is not required yet.
+func ValidateRemoteConfigCenterPatch(patch map[string]any) error {
+	return validatePatchValuesMode(patch, true)
+}
+
+func validateConfigCenterPatchWithOptions(patch map[string]any, checkPassword bool) error {
+	if err := validatePatchValuesMode(patch, true); err != nil {
 		return err
 	}
 	if authPatch, ok := patch["auth"].(map[string]any); ok {
-		if _, err := parseConfigCenterAuth(authPatch); err != nil {
+		ent, err := parseConfigCenterAuth(authPatch)
+		if err != nil {
 			return err
+		}
+		if checkPassword && ent.Enabled && !model.LocalPasswordConfigured() {
+			return errors.New("开启企业登录前必须先设置本地密码")
 		}
 	}
 	if marketsPatch, ok := patch["markets"].(map[string]any); ok {
@@ -262,61 +339,24 @@ func parseConfigCenterAuth(authPatch map[string]any) (*model.EnterpriseAuthConfi
 	if err := ent.Validate(); err != nil {
 		return nil, err
 	}
-	if ent.Enabled && !model.LocalPasswordConfigured() {
-		return nil, errors.New("开启企业登录前必须先设置本地密码")
-	}
 	return &ent, nil
 }
 
 func parseConfigCenterMarkets(marketsPatch map[string]any) (*model.MarketsConfig, error) {
-	next := model.ConfigInstance.Markets
-	data, err := yaml.Marshal(marketsPatch)
+	base := map[string]any{}
+	if data, err := yaml.Marshal(model.ConfigInstance.Markets); err == nil {
+		_ = yaml.Unmarshal(data, &base)
+	}
+	merged := configcenter.MergeMarkets(base, marketsPatch)
+	data, err := yaml.Marshal(merged)
 	if err != nil {
 		return nil, err
 	}
+	var next model.MarketsConfig
 	if err := yaml.Unmarshal(data, &next); err != nil {
 		return nil, err
 	}
-	// The enterprise sources are authoritative for the ids/urls they define,
-	// but the instance's own hand-added sources must survive a sync (E2).
-	if kindPatch, ok := marketsPatch["mcp"].(map[string]any); ok {
-		next.MCP = mergeMarketKindSources(next.MCP, model.ConfigInstance.Markets.MCP, kindPatch)
-	}
-	if kindPatch, ok := marketsPatch["skills"].(map[string]any); ok {
-		next.Skills = mergeMarketKindSources(next.Skills, model.ConfigInstance.Markets.Skills, kindPatch)
-	}
-	if kindPatch, ok := marketsPatch["apps"].(map[string]any); ok {
-		next.Apps = mergeMarketKindSources(next.Apps, model.ConfigInstance.Markets.Apps, kindPatch)
-	}
 	return &next, nil
-}
-
-func mergeMarketKindSources(remote, local model.MarketKindConfig, kindPatch map[string]any) model.MarketKindConfig {
-	if _, hasSources := kindPatch["sources"]; hasSources {
-		remote.Sources = mergeMarketSources(remote.Sources, local.Sources)
-	}
-	return remote
-}
-
-func mergeMarketSources(remote, local []model.MarketSource) []model.MarketSource {
-	ids := make(map[string]bool, len(remote))
-	urls := make(map[string]bool, len(remote))
-	for _, s := range remote {
-		if s.ID != "" {
-			ids[s.ID] = true
-		}
-		if s.URL != "" {
-			urls[s.URL] = true
-		}
-	}
-	out := append([]model.MarketSource(nil), remote...)
-	for _, s := range local {
-		if (s.ID != "" && ids[s.ID]) || (s.URL != "" && urls[s.URL]) {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out
 }
 
 // applyConfigCenterPatch applies the remote patch to the in-memory config. It
@@ -371,6 +411,9 @@ func snapshotConfigLocked() *model.Config {
 	if err := yaml.Unmarshal(data, &out); err != nil {
 		return nil
 	}
+	// EnabledSet is yaml:"-" runtime state; keep it in the snapshot so
+	// restoring does not turn an explicit compaction-off into "not configured".
+	out.Chat.Compaction.EnabledSet = model.ConfigInstance.Chat.Compaction.EnabledSet
 	return &out
 }
 
@@ -433,6 +476,9 @@ func restoreUserConfigBaselineLocked() bool {
 	identity := model.ConfigInstance.Auth.Enterprise.Identity
 	attendee := model.ConfigInstance.Meeting.AttendeeName
 	cc := model.ConfigInstance.ConfigCenter
+	compactionSet := model.ConfigInstance.Chat.Compaction.EnabledSet
+	baselineAttendee := userConfigBaseline.Meeting.AttendeeName
+	baselineCompactionSet := userConfigBaseline.Chat.Compaction.EnabledSet
 	restored := false
 	if len(userConfigPatch) > 0 {
 		baseMap := configMapOf(userConfigBaseline)
@@ -449,11 +495,40 @@ func restoreUserConfigBaselineLocked() bool {
 		model.ConfigInstance = *userConfigBaseline
 	}
 	model.ConfigInstance.Auth.Enterprise.Identity = identity
-	model.ConfigInstance.Meeting.AttendeeName = attendee
+	if patchHasPath(userConfigPatch, "meeting.attendee_name") {
+		model.ConfigInstance.Meeting.AttendeeName = baselineAttendee
+	} else {
+		model.ConfigInstance.Meeting.AttendeeName = attendee
+	}
 	model.ConfigInstance.ConfigCenter = cc
+	if patchHasPath(userConfigPatch, "chat.compaction.enabled") {
+		model.ConfigInstance.Chat.Compaction.EnabledSet = baselineCompactionSet
+	} else {
+		model.ConfigInstance.Chat.Compaction.EnabledSet = compactionSet
+	}
 	userConfigApplied = false
 	userConfigPatch = nil
 	return true
+}
+
+func patchHasPath(patch map[string]any, path string) bool {
+	if patch == nil {
+		return false
+	}
+	parts := strings.Split(path, ".")
+	cur := patch
+	for i, part := range parts {
+		if i == len(parts)-1 {
+			_, ok := cur[part]
+			return ok
+		}
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			return false
+		}
+		cur = next
+	}
+	return false
 }
 
 func republishConfigLocked() {
@@ -488,6 +563,16 @@ func fetchUserConfigAfterLoginAsync(identityKey string) {
 
 func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 	if centerURL == "" || identityKey == "" {
+		// No fetch will happen, but the previous user's override must not stay
+		// active for this login.
+		configMutex.Lock()
+		defer configMutex.Unlock()
+		if gen != userConfigGen {
+			return
+		}
+		if restoreUserConfigBaselineLocked() {
+			republishConfigLocked()
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -507,6 +592,17 @@ func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 		return
 	}
 	patch := configcenter.StripProtected(cfg)
+	if len(patch) > 0 {
+		if err := configcenter.Validate(patch); err != nil {
+			slog.Warn("config center: invalid user config", "identity", identityKey, "err", err)
+			configMutex.Lock()
+			defer configMutex.Unlock()
+			if gen == userConfigGen && restoreUserConfigBaselineLocked() {
+				republishConfigLocked()
+			}
+			return
+		}
+	}
 	configMutex.Lock()
 	defer configMutex.Unlock()
 	if gen != userConfigGen {
@@ -514,6 +610,13 @@ func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 	}
 	restored := restoreUserConfigBaselineLocked()
 	if len(patch) == 0 {
+		if restored {
+			republishConfigLocked()
+		}
+		return
+	}
+	if err := validateConfigCenterPatch(patch); err != nil {
+		slog.Warn("config center: invalid user config", "identity", identityKey, "err", err)
 		if restored {
 			republishConfigLocked()
 		}
@@ -527,10 +630,24 @@ func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 		}
 		return
 	}
+	for _, warning := range applyUnclaimedConfigEffects(patch) {
+		slog.Warn("config center: user config warning", "identity", identityKey, "warning", warning)
+	}
 	if base != nil {
 		userConfigBaseline = base
 		userConfigPatch = patch
 		userConfigApplied = true
 	}
 	republishConfigLocked()
+}
+
+// startUserConfigFetchLocked starts a background fetch while the caller
+// already holds configMutex (used after a manual sync replaces the base).
+func startUserConfigFetchLocked(identityKey, centerURL string) {
+	if centerURL == "" || identityKey == "" {
+		return
+	}
+	userConfigGen++
+	gen := userConfigGen
+	go fetchUserConfigWithGen(identityKey, centerURL, gen)
 }

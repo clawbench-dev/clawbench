@@ -1108,7 +1108,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 
 	// Enterprise config center: pull before any business initialization. A
 	// failure refuses to start (no silent fallback to a stale local config).
-	if mergedRaw, cerr := pullConfigCenterAtStartup(rawConfigMap, cliConfigCenter); cerr != nil {
+	if mergedRaw, cerr := pullConfigCenterAtStartup(rawConfigMap, cliConfigCenter, configPath); cerr != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", cerr)
 		os.Exit(1)
 	} else if mergedRaw != nil {

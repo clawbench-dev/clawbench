@@ -149,6 +149,49 @@ func TestMergeOnlyProtectedChildrenDoesNotCreateEmptyContainer(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsNullAndEnterpriseChecks(t *testing.T) {
+	if err := Validate(map[string]any{"tts": nil}); err == nil {
+		t.Fatal("null section accepted")
+	}
+	if err := Validate(map[string]any{"chat": map[string]any{"page_size": nil}}); err == nil {
+		t.Fatal("nested null accepted")
+	}
+	// Enabling enterprise login is allowed at startup even without a password
+	// in the file: ApplyDefaults creates/reuses the auto-password afterwards.
+	merged := map[string]any{"auth": map[string]any{"enterprise": map[string]any{
+		"enabled": true, "kind": "oidc",
+		"oidc": map[string]any{"issuer": "https://idp.example", "client_id": "id", "client_secret": "secret"},
+	}}}
+	if err := ValidateEnterprise(merged); err != nil {
+		t.Fatalf("valid enterprise login rejected: %v", err)
+	}
+	bad := map[string]any{"auth": map[string]any{"enterprise": map[string]any{
+		"enabled": true, "kind": "oidc",
+		"oidc": map[string]any{"issuer": "https://idp.example"},
+	}}}
+	if err := ValidateEnterprise(bad); err == nil {
+		t.Fatal("incomplete oidc config accepted")
+	}
+}
+
+func TestMergeMarketsKeepsLocalSources(t *testing.T) {
+	base := map[string]any{"mcp": map[string]any{"sources": []any{
+		map[string]any{"id": "local", "url": "http://local"},
+		map[string]any{"id": "fleet", "url": "http://old"},
+	}}}
+	remote := map[string]any{"mcp": map[string]any{"sources": []any{
+		map[string]any{"id": "fleet", "url": "http://new"},
+	}}}
+	got := MergeMarkets(base, remote)
+	sources := got["mcp"].(map[string]any)["sources"].([]any)
+	if len(sources) != 2 {
+		t.Fatalf("sources = %+v", sources)
+	}
+	if sources[0].(map[string]any)["id"] != "fleet" || sources[1].(map[string]any)["id"] != "local" {
+		t.Fatalf("sources = %+v", sources)
+	}
+}
+
 func TestValidateRejectsFractionalInteger(t *testing.T) {
 	if err := Validate(map[string]any{"chat": map[string]any{"page_size": 1.5}}); err == nil {
 		t.Fatal("fractional int accepted")
