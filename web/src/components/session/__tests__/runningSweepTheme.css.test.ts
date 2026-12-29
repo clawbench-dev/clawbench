@@ -152,7 +152,7 @@ function evalToken(
   throw new Error(`unrecognised token expression: ${raw}`)
 }
 
-const list = readWebFile('src/components/session/SessionList.vue')
+const list = readWebFile('src/components/session/SessionRow.vue')
 
 /** The base rule for a selector, anchored to the start of a line. */
 function baseRule(source: string, selector: string): string | undefined {
@@ -220,9 +220,9 @@ describe('running-session indicator is theme-derived and visible on every theme'
     // the input bar's session button gets a travelling sweep (--running-sweep),
     // because the button is a small chip rather than a full-width row.
     const cases: { file: string; selector: string; token: string }[] = [
-      { file: 'src/components/session/SessionList.vue', selector: '.session-running-line::before', token: '--running-track' },
-      { file: 'src/components/session/SessionList.vue', selector: '.session-running-band', token: '--running-comet' },
-      { file: 'src/components/session/SessionList.vue', selector: '.session-running-line.is-blocked::before', token: '--pending-track' },
+      { file: 'src/components/session/SessionRow.vue', selector: '.session-running-line::before', token: '--running-track' },
+      { file: 'src/components/session/SessionRow.vue', selector: '.session-running-band', token: '--running-comet' },
+      { file: 'src/components/session/SessionRow.vue', selector: '.session-running-line.is-blocked::before', token: '--pending-track' },
       { file: 'src/components/chat/SessionListPill.vue', selector: '.chat-action-btn.has-running::before', token: '--running-sweep' },
     ]
 

@@ -128,7 +128,7 @@ function evalToken(
   throw new Error(`unrecognised token expression: ${raw}`)
 }
 
-const list = readWebFile('src/components/session/SessionList.vue')
+const list = readWebFile('src/components/session/SessionRow.vue')
 
 /**
  * The base rule for a selector, anchored to the start of a line.
@@ -273,7 +273,7 @@ describe('session status slot', () => {
     expect(
       template,
       'the blocked row must render the bar WITHOUT v-running-sweep',
-    ).toMatch(/v-if="row\.blocked"\s+class="session-running-band"/)
+    ).toMatch(/v-if="(?:row\.)?blocked"\s+class="session-running-band"/)
     expect(
       template,
       'the travelling comet must be the else branch',
@@ -423,35 +423,16 @@ describe('session status slot', () => {
     )
   })
 
-  it('keeps the status slot off the title, with the gap paid for out of the trailing edge', () => {
-    // The bug this fixes: `.session-item` had `padding-right: 12px` and the slot
-    // had no `margin-left`, so the slot's left edge landed EXACTLY on the
-    // title's ellipsis boundary — measured 0px on the live 1440px layout. The
-    // dot was flush against the text while ~10px sat unused between the slot and
-    // the ⋮ button. The dot read as crammed into the title for no reason.
-    //
-    // The fix moves the slot right by shrinking the item's right padding and
-    // giving the slot its own margin, so both gaps end up ~11px.
+  it('places the status slot on the title line after the title', () => {
+    // The slot moved from the row's trailing edge to the title line (after the
+    // title, before the project tag). Spacing now comes from the title line's
+    // own gap instead of a separate margin.
     const slot = list.match(/\n\.session-status\s*\{[^}]*\}/)?.[0]
     expect(slot, '.session-status should exist').toBeTruthy()
-    expect(
-      slot,
-      'the slot needs its own left margin, or it sits flush on the title',
-    ).toMatch(/margin-left:\s*var\(--space-4\)/)
-
-    // And the row's own right inset must be the matching 8px, not the 12px the
-    // other sides use — otherwise the gap only moves from one side to the other.
-    // Only the project rows carry this slot: the other-project strip uses
-    // compact one-line rows with their own marker layout.
-    for (const sel of ['\\.session-item']) {
-      const rule = list.match(new RegExp(`\\n${sel}\\s*\\{[^}]*\\}`))?.[0]
-      expect(rule, `${sel} should exist`).toBeTruthy()
-      // Shorthand padding: top | right | bottom | left.
-      expect(
-        rule,
-        `${sel} should inset its right edge by 8px so the slot can move right`,
-      ).toMatch(/padding:\s*var\(--space-5\)\s+var\(--space-4\)\s+var\(--space-5\)\s+var\(--space-6\)/)
-    }
+    expect(slot).not.toMatch(/position:\s*absolute/)
+    const header = list.match(/\n\.session-item-header\s*\{[^}]*\}/)?.[0]
+    expect(header, '.session-item-header should exist').toBeTruthy()
+    expect(header).toMatch(/gap:\s*var\(--space-3\)/)
   })
 
   it('paints unread as a small dot and pending as a shield, never a full-slot disc', () => {

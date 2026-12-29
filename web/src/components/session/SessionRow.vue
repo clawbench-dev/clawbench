@@ -183,8 +183,10 @@ const modelLabel = computed(() => {
 const modelDisplay = computed(() => props.session?.modelName || modelLabel.value)
 
 const workflowMembers = computed(() => {
-  if (props.workflowStackMembers.length > 0) return props.workflowStackMembers
-  return props.session?.workflowAgents || []
+  // Server-resolved stack (global list and now the project list) wins; the
+  // prop stays as a fallback for callers/tests that build members locally.
+  if (props.session?.workflowAgents?.length) return props.session.workflowAgents
+  return props.workflowStackMembers
 })
 
 const groupMode = computed(() => {
@@ -215,8 +217,13 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   align-items: stretch;
   min-width: 0;
 }
-.session-row:hover {
-  background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+.session-row.running {
+  overflow: hidden;
+}
+@media (hover: hover) {
+  .session-row:hover {
+    background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
 }
 .session-row.session-row-active {
   background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);

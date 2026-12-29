@@ -20,7 +20,7 @@ import { describe, it, expect } from 'vitest'
  */
 
 async function sessionListSource(): Promise<string> {
-  const mod = await import('@/components/session/SessionList.vue?raw')
+  const mod = await import('@/components/session/SessionRow.vue?raw')
   return String(mod.default)
 }
 
@@ -332,7 +332,8 @@ describe('SessionList fork-group tree rail', () => {
   it('marks the last member of a group in the row classes', async () => {
     // Without the marker the rail never closes and the last member renders a
     // full-height vertical hanging past its own arm.
-    const src = await sessionListSource()
+    const mod = await import('@/components/session/SessionList.vue?raw')
+    const src = String(mod.default)
     expect(src).toMatch(/['"]is-last-in-group['"]\s*:\s*row\.depth > 0 && row\.isLastInGroup/)
     expect(src, 'the flag must be computed per member').toMatch(/isLastInGroup:\s*i === members\.length - 1/)
   })

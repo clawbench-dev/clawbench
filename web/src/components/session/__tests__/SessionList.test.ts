@@ -153,10 +153,15 @@ vi.mock('@/composables/useDialog', () => ({
   }),
 }))
 vi.mock('@/composables/useSessionIdentity', () => ({
-  useSessionIdentity: () => ({ runningSessionsVersion: { value: 0 } }),
+  useSessionIdentity: () => ({
+    runningSessionsVersion: { value: 0 },
+    currentSessionId: { value: '' },
+    leaveGoneSession: vi.fn(async () => {}),
+  }),
   reconcileRunningSessions: mockReconcileRunningSessions,
   generateSessionTitle: mockGenerateSessionTitle,
   renameSessionById: mockRenameSessionById,
+  clearUsageStateById: vi.fn(),
 }))
 vi.mock('@/composables/useCrossProjectSessions', async () => {
   // Real refs, not plain {value} boxes: Vue only auto-unwraps actual refs in
@@ -1632,37 +1637,58 @@ describe('SessionList', () => {
       .toBe('session.statusUnread')
   })
 
-  it('emits archive after confirmation', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('archives after confirmation through the shared API path', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/archive')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
+    mockFetch.mockClear()
     await wrapper.vm.archiveSession('s1')
-    expect(wrapper.emitted('archive')).toBeTruthy()
+    await flushPromises()
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/archive?session_id=s1'))).toBe(true)
   })
 
-  it('emits destroy via dialog extra action', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('destroys via the archive dialog extra action', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/destroy')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
+    mockFetch.mockClear()
     await wrapper.vm.archiveSession('s1')
     const onExtra = mockDialogHolder.lastOptions?.onExtraAction
     expect(typeof onExtra).toBe('function')
     onExtra()
-    expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+    await flushPromises()
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
   })
 
-  it('destroyFromMenu confirms then emits destroy', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('destroyFromMenu confirms then destroys', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/destroy')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
     mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
+    mockFetch.mockClear()
     await wrapper.vm.destroyFromMenu('s1')
+    await flushPromises()
     expect(mockDialogHolder.lastOptions?.confirmText).toBe('chat.actions.destroySession')
     expect(mockDialogHolder.lastOptions?.dangerous).toBe(true)
-    expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
   })
 
   it('destroyFromMenu does not emit when confirmation is declined', async () => {
@@ -1981,7 +2007,7 @@ describe('SessionList', () => {
 
       // The shared commit path is what persists it, and it must receive the
       // member's own id (the row that owns the menu), not the anchor's.
-      expect(mockRenameSessionById).toHaveBeenCalledWith('f1', 'Renamed fork')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('f1', 'Renamed fork', '/proj/current')
     })
 
     it('persists the flattened order so a group travels with its anchor', async () => {
@@ -2569,7 +2595,7 @@ describe('SessionList', () => {
 
       // The API call must carry s2 (not s1) — now via the shared commit path.
       expect(mockRenameSessionById).toHaveBeenCalledTimes(1)
-      expect(mockRenameSessionById).toHaveBeenCalledWith('s2', 'Renamed B')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('s2', 'Renamed B', '/proj/current')
       // Only s2's title updated locally.
       expect(wrapper.vm.sessions.find((s: any) => s.id === 's2').title).toBe('Renamed B')
       expect(wrapper.vm.sessions.find((s: any) => s.id === 's1').title).toBe('Session 1')
@@ -2590,7 +2616,7 @@ describe('SessionList', () => {
       await wrapper.vm.renameSessionFromMenu('s1')
       await flushPromises()
 
-      expect(mockRenameSessionById).toHaveBeenCalledWith('s1', 'Shared path')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('s1', 'Shared path', '/proj/current')
       // …and the list does NOT keep a second PATCH of its own.
       expect(mockFetch.mock.calls.some(c => (c[0] as string).startsWith('/api/ai/session/update'))).toBe(false)
     })
@@ -2638,7 +2664,7 @@ describe('SessionList', () => {
       const title = await mockDialogHolder.lastOptions.onGenerate()
       expect(title).toBe('Generated Title')
       // The generator is bound to the session being renamed, not the current one.
-      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1', undefined)
+      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1', '/proj/current')
     })
 
     it('rename from the menu toasts when generation yields no title', async () => {
@@ -2752,7 +2778,7 @@ describe('SessionList', () => {
       // Staying in the old project would make every request from the still-open
       // chat carry the wrong project cookie (403), so the list hands the move
       // up to App, which switches projects and reopens the session.
-      expect(wrapper.emitted('select')?.[0]).toEqual(['s1', undefined, '/w/target'])
+      expect(wrapper.emitted('select')?.[0]).toEqual(['s1', 'cli', '/w/target'])
       wrapper.unmount()
     })
 
@@ -2938,25 +2964,29 @@ describe('SessionList', () => {
 
       // Archive item — dismisses and emits.
       await openFor()
+      mockFetch.mockClear()
       clickLastMenu('common.archive')
       await nextTick()
+      await flushPromises()
       expect(wrapper.vm.contextMenu.visible).toBe(false)
-      expect(wrapper.emitted('archive')).toBeTruthy()
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/archive'))).toBe(true)
 
-      // Remove item — dismisses, confirms, then emits destroy. Cancel
-      // first: a declined confirm must not destroy anything.
+      // Remove item — dismisses, confirms, then calls the destroy endpoint.
+      // Cancel first: a declined confirm must not destroy anything.
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(false)
+      mockFetch.mockClear()
       await openFor()
       clickLastMenu('chat.actions.destroySession')
       await flushPromises()
       expect(wrapper.vm.contextMenu.visible).toBe(false)
-      expect(wrapper.emitted('destroy')).toBeFalsy()
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy'))).toBe(false)
 
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
+      mockFetch.mockClear()
       await openFor()
       clickLastMenu('chat.actions.destroySession')
       await flushPromises()
-      expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
       wrapper.unmount()
     })
 
@@ -3050,7 +3080,7 @@ describe('SessionList', () => {
       // line-height half-leading pads them out, but leaves the bordered chips
       // visually flush against the meta line — they read as its continuation
       // rather than a row of their own. The tag row must add its own spacing.
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-item-tags\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-item-tags should exist').toBeTruthy()
@@ -3066,7 +3096,7 @@ describe('SessionList', () => {
       // was invisible and unclickable — the tags existed but could not be read.
       // jsdom has no layout engine, so assert the declarations that allow
       // wrapping rather than a rendered geometry.
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-item-tags\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-item-tags should exist').toBeTruthy()
@@ -3075,7 +3105,7 @@ describe('SessionList', () => {
     })
 
     it('lets a long tag name ellipsise instead of widening the row', async () => {
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-tag\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-tag should exist').toBeTruthy()

@@ -1181,9 +1181,10 @@ const overviewSessionsQuery = `SELECT s.id, s.title, s.backend, s.agent_id, s.ag
 // pagedSessionsQueryBase is the prefix of GetSessionsPaged' query, up to (not
 // including) the backend/tag/cursor filters and ORDER BY/LIMIT. Package-level
 // for the same reason as sessionsQueryBase.
-const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, s.agent_takeover_from,
+const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
+		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.project_id = ? AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
 
 // sessionOrderColumn is the timestamp that breaks ties among rows sharing the
@@ -1386,18 +1387,25 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 	query += " ORDER BY s.pinned DESC, s.sort_order ASC, " + sessionOrderColumn() + " DESC, s.id DESC LIMIT ?"
 	args = append(args, limit+1)
 
+	return queryPagedSessions(query, args, limit)
+}
+
+// queryPagedSessions runs a paged-session query built from either
+// pagedSessionsQueryBase or globalPagedSessionsQueryBase (same column list),
+// scans limit+1 rows to compute hasMore, and returns the page.
+func queryPagedSessions(query string, args []interface{}, limit int) ([]model.ChatSession, bool, error) {
 	rows, err := store.ReadDB().Query(query, args...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
 
-	var sessions []model.ChatSession
+	sessions := []model.ChatSession{}
 	for rows.Next() {
 		var s model.ChatSession
 		var lastRead sql.NullTime
 		var sourceSessionID sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
 			return nil, false, err
 		}
 		if lastRead.Valid {
@@ -1411,12 +1419,10 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-
 	hasMore := len(sessions) > limit
 	if hasMore {
 		sessions = sessions[:limit]
 	}
-
 	return sessions, hasMore, nil
 }
 
@@ -1457,36 +1463,7 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 	query += " ORDER BY s.pinned DESC, " + sessionOrderColumn() + " DESC, s.id DESC LIMIT ?"
 	args = append(args, limit+1)
 
-	rows, err := store.ReadDB().Query(query, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-
-	sessions := []model.ChatSession{}
-	for rows.Next() {
-		var s model.ChatSession
-		var lastRead sql.NullTime
-		var sourceSessionID sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
-			return nil, false, err
-		}
-		if lastRead.Valid {
-			s.LastReadAt = &lastRead.Time
-		}
-		if sourceSessionID.Valid {
-			s.SourceSessionID = sourceSessionID.String
-		}
-		sessions = append(sessions, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	hasMore := len(sessions) > limit
-	if hasMore {
-		sessions = sessions[:limit]
-	}
-	return sessions, hasMore, nil
+	return queryPagedSessions(query, args, limit)
 }
 
 // GetWorkflowAgentsForSessions returns the agent ids used by each workflow run

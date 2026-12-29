@@ -24,6 +24,7 @@ vi.mock('@/composables/useSessionIdentity', async () => {
   return {
     useSessionIdentity: () => ({ currentSessionId, leaveGoneSession: mockLeaveGone }),
     renameSessionById: mockRename,
+    clearUsageStateById: vi.fn(),
   }
 })
 vi.mock('@/composables/useSessionShare', () => ({

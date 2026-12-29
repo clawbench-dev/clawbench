@@ -222,18 +222,21 @@
       :open="moveDialog.open"
       :session-id="moveDialog.sessionId"
       :current-path="moveDialog.currentPath"
+      :project-path="moveDialog.projectPath"
       @close="moveDialog.open = false"
       @moved="handleSessionMoved"
     />
     <SessionTagDialog
       :open="tagDialog.open"
       :session-id="tagDialog.sessionId"
+      :project-path="tagDialog.projectPath"
       :initial-tags="tagDialog.initialTags"
       @close="tagDialog.open = false"
     />
     <SessionShareDialog
       :open="shareDialog.open"
       :session-id="shareDialog.sessionId"
+      :project-path="shareDialog.projectPath"
       @close="shareDialog.open = false"
     />
   </div>
@@ -255,12 +258,13 @@ import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runS
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionShare } from '@/composables/useSessionShare'
+import { useSessionRowActions } from '@/composables/useSessionRowActions'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
-import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
-import { useDialog } from '@/composables/useDialog.ts'
 import { useToast } from '@/composables/useToast'
-import { useSessionIdentity, reconcileRunningSessions, renameSessionById } from '@/composables/useSessionIdentity.ts'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
+import { usePagedSessionList } from '@/composables/usePagedSessionList'
+import { useSessionIdentity, reconcileRunningSessions } from '@/composables/useSessionIdentity.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
@@ -268,18 +272,13 @@ import { hasItemDragData, hasPendingItemDrag, readItemDragData, takePendingItemD
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
-import { baseName } from '@/utils/path.ts'
-import { apiPatch, apiPut } from '@/utils/api.ts'
+import { apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
 import { rowStatus } from '@/utils/sessionRowStatus'
 import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
-import { toFixedCSS } from '@/composables/useSettingsConfig'
-import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
-import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
-import { buildRenameGenerateOptions } from '@/utils/sessionRename'
 import { takeSessionListHydration } from '@/composables/useProjectSwitchCache'
 
 const props = defineProps({
@@ -291,7 +290,7 @@ const props = defineProps({
   globalScope: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select', 'archive', 'destroy'])
+const emit = defineEmits(['select'])
 
 /**
  * How far the pointer may travel before Sortable turns a press on the ⋮ button
@@ -316,14 +315,12 @@ const DRAG_FALLBACK_TOLERANCE = 12
 
 const { t } = useI18n()
 const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
-const { isSessionShared, setSharedSessionIds, resetSessionShareState } = useSessionShare()
-const dialog = useDialog()
+const { setSharedSessionIds, resetSessionShareState } = useSessionShare()
 const toast = useToast()
 // 分享 switches (功能编排). Off revokes every conversation link, so the
 // "已分享" badges must go too — a stale check would advertise a link that 404s.
 // Gated per KIND: only conversation links are created from this menu, so a
 // per-kind switch for files/meetings must not remove it.
-const shareAllowed = useShareKindAllowed('sessions')
 const { runningSessionsVersion } = useSessionIdentity()
 const {
   sessions: globalSessions,
@@ -482,16 +479,8 @@ let workflowRefreshTimer = null
 // in `sessions`.
 const membersByAnchor = ref(new Map())
 const sessionsById = ref(new Map())
-const loading = ref(false)
 const refreshing = ref(false) // a reload (loadSessions) is in flight
-const loadingMore = ref(false)
-const hasMore = ref(false)
 const projectSentinel = ref(null)
-// Flat server-ordered rows across all loaded pages; grouping is rebuilt from it.
-let allFetched = []
-let projectCursor = ''
-let projectCursorId = ''
-let projectCursorPinned = null
 const PROJECT_PAGE_SIZE = 30
 // Tag filter. Single-select: '' means no filter. Sent to the server so the
 // returned set matches what the chips promise.
@@ -793,30 +782,6 @@ function rowClasses(row) {
   }
 }
 
-/** Resolve a session by id across the whole list, group members included. */
-function findSession(sessionId) {
-  return sessionsById.value.get(sessionId)
-}
-
-function applyFetchedSessions(fetched) {
-  reconcileRunningSessions(fetched)
-  // Group the server order into top-level rows + their groups. `sessions`
-  // holds the top-level rows in server order; the members hang off the map.
-  const grouping = buildSessionForkTree(fetched)
-  sessions.value = grouping.topSessions
-  membersByAnchor.value = grouping.membersByAnchor
-  sessionsById.value = grouping.byId
-  // A reload rebuilds the groups, so a member that is now the current session
-  // (opened while the previous snapshot was on screen) needs its group open.
-  expandGroupOf(props.currentSessionId)
-}
-
-function readPageCursor(data) {
-  projectCursor = String(data?.nextCursor ?? '')
-  projectCursorId = String(data?.nextCursorId ?? '')
-  projectCursorPinned = typeof data?.nextCursorPinned === 'number' ? data.nextCursorPinned : null
-}
-
 /** Query string for one page of the project list (tag filter preserved). */
 function buildListQuery(extra = {}) {
   const params = new URLSearchParams({ limit: String(PROJECT_PAGE_SIZE), ...extra })
@@ -824,60 +789,58 @@ function buildListQuery(extra = {}) {
   return `?${params.toString()}`
 }
 
+function applyFetchedSessions(fetched) {
+  reconcileRunningSessions(fetched)
+  const grouping = buildSessionForkTree(fetched)
+  sessions.value = grouping.topSessions
+  membersByAnchor.value = grouping.membersByAnchor
+  sessionsById.value = grouping.byId
+  expandGroupOf(props.currentSessionId)
+}
+
+const pager = usePagedSessionList({
+  fetchPage: async (cursor) => {
+    const extra = cursor
+      ? {
+          cursor: cursor.cursor,
+          cursor_id: cursor.cursorId,
+          ...(cursor.cursorPinned !== null ? { cursor_pinned: String(cursor.cursorPinned) } : {}),
+        }
+      : {}
+    const data = await coalescedJson(`/api/ai/sessions${buildListQuery(extra)}`)
+    if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
+    return {
+      rows: data.sessions || [],
+      hasMore: !!data.hasMore,
+      nextCursor: String(data.nextCursor ?? ''),
+      nextCursorId: String(data.nextCursorId ?? ''),
+      nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
+    }
+  },
+  keyOf: s => s.id,
+  loadingOnlyWhenEmpty: true,
+  clearOnError: true,
+  onPage: (rows) => {
+    applyFetchedSessions(rows)
+  },
+  onError: (err) => appLog.e('SessionList', 'Failed to load sessions:', err),
+})
+
+const loading = pager.loading
+const loadingMore = pager.loadingMore
+const hasMore = pager.hasMore
+
 async function loadSessions() {
-  // Keep the existing list on screen during background refreshes — only show
-  // the loading spinner when there is nothing to render yet. This prevents the
-  // "clear then refill" flash when a WS-triggered reload fires.
-  //
-  // Paged by scroll: the first page loads here, further pages append through
-  // loadMoreSessions() as the sentinel enters view. There is no total cap.
-  loading.value = sessions.value.length === 0
   refreshing.value = true
   try {
-    // Coalesced: this component is mounted twice (pinned sidebar + mobile
-    // drawer), and both reload on the same signals, so without this the list is
-    // fetched twice for identical data.
-    const data = await coalescedJson(`/api/ai/sessions${buildListQuery()}`)
-    const fetched = data.sessions || []
-    allFetched = fetched
-    hasMore.value = !!data.hasMore
-    readPageCursor(data)
-    applyFetchedSessions(fetched)
-    if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
-  } catch (err) {
-    appLog.e('SessionList', 'Failed to load sessions:', err)
-    sessions.value = []
-    allFetched = []
-    membersByAnchor.value = new Map()
-    sessionsById.value = new Map()
-    hasMore.value = false
+    await pager.loadFirst()
   } finally {
-    loading.value = false
     refreshing.value = false
   }
 }
 
 async function loadMoreSessions() {
-  if (loadingMore.value || !hasMore.value || !projectCursor || !projectCursorId) return
-  loadingMore.value = true
-  try {
-    const data = await coalescedJson(`/api/ai/sessions${buildListQuery({
-      cursor: projectCursor,
-      cursor_id: projectCursorId,
-      ...(projectCursorPinned !== null ? { cursor_pinned: String(projectCursorPinned) } : {}),
-    })}`)
-    const fetched = data.sessions || []
-    const seen = new Set(allFetched.map(s => s.id))
-    const appended = fetched.filter(s => !seen.has(s.id))
-    allFetched = [...allFetched, ...appended]
-    hasMore.value = !!data.hasMore
-    readPageCursor(data)
-    applyFetchedSessions(allFetched)
-  } catch (err) {
-    appLog.e('SessionList', 'Failed to load more sessions:', err)
-  } finally {
-    loadingMore.value = false
-  }
+  return pager.loadMore()
 }
 
 /**
@@ -932,49 +895,34 @@ function selectGlobalSession(sessionId, backend, projectPath) {
   emit('select', sessionId, backend, projectPath)
 }
 
-async function archiveSession(sessionId) {
-  const isRunning = props.runningSessionIds.has(sessionId)
-  const confirmMsg = isRunning ? t('session.confirmArchiveRunning') : t('session.confirmArchive')
-  const confirmed = await dialog.confirm(confirmMsg, {
-    confirmText: t('chat.actions.archiveSession'),
-    extraText: t('chat.archive.destroyBtn'),
-    extraPrimedText: t('chat.archive.destroyBtnPrimed'),
-    onExtraAction: () => emit('destroy', sessionId),
-  })
-  if (confirmed) {
-    const session = findSession(sessionId)
-    emit('archive', sessionId, session?.backend)
-  }
-}
-
-const contextMenu = reactive({ visible: false, x: 0, y: 0, sessionId: '', pinned: false })
-
-/** Resolve a session by id, open the menu anchored at viewport coords. */
-function openContextMenu(x, y, sessionId, pinned) {
-  contextMenu.visible = true
-  // Viewport (getBoundingClientRect) space → position:fixed CSS space: under
-  // the app's CSS UI-zoom the raw clientX/clientY would be over-scaled and push
-  // the menu past the right/bottom edge. toFixedCSS applies the inverse scale.
-  contextMenu.x = toFixedCSS(x)
-  contextMenu.y = toFixedCSS(y)
-  contextMenu.sessionId = sessionId
-  contextMenu.pinned = !!pinned
-  nextTick(() => clampContextMenu())
-}
-
-/**
- * Open the session menu from the row's ⋮ button, anchored under its bottom-right
- * corner. This is the only menu entry point — see the template comment for why
- * there is no right-click / long-press binding.
- */
-function showMenuFromButton(event, session) {
-  const btn = event.currentTarget
-  const rect = btn?.getBoundingClientRect?.()
-  // Right-align the menu with the button and drop it just below.
-  const x = rect ? rect.right : (event.clientX ?? 0)
-  const y = rect ? rect.bottom : (event.clientY ?? 0)
-  openContextMenu(x, y, session.id, session.pinned)
-}
+const {
+  contextMenu,
+  moveDialog,
+  tagDialog,
+  shareDialog,
+  canMoveFromMenu,
+  canShareFromMenu,
+  shareAllowed,
+  isSessionShared,
+  closeContextMenu,
+  showMenuFromButton,
+  togglePin,
+  renameSessionFromMenu,
+  openTagDialogFromMenu,
+  openMoveDialogFromMenu,
+  openShareDialogFromMenu,
+  handleSessionMoved,
+  archiveSession,
+  archiveFromMenu,
+  destroyFromMenu,
+} = useSessionRowActions({
+  getSessions: () => Array.from(sessionsById.value.values()),
+  isRunning: (s) => !!(s.running || props.runningSessionIds.has(s.id)),
+  onSelectMoved: (sessionId, backend, targetPath) => emit('select', sessionId, backend, targetPath),
+  getCurrentSessionId: () => props.currentSessionId,
+})
+// Kept as a setup binding for tests that exercise the archive confirmation flow.
+void archiveSession
 
 // ── Manual drag reordering (issue #492) ──
 // SortableJS reorders `sessions` (the top-level rows) in place via v-model, so
@@ -1070,164 +1018,6 @@ async function onDragEnd(evt) {
   }
 }
 
-function closeContextMenu() {
-  contextMenu.visible = false
-}
-
-// Clamp menu position to stay within the viewport on all sides. Shared with the
-// file manager and workflow list (utils/contextMenuClamp.ts) so a new menu
-// cannot forget the clamping again.
-function clampContextMenu() {
-  const pos = clampMenuToViewport(contextMenu, visibleContextMenu())
-  contextMenu.x = pos.x
-  contextMenu.y = pos.y
-}
-
-async function togglePin(sessionId, currentPinned) {
-  closeContextMenu()
-  const newPinned = !currentPinned
-  // Optimistic update
-  const session = findSession(sessionId)
-  if (session) session.pinned = newPinned
-  try {
-    await apiPatch(`/api/ai/session/update?session_id=${encodeURIComponent(sessionId)}`, { pinned: newPinned })
-    // Refresh list to ensure correct sort order
-    store.state.sessionListVersion++
-  } catch (err) {
-    // Rollback on failure
-    if (session) session.pinned = currentPinned
-    appLog.e('SessionList', 'Failed to toggle pin:', err)
-  }
-}
-
-async function renameSessionFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  const current = session.title || ''
-  const newTitle = await dialog.prompt(
-    t('chat.sessionRename.prompt'),
-    {
-      title: t('chat.sessionRename.title'),
-      value: current,
-      placeholder: t('chat.sessionRename.placeholder'),
-      confirmText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      ...buildRenameGenerateOptions(sessionId),
-    }
-  )
-  if (newTitle === null || newTitle.trim() === '' || newTitle.trim() === current) return
-  // Shared commit path: it also syncs the OPEN session's header title when the
-  // row being renamed is the one on screen. Patching here directly left the
-  // header stale until the session was reopened.
-  const ok = await renameSessionById(sessionId, newTitle)
-  if (!ok) return
-  // The list keeps its own optimistic copy so the row updates without waiting
-  // for the reload the version bump triggers.
-  session.title = newTitle.trim()
-}
-
-// Archive goes through archiveSession so the confirmation dialog is preserved.
-// The standalone archive button used to be the only confirmed entry point;
-// removing it in favour of this menu would otherwise drop the confirmation
-// entirely (the menu's sibling "remove" item still confirms, so this keeps the
-// two destructive actions consistent).
-function archiveFromMenu(sessionId) {
-  closeContextMenu()
-  return archiveSession(sessionId)
-}
-
-async function destroyFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  const title = session.title || t('session.unnamed')
-  const isRunning = props.runningSessionIds.has(sessionId)
-  const confirmed = await dialog.confirm(
-    t(isRunning ? 'session.confirmDestroyRunning' : 'session.confirmDestroy', { title }),
-    { confirmText: t('chat.actions.destroySession'), title: t('chat.actions.destroySession'), dangerous: true }
-  )
-  if (confirmed) emit('destroy', sessionId)
-}
-
-// Tag dialog state. `initialTags` seeds the checkboxes from the already-loaded
-// list so the dialog paints instantly; the PATCH on save is authoritative.
-const tagDialog = reactive({ open: false, sessionId: '', initialTags: [] })
-
-function openTagDialogFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  tagDialog.sessionId = sessionId
-  tagDialog.initialTags = (session.tags || []).map(tag => tag.name)
-  tagDialog.open = true
-}
-
-// Move-to-project dialog (issue #685). Both a single conversation and a whole
-// group can move; task executions cannot, so the menu entry is hidden for
-// anything else rather than opening a dialog that can only fail.
-const moveDialog = reactive({ open: false, sessionId: '', currentPath: '' })
-
-const canMoveFromMenu = computed(() => {
-  const s = findSession(contextMenu.sessionId)
-  const type = s?.sessionType || 'chat'
-  return type === 'chat' || type === 'group' || type === 'workflow' || type === 'workflow_cron'
-})
-
-// 工作流运行会话不支持分享：它的时间线是跨会话聚合出来的，分享快照只读一条
-// 会话的消息，导出的内容会缺节点产出。其余菜单项（置顶 / 重命名 / 标签 /
-// 移动项目 / 归档 / 删除）对运行会话都成立，跟普通会话一样给。
-const canShareFromMenu = computed(() => {
-  const s = findSession(contextMenu.sessionId)
-  return (s?.sessionType || 'chat') !== 'workflow' && (s?.sessionType || 'chat') !== 'workflow_cron'
-})
-
-function openMoveDialogFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  moveDialog.sessionId = sessionId
-  // The row already carries its project path; the dialog uses it to leave the
-  // current project out of the target list.
-  moveDialog.currentPath = session.projectPath || store.state.projectRoot || ''
-  moveDialog.open = true
-}
-
-// The conversation now belongs to another project, so it must vanish from this
-// project's list. Bumping sessionListVersion re-runs the list load, which is
-// the same path every other mutation uses.
-//
-// The OPEN conversation is the exception: moving it also switches projects
-// (every request from here carries the project cookie, so leaving it open in
-// the OLD project would 403 on the next message), and that switch reloads the
-// list itself — with the NEW project's cookie. Bumping here as well would start
-// a second, older-cookie load that can resolve after the fresh one and put the
-// moved row back; the row is gone either way once the switch lands, so the
-// refresh is left to the switch.
-function handleSessionMoved(targetPath) {
-  const movedId = moveDialog.sessionId
-  toast.show(t('sessionMove.success', { name: baseName(targetPath) }), {
-    icon: 'folder',
-    type: 'success',
-    duration: 2000,
-  })
-  if (movedId && movedId === props.currentSessionId) {
-    emit('select', movedId, undefined, targetPath)
-    return
-  }
-  store.state.sessionListVersion++
-}
-
-// Conversation share dialog. Only the session id is needed: the dialog loads
-// the message list and the existing share state itself.
-const shareDialog = reactive({ open: false, sessionId: '' })
-
-function openShareDialogFromMenu(sessionId) {
-  closeContextMenu()
-  if (!shareAllowed.value) { notifyFeatureDisabled(); return }
-  shareDialog.sessionId = sessionId
-  shareDialog.open = true
-}
 function addSessionLocally(session) {
   if (!session) return
   if (sessions.value.some(s => s.id === session.id)) return
@@ -1488,7 +1278,7 @@ onUnmounted(() => {
   removeEventHandler?.()
   removeEventHandler = null
   if (reloadDebounce) { clearTimeout(reloadDebounce); reloadDebounce = null }
-  contextMenu.visible = false
+  closeContextMenu()
 })
 </script>
 
@@ -1527,11 +1317,6 @@ onUnmounted(() => {
 .session-load-more-text {
   font-size: var(--font-size-xs);
   color: var(--text-muted, #8a93a3);
-}
-
-.session-rows {
-  display: flex;
-  flex-direction: column;
 }
 
 /* Drag feedback (SortableJS classes). `.sortable-ghost` is the placeholder left
@@ -1592,21 +1377,11 @@ onUnmounted(() => {
   border-radius: var(--radius-xs);
   cursor: pointer;
 }
-.session-fork-toggle:hover {
-  text-decoration: underline;
-}
-.session-fork-toggle:focus-visible {
-  outline: 2px solid var(--accent-color, #0066cc);
-  outline-offset: calc(2 * var(--dp));
-}
 /* Rotates to point right when collapsed, matching the chevron convention the
    cross-project headers use. */
 .session-fork-toggle .fork-toggle-chevron {
   transition: transform var(--duration-slow) ease;
   flex-shrink: 0;
-}
-.session-fork-toggle.collapsed .fork-toggle-chevron {
-  transform: rotate(-90deg);
 }
 
 /* Members span the FULL row width: the indent is `padding-left`, NOT
@@ -1703,28 +1478,6 @@ onUnmounted(() => {
   padding: var(--space-2) 0;
 }
 
-.session-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  min-height: calc(44 * var(--dp));
-  /* The right inset is 8px, not the 12px the other three sides use: the status
-     slot adds its own 8px `margin-left`, and the slot is the last thing before
-     the trailing ⋮ cell. Measured on the live 1440px layout, 12px here put the
-     slot's left edge exactly on the title's ellipsis boundary (0px gap) while
-     leaving 10px unused on the ⋮ side — the dot read as crammed against the
-     text for no reason. 8px + 8px balances the two gaps at ~11px each. */
-  padding: var(--space-5) var(--space-4) var(--space-5) var(--space-6);
-  cursor: pointer;
-}
-
-.session-row.session-row-active {
-  background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  border-radius: 0;
-}
-
 /* Selected-row tint. Declared on the row (not on .session-item) so it fills the
    trailing button cell as well — when it lived on .session-item the cell kept
    showing the row's own background (green for a running session) and the
@@ -1810,15 +1563,6 @@ onUnmounted(() => {
   background: var(--pending-track);
 }
 
-.session-running-line.is-blocked .session-running-band {
-  left: 0;
-  width: 100%;
-  background: var(--pending-comet);
-  filter: none;
-  transform: none;
-  animation: session-comet-hold 1.7s ease-in-out infinite;
-}
-
 @keyframes session-comet-hold {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
@@ -1892,43 +1636,6 @@ onUnmounted(() => {
   background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
-.session-item-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.session-item-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 1;
-  min-width: 0;
-}
-
-.session-item-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-
-.session-item-title {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  font-weight: var(--font-weight-medium);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── Tag row: the bottom line of each session entry ──
    Accent comes from --tag-accent-{light,dark}, set inline per tag by
    tagAccentStyle() (same palette as tool calls). --tag-accent resolves the
@@ -1958,31 +1665,8 @@ onUnmounted(() => {
   margin-top: var(--space-2);
 }
 
-.session-tag {
-  --tag-accent: var(--tag-accent-light);
-  /* shrink allowed so a very long name ellipsises on its own line instead of
-     forcing the row wider than the pane */
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0 var(--space-3);
-  border-radius: calc(999 * var(--dp));
-  font-size: var(--font-size-xs);
-  line-height: calc(16 * var(--dp));
-  color: var(--tag-accent);
-  background: color-mix(in srgb, var(--tag-accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tag-accent) 30%, transparent);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 :root[data-theme-base="dark"] .session-tag {
   --tag-accent: var(--tag-accent-dark);
-}
-
-.session-item.active .session-item-title {
-  color: var(--accent-color, #0066cc);
 }
 
 /* ── Status slot: the row's right-hand signal ──
@@ -2214,42 +1898,6 @@ onUnmounted(() => {
   transition: background var(--duration-base), color var(--duration-base);
 }
 
-@media (hover: hover) {
-  .session-more-btn:hover {
-    color: var(--accent-color, #0066cc);
-  }
-}
-
-.session-more-btn:active {
-  color: var(--accent-color, #0066cc);
-}
-
-.session-item-time {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-
-  order: 99;
-  margin-left: auto;}
-
-.session-item-agent {
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  font-weight: var(--font-weight-medium);
-  flex-shrink: 0;
-  background: var(--bg-tertiary, #e9ecef);
-  color: var(--text-secondary, #495057);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Group rows: a group glyph + stacked member previews. Deliberately NOT the
    agent chip's pill background — the stack's own 2px rings already read as a
    cluster, and a pill behind them would double the visual weight. */
@@ -2292,43 +1940,9 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.session-item-workflow-meta[data-tone='running'],
-.session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
-}
-
-.session-item-workflow-meta[data-tone='ok'] {
-  color: var(--color-success, #2f9e44);
-}
-
-.session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #d33);
-}
-
-.session-wf-dot {
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
-  border-radius: 50%;
-  background: currentColor;
-}
-
 /* 状态与轮次同时显示时两者之间的分隔点。 */
 .session-wf-meta-sep {
   margin: 0 2px;
-}
-
-.session-item-model {
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  font-weight: var(--font-weight-medium);
-  flex-shrink: 1;
-  background: rgba(100, 100, 100, 0.08);
-  color: var(--text-muted, #999);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ── Pinned marker ──

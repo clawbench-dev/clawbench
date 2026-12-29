@@ -254,6 +254,66 @@ func sessionPageCursor(last model.ChatSession) (cursor string, id string, pinned
 	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned
 }
 
+// sessionPageParams is the shared limit/cursor parsing for both the project
+// list and the global list. defaultLimit 0 keeps the project list's full-list
+// mode when the caller omits limit; maxLimit > 0 caps page size.
+type sessionPageParams struct {
+	limit           int
+	cursor          string
+	cursorID        string
+	cursorPinned    *bool
+	cursorSortOrder *int
+}
+
+func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) sessionPageParams {
+	p := sessionPageParams{limit: defaultLimit}
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if v, err := strconv.Atoi(l); err == nil && v > 0 {
+			p.limit = v
+		}
+	}
+	if maxLimit > 0 && p.limit > maxLimit {
+		p.limit = maxLimit
+	}
+	p.cursor = r.URL.Query().Get("cursor")
+	p.cursorID = r.URL.Query().Get("cursor_id")
+	if raw := r.URL.Query().Get("cursor_pinned"); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		p.cursorPinned = &v
+	}
+	if raw := r.URL.Query().Get("cursor_sort_order"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			p.cursorSortOrder = &v
+		}
+	}
+	if p.cursor != "" {
+		// Frontend sends ISO 8601; SQLite stores "YYYY-MM-DD HH:MM:SS".
+		p.cursor = strings.ReplaceAll(p.cursor, "T", " ")
+		p.cursor = strings.TrimSuffix(p.cursor, "Z")
+		p.cursor = strings.TrimSuffix(p.cursor, "+00:00")
+	}
+	return p
+}
+
+// writeSessionPageResponse writes the shared list response shape, adding the
+// keyset cursor of the last returned row for the next page.
+func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int) {
+	resp := map[string]interface{}{
+		"sessions": sessions,
+		"hasMore":  hasMore,
+	}
+	if totalCount != nil {
+		resp["totalCount"] = *totalCount
+	}
+	if len(sessions) > 0 {
+		cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
+		resp["nextCursor"] = cur
+		resp["nextCursorId"] = id
+		resp["nextCursorPinned"] = pinned
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
 // every project's visible non-archived sessions, pinned first then most recent.
 // Spans projects, so the caller's project cookie is only used to resolve agent
@@ -263,28 +323,8 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	limit := 30
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	cursor := r.URL.Query().Get("cursor")
-	cursorID := r.URL.Query().Get("cursor_id")
-	var cursorPinned *bool
-	if p := r.URL.Query().Get("cursor_pinned"); p != "" {
-		v := p == "1" || strings.EqualFold(p, "true")
-		cursorPinned = &v
-	}
-	if cursor != "" {
-		cursor = strings.ReplaceAll(cursor, "T", " ")
-		cursor = strings.TrimSuffix(cursor, "Z")
-		cursor = strings.TrimSuffix(cursor, "+00:00")
-	}
-	sessions, hasMore, err := service.GetGlobalSessionsPaged(limit, cursor, cursorID, cursorPinned)
+	params := parseSessionPageParams(r, 30, 200)
+	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned)
 	if err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
 		return
@@ -292,17 +332,7 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	callerProject := middleware.GetProjectFromCookie(r)
 	decorateSessionRows(sessions, callerProject)
 	attachWorkflowAgents(sessions, callerProject)
-	resp := map[string]interface{}{
-		"sessions": sessions,
-		"hasMore":  hasMore,
-	}
-	if len(sessions) > 0 {
-		cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
-		resp["nextCursor"] = cur
-		resp["nextCursorId"] = id
-		resp["nextCursorPinned"] = pinned
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeSessionPageResponse(w, sessions, hasMore, nil)
 }
 
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
@@ -314,47 +344,16 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 
 	switch r.Method {
 	case http.MethodGet:
-		// Parse optional pagination parameters
-		limit := 0
-		if l := r.URL.Query().Get("limit"); l != "" {
-			if v, err := strconv.Atoi(l); err == nil && v > 0 {
-				limit = v
-			}
-		}
-		cursor := r.URL.Query().Get("cursor")
-		cursorID := r.URL.Query().Get("cursor_id")
 		// Optional tag filter: restricts the page to sessions carrying this tag
-		// (visible in this project). Applied server-side so pagination and
-		// hasMore stay correct — filtering only the loaded page client-side
-		// would show "no matches" until the user scrolled far enough.
+		// (visible in this project), applied server-side so pagination stays
+		// correct. Limit/cursor parsing is shared with the global list.
 		tagName := strings.TrimSpace(r.URL.Query().Get("tag"))
-		// cursor_sort_order + cursor_pinned complete the keyset: the list is
-		// ordered by (pinned DESC, sort_order ASC, <ts> DESC, id DESC), where
-		// <ts> is created_at by default and updated_at when
-		// chat.session_sort_recent is enabled. Paging on the timestamp alone
-		// re-returns rows sharing the cursor's (pinned, sort_order) on every
-		// page. Absent/empty keeps the legacy timestamp-only predicate.
-		//
-		// The caller must pass the timestamp from the same column the server
-		// orders by — mixing created_at and updated_at duplicates rows.
-		var cursorSortOrder *int
-		if p := r.URL.Query().Get("cursor_sort_order"); p != "" {
-			if v, err := strconv.Atoi(p); err == nil {
-				cursorSortOrder = &v
-			}
-		}
-		var cursorPinned *bool
-		if p := r.URL.Query().Get("cursor_pinned"); p != "" {
-			v := p == "1" || strings.EqualFold(p, "true")
-			cursorPinned = &v
-		}
-		// Normalize cursor timestamp: frontend sends ISO 8601 (2026-05-16T15:25:50Z)
-		// but SQLite stores as "2026-05-16 15:25:50". Convert T→space and strip Z/+00:00.
-		if cursor != "" {
-			cursor = strings.ReplaceAll(cursor, "T", " ")
-			cursor = strings.TrimSuffix(cursor, "Z")
-			cursor = strings.TrimSuffix(cursor, "+00:00")
-		}
+		params := parseSessionPageParams(r, 0, 0)
+		limit := params.limit
+		cursor := params.cursor
+		cursorID := params.cursorID
+		cursorSortOrder := params.cursorSortOrder
+		cursorPinned := params.cursorPinned
 
 		var sessions []model.ChatSession
 		var hasMore bool
@@ -374,19 +373,9 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			return
 		}
 		decorateSessionRows(sessions, projectPath)
+		attachWorkflowAgents(sessions, projectPath)
 		totalCount, _ := service.GetSessionCount(projectPath)
-		resp := map[string]interface{}{
-			"sessions":   sessions,
-			"hasMore":    hasMore,
-			"totalCount": totalCount,
-		}
-		if len(sessions) > 0 {
-			cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
-			resp["nextCursor"] = cur
-			resp["nextCursorId"] = id
-			resp["nextCursorPinned"] = pinned
-		}
-		writeJSON(w, http.StatusOK, resp)
+		writeSessionPageResponse(w, sessions, hasMore, &totalCount)
 
 	case http.MethodPost:
 		// Check session count limit before creating (0 = unlimited)
