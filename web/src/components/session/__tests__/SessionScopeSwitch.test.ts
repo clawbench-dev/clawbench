@@ -16,13 +16,12 @@ describe('SessionScopeSwitch', () => {
     expect(wrapper.find('[data-scope="project"]').classes()).toContain('active')
     expect(wrapper.find('[data-scope="project"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.find('[data-scope="global"]').attributes('aria-selected')).toBe('false')
-    expect(wrapper.find('.scope-thumb').classes()).not.toContain('is-global')
   })
 
-  it('moves the thumb when global is selected', () => {
+  it('moves the active state when global is selected', () => {
     const wrapper = mountSwitch('global')
-    expect(wrapper.find('.scope-thumb').classes()).toContain('is-global')
     expect(wrapper.find('[data-scope="global"]').classes()).toContain('active')
+    expect(wrapper.find('[data-scope="project"]').classes()).not.toContain('active')
   })
 
   it('emits update:modelValue when the other scope is clicked', async () => {

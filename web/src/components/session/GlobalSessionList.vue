@@ -457,6 +457,9 @@ async function destroyFromMenu() {
   line-height: 1.6;
   max-width: 24em;
 }
+.global-session-list :deep(.session-row:first-child) {
+  border-top: none;
+}
 .global-session-sentinel { height: 1px; }
 .global-session-loading-more {
   padding: calc(8 * var(--dp));

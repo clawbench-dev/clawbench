@@ -1,10 +1,9 @@
 <template>
   <div class="session-scope-switch" role="tablist" :aria-label="t('session.scopeSwitchLabel')">
-    <span class="scope-thumb" :class="{ 'is-global': modelValue === 'global' }" aria-hidden="true"></span>
     <button
       type="button"
       role="tab"
-      class="scope-option"
+      class="session-scope-tab"
       :class="{ active: modelValue === 'project' }"
       :aria-selected="modelValue === 'project'"
       data-scope="project"
@@ -13,7 +12,7 @@
     <button
       type="button"
       role="tab"
-      class="scope-option"
+      class="session-scope-tab"
       :class="{ active: modelValue === 'global' }"
       :aria-selected="modelValue === 'global'"
       data-scope="global"
@@ -38,50 +37,48 @@ function select(value) {
 </script>
 
 <style scoped>
+/* Restored pre-feature bottom tab bar: full-width equal tabs, top divider,
+   active tab tinted with the accent colour. */
 .session-scope-switch {
-  position: relative;
   display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 100%;
+  border-top: 1px solid var(--border-color, #dee2e6);
+  background: var(--bg-secondary, #fff);
+}
+.session-scope-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
   align-items: center;
-  margin: calc(8 * var(--dp)) calc(10 * var(--dp)) calc(10 * var(--dp));
-  padding: calc(3 * var(--dp));
-  border-radius: calc(10 * var(--dp));
-  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
-  flex-shrink: 0;
-}
-.scope-thumb {
-  position: absolute;
-  top: calc(3 * var(--dp));
-  bottom: calc(3 * var(--dp));
-  left: calc(3 * var(--dp));
-  width: calc(50% - 3 * var(--dp));
-  border-radius: calc(8 * var(--dp));
-  background: var(--bg-primary, #fff);
-  box-shadow: 0 calc(1 * var(--dp)) calc(3 * var(--dp)) rgba(15, 23, 42, .12);
-  transition: transform .18s ease;
-  pointer-events: none;
-}
-.scope-thumb.is-global {
-  transform: translateX(100%);
-}
-.scope-option {
-  position: relative;
-  z-index: 1;
-  flex: 1;
-  height: calc(28 * var(--dp));
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3);
   border: none;
   background: transparent;
-  color: var(--text-secondary, #5b6472);
+  color: var(--text-muted, #999);
   font: inherit;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
-  border-radius: calc(8 * var(--dp));
+  line-height: var(--line-height-snug);
   cursor: pointer;
-  transition: color .18s ease;
+  transition: color var(--duration-base), background var(--duration-base);
 }
-.scope-option.active {
+.session-scope-tab + .session-scope-tab {
+  border-left: 1px solid var(--border-color, #dee2e6);
+}
+.session-scope-tab.active {
   color: var(--accent-color, #0066cc);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 8%, transparent);
 }
-.scope-option:focus-visible {
+@media (hover: hover) {
+  .session-scope-tab:not(.active):hover {
+    color: var(--text-primary, #1a1a1a);
+    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  }
+}
+.session-scope-tab:focus-visible {
   outline: 2px solid var(--accent-color, #0066cc);
   outline-offset: -2px;
 }
