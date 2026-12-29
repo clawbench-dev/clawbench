@@ -237,6 +237,7 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)
 	attachAgentIdentity(sessions, projectPath)
+	attachModelNames(sessions)
 }
 
 // sessionPageCursor builds the keyset cursor for the last row of a page. The
@@ -290,6 +291,7 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	callerProject := middleware.GetProjectFromCookie(r)
 	decorateSessionRows(sessions, callerProject)
+	attachWorkflowAgents(sessions, callerProject)
 	resp := map[string]interface{}{
 		"sessions": sessions,
 		"hasMore":  hasMore,
@@ -1809,6 +1811,83 @@ func agentDisplayIdentity(agentID, projectPath string) (name, avatar string) {
 		avatar = agent.Avatar
 	}
 	return name, avatar
+}
+
+// attachModelNames fills ModelName (the human-readable model label) so a
+// cross-project row whose agent is not in the caller's local agent list still
+// shows the model name instead of a blank/raw id. Sessions with no persisted
+// model show their agent's effective default model.
+func attachModelNames(sessions []model.ChatSession) {
+	for i := range sessions {
+		agent := model.GetAgent(sessions[i].AgentID)
+		id := sessions[i].Model
+		if id == "" && agent != nil {
+			id = agent.DefaultModelID()
+		}
+		if id == "" {
+			continue
+		}
+		name := ""
+		if agent != nil {
+			for _, m := range agent.Models {
+				if m.ID == id && m.Name != "" {
+					name = m.Name
+					break
+				}
+			}
+			if name == "" {
+				for _, m := range agent.SelectableProviderModels() {
+					if m.ID == id && m.Name != "" {
+						name = m.Name
+						break
+					}
+				}
+			}
+		}
+		if name == "" {
+			name = model.ProviderModelName(id)
+		}
+		sessions[i].ModelName = name
+	}
+}
+
+// attachWorkflowAgents fills WorkflowAgents for workflow run sessions so the
+// global list can render the same stacked-agent preview as the project list.
+func attachWorkflowAgents(sessions []model.ChatSession, callerProject string) {
+	ids := make([]string, 0)
+	for i := range sessions {
+		if sessions[i].SessionType == "workflow" || sessions[i].SessionType == "workflow_cron" {
+			ids = append(ids, sessions[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	byID := service.GetWorkflowAgentsForSessions(ids)
+	for i := range sessions {
+		agentIDs := byID[sessions[i].ID]
+		if len(agentIDs) == 0 {
+			continue
+		}
+		members := make([]model.GroupMemberPreview, 0, len(agentIDs))
+		for _, aid := range agentIDs {
+			agent := model.GetAgent(aid)
+			if agent == nil {
+				continue
+			}
+			name, avatar := agentDisplayIdentity(aid, callerProject)
+			members = append(members, model.GroupMemberPreview{
+				ID:      aid,
+				AgentID: aid,
+				Name:    name,
+				Backend: agent.Backend,
+				Avatar:  avatar,
+			})
+		}
+		if len(members) > 0 {
+			sessions[i].WorkflowAgents = members
+		}
+	}
 }
 
 // attachAgentIdentity fills AgentName (and, for rows the caller could not

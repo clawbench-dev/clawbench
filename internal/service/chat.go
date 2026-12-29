@@ -1489,6 +1489,58 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 	return sessions, hasMore, nil
 }
 
+// GetWorkflowAgentsForSessions returns the agent ids used by each workflow run
+// session's latest snapshot, in node order. Used by the global session list to
+// draw the same stacked-agent preview the project list gets from its workflow
+// endpoints. Non-workflow / unknown sessions are absent from the map.
+func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
+	out := map[string][]string{}
+	if len(sessionIDs) == 0 {
+		return out
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",")
+	args := make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		args[i] = id
+	}
+	rows, err := store.ReadDB().Query(
+		"SELECT session_id, snapshot_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC",
+		args...,
+	)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid, snap string
+		if err := rows.Scan(&sid, &snap); err != nil {
+			continue
+		}
+		var parsed struct {
+			Nodes []struct {
+				Type    string `json:"type"`
+				AgentID string `json:"agentId"`
+			} `json:"nodes"`
+		}
+		if err := json.Unmarshal([]byte(snap), &parsed); err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		agents := make([]string, 0, 2)
+		for _, n := range parsed.Nodes {
+			if n.Type != "agent" || n.AgentID == "" || seen[n.AgentID] {
+				continue
+			}
+			seen[n.AgentID] = true
+			agents = append(agents, n.AgentID)
+		}
+		if len(agents) > 0 {
+			out[sid] = agents
+		}
+	}
+	return out
+}
+
 // FilterSessionsByTag narrows an in-memory session slice to those carrying a
 // tag of the given name visible in projectPath. Only used by the unpaginated
 // path (limit <= 0); the paged path pushes the same predicate into SQL.

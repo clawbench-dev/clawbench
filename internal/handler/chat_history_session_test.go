@@ -576,6 +576,59 @@ func TestServeGlobalSessions_PaginatesAcrossProjects(t *testing.T) {
 	assert.False(t, seen[page2.Sessions[0].ID], "second page must not repeat a first-page row")
 }
 
+func TestServeGlobalSessions_AttachesModelNameAndWorkflowAgents(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// A plain session whose stored model is provider-scoped: the display name
+	// must be filled server-side even though the caller's agent list may not
+	// know that model.
+	plainID, err := service.CreateSession(env.ProjectDir, "claude", "Plain", "claude", "p1:deepseek-v4.1-flash", "default", "chat")
+	require.NoError(t, err)
+	// A workflow run session with a snapshot naming two agents.
+	wfID, err := service.CreateSession(env.ProjectDir, "claude", "Workflow", "", "", "default", "workflow")
+	require.NoError(t, err)
+	pid, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT, project_id INTEGER, snapshot_json TEXT, status TEXT, session_id TEXT, started_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id) VALUES (?, ?, ?, ?, 'running', ?)`,
+		"run-1", "wf-1", pid,
+		`{"nodes":[{"id":"n1","type":"agent","agentId":"claude"},{"id":"n2","type":"agent","agentId":"claude"},{"id":"n3","type":"agent","agentId":"codebuddy"}]}`,
+		wfID,
+	)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=50", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+
+	var page struct {
+		Sessions []struct {
+			ID             string `json:"id"`
+			ModelName      string `json:"modelName"`
+			WorkflowAgents []struct {
+				AgentID string `json:"agentId"`
+				Name    string `json:"name"`
+			} `json:"workflowAgents"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	byID := map[string]int{}
+	for i, s := range page.Sessions {
+		byID[s.ID] = i
+	}
+	require.Contains(t, byID, plainID)
+	require.Contains(t, byID, wfID)
+	assert.Equal(t, "deepseek-v4.1-flash", page.Sessions[byID[plainID]].ModelName)
+	agents := page.Sessions[byID[wfID]].WorkflowAgents
+	require.Len(t, agents, 2, "duplicate agent nodes collapse to one entry each")
+	assert.Equal(t, "claude", agents[0].AgentID)
+	assert.Equal(t, "codebuddy", agents[1].AgentID)
+}
+
 // --- ServeForkSession ---
 
 func TestServeForkSession_OK(t *testing.T) {

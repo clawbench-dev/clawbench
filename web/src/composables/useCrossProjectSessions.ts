@@ -45,10 +45,13 @@ export interface CrossProjectSession {
   /** Custom avatar SVG for exactly those unresolvable agents (see agentName). */
   agentAvatar?: string
   model?: string
+  modelName?: string
   /** 'group' for a group-chat session; drives the group row rendering. */
   sessionType?: string
   /** Active-member preview for a group row (see model.GroupMemberPreview). */
   groupMembers?: GroupMemberPreview[]
+  /** Agent stack for a workflow run session, resolved by the server. */
+  workflowAgents?: GroupMemberPreview[]
   running: boolean
   pendingCard: boolean
   unreadCount: number
@@ -110,9 +113,13 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
     agentName: raw.agentName ? String(raw.agentName) : undefined,
     agentAvatar: raw.agentAvatar ? String(raw.agentAvatar) : undefined,
     model: raw.model ? String(raw.model) : undefined,
+    modelName: raw.modelName ? String(raw.modelName) : undefined,
     sessionType: raw.sessionType ? String(raw.sessionType) : undefined,
     groupMembers: Array.isArray(raw.groupMembers)
       ? (raw.groupMembers as GroupMemberPreview[])
+      : undefined,
+    workflowAgents: Array.isArray(raw.workflowAgents)
+      ? (raw.workflowAgents as GroupMemberPreview[])
       : undefined,
     running: !!raw.running,
     pendingCard: !!raw.pendingCard,

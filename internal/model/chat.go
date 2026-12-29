@@ -226,6 +226,11 @@ type ChatSession struct {
 	AgentID     string `json:"agentId,omitempty"`
 	AgentSource string `json:"agentSource,omitempty"`
 	Model       string `json:"model,omitempty"`
+	// ModelName is the display name of Model (provider prefix stripped, agent
+	// model name when resolvable). Filled by the list/overview endpoints so a
+	// cross-project row whose agent is not in the caller's project can still
+	// show a readable model chip.
+	ModelName   string `json:"modelName,omitempty"`
 	SessionType string `json:"sessionType,omitempty"` // "chat" | "scheduled" | "group" | "group_member"
 	// SourceSessionID records where this session was derived from. Three
 	// writers share the column, so it is NOT always a session id:
@@ -270,6 +275,10 @@ type ChatSession struct {
 	// overview endpoints (batch-loaded, never stored on the session row).
 	// Omitted when empty, so a non-group session's payload is unchanged.
 	GroupMembers []GroupMemberPreview `json:"groupMembers,omitempty"`
+	// WorkflowAgents is the agent stack of a workflow run session, resolved
+	// server-side for the global session list (which does not have that
+	// project's workflow endpoints available).
+	WorkflowAgents []GroupMemberPreview `json:"workflowAgents,omitempty"`
 }
 
 // GroupMemberPreview is the wire shape of one active group member in a session

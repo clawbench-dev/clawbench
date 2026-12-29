@@ -35,9 +35,9 @@
             >
               <Network :size="12" />
               <AvatarStack
-                v-if="workflowStackMembers.length"
+                v-if="workflowMembers.length"
                 class="group-member-stack"
-                :members="workflowStackMembers"
+                :members="workflowMembers"
                 size="sm"
                 :max="4"
               />
@@ -77,9 +77,9 @@
               {{ groupModeLabel }}
             </span>
             <span
-              v-if="session.model && session.sessionType !== 'group' && !isWorkflow"
+              v-if="modelDisplay && session.sessionType !== 'group' && !isWorkflow"
               class="session-item-model"
-            >{{ modelLabel }}</span>
+            >{{ modelDisplay }}</span>
           </div>
           <button
             v-if="isAnchor"
@@ -176,6 +176,12 @@ const modelLabel = computed(() => {
   if (!id) return ''
   const model = props.session.agentId ? getAgentModel(props.session.agentId, id) : undefined
   return model?.name || id
+})
+const modelDisplay = computed(() => props.session?.modelName || modelLabel.value)
+
+const workflowMembers = computed(() => {
+  if (props.workflowStackMembers.length > 0) return props.workflowStackMembers
+  return props.session?.workflowAgents || []
 })
 
 const groupMode = computed(() => {
@@ -418,7 +424,7 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   overflow: hidden;
   text-overflow: ellipsis;
   flex-shrink: 1;
-  min-width: 0;
+  min-width: 3em;
 }
 .session-item-workflow-meta {
   display: inline-flex;
