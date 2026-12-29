@@ -818,3 +818,33 @@ describe('BottomSheet open-order stacking', () => {
     expect(_drawerStackSnapshot()).toHaveLength(2)
   })
 })
+
+describe('BottomSheet narrow header taps', () => {
+  it('closes on a plain header tap but ignores clicks on interactive controls', async () => {
+    const wrapper = mount(BottomSheet, {
+      props: { open: true, title: 'Test' },
+      slots: {
+        header: () => h('div', { class: 'hdr-content' }, [
+          h('button', { class: 'hdr-btn' }, 'tap'),
+          h('div', { class: 'hdr-plain' }, 'plain'),
+        ]),
+      },
+      attachTo: document.body,
+    })
+    vi.useFakeTimers()
+    await nextTick()
+    const header = document.body.querySelector('.bs-header') as HTMLElement
+    const btn = document.body.querySelector('.hdr-btn') as HTMLElement
+    const plain = document.body.querySelector('.hdr-plain') as HTMLElement
+    expect(header).toBeTruthy()
+    btn.click()
+    await nextTick()
+    expect(wrapper.emitted('close')).toBeFalsy()
+    plain.click()
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    expect(wrapper.emitted('close')).toBeTruthy()
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+})
