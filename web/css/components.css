@@ -1189,6 +1189,13 @@
   outline-offset: calc(1 * var(--dp));
 }
 
+/* The one action in a row that should stand out (save): accent glyph on the
+   same square. No solid accent block — accent + white text fails contrast in
+   most themes (same rule as ActionBar's `.is-primary`). */
+.icon-btn--primary:not(:disabled) {
+  color: var(--accent-color);
+}
+
 /* Destructive row action: only the hover tint turns red — the resting state
    stays muted, otherwise a list of rows reads as a wall of red. */
 @media (hover: hover) {

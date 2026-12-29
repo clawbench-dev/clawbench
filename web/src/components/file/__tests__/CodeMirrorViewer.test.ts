@@ -104,6 +104,23 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     expect(wrapper.classes()).not.toContain('cm-readonly')
   })
 
+  // The bottom action row is the site-wide inline icon button (`.icon-btn`,
+  // 24dp square, 14px glyph). It used to stack `.editor-btn` on top, whose
+  // 8dp side padding squeezed the glyph inside the 24dp box to ~8px.
+  it('renders bottom actions as shared icon buttons with 14px glyphs', () => {
+    const wrapper = mountViewer({ editable: true, untitled: true })
+    const buttons = wrapper.findAll('.code-editor-actions button')
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const btn of buttons) {
+      expect(btn.classes()).toContain('icon-btn')
+      expect(btn.classes()).not.toContain('editor-btn')
+      const svg = btn.find('svg')
+      expect(svg.exists()).toBe(true)
+      expect(svg.attributes('width')).toBe('14')
+      expect(svg.attributes('height')).toBe('14')
+    }
+  })
+
   // Voice dictation: focus lands on the contenteditable `.cm-content`, so the
   // editor has to be reachable as a voice target through its registration —
   // otherwise F9 silently falls back to the "no field" capsule.
@@ -139,7 +156,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     wrapper.vm.getView().dispatch({ changes: { from: 11, to: 11, insert: 'x' } })
     await nextTick()
     await settle()
-    const saveBtn = wrapper.find('.editor-btn.primary')
+    const saveBtn = wrapper.find('.icon-btn--primary')
     if (!saveBtn.exists()) return // editor host not mounted in this test env; save emit covered elsewhere
     await saveBtn.trigger('click')
     expect(wrapper.emitted('save')?.[0][0]).toBe('const y = 2x')
@@ -189,7 +206,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('emits exitEdit on exit-edit button click', async () => {
     const wrapper = mountViewer({ editable: true })
     await settle()
-    const btns = wrapper.findAll('.editor-btn.icon-btn')
+    const btns = wrapper.findAll('.icon-btn')
     const exitEdit = btns[btns.length - 1]
     await exitEdit.trigger('click')
     expect(wrapper.emitted('exitEdit')).toBeTruthy()
@@ -462,7 +479,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   // ── Exit confirmation when dirty ──
   async function clickExit(wrapper: ReturnType<typeof mountViewer>) {
-    const btns = wrapper.findAll('.editor-btn.icon-btn')
+    const btns = wrapper.findAll('.icon-btn')
     await btns[btns.length - 1].trigger('click')
     await settle()
   }

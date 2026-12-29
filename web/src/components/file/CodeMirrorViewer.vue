@@ -16,19 +16,19 @@
       <span class="code-editor-status">
         <span class="dirty-dot" v-if="dirty"></span>
       </span>
-      <button class="editor-btn icon-btn" :disabled="!canUndo || saving" @mousedown.prevent @click="handleUndo" :title="t('file.editor.undo')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M3 10h13a4 4 0 0 1 0 8H9"/><path d="M3 10l5-5M3 10l5 5"/></svg>
+      <button class="icon-btn" :disabled="!canUndo || saving" @mousedown.prevent @click="handleUndo" :title="t('file.editor.undo')">
+        <Undo2 :size="14" />
       </button>
-      <button class="editor-btn icon-btn" :disabled="!canRedo || saving" @mousedown.prevent @click="handleRedo" :title="t('file.editor.redo')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M21 10H8a4 4 0 0 0 0 8h7"/><path d="M21 10l-5-5M21 10l-5 5"/></svg>
+      <button class="icon-btn" :disabled="!canRedo || saving" @mousedown.prevent @click="handleRedo" :title="t('file.editor.redo')">
+        <Redo2 :size="14" />
       </button>
       <!-- Untitled buffers always offer Save: an empty (or reverted) new file has
            nothing dirty to detect, yet still needs its first save to be named. -->
-      <button v-if="dirty || untitled" class="editor-btn icon-btn primary" :disabled="saving" @mousedown.prevent @click="emit('save', getValue())" :title="t('file.editor.save')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+      <button v-if="dirty || untitled" class="icon-btn icon-btn--primary" :disabled="saving" @mousedown.prevent @click="emit('save', getValue())" :title="t('file.editor.save')">
+        <Save :size="14" />
       </button>
-      <button class="editor-btn icon-btn" @mousedown.prevent @click="handleExit" :title="t('file.editor.exitEdit')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      <button class="icon-btn" @mousedown.prevent @click="handleExit" :title="t('file.editor.exitEdit')">
+        <X :size="14" />
       </button>
     </div>
   </div>
@@ -37,6 +37,7 @@
 <script setup>
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Redo2, Save, Undo2, X } from 'lucide-vue-next'
 import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state'
 import { EditorView, lineNumbers, Decoration, gutter, GutterMarker, keymap } from '@codemirror/view'
 import { defaultKeymap, historyKeymap, history, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
@@ -990,7 +991,7 @@ defineExpose({ getValue, scrollToLine, getView: () => view.value, handleExit, is
 .code-editor-actions {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-2);
     justify-content: flex-end;
     padding: var(--space-3) var(--space-6);
     border-top: 1px solid var(--border-color);
@@ -1010,29 +1011,7 @@ defineExpose({ getValue, scrollToLine, getView: () => view.value, handleExit, is
     flex-shrink: 0;
     transition: opacity var(--duration-slow);
 }
-.editor-btn.icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(5 * var(--dp)) var(--space-4);
-    line-height: 1;
-}
-.editor-btn {
-    padding: calc(5 * var(--dp)) calc(14 * var(--dp));
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-    cursor: pointer;
-}
-@media (hover: hover) {
-  .editor-btn:hover { border-color: var(--accent-color); color: var(--accent-color); }
-  .editor-btn.primary:hover { filter: brightness(1.1); }
-}
-.editor-btn.primary { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
-.editor-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; pointer-events: none; }
+
 </style>
 
 <style>
