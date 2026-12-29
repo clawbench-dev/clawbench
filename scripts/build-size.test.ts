@@ -283,6 +283,14 @@ describe('Build output verification (Issue #328)', () => {
             //     package-lock.json untouched; growth is the eagerly bundled
             //     i18n pair plus entry-chunk source. Budget raised to measured
             //     + the same ~40KB headroom.
+            //
+            //   - 2026-12-29 re-measured at 4,799,066 (+155,795 over the 12-27
+            //     number): the 12-28 main batch (workflow canvas vertical layout,
+            //     nav back-surface rework, todo panel layout, webhook trigger,
+            //     read-only chat shell). Preload set unchanged (same 9 files),
+            //     no new dependency; growth is the eagerly bundled zh/en i18n
+            //     pair plus entry-chunk source. Budget raised to measured + the
+            //     same ~40KB headroom.
             //   - 2026-12-23 re-measured at 4,571,177 (+74,615 over the 12-22
             //     number): the workflow branch merged into main right before
             //     the 12-22 measurement (workflow panel registration, workflow
@@ -320,7 +328,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_684_000
+            const firstScreenThreshold = 4_840_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)
