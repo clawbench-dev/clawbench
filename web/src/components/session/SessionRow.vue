@@ -14,6 +14,18 @@
               class="session-fork-gen"
               :title="t('session.forkGenerationTitle', { n: depth })"
             >{{ t('session.forkGeneration', { n: depth }) }}</span>
+            <!-- Project tag: only the global view passes showProjectTag; the
+                 project view hides it, so both views share this one row. It
+                 sits at the right end of the title line. -->
+            <span
+              v-if="showProjectTag"
+              class="session-item-project"
+              :style="projectStyle"
+              :title="session.projectPath || ''"
+            >
+              <Folder :size="11" />
+              {{ projectLabel }}
+            </span>
           </div>
           <div class="session-item-meta">
             <span class="session-item-time">{{ formatRelativeTime(session.updatedAt) }}</span>
@@ -69,17 +81,6 @@
               class="session-item-model"
             >{{ modelLabel }}</span>
           </div>
-          <!-- Project tag: only the global view passes showProjectTag; the
-               project view hides it, so both views share this one row. -->
-          <span
-            v-if="showProjectTag"
-            class="session-item-project"
-            :style="projectStyle"
-            :title="session.projectPath || ''"
-          >
-            <Folder :size="11" />
-            {{ projectLabel }}
-          </span>
           <button
             v-if="isAnchor"
             class="session-fork-toggle"
@@ -450,11 +451,11 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
 }
 .session-item-project {
   display: inline-flex;
-  align-self: flex-start;
+  flex-shrink: 1;
+  min-width: 0;
   align-items: center;
   gap: calc(4 * var(--dp));
-  width: fit-content;
-  max-width: 100%;
+  max-width: 45%;
   padding: calc(1 * var(--dp)) calc(6 * var(--dp)) calc(1 * var(--dp)) calc(5 * var(--dp));
   border-radius: var(--radius-xs, 5px);
   border: 1px solid transparent;

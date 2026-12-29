@@ -145,16 +145,19 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
-  it('appends the path to project tags when two projects share a directory name', () => {
+  it('shows only the project name and colours same-named projects by full path', () => {
     const wrapper = mountList({
       sessions: [
         row({ id: 's1', projectPath: '/work/one/app', projectName: 'app', projectDisplayPath: '~/work/one/app' }),
         row({ id: 's2', projectPath: '/work/two/app', projectName: 'app', projectDisplayPath: '~/work/two/app' }),
       ],
     })
-    const tags = wrapper.findAll('.session-item-project').map(el => el.text())
-    expect(tags[0]).toContain('app · ~/work/one/app')
-    expect(tags[1]).toContain('app · ~/work/two/app')
+    const tags = wrapper.findAll('.session-item-project')
+    expect(tags[0].text()).toContain('app')
+    expect(tags[0].text()).not.toContain('~/work')
+    expect(tags[1].text()).toContain('app')
+    expect(tags[1].text()).not.toContain('~/work')
+    expect(tags[0].attributes('style')).not.toBe(tags[1].attributes('style'))
     wrapper.unmount()
   })
 

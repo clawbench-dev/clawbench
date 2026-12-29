@@ -143,7 +143,7 @@ import { toFixedCSS } from '@/composables/useSettingsConfig'
 import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
-import { projectTagStyle, projectTagLabels } from '@/utils/projectTag'
+import { projectTagStyle } from '@/utils/projectTag'
 
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
@@ -177,11 +177,9 @@ function sessionStatus(session) {
   return ''
 }
 
-// Duplicate-basename projects get their abbreviated path appended; colours are
-// deterministic per project path.
-const projectLabels = computed(() => projectTagLabels(props.sessions))
+// Colour is deterministic per project full path; the tag shows only the name.
 function projectLabel(session) {
-  return projectLabels.value.get(session.projectPath) || session.projectName || session.projectPath || ''
+  return session.projectName || session.projectPath || ''
 }
 function projectStyle(session) {
   return projectTagStyle(session.projectPath || '')

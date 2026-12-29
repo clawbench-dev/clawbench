@@ -1,11 +1,10 @@
 /**
  * Deterministic colour + label for a project tag in the global session list.
  *
- * The colour comes from a fixed palette keyed by a hash of the project path, so
- * the same project keeps the same colour across sessions/refreshes while two
- * different projects read as distinct colours. Projects whose basename collides
- * with another project's get their abbreviated path appended to the label so
- * the tag is still unambiguous.
+ * The colour comes from a fixed palette keyed by a hash of the project's full
+ * path, so the same project keeps the same colour across sessions/refreshes
+ * while two different projects read as distinct colours (even when their
+ * directory names match). The tag itself shows only the directory name.
  */
 const PROJECT_PALETTE = [
   '#2563eb',
@@ -36,28 +35,4 @@ export function projectTagStyle(path: string): Record<string, string> {
     background: `${color}1f`,
     borderColor: `${color}47`,
   }
-}
-
-/**
- * Labels for project tags: `name` normally, or `name · ~/path` when another
- * project shares the same basename. Returns a map keyed by project path.
- */
-export function projectTagLabels(sessions: Array<{ projectPath?: string; projectName?: string; projectDisplayPath?: string }>): Map<string, string> {
-  const pathsByName = new Map<string, Set<string>>()
-  for (const s of sessions) {
-    if (!s.projectPath || !s.projectName) continue
-    let set = pathsByName.get(s.projectName)
-    if (!set) { set = new Set(); pathsByName.set(s.projectName, set) }
-    set.add(s.projectPath)
-  }
-  const labels = new Map<string, string>()
-  for (const s of sessions) {
-    if (!s.projectPath) continue
-    const dup = (pathsByName.get(s.projectName || '')?.size || 0) > 1
-    labels.set(
-      s.projectPath,
-      dup && s.projectDisplayPath ? `${s.projectName} · ${s.projectDisplayPath}` : (s.projectName || s.projectPath),
-    )
-  }
-  return labels
 }
