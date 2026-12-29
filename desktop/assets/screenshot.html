@@ -2584,6 +2584,25 @@
 
         bar.querySelector('[data-action="undo"]').addEventListener('click', undo)
 
+        /** Delete the picked element. Unlike undo this removes the one the user
+            clicked, not the last one added. */
+        function deleteSelected() {
+          // Same reason as undo(): splicing while a gesture holds drag.index
+          // would re-point it at a different element.
+          if (drag) return
+          const a = annotations[selectedIndex]
+          if (!a) return
+          annotations.splice(selectedIndex, 1)
+          selectedIndex = -1
+          // Removing a numbered badge gives its number back to the next click,
+          // the same way undo() does.
+          syncNextNumber()
+          if (hoverIndex >= annotations.length) hoverIndex = -1
+          updateElBox()
+          updateHoverBox()
+          drawInk()
+        }
+
         // ── export and host actions ──────────────────────────────────────────
 
         function exportDataUrl() {
@@ -2734,6 +2753,14 @@
           if (mod && e.key.toLowerCase() === 'z') {
             e.preventDefault()
             undo()
+            return
+          }
+          // Delete / Backspace removes the picked element (the dashed box the
+          // click selected), not the most recently added one — that is undo.
+          if (e.key === 'Delete' || e.key === 'Backspace') {
+            if (selectedIndex === -1) return
+            e.preventDefault()
+            deleteSelected()
             return
           }
           if (mod && e.key.toLowerCase() === 'a') {

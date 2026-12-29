@@ -426,6 +426,18 @@ describe('screenshot picker document', () => {
     expect(fn![0]).toContain('if (drag || annotations.length === 0) return')
   })
 
+  it('deletes the picked element on Delete / Backspace', () => {
+    // Undo removes the last element added; the picked one (dashed box) is what
+    // Delete removes, and it must not fire in the middle of a gesture.
+    const fn = /function deleteSelected\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing deleteSelected').toBeTruthy()
+    expect(fn![0]).toContain('if (drag) return')
+    expect(fn![0]).toContain('annotations.splice(selectedIndex, 1)')
+    expect(fn![0]).toContain('syncNextNumber()')
+    expect(html).toContain("e.key === 'Delete' || e.key === 'Backspace'")
+    expect(html).toContain('deleteSelected()')
+  })
+
   it('returns from the wheel branch after changing an element', () => {
     // Without the return the wheel would change the element AND the brush.
     const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
