@@ -9,11 +9,13 @@ import en from '@/i18n/locales/en'
 let tlsStatus: Record<string, unknown> = {}
 let enterpriseEnabled = false
 let secretNames: string[] = []
+let configCenterStatus: Record<string, unknown> = {}
 
 const apiGet = vi.fn(async (url: string) => {
   if (url === '/api/config/tls') return tlsStatus
   if (url === '/api/auth/enterprise/config') return { enabled: enterpriseEnabled }
   if (url === '/api/secrets') return { secrets: secretNames.map(name => ({ name })) }
+  if (url === '/api/config-center') return configCenterStatus
   return {}
 })
 
@@ -83,22 +85,24 @@ describe('SecuritySetting', () => {
     tlsStatus = { active: true, selfSigned: true }
     enterpriseEnabled = true
     secretNames = ['OPENAI_API_KEY', 'DB_PASSWORD']
+    configCenterStatus = { url: 'https://center.example', last_version: 7, last_error: '' }
     serverConfig.value = { password_auto_generated: true }
     forgetTrustedCerts.mockResolvedValue(1)
     dialogConfirm.mockResolvedValue(true)
     nativeHolder.value = undefined
   })
 
-  it('lists the five security rows in order', async () => {
+  it('lists the six security rows in order', async () => {
     const wrapper = mountPage()
     await flushPromises()
     const actions = wrapper.findAll('.security-setting__row')
       .map(r => r.attributes('data-action'))
     // 已信任的证书 is only there when the shell can forget certificates, so the
-    // browser (this default) sees four rows.
+    // browser (this default) sees five rows.
     expect(actions).toEqual([
       'security-change-password',
       'security-enterprise-login',
+      'security-config-center',
       'security-secrets',
       'security-tls',
     ])
@@ -112,7 +116,7 @@ describe('SecuritySetting', () => {
     const card = wrapper.find('.settings-card')
     expect(card.exists()).toBe(true)
     expect(card.find('.settings-card__header').text()).toBe('Security')
-    expect(card.findAll('.security-setting__row').length).toBe(4)
+    expect(card.findAll('.security-setting__row').length).toBe(5)
   })
 
   it('states each capability current state on its row', async () => {
@@ -171,6 +175,16 @@ describe('SecuritySetting', () => {
     await flushPromises()
     await row(wrapper, 'security-enterprise-login').trigger('click')
     expect(wrapper.findComponent({ name: 'EnterpriseLoginDrawer' }).props('open')).toBe(true)
+  })
+
+  it('shows the config center url and version on its row and opens the drawer', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(row(wrapper, 'security-config-center').text()).toContain('https://center.example · v7')
+    expect(wrapper.findComponent({ name: 'ConfigCenterDrawer' }).props('open')).toBe(false)
+
+    await row(wrapper, 'security-config-center').trigger('click')
+    expect(wrapper.findComponent({ name: 'ConfigCenterDrawer' }).props('open')).toBe(true)
   })
 
   it('opens the credentials drawer from its row', async () => {
