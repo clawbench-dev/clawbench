@@ -2084,6 +2084,7 @@ export default {
     typeAll: 'All',
     typeChat: 'Chat',
     typeGroup: 'Group',
+    typeWorkflow: 'Workflow',
     typeTask: 'Task',
     sortLabel: 'Sort',
     sortRelevance: 'Relevance',

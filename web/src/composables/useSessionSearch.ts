@@ -56,6 +56,22 @@ export interface SessionSearchResult {
    * and task sessions.
    */
   group_speakers?: Record<string, string>
+  /**
+   * The run + node execution a workflow NODE session (session_type =
+   * 'workflow_node') belongs to. A node session is hidden and cannot be opened
+   * as a plain chat, so the drawer jumps to this run and opens that node's view
+   * instead. Absent for every other session type.
+   */
+  workflow_target?: WorkflowNodeTarget
+}
+
+/** The run/node a workflow NODE session belongs to (see SessionSearchResult). */
+export interface WorkflowNodeTarget {
+  run_session_id: string
+  node_id: string
+  node_name?: string
+  exec_id?: string
+  run_archived?: boolean
 }
 
 /** A compact preview of one active group member (see model.GroupMemberPreview). */
@@ -87,9 +103,11 @@ export type SessionTimeRange = 'all' | 'today' | '7d' | '30d' | 'custom'
 // drawer tags them so hits from different projects can be told apart).
 export type SessionSearchScope = 'project' | 'all'
 // 'task' is the user-facing name for sessions stored as session_type='scheduled'
-// (one per task execution); 'group' is an AI group chat. The three concrete
-// types are mutually exclusive — 'chat' is a 1:1 conversation only.
-export type SessionTypeFilter = 'all' | 'chat' | 'group' | 'task'
+// (one per task execution); 'group' is an AI group chat; 'workflow' is a
+// workflow NODE session (stored as 'workflow_node' — one node execution's own
+// conversation, where a workflow actually talks). The concrete types are
+// mutually exclusive — 'chat' is a 1:1 conversation only.
+export type SessionTypeFilter = 'all' | 'chat' | 'group' | 'task' | 'workflow'
 
 // formatLocalDate renders a Date as "YYYY-MM-DD" in local time. Using
 // toISOString() here would shift the day for users east/west of UTC, so the

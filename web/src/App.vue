@@ -2342,6 +2342,7 @@ import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
 import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
 import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
 import { requestNewWorkflow, requestOpenSnapshot, requestOpenWorkflow } from '@/components/workflow/newRequest'
+import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -3532,6 +3533,27 @@ function handleOpenFromSearch(session: SessionSearchResult, messageId?: number) 
   // list while the jump happens in the chat panel behind it.
   if (session.session_id === sessionIdentity.currentSessionId.value) {
     sessionIdentity.sessionDrawer.close()
+    return
+  }
+  // 工作流节点会话（隐藏行，session_type='workflow_node'）：它不是普通会话，
+  // 切过去会被当成单聊（看不见节点视图，历史也是空的）。它属于某条运行里的
+  // 某次节点执行，所以改成：打开那条运行会话 + 请聊天面板进那个节点的视图。
+  // 命中消息的跳转已在上面按节点会话 id 挂好，节点视图打开后消费。
+  if (session.session_type === 'workflow_node' && session.workflow_target?.run_session_id) {
+    const target = session.workflow_target
+    requestOpenWorkflowNode({
+      sessionId: target.run_session_id,
+      nodeId: target.node_id,
+      name: target.node_name || target.node_id,
+      execId: target.exec_id || '',
+    })
+    if (target.run_archived) {
+      sessionIdentity.switchSession(target.run_session_id, undefined, { includeArchived: true })
+      sessionIdentity.sessionDrawer.close()
+      switchTab('chat')
+      return
+    }
+    handleSessionSelect(target.run_session_id, session.backend, session.project_path || undefined)
     return
   }
   // 归档会话：进只读壳（GET /api/ai/chat?include_archived=1），不恢复、不占

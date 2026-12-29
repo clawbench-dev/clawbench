@@ -33,6 +33,7 @@ vi.mock('vue-i18n', () => ({
       'sessionSearch.typeAll': 'All',
       'sessionSearch.typeChat': 'Chat',
       'sessionSearch.typeGroup': 'Group',
+      'sessionSearch.typeWorkflow': 'Workflow',
       'sessionSearch.typeTask': 'Task',
       'group.hostMode': 'Host mode',
       'group.freeMode': 'Free mode',
@@ -927,20 +928,20 @@ describe('SessionSearchDrawer', () => {
   })
 
   // ── Session type filter ──
-  it('opens the type dropdown and lists the four options', async () => {
+  it('opens the type dropdown and lists the five options', async () => {
     const wrapper = mountDrawer()
     await wrapper.findAll('.filter-dropdown-btn')[4].trigger('click')
     const items = wrapper.findAll('.filter-menu-item')
-    expect(items.map(i => i.text())).toEqual(['All', 'Chat', 'Group', 'Task'])
+    expect(items.map(i => i.text())).toEqual(['All', 'Chat', 'Group', 'Workflow', 'Task'])
   })
 
   it('applies the type filter via the dropdown', async () => {
     mockSearchState.mockReturnValue(createState({ query: 'test' }))
     const wrapper = mountDrawer()
 
-    // Type options are All / Chat / Group / Task, so Task is the 4th item.
+    // Type options are All / Chat / Group / Workflow / Task, so Task is the 5th item.
     await wrapper.findAll('.filter-dropdown-btn')[4].trigger('click')
-    await wrapper.findAll('.filter-menu-item')[3].trigger('click')
+    await wrapper.findAll('.filter-menu-item')[4].trigger('click')
     expect(mockSetFilters).toHaveBeenCalledWith({ type: 'task' })
   })
 
@@ -949,9 +950,29 @@ describe('SessionSearchDrawer', () => {
     const wrapper = mountDrawer()
 
     await wrapper.findAll('.filter-dropdown-btn')[4].trigger('click')
-    // Group sits between Chat and Task.
+    // Group sits between Chat and Workflow.
     await wrapper.findAll('.filter-menu-item')[2].trigger('click')
     expect(mockSetFilters).toHaveBeenCalledWith({ type: 'group' })
+  })
+
+  it('offers a dedicated Workflow type option and applies it', async () => {
+    mockSearchState.mockReturnValue(createState({ query: 'test' }))
+    const wrapper = mountDrawer()
+
+    await wrapper.findAll('.filter-dropdown-btn')[4].trigger('click')
+    // Workflow sits between Group and Task.
+    await wrapper.findAll('.filter-menu-item')[3].trigger('click')
+    expect(mockSetFilters).toHaveBeenCalledWith({ type: 'workflow' })
+  })
+
+  it('labels a workflow node session "Workflow" with its own badge class', () => {
+    const nodeResult = { ...sampleResult, session_id: 's4', session_type: 'workflow_node' }
+    mockSearchState.mockReturnValue(createState({ query: 'test', results: [nodeResult] }))
+    const wrapper = mountDrawer()
+
+    const badge = wrapper.find('.session-search-item-type')
+    expect(badge.text()).toBe('Workflow')
+    expect(badge.classes()).toContain('session-search-item-type-workflow_node')
   })
 
   it('does not re-apply the type filter when choosing the already-active option', async () => {

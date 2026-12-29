@@ -215,3 +215,56 @@ describe('cross-project search jump wiring', () => {
     expect(drawer).toContain('projectTagStyle(session.project_path')
   })
 })
+
+/**
+ * Workflow node sessions in session search.
+ *
+ * A node session (session_type = 'workflow_node') is a hidden row and cannot be
+ * opened as a plain chat. A hit on one must open its RUN session and ask the
+ * chat panel to enter that node's view (requestOpenWorkflowNode), and the
+ * pending message jump must be matched against the NODE session id once the
+ * node view is on screen.
+ */
+describe('workflow node session search jump wiring', () => {
+  const app = readWebFile('src/App.vue')
+  const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+  const drawer = readWebFile('src/components/session/SessionSearchDrawer.vue')
+  const search = readWebFile('src/composables/useSessionSearch.ts')
+
+  function openFromSearchBody(): string {
+    const start = app.indexOf('function handleOpenFromSearch')
+    expect(start).toBeGreaterThan(-1)
+    return app.slice(start, app.indexOf('\n}', start) + 2)
+  }
+
+  it('App routes a workflow_node hit to its run session and requests the node view', () => {
+    const body = openFromSearchBody()
+    expect(body).toContain("session.session_type === 'workflow_node'")
+    expect(body).toContain('requestOpenWorkflowNode({')
+    expect(body).toContain('run_session_id')
+    // The run is opened through the ordinary session select path.
+    expect(body).toContain('handleSessionSelect(target.run_session_id')
+  })
+
+  it('App imports requestOpenWorkflowNode', () => {
+    expect(app).toContain("import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'")
+  })
+
+  it('the panel matches a pending jump against the node session id in the node view', () => {
+    expect(panel).toContain('nodeViewActive.value')
+    expect(panel).toContain('workflowNode.value?.sessionId')
+    const consume = panel.indexOf('consumePendingMessageNavigation()')
+    expect(consume).toBeGreaterThan(-1)
+    const watchStart = panel.lastIndexOf('watch(', consume)
+    const deps = panel.slice(watchStart, panel.indexOf('],', watchStart))
+    expect(deps).toContain('visibleMessages.value.length')
+  })
+
+  it('the search composable and drawer carry the workflow type and target', () => {
+    expect(search).toContain("| 'workflow'")
+    expect(search).toContain('workflow_target?: WorkflowNodeTarget')
+    expect(drawer).toContain("sessionTypeLabel")
+    expect(drawer).toContain("sessionType === 'workflow_node'")
+    expect(drawer).toContain("sessionSearch.typeWorkflow")
+  })
+})

@@ -183,7 +183,7 @@
         :show="openMenu === 'type'"
         :target-element="typeTriggerRef"
         :max-width="150"
-        :menu-items-count="4"
+        :menu-items-count="5"
         anchor="right"
         @update:show="(v: boolean) => { if (!v) openMenu = null }"
       >
@@ -466,6 +466,7 @@ const typeOptions = computed(() => [
   { value: 'all' as SessionTypeFilter, label: t('sessionSearch.typeAll') },
   { value: 'chat' as SessionTypeFilter, label: t('sessionSearch.typeChat') },
   { value: 'group' as SessionTypeFilter, label: t('sessionSearch.typeGroup') },
+  { value: 'workflow' as SessionTypeFilter, label: t('sessionSearch.typeWorkflow') },
   { value: 'task' as SessionTypeFilter, label: t('sessionSearch.typeTask') },
 ])
 
@@ -519,11 +520,14 @@ function chooseScope(scope: SessionSearchScope) {
 }
 
 // sessionTypeLabel renders the badge text for a stored session_type.
-// 'scheduled' is the DB value for a task execution, 'group' for a group chat;
-// anything else (including the schema-default empty string) is a 1:1 chat.
+// 'scheduled' is the DB value for a task execution, 'group' for a group chat,
+// 'workflow_node' for a workflow node execution (stored as its own hidden
+// session row); anything else (including the schema-default empty string) is a
+// 1:1 chat.
 function sessionTypeLabel(sessionType: string): string {
   if (sessionType === 'scheduled') return t('sessionSearch.typeTask')
   if (sessionType === 'group') return t('sessionSearch.typeGroup')
+  if (sessionType === 'workflow_node') return t('sessionSearch.typeWorkflow')
   return t('sessionSearch.typeChat')
 }
 
@@ -1182,6 +1186,13 @@ defineExpose({ focusSearchInput })
   color: var(--color-purple);
 }
 
+/* Workflow node sessions: green so they read apart from chat (neutral),
+   group (purple) and task (orange). */
+.session-search-item-type-workflow_node {
+  background: color-mix(in srgb, var(--color-green) 12%, transparent);
+  color: var(--color-green);
+}
+
 .session-search-item-chunks {
   font-size: var(--font-size-2xs);
 }
@@ -1333,6 +1344,11 @@ defineExpose({ focusSearchInput })
 .detail-meta-type-group {
   background: color-mix(in srgb, var(--color-purple) 12%, transparent);
   color: var(--color-purple);
+}
+
+.detail-meta-type-workflow_node {
+  background: color-mix(in srgb, var(--color-green) 12%, transparent);
+  color: var(--color-green);
 }
 
 .detail-meta-time {

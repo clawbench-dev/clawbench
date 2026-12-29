@@ -12554,11 +12554,14 @@ paths:
                   description: 归档筛选（字符串，非布尔）。默认 `all`。
                 session_type:
                   type: string
-                  enum: [all, chat, group, task]
+                  enum: [all, chat, group, workflow, task]
                   description: |
                     会话类型筛选。`task` 对应库中的 `scheduled`（计划任务单次执行），
-                    `chat` 为 1:1 对话，`group` 为群聊。三类互斥：`chat` 不含群聊。
-                    默认 `all`（返回 `chat` + `group`，不含隐藏成员行与任务执行）。
+                    `chat` 为 1:1 对话，`group` 为群聊，`workflow` 为工作流**节点会话**
+                    （库中的 `workflow_node`，一次节点执行自己的对话，工作流真正说话的地方）。
+                    具体类型互斥：`chat` 不含群聊；`workflow` 只列节点会话，不含运行会话
+                    （运行会话只是聚合时间线，没有节点发言）。
+                    默认 `all`（返回 `chat` + `group` + 运行会话 + 节点会话，不含隐藏成员行与任务执行）。
                     浏览态一次只列出一类。
                 sort:
                   type: string
@@ -12585,6 +12588,9 @@ paths:
             `group_speakers`（成员行 id → 显示名，**含已禁用成员**，供详情把
             chunk 的 `agent_id` 归属到具体发言人）；1:1 与任务会话不含这两项。
             每条命中分块带 `agent_id`（发言人成员行 id，1:1 会话为空）。
+            工作流节点会话（`session_type = 'workflow_node'`）另带 `workflow_target`
+            （所属运行会话 id、节点 id 与名字、那次执行 id），供抽屉跳到那条运行的
+            节点视图——节点会话是隐藏行，不能当普通单聊打开。
 
   /api/rag/session-first-message:
     get:

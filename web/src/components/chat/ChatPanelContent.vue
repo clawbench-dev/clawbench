@@ -4162,12 +4162,20 @@ watch(
         () => identity.currentSessionId.value,
         () => messages.value.length,
         () => session.switching.value,
+        () => (nodeViewActive.value ? (workflowNode.value?.sessionId || '') : ''),
+        () => visibleMessages.value.length,
         pendingMessageNavigation,
     ],
     ([sid]) => {
+        // 节点视图里当前看的是那条节点会话（隐藏行），不是运行会话：搜索命中
+        // 节点会话里的消息时，pending 里挂的是节点会话 id，只有按它匹配才跳得
+        // 过去。不在节点视图时退回运行会话 id（普通会话的路径不变）。
+        const effectiveSid = nodeViewActive.value
+            ? (workflowNode.value?.sessionId || '')
+            : sid
         const decision = decidePendingNavigation(
             pendingMessageNavigation.value,
-            sid,
+            effectiveSid,
             session.switching.value,
         )
         // Only the session identity gates consumption — the target message may

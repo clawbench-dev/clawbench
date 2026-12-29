@@ -2107,6 +2107,7 @@ export default {
     typeAll: '全部',
     typeChat: '对话',
     typeGroup: '群聊',
+    typeWorkflow: '工作流',
     typeTask: '任务',
     sortLabel: '排序',
     sortRelevance: '相关性',

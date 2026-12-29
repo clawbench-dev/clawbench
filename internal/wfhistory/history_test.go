@@ -181,3 +181,39 @@ func TestLastNodeSession(t *testing.T) {
 	assert.Equal(t, "", wfhistory.LastNodeSession(""))
 	assert.Equal(t, "", wfhistory.LastNodeSession("no-such-run-session"))
 }
+
+// NodeTargets 是会话搜索命中节点会话时用来跳转的归属信息：运行会话 id、
+// 节点、那次执行。同一条会话对应多条执行记录时取最新那次。
+func TestNodeTargets(t *testing.T) {
+	setupDB(t)
+
+	runSid := helperCreateSessionWithType(t, "workflow")
+	nodeOld := helperCreateSessionWithType(t, "workflow_node")
+	nodeNew := helperCreateSessionWithType(t, "workflow_node")
+	orphan := helperCreateSessionWithType(t, "workflow_node")
+
+	_, err := store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id)
+		 VALUES ('wfr-nt', 'wf-1', '{}', 'succeeded', ?)`, runSid)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id, started_at)
+		 VALUES ('wfn-old', 'wfr-nt', 'n1', '甲', 'succeeded', ?, '2026-01-01 09:00:00')`, nodeOld)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id, started_at)
+		 VALUES ('wfn-new', 'wfr-nt', 'n1', '甲', 'succeeded', ?, '2026-01-01 10:00:00')`, nodeNew)
+	require.NoError(t, err)
+
+	got := wfhistory.NodeTargets([]string{nodeOld, nodeNew, orphan})
+	require.Contains(t, got, nodeOld)
+	require.Contains(t, got, nodeNew)
+	assert.Equal(t, runSid, got[nodeNew].RunSessionID)
+	assert.Equal(t, "n1", got[nodeNew].NodeID)
+	assert.Equal(t, "甲", got[nodeNew].NodeName)
+	assert.Equal(t, "wfn-new", got[nodeNew].ExecID)
+	assert.False(t, got[nodeNew].RunArchived)
+	// 没登记在任何运行里的节点会话不出现在结果里。
+	assert.NotContains(t, got, orphan)
+	assert.Empty(t, wfhistory.NodeTargets(nil))
+}

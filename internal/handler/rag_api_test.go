@@ -16,6 +16,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/cardsettle"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -1075,6 +1076,105 @@ func TestServeRAGSessionSearch_BrowseGroupTypeFilter(t *testing.T) {
 	require.Len(t, group.Sessions, 1)
 	assert.Equal(t, "grp", group.Sessions[0].SessionID)
 	assert.Equal(t, "group", group.Sessions[0].SessionType)
+}
+
+// TestServeRAGSessionSearch_WorkflowNodeTypeFilter covers the "workflow" type
+// filter: it selects ONLY workflow NODE sessions (stored as workflow_node —
+// one node execution's own conversation), and "all" includes them too so a
+// plain search finds workflow content. The run session itself carries no node
+// speech and is never listed by the "workflow" filter.
+func TestServeRAGSessionSearch_WorkflowNodeTypeFilter(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	insertSession(t, env.ProjectDir, "conv", "Conversation", "2024-01-01 10:00:00", false, "")
+	insertSession(t, env.ProjectDir, "run", "Workflow run", "2024-02-01 10:00:00", false, "workflow")
+	insertSession(t, env.ProjectDir, "node", "流程 · 步骤", "2024-03-01 10:00:00", false, "workflow_node")
+
+	type resp struct {
+		Sessions []struct {
+			SessionID      string `json:"session_id"`
+			SessionType    string `json:"session_type"`
+			WorkflowTarget *struct {
+				RunSessionID string `json:"run_session_id"`
+				NodeID       string `json:"node_id"`
+				NodeName     string `json:"node_name"`
+				ExecID       string `json:"exec_id"`
+			} `json:"workflow_target"`
+		} `json:"sessions"`
+	}
+
+	// "workflow" → the node session only.
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "workflow"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var wf resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &wf))
+	require.Len(t, wf.Sessions, 1)
+	assert.Equal(t, "node", wf.Sessions[0].SessionID)
+	assert.Equal(t, "workflow_node", wf.Sessions[0].SessionType)
+
+	// "all" → visible sessions (chat + workflow run) plus the node session.
+	req = newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "all"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var all resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
+	ids := make([]string, 0, len(all.Sessions))
+	for _, s := range all.Sessions {
+		ids = append(ids, s.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"conv", "run", "node"}, ids)
+}
+
+// TestServeRAGSessionSearch_WorkflowTargetEnriched covers the handler-side
+// target lookup: a workflow NODE session result carries the run + node it
+// belongs to, so the drawer can jump to that run's node view instead of
+// opening the hidden session as a plain chat.
+func TestServeRAGSessionSearch_WorkflowTargetEnriched(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	insertSession(t, env.ProjectDir, "run", "Workflow run", "2024-02-01 10:00:00", false, "workflow")
+	insertSession(t, env.ProjectDir, "node", "流程 · 步骤", "2024-03-01 10:00:00", false, "workflow_node")
+	_, err := store.WriteExec(dbschema.WorkflowRunsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunNodesDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id) VALUES (?, ?, ?, ?, ?)`,
+		"run-1", "wf-1", "{}", "succeeded", "run")
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		"exec-1", "run-1", "n1", "步骤", "succeeded", "node")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "workflow"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var result struct {
+		Sessions []struct {
+			SessionID      string `json:"session_id"`
+			WorkflowTarget *struct {
+				RunSessionID string `json:"run_session_id"`
+				NodeID       string `json:"node_id"`
+				NodeName     string `json:"node_name"`
+				ExecID       string `json:"exec_id"`
+			} `json:"workflow_target"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Len(t, result.Sessions, 1)
+	require.NotNil(t, result.Sessions[0].WorkflowTarget)
+	assert.Equal(t, "run", result.Sessions[0].WorkflowTarget.RunSessionID)
+	assert.Equal(t, "n1", result.Sessions[0].WorkflowTarget.NodeID)
+	assert.Equal(t, "步骤", result.Sessions[0].WorkflowTarget.NodeName)
+	assert.Equal(t, "exec-1", result.Sessions[0].WorkflowTarget.ExecID)
 }
 
 // TestServeRAGSessionSearch_GroupMembersEnriched covers the handler-side member

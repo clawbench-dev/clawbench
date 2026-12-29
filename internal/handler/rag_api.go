@@ -744,6 +744,7 @@ func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 			result.Total = len(result.Sessions)
 		}
 		attachGroupMembersToSearchResults(result.Sessions)
+		attachWorkflowTargetsToSearchResults(result.Sessions)
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
@@ -782,6 +783,7 @@ func ServeRAGSessionSearch(w http.ResponseWriter, r *http.Request) {
 		result.Total = len(result.Sessions)
 	}
 	attachGroupMembersToSearchResults(result.Sessions)
+	attachWorkflowTargetsToSearchResults(result.Sessions)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -834,6 +836,41 @@ func attachGroupMembersToSearchResults(sessions []rag.SessionSearchResult) {
 			if speakers := speakersByGroup[sessions[i].SessionID]; len(speakers) > 0 {
 				sessions[i].GroupSpeakers = speakers
 			}
+		}
+	}
+}
+
+// attachWorkflowTargetsToSearchResults fills WorkflowTarget on workflow NODE
+// session results — the run + node execution that session belongs to. A node
+// session is hidden (session_type = workflow_node) and cannot be opened as a
+// plain chat, so the drawer needs this to land the user on the run's node view
+// instead. Same best-effort shape as the group enrichment above: a lookup
+// failure is logged and swallowed.
+func attachWorkflowTargetsToSearchResults(sessions []rag.SessionSearchResult) {
+	nodeIDs := make([]string, 0, len(sessions))
+	for i := range sessions {
+		if sessions[i].SessionType == "workflow_node" {
+			nodeIDs = append(nodeIDs, sessions[i].SessionID)
+		}
+	}
+	if len(nodeIDs) == 0 {
+		return
+	}
+	targets := service.WorkflowNodeTargets(nodeIDs)
+	for i := range sessions {
+		if sessions[i].SessionType != "workflow_node" {
+			continue
+		}
+		t, ok := targets[sessions[i].SessionID]
+		if !ok {
+			continue
+		}
+		sessions[i].WorkflowTarget = &rag.WorkflowNodeTarget{
+			RunSessionID: t.RunSessionID,
+			NodeID:       t.NodeID,
+			NodeName:     t.NodeName,
+			ExecID:       t.ExecID,
+			RunArchived:  t.RunArchived,
 		}
 	}
 }

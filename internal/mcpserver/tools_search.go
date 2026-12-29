@@ -382,7 +382,7 @@ func (e toolEnv) exportSession(ctx context.Context, _ *mcp.CallToolRequest, in e
 type searchSessionsArgs struct {
 	projectArgs
 	Query       string `json:"query,omitempty" jsonschema:"words to match in session titles and message contents; leave empty or omit to list the most recent sessions by time"`
-	SessionType string `json:"session_type,omitempty" jsonschema:"chat, group, task or all (default all)"`
+	SessionType string `json:"session_type,omitempty" jsonschema:"chat, group, workflow, task or all (default all)"`
 	Archived    string `json:"archived,omitempty" jsonschema:"active, archived or all (default all)"`
 	Sort        string `json:"sort,omitempty" jsonschema:"newest or oldest (only when query is empty)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"max sessions, default 10, max 50"`
