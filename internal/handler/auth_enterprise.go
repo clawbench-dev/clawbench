@@ -411,6 +411,7 @@ func ServeEnterpriseOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	issueEnterpriseSession(w)
 	persistEnterpriseIdentity(identity)
+	fetchUserConfigAfterLogin(enterpriseIdentityKey(identity))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -724,4 +725,19 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeEnterpriseError(w, http.StatusBadRequest, "not_enabled", "unknown enterprise login kind")
 	}
+}
+
+// enterpriseIdentityKey picks the stable identity string used to look up
+// per-user config at the config center: employee id first, then username,
+// then email.
+func enterpriseIdentityKey(id *model.EnterpriseIdentity) string {
+	if id == nil {
+		return ""
+	}
+	for _, v := range []string{id.EmployeeID, id.Username, id.Email} {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

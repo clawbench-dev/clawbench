@@ -464,6 +464,8 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // 企业登录（LDAP/AD 或公司 SSO）：抽屉里是 EnterpriseLoginSetting，
     // 保存走它自己的端点（响应里密钥会被打码，所以不走通用 config PATCH）。
     { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
+    // 企业配置中心：抽屉里是 ConfigCenterSetting，显示地址与上次同步，手动点同步。
+    { type: 'item', spec: { labelKey: 'settings.items.configCenter', descriptionKey: 'settings.items.configCenterShortDesc', key: 'configCenter', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
     // 凭证（加密存储）：抽屉里是 SecretsSetting；值走 /api/secrets，不进配置。
     { type: 'item', spec: { labelKey: 'settings.items.secretsSection', descriptionKey: 'settings.items.secretsRowDesc', key: 'secrets', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
     // HTTPS 证书：抽屉里是 TlsCertPanel；目录那一项也在同一个抽屉里改。

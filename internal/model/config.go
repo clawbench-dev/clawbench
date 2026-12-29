@@ -350,6 +350,19 @@ type Config struct {
 	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
+	// ConfigCenter is local-only bookkeeping for the enterprise config center
+	// (address, last sync time/version). The config center itself never
+	// overwrites this section.
+	ConfigCenter ConfigCenterConfig `yaml:"config_center"`
+}
+
+// ConfigCenterConfig is the local record of the config center this instance
+// syncs from. URL comes from --config-center or a previous startup.
+type ConfigCenterConfig struct {
+	URL         string `yaml:"url"`
+	LastSyncAt  string `yaml:"last_sync_at,omitempty"`
+	LastVersion int    `yaml:"last_version,omitempty"`
+	LastError   string `yaml:"last_error,omitempty"`
 }
 
 // compactionSnapshot holds the current compaction settings for lock-free reads.

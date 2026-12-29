@@ -16709,6 +16709,34 @@ paths:
         "200":
           description: 已发送
 
+  /api/config-center:
+    get:
+      tags: [Config]
+      summary: 读取企业配置中心同步状态
+      description: 返回配置中心地址、上次同步时间、版本号与上次错误。
+      responses:
+        "200":
+          description: 同步状态
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      tags: [Config]
+      summary: 手动从企业配置中心同步配置
+      description: 拉取配置中心最新已发布版本，按规则覆盖企业配置（本机字段不覆盖）并热更新。
+      responses:
+        "200":
+          description: 同步结果
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: 未配置配置中心或配置内容不合法
+        "502":
+          description: 连不上配置中心
+
 components:
   securitySchemes:
     DeviceBearer:

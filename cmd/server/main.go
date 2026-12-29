@@ -847,6 +847,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		fmt.Println("  --port PORT       Server port (overrides config file, default: 20000)")
 		fmt.Println("  --host ADDR       Bind address (overrides config file, default: 0.0.0.0)")
 		fmt.Println("  --data-dir DIR    Runtime data directory (default: ~/.clawbench)")
+		fmt.Println("  --config-center URL")
+		fmt.Println("                    Pull enterprise config from this config center at startup")
 		fmt.Println("  --exit-on-stdin-close")
 		fmt.Println("                    Shut down when stdin closes (opt-in for an embedder")
 		fmt.Println("                    that holds the pipe; the desktop shell does not use it)")
@@ -903,6 +905,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// from an explicit empty value: "" means "keep whatever config.yaml says"
 	// (0.0.0.0 by default), not "bind nowhere".
 	cliHost := ""
+	// cliConfigCenter 是企业配置中心地址（--config-center）。空值表示沿用本地
+	// config.yaml 里上次记录的地址。
+	cliConfigCenter := ""
 	for i, arg := range os.Args[1:] {
 		if arg == "--port" && i+1 < len(os.Args[1:]) {
 			if p, err := strconv.Atoi(os.Args[i+2]); err == nil && p > 0 && p <= 65535 {
@@ -920,6 +925,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		if arg == "--session-id" && i+1 < len(os.Args[1:]) {
 			cliSessionID = os.Args[i+2]
+		}
+		if arg == "--config-center" && i+1 < len(os.Args[1:]) {
+			cliConfigCenter = os.Args[i+2]
 		}
 	}
 	// Managed mode: the desktop shell owns this process (it starts it, holds
@@ -1097,6 +1105,25 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(1)
 	}
 	// If file doesn't exist: cfg stays zero-value, presence is nil → all defaults apply
+
+	// Enterprise config center: pull before any business initialization. A
+	// failure refuses to start (no silent fallback to a stale local config).
+	if mergedRaw, cerr := pullConfigCenterAtStartup(rawConfigMap, cliConfigCenter); cerr != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", cerr)
+		os.Exit(1)
+	} else if mergedRaw != nil {
+		rawConfigMap = mergedRaw
+		presence = model.ParsePresenceMap(rawConfigMap)
+		encoded, merr := yaml.Marshal(rawConfigMap)
+		if merr != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to encode config: %v\n", merr)
+			os.Exit(1)
+		}
+		if uerr := yaml.Unmarshal(encoded, &cfg); uerr != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to parse merged config: %v\n", uerr)
+			os.Exit(1)
+		}
+	}
 
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
