@@ -14,7 +14,7 @@ import HostAppFrame from '../HostAppFrame.vue'
 
 /** 让 handler 里的 await 链与 Vue 的更新都跑完。 */
 async function flush() {
-  await new Promise((r) => setTimeout(r, 0))
+  await new Promise<void>((r) => { let n = 0; const step = () => (++n >= 30 ? r() : queueMicrotask(step)); queueMicrotask(step) })
 }
 
 /**

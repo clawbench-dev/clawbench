@@ -230,7 +230,9 @@ describe('swipe direction matches list order', () => {
     api.onTouchStart(createTouchEvent('touchstart', 200, 100))
     api.onTouchEnd(createTouchEvent('touchend', 100, 200))
 
-    await new Promise(r => setTimeout(r, 20))
+    // Give any (unexpected) async switch a chance to land before asserting absence.
+    await Promise.resolve()
+    await Promise.resolve()
     expect(switchSession).not.toHaveBeenCalled()
   })
 })

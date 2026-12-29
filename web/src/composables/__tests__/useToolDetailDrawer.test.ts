@@ -175,7 +175,8 @@ describe('useToolDetailDrawer', () => {
 
       resolveFetch(new Response(JSON.stringify({ input: { cmd: 'sleep 60' }, output: '', done: false }), { status: 200 }))
       await pending
-      await new Promise((r) => setTimeout(r, 0))
+      await Promise.resolve()
+      await Promise.resolve()
       await nextTick()
 
       expect(d.toolDetailData.value.done).toBe(true)

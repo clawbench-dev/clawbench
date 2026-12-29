@@ -69,12 +69,16 @@ vi.mock('@/utils/fileType.ts', () => ({
 // Mock IntersectionObserver (not available in jsdom)
 class MockIntersectionObserver {
   static observed: Element[] = []
+  /** Every observer created, so tests can wait for one to exist rather than sleep. */
+  static created: MockIntersectionObserver[] = []
+  constructor() { MockIntersectionObserver.created.push(this) }
   observe(el: Element) { MockIntersectionObserver.observed.push(el) }
   disconnect() {}
   unobserve() {}
 }
 beforeEach(() => {
   MockIntersectionObserver.observed = []
+  MockIntersectionObserver.created = []
   vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
 })
 
@@ -179,11 +183,10 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
       file: { name: 'main.go', content: 'package main', path: '/main.go' },
     })
     await nextTick()
-    // Wait for async fetchCodeSymbols
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
-    const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBe(2)
+    // Wait for async fetchCodeSymbols to populate the list.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(2)
+    })
   })
 
   it('emits jump with the symbol line when a code symbol is clicked', async () => {
@@ -200,8 +203,9 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
       file: { name: 'main.go', content: 'package main', path: '/main.go' },
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(2)
+    })
 
     // No DOM element has id "toc-l10" — clicking must fall back to emit('jump', line, anchorId)
     await wrapper.findAll('.toc-item')[0].trigger('click')
@@ -217,12 +221,12 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
       file: { name: 'doc.md', content: '# Fallback Title\n## Child', path: '/doc.md' },
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
     // Regex extraction of the markdown headings takes over when the backend
     // symbol service has nothing to offer.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(2)
+    })
     const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBe(2)
     expect(items[0].text()).toContain('Fallback Title')
   })
 
@@ -234,10 +238,10 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
       file: { name: 'doc.md', content: '# Fallback Title\n## Child', path: '/doc.md' },
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(2)
+    })
     const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBe(2)
     expect(items[1].text()).toContain('Child')
   })
 
@@ -256,10 +260,10 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
       file: { name: 'doc.md', content: '## Intro\n## Intro\n## Details', path: '/doc.md' },
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(3)
+    })
     const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBe(3)
     // First Intro gets base ID, second gets -2 suffix
     expect(items[0].attributes('class')).toContain('toc-item')
   })
@@ -285,12 +289,12 @@ describe('TocPanel — watch cancellation', () => {
 
     // Now resolve the first (stale) call — should be cancelled
     resolveFirst!({ lang: 'go', symbols: [{ name: 'Stale', kind: 'function', line: 1, endLine: 5, level: 1 }] })
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
 
     // Second call should render "Real" from the new file and never "Stale"
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').map(i => i.text()).join(' ')).toContain('Real')
+    })
     const labels = wrapper.findAll('.toc-item').map(i => i.text())
-    expect(labels.join(' ')).toContain('Real')
     expect(labels.join(' ')).not.toContain('Stale')
   })
 })
@@ -321,8 +325,12 @@ describe('TocPanel — onBeforeUnmount', () => {
       file: { name: 'readme.md', content: '# Test', path: '/test.md' },
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    // Wait until the observer has actually been created (the observer setup is
+    // deferred through nextTick), otherwise unmount would have nothing to
+    // disconnect.
+    await vi.waitFor(() => {
+      expect(MockIntersectionObserver.created.length).toBeGreaterThan(0)
+    })
 
     wrapper.unmount()
     // onBeforeUnmount disconnects the viewport-tracking observer.
@@ -346,8 +354,11 @@ describe('TocPanel — scroll-follow mode selection (codeView)', () => {
       codeView: true,
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    // Wait until the async symbol fetch has rendered, so the mount is fully
+    // settled before asserting nothing was observed.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(1)
+    })
 
     // Code view must not observe .code-line elements — scroll-follow relies on
     // cm-editor-viewport-line events instead.
@@ -393,8 +404,9 @@ describe('TocPanel — code scroll-follow via viewport-line event', () => {
       codeView: true,
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').length).toBe(2)
+    })
 
     // Editor scrolls so line 25 is at the top — TOC should highlight "Handler".
     window.dispatchEvent(new CustomEvent('cm-editor-viewport-line', { detail: { line: 25 } }))
@@ -440,12 +452,11 @@ describe('TocPanel — markdown view re-render re-attaches observer', () => {
     body.replaceWith(newBody)
 
     await nextTick()
-    await new Promise(r => setTimeout(r, 120))
-    await nextTick()
-
-    // After the DOM rebuild the observer must watch the NEW heading element.
-    const observedIds = MockIntersectionObserver.observed.map(el => el.id)
-    expect(observedIds).toContain('intro')
+    // The DOM mutation watch is debounced (50ms); wait for it to re-observe the
+    // NEW heading element instead of sleeping.
+    await vi.waitFor(() => {
+      expect(MockIntersectionObserver.observed).toContain(newH1)
+    })
 
     newBody.remove()
     wrapper.unmount()
@@ -587,8 +598,9 @@ describe('TocPanel — scroll-follow keeps active item visible', () => {
         codeView: true,
       })
       await nextTick()
-      await new Promise(r => setTimeout(r, 50))
-      await nextTick()
+      await vi.waitFor(() => {
+        expect(wrapper.findAll('.toc-item').length).toBe(2)
+      })
       scrollSpy.mockClear()
 
       // Scroll-follow reports line 25 at the top → "Handler" becomes active.
@@ -636,8 +648,9 @@ describe('TocPanel — code-row observation is scoped to the file container', ()
       codeView: false, // non-CodeMirror rendered rows are tracked via observer
     })
     await nextTick()
-    await new Promise(r => setTimeout(r, 50))
-    await nextTick()
+    await vi.waitFor(() => {
+      expect(MockIntersectionObserver.observed.length).toBeGreaterThan(0)
+    })
     await nextTick()
 
     const observed = MockIntersectionObserver.observed
@@ -779,11 +792,10 @@ describe('TocPanel — visual editor outline', () => {
     h3.textContent = 'Later'
     document.querySelector('.ProseMirror')!.appendChild(h3)
 
-    // The DOM watch is debounced (50ms).
-    await new Promise((r) => setTimeout(r, 80))
-    await nextTick()
-
-    expect(wrapper.findAll('.toc-item').map((i) => i.text())).toEqual(['Intro', 'Detail', 'Later'])
+    // The DOM watch is debounced (50ms); wait for the new heading to show up.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').map((i) => i.text())).toEqual(['Intro', 'Detail', 'Later'])
+    })
     wrapper.unmount()
   })
 
@@ -793,10 +805,9 @@ describe('TocPanel — visual editor outline', () => {
     expect(wrapper.findAll('.toc-item').map((i) => i.text())).toEqual(['Intro', 'Detail'])
 
     document.querySelector('[data-file-path="/notes.md"]')!.remove()
-    await new Promise((r) => setTimeout(r, 80))
-    await nextTick()
-
-    expect(wrapper.findAll('.toc-item').map((i) => i.text())).toEqual(['旧标题', '旧小节'])
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.toc-item').map((i) => i.text())).toEqual(['旧标题', '旧小节'])
+    })
     wrapper.unmount()
   })
 })

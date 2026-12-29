@@ -10,6 +10,9 @@ import { registerLightboxImageOpener } from '@/utils/lightboxOpener'
  * a real listener against real DOM rather than calling the handler directly.
  */
 
+/** Yield the microtask queue (the click handler's work is synchronous+microtask). */
+const flushMicrotasks = () => new Promise<void>((r) => queueMicrotask(() => r()))
+
 const mockOpenExternalUrl = vi.fn()
 const mockConfirm = vi.fn()
 const mockOpenImage = vi.fn()
@@ -236,7 +239,7 @@ describe('installExternalLinkClick', () => {
     click(span)
 
     // No dialog and no navigation: the value never leaves the page.
-    await new Promise((r) => setTimeout(r, 0))
+    await flushMicrotasks()
     expect(mockConfirm).not.toHaveBeenCalled()
     expect(mockOpenExternalUrl).not.toHaveBeenCalled()
   })
@@ -248,7 +251,7 @@ describe('installExternalLinkClick', () => {
     for (const bad of ['data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', 'vbscript:x']) {
       click(renderSpan(bad))
     }
-    await new Promise((r) => setTimeout(r, 0))
+    await flushMicrotasks()
 
     expect(mockConfirm).not.toHaveBeenCalled()
     expect(mockOpenExternalUrl).not.toHaveBeenCalled()

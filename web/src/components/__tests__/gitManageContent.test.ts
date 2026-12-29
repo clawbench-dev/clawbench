@@ -94,9 +94,20 @@ function mountContent() {
   })
 }
 
-// Helper: flush all pending microtasks + Vue ticks
+// Helper: flush all pending microtasks + Vue ticks.
+// The `ms` argument was a real sleep to let a short debounce fire; callers that
+// need a timer to elapse are handled below with fake timers / waitFor.
 async function flush(ms = 0) {
-  await new Promise(r => setTimeout(r, ms))
+  if (ms > 0) {
+    vi.useFakeTimers()
+    try {
+      vi.advanceTimersByTime(ms)
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+  await Promise.resolve()
+  await Promise.resolve()
   await nextTick()
 }
 

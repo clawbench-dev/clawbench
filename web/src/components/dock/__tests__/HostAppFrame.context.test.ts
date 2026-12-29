@@ -64,7 +64,7 @@ function mountFrame() {
 }
 
 async function flush() {
-  await new Promise((r) => setTimeout(r, 0))
+  await new Promise<void>((r) => { let n = 0; const step = () => (++n >= 30 ? r() : queueMicrotask(step)); queueMicrotask(step) })
 }
 
 describe('HostAppFrame 宿主环境', () => {

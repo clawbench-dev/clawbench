@@ -594,7 +594,7 @@ describe('useChatStream', () => {
       const { resubscribe } = useChatStream(options)
 
       mockConnected.value = false
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
       // While the WS is not OPEN, sendWsMessage silently drops the message —
       // but isSubscribed/subscribedSessionId are already set, so the existing
       // watch(connected) false→true handler must re-send exactly one subscribe.
@@ -602,7 +602,7 @@ describe('useChatStream', () => {
       mockSendWsMessage.mockClear()
 
       mockConnected.value = true
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
 
       const subscribeCalls = mockSendWsMessage.mock.calls.filter(
         (c: any[]) => c[0]?.type === 'subscribe' && c[0]?.session_id === 'test-session-1'
@@ -617,7 +617,7 @@ describe('useChatStream', () => {
       mockSendWsMessage.mockClear()
       // Simulate a session being opened/switched to — the watch subscribes.
       options.currentSessionId.value = 'new-session-1'
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
 
       expect(mockSendWsMessage).toHaveBeenCalledWith({ type: 'subscribe', session_id: 'new-session-1' })
     })
@@ -664,10 +664,10 @@ describe('useChatStream', () => {
       mockSendWsMessage.mockClear()
 
       mockConnected.value = false
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
       mockSendWsMessage.mockClear()
       mockConnected.value = true
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
 
       const subscribeCalls = mockSendWsMessage.mock.calls.filter(
         (c: any[]) => c[0]?.type === 'subscribe' && c[0]?.session_id === 'test-session-1'
@@ -681,9 +681,9 @@ describe('useChatStream', () => {
 
       mockSendWsMessage.mockClear()
       mockConnected.value = false
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
       mockConnected.value = true
-      await new Promise(r => setTimeout(r, 50))
+      await nextTick()
 
       expect(mockSendWsMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: 'subscribe' })
@@ -3617,12 +3617,12 @@ describe('useChatStream', () => {
 
       // Simulate WS disconnect
       mockConnected.value = false
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
 
       // Simulate WS reconnect
       mockSendWsMessage.mockClear()
       mockConnected.value = true
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
 
       expect(mockSendWsMessage).toHaveBeenCalledWith({ type: 'subscribe', session_id: 'test-session-1' })
     })
@@ -3636,9 +3636,9 @@ describe('useChatStream', () => {
       // No session is open (empty currentSessionId), so nothing is subscribed —
       // a reconnect must NOT re-subscribe.
       mockConnected.value = false
-      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
       mockConnected.value = true
-      await new Promise(r => setTimeout(r, 50))
+      await nextTick()
 
       expect(mockSendWsMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subscribe' }))
     })
@@ -4308,7 +4308,7 @@ describe('retry_notice', () => {
 // follows, so comparing across it produced a false "missing stretch" on every
 // reconnect (measured: 5 in one morning, each right after "WS reconnected").
 describe('useChatStream — stream sequence gaps', () => {
-  const flush = () => new Promise((r) => setTimeout(r, 0))
+  const flush = () => nextTick()
 
   it('fetches history when a stretch is missing inside one stream', async () => {
     const options = createOptions()

@@ -981,9 +981,16 @@ describe('useFileRefresh self-save suppression', () => {
   it('wasRecentlySaved returns true for a recently-saved path, then false after expiry', async () => {
     markFileSaved('/tmp/a.go', 50)
     expect(wasRecentlySaved('/tmp/a.go')).toBe(true)
-    // After the window expires the marker is dropped.
-    await new Promise(r => setTimeout(r, 80))
-    expect(wasRecentlySaved('/tmp/a.go')).toBe(false)
+    // After the window expires the marker is dropped. The TTL is a Date.now()
+    // comparison, so move the clock instead of sleeping past it.
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      const future = Date.now() + 5000
+      nowSpy.mockReturnValue(future)
+      expect(wasRecentlySaved('/tmp/a.go')).toBe(false)
+    } finally {
+      nowSpy.mockRestore()
+    }
   })
 
   it('wasRecentlySaved is scoped per path', () => {

@@ -725,8 +725,8 @@ describe('installSvgMediaAutoFit — scope of a refit pass', () => {
     }
   }
 
-  /** MutationObserver delivers as a microtask; give it a turn. */
-  const settle = () => new Promise((r) => setTimeout(r, 0))
+  /** MutationObserver delivers as a microtask; give it a turn (no real timer). */
+  const settle = () => new Promise<void>((r) => queueMicrotask(() => queueMicrotask(() => r())))
 
   afterEach(() => {
     document.body.innerHTML = ''
@@ -879,7 +879,8 @@ describe('installSvgMediaAutoFit — figure content replaced in place', () => {
     }
   }
 
-  const settle = () => new Promise((r) => setTimeout(r, 0))
+  /** Give the observer's microtask callbacks a turn (no real timer). */
+  const settle = () => new Promise<void>((r) => queueMicrotask(() => queueMicrotask(() => r())))
 
   afterEach(() => {
     document.body.innerHTML = ''

@@ -471,6 +471,14 @@ function installGlobals() {
   })
 }
 
+// Warm the module graph up front: the very first `await import()` of
+// useLiveShare transforms its whole dependency chain (livekit, live notes,
+// meeting shots…), and under a busy parallel vitest run that alone can exceed
+// the 5s test timeout — making the first test fail on scheduling, not on
+// behaviour. A top-level await happens while the file is loaded, outside any
+// test/hook timeout, so the per-test imports below hit the transform cache.
+await import('../useLiveShare')
+
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(async () => {
@@ -617,7 +625,8 @@ describe('start', () => {
     await share.stop()
     // `finishUploads()` is fired without awaiting it, so give its microtasks a
     // turn before checking that it was not fired at all.
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await Promise.resolve()
+    await Promise.resolve()
     // Nothing was recorded, so the end-of-meeting merge must not go looking for
     // audio files that were never written.
     const mergeCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/notes/audio/merge'))

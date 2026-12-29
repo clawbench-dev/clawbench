@@ -109,7 +109,11 @@ const tick = (): void => {
 }
 
 /** Let the tick's promise chain settle. */
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+const flush = async () => {
+  // Drain the tick's promise chain (decodeFrame → writer.write → catch/finally)
+  // without a real timer.
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
 
 describe('PcmJitterBuffer', () => {
   it('stays silent until the prefill is reached', () => {

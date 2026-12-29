@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { ref, nextTick } from 'vue'
 
@@ -52,6 +52,15 @@ import { diffMarkers } from '@/composables/useMarkdownDiff.ts'
 import { syncMarkersFor } from '@/composables/useFileRefresh.ts'
 import { clearBaseline } from '@/composables/useFileChangeBaseline.ts'
 
+/**
+ * Wait for the editor to settle after a mount / prop change: Vue's next tick
+ * plus pending microtasks (the editor view itself is created synchronously in
+ * onMounted; only the language/completion grammar loads asynchronously).
+ */
+const settle = async () => {
+  await flushPromises()
+  await nextTick()
+}
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 /** A code diff marker with a given first line (the nav target). */
@@ -100,7 +109,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   // otherwise F9 silently falls back to the "no field" capsule.
   it('takes dictation at the caret while editing', async () => {
     const wrapper = mountViewer({ editable: true, content: 'const a = 1\n' })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 5 } })
     view.focus()
@@ -117,7 +126,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not take dictation in read-only browse mode', async () => {
     const wrapper = mountViewer({ content: 'const a = 1\n' })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.focus()
     expect(findVoiceTarget()).toBeNull()
@@ -125,11 +134,11 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('emits save with current content on save button click', async () => {
     const wrapper = mountViewer({ editable: true, content: 'const y = 2' })
-    await sleep(80)
+    await settle()
     // Make the editor dirty so the save button becomes visible.
     wrapper.vm.getView().dispatch({ changes: { from: 11, to: 11, insert: 'x' } })
     await nextTick()
-    await sleep(30)
+    await settle()
     const saveBtn = wrapper.find('.editor-btn.primary')
     if (!saveBtn.exists()) return // editor host not mounted in this test env; save emit covered elsewhere
     await saveBtn.trigger('click')
@@ -142,10 +151,10 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('saves via Ctrl+S shortcut when editing and dirty', async () => {
     const wrapper = mountViewer({ editable: true, content: 'const y = 2' })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ changes: { from: 11, to: 11, insert: 'x' } }) // make dirty
-    await sleep(30)
+    await settle()
     dispatchSaveKey(view)
     await nextTick()
     expect(wrapper.emitted('save')?.[0][0]).toBe('const y = 2x')
@@ -153,7 +162,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not save via Ctrl+S when not dirty', async () => {
     const wrapper = mountViewer({ editable: true, content: 'clean\n' })
-    await sleep(80)
+    await settle()
     dispatchSaveKey(wrapper.vm.getView())
     await nextTick()
     expect(wrapper.emitted('save')).toBeFalsy()
@@ -161,7 +170,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not save via Ctrl+S in read-only browse mode', async () => {
     const wrapper = mountViewer({ content: 'const y = 2' })
-    await sleep(80)
+    await settle()
     dispatchSaveKey(wrapper.vm.getView())
     await nextTick()
     expect(wrapper.emitted('save')).toBeFalsy()
@@ -169,9 +178,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not save via Ctrl+S while a save is already in flight', async () => {
     const wrapper = mountViewer({ editable: true, saving: true, content: 'const y = 2' })
-    await sleep(80)
+    await settle()
     wrapper.vm.getView().dispatch({ changes: { from: 9, to: 10, insert: 'x' } }) // make dirty
-    await sleep(30)
+    await settle()
     dispatchSaveKey(wrapper.vm.getView())
     await nextTick()
     expect(wrapper.emitted('save')).toBeFalsy()
@@ -179,7 +188,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('emits exitEdit on exit-edit button click', async () => {
     const wrapper = mountViewer({ editable: true })
-    await sleep(80)
+    await settle()
     const btns = wrapper.findAll('.editor-btn.icon-btn')
     const exitEdit = btns[btns.length - 1]
     await exitEdit.trigger('click')
@@ -188,7 +197,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not include basicSetup (no fold gutter)', async () => {
     mountViewer()
-    await sleep(50)
+    await settle()
     expect(document.querySelector('.cm-foldGutter')).toBeNull()
   })
 
@@ -203,7 +212,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
     // Calling it against a real (unmeasured) editor must not throw.
     const wrapper = mountViewer({ content: 'line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n' })
-    await sleep(80)
+    await settle()
     expect(() => wrapper.vm.scrollToLine(8)).not.toThrow()
   })
 
@@ -212,7 +221,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
       file: { path: '/tmp/multi.ts', name: 'multi.ts' },
       content: Array.from({ length: 50 }, (_, i) => `line${i + 1}`).join('\n') + '\n',
     })
-    await sleep(80)
+    await settle()
 
     const handled = vi.fn()
     window.addEventListener('cm-scroll-to-line-handled', handled)
@@ -220,9 +229,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     window.dispatchEvent(new CustomEvent('cm-scroll-to-line', {
       detail: { line: 5, path: '/tmp/multi.ts', requestId: 7, lineRanges: '5,20-21,49' },
     }))
-    await sleep(20)
-
-    expect(handled).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(handled).toHaveBeenCalledTimes(1)
+    })
     expect(handled.mock.calls[0][0].detail).toEqual({ requestId: 7 })
 
     window.removeEventListener('cm-scroll-to-line-handled', handled)
@@ -234,7 +243,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
       file: { path: '/tmp/current.ts', name: 'current.ts' },
       content: 'line1\nline2\nline3\nline4\nline5\n',
     })
-    await sleep(80)
+    await settle()
     const handled = vi.fn()
     window.addEventListener('cm-scroll-to-line-handled', handled)
 
@@ -246,8 +255,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     window.dispatchEvent(new CustomEvent('cm-scroll-to-line', {
       detail: { line: 4, path: '/tmp/current.ts', requestId: 2 },
     }))
-    await sleep(20)
-    expect(handled).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(handled).toHaveBeenCalledTimes(1)
+    })
     expect(handled.mock.calls[0][0].detail).toEqual({ requestId: 2 })
 
     window.removeEventListener('cm-scroll-to-line-handled', handled)
@@ -256,50 +266,50 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('toggles line numbers via prop', async () => {
     const wrapper = mountViewer({ showLineNumbers: true })
-    await sleep(50)
+    await settle()
     expect(gutterClasses().some(c => c.includes('cm-lineNumbers'))).toBe(true)
     await wrapper.setProps({ showLineNumbers: false })
-    await sleep(80)
+    await settle()
     expect(gutterClasses().some(c => c.includes('cm-lineNumbers'))).toBe(false)
   })
 
   it('toggles word wrap via prop', async () => {
     const wrapper = mountViewer({ wordWrap: false })
-    await sleep(50)
+    await settle()
     expect(document.querySelector('.cm-lineWrapping')).toBeNull()
     await wrapper.setProps({ wordWrap: true })
-    await sleep(80)
+    await settle()
     expect(document.querySelector('.cm-lineWrapping')).not.toBeNull()
     await wrapper.setProps({ wordWrap: false })
-    await sleep(80)
+    await settle()
     expect(document.querySelector('.cm-lineWrapping')).toBeNull()
   })
 
   it('renders editor content', async () => {
     mountViewer({ content: 'hello world' })
-    await sleep(50)
+    await settle()
     expect(document.body.textContent).toContain('hello world')
   })
 
   it('fetches scope symbols for sticky scroll in browse mode and disables it in edit mode', async () => {
     fetchSymbolsMock.mockResolvedValue({ lang: 'ts', symbols: [{ name: 'a', kind: 'function', line: 1, endLine: 2, level: 1 }] })
     const wrapper = mountViewer({ file: { path: '/tmp/main.ts' }, content: 'function a(){}\nfunction b(){}\n' })
-    await sleep(80)
+    await settle()
     // browse mode: sticky scroll fetches symbols from the backend
     expect(fetchSymbolsMock).toHaveBeenCalled()
     // edit mode: sticky scroll is disabled (no further fetch, no overlay)
     fetchSymbolsMock.mockClear()
     await wrapper.setProps({ editable: true })
-    await sleep(50)
+    await settle()
     expect(fetchSymbolsMock).not.toHaveBeenCalled()
     expect(document.querySelector('.sticky-scroll-overlay')).toBeNull()
   })
 
   it('updates the document when content prop changes', async () => {
     const wrapper = mountViewer({ content: 'line one' })
-    await sleep(50)
+    await settle()
     await wrapper.setProps({ content: 'line two' })
-    await sleep(50)
+    await settle()
     expect(document.body.textContent).toContain('line two')
   })
 
@@ -310,23 +320,25 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     // environment, making the facet read return null regardless of state).
     const { language: languageFacet } = await import('@codemirror/language')
     const wrapper = mountViewer({ content: 'const a = 1\n', language: 'javascript', file: { path: '/p/main.js' } })
-    await sleep(80) // let mountLang() apply the language
+    await settle() // let mountLang() apply the language
     expect(wrapper.vm.getView().state.facet(languageFacet)).toBeTruthy()
     // Simulate a same-file refresh after content deletion: content changes but
     // the language prop stays identical, so the refresh path re-creates state
     // from buildAllExtensions() and previously dropped the tokenizer.
     await wrapper.setProps({ content: 'const b = 2\n' })
-    await sleep(80)
+    await settle()
     expect(wrapper.vm.getView().state.facet(languageFacet)).toBeTruthy()
   })
 
   it('shows quote question on selection in read-only mode', async () => {
     const wrapper = mountViewer({ content: 'aaa\nbbb\nccc', file: { path: '/p/main.go' } })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 7 } }) // selects "aaa\nbb"
-    await sleep(700) // debounce 200ms + showBar 400ms
-    expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    // debounce 200ms + showBar 400ms — wait for the call instead of sleeping.
+    await vi.waitFor(() => {
+      expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    }, { timeout: 2000 })
     const data = quoteMocks.showBar.mock.calls[0][0]
     expect(data.filePath).toBe('/p/main.go')
     expect(data.startLine).toBe(1)
@@ -338,10 +350,12 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('does not show quote question while the pointer is still pressed (mid-drag)', async () => {
     quoteMocks.isPointerPressed.mockReturnValue(true)
     const wrapper = mountViewer({ content: 'aaa\nbbb\nccc', file: { path: '/p/main.go' } })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 7 } })
-    await sleep(700) // debounce 200ms + showBar 400ms
+    // Deliberate: asserts the ABSENCE of the bar after the 200ms debounce +
+    // 400ms showBar delay, so there is no condition to wait for.
+    await sleep(700)
     expect(quoteMocks.showBar).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -349,17 +363,20 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('shows quote question after pointerup ends the selection drag', async () => {
     quoteMocks.isPointerPressed.mockReturnValue(true)
     const wrapper = mountViewer({ content: 'aaa\nbbb\nccc', file: { path: '/p/main.go' } })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 7 } })
-    await sleep(300) // debounce (200ms) fires while pointer pressed -> suppressed
+    // Deliberate: the 200ms debounce must fire while the pointer is pressed so
+    // the suppression is exercised; a condition cannot express "after 200ms".
+    await sleep(300)
     expect(quoteMocks.showBar).not.toHaveBeenCalled()
 
     // Releasing the pointer re-evaluates the internal selection.
     quoteMocks.isPointerPressed.mockReturnValue(false)
     document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
-    await sleep(50)
-    expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    }, { timeout: 2000 })
     expect(quoteMocks.showBar.mock.calls[0][0].filePath).toBe('/p/main.go')
     expect(quoteMocks.showBar.mock.calls[0][0].startLine).toBe(1)
     expect(quoteMocks.showBar.mock.calls[0][0].endLine).toBe(2)
@@ -368,52 +385,58 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('tags its quote bar as owned by the code viewer and only auto-closes that source', async () => {
     const wrapper = mountViewer({ content: 'aaa\nbbb\nccc', file: { path: '/p/main.go' } })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 7 } })
-    await sleep(700)
-    expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    }, { timeout: 2000 })
     expect(quoteMocks.showBar.mock.calls[0][1]).toMatchObject({ delay: 0, source: 'code' })
 
     view.dispatch({ selection: { anchor: 0 } })
     document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
-    await sleep(10)
-    expect(quoteMocks.hideBar).toHaveBeenCalledWith('code')
+    await vi.waitFor(() => {
+      expect(quoteMocks.hideBar).toHaveBeenCalledWith('code')
+    })
     wrapper.unmount()
   })
 
   it('does not show quote question on selection in editable mode', async () => {
     const wrapper = mountViewer({ content: 'aaa\nbbb', editable: true })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 4 } })
+    // Deliberate: asserts the ABSENCE of the bar after the debounce window.
     await sleep(700)
     expect(quoteMocks.showBar).not.toHaveBeenCalled()
   })
 
   it('does not show quote question while the search panel is open', async () => {
     const wrapper = mountViewer({ content: 'alpha beta\nalpha gamma', file: { path: '/p/main.go' } })
-    await sleep(80)
+    await settle()
     // Open the search panel, then move the selection onto a match (as findNext
     // does when navigating results).
     wrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0, head: 5 } })
-    await sleep(700) // debounce 200ms + showBar 400ms — must not fire
+    // Deliberate: asserts the ABSENCE of the bar while the search panel is open
+    // after the full debounce window — no condition to wait on.
+    await sleep(700)
     expect(quoteMocks.showBar).not.toHaveBeenCalled()
     // Closing the panel restores normal quote behavior (openSearch no longer
     // toggles, so close explicitly).
     wrapper.vm.closeSearch()
-    await sleep(50)
+    await settle()
     view.dispatch({ selection: { anchor: 0, head: 5 } })
-    await sleep(700)
-    expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    }, { timeout: 2000 })
   })
 
   it('getView returns the raw (non-reactive-proxied) EditorView', async () => {
     const wrapper = mountViewer({ content: 'const a = 1\n', editable: true })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     // Vue's ref() wraps objects in a reactive Proxy; CodeMirror undo/redo build
     // transactions against the raw EditorState identity, so a proxied view
@@ -423,17 +446,17 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('undo and redo revert edits in editable mode', async () => {
     const wrapper = mountViewer({ content: 'const a = 1\n', editable: true })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     const { undo, redo } = await import('@codemirror/commands')
     view.dispatch({ changes: { from: 6, to: 7, insert: 'ab' } }) // "const a" -> "const ab"
-    await sleep(30)
+    await settle()
     expect(view.state.doc.toString()).toBe('const ab = 1\n')
     expect(undo(view)).toBe(true)
-    await sleep(30)
+    await settle()
     expect(view.state.doc.toString()).toBe('const a = 1\n')
     expect(redo(view)).toBe(true)
-    await sleep(30)
+    await settle()
     expect(view.state.doc.toString()).toBe('const ab = 1\n')
   })
 
@@ -441,12 +464,12 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   async function clickExit(wrapper: ReturnType<typeof mountViewer>) {
     const btns = wrapper.findAll('.editor-btn.icon-btn')
     await btns[btns.length - 1].trigger('click')
-    await sleep(30)
+    await settle()
   }
 
   it('does not prompt on exit when not dirty', async () => {
     const wrapper = mountViewer({ content: 'clean\n', editable: true })
-    await sleep(80)
+    await settle()
     await clickExit(wrapper)
     expect(dialogMocks.confirm).not.toHaveBeenCalled()
     expect(wrapper.emitted('exitEdit')).toBeTruthy()
@@ -455,9 +478,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('prompts on exit when dirty and saves on confirm', async () => {
     dialogMocks.confirm.mockResolvedValue(true)
     const wrapper = mountViewer({ content: 'hello\n', editable: true })
-    await sleep(80)
+    await settle()
     wrapper.vm.getView().dispatch({ changes: { from: 5, to: 5, insert: '!' } }) // make dirty -> "hello!\n"
-    await sleep(30)
+    await settle()
     await clickExit(wrapper)
     expect(dialogMocks.confirm).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('exitEdit')).toBeFalsy()
@@ -467,9 +490,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('prompts on exit when dirty and discards on dont-save', async () => {
     dialogMocks.confirm.mockResolvedValue(null)
     const wrapper = mountViewer({ content: 'hello\n', editable: true })
-    await sleep(80)
+    await settle()
     wrapper.vm.getView().dispatch({ changes: { from: 5, to: 5, insert: '!' } }) // make dirty
-    await sleep(30)
+    await settle()
     await clickExit(wrapper)
     expect(dialogMocks.confirm).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('exitEdit')).toBeTruthy()
@@ -479,9 +502,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('stays in edit mode when exit confirmation is cancelled', async () => {
     dialogMocks.confirm.mockResolvedValue(false)
     const wrapper = mountViewer({ content: 'hello\n', editable: true })
-    await sleep(80)
+    await settle()
     wrapper.vm.getView().dispatch({ changes: { from: 5, to: 5, insert: '!' } }) // make dirty
-    await sleep(30)
+    await settle()
     await clickExit(wrapper)
     expect(dialogMocks.confirm).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('exitEdit')).toBeFalsy()
@@ -490,9 +513,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('distinguishes edit mode with an accent top border and tinted background', async () => {
     const browse = mountViewer({ content: 'x', editable: false })
-    await sleep(50)
+    await settle()
     const edit = mountViewer({ content: 'x', editable: true })
-    await sleep(50)
+    await settle()
 
     expect(browse.find('.cm-viewer').classes()).toContain('cm-readonly')
     expect(browse.find('.cm-viewer').classes()).not.toContain('is-editable')
@@ -510,7 +533,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
   it('enables native text selection in read-only mode (no user-select suppression)', async () => {
     mountViewer({ content: 'x', editable: false })
     mountViewer({ content: 'x', editable: true })
-    await sleep(50)
+    await settle()
     // Read-only mode keeps CodeMirror's default selection (desktop drag, mobile
     // long-press). Assert no user-select:none applies to .cm-content in either
     // browse or edit mode.
@@ -521,7 +544,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('onDocPointerUp clears debounce timer and calls maybeShowQuoteBar', async () => {
     const wrapper = mountViewer({ content: 'hello world' })
-    await sleep(50)
+    await settle()
 
     // Simulate the document pointerup handler that CodeMirrorViewer registers
     // Dispatch a pointerup event on the document
@@ -537,7 +560,12 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('enables autocompletion in editable mode', async () => {
     const wrapper = mountViewer({ editable: true, language: 'javascript', content: 'const a = 1\n' })
-    await sleep(150) // wait for async mountCompletion
+    // Wait for the async language/completion module to load and the editor to
+    // exist (settle() covers the microtasks; the grammar import is a promise).
+    await settle()
+    await vi.waitFor(() => {
+      expect(wrapper.find('.cm-content').exists()).toBe(true)
+    })
     const view = wrapper.vm.getView()
     // Verify the editor is functional and the completion compartment is wired
     // (facet-based check is fragile in test; verify no crash + editor works)
@@ -546,7 +574,7 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not mount completion in read-only mode', async () => {
     const wrapper = mountViewer({ editable: false, language: 'javascript', content: 'const a = 1\n' })
-    await sleep(150)
+    await settle()
     // mountCompletion early-returns when !editable; completion compartment stays empty
     expect(wrapper.find('.cm-viewer').exists()).toBe(true)
     // Verify no autocomplete tooltip DOM exists
@@ -560,40 +588,40 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('opens the search panel with Ctrl+F in editable mode', async () => {
     const wrapper = mountViewer({ editable: true, language: 'javascript', content: 'const alpha = 1\nconst alpha = 2\n' })
-    await sleep(80)
+    await settle()
     dispatchModF(wrapper.vm.getView())
-    await sleep(50)
+    await settle()
     // The built-in search panel renders into the editor DOM.
     expect(document.querySelector('.cm-viewer .cm-search')).not.toBeNull()
   })
 
   it('opens the search panel with Ctrl+F in read-only browse mode', async () => {
     const wrapper = mountViewer({ editable: false, language: 'javascript', content: 'const alpha = 1\n' })
-    await sleep(80)
+    await settle()
     dispatchModF(wrapper.vm.getView())
-    await sleep(50)
+    await settle()
     expect(document.querySelector('.cm-viewer .cm-search')).not.toBeNull()
   })
 
   it('highlights matching occurrences after typing in the search panel', async () => {
     const wrapper = mountViewer({ editable: true, language: 'javascript', content: 'const alpha = 1\nconst alpha = 2\nconst beta = 3\n' })
-    await sleep(80)
+    await settle()
     dispatchModF(wrapper.vm.getView())
-    await sleep(50)
+    await settle()
     const input = document.querySelector<HTMLInputElement>('.cm-viewer .cm-search input')
     if (!input) return // search panel may not be interactive in jsdom; coverage via open-panel tests
     input.value = 'alpha'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    await sleep(80)
+    await settle()
     // SearchQueryState tracks occurrences; the highlight count text appears in the panel.
     expect(document.querySelector('.cm-viewer .cm-search')).not.toBeNull()
   })
 
   it('exposes openSearch() to open the panel programmatically (toolbar button)', async () => {
     const wrapper = mountViewer({ editable: true, language: 'javascript', content: 'const alpha = 1\n' })
-    await sleep(80)
+    await settle()
     wrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     expect(document.querySelector('.cm-viewer .cm-search')).not.toBeNull()
   })
 
@@ -669,14 +697,14 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     // English locale: the search field placeholder comes from CodeMirror's
     // phrase("Find") and falls back to the English default.
     const enWrapper = mountViewer({ editable: true, language: 'javascript', content: 'const a = 1\n' })
-    await sleep(80)
+    await settle()
     enWrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     const enInput = document.querySelector<HTMLInputElement>('.cm-viewer .cm-search input[name="search"]')
     expect(enInput).toBeTruthy()
     expect(enInput!.placeholder).toBe('Find')
     enWrapper.unmount()
-    await sleep(30)
+    await settle()
 
     // zh locale: the phrases facet must translate the panel labels.
     const zhI18n = createI18n({
@@ -692,9 +720,9 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
       global: { plugins: [zhI18n] },
       attachTo: document.body,
     })
-    await sleep(80)
+    await settle()
     zhWrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     const zhInput = document.querySelector<HTMLInputElement>('.cm-viewer .cm-search input[name="search"]')
     expect(zhInput).toBeTruthy()
     expect(zhInput!.placeholder).toBe('查找')
@@ -731,11 +759,11 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('indents with Tab in editable mode (indentWithTab bound)', async () => {
     const wrapper = mountViewer({ editable: true, language: 'javascript', content: 'const a = 1\n' })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0 } }) // put cursor at start of "const a = 1"
     dispatchTabKey(view)
-    await sleep(30)
+    await settle()
     // Tab must insert indentation instead of falling through to the browser.
     // JS language sets indentUnit to 2 spaces, so indentMore uses spaces here.
     expect(view.state.doc.toString()).toBe('  const a = 1\n')
@@ -743,11 +771,11 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
 
   it('does not intercept Tab in read-only mode (no indentation change)', async () => {
     const wrapper = mountViewer({ editable: false, language: 'javascript', content: 'const a = 1\n' })
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     view.dispatch({ selection: { anchor: 0 } })
     dispatchTabKey(view)
-    await sleep(30)
+    await settle()
     // indentMore returns false when read-only, so the doc must be untouched.
     expect(view.state.doc.toString()).toBe('const a = 1\n')
   })
@@ -764,7 +792,7 @@ describe('CodeMirrorViewer — viewport line event (for TOC scroll-follow)', () 
   it('dispatches cm-editor-viewport-line when the editor scrolls', async () => {
     const content = Array.from({ length: 200 }, function(_, i) { return 'line ' + (i + 1) }).join('\n')
     const wrapper = mountViewerLocal({ content, file: { path: '/tmp/big.ts', name: 'big.ts' } })
-    await sleep(120)
+    await settle()
     const view = wrapper.vm.getView()
 
     const listener = vi.fn()
@@ -775,8 +803,9 @@ describe('CodeMirrorViewer — viewport line event (for TOC scroll-follow)', () 
     scroller.scrollTop = 400
     scroller.dispatchEvent(new Event('scroll', { bubbles: false }))
 
-    await sleep(80)
-    expect(listener).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(listener).toHaveBeenCalled()
+    })
     const detail = listener.mock.calls[0][0].detail
     expect(typeof detail.line).toBe('number')
     expect(detail.line).toBeGreaterThan(1)
@@ -788,7 +817,7 @@ describe('CodeMirrorViewer — viewport line event (for TOC scroll-follow)', () 
   it('reports the line at the viewport MIDDLE, not the top edge', async () => {
     const content = Array.from({ length: 300 }, function(_, i) { return 'line ' + (i + 1) }).join('\n')
     const wrapper = mountViewerLocal({ content, file: { path: '/tmp/big.ts', name: 'big.ts' } })
-    await sleep(120)
+    await settle()
     const view = wrapper.vm.getView()
 
     const listener = vi.fn()
@@ -801,8 +830,9 @@ describe('CodeMirrorViewer — viewport line event (for TOC scroll-follow)', () 
     scroller.scrollTop = 200
     scroller.dispatchEvent(new Event('scroll', { bubbles: false }))
 
-    await sleep(80)
-    expect(listener).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(listener).toHaveBeenCalled()
+    })
     const detail = listener.mock.calls[0][0].detail
     // The reported line must correspond to the block at scrollTop + half the
     // viewport height — i.e. the vertical middle, NOT the top row.
@@ -861,9 +891,9 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
   it('opens a prompt pre-filled with the current line', async () => {
     dialogMocks.prompt.mockResolvedValue(null)
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     pressCtrlG(wrapper.vm.getView())
-    await sleep(50)
+    await settle()
     expect(dialogMocks.prompt).toHaveBeenCalledTimes(1)
     // Line 1 is where the (empty) selection sits in a freshly mounted editor.
     expect(dialogMocks.prompt.mock.calls[0][1]).toMatchObject({ value: '1' })
@@ -875,9 +905,9 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // textarea, where Enter inserts a newline that parseGoToLine rejects.
     dialogMocks.prompt.mockResolvedValue(null)
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     pressCtrlG(wrapper.vm.getView())
-    await sleep(50)
+    await settle()
     expect(dialogMocks.prompt.mock.calls[0][1]).toMatchObject({ singleLine: true })
     wrapper.unmount()
   })
@@ -889,9 +919,9 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // about the jump rather than about viewport virtualization.
     dialogMocks.prompt.mockResolvedValue('20')
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     pressCtrlG(wrapper.vm.getView())
-    await sleep(80)
+    await settle()
     expect(flashedLineText()).toBe('L20')
     wrapper.unmount()
   })
@@ -901,12 +931,12 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // after the jump it would silently undo it.
     dialogMocks.prompt.mockResolvedValue('20')
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const events: string[] = []
     const spy = (e: Event) => events.push(e.type)
     window.addEventListener('cancel-scroll-restore', spy)
     pressCtrlG(wrapper.vm.getView())
-    await sleep(80)
+    await settle()
     window.removeEventListener('cancel-scroll-restore', spy)
     expect(events).toContain('cancel-scroll-restore')
     wrapper.unmount()
@@ -915,9 +945,9 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
   it('warns instead of jumping when the input is unparseable', async () => {
     dialogMocks.prompt.mockResolvedValue('not-a-line')
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     pressCtrlG(wrapper.vm.getView())
-    await sleep(80)
+    await settle()
     expect(dialogMocks.alert).toHaveBeenCalledTimes(1)
     expect(flashedLineText()).toBe('')
     wrapper.unmount()
@@ -926,9 +956,9 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
   it('does nothing when the prompt is dismissed', async () => {
     dialogMocks.prompt.mockResolvedValue(null)
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     pressCtrlG(wrapper.vm.getView())
-    await sleep(80)
+    await settle()
     expect(dialogMocks.alert).not.toHaveBeenCalled()
     expect(flashedLineText()).toBe('')
     wrapper.unmount()
@@ -940,14 +970,14 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // line 1 instead of the line just jumped to.
     dialogMocks.prompt.mockResolvedValueOnce('20').mockResolvedValueOnce('+5')
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     pressCtrlG(view)
-    await sleep(80)
+    await settle()
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(20)
 
     pressCtrlG(view)
-    await sleep(80)
+    await settle()
     expect(dialogMocks.prompt.mock.calls[1][1]).toMatchObject({ value: '20' })
     // +5 from line 20, not from line 1.
     expect(flashedLineText()).toBe('L25')
@@ -959,11 +989,11 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // to the top edge instead. Pin the option, not just the selection effect.
     dialogMocks.prompt.mockResolvedValue('20')
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     const dispatchSpy = vi.spyOn(view, 'dispatch')
     pressCtrlG(view)
-    await sleep(80)
+    await settle()
     const selectionTx = dispatchSpy.mock.calls
       .map(([tr]) => tr)
       .find(tr => tr && typeof tr === 'object' && 'selection' in tr && tr.selection)
@@ -978,12 +1008,12 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // Ctrl+G must open the go-to-line prompt rather than stepping the match.
     dialogMocks.prompt.mockResolvedValue(null)
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     wrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     pressCtrlG(view)
-    await sleep(50)
+    await settle()
     expect(dialogMocks.prompt).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
@@ -993,22 +1023,22 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // direct findNext call) so a dropped binding is caught: with the binding
     // gone, preventDefault would still fire but the selection would not move.
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     wrapper.vm.openSearch()
-    await sleep(50)
+    await settle()
     // Seed a query whose first two matches are on different lines.
     const { setSearchQuery, SearchQuery } = await import('@codemirror/search')
     view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'L' })) })
     view.dispatch({ selection: { anchor: 0 } })
-    await sleep(30)
+    await settle()
     // Compare the whole range: the first match starts at offset 0, so `from`
     // alone would look unchanged even though the selection grew onto the match.
     const before = view.state.selection.main
     view.contentDOM.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }),
     )
-    await sleep(30)
+    await settle()
     const after = view.state.selection.main
     expect(after.from !== before.from || after.to !== before.to).toBe(true)
     wrapper.unmount()
@@ -1019,14 +1049,14 @@ describe('CodeMirrorViewer — go to line (Ctrl+G)', () => {
     // swallow the key with no visible effect. Opening the panel is the useful
     // outcome (and what the previous Mod-g behaviour did).
     const wrapper = mountForJump()
-    await sleep(80)
+    await settle()
     const view = wrapper.vm.getView()
     const { searchPanelField } = await import('@/utils/codeMirrorSearchPanel')
     expect(view.state.field(searchPanelField, false)).toBe(false)
     view.contentDOM.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }),
     )
-    await sleep(50)
+    await settle()
     expect(view.state.field(searchPanelField, false)).toBe(true)
     wrapper.unmount()
   })
@@ -1072,7 +1102,7 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
     // to line 10 first. next() from index 0 must land on the middle target.
     diffMarkers.value = [codeMarker('a', 50), codeMarker('b', 10), codeMarker('c', 30)] as any
     const wrapper = mountNav()
-    await sleep(80)
+    await settle()
 
     const nav = wrapper.find('.file-change-nav')
     expect(nav.exists()).toBe(true)
@@ -1080,7 +1110,7 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
 
     await wrapper.find('.fcn-btn-next').trigger('click')
     await nextTick()
-    await sleep(30)
+    await settle()
 
     // Sorted targets are [10, 30, 50] → index 1 is line 30. If the sort were
     // removed the order is [50, 10, 30] → index 1 is line 10.
@@ -1089,32 +1119,32 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
 
   it('re-derives markers via syncMarkersFor(path, "code", content) on mount and on file switch', async () => {
     const wrapper = mountNav({ file: { path: '/a.ts', content: 'aaa\n' } })
-    await sleep(80)
+    await settle()
     expect(syncMarkersFor).toHaveBeenCalledWith('/a.ts', 'code', 'aaa\n')
 
     syncMarkersFor.mockClear()
     await wrapper.setProps({ file: { path: '/b.ts', content: 'bbb\n' } })
-    await sleep(80)
+    await settle()
     expect(syncMarkersFor).toHaveBeenCalledWith('/b.ts', 'code', 'bbb\n')
   })
 
   it('re-derives markers for an empty-but-loaded file (content === "")', async () => {
     // Regression (WARN-601): see MarkdownPreview.click.test.ts.
     mountNav({ file: { path: '/a.ts', content: '' } })
-    await sleep(80)
+    await settle()
     expect(syncMarkersFor).toHaveBeenCalledWith('/a.ts', 'code', '')
   })
 
   it('does not derive markers when the file content is not loaded (null)', async () => {
     mountNav({ file: { path: '/a.ts', content: null } })
-    await sleep(80)
+    await settle()
     expect(syncMarkersFor).not.toHaveBeenCalled()
   })
 
   it('clear button drops the current file baseline and published markers', async () => {
     diffMarkers.value = [codeMarker('a', 5)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: 'aaa\n' } })
-    await sleep(80)
+    await settle()
 
     await wrapper.find('.fcn-btn-clear').trigger('click')
     await nextTick()
@@ -1128,14 +1158,14 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
   it('hides the pill in editable mode (the toolbar owns the surface)', async () => {
     diffMarkers.value = [codeMarker('a', 5)] as any
     const wrapper = mountNav({ editable: true })
-    await sleep(80)
+    await settle()
     expect(wrapper.find('.file-change-nav').exists()).toBe(false)
   })
 
   it('follows manual scrolling via cm-editor-viewport-line (current change updates)', async () => {
     diffMarkers.value = [codeMarker('a', 10), codeMarker('b', 30), codeMarker('c', 50)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: CONTENT } })
-    await sleep(80)
+    await settle()
     expect(wrapper.find('.file-change-nav').text()).toContain('1/3')
 
     // The editor reports the viewport-middle line; the pill should follow to the
@@ -1156,7 +1186,7 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
   it('ignores viewport-line events for a different file path', async () => {
     diffMarkers.value = [codeMarker('a', 10), codeMarker('b', 30)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: CONTENT } })
-    await sleep(80)
+    await settle()
     window.dispatchEvent(new CustomEvent('cm-editor-viewport-line', {
       detail: { line: 35, path: '/other.ts' },
     }))
@@ -1167,16 +1197,16 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
   it('resets the nav index to the first change when switching files', async () => {
     diffMarkers.value = [codeMarker('a', 10), codeMarker('b', 30), codeMarker('c', 50)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: CONTENT } })
-    await sleep(80)
+    await settle()
     await wrapper.find('.fcn-btn-next').trigger('click')
     await nextTick()
-    await sleep(30)
+    await settle()
     expect(wrapper.find('.file-change-nav').text()).toContain('2/3')
 
     // Switching files must not carry the old position into the new file's list.
     await wrapper.setProps({ file: { path: '/b.ts', content: CONTENT } })
     await nextTick()
-    await sleep(30)
+    await settle()
     expect(wrapper.find('.file-change-nav').text()).toContain('1/3')
   })
 
@@ -1186,7 +1216,7 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
     // for line 30 and assert the nav finds it by id and lights it up.
     diffMarkers.value = [codeMarker('a', 10), codeMarker('b', 30), codeMarker('c', 50)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: CONTENT } })
-    await sleep(80)
+    await settle()
 
     const host = wrapper.find('.cm-host').element as HTMLElement
     const markerEl = document.createElement('span')
@@ -1196,17 +1226,17 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
 
     // Sorted targets [10, 30, 50]; next() from index 0 lands on line 30 (marker b).
     await wrapper.find('.fcn-btn-next').trigger('click')
-    // The flash is applied on the next frame (after the jump scroll).
-    await sleep(50)
-
-    expect(markerEl.classList.contains('cm-diff-gutter-rail-flash')).toBe(true)
+    // The flash is applied on the next animation frame (after the jump scroll).
+    await vi.waitFor(() => {
+      expect(markerEl.classList.contains('cm-diff-gutter-rail-flash')).toBe(true)
+    })
     markerEl.remove()
   })
 
   it('does not flash a rail when the nav cannot move', async () => {
     diffMarkers.value = [codeMarker('a', 10), codeMarker('b', 30)] as any
     const wrapper = mountNav({ file: { path: '/a.ts', content: CONTENT } })
-    await sleep(80)
+    await settle()
 
     const host = wrapper.find('.cm-host').element as HTMLElement
     const markerEl = document.createElement('span')
@@ -1216,7 +1246,7 @@ describe('CodeMirrorViewer — change navigation wiring', () => {
 
     // prev() at index 0 is a no-op, so nothing should light up.
     await wrapper.find('.fcn-btn-prev').trigger('click')
-    await sleep(50)
+    await settle()
     expect(markerEl.classList.contains('cm-diff-gutter-rail-flash')).toBe(false)
     markerEl.remove()
   })

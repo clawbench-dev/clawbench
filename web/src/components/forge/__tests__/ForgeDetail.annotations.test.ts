@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mount, enableAutoUnmount } from '@vue/test-utils'
+import { mount, enableAutoUnmount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 // The forge detail composable is a shared mock whose refs every mounted
@@ -209,7 +209,7 @@ describe('ForgeDetail file-path annotations', () => {
 
   it('verifies annotated paths so non-existent ones lose their annotation', async () => {
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
 
     // Both annotated paths are handed to verification — that pass is what
@@ -233,7 +233,7 @@ describe('ForgeDetail file-path annotations', () => {
     mockDetail.comments.value = []
 
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
 
     // Nothing to verify yet — the body is not rendered, so there is no
@@ -251,9 +251,9 @@ describe('ForgeDetail file-path annotations', () => {
     }
     await wrapper.vm.$nextTick()
     mockDetail.loading.value = false
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // The body is now rendered AND its paths were handed to verification.
     expect(wrapper.find('.forge-detail-body').exists()).toBe(true)
@@ -268,7 +268,7 @@ describe('ForgeDetail file-path annotations', () => {
       body: 'dup',
     }
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
     const [paths] = mockVerifyFilePaths.mock.calls[0]
     expect(new Set(paths).size).toBe(paths.length)
@@ -276,7 +276,7 @@ describe('ForgeDetail file-path annotations', () => {
 
   it('opens the file when a file-open button is clicked', async () => {
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
 
     const btn = wrapper.find('.chat-file-open-btn[data-file-path="src/real.ts"]')
@@ -289,7 +289,7 @@ describe('ForgeDetail file-path annotations', () => {
   it('opens a directory annotation clicked as text', async () => {
     bodyHtml.value = '<span class="chat-file-path" data-file-path="src/components" data-path-type="dir">src/components</span>'
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
 
     await wrapper.find('.chat-file-path[data-path-type="dir"]').trigger('click')
@@ -300,7 +300,7 @@ describe('ForgeDetail file-path annotations', () => {
   it('lets the code link preview handle verified file-path clicks first', async () => {
     mockHandleVerifiedFilePathClick.mockReturnValue(true)
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.vm.$nextTick()
 
     await wrapper.find('.chat-file-open-btn[data-file-path="src/real.ts"]').trigger('click')
@@ -311,7 +311,7 @@ describe('ForgeDetail file-path annotations', () => {
   it('verifies commit hashes found in the body', async () => {
     bodyHtml.value = '<p><span class="chat-commit-hash-pending" data-commit-sha="abc1234">abc1234</span></p>'
     mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockVerifyCommitHashes).toHaveBeenCalled()
     const [shas, container] = mockVerifyCommitHashes.mock.calls.at(-1)!
@@ -325,7 +325,7 @@ describe('ForgeDetail file-path annotations', () => {
       body: '',
     }
     mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     // Nothing annotated → nothing to check.
     expect(mockVerifyFilePaths).not.toHaveBeenCalled()
   })
@@ -478,7 +478,7 @@ describe('ForgeDetail double-click copy → quote', () => {
     // The body's click handler must hand non-interactive targets to the
     // double-click composable, otherwise the second click is never seen.
     const wrapper = mountDetail()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.find('.forge-detail-body').trigger('click')
 
     expect(mockHandleDblClick).toHaveBeenCalled()

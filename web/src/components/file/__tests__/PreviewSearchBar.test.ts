@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
 const i18n = createI18n({
@@ -51,7 +51,8 @@ function seedMarkdownBody(html: string) {
   return body
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+// (sleep helper removed: the component's work is microtask-based, so
+// flushPromises / vi.waitFor are enough.)
 
 describe('PreviewSearchBar', () => {
   beforeEach(() => {
@@ -63,7 +64,7 @@ describe('PreviewSearchBar', () => {
     const wrapper = mountBar()
     expect(wrapper.find('.search-bar').classes()).not.toContain('is-open')
     await wrapper.setProps({ open: true })
-    await sleep(20)
+    await flushPromises()
     expect(wrapper.find('.search-bar').classes()).toContain('is-open')
     expect(wrapper.find('input')).toBeTruthy()
     wrapper.unmount()
@@ -72,24 +73,24 @@ describe('PreviewSearchBar', () => {
   it('shows 0/0 for a query with no matches and 1/N when matches exist', async () => {
     seedMarkdownBody('<p>alpha beta</p><p>alpha gamma</p>')
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'alpha'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     // matches found in both paragraphs but the block-level ancestor dedups…
     expect(wrapper.find('.cm-search-match-info').text()).toMatch(/^\d+\/\d+$/)
 
     input.element.value = 'zzz'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     expect(wrapper.find('.cm-search-match-info').text()).toBe('0/0')
     wrapper.unmount()
   })
 
   it('emits close on Escape and on the close button', async () => {
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('close')).toBeTruthy()
@@ -99,14 +100,14 @@ describe('PreviewSearchBar', () => {
   it('navigates matches with Enter and updates the counter', async () => {
     seedMarkdownBody('<p>alpha one</p><p>alpha two</p>')
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'alpha'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     const before = wrapper.find('.cm-search-match-info').text()
     input.trigger('keydown', { key: 'Enter' })
-    await sleep(20)
+    await flushPromises()
     const after = wrapper.find('.cm-search-match-info').text()
     expect(after).not.toBe(before)
     wrapper.unmount()
@@ -115,11 +116,11 @@ describe('PreviewSearchBar', () => {
   it('paints matches through the highlight registry (no DOM mutation) and flashes the active one', async () => {
     seedMarkdownBody('<p>alpha one</p><p>alpha two</p>')
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'alpha'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     // Registry path: two matches painted, the first active. NO <mark> is
     // inserted — the tree stays untouched between keystrokes.
     expect(document.querySelectorAll('.markdown-body mark.md-search-match')).toHaveLength(0)
@@ -131,7 +132,7 @@ describe('PreviewSearchBar', () => {
     expect(active?.ranges[0]).toBe(all?.ranges[0])
 
     input.trigger('keydown', { key: 'Enter' })
-    await sleep(20)
+    await flushPromises()
     // Navigation repaints the registry with the SECOND match active.
     const activeAfter = registry.get('cb-search-match-active')
     expect(activeAfter?.ranges).toHaveLength(1)
@@ -156,18 +157,18 @@ describe('PreviewSearchBar', () => {
     try {
       Object.defineProperty(window.CSS, 'highlights', { configurable: true, value: undefined })
       const wrapper = mountBar({ open: true })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
       // Fallback path: marks wrapped, active class applied, registry unused.
       const marks = document.querySelectorAll('.markdown-body mark.md-search-match')
       expect(marks).toHaveLength(2)
       expect(document.querySelectorAll('.markdown-body mark.md-search-match-active')).toHaveLength(1)
 
       input.trigger('keydown', { key: 'Enter' })
-      await sleep(20)
+      await flushPromises()
       const active = document.querySelectorAll('.markdown-body mark.md-search-match-active')
       expect(active).toHaveLength(1)
       // Enter advanced to the SECOND match (activeIndex starts at 0). Its
@@ -179,9 +180,10 @@ describe('PreviewSearchBar', () => {
       expect(flashLayer).not.toBeNull()
       expect(flashLayer!.textContent).toBe('alpha')
       // The flash class is removed after the flash window (domFlash fallback
-      // timer: LINE_FLASH_MS + pad).
-      await sleep(1000)
-      expect(document.querySelectorAll('.search-match-flash')).toHaveLength(0)
+      // timer: LINE_FLASH_MS + pad). Wait for it instead of sleeping a second.
+      await vi.waitFor(() => {
+        expect(document.querySelectorAll('.search-match-flash')).toHaveLength(0)
+      }, { timeout: 3000 })
       // Active highlight persists after the flash.
       expect(document.querySelectorAll('.markdown-body mark.md-search-match-active')).toHaveLength(1)
       wrapper.unmount()
@@ -193,7 +195,7 @@ describe('PreviewSearchBar', () => {
 
   it('renders prev/next/close buttons and disables prev/next without matches', async () => {
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const prev = wrapper.find('button[name=prev]')
     const next = wrapper.find('button[name=next]')
     expect(prev.exists()).toBe(true)
@@ -205,7 +207,7 @@ describe('PreviewSearchBar', () => {
 
   it('renders inline option icons (case/regexp/word) and no select-all button', async () => {
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     expect(wrapper.find('button[name=select]').exists()).toBe(false)
     const icons = wrapper.findAll('.search-input-actions button.search-opt-btn')
     expect(icons).toHaveLength(3)
@@ -218,16 +220,16 @@ describe('PreviewSearchBar', () => {
   it('case-sensitive option narrows the result set', async () => {
     seedMarkdownBody('<p>Alpha alpha</p>')
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'alpha'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     const insensitive = wrapper.find('.cm-search-match-info').text()
     expect(insensitive).toBe('1/2')
     // Enable case-sensitive via the inline icon: only lowercase "alpha" matches → 1/1
     await wrapper.find('button[name=case]').trigger('click')
-    await sleep(20)
+    await flushPromises()
     expect(wrapper.find('.cm-search-match-info').text()).toBe('1/1')
     wrapper.unmount()
   })
@@ -235,14 +237,14 @@ describe('PreviewSearchBar', () => {
   it('whole-word option excludes substring matches', async () => {
     seedMarkdownBody('<p>cat catalog</p>')
     const wrapper = mountBar({ open: true })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'cat'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
     await wrapper.find('button[name=word]').trigger('click')
-    await sleep(20)
+    await flushPromises()
     // Whole-word: only the standalone "cat" matches.
     expect(wrapper.find('.cm-search-match-info').text()).toBe('1/1')
     wrapper.unmount()
@@ -253,11 +255,11 @@ describe('PreviewSearchBar', () => {
     const target = seedMarkdownBody('<p>alpha target</p>')
     const other = seedMarkdownBody('<p>alpha sibling</p>')
     const wrapper = mountBar({ open: true, container: target })
-    await sleep(20)
+    await flushPromises()
     const input = wrapper.find('input')
     input.element.value = 'alpha'
     input.trigger('input')
-    await sleep(20)
+    await flushPromises()
     // Registry path: one match painted, the sibling untouched. (The registry is
     // document-wide, but the Range only covers the passed container's text.)
     const registry = (window as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
@@ -286,11 +288,11 @@ describe('PreviewSearchBar', () => {
     it('finds and paints matches inside the iframe document', async () => {
       const iframe = seedIframe('<p>alpha one</p><p>alpha two</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
 
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
       // The registry lives on the IFRAME document, not the host one, and the
@@ -305,11 +307,11 @@ describe('PreviewSearchBar', () => {
       seedMarkdownBody('<p>alpha host</p>')
       const iframe = seedIframe('<p>nothing here</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
 
       expect(wrapper.find('.cm-search-match-info').text()).toBe('0/0')
       expect(document.querySelectorAll('mark.md-search-match')).toHaveLength(0)
@@ -319,11 +321,11 @@ describe('PreviewSearchBar', () => {
     it('does not highlight inside the preview document script/style blocks', async () => {
       const iframe = seedIframe('<style>.alpha{}</style><script>var alpha=1</script><p>alpha</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
 
       // One content match only — wrapping inside <style>/<script> would inject
       // markup into the document's own CSS/JS.
@@ -336,16 +338,16 @@ describe('PreviewSearchBar', () => {
     it('unwraps the iframe highlights on close', async () => {
       const iframe = seedIframe('<p>clawbench</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'claw'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
       const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
       expect(frameRegistry.get('cb-search-match')).toBeDefined()
 
       input.trigger('keydown', { key: 'Escape' })
-      await sleep(20)
+      await flushPromises()
       expect(frameRegistry.has('cb-search-match')).toBe(false)
       expect(frameRegistry.has('cb-search-match-active')).toBe(false)
       expect(iframe.contentDocument!.body.textContent).toBe('clawbench')
@@ -365,17 +367,17 @@ describe('PreviewSearchBar', () => {
     async function reloadIframe(iframe: HTMLIFrameElement, html: string) {
       iframe.contentDocument!.body.innerHTML = html
       iframe.dispatchEvent(new Event('load'))
-      await sleep(20)
+      await flushPromises()
     }
 
     it('re-runs the search when the previewed document reloads', async () => {
       const iframe = seedIframe('<p>alpha one</p><p>alpha two</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
 
       // The file changed on disk: the old document is gone, one match remains.
@@ -393,11 +395,11 @@ describe('PreviewSearchBar', () => {
     it('keeps navigation working after a reload (ranges are not stale)', async () => {
       const iframe = seedIframe('<p>alpha one</p><p>alpha two</p><p>alpha three</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/3')
 
       await reloadIframe(iframe, '<p>alpha a</p><p>alpha b</p>')
@@ -406,7 +408,7 @@ describe('PreviewSearchBar', () => {
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
       // …and "next" actually advances instead of no-oping on a stale range.
       input.trigger('keydown', { key: 'Enter' })
-      await sleep(20)
+      await flushPromises()
       expect(wrapper.find('.cm-search-match-info').text()).toBe('2/2')
       const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
       expect(frameRegistry.get('cb-search-match-active')).toBeDefined()
@@ -416,7 +418,7 @@ describe('PreviewSearchBar', () => {
     it('does not re-highlight on reload while the bar is closed', async () => {
       const iframe = seedIframe('<p>alpha one</p>')
       const wrapper = mountBar({ open: false, iframe })
-      await sleep(20)
+      await flushPromises()
 
       await reloadIframe(iframe, '<p>alpha two</p>')
 
@@ -428,11 +430,11 @@ describe('PreviewSearchBar', () => {
     it('stops listening for reloads after unmount', async () => {
       const iframe = seedIframe('<p>alpha one</p>')
       const wrapper = mountBar({ open: true, iframe })
-      await sleep(20)
+      await flushPromises()
       const input = wrapper.find('input')
       input.element.value = 'alpha'
       input.trigger('input')
-      await sleep(20)
+      await flushPromises()
       wrapper.unmount()
 
       // A reload after unmount must not touch the document (the component is

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AskCard from '@/components/chat/AskCard.vue'
 import { applyCardUpdate, cardLiveStateOf, resetCardLiveStates } from '@/utils/cardLiveState'
@@ -129,7 +129,7 @@ describe('AskCard', () => {
     const w = mountCard({ onAnswer })
     await w.findAll('.ask-option')[0].trigger('click')
     await w.find('.ask-submit').trigger('click')
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(w.text()).toContain('已提交')
   })
 
@@ -171,7 +171,7 @@ describe('AskCard', () => {
 
       expect(press.defaultPrevented).toBe(true)
       expect(onAnswer).toHaveBeenCalledWith([{ id: 'q1', selected: ['方案 B'] }])
-      await new Promise((r) => setTimeout(r, 0))
+      await flushPromises()
       expect(w.text()).toContain('已提交')
     }
   })

@@ -170,7 +170,6 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh, en } })
 async function tabNext(w: ReturnType<typeof mountPanel>, index: number): Promise<void> {
   await w.findAll('[role="tab"]')[index].trigger('click')
   await flushPromises()
-  await new Promise((r) => setTimeout(r, 0))
   await flushPromises()
 }
 

@@ -264,10 +264,10 @@ describe('StaticBlockCache', () => {
     cache.set('msg1', 0, 'text', '<p>basic</p>', true)
     cache.scheduleUpgrade()
 
-    // Wait for the idle callback / timeout
-    await new Promise(r => setTimeout(r, 50))
-
-    expect(upgradeFn).toHaveBeenCalledTimes(1)
+    // Wait for the idle callback (rAF in jsdom) to run the upgrade.
+    await vi.waitFor(() => {
+      expect(upgradeFn).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('scheduleUpgrade does nothing when no deferred entries', async () => {
@@ -277,6 +277,8 @@ describe('StaticBlockCache', () => {
 
     cache.scheduleUpgrade()
 
+    // Deliberate: asserts the ABSENCE of the idle callback, so there is no
+    // condition to wait for — give the scheduler a couple of frames instead.
     await new Promise(r => setTimeout(r, 50))
 
     expect(upgradeFn).not.toHaveBeenCalled()
@@ -291,8 +293,11 @@ describe('StaticBlockCache', () => {
     cache.scheduleUpgrade()
     cache.scheduleUpgrade() // second call should be a no-op
 
-    await new Promise(r => setTimeout(r, 50))
-
+    await vi.waitFor(() => {
+      expect(upgradeFn).toHaveBeenCalledTimes(1)
+    })
+    // Still exactly one call after the scheduler has settled.
+    await new Promise(r => setTimeout(r, 20))
     expect(upgradeFn).toHaveBeenCalledTimes(1)
   })
 

@@ -33,9 +33,10 @@ describe('useGroupMembers', () => {
     const sid = ref('group-1')
     const { members } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
 
-    expect(members.value).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(members.value).toHaveLength(1)
+    })
   })
 
   it('does not expose a per-group maxRounds (the cap is global)', async () => {
@@ -47,7 +48,9 @@ describe('useGroupMembers', () => {
     const sid = ref('group-2')
     const result = useGroupMembers(sid) as Record<string, unknown>
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalled()
+    })
 
     expect(result.maxRounds).toBeUndefined()
   })
@@ -61,8 +64,9 @@ describe('useGroupMembers', () => {
     const sid = ref('group-3')
     const { parallelDefault } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
-    expect(parallelDefault.value).toBe(true)
+    await vi.waitFor(() => {
+      expect(parallelDefault.value).toBe(true)
+    })
 
     // A response without the field (older backend) reads as sequential.
     vi.stubGlobal('fetch', vi.fn(async () => ({
@@ -72,7 +76,12 @@ describe('useGroupMembers', () => {
     const sid2 = ref('group-4')
     const { parallelDefault: pd2 } = useGroupMembers(sid2)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    // A fresh stubGlobal resets the mock; wait for this session's one request
+    // to settle, then assert the missing field reads as sequential.
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+    await nextTick()
     expect(pd2.value).toBe(false)
   })
 
@@ -91,10 +100,11 @@ describe('useGroupMembers', () => {
     const sid = ref('group-speaker')
     const { resolveSpeaker } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
 
-    expect(resolveSpeaker('m1')).toEqual({
-      name: 'Alice', backend: 'claude', avatar: '<svg>member</svg>', agentName: 'Claude', agentId: 'agent-claude',
+    await vi.waitFor(() => {
+      expect(resolveSpeaker('m1')).toEqual({
+        name: 'Alice', backend: 'claude', avatar: '<svg>member</svg>', agentName: 'Claude', agentId: 'agent-claude',
+      })
     })
   })
 
@@ -113,10 +123,11 @@ describe('useGroupMembers', () => {
     const sid = ref('group-speaker-fallback')
     const { resolveSpeaker } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
 
-    expect(resolveSpeaker('m1')).toEqual({
-      name: 'Alice', backend: 'claude', avatar: '<svg>agent</svg>', agentName: 'Claude', agentId: 'agent-claude',
+    await vi.waitFor(() => {
+      expect(resolveSpeaker('m1')).toEqual({
+        name: 'Alice', backend: 'claude', avatar: '<svg>agent</svg>', agentName: 'Claude', agentId: 'agent-claude',
+      })
     })
   })
 
@@ -135,7 +146,9 @@ describe('useGroupMembers', () => {
     const sid = ref('group-by-name')
     const { resolveByName } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    await vi.waitFor(() => {
+      expect(resolveByName('Alice')).not.toBeNull()
+    })
 
     expect(resolveByName('Alice')).toEqual({
       name: 'Alice', backend: 'claude', avatar: '<svg>member</svg>', agentName: 'Claude', agentId: 'agent-claude',
@@ -173,9 +186,10 @@ describe('useGroupMembers', () => {
     const sid = ref('group-exact-first')
     const { resolveByName } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    await vi.waitFor(() => {
+      expect(resolveByName('agy(zhu)')?.name).toBe('agy(zhu)')
+    })
 
-    expect(resolveByName('agy(zhu)')?.name).toBe('agy(zhu)')
     expect(resolveByName('agy(zhu)（架构）')?.name).toBe('agy(zhu)')
     expect(resolveByName('agy')?.name).toBe('agy')
   })
@@ -186,9 +200,14 @@ describe('useGroupMembers', () => {
     // current session's cruise/mode/roster with the previous session's values
     // ("switch away and back and the cruise state is gone").
     const cruiseByGroup: Record<string, boolean> = { 'g-fast': true, 'g-slow': false }
+    // The slow group's response is held open by a deferred so the ordering is
+    // deterministic: we release it only after switching back to the fast one,
+    // which makes it land LAST — the exact race the generation guard must drop.
+    let releaseSlow: () => void = () => {}
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve })
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const gid = String(url).split('groupId=')[1]
-      if (gid === 'g-slow') await new Promise(r => setTimeout(r, 50))
+      if (gid === 'g-slow') await slowGate
       return {
         ok: true,
         json: async () => ({ members: [], cruise: cruiseByGroup[gid] === true }),
@@ -198,14 +217,19 @@ describe('useGroupMembers', () => {
     const sid = ref('g-fast')
     const { cruise } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 10))
-    expect(cruise.value).toBe(true)
+    await vi.waitFor(() => {
+      expect(cruise.value).toBe(true)
+    })
 
     sid.value = 'g-slow' // switch away — slow response now in flight
     await nextTick()
     sid.value = 'g-fast' // switch back — fast response wins the race
     await nextTick()
-    await new Promise(r => setTimeout(r, 100)) // let the slow response land last
+    releaseSlow() // let the slow response land last
+    // Let the slow response's continuation run (it must be dropped, not applied).
+    await Promise.resolve()
+    await Promise.resolve()
+    await nextTick()
 
     expect(cruise.value).toBe(true)
   })
@@ -226,9 +250,10 @@ describe('useGroupMembers', () => {
     const sid = ref('group-removed')
     const { members, resolveSpeaker, resolveByName } = useGroupMembers(sid)
     await nextTick()
-    await new Promise(r => setTimeout(r, 0))
+    await vi.waitFor(() => {
+      expect(members.value.map(m => m.id)).toEqual(['m1'])
+    })
 
-    expect(members.value.map(m => m.id)).toEqual(['m1'])
     expect(resolveSpeaker('m2')?.name).toBe('Gone')
     expect(resolveByName('Gone')?.name).toBe('Gone')
   })

@@ -1002,6 +1002,8 @@ describe('ChatMessageList — prepend does not fight a programmatic scroll', () 
     // out keeps this file from leaving the flag armed for anything appended
     // after it; the alternative (a test-only reset exported from the SFC) puts
     // test surface into production code for no other reason.
+    // Deliberate: this is cleanup, not an assertion — there is no condition to
+    // observe (the flag is module-private), so the fixed wait stays.
     await new Promise((r) => setTimeout(r, SCROLL_STOP_MS + 100))
   })
 })

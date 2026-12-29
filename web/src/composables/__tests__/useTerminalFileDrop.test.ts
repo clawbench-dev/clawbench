@@ -56,7 +56,8 @@ function setup(overrides: { sessionId?: string; fallbackDir?: string } = {}) {
  * a `setTimeout(0)` drains every pending microtask — `nextTick` only drains one.
  */
 function flushPrefetch() {
-  return new Promise((resolve) => setTimeout(resolve, 0))
+  // Drain pending microtasks without a real timer.
+  return new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(() => resolve())))
 }
 
 beforeEach(() => {

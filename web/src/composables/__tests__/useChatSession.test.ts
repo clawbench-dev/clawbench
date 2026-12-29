@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { ref, type Ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { _clearBuffer as _clearLogBuffer } from '@/utils/appLog'
 
 // ── Timer leak prevention ──
@@ -1111,9 +1112,13 @@ describe('onSessionEvent', () => {
 
     session.onSessionEvent({ session_id: 'other-s2', status: 'completed' })
 
-    // Allow the debounced loadSessionsOnce (500ms) and any pending loadHistory
-    // calls to run, then assert no mark-read POST was issued.
-    await new Promise((r) => setTimeout(r, 600))
+    // Let the debounced loadSessionsOnce (500ms) and any pending loadHistory
+    // calls run, then assert no mark-read POST was issued. The list fetch is the
+    // observable signal that the debounce fired.
+    await vi.waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalled()
+    })
+    await flushPromises()
     const readCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
       (c: unknown[]) => String(c[0]).includes('/api/ai/chat/read')
     )
@@ -1555,8 +1560,13 @@ describe('onSessionEvent', () => {
 
     session.onSessionEvent({ session_id: 's2', status: 'completed' })
 
-    // Give async operations a chance
-    await new Promise(r => setTimeout(r, 50))
+    // Let async operations settle.
+    await vi.waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalled()
+    })
+    await vi.waitFor(() => {
+      expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0)
+    })
 
     // Should NOT have called loadHistory for s2
     const chatCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -1668,17 +1678,16 @@ describe('onSessionEvent', () => {
     const session = createSession()
     session.onSessionEvent({ session_id: 'current-s1', status: 'completed' })
 
-    // Wait for the async loadHistory + markSessionRead to complete
-    await vi.waitFor(() => fetchSpy.mock.calls.length > 0)
-    await new Promise(r => setTimeout(r, 50))
-
-    const readCalls = fetchSpy.mock.calls.filter(
-      ([url, init]) =>
-        typeof url === 'string' &&
-        url.startsWith('/api/ai/chat/read') &&
-        (init as RequestInit | undefined)?.method === 'POST'
-    )
-    expect(readCalls.length).toBeGreaterThanOrEqual(1)
+    // Wait for the async loadHistory + markSessionRead to complete.
+    await vi.waitFor(() => {
+      const readCalls = fetchSpy.mock.calls.filter(
+        ([url, init]) =>
+          typeof url === 'string' &&
+          url.startsWith('/api/ai/chat/read') &&
+          (init as RequestInit | undefined)?.method === 'POST'
+      )
+      expect(readCalls.length).toBeGreaterThanOrEqual(1)
+    })
   })
 
   it('does NOT mark read for a completion replayed after WS reconnect', async () => {
@@ -1703,8 +1712,10 @@ describe('onSessionEvent', () => {
     const session = createSession()
     session.onSessionEvent({ session_id: 'current-s1', status: 'completed' })
 
+    // Wait for the completion's loadHistory to be issued, then flush the
+    // microtasks the (gated-out) mark-read would have used.
     await vi.waitFor(() => fetchSpy.mock.calls.length > 0)
-    await new Promise(r => setTimeout(r, 50))
+    await flushPromises()
 
     const readCalls = fetchSpy.mock.calls.filter(
       ([url, init]) =>
@@ -1739,7 +1750,7 @@ describe('onSessionEvent', () => {
     session.onSessionEvent({ session_id: 'current-s1', status: 'completed' })
 
     await vi.waitFor(() => fetchSpy.mock.calls.length > 0)
-    await new Promise(r => setTimeout(r, 50))
+    await flushPromises()
 
     const readCalls = fetchSpy.mock.calls.filter(
       ([url, init]) =>
@@ -1882,7 +1893,8 @@ describe('foreground return marks current session read', () => {
 
     fireResume()
 
-    await new Promise(r => setTimeout(r, 50))
+    await flushPromises()
+    await flushPromises()
     const readCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
       (c: unknown[]) => String(c[0]).includes('/api/ai/chat/read')
     )
@@ -2306,7 +2318,7 @@ describe('foreground return marks current session read', () => {
 
     // Give the microtask queue room: a concurrent implementation would have
     // requested the list by now.
-    await new Promise((r) => setTimeout(r, 20))
+    await flushPromises()
     const whilePending = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
       .map((c: unknown[]) => String(c[0]))
       .filter((u: string) => u.includes('/api/ai/sessions'))
@@ -2850,7 +2862,11 @@ describe('loadHistory 404 recovery (session removed elsewhere)', () => {
     mockState.currentSessionId = 'user-picked'
     options.currentSessionId.value = 'user-picked'
 
-    await new Promise((r) => setTimeout(r, 10))
+    // Let the 0ms recovery timer fire and its async work settle.
+    await vi.waitFor(() => {
+      expect(session.currentSessionId.value).toBe('user-picked')
+    })
+    await flushPromises()
 
     expect(session.currentSessionId.value).toBe('user-picked')
     // No switch/create decision was executed against the server list.
@@ -2864,7 +2880,9 @@ describe('loadHistory 404 recovery (session removed elsewhere)', () => {
     options.currentSessionId.value = 'gone-s1'
 
     await session.loadHistory(false, false, false, true)
-    await new Promise((r) => setTimeout(r, 10))
+    // Let the 0ms recovery timer fire and the failed list fetch settle.
+    await flushPromises()
+    await flushPromises()
 
     expect(mockToastFn).not.toHaveBeenCalled()
   })
@@ -3844,9 +3862,11 @@ describe('chatUnread integration', () => {
     // Still 0 synchronously
     expect(mockState.chatUnreadCount).toBe(1)  // stale until debounce fires
 
-    // After debounce fires, loadSessionsOnce recalculates
-    await new Promise(r => setTimeout(r, 600))
-    expect(mockState.chatUnreadCount).toBe(0)
+    // After the 500ms debounce fires, loadSessionsOnce recalculates. Wait for
+    // the state change itself rather than sleeping past the debounce.
+    await vi.waitFor(() => {
+      expect(mockState.chatUnreadCount).toBe(0)
+    })
   })
 
   it('switchSession recalculates chatUnread correctly', async () => {
@@ -8275,9 +8295,7 @@ describe('loadHistory race protection', () => {
     await firstLoad
 
     // After first load completes, pendingReload fires via setTimeout(0).
-    // Yield to the event loop to let the setTimeout(0) execute
-    await new Promise(r => setTimeout(r, 10))
-
+    // Wait for the second fetch to actually start instead of sleeping.
     // Wait for the second fetch to start and complete.
     await vi.waitFor(() => callOrder.includes('second-start'), { timeout: 5000 })
     await secondLoad

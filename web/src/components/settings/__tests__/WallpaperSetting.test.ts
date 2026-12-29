@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { ref, reactive, nextTick } from 'vue'
 import WallpaperSetting from '@/components/settings/WallpaperSetting.vue'
@@ -479,8 +479,9 @@ describe('WallpaperSetting', () => {
 
       // The sync POST fires immediately; the status poll runs on a 1s timer.
       expect(fetchMock.mock.calls.some(c => c[0] === '/api/theme/bing/sync')).toBe(true)
-      await new Promise(r => setTimeout(r, 1200))
-      expect(fetchMock.mock.calls.some(c => c[0] === '/api/theme/bing/status')).toBe(true)
+      await vi.waitFor(() => {
+        expect(fetchMock.mock.calls.some(c => c[0] === '/api/theme/bing/status')).toBe(true)
+      }, { timeout: 5000 })
     }, 10000)
 
     it('reports "still fetching" instead of a false success when the poll times out', async () => {
@@ -822,9 +823,10 @@ describe('WallpaperSetting', () => {
         value: { 0: file, length: 1, item: () => file },
       })
       await input.trigger('change')
-      await new Promise(r => setTimeout(r, 20))
 
-      expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperLocalSelected', 'local-1-a.png')
+      await vi.waitFor(() => {
+        expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperLocalSelected', 'local-1-a.png')
+      })
       expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperMode', 'local')
     })
 
@@ -847,7 +849,12 @@ describe('WallpaperSetting', () => {
         value: { 0: file, length: 1, item: () => file },
       })
       await input.trigger('change')
-      await new Promise(r => setTimeout(r, 20))
+      // Wait until the upload round-trip has actually finished (the gallery
+      // reload follows it), then assert it did not adopt the new image.
+      await vi.waitFor(() => {
+        expect(fetchMock.mock.calls.filter(c => c[0] === '/api/theme/local/upload')).toHaveLength(1)
+      })
+      await flushPromises()
 
       expect(mockSetLocalConfig).not.toHaveBeenCalledWith('wallpaperLocalSelected', 'local-9-z.png')
     })
@@ -873,11 +880,10 @@ describe('WallpaperSetting', () => {
       await input.trigger('change')
       await nextTick()
       // The handler awaits the upload plus a loadConfig round-trip before
-      // setting the error, so let the microtask queue drain.
-      await new Promise(r => setTimeout(r, 20))
-      await nextTick()
-
-      expect(wrapper.find('.wallpaper-error').text()).toContain('1 ok, 1 failed')
+      // setting the error — wait for the message instead of sleeping.
+      await vi.waitFor(() => {
+        expect(wrapper.find('.wallpaper-error').text()).toContain('1 ok, 1 failed')
+      })
     })
 
     it('refuses more files than the per-request cap before uploading', async () => {
@@ -980,10 +986,12 @@ describe('WallpaperSetting', () => {
       const slider = wrapper.findAll('input[type="range"]')[0]
       await slider.setValue('0.75')
       await slider.trigger('input')
-      await new Promise(r => setTimeout(r, 400))
       // Panel opacity is a per-device display tweak — it must go through
-      // setLocalConfig (localStorage), never a config PATCH.
-      expect(mockSetLocalConfig).toHaveBeenCalledWith('panelOpacity', 0.75)
+      // setLocalConfig (localStorage), never a config PATCH. The persist is
+      // debounced (350ms), so wait for it.
+      await vi.waitFor(() => {
+        expect(mockSetLocalConfig).toHaveBeenCalledWith('panelOpacity', 0.75)
+      })
       expect(mockPatchConfig).not.toHaveBeenCalled()
     })
 
@@ -1028,8 +1036,10 @@ describe('WallpaperSetting', () => {
       await blurSlider.trigger('input')
       expect(localConfig.wallpaperBlur).toBe(30)
       expect(mockPatchConfig).not.toHaveBeenCalled()
-      await new Promise(r => setTimeout(r, 300))
-      expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperBlur', 30)
+      // Persist is debounced (250ms) — wait for the settled value.
+      await vi.waitFor(() => {
+        expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperBlur', 30)
+      })
     })
 
   describe('animated style picker', () => {

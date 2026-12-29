@@ -271,41 +271,48 @@ describe('DateTimeField', () => {
   })
 
   it('only commits the wheel value once scrolling settles, and drops pending work on dismissal', async () => {
-    const w = await open('time', '00:01')
-    await nextTick()
-    col(2).scrollTop = 36 * 5
-    col(2).dispatchEvent(new Event('scroll'))
-    await nextTick()
-    await new Promise(r => setTimeout(r, 60))
-    // Mid-scroll frames only bend the wheel: no intermediate value is emitted.
-    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
-    expect(w.emitted('update:modelValue')).toBeUndefined()
+    // TimeDrums commits a scroll once it has been still for 120ms; fake timers
+    // make that window exact instead of racing a real 120ms sleep.
+    vi.useFakeTimers()
+    try {
+      const w = await open('time', '00:01')
+      await nextTick()
+      col(2).scrollTop = 36 * 5
+      col(2).dispatchEvent(new Event('scroll'))
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(60)
+      // Mid-scroll frames only bend the wheel: no intermediate value is emitted.
+      expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
+      expect(w.emitted('update:modelValue')).toBeUndefined()
 
-    col(2).scrollTop = 36 * 12
-    col(2).dispatchEvent(new Event('scroll'))
-    await nextTick()
-    await new Promise(r => setTimeout(r, 30))
-    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
-    // 120ms of stillness commits the settled row (once); the input re-reads the same
-    // modelValue prop, so the preview text is the observable here.
-    await new Promise(r => setTimeout(r, 130))
-    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:12')
-    expect(w.emitted('update:modelValue')).toBeUndefined()
+      col(2).scrollTop = 36 * 12
+      col(2).dispatchEvent(new Event('scroll'))
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(30)
+      expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:01')
+      // 120ms of stillness commits the settled row (once); the input re-reads the same
+      // modelValue prop, so the preview text is the observable here.
+      await vi.advanceTimersByTimeAsync(130)
+      expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:12')
+      expect(w.emitted('update:modelValue')).toBeUndefined()
 
-    // scrollend commits immediately.
-    col(2).scrollTop = 36 * 15
-    col(2).dispatchEvent(new Event('scroll'))
-    col(2).dispatchEvent(new Event('scrollend'))
-    await nextTick()
-    expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:15')
+      // scrollend commits immediately.
+      col(2).scrollTop = 36 * 15
+      col(2).dispatchEvent(new Event('scroll'))
+      col(2).dispatchEvent(new Event('scrollend'))
+      await nextTick()
+      expect((el('.u362-part[data-part="hour"]') as HTMLInputElement).value + ':' + (el('.u362-part[data-part="minute"]') as HTMLInputElement).value).toBe('00:15')
 
-    col(2).scrollTop = 36 * 20
-    col(2).dispatchEvent(new Event('scroll'))
-    col(2).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await nextTick()
-    expect(w.get('input').attributes('aria-expanded')).toBe('false')
-    await new Promise(r => setTimeout(r, 200))
-    expect(w.get('input').attributes('aria-expanded')).toBe('false')
-    expect(w.emitted('update:modelValue')).toBeUndefined()
+      col(2).scrollTop = 36 * 20
+      col(2).dispatchEvent(new Event('scroll'))
+      col(2).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await nextTick()
+      expect(w.get('input').attributes('aria-expanded')).toBe('false')
+      await vi.advanceTimersByTimeAsync(200)
+      expect(w.get('input').attributes('aria-expanded')).toBe('false')
+      expect(w.emitted('update:modelValue')).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

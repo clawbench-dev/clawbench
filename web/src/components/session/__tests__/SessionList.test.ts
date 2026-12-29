@@ -245,13 +245,18 @@ describe('SessionList', () => {
    * 条件超时也返回，由调用方的断言报错。
    */
   async function waitForWorkflowRows(predicate: () => boolean, timeoutMs = 3000) {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    // vi.waitFor polls until the condition holds; flushPromises between polls
+    // lets the debounced refresh's async work settle.
+    try {
+      await vi.waitFor(async () => {
+        await flushPromises()
+        expect(predicate()).toBe(true)
+      }, { timeout: timeoutMs })
+    } catch {
+      // Timeout returns quietly — the caller's own assertion reports the real
+      // failure (same contract as before).
       await flushPromises()
-      if (predicate()) return
-      await new Promise((r) => setTimeout(r, 20))
     }
-    await flushPromises()
   }
 
   async function mountList(props = {}) {
@@ -771,8 +776,7 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
       // The list watcher debounces the run/workflow refresh by 300ms.
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-item-group .avatar-disc').length === 2)
 
       const chip = wrapper.find('[data-session-id="w1"] .session-item-group')
       expect(chip.find('.group-member-stack').exists()).toBe(true)
@@ -875,8 +879,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-item-workflow-meta .session-wf-dot').exists())
 
       const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
       expect(meta.find('.session-wf-dot').exists()).toBe(true)
@@ -1052,8 +1055,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => i18nCalls.list.some((c) => c.key === 'workflow.run.round'))
 
       const roundCall = i18nCalls.list.find((c) => c.key === 'workflow.run.round')
       expect(roundCall?.params).toEqual({ n: 2 })
@@ -1078,8 +1080,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-running-band').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).toContain('running')
@@ -1104,8 +1105,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-running-line.is-blocked').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).toContain('running')
@@ -1130,8 +1130,9 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      // Wait until the debounced workflow refresh has landed — the finished run
+      // renders its status meta row (a running one would not).
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).not.toContain('running')
@@ -1177,8 +1178,7 @@ describe('SessionList', () => {
 
       mockFetch.mockClear()
       mockEventHolder.handler?.('workflow_run_update', { run_id: 'r1', workflow_id: 'wf1', session_id: 'w1', status: 'running' })
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => mockFetch.mock.calls.some((c: any[]) => String(c[0]).includes('/api/workflow-runs?sessionId=')))
 
       const urls = mockFetch.mock.calls.map((c: any[]) => String(c[0]))
       const bySession = urls.filter((u) => u.includes('/api/workflow-runs?sessionId='))
@@ -2018,11 +2018,11 @@ describe('SessionList', () => {
     // Server state changes (e.g. another session added) — next load returns s2.
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s2], hasMore: false }) })
     mockEventHolder.handler?.('session_update')
-    // Debounce is 400ms — advance timers then flush.
-    await new Promise(r => setTimeout(r, 500))
-    await flushPromises()
+    // Debounce is 400ms — wait for the reloaded list rather than sleeping.
+    await vi.waitFor(() => {
+      expect(wrapper.vm.sessions[0]?.id).toBe('s2')
+    })
     expect(wrapper.vm.sessions.length).toBe(1)
-    expect(wrapper.vm.sessions[0].id).toBe('s2')
   })
 
   it('reloads when sessionListVersion bumps (create/archive/destroy/read)', async () => {

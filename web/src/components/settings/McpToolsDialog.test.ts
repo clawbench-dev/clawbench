@@ -102,7 +102,7 @@ const payload = {
 
 /** watch 是异步触发的：让 load() 的 Promise 链先走完（多次微任务）。 */
 async function flush() {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0))
+  for (let i = 0; i < 8; i++) await Promise.resolve()
 }
 
 function mountDialog(props = { open: true }) {

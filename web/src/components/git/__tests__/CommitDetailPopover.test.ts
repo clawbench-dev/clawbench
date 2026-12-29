@@ -496,6 +496,8 @@ describe('CommitDetailPopover — loading feedback', () => {
     const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
 
     btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    // Deliberate wait: asserts the ABSENCE of a prefetch (the hover prefetch is
+    // debounced), so there is no condition to wait on.
     await new Promise(r => setTimeout(r, 200))
 
     // That button jumps to the commit instead of opening the card.

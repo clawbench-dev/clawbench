@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { mount, VueWrapper } from '@vue/test-utils'
+import { mount, flushPromises, VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import TerminalHelpDrawer from '@/components/terminal/TerminalHelpDrawer.vue'
 
@@ -67,7 +67,7 @@ describe('TerminalHelpDrawer', () => {
       props: { open: true, gestures: true, appMode: false },
       global: { plugins: [i18n] },
     })
-    await new Promise((r) => setTimeout(r, 50))
+    await flushPromises()
 
     // Touch: gestures yes, desktop keyboard shortcuts no
     expect($titles()).toEqual(['手势操作', '常用操作'])
@@ -78,7 +78,7 @@ describe('TerminalHelpDrawer', () => {
       props: { open: true, gestures: false, appMode: false },
       global: { plugins: [i18n] },
     })
-    await new Promise((r) => setTimeout(r, 50))
+    await flushPromises()
 
     expect($titles()).toEqual(['快捷键', '常用操作'])
     expect($titles()).not.toContain('手势操作')
@@ -89,7 +89,7 @@ describe('TerminalHelpDrawer', () => {
       props: { open: true, gestures: true, appMode: true },
       global: { plugins: [i18n] },
     })
-    await new Promise((r) => setTimeout(r, 50))
+    await flushPromises()
 
     const names = $items().map((el) => el.querySelector('.th-name')?.textContent)
     expect(names).toContain('音量键')
@@ -100,7 +100,7 @@ describe('TerminalHelpDrawer', () => {
       props: { open: true, gestures: true, appMode: false },
       global: { plugins: [i18n] },
     })
-    await new Promise((r) => setTimeout(r, 50))
+    await flushPromises()
 
     const names = $items().map((el) => el.querySelector('.th-name')?.textContent)
     expect(names).not.toContain('音量键')
@@ -111,7 +111,7 @@ describe('TerminalHelpDrawer', () => {
       props: { open: false, gestures: true, appMode: false },
       global: { plugins: [i18n] },
     })
-    await new Promise((r) => setTimeout(r, 50))
+    await flushPromises()
 
     expect(document.body.querySelector('.th-section')).toBeNull()
   })
@@ -126,7 +126,7 @@ describe('TerminalHelpDrawer', () => {
         props: { open: true, gestures: false, appMode: false, mac: false },
         global: { plugins: [i18n] },
       })
-      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
 
       const labels = copyLabels()
       expect(labels).toContain('Ctrl+C / Ctrl+Shift+C')
@@ -140,7 +140,7 @@ describe('TerminalHelpDrawer', () => {
         props: { open: true, gestures: false, appMode: false, mac: true },
         global: { plugins: [i18n] },
       })
-      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
 
       const labels = copyLabels()
       expect(labels).toContain('Cmd+C')
@@ -152,7 +152,7 @@ describe('TerminalHelpDrawer', () => {
         props: { open: true, gestures: false, appMode: false, mac: false, copyOnSelect: true },
         global: { plugins: [i18n] },
       })
-      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
 
       const labels = copyLabels()
       expect(labels).toContain('选中即复制')
@@ -166,7 +166,7 @@ describe('TerminalHelpDrawer', () => {
         props: { open: true, gestures: false, appMode: false, mac: false, copyOnSelect: false },
         global: { plugins: [i18n] },
       })
-      await new Promise((r) => setTimeout(r, 50))
+      await flushPromises()
 
       const labels = copyLabels()
       expect(labels).not.toContain('选中即复制')

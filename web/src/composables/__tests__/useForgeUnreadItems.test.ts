@@ -181,8 +181,9 @@ describe('useForgeUnreadItems', () => {
     expect(mockFetchForgeUnreadItems).toHaveBeenCalledWith('unread', expect.anything())
 
     u.setFilter('read')
-    await new Promise(r => setTimeout(r, 0))
-    expect(mockFetchForgeUnreadItems).toHaveBeenCalledWith('read', expect.anything())
+    await vi.waitFor(() => {
+      expect(mockFetchForgeUnreadItems).toHaveBeenCalledWith('read', expect.anything())
+    })
   })
 
   it('clears the previous view rows when the filter changes', async () => {
@@ -206,7 +207,9 @@ describe('useForgeUnreadItems', () => {
     expect(u.loaded.value).toBe(false, 'and it must not read as "empty" either')
 
     resolveNext?.({ count: 0, items: [] })
-    await new Promise(r => setTimeout(r, 0))
+    // Let the in-flight load settle so no pending promise leaks.
+    await Promise.resolve()
+    await Promise.resolve()
   })
 
   it('does not re-request when the filter is set to its current value', async () => {
@@ -216,7 +219,8 @@ describe('useForgeUnreadItems', () => {
     mockFetchForgeUnreadItems.mockClear()
 
     u.setFilter('unread')
-    await new Promise(r => setTimeout(r, 0))
+    await Promise.resolve()
+    await Promise.resolve()
 
     expect(mockFetchForgeUnreadItems).not.toHaveBeenCalled()
   })
