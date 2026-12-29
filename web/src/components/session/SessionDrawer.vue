@@ -22,8 +22,6 @@
     >
       <template #header>
         <SessionListHeader
-          :session-count="sessionCount"
-          :session-max-count="sessionMaxCount"
           @open-search="$emit('open-session-search')"
           @create="handleCreateClick"
         >
@@ -42,10 +40,16 @@
         :current-session-id="currentSessionId"
         :running-session-ids="runningSessionIds"
         :is-active="open"
+        :global-scope="globalScope"
         @select="handleSelect"
         @archive="handleArchive"
         @destroy="$emit('destroy', $event)"
       />
+      <template #footer>
+        <div class="session-scope-footer">
+          <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
+        </div>
+      </template>
     </BottomSheet>
 
     <!-- Agent selector drawer — the shared create page. The single/group
@@ -89,6 +93,7 @@ import { PanelRight } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SessionList from '@/components/session/SessionList.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
+import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -97,6 +102,7 @@ import { startRun as startWorkflowRun } from '@/components/workflow/api'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { store } from '@/stores/app.ts'
+import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
 
 const { t } = useI18n()
 const props = defineProps({
@@ -113,6 +119,10 @@ const emit = defineEmits([
 ])
 
 const { isWideScreen } = useWideScreenLayout()
+const globalScope = computed(() => localConfig.sessionGlobalScope === 'global')
+function setScope(scope) {
+  setLocalConfig('sessionGlobalScope', scope === 'global' ? 'global' : 'project')
+}
 
 const bottomSheetRef = ref(null)
 const agentSelectorRef = ref(null)
@@ -121,9 +131,6 @@ const { loadAgents } = useAgents()
 const sessionIdentity = useSessionIdentity()
 const toast = useToast()
 const agentSelectorDrawer = useTabDrawer('chat', { autoRestore: false })
-
-const sessionCount = computed(() => store.state.sessionCount)
-const sessionMaxCount = computed(() => store.state.sessionMaxCount)
 
 defineExpose({ openAgentSelector, addSessionLocally })
 
@@ -278,6 +285,10 @@ watch(() => store.state.sessionCount, async () => {
 </script>
 
 <style scoped>
+.session-scope-footer {
+  width: 100%;
+  display: flex;
+}
 /* The single-root wrapper exists only to keep this component out of FRAGMENT
    territory (see the template comment). All of its children teleport to <body>,
    so it holds nothing — `display: contents` removes it from the layout box tree
@@ -288,4 +299,13 @@ watch(() => store.state.sessionCount, async () => {
 }
 </style>
 
-
+<style>
+/* Zero out BottomSheet's default footer padding/border so the tab bar spans
+   the full panel width edge-to-edge. */
+.bs-panel.session-drawer-sheet > .bs-footer {
+  padding: 0;
+  border-top: none;
+  gap: 0;
+  justify-content: flex-start;
+}
+</style>

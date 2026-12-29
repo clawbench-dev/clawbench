@@ -4,8 +4,6 @@
     <div class="sidebar-inner">
       <div class="bs-header session-sidebar-header">
         <SessionListHeader
-          :session-count="sessionCount"
-          :session-max-count="sessionMaxCount"
           :pinned="true"
           :refreshing="sessionRefreshing"
           @refresh="handleRefresh"
@@ -36,10 +34,9 @@
         @archive="handleArchive"
         @destroy="$emit('destroy', $event)"
       />
-      <!-- Bottom scope slider: this project / all projects' active sessions.
-           Rendered outside the list's scroll area so it stays pinned, and its
-           choice is remembered per device in localConfig.sessionGlobalScope. -->
-      <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
+      <div class="session-scope-bar">
+        <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
+      </div>
     </div>
     <!-- Shared-conversation management lives in the 分享 tab now, so this
          component no longer mounts a drawer. The root stays a single element:
@@ -57,7 +54,6 @@ import SessionList from '@/components/session/SessionList.vue'
 import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/composables/useSessionSidebar'
-import { store } from '@/stores/app.ts'
 import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
 
 defineProps({
@@ -81,9 +77,6 @@ function setScope(scope) {
 // load duration (SessionList keeps its list visible during background reloads,
 // so `loading` alone can't drive the button).
 const sessionRefreshing = ref(false)
-
-const sessionCount = computed(() => store.state.sessionCount)
-const sessionMaxCount = computed(() => store.state.sessionMaxCount)
 
 function clampWidth(w) {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, w))
@@ -129,6 +122,11 @@ defineExpose({ loadSessions: () => listRef.value?.loadSessions(), addSessionLoca
 </script>
 
 <style scoped>
+.session-scope-bar {
+  flex-shrink: 0;
+  display: flex;
+  width: 100%;
+}
 .session-sidebar {
   position: relative;
   flex-shrink: 0;
