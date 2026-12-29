@@ -467,6 +467,7 @@ describe('release workflow wiring', () => {
     const paths = AUX_PRELOAD_BRIDGES.map((b) => b.path)
     expect(paths).toContain('desktop/src/preload/screenshot.ts')
     expect(paths).toContain('desktop/src/preload/pin.ts')
+    expect(paths).toContain('desktop/src/preload/dictation.ts')
     for (const { path, global } of AUX_PRELOAD_BRIDGES) {
       expect(CONTRACT_PATHS.some((p) => path.startsWith(p))).toBe(true)
       expect([...preloadBridgeMembers(repoFile(path), global).keys()].length).toBeGreaterThan(0)
