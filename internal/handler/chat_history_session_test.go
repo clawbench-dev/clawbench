@@ -365,6 +365,98 @@ func TestArchiveSession_BadMethod(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
+func TestArchiveSession_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ArchiveSession, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	for _, row := range rows {
+		assert.NotEqual(t, sessionID, row.ID, "session should be archived in its own project")
+	}
+}
+
+func TestArchiveSession_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ArchiveSession, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	rows, err := service.GetSessions(env.ProjectDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+		}
+	}
+	assert.True(t, found, "a mismatched project_path must not archive the session")
+}
+
+func TestDestroySession_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(DestroySession, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	for _, row := range rows {
+		assert.NotEqual(t, sessionID, row.ID, "session should be deleted in its own project")
+	}
+}
+
+func TestDestroySession_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(DestroySession, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	rows, err := service.GetSessions(env.ProjectDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+		}
+	}
+	assert.True(t, found, "a mismatched project_path must not delete the session")
+}
+
 // --- ServeForkSession ---
 
 func TestServeForkSession_OK(t *testing.T) {

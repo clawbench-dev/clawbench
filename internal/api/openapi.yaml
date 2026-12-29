@@ -4631,6 +4631,12 @@ paths:
           in: query
           schema:
             type: string
+        - name: project_path
+          in: query
+          required: false
+          description: 可选；会话所属项目的绝对路径。传了就按它覆盖 cookie 项目（必须与会话实际所属项目完全一致，否则 403），供全局会话列表直接归档其他项目的会话。
+          schema:
+            type: string
       responses:
         "200":
           description: 归档结果
@@ -4676,6 +4682,12 @@ paths:
           in: query
           required: false
           description: 设为 `1` 时跳过「被定时任务使用」的确认拦截，直接删除。
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          required: false
+          description: 可选；会话所属项目的绝对路径。传了就按它覆盖 cookie 项目（必须与会话实际所属项目完全一致，否则 403），供全局会话列表直接删除其他项目的会话。
           schema:
             type: string
       responses:

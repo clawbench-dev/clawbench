@@ -483,6 +483,18 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Optional ?project_path= lets a cross-project list (the global session
+	// view) act on a session owned by another project without switching the
+	// workspace cookie. Only an exact match with the session's own project is
+	// accepted, mirroring the chat read/send endpoints.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if sp := service.GetSessionProjectPath(sessionID); sp == "" || sp != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
+	}
+
 	// A workflow run session can be archived like any other conversation: the
 	// WorkflowRunCancelHook inside service.ArchiveSession ends its run, so the
 	// run never stays in a non-terminal state with no visible session.
@@ -634,6 +646,17 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	sessionID, ok := requireSessionID(w, r)
 	if !ok {
 		return
+	}
+
+	// Optional ?project_path= (see ArchiveSession): lets the global session
+	// list delete another project's session without switching the workspace
+	// cookie. Only an exact match with the session's own project is accepted.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if sp := service.GetSessionProjectPathIncludeArchived(sessionID); sp == "" || sp != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
 	}
 
 	// A workflow run session can be deleted like any other conversation: the

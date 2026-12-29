@@ -2,9 +2,37 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
 
+const { mockConfirm, mockToastShow, mockLeaveGone } = vi.hoisted(() => ({
+  mockConfirm: vi.fn(async () => true),
+  mockToastShow: vi.fn(),
+  mockLeaveGone: vi.fn(async () => {}),
+}))
+
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (k: string) => k }),
 }))
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: mockToastShow }),
+}))
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: mockConfirm }),
+}))
+vi.mock('@/composables/useSessionIdentity', async () => {
+  const { ref } = await import('vue')
+  const currentSessionId = ref('')
+  return {
+    useSessionIdentity: () => ({ currentSessionId, leaveGoneSession: mockLeaveGone }),
+  }
+})
+vi.mock('@/composables/useSettingsConfig', () => ({
+  toFixedCSS: (v: number) => v,
+}))
+vi.mock('@/stores/app', async () => {
+  const { reactive } = await import('vue')
+  const state = reactive({ sessionListVersion: 0, sessionCount: 0, sessionMaxCount: 15, projectRoot: '/proj/a' })
+  return { store: { state } }
+})
+vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() } }))
 vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({
     getAgentBackend: () => 'codebuddy',
@@ -14,6 +42,9 @@ vi.mock('@/composables/useAgents', () => ({
   }),
 }))
 vi.mock('@/utils/format', () => ({ formatRelativeTime: (d: string) => d || 'now' }))
+
+const mockFetch = vi.fn()
+vi.stubGlobal('fetch', mockFetch)
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
@@ -112,6 +143,55 @@ describe('GlobalSessionList', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flushPromises()
     expect(wrapper.emitted('select')?.at(-1)).toEqual(['s1', 'codebuddy', '/proj/a'])
+    wrapper.unmount()
+  })
+
+  it('opens the row menu with archive and delete actions', async () => {
+    const wrapper = mountList()
+    await wrapper.find('.global-session-more-btn').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('.context-menu')).toBeTruthy()
+    expect(document.querySelector('.context-menu .context-menu-item')?.textContent).toContain('chat.actions.archiveSession')
+    expect(document.querySelector('.context-menu .context-menu-item.danger')?.textContent).toContain('chat.actions.destroySession')
+    wrapper.unmount()
+  })
+
+  it('archives another project session through project_path without switching project', async () => {
+    const calls: string[] = []
+    ;(globalThis.fetch as any).mockImplementation((url: string) => {
+      calls.push(String(url))
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, sessionCount: 1 }) })
+    })
+    const wrapper = mountList({
+      sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b' })],
+      currentProjectPath: '/proj/a',
+    })
+    await wrapper.find('.global-session-more-btn').trigger('click')
+    await flushPromises()
+    const archive = Array.from(document.querySelectorAll('.context-menu-item')).find(el => !el.classList.contains('danger')) as HTMLElement
+    archive.click()
+    await flushPromises()
+    expect(mockConfirm).toHaveBeenCalled()
+    expect(calls.some(u => u.includes('/api/ai/session/archive?') && u.includes('project_path=%2Fproj%2Fb'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('deletes another project session through project_path', async () => {
+    const calls: string[] = []
+    ;(globalThis.fetch as any).mockImplementation((url: string) => {
+      calls.push(String(url))
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, sessionCount: 1 }) })
+    })
+    const wrapper = mountList({
+      sessions: [row({ id: 's2', projectPath: '/proj/b', projectName: 'b' })],
+      currentProjectPath: '/proj/a',
+    })
+    await wrapper.find('.global-session-more-btn').trigger('click')
+    await flushPromises()
+    const del = document.querySelector('.context-menu-item.danger') as HTMLElement
+    del.click()
+    await flushPromises()
+    expect(calls.some(u => u.includes('/api/ai/session/destroy?') && u.includes('project_path=%2Fproj%2Fb'))).toBe(true)
     wrapper.unmount()
   })
 })

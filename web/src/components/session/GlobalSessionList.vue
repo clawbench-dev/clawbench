@@ -10,85 +10,129 @@
     />
     <div v-else-if="sessions.length === 0" class="session-empty">{{ t('session.globalEmpty') }}</div>
     <template v-else>
-      <button
+      <div
         v-for="(session, index) in sessions"
         :key="session.projectPath + '\u0000' + session.id"
-        type="button"
-        class="global-session-item"
-        :class="{
-          active: session.id === currentSessionId,
-          'is-running': isRunning(session),
-          'is-current-project': session.projectPath === currentProjectPath,
-          'nav-active': listNav.activeIndex.value === index,
-        }"
-        :data-session-id="session.id"
-        :data-project-path="session.projectPath"
-        @click="select(session)"
+        class="global-session-row"
       >
-        <span class="global-session-status">
-          <span v-if="isRunning(session)" class="global-session-spin" aria-hidden="true"></span>
-          <span
-            v-else-if="session.pendingCard"
-            class="global-session-dot is-pending"
-            :title="t('session.statusPending')"
-            role="img"
-          ></span>
-          <span
-            v-else-if="session.unreadCount > 0"
-            class="global-session-dot is-unread"
-            :title="t('session.statusUnread')"
-            role="img"
-          ></span>
-          <span v-else class="global-session-dot is-idle" aria-hidden="true"></span>
-        </span>
-        <span class="global-session-main">
-          <span class="global-session-title-line">
-            <span class="global-session-title">{{ session.title }}</span>
-            <span v-if="session.unreadCount > 0" class="global-session-badge">{{ session.unreadCount }}</span>
-            <span v-if="session.pendingCard" class="global-session-badge is-pending">{{ t('session.statusPending') }}</span>
+        <button
+          type="button"
+          class="global-session-item"
+          :class="{
+            active: session.id === currentSessionId,
+            'is-running': isRunning(session),
+            'is-current-project': session.projectPath === currentProjectPath,
+            'nav-active': listNav.activeIndex.value === index,
+          }"
+          :data-session-id="session.id"
+          :data-project-path="session.projectPath"
+          @click="select(session)"
+        >
+          <span class="global-session-status">
+            <span v-if="isRunning(session)" class="global-session-spin" aria-hidden="true"></span>
+            <span
+              v-else-if="session.pendingCard"
+              class="global-session-dot is-pending"
+              :title="t('session.statusPending')"
+              role="img"
+            ></span>
+            <span
+              v-else-if="session.unreadCount > 0"
+              class="global-session-dot is-unread"
+              :title="t('session.statusUnread')"
+              role="img"
+            ></span>
+            <span v-else class="global-session-dot is-idle" aria-hidden="true"></span>
           </span>
-          <span class="global-session-meta">
-            <span v-if="session.sessionType === 'group'" class="global-session-agent">
-              <Users :size="12" />
-              <GroupMemberStack :members="session.groupMembers || []" />
+          <span class="global-session-main">
+            <span class="global-session-title-line">
+              <span class="global-session-title">{{ session.title }}</span>
+              <span v-if="session.unreadCount > 0" class="global-session-badge">{{ session.unreadCount }}</span>
+              <span v-if="session.pendingCard" class="global-session-badge is-pending">{{ t('session.statusPending') }}</span>
             </span>
-            <span v-else class="global-session-agent">
-              <AgentIcon
-                :backend="agentBackend(session)"
-                :name="agentName(session)"
-                :avatar="agentAvatar(session)"
-                size="sm"
-              />
-              {{ agentName(session) }}
+            <span class="global-session-meta">
+              <span v-if="session.sessionType === 'group'" class="global-session-agent">
+                <Users :size="12" />
+                <GroupMemberStack :members="session.groupMembers || []" />
+              </span>
+              <span v-else class="global-session-agent">
+                <AgentIcon
+                  :backend="agentBackend(session)"
+                  :name="agentName(session)"
+                  :avatar="agentAvatar(session)"
+                  size="sm"
+                />
+                {{ agentName(session) }}
+              </span>
+              <span v-if="modelLabel(session)" class="global-session-sep">·</span>
+              <span v-if="modelLabel(session)" class="global-session-model">{{ modelLabel(session) }}</span>
+              <span class="global-session-time">{{ formatRelativeTime(session.updatedAt) }}</span>
             </span>
-            <span v-if="modelLabel(session)" class="global-session-sep">·</span>
-            <span v-if="modelLabel(session)" class="global-session-model">{{ modelLabel(session) }}</span>
-            <span class="global-session-time">{{ formatRelativeTime(session.updatedAt) }}</span>
+            <span
+              class="global-session-project"
+              :class="{ 'is-current': session.projectPath === currentProjectPath }"
+              :title="session.projectPath"
+            >
+              <Folder :size="11" />
+              {{ session.projectName }}
+            </span>
           </span>
-          <span
-            class="global-session-project"
-            :class="{ 'is-current': session.projectPath === currentProjectPath }"
-            :title="session.projectPath"
-          >
-            <Folder :size="11" />
-            {{ session.projectName }}
-          </span>
-        </span>
-      </button>
+        </button>
+        <button
+          type="button"
+          class="global-session-more-btn"
+          :title="t('common.moreActions')"
+          :aria-label="t('common.moreActions')"
+          @click.stop="showMenuFromButton($event, session)"
+        >
+          <MoreVertical :size="15" />
+        </button>
+      </div>
     </template>
+
+    <!-- Session actions for rows from other projects. Only archive/delete are
+         offered here: pin/rename/tags/move are scoped to the project they are
+         issued from, while these two accept ?project_path= directly. -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu.visible"
+        class="context-menu visible"
+        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+        @click.stop
+        @contextmenu.prevent.stop
+      >
+        <div class="context-menu-item" @click.stop="archiveFromMenu">
+          <Archive :size="14" />
+          {{ t('chat.actions.archiveSession') }}
+        </div>
+        <div class="context-menu-divider" />
+        <div class="context-menu-item danger" @click.stop="destroyFromMenu">
+          <Trash2 :size="14" />
+          {{ t('chat.actions.destroySession') }}
+        </div>
+      </div>
+      <div v-if="contextMenu.visible" class="ctx-overlay" @click="closeContextMenu" />
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, reactive, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Folder, Users } from 'lucide-vue-next'
+import { Folder, Users, MoreVertical, Archive, Trash2 } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
+import { useDialog } from '@/composables/useDialog.ts'
+import { useToast } from '@/composables/useToast'
+import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
+import { toFixedCSS } from '@/composables/useSettingsConfig'
+import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
+import { store } from '@/stores/app.ts'
+import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format.ts'
 
 const props = defineProps({
@@ -103,7 +147,12 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const { t } = useI18n()
 const { getAgentBackend, getAgentName, getAgentAvatar, getAgentModel } = useAgents()
+const dialog = useDialog()
+const toast = useToast()
+const sessionIdentity = useSessionIdentity()
 const listRef = ref(null)
+
+const pendingOps = new Set()
 
 function isRunning(session) {
   return session.running || props.runningSessionIds.has(session.id)
@@ -166,6 +215,114 @@ watch(() => props.currentSessionId, async (id) => {
 })
 
 defineExpose({ scrollActiveIntoView })
+
+// ── Row menu (archive / delete) ──
+const contextMenu = reactive({ visible: false, x: 0, y: 0, sessionId: '', backend: '', projectPath: '', title: '', running: false })
+
+function closeContextMenu() {
+  contextMenu.visible = false
+}
+
+function clampContextMenu() {
+  const pos = clampMenuToViewport(contextMenu, visibleContextMenu())
+  contextMenu.x = pos.x
+  contextMenu.y = pos.y
+}
+
+function showMenuFromButton(event, session) {
+  const btn = event.currentTarget
+  const rect = btn?.getBoundingClientRect?.()
+  contextMenu.visible = true
+  contextMenu.x = toFixedCSS(rect ? rect.right : (event.clientX ?? 0))
+  contextMenu.y = toFixedCSS(rect ? rect.bottom : (event.clientY ?? 0))
+  contextMenu.sessionId = session.id
+  contextMenu.backend = session.backend || ''
+  contextMenu.projectPath = session.projectPath || ''
+  contextMenu.title = session.title || ''
+  contextMenu.running = isRunning(session)
+  nextTick(() => clampContextMenu())
+}
+
+function afterRemoved(sessionId, projectPath, data) {
+  // Global list refreshes through this version bump (useCrossProjectSessions
+  // watches it). Only the current project's header count belongs to this
+  // project; another project's count is not ours to store.
+  if (projectPath === store.state.projectRoot && typeof data?.sessionCount === 'number') {
+    store.state.sessionCount = data.sessionCount
+  }
+  if (sessionId === sessionIdentity.currentSessionId.value) {
+    void sessionIdentity.leaveGoneSession(sessionId, data?.replacementSessionId)
+  }
+  store.state.sessionListVersion++
+}
+
+async function archiveFromMenu() {
+  const { sessionId, backend, projectPath } = contextMenu
+  closeContextMenu()
+  if (!sessionId || pendingOps.has(sessionId)) return
+  const confirmed = await dialog.confirm(
+    t(contextMenu.running ? 'session.confirmArchiveRunning' : 'session.confirmArchive'),
+    { confirmText: t('chat.actions.archiveSession') },
+  )
+  if (!confirmed) return
+  pendingOps.add(sessionId)
+  try {
+    const resp = await fetch(
+      `/api/ai/session/archive?session_id=${encodeURIComponent(sessionId)}&backend=${encodeURIComponent(backend)}&project_path=${encodeURIComponent(projectPath)}`,
+      { method: 'DELETE' },
+    )
+    const data = await resp.json()
+    if (data.ok) {
+      afterRemoved(sessionId, projectPath, data)
+      toast.show(t('chat.session.archived', { count: data.sessionCount ?? '', max: store.state.sessionMaxCount }), { icon: 'archive', type: 'success', duration: 2000 })
+    } else {
+      toast.show(t('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+    }
+  } catch (err) {
+    appLog.e('GlobalSessionList', 'Failed to archive session:', err)
+    toast.show(t('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+  } finally {
+    pendingOps.delete(sessionId)
+  }
+}
+
+async function destroyFromMenu() {
+  const { sessionId, projectPath, title } = contextMenu
+  closeContextMenu()
+  if (!sessionId || pendingOps.has(sessionId)) return
+  const confirmed = await dialog.confirm(
+    t(contextMenu.running ? 'session.confirmDestroyRunning' : 'session.confirmDestroy', { title: title || t('session.unnamed') }),
+    { confirmText: t('chat.actions.destroySession'), title: t('chat.actions.destroySession'), dangerous: true },
+  )
+  if (!confirmed) return
+  pendingOps.add(sessionId)
+  try {
+    const base = `/api/ai/session/destroy?session_id=${encodeURIComponent(sessionId)}&project_path=${encodeURIComponent(projectPath)}`
+    let resp = await fetch(base, { method: 'DELETE' })
+    let data = await resp.json()
+    if (resp.status === 409 && data.code === 'SessionUsedByTasks') {
+      const names = Array.isArray(data.taskNames) ? data.taskNames.join(', ') : ''
+      const confirmedAgain = await dialog.confirm(
+        t('chat.session.destroyUsedByTasks', { names }),
+        { dangerous: true, confirmText: t('chat.session.destroyConfirm') },
+      )
+      if (!confirmedAgain) return
+      resp = await fetch(`${base}&force=1`, { method: 'DELETE' })
+      data = await resp.json()
+    }
+    if (data.ok) {
+      afterRemoved(sessionId, projectPath, data)
+      toast.show(t('chat.session.destroyed'), { icon: 'delete', type: 'success', duration: 2000 })
+    } else {
+      toast.show(t('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+    }
+  } catch (err) {
+    appLog.e('GlobalSessionList', 'Failed to destroy session:', err)
+    toast.show(t('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+  } finally {
+    pendingOps.delete(sessionId)
+  }
+}
 </script>
 
 <style scoped>
@@ -174,9 +331,15 @@ defineExpose({ scrollActiveIntoView })
   flex-direction: column;
   padding: var(--space-2) 0 var(--space-6);
 }
+.global-session-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
 .global-session-item {
   position: relative;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -186,9 +349,9 @@ defineExpose({ scrollActiveIntoView })
   display: flex;
   align-items: flex-start;
   gap: calc(8 * var(--dp));
-  padding: calc(8 * var(--dp)) calc(12 * var(--dp)) calc(9 * var(--dp)) calc(14 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(4 * var(--dp)) calc(9 * var(--dp)) calc(14 * var(--dp));
 }
-.global-session-item:hover {
+.global-session-row:hover .global-session-item {
   background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 .global-session-item.active {
@@ -340,6 +503,26 @@ defineExpose({ scrollActiveIntoView })
 .global-session-project.is-current {
   background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
   color: var(--accent-color, #0066cc);
+}
+.global-session-more-btn {
+  flex-shrink: 0;
+  width: calc(28 * var(--dp));
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #8a93a3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm, 6px);
+}
+.global-session-more-btn:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-primary, #1a1a1a);
+}
+.global-session-more-btn:focus-visible {
+  outline: 2px solid var(--accent-color, #0066cc);
+  outline-offset: -2px;
 }
 .global-session-skeleton {
   padding: var(--space-2) calc(12 * var(--dp));
