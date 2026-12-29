@@ -4227,7 +4227,7 @@ export default {
       glob: '查找文件',
       websearch: '联网搜索',
       webfetch: '抓取网页',
-      agent: '专家',
+      agent: '子任务',
       task: '子任务',
       skill: '调用技能',
       askUserQuestion: '提问',

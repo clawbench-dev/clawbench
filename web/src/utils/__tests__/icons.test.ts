@@ -155,7 +155,7 @@ describe('toolDisplayName', () => {
     expect(toolDisplayName('Sub Agent', { agent: 'explore' })).toBe('Explore')
     // No type reported → the localized Agent label, never the raw "subagent".
     withLocale('en', () => expect(toolDisplayName('subagent', {})).toBe('Agent'))
-    withLocale('zh', () => expect(toolDisplayName('subagent', {})).toBe('专家'))
+    withLocale('zh', () => expect(toolDisplayName('subagent', {})).toBe('子任务'))
   })
 
   it('ignores subagent_type for non-Agent/Task tools', () => {
@@ -186,8 +186,8 @@ describe('toolDisplayName', () => {
       expect(toolDisplayName('Agent', { other: 'value' })).toBe('Agent')
     })
     withLocale('zh', () => {
-      expect(toolDisplayName('Agent', {})).toBe('专家')
-      expect(toolDisplayName('Agent', { other: 'value' })).toBe('专家')
+      expect(toolDisplayName('Agent', {})).toBe('子任务')
+      expect(toolDisplayName('Agent', { other: 'value' })).toBe('子任务')
     })
   })
 
