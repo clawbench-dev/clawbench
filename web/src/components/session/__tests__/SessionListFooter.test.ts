@@ -91,7 +91,7 @@ describe('SessionListFooter', () => {
       wrapper.unmount()
     })
 
-    it('opens a menu listing the in-use tags with their counts', async () => {
+    it('opens a menu listing the in-use tags as chips with their counts', async () => {
       tagFilterTags.value = [
         { name: 'bug', scope: 'project', count: 2 },
         { name: 'urgent', scope: 'global', count: 1 },
@@ -105,6 +105,25 @@ describe('SessionListFooter', () => {
       expect(items[0].textContent).toContain('bug')
       expect(items[0].textContent).toContain('2')
       expect(items[0].getAttribute('aria-checked')).toBe('false')
+      wrapper.unmount()
+    })
+
+    it('renders each option as a tag chip in the tag accent, like the session rows', async () => {
+      // The user asked for the options to look like tags, not plain menu rows:
+      // a chip per tag, coloured by the same hash palette the rows use, with no
+      // leading check column (which is what pushed the labels to the right).
+      tagFilterTags.value = [{ name: 'bug', scope: 'project', count: 2 }]
+      const wrapper = mountFooter()
+      await wrapper.find('[data-role="session-tag-filter-btn"]').trigger('click')
+      await nextTick()
+
+      const chip = document.querySelector('[data-tag-filter="bug"]') as HTMLElement
+      expect(chip.classList.contains('session-tag-chip')).toBe(true)
+      expect(chip.querySelector('.session-sort-menu-check')).toBeNull()
+      const style = chip.getAttribute('style') || ''
+      expect(style).toContain('--tag-accent-light')
+      expect(style).toContain('--tag-accent-dark')
+      expect(style).toMatch(/--tag-chip-text-light:\s*#(000000|ffffff)/)
       wrapper.unmount()
     })
 

@@ -33,25 +33,29 @@
       anchor="right"
       @update:show="filterOpen = $event"
     >
-      <div class="session-sort-menu" role="menu">
+      <div class="session-tag-filter-menu" role="menu">
         <div class="session-sort-menu-head">{{ t('sessionTags.filterTitle') }}</div>
-        <button
-          v-for="tag in tags"
-          :key="tag.name"
-          type="button"
-          class="session-sort-menu-item"
-          :class="{ active: activeTag === tag.name }"
-          role="menuitemradio"
-          :aria-checked="activeTag === tag.name"
-          :data-tag-filter="tag.name"
-          @click.stop="chooseTag(tag.name)"
-        >
-          <span class="session-sort-menu-check" aria-hidden="true">
-            <Check v-if="activeTag === tag.name" :size="14" />
-          </span>
-          <span class="session-sort-menu-text">{{ tag.name }}</span>
-          <span v-if="tag.count > 0" class="session-sort-menu-desc">{{ tag.count }}</span>
-        </button>
+        <!-- Each option is a tag chip in the tag's own colour, same shape as
+             the chips on the session rows — no leading check column, so the
+             label starts at the menu's left edge. Selected = filled accent. -->
+        <div class="session-tag-filter-chips">
+          <button
+            v-for="tag in tags"
+            :key="tag.name"
+            type="button"
+            class="session-tag-chip"
+            :class="{ active: activeTag === tag.name }"
+            :style="chipStyle(tag.name)"
+            role="menuitemradio"
+            :aria-checked="activeTag === tag.name"
+            :data-tag-filter="tag.name"
+            :title="tag.name"
+            @click.stop="chooseTag(tag.name)"
+          >
+            <span class="session-tag-chip-name">{{ tag.name }}</span>
+            <span v-if="tag.count > 0" class="session-tag-chip-count">{{ tag.count }}</span>
+          </button>
+        </div>
         <template v-if="activeTag">
           <div class="session-sort-menu-divider" />
           <button
@@ -61,7 +65,6 @@
             data-tag-filter-clear
             @click.stop="chooseTag('')"
           >
-            <span class="session-sort-menu-check" aria-hidden="true" />
             <span class="session-sort-menu-text">{{ t('sessionTags.filterClear') }}</span>
           </button>
         </template>
@@ -139,6 +142,7 @@ import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
 import { useSessionSort, setSessionSortMode, setEmptyLast } from '@/composables/useSessionSort'
 import { tagFilterTags, projectTagFilter, globalTagFilter } from '@/composables/useSessionTagFilter'
+import { tagAccent, readableTextOn } from '@/utils/tagColor'
 
 const props = defineProps({
   /** 'project' | 'global' — passed through to the scope switch. */
@@ -160,6 +164,21 @@ const activeTag = computed(() => (props.modelValue === 'global' ? globalTagFilte
 
 function toggleFilterMenu() {
   filterOpen.value = !filterOpen.value
+}
+
+/**
+ * Per-theme accent for one tag chip, plus the label colour that stays readable
+ * on the filled (selected) chip — the same recipe the session rows' tag chips
+ * use, so one tag looks the same everywhere.
+ */
+function chipStyle(name) {
+  const { light, dark } = tagAccent(name)
+  return {
+    '--tag-accent-light': light,
+    '--tag-accent-dark': dark,
+    '--tag-chip-text-light': readableTextOn(light),
+    '--tag-chip-text-dark': readableTextOn(dark),
+  }
 }
 
 /** Single-select toggle: picking the active tag again clears the filter. */
@@ -316,5 +335,71 @@ function toggleEmptyLast() {
   height: 1px;
   margin: calc(4 * var(--dp)) 0;
   background: var(--border-color, #dee2e6);
+}
+
+/* ── Tag filter menu: chips in each tag's own accent ── */
+.session-tag-filter-menu {
+  padding: calc(4 * var(--dp));
+}
+
+.session-tag-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 4px);
+  padding: calc(2 * var(--dp)) calc(8 * var(--dp)) calc(4 * var(--dp));
+}
+
+.session-tag-chip {
+  --tag-accent: var(--tag-accent-light);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 2px);
+  max-width: 100%;
+  padding: 0 var(--space-4, 8px);
+  border: 1px solid color-mix(in srgb, var(--tag-accent) 30%, transparent);
+  border-radius: calc(999 * var(--dp));
+  background: color-mix(in srgb, var(--tag-accent) 12%, transparent);
+  color: var(--tag-accent);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: calc(20 * var(--dp));
+  cursor: pointer;
+  transition: background var(--duration-fast, 120ms) ease, color var(--duration-fast, 120ms) ease;
+}
+
+.session-tag-chip:hover:not(.active) {
+  background: color-mix(in srgb, var(--tag-accent) 22%, transparent);
+}
+
+.session-tag-chip.active {
+  background: var(--tag-accent);
+  border-color: var(--tag-accent);
+  color: var(--tag-chip-text-light);
+}
+
+:root[data-theme-base="dark"] .session-tag-chip {
+  --tag-accent: var(--tag-accent-dark);
+}
+
+:root[data-theme-base="dark"] .session-tag-chip.active {
+  color: var(--tag-chip-text-dark);
+}
+
+.session-tag-chip:focus-visible {
+  outline: 2px solid var(--accent-color, #0066cc);
+  outline-offset: 1px;
+}
+
+.session-tag-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tag-chip-count {
+  flex-shrink: 0;
+  opacity: 0.7;
 }
 </style>

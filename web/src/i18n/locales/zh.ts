@@ -2046,7 +2046,7 @@ export default {
     saved: '已保存',
     filterLabel: '按标签筛选会话',
     filterTitle: '标签筛选',
-    filterButton: '筛选',
+    filterButton: '标签筛选',
     filterClear: '清除标签筛选',
     loadFailed: '标签加载失败，下方列表可能不完整。',
     saveFailed: '标签保存失败，你的修改还在，可重试。',

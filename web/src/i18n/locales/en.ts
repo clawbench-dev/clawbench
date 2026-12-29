@@ -2023,7 +2023,7 @@ export default {
     saved: 'Saved',
     filterLabel: 'Filter sessions by tag',
     filterTitle: 'Filter by tag',
-    filterButton: 'Filter',
+    filterButton: 'Tag filter',
     filterClear: 'Clear tag filter',
     loadFailed: "Couldn't load tags. The list below may be incomplete.",
     saveFailed: "Couldn't save tags. Your changes are still here — try again.",
