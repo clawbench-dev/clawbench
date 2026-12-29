@@ -3,15 +3,19 @@ import { store } from '@/stores/app'
 import { useTerminalStatus } from '@/composables/useTerminalStatus'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 
-const { terminalRuntimeEnabled, platformSupported } = useTerminalStatus()
+const { platformSupported } = useTerminalStatus()
 
 /**
  * Terminal.
  *
- * `available` mirrors the old `isTerminalDisabled` check: the server's runtime
- * status decides whether the entry exists. `leaveWhenUnavailable` keeps the
- * platform-unsupported case on the tab so the panel can render its dedicated
- * "unsupported" empty state — the old watcher's `!isPlatformUnsupported` guard.
+ * `available` is the HOST capability only (does this OS support a PTY). The
+ * server feature switch is a separate axis (`/api/features` → featureDisabled):
+ * gating availability on the runtime `enabled` flag conflated "switched off"
+ * with "cannot run here", which greyed the row out and hid its switch with a
+ * "needs Linux / macOS" reason after any device turned the feature off.
+ *
+ * `leaveWhenUnavailable` keeps the platform-unsupported case on the tab so the
+ * panel can render its dedicated "unsupported" empty state.
  */
 export default {
   id: 'terminal',
@@ -30,7 +34,7 @@ export default {
     kind: 'group',
   },
   badge: () => ({ count: store.state.terminalSessionCount }),
-  available: () => terminalRuntimeEnabled.value === true,
+  available: () => platformSupported.value !== false,
   leaveWhenUnavailable: () => platformSupported.value !== false,
   unavailableReasonKey: 'settings.dockPlugins.unavailable.terminal',
   // Clicking the dock entry means "open a terminal", not "open the terminal at

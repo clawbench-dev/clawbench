@@ -133,7 +133,8 @@ type Plugin struct {
 	DisabledStatus int
 
 	// Available 是**运行时**可用性（不是配置）：宿主跑不跑得起来。
-	// nil 表示恒可用。目前只有终端会 false（PTY 没起来 / 平台不支持）。
+	// nil 表示恒可用。目前只有终端会 false（平台没有 PTY）。注意只看能力，
+	// 不看功能开关：开关关着是 Enabled 那一轴的事。
 	//
 	// 与 Enabled 是两条轴：enabled=true + available=false 表示"功能开着，
 	// 但这台服务器跑不了"，前端要灰显并给出原因，而不是隐藏。

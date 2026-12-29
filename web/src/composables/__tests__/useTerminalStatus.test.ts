@@ -30,11 +30,27 @@ describe('useTerminalStatus', () => {
     expect(terminalRuntimeEnabled.value).toBe(false)
   })
 
-  it('sets terminalRuntimeEnabled to false when API throws', async () => {
-    mockApiGet.mockRejectedValue(new Error('network error'))
-    const { terminalRuntimeEnabled, loadTerminalStatus } = useTerminalStatus()
+  it('keeps the previous answer when API throws', async () => {
+    mockApiGet.mockResolvedValue({ enabled: true, platform_supported: true })
+    const { terminalRuntimeEnabled, platformSupported, loadTerminalStatus } = useTerminalStatus()
     await loadTerminalStatus()
-    expect(terminalRuntimeEnabled.value).toBe(false)
+
+    // A failed probe (server restarting, timeout) says nothing about the host:
+    // writing false here claimed "this OS cannot run a terminal" on Linux/macOS.
+    mockApiGet.mockRejectedValue(new Error('network error'))
+    await loadTerminalStatus()
+    expect(terminalRuntimeEnabled.value).toBe(true)
+    expect(platformSupported.value).toBe(true)
+  })
+
+  it('never claims the platform is unsupported after a failed probe', async () => {
+    mockApiGet.mockResolvedValue({ enabled: true, platform_supported: true })
+    const { platformSupported, loadTerminalStatus } = useTerminalStatus()
+    await loadTerminalStatus()
+
+    mockApiGet.mockRejectedValue(new Error('network error'))
+    await loadTerminalStatus()
+    expect(platformSupported.value).not.toBe(false)
   })
 
   it('defaults to false when API returns missing enabled field', async () => {
@@ -72,12 +88,5 @@ describe('useTerminalStatus', () => {
     const { platformSupported, loadTerminalStatus } = useTerminalStatus()
     await loadTerminalStatus()
     expect(platformSupported.value).toBe(true)
-  })
-
-  it('sets platformSupported to false when API throws', async () => {
-    mockApiGet.mockRejectedValue(new Error('network error'))
-    const { platformSupported, loadTerminalStatus } = useTerminalStatus()
-    await loadTerminalStatus()
-    expect(platformSupported.value).toBe(false)
   })
 })

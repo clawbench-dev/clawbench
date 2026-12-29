@@ -163,10 +163,15 @@ describe('dock plugin runtime', () => {
     expect(isDockPluginAvailable('mail')).toBe(true)
   })
 
-  it('gates terminal on runtime capability and keeps proxy always available', () => {
+  it('gates terminal on the platform capability only, and keeps proxy always available', () => {
     expect(isDockPluginAvailable('terminal')).toBe(true)
+    // The server switch is a separate axis (/api/features): turning the
+    // terminal off must NOT make the row read as "this host cannot run it".
     mocks.terminalEnabled.value = false
+    expect(isDockPluginAvailable('terminal')).toBe(true)
+    mocks.platformSupported.value = false
     expect(isDockPluginAvailable('terminal')).toBe(false)
+    mocks.platformSupported.value = true
 
     expect(isDockPluginAvailable('proxy')).toBe(true)
     // Port mapping stays: bridges and bridge mappings work without any tunnel

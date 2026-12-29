@@ -12,10 +12,10 @@
 export default {
   zh: {
     desc: '在服务器上打开交互式终端。',
-    unavailable: '这台机器无法运行终端（需要 Linux / macOS，或服务端未就绪）。',
+    unavailable: '这台机器的系统不支持运行终端（仅 Linux / macOS 支持）。',
   },
   en: {
     desc: 'Open an interactive terminal on the server.',
-    unavailable: 'This machine cannot run a terminal (needs Linux / macOS, or the server is not ready).',
+    unavailable: 'This machine\'s OS cannot run a terminal (Linux / macOS only).',
   },
 } as const
