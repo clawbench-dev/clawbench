@@ -122,6 +122,7 @@ func TestConfigCenterUserConfigSwitchesWithoutLeaking(t *testing.T) {
 	t.Cleanup(func() {
 		model.ConfigInstance = origCfg
 		userConfigBaseline = nil
+		userConfigPatch = nil
 		userConfigApplied = false
 	})
 	// Two servers so "bob" has no override while alice does.
@@ -158,6 +159,222 @@ func TestConfigCenterUserConfigSwitchesWithoutLeaking(t *testing.T) {
 	}
 	if userConfigApplied {
 		t.Fatal("bob has no override; baseline should be restored")
+	}
+}
+
+func TestConfigCenterSyncPreservesLocalMarketSources(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	origSessionToken := model.SessionToken
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+		model.SessionToken = origSessionToken
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	model.SessionToken = "local-password-hash"
+	model.DataDir = t.TempDir()
+	cfgDir := filepath.Join(model.DataDir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("port: 20000\npassword: secret-hash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 2,
+			"config": map[string]any{
+				"markets": map[string]any{
+					"mcp": map[string]any{
+						"sources": []any{
+							map[string]any{"id": "fleet", "name": "企业市场", "type": "mcp-registry", "url": "http://fleet/mcp"},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer center.Close()
+
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Port = 20000
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+	model.ConfigInstance.Markets.MCP.Sources = []model.MarketSource{
+		{ID: "local-1", Name: "本地源", Type: "mcp-registry", URL: "http://local/mcp"},
+		{ID: "fleet", Name: "旧企业市场", Type: "mcp-registry", URL: "http://old/mcp"},
+	}
+
+	rec := httptest.NewRecorder()
+	ServeConfigCenter(rec, httptest.NewRequest(http.MethodPost, "/api/config-center", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sync status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	sources := model.ConfigInstance.Markets.MCP.Sources
+	if len(sources) != 2 {
+		t.Fatalf("sources = %+v, want fleet + local-1", sources)
+	}
+	var localFound, fleetFound bool
+	for _, s := range sources {
+		if s.ID == "local-1" {
+			localFound = true
+		}
+		if s.ID == "fleet" && s.URL == "http://fleet/mcp" {
+			fleetFound = true
+		}
+	}
+	if !localFound || !fleetFound {
+		t.Fatalf("sources = %+v", sources)
+	}
+	// The merged list must also be on disk, otherwise a restart drops local-1.
+	data, err := os.ReadFile(filepath.Join(cfgDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	rawSources, _ := raw["markets"].(map[string]any)["mcp"].(map[string]any)["sources"].([]any)
+	if len(rawSources) != 2 {
+		t.Fatalf("disk sources = %+v", rawSources)
+	}
+}
+
+func TestConfigCenterInvalidSyncKeepsActiveUserOverride(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	origSessionToken := model.SessionToken
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+		model.SessionToken = origSessionToken
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	model.SessionToken = "local-password-hash"
+	model.DataDir = t.TempDir()
+	cfgDir := filepath.Join(model.DataDir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("port: 20000\npassword: secret-hash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 3,
+			"config": map[string]any{
+				"chat": map[string]any{"page_size": 1.5}, // rejected: not an integer
+			},
+		})
+	}))
+	defer center.Close()
+
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Port = 20000
+	model.ConfigInstance.Chat.PageSize = 77
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+	baseCfg := model.Config{}
+	baseCfg.Chat.PageSize = 20
+	userConfigBaseline = &baseCfg
+	userConfigPatch = map[string]any{"chat": map[string]any{"page_size": 77}}
+	userConfigApplied = true
+
+	rec := httptest.NewRecorder()
+	ServeConfigCenter(rec, httptest.NewRequest(http.MethodPost, "/api/config-center", http.NoBody))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 body=%s", rec.Code, rec.Body.String())
+	}
+	if model.ConfigInstance.Chat.PageSize != 77 || !userConfigApplied {
+		t.Fatalf("user override lost on invalid sync: page_size=%d applied=%v", model.ConfigInstance.Chat.PageSize, userConfigApplied)
+	}
+	if model.ConfigInstance.ConfigCenter.LastError == "" {
+		t.Fatal("last_error not recorded")
+	}
+}
+
+func TestConfigCenterSameVersionClearsLastError(t *testing.T) {
+	origCfg := model.ConfigInstance
+	origDataDir := model.DataDir
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.DataDir = origDataDir
+	})
+	model.DataDir = t.TempDir()
+	cfgDir := filepath.Join(model.DataDir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("port: 20000\nconfig_center:\n  url: x\n  last_error: old failure\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": 4, "config": map[string]any{}})
+	}))
+	defer center.Close()
+
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Port = 20000
+	model.ConfigInstance.ConfigCenter.URL = center.URL
+	model.ConfigInstance.ConfigCenter.LastVersion = 4
+	model.ConfigInstance.ConfigCenter.LastError = "old failure"
+
+	rec := httptest.NewRecorder()
+	ServeConfigCenter(rec, httptest.NewRequest(http.MethodPost, "/api/config-center", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if model.ConfigInstance.ConfigCenter.LastError != "" {
+		t.Fatalf("last_error not cleared: %q", model.ConfigInstance.ConfigCenter.LastError)
+	}
+	data, err := os.ReadFile(filepath.Join(cfgDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	cc, _ := raw["config_center"].(map[string]any)
+	if cc["last_error"] != "" {
+		t.Fatalf("disk last_error = %v", cc["last_error"])
+	}
+}
+
+func TestConfigCenterRestoreKeepsLocalEditsAfterLogin(t *testing.T) {
+	origCfg := model.ConfigInstance
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		userConfigBaseline = nil
+		userConfigPatch = nil
+		userConfigApplied = false
+	})
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Chat.PageSize = 20
+	model.ConfigInstance.Language = "zh"
+
+	base := snapshotConfigLocked()
+	model.ConfigInstance.Chat.PageSize = 77
+	userConfigBaseline = base
+	userConfigPatch = map[string]any{"chat": map[string]any{"page_size": 77}}
+	userConfigApplied = true
+	// The user saves an unrelated setting while logged in.
+	model.ConfigInstance.Language = "en"
+
+	if !restoreUserConfigBaselineLocked() {
+		t.Fatal("expected restore")
+	}
+	if model.ConfigInstance.Chat.PageSize != 20 {
+		t.Fatalf("page_size = %d, want 20", model.ConfigInstance.Chat.PageSize)
+	}
+	if model.ConfigInstance.Language != "en" {
+		t.Fatalf("local edit after login rolled back: language = %q", model.ConfigInstance.Language)
 	}
 }
 

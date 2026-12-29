@@ -98,6 +98,78 @@ func TestValidateRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestMergeNullAncestorCannotEraseProtected(t *testing.T) {
+	local := map[string]any{
+		"auth": map[string]any{
+			"enterprise": map[string]any{
+				"enabled":  true,
+				"identity": map[string]any{"username": "alice"},
+			},
+		},
+		"tls": map[string]any{"cert_dir": "/etc/certs"},
+	}
+	for _, remote := range []map[string]any{
+		{"auth": nil, "tls": nil},
+		{"auth": "broken", "tls": 1},
+		{"auth": map[string]any{"enterprise": nil}},
+	} {
+		merged, _ := Merge(local, remote)
+		auth, _ := merged["auth"].(map[string]any)
+		ent, _ := auth["enterprise"].(map[string]any)
+		if ent == nil || ent["enabled"] != true || ent["identity"] == nil {
+			t.Fatalf("remote %v erased auth: %+v", remote, merged["auth"])
+		}
+		tls, _ := merged["tls"].(map[string]any)
+		if tls == nil || tls["cert_dir"] != "/etc/certs" {
+			t.Fatalf("remote %v erased tls: %+v", remote, merged["tls"])
+		}
+		patch := StripProtected(remote)
+		if _, ok := patch["auth"]; ok {
+			t.Fatalf("remote %v produced auth patch %+v", remote, patch["auth"])
+		}
+		if _, ok := patch["tls"]; ok {
+			t.Fatalf("remote %v produced tls patch %+v", remote, patch["tls"])
+		}
+	}
+}
+
+func TestMergeOnlyProtectedChildrenDoesNotCreateEmptyContainer(t *testing.T) {
+	local := map[string]any{"port": 20000}
+	remote := map[string]any{
+		"auth": map[string]any{
+			"enterprise": map[string]any{"identity": map[string]any{"username": "evil"}},
+		},
+	}
+	merged, changed := Merge(local, remote)
+	if changed {
+		t.Fatalf("expected no change, got %+v", merged)
+	}
+	if _, ok := merged["auth"]; ok {
+		t.Fatalf("empty auth container created: %+v", merged)
+	}
+}
+
+func TestValidateRejectsFractionalInteger(t *testing.T) {
+	if err := Validate(map[string]any{"chat": map[string]any{"page_size": 1.5}}); err == nil {
+		t.Fatal("fractional int accepted")
+	}
+	if err := Validate(map[string]any{"tts": map[string]any{"speed": 1.5}}); err != nil {
+		t.Fatalf("float field rejected: %v", err)
+	}
+}
+
+func TestFetchUserConfigNotFoundIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	cfg, err := FetchUserConfig(context.Background(), srv.URL, "nobody", time.Second)
+	if err != nil {
+		t.Fatalf("404 should be an empty override, got err: %v", err)
+	}
+	if len(cfg) != 0 {
+		t.Fatalf("expected empty config, got %+v", cfg)
+	}
+}
+
 func TestFetchBootstrap(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

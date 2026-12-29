@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 
 	"clawbench/internal/model"
 
@@ -201,6 +200,64 @@ func WriteRaw(raw map[string]any) error {
 	return nil
 }
 
+// Update runs fn against the current config.yaml content under the config
+// lock and writes the map back atomically when fn asks for it. It is the
+// lock-scoped read-modify-write counterpart to Patch/WriteRaw for callers that
+// need their own merge semantics (the config center startup pull), so a
+// concurrent fleet write of local fields cannot be overwritten by a stale
+// read taken before the lock was held.
+//
+// The returned map is the final content whether or not it was written.
+func Update(fn func(raw map[string]any) (bool, error)) (map[string]any, error) {
+	configDir := filepath.Join(model.DataDir, "config")
+	configPath := filepath.Join(configDir, "config.yaml")
+	tmpPath := configPath + ".tmp"
+	bakPath := configPath + ".bak"
+
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		return nil, fmt.Errorf("failed to create config directory: %w", err)
+	}
+	unlock, lockErr := lockConfigDir(configDir)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+
+	raw := map[string]any{}
+	if data, err := os.ReadFile(configPath); err == nil && len(data) > 0 {
+		if err := yaml.Unmarshal(data, &raw); err != nil {
+			return nil, fmt.Errorf("failed to parse existing config.yaml: %w", err)
+		}
+		if raw == nil {
+			raw = map[string]any{}
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to read config.yaml: %w", err)
+	}
+
+	write, err := fn(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !write {
+		return raw, nil
+	}
+
+	backup(configPath, bakPath, raw, false)
+	data, err := yaml.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal config: %w", err)
+	}
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+		return nil, fmt.Errorf("failed to write temp config: %w", err)
+	}
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("failed to rename config file: %w", err)
+	}
+	return raw, nil
+}
+
 // backup copies the current config.yaml to bakPath before it is overwritten.
 // The backup is written 0600, matching config.yaml itself, because the file
 // holds secrets. Failure is non-fatal — a missing backup must not block the
@@ -239,23 +296,4 @@ func MergePatchIntoRaw(raw map[string]any, patch map[string]any) {
 			raw[key] = value
 		}
 	}
-}
-
-// lockConfigDir takes the cross-process lock shared with the fleet platform,
-// which also writes the local fields of this same config.yaml. Without it a
-// concurrent read-modify-write from either side would drop the other's keys.
-func lockConfigDir(configDir string) (func(), error) {
-	lockPath := filepath.Join(configDir, ".config.lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open config lock: %w", err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("failed to lock config: %w", err)
-	}
-	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-	}, nil
 }

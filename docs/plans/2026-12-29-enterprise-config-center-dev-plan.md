@@ -174,8 +174,8 @@ TenantConfigCenterURL   string `json:"tenant_config_center_url"`
 ### 2.4 手动同步接口与热更新
 
 - `internal/handler/config_center.go`（新文件）
-  - `GET /api/config-center/status`：返回 `{url, last_sync_at, last_version, last_error}`（读 `ConfigInstance.ConfigCenter`）。
-  - `POST /api/config-center/sync`：
+  - `GET /api/config-center`：返回 `{url, last_sync_at, last_version, last_error}`（读 `ConfigInstance.ConfigCenter`）。
+  - `POST /api/config-center`：
     1. 地址为空返回 400（提示未配置配置中心）。
     2. 加 `configMutex`，调 `FetchBootstrap`；失败返回 502/400 并带原因，不改本地。
     3. `Merge` + `Validate`；无变化返回 `{changed:false}`。
@@ -188,7 +188,7 @@ TenantConfigCenterURL   string `json:"tenant_config_center_url"`
 
 ### 2.5 设置页界面
 
-- 新增 `web/src/components/settings/ConfigCenterSetting.vue`：显示配置中心地址、上次同步时间、版本号、上次错误（如有），一个「立即同步」按钮；点击后调 `POST /api/config-center/sync`，成功/无变化/失败分别 toast。
+- 新增 `web/src/components/settings/ConfigCenterSetting.vue`：显示配置中心地址、上次同步时间、版本号、上次错误（如有），一个「立即同步」按钮；点击后调 `POST /api/config-center`，成功/无变化/失败分别 toast。
 - 挂到设置页：按 `settings-page-items` 的做法登记到 `settingsFieldMap.ts`、对应分组、i18n 文案、`docs/user-guide/configuration.md` 及守卫测试。
 - 不需要在界面里编辑企业配置本身（那在机队配置中心里改）。
 

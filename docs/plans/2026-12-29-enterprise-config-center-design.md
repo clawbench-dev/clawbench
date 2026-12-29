@@ -123,8 +123,8 @@
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/config-center/bootstrap` | 给 ClawBench 拉当前已发布版本：`{ version, updated_at, config }` |
-| GET | `/api/config-center/users/{identity}/config` | 登录后按用户取差异化配置：`{ version, config }` |
-| GET/PUT | `/api/config-center/admin/config` | 管理端：读/存草稿 |
+| GET | `/api/config-center/users/{identity}/config` | 登录后按用户取差异化配置：`{ identity, config }` |
+| GET/PUT | `/api/config-center/admin/draft` | 管理端：读/存草稿 |
 | POST | `/api/config-center/admin/publish` | 管理端：发布新版本 |
 | GET/PUT | `/api/config-center/admin/users/{identity}` | 管理端：维护某个用户的差异化配置 |
 

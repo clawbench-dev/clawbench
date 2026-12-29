@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -61,6 +62,20 @@ func IsProtected(path string) bool {
 	return false
 }
 
+// hasProtectedDescendant reports whether a protected path lives under path
+// (e.g. "auth" contains "auth.enterprise.identity"). Such a container may only
+// be merged as an object: a scalar or null from the config center would
+// replace the whole container and silently erase the protected leaf.
+func hasProtectedDescendant(path string) bool {
+	prefix := path + "."
+	for _, p := range ProtectedPaths {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // FetchBootstrap pulls the latest published enterprise config.
 func FetchBootstrap(ctx context.Context, baseURL string, timeout time.Duration) (Bootstrap, error) {
 	var out Bootstrap
@@ -81,7 +96,7 @@ func FetchBootstrap(ctx context.Context, baseURL string, timeout time.Duration) 
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
-		return out, fmt.Errorf("配置中心返回错误（HTTP %d）：%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return out, fmt.Errorf("配置中心返回错误（HTTP %d）：%s", resp.StatusCode, truncateBody(body))
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return out, fmt.Errorf("配置中心返回的内容无法解析：%w", err)
@@ -110,8 +125,11 @@ func FetchUserConfig(ctx context.Context, baseURL, identity string, timeout time
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil // no per-user override
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("配置中心返回错误（HTTP %d）", resp.StatusCode)
+		return nil, fmt.Errorf("配置中心返回错误（HTTP %d）：%s", resp.StatusCode, truncateBody(body))
 	}
 	var out UserConfig
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -120,9 +138,21 @@ func FetchUserConfig(ctx context.Context, baseURL, identity string, timeout time
 	return out.Config, nil
 }
 
+// truncateBody keeps an error message readable: a proxy or an HTML error page
+// can be megabytes and must not be copied into the config file / log line.
+func truncateBody(body []byte) string {
+	s := strings.TrimSpace(string(body))
+	const limit = 200
+	if len(s) <= limit {
+		return s
+	}
+	return s[:limit] + "…"
+}
+
 // Merge deep-merges remote into local. Objects merge recursively; arrays and
-// scalars replace. Protected paths in remote are ignored. The returned map is
-// a fresh copy; inputs are not modified.
+// scalars replace. Protected paths in remote are ignored, and a container that
+// holds a protected path is never replaced wholesale by a non-object value.
+// The returned map is a fresh copy; inputs are not modified.
 func Merge(local, remote map[string]any) (map[string]any, bool) {
 	merged := cloneMap(local)
 	changed := mergeInto(merged, remote, "")
@@ -146,17 +176,24 @@ func mergeInto(dst, src map[string]any, prefix string) bool {
 		}
 		sv, ok := src[k].(map[string]any)
 		if ok {
+			clean := stripProtectedNested(sv, path)
+			if len(clean) == 0 {
+				continue
+			}
 			dv, _ := dst[k].(map[string]any)
 			if dv == nil {
 				dv = map[string]any{}
 			}
-			if mergeInto(dv, sv, path) {
+			if mergeInto(dv, clean, path) {
 				changed = true
 			}
 			if !mapsEqual(dst[k], dv) {
 				dst[k] = dv
 				changed = true
 			}
+			continue
+		}
+		if hasProtectedDescendant(path) {
 			continue
 		}
 		if !valuesEqual(dst[k], src[k]) {
@@ -182,6 +219,9 @@ func StripProtected(remote map[string]any) map[string]any {
 			}
 			continue
 		}
+		if hasProtectedDescendant(k) {
+			continue
+		}
 		out[k] = deepCopyValue(v)
 	}
 	return out
@@ -201,6 +241,9 @@ func stripProtectedNested(in map[string]any, prefix string) map[string]any {
 			}
 			continue
 		}
+		if hasProtectedDescendant(path) {
+			continue
+		}
 		out[k] = deepCopyValue(v)
 	}
 	return out
@@ -210,6 +253,9 @@ func stripProtectedNested(in map[string]any, prefix string) map[string]any {
 // keys and wrong value types are rejected so a bad config cannot make every
 // instance fail to start.
 func Validate(merged map[string]any) error {
+	if err := validateFractionalNumbers("", merged); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(merged)
 	if err != nil {
 		return err
@@ -219,6 +265,69 @@ func Validate(merged map[string]any) error {
 	var cfg model.Config
 	if err := dec.Decode(&cfg); err != nil && err != io.EOF {
 		return fmt.Errorf("配置内容不合法：%w", err)
+	}
+	return nil
+}
+
+// fractionalAllowed lists the config paths whose value is a float. yaml.v3
+// silently truncates 1.5 into an int field, so every other path with a
+// fractional number is rejected here.
+var fractionalAllowed = map[string]bool{
+	"tts.speed":                 true,
+	"usage_meter.quota":         true,
+	"summarize.auto_junk_ratio": true,
+}
+
+func validateFractionalNumbers(path string, v any) error {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, child := range val {
+			next := k
+			if path != "" {
+				next = path + "." + k
+			}
+			if err := validateFractionalNumbers(next, child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range val {
+			if err := validateFractionalNumbers(path, item); err != nil {
+				return err
+			}
+		}
+	case float64:
+		if val != math.Trunc(val) && !fractionalAllowed[path] {
+			return fmt.Errorf("配置项 %q 必须是整数，不能是小数", path)
+		}
+	}
+	return nil
+}
+
+// ValidateEnterprise applies the enterprise-login invariants to a merged raw
+// config before it is written at startup. The settings endpoint checks the
+// same rules interactively; startup must not accept a config the UI would
+// reject (e.g. enterprise login on with no local password), otherwise every
+// instance pulling it could be locked out.
+func ValidateEnterprise(merged map[string]any) error {
+	data, err := yaml.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	var cfg model.Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return err
+	}
+	ent := cfg.Auth.Enterprise
+	ent.ApplyEnterpriseDefaults()
+	if err := ent.Validate(); err != nil {
+		return fmt.Errorf("企业登录配置不合法：%w", err)
+	}
+	if ent.Enabled {
+		pw, _ := merged["password"].(string)
+		if strings.TrimSpace(pw) == "" && !model.PasswordIsAutoGenerated {
+			return errors.New("企业登录已开启，但本地没有设置管理员密码")
+		}
 	}
 	return nil
 }

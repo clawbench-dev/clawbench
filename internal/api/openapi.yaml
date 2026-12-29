@@ -16721,6 +16721,19 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  url:
+                    type: string
+                    description: 配置中心地址
+                  last_sync_at:
+                    type: string
+                    description: 上次同步成功时间（RFC3339）
+                  last_version:
+                    type: integer
+                    description: 上次同步到的配置版本号
+                  last_error:
+                    type: string
+                    description: 上次同步失败的原因，成功后清空
     post:
       tags: [Config]
       summary: 手动从企业配置中心同步配置
@@ -16732,10 +16745,43 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  changed:
+                    type: boolean
+                    description: 是否应用了新版本；版本未变时为 false
+                  version:
+                    type: integer
+                    description: 配置中心当前版本号
+                  last_sync_at:
+                    type: string
+                    description: 本次同步时间（changed=true 时返回）
+                  restart_required:
+                    type: boolean
+                    description: 部分配置项需重启进程后才完全生效（changed=true 时为 true）
         "400":
           description: 未配置配置中心或配置内容不合法
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [not_configured, invalid_config]
+                  message:
+                    type: string
         "502":
           description: 连不上配置中心
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [fetch_failed]
+                  message:
+                    type: string
 
 components:
   securitySchemes:

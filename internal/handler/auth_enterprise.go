@@ -269,6 +269,11 @@ func ServeEnterpriseLogin(w http.ResponseWriter, r *http.Request) {
 	enterpriseReset(ip)
 	issueEnterpriseSession(w)
 	persistEnterpriseIdentity(identity)
+	// Per-user config is fetched in the background: a slow or unreachable
+	// config center must not hold up the login response, and the generation
+	// guard in fetchUserConfigAfterLogin discards stale results if another
+	// login races this one.
+	fetchUserConfigAfterLoginAsync(enterpriseIdentityKey(identity))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"display_name": identity.DisplayOrUsername(),
@@ -411,7 +416,7 @@ func ServeEnterpriseOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	issueEnterpriseSession(w)
 	persistEnterpriseIdentity(identity)
-	fetchUserConfigAfterLogin(enterpriseIdentityKey(identity))
+	fetchUserConfigAfterLoginAsync(enterpriseIdentityKey(identity))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
