@@ -81,6 +81,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_config", "message": err.Error()})
 		return
 	}
+	restoreUserConfigBaselineLocked()
 	patch := configcenter.StripProtected(boot.Config)
 	// Also persist sync metadata in the same atomic write.
 	meta := configCenterMeta(centerURL, boot.Version, "")
@@ -101,6 +102,10 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "write_failed", "message": err.Error()})
 		return
 	}
+	// The user override is in memory only; a new sync replaces the base config,
+	// so the old baseline is no longer meaningful.
+	userConfigApplied = false
+	userConfigBaseline = nil
 	model.ConfigInstance.ConfigCenter.URL = centerURL
 	model.ConfigInstance.ConfigCenter.LastVersion = boot.Version
 	model.ConfigInstance.ConfigCenter.LastSyncAt = meta["last_sync_at"].(string)
@@ -169,7 +174,7 @@ func readLocalRawConfig() (map[string]any, error) {
 func applyConfigCenterPatch(patch map[string]any) error {
 	applyConfigPatch(patch)
 	if authPatch, ok := patch["auth"].(map[string]any); ok {
-		next := model.ConfigInstance.Auth.Enterprise
+		next := model.AuthConfig{Enterprise: model.ConfigInstance.Auth.Enterprise}
 		data, err := yaml.Marshal(authPatch)
 		if err != nil {
 			return err
@@ -177,14 +182,15 @@ func applyConfigCenterPatch(patch map[string]any) error {
 		if err := yaml.Unmarshal(data, &next); err != nil {
 			return err
 		}
-		next.ApplyEnterpriseDefaults()
-		if err := next.Validate(); err != nil {
+		ent := next.Enterprise
+		ent.ApplyEnterpriseDefaults()
+		if err := ent.Validate(); err != nil {
 			return err
 		}
-		if next.Enabled && !model.LocalPasswordConfigured() {
+		if ent.Enabled && !model.LocalPasswordConfigured() {
 			return errors.New("开启企业登录前必须先设置本地密码")
 		}
-		model.ConfigInstance.Auth.Enterprise = next
+		model.ConfigInstance.Auth.Enterprise = ent
 	}
 	if marketsPatch, ok := patch["markets"].(map[string]any); ok {
 		next := model.ConfigInstance.Markets
@@ -198,6 +204,45 @@ func applyConfigCenterPatch(patch map[string]any) error {
 		model.ConfigInstance.Markets = next
 	}
 	return nil
+}
+
+// userConfigBaseline is the config before the current user's in-memory
+// override was applied. Switching users restores it first so one person's
+// override never leaks into the next login (a user with no override must see
+// the enterprise defaults, not the previous user's changes).
+var (
+	userConfigBaseline *model.Config
+	userConfigApplied  bool
+)
+
+func snapshotConfigLocked() *model.Config {
+	data, err := yaml.Marshal(&model.ConfigInstance)
+	if err != nil {
+		return nil
+	}
+	var out model.Config
+	if err := yaml.Unmarshal(data, &out); err != nil {
+		return nil
+	}
+	return &out
+}
+
+// restoreUserConfigBaselineLocked reverts the in-memory override. Fields that
+// belong to the current session rather than to the user's config (who just
+// logged in, the deployment's attendee name, sync metadata) are kept as-is.
+func restoreUserConfigBaselineLocked() bool {
+	if !userConfigApplied || userConfigBaseline == nil {
+		return false
+	}
+	identity := model.ConfigInstance.Auth.Enterprise.Identity
+	attendee := model.ConfigInstance.Meeting.AttendeeName
+	cc := model.ConfigInstance.ConfigCenter
+	model.ConfigInstance = *userConfigBaseline
+	model.ConfigInstance.Auth.Enterprise.Identity = identity
+	model.ConfigInstance.Meeting.AttendeeName = attendee
+	model.ConfigInstance.ConfigCenter = cc
+	userConfigApplied = false
+	return true
 }
 
 // fetchUserConfigAfterLogin pulls this identity's override config and applies
@@ -215,17 +260,42 @@ func fetchUserConfigAfterLogin(identityKey string) {
 	cfg, err := configcenter.FetchUserConfig(ctx, centerURL, identityKey, 3*time.Second)
 	if err != nil {
 		slog.Warn("config center: fetch user config failed", "identity", identityKey, "err", err)
-		return
-	}
-	if len(cfg) == 0 {
+		// A failed fetch must not leave the previous user's override active.
+		configMutex.Lock()
+		restored := restoreUserConfigBaselineLocked()
+		configMutex.Unlock()
+		if restored {
+			model.PublishMCPSnapshot(model.ConfigInstance.MCP)
+			model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
+			applyHotReloadGlobals()
+		}
 		return
 	}
 	patch := configcenter.StripProtected(cfg)
 	configMutex.Lock()
 	defer configMutex.Unlock()
+	restored := restoreUserConfigBaselineLocked()
+	if len(cfg) == 0 {
+		if restored {
+			model.PublishMCPSnapshot(model.ConfigInstance.MCP)
+			model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
+			applyHotReloadGlobals()
+		}
+		return
+	}
+	base := snapshotConfigLocked()
 	if err := applyConfigCenterPatch(patch); err != nil {
 		slog.Warn("config center: apply user config failed", "identity", identityKey, "err", err)
+		if restored {
+			model.PublishMCPSnapshot(model.ConfigInstance.MCP)
+			model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
+			applyHotReloadGlobals()
+		}
 		return
+	}
+	if base != nil {
+		userConfigBaseline = base
+		userConfigApplied = true
 	}
 	model.PublishMCPSnapshot(model.ConfigInstance.MCP)
 	model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
