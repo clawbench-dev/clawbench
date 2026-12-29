@@ -89,6 +89,13 @@ type Provider struct {
 	// They outrank the models.dev catalog because they describe THIS endpoint.
 	// Empty when the endpoint reports no window (most OpenAI-compatible ones).
 	ModelWindows map[string]int `json:"modelWindows,omitempty"`
+	// ContextWindows are the context-window sizes the USER configured for
+	// individual models of this provider (id → tokens, the per-model "上下文窗口"
+	// input next to each model in the picker). They win over everything else:
+	// a self-hosted gateway that reports nothing and sits under no catalog
+	// entry has no other way to learn its window, and the value a person typed
+	// is the only number anyone actually knows. Empty = not configured.
+	ContextWindows map[string]int `json:"contextWindows,omitempty"`
 	// DefaultModel is the model a bound agent uses when it has no preference of
 	// its own. Must be one of Models (Normalized enforces it).
 	DefaultModel string `json:"defaultModel,omitempty"`
@@ -130,6 +137,7 @@ func (p Provider) Normalized() Provider {
 	p.PresetID = strings.TrimSpace(p.PresetID)
 	p.Models = normalizeModelIDs(p.Models)
 	p.ModelWindows = normalizeModelWindows(p.ModelWindows)
+	p.ContextWindows = normalizeModelWindows(p.ContextWindows)
 	p.DefaultModel = strings.TrimSpace(p.DefaultModel)
 	if len(p.Models) == 0 {
 		p.DefaultModel = ""
@@ -422,15 +430,40 @@ func normalizeModelWindows(in map[string]int) map[string]int {
 // their backend addresses it: bare, "models/<name>", or "<provider>/<model>".
 // Both forms are normalized before the lookup.
 func (p *Provider) ReportedContextWindow(modelID string) int {
-	if p == nil || len(p.ModelWindows) == 0 || modelID == "" {
+	if p == nil {
 		return 0
 	}
-	candidates := []string{modelID, strings.TrimPrefix(modelID, "models/")}
+	return modelWindowLookup(p.ModelWindows, modelID)
+}
+
+// ConfiguredContextWindow returns the context window the USER configured for
+// modelID on this provider, or 0 when none was configured.
+func (p *Provider) ConfiguredContextWindow(modelID string) int {
+	if p == nil {
+		return 0
+	}
+	return modelWindowLookup(p.ContextWindows, modelID)
+}
+
+// modelWindowLookup resolves modelID in a reported-window map, accepting the
+// bare id, a "models/"-prefixed one, and a "<provider>/<model>" form.
+func modelWindowLookup(windows map[string]int, modelID string) int {
+	if len(windows) == 0 || modelID == "" {
+		return 0
+	}
+	bare := strings.TrimPrefix(modelID, "models/")
+	candidates := []string{modelID, bare}
 	if i := strings.LastIndex(modelID, "/"); i >= 0 && i+1 < len(modelID) {
 		candidates = append(candidates, modelID[i+1:])
 	}
+	// A map that was filled in without going through Normalized may still carry
+	// the "models/" prefix on its keys (Gemini's own spelling): try every form
+	// with that prefix too.
+	for _, c := range append([]string{}, candidates...) {
+		candidates = append(candidates, "models/"+strings.TrimPrefix(c, "models/"))
+	}
 	for _, c := range candidates {
-		if w := p.ModelWindows[c]; w > 0 {
+		if w := windows[c]; w > 0 {
 			return w
 		}
 	}

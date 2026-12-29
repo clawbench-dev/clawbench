@@ -45,19 +45,20 @@ var (
 // ProviderPatch holds optional provider updates. Nil means "leave alone";
 // ClearAPIKey is the only way to remove a stored secret.
 type ProviderPatch struct {
-	Name         *string
-	Protocol     *string
-	BaseURL      *string
-	APIKey       *string
-	ClearAPIKey  bool
-	AuthMode     *string
-	PresetID     *string
-	Models       *[]string
-	DefaultModel *string
-	WireAPI      *string
-	Deployment   *string
-	Backend      *string
-	Kind         *string
+	Name           *string
+	Protocol       *string
+	BaseURL        *string
+	APIKey         *string
+	ClearAPIKey    bool
+	AuthMode       *string
+	PresetID       *string
+	Models         *[]string
+	DefaultModel   *string
+	ContextWindows *map[string]int
+	WireAPI        *string
+	Deployment     *string
+	Backend        *string
+	Kind           *string
 }
 
 // LoadProvidersIntoMemory loads every provider row into the in-memory snapshot
@@ -73,7 +74,7 @@ func LoadProvidersIntoMemory() error {
 
 func listProvidersFromDB(db dbutil.Reader) ([]*model.Provider, error) {
 	rows, err := db.Query(`SELECT id, name, protocol, base_url, api_key, auth_mode, preset_id,
-		models, default_model, wire_api, deployment, backend, kind, model_windows, created_at, updated_at FROM providers`)
+		models, default_model, wire_api, deployment, backend, kind, model_windows, context_windows, created_at, updated_at FROM providers`)
 	if err != nil {
 		return nil, fmt.Errorf("query providers: %w", err)
 	}
@@ -83,13 +84,14 @@ func listProvidersFromDB(db dbutil.Reader) ([]*model.Provider, error) {
 	for rows.Next() {
 		p := &model.Provider{}
 		var createdAt, updatedAt sql.NullString
-		var modelsJSON, windowsJSON string
+		var modelsJSON, windowsJSON, configuredJSON string
 		if err := rows.Scan(&p.ID, &p.Name, &p.Protocol, &p.BaseURL, &p.APIKey, &p.AuthMode, &p.PresetID,
-			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &windowsJSON, &createdAt, &updatedAt); err != nil {
+			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &windowsJSON, &configuredJSON, &createdAt, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan provider: %w", err)
 		}
 		p.Models = decodeModelIDs(modelsJSON)
 		p.ModelWindows = decodeModelWindows(windowsJSON)
+		p.ContextWindows = decodeModelWindows(configuredJSON)
 		p.CreatedAt = createdAt.String
 		p.UpdatedAt = updatedAt.String
 		out = append(out, p)
@@ -106,11 +108,11 @@ func ListProviders() ([]*model.Provider, error) {
 func GetProvider(id int64) (*model.Provider, error) {
 	p := &model.Provider{}
 	var createdAt, updatedAt sql.NullString
-	var modelsJSON, windowsJSON string
+	var modelsJSON, windowsJSON, configuredJSON string
 	err := store.ReadDB().QueryRow(`SELECT id, name, protocol, base_url, api_key, auth_mode, preset_id,
-		models, default_model, wire_api, deployment, backend, kind, model_windows, created_at, updated_at FROM providers WHERE id = ?`, id).
+		models, default_model, wire_api, deployment, backend, kind, model_windows, context_windows, created_at, updated_at FROM providers WHERE id = ?`, id).
 		Scan(&p.ID, &p.Name, &p.Protocol, &p.BaseURL, &p.APIKey, &p.AuthMode, &p.PresetID,
-			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &windowsJSON, &createdAt, &updatedAt)
+			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &windowsJSON, &configuredJSON, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrProviderNotFound
 	}
@@ -119,6 +121,7 @@ func GetProvider(id int64) (*model.Provider, error) {
 	}
 	p.Models = decodeModelIDs(modelsJSON)
 	p.ModelWindows = decodeModelWindows(windowsJSON)
+	p.ContextWindows = decodeModelWindows(configuredJSON)
 	p.CreatedAt = createdAt.String
 	p.UpdatedAt = updatedAt.String
 	return p, nil
@@ -135,9 +138,9 @@ func CreateProvider(p model.Provider) (*model.Provider, error) {
 		return nil, ErrProviderNameTaken
 	}
 
-	res, err := store.WriteExec(`INSERT INTO providers (name, protocol, base_url, api_key, auth_mode, preset_id, models, default_model, wire_api, deployment, backend, kind, model_windows)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, p.Protocol, p.BaseURL, p.APIKey, p.AuthMode, p.PresetID,
-		encodeModelIDs(p.Models), p.DefaultModel, p.WireAPI, p.Deployment, p.Backend, p.Kind, encodeModelWindows(p.ModelWindows))
+	res, err := store.WriteExec(`INSERT INTO providers (name, protocol, base_url, api_key, auth_mode, preset_id, models, default_model, wire_api, deployment, backend, kind, model_windows, context_windows)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, p.Protocol, p.BaseURL, p.APIKey, p.AuthMode, p.PresetID,
+		encodeModelIDs(p.Models), p.DefaultModel, p.WireAPI, p.Deployment, p.Backend, p.Kind, encodeModelWindows(p.ModelWindows), encodeModelWindows(p.ContextWindows))
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return nil, ErrProviderNameTaken
@@ -174,7 +177,7 @@ func UpdateProvider(id int64, patch ProviderPatch) (*model.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	next := applyProviderPatch(*current, patch)
+	next := applyContextWindowPatch(applyProviderPatch(*current, patch), patch)
 	// The reported context windows describe ONE endpoint. Moving the row to a
 	// different endpoint (or preset) makes the stored numbers misleading, and
 	// they outrank the catalog in every window lookup — a 1M-window endpoint
@@ -195,10 +198,10 @@ func UpdateProvider(id int64, patch ProviderPatch) (*model.Provider, error) {
 
 	if _, werr := store.WriteExec(`UPDATE providers SET name = ?, protocol = ?, base_url = ?,
 		api_key = ?, auth_mode = ?, preset_id = ?, models = ?, default_model = ?, wire_api = ?,
-		deployment = ?, backend = ?, kind = ?, model_windows = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		deployment = ?, backend = ?, kind = ?, model_windows = ?, context_windows = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		next.Name, next.Protocol, next.BaseURL, next.APIKey, next.AuthMode, next.PresetID,
 		encodeModelIDs(next.Models), next.DefaultModel, next.WireAPI, next.Deployment, next.Backend, next.Kind,
-		encodeModelWindows(next.ModelWindows), id); werr != nil {
+		encodeModelWindows(next.ModelWindows), encodeModelWindows(next.ContextWindows), id); werr != nil {
 		if isUniqueConstraint(werr) {
 			return nil, ErrProviderNameTaken
 		}
@@ -351,6 +354,7 @@ func applyProviderPatch(current model.Provider, patch ProviderPatch) model.Provi
 	if patch.DefaultModel != nil {
 		next.DefaultModel = *patch.DefaultModel
 	}
+
 	if patch.WireAPI != nil {
 		next.WireAPI = *patch.WireAPI
 	}
@@ -369,6 +373,19 @@ func applyProviderPatch(current model.Provider, patch ProviderPatch) model.Provi
 		next.APIKey = *patch.APIKey
 	}
 	return next.Normalized()
+}
+
+// applyContextWindowPatch overlays the user's per-model window map onto next.
+// Split out of applyProviderPatch to keep its branch count in budget.
+func applyContextWindowPatch(next model.Provider, patch ProviderPatch) model.Provider {
+	if patch.ContextWindows != nil {
+		// Normalized() again: the patch is applied AFTER applyProviderPatch's
+		// own normalization, so invalid values (0, negative, absurd) would
+		// otherwise be stored as-is.
+		next.ContextWindows = *patch.ContextWindows
+		next = next.Normalized()
+	}
+	return next
 }
 
 // endpointMoved reports whether a patch points the row at a different endpoint

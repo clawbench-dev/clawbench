@@ -1064,3 +1064,39 @@ func TestSetProviderModelWindows_NormalizesBeforeStoring(t *testing.T) {
 	got, _ := service.GetProvider(p.ID)
 	require.Equal(t, map[string]int{"ok": 100000, "g": 1048576}, got.ModelWindows)
 }
+
+// TestProviderContextWindowsPersistAndWin pins the user-configured per-model
+// window: it is validated on save, survives an unrelated update, and takes
+// precedence in the lookup over the endpoint report and the catalog.
+func TestProviderContextWindowsPersistAndWin(t *testing.T) {
+	setupProvidersDB(t)
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "W", Protocol: model.ProviderProtocolOpenAI, BaseURL: "http://127.0.0.1:8321/v1",
+		Models: []string{"m"}, ContextWindows: map[string]int{"m": 256000},
+	})
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"m": 256000}, p.ContextWindows)
+
+	// Invalid values are dropped by normalization, never stored.
+	bad := map[string]int{"m": 0, "n": -5, "huge": model.MaxReportedContextWindow + 1}
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{ContextWindows: &bad})
+	require.NoError(t, err)
+	got, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.ContextWindows, "non-positive or absurd values are not stored")
+
+	// Set it again, then prove a patch that does not touch it keeps it.
+	ok := map[string]int{"m": 256000}
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{ContextWindows: &ok})
+	require.NoError(t, err)
+	key := "k2"
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{APIKey: &key})
+	require.NoError(t, err)
+	got, _ = service.GetProvider(p.ID)
+	require.Equal(t, map[string]int{"m": 256000}, got.ContextWindows)
+
+	// And it is what the turn will look up (snapshot + lookup).
+	require.Equal(t, 256000, model.GetProvider(p.ID).ConfiguredContextWindow("m"))
+	require.Equal(t, 256000, model.ModelTokenWindowForProvider("m", model.GetProvider(p.ID)))
+}

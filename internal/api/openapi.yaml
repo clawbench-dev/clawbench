@@ -10097,7 +10097,7 @@ paths:
       summary: 列出模型提供商
       description: |
         返回 `{providers:[...]}`。每项含 `id/name/protocol/kind/baseUrl/authMode/
-        wireApi/presetId/models/defaultModel/hasKey/agentCount/agents`（`agents` 为引用
+        wireApi/presetId/models/defaultModel/contextWindows/hasKey/agentCount/agents`（`agents` 为引用
         该提供商的专家名称）。**列表不返回 API Key**，只给出 `hasKey`；
         明文密钥只在 `GET /api/providers/{id}?reveal=1` 返回。
       operationId: providersList
@@ -10108,7 +10108,9 @@ paths:
       tags: [Providers]
       summary: 新建模型提供商
       description: |
-        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel}`。
+        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel, contextWindows}`。
+        `contextWindows` 是「用户为每个模型填的上下文窗口」`{模型id: token数}`（可选）：它优先于端点上报值
+        与 models.dev 目录；三者都没有就是**未知**——不做自动压缩，也不猜默认值（对齐 pi：unknown stays unknown）。
         `protocol` 为 `anthropic` / `openai` / `gemini`；`kind` 为 `custom`（默认，
         用户自己配的服务）或 `official`（后端厂商自己的 Token，名字形如
         `<后端名> 官方 Token`，地址固定）；`authMode` 为
@@ -10177,7 +10179,7 @@ paths:
       summary: 单个模型提供商
       description: |
         返回 `{id,name,protocol,kind,baseUrl,authMode,wireApi,presetId,models,
-        defaultModel,hasKey,agentCount,agents}`。
+        defaultModel,contextWindows,hasKey,agentCount,agents}`。
         加 `reveal=1` 时额外返回 `apiKey`（明文）。这是编辑弹窗「查看密钥」的
         唯一来源：鉴权后仍需显式索取，列表与任何写操作的回显都不带密钥。
       operationId: providersGet

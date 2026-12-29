@@ -98,28 +98,6 @@ func TestAgentEffectiveModeID(t *testing.T) {
 	require.Equal(t, "yolo", acp.EffectiveModeID())
 }
 
-// TestModelTokenWindow_ResolvesPickerIds pins why compaction ran at all on a
-// model picked through the picker: such an id carries a "p<id>:" scope that the
-// catalog does not know, so a raw lookup answers "unknown" — and an unknown
-// window turns compaction OFF.
-func TestModelTokenWindow_ResolvesPickerIds(t *testing.T) {
-	withCatalogSnapshot(t, []CatalogProvider{
-		{ID: "cat-provider", Models: []CatalogModel{{ID: "scoped-model", Context: 1000000}}},
-	})
-
-	scoped := ProviderScopedModelID(6, "scoped-model")
-	require.Equal(t, "p6:scoped-model", scoped)
-	require.Zero(t, ModelContextWindow(scoped),
-		"the raw lookup is what used to be called, and it cannot see the scope")
-	require.Equal(t, 1000000, ModelTokenWindow(scoped),
-		"the scoped id must resolve to the model's own window")
-
-	require.Equal(t, 1000000, ModelTokenWindow("scoped-model"))
-	require.Equal(t, 1000000, ModelTokenWindow("cat-provider/scoped-model"))
-	require.Zero(t, ModelTokenWindow("p6:never-heard-of"))
-	require.Zero(t, ModelTokenWindow(""))
-}
-
 // TestCatalogOutputLimitForProvider pins the query that read ONE provider row's
 // published output limit.
 //
@@ -253,7 +231,7 @@ func TestModelTokenWindowForProvider_ScopedPickWins(t *testing.T) {
 		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
 	})
 	require.Equal(t, 1000000, ModelTokenWindowForProvider("m", &Provider{PresetID: "wide"}),
-		"the provider row decides over the cross-provider minimum")
+		"the provider row's catalog entry decides")
 
 	// A scoped id names its own provider row, which wins over the row passed in.
 	ReplaceProviders([]*Provider{
@@ -265,32 +243,45 @@ func TestModelTokenWindowForProvider_ScopedPickWins(t *testing.T) {
 		"the picker scope names the provider the user picked")
 	require.Equal(t, 128000, ModelTokenWindowForProvider(ProviderScopedModelID(2, "m"), &Provider{PresetID: "wide"}))
 
-	require.Equal(t, 128000, ModelTokenWindowForProvider("m", nil),
-		"no provider row falls back to the cross-provider minimum")
+	require.Zero(t, ModelTokenWindowForProvider("m", nil),
+		"no provider row means unknown: no cross-provider guess")
 }
 
-// TestModelTokenWindowForProvider_ReportedWindowWins pins the precedence: what
-// the endpoint itself reported for its models beats the catalog, which beats
-// the cross-provider minimum. The reported number describes the endpoint being
-// called, so it is the only one that cannot be wrong about it.
-func TestModelTokenWindowForProvider_ReportedWindowWins(t *testing.T) {
+// TestModelTokenWindowForProvider_ConfiguredWins pins the precedence chain:
+// what the USER configured for a model > what the endpoint itself reported >
+// the catalog entry for THIS provider > unknown (0, no compaction). There is
+// deliberately no cross-provider fallback.
+func TestModelTokenWindowForProvider_ConfiguredWins(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
 		{ID: "p1", Models: []CatalogModel{{ID: "m", Context: 128000}}},
 	})
-	p := &Provider{ID: 1, PresetID: "p1", ModelWindows: map[string]int{"m": 400000}}
+	p := &Provider{
+		ID: 1, PresetID: "p1", ModelWindows: map[string]int{"m": 400000},
+		ContextWindows: map[string]int{"m": 250000},
+	}
 
+	require.Equal(t, 250000, p.ConfiguredContextWindow("m"))
 	require.Equal(t, 400000, p.ReportedContextWindow("m"))
-	require.Equal(t, 400000, p.ReportedContextWindow("some-alias/m"),
+	require.Equal(t, 250000, ModelTokenWindowForProvider("m", p),
+		"the user's configured window wins over everything else")
+
+	// Without a configured value the endpoint's own report decides.
+	reported := &Provider{ID: 2, PresetID: "p1", ModelWindows: map[string]int{"m": 400000}}
+	require.Equal(t, 400000, ModelTokenWindowForProvider("m", reported),
+		"the endpoint's own report outranks the catalog")
+	require.Equal(t, 400000, reported.ReportedContextWindow("some-alias/m"),
 		"the reported map is keyed by the endpoint's own id, which some backends prefix")
-	require.Zero(t, p.ReportedContextWindow("other"))
+	require.Zero(t, reported.ReportedContextWindow("other"))
 	require.Zero(t, (*Provider)(nil).ReportedContextWindow("m"))
 
-	require.Equal(t, 400000, ModelTokenWindowForProvider("m", p),
-		"the endpoint's own report outranks the catalog")
-	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 2, PresetID: "p1"}),
-		"no report falls back to the provider's catalog entry")
-	require.Zero(t, ModelTokenWindowForProvider("unknown-windowless", &Provider{ID: 3}),
-		"an endpoint that reports nothing has no window unless the catalog knows the id")
+	// Only the catalog entry for this provider is left.
+	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 3, PresetID: "p1"}),
+		"no configured or reported value falls back to this provider's catalog entry")
+
+	// A row the snapshot cannot name is UNKNOWN — never another provider's number.
+	require.Zero(t, ModelTokenWindowForProvider("m", &Provider{ID: 4, BaseURL: "http://127.0.0.1:8321/v1"}),
+		"an endpoint with no catalog entry and no report is unknown, not the smallest published window")
+	require.Zero(t, ModelTokenWindowForProvider("unknown-windowless", &Provider{ID: 5}))
 }
 
 // TestProviderNormalized_DropsNonPositiveWindows pins that a reported window of
@@ -346,10 +337,55 @@ func TestModelTokenWindowForAgent_ResolvesThroughTheAgentBinding(t *testing.T) {
 	bound := int64(2)
 	agent := &Agent{ID: "a", ProviderID: &bound}
 	require.Equal(t, 128000, ModelTokenWindowForAgent(agent, "m"),
-		"the bound provider's catalog entry decides over the cross-provider minimum")
+		"the bound provider's catalog entry decides")
 	require.Equal(t, 900000, ModelTokenWindowForAgent(agent, ProviderScopedModelID(1, "m")),
 		"a picker-scoped id names its own provider, whose reported window wins")
 	require.Equal(t, 900000, ModelTokenWindowForAgent(nil, ProviderScopedModelID(1, "m")),
 		"no agent still resolves the scope")
 	require.Zero(t, ModelTokenWindowForAgent(nil, "never-heard-of"))
+}
+
+// TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed pins the rule
+// the whole lookup exists for: a self-hosted endpoint that reports no window,
+// sits under no catalog provider, and has no user-configured value is UNKNOWN.
+//
+// It must NOT borrow another provider's number (a single third-party 750000
+// entry for the same model id used to shrink a 1M endpoint's budget on p1 and
+// compact a healthy session over and over). Unknown = no compaction.
+func TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{
+			ID: "opencode", BaseURL: "https://opencode.ai/zen/go",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 1000000}},
+		},
+		{
+			ID: "regolo-ai", BaseURL: "https://api.regolo.ai/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 750000}},
+		},
+	})
+	custom := &Provider{ID: 1, Name: "本地模型网关", BaseURL: "http://127.0.0.1:8321/v1"}
+
+	require.Zero(t, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom),
+		"a custom endpoint is unknown, not the smallest number in the catalog")
+	require.Zero(t, ModelTokenWindowForProvider("p1:deepseek-v4.1-flash", custom))
+
+	// Filling in the window makes it known — the way out for a gateway that
+	// reports nothing and is in no catalog.
+	custom.ContextWindows = map[string]int{"deepseek-v4.1-flash": 256000}
+	require.Equal(t, 256000, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom))
+
+	// An endpoint whose host IS in the catalog keeps using that entry.
+	opencode := &Provider{ID: 2, Name: "opencode", BaseURL: "https://opencode.ai/zen/go"}
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("deepseek-v4.1-flash", opencode))
+}
+
+// TestConfiguredWindowAcceptsTheIdFormsARequestUses pins that a value the user
+// typed for one spelling of the model id is found for the others too.
+func TestConfiguredWindowAcceptsTheIdFormsARequestUses(t *testing.T) {
+	p := &Provider{ContextWindows: map[string]int{"models/gemini-x": 1048576}}
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("models/gemini-x"))
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("gemini-x"))
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("cat/gemini-x"))
+	require.Zero(t, p.ConfiguredContextWindow("other"))
+	require.Zero(t, (*Provider)(nil).ConfiguredContextWindow("gemini-x"))
 }

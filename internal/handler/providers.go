@@ -36,23 +36,24 @@ const (
 )
 
 type providerResponse struct {
-	ID           int64    `json:"id"`
-	Name         string   `json:"name"`
-	Protocol     string   `json:"protocol"`
-	BaseURL      string   `json:"baseUrl"`
-	AuthMode     string   `json:"authMode"`
-	PresetID     string   `json:"presetId,omitempty"`
-	Models       []string `json:"models"`
-	DefaultModel string   `json:"defaultModel,omitempty"`
-	WireAPI      string   `json:"wireApi"`
-	Deployment   string   `json:"deployment,omitempty"`
-	Backend      string   `json:"backend,omitempty"`
-	Kind         string   `json:"kind,omitempty"`
-	HasKey       bool     `json:"hasKey"`
-	AgentCount   int      `json:"agentCount"`
-	Agents       []string `json:"agents,omitempty"`
-	CreatedAt    string   `json:"createdAt,omitempty"`
-	UpdatedAt    string   `json:"updatedAt,omitempty"`
+	ID             int64          `json:"id"`
+	Name           string         `json:"name"`
+	Protocol       string         `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	AuthMode       string         `json:"authMode"`
+	PresetID       string         `json:"presetId,omitempty"`
+	Models         []string       `json:"models"`
+	DefaultModel   string         `json:"defaultModel,omitempty"`
+	ContextWindows map[string]int `json:"contextWindows,omitempty"`
+	WireAPI        string         `json:"wireApi"`
+	Deployment     string         `json:"deployment,omitempty"`
+	Backend        string         `json:"backend,omitempty"`
+	Kind           string         `json:"kind,omitempty"`
+	HasKey         bool           `json:"hasKey"`
+	AgentCount     int            `json:"agentCount"`
+	Agents         []string       `json:"agents,omitempty"`
+	CreatedAt      string         `json:"createdAt,omitempty"`
+	UpdatedAt      string         `json:"updatedAt,omitempty"`
 }
 
 // providerRevealResponse is the one reply that carries the stored key, and only
@@ -65,24 +66,39 @@ type providerRevealResponse struct {
 
 func toProviderResponse(p *model.Provider, usage map[int64]int, agents []string) providerResponse {
 	return providerResponse{
-		ID:           p.ID,
-		Name:         p.Name,
-		Protocol:     p.Protocol,
-		BaseURL:      p.BaseURL,
-		AuthMode:     p.AuthMode,
-		PresetID:     p.PresetID,
-		Models:       append([]string{}, p.Models...),
-		DefaultModel: p.DefaultModel,
-		WireAPI:      p.WireAPI,
-		Deployment:   p.Deployment,
-		Backend:      p.Backend,
-		Kind:         p.Kind,
-		HasKey:       p.APIKey != "",
-		AgentCount:   usage[p.ID],
-		Agents:       agents,
-		CreatedAt:    p.CreatedAt,
-		UpdatedAt:    p.UpdatedAt,
+		ID:             p.ID,
+		Name:           p.Name,
+		Protocol:       p.Protocol,
+		BaseURL:        p.BaseURL,
+		AuthMode:       p.AuthMode,
+		PresetID:       p.PresetID,
+		Models:         append([]string{}, p.Models...),
+		DefaultModel:   p.DefaultModel,
+		ContextWindows: cloneIntMap(p.ContextWindows),
+		WireAPI:        p.WireAPI,
+		Deployment:     p.Deployment,
+		Backend:        p.Backend,
+		Kind:           p.Kind,
+		HasKey:         p.APIKey != "",
+		AgentCount:     usage[p.ID],
+		Agents:         agents,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
 	}
+}
+
+// cloneIntMap copies a per-model token map so the response never aliases the
+// provider snapshot's own map (a caller mutating the JSON could otherwise write
+// through to the cached row).
+func cloneIntMap(in map[string]int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // ServeProviders handles GET (list) and POST (create).
@@ -123,18 +139,19 @@ func serveProvidersList(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerCreateRequest struct {
-	Name         string   `json:"name"`
-	Protocol     string   `json:"protocol"`
-	BaseURL      string   `json:"baseUrl"`
-	APIKey       string   `json:"apiKey"`
-	AuthMode     string   `json:"authMode"`
-	PresetID     string   `json:"presetId"`
-	Models       []string `json:"models"`
-	DefaultModel string   `json:"defaultModel"`
-	WireAPI      string   `json:"wireApi"`
-	Deployment   string   `json:"deployment"`
-	Backend      string   `json:"backend"`
-	Kind         string   `json:"kind"`
+	Name           string         `json:"name"`
+	Protocol       string         `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	APIKey         string         `json:"apiKey"`
+	AuthMode       string         `json:"authMode"`
+	PresetID       string         `json:"presetId"`
+	Models         []string       `json:"models"`
+	DefaultModel   string         `json:"defaultModel"`
+	ContextWindows map[string]int `json:"contextWindows"`
+	WireAPI        string         `json:"wireApi"`
+	Deployment     string         `json:"deployment"`
+	Backend        string         `json:"backend"`
+	Kind           string         `json:"kind"`
 }
 
 func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
@@ -143,18 +160,19 @@ func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := service.CreateProvider(model.Provider{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		BaseURL:      req.BaseURL,
-		APIKey:       req.APIKey,
-		AuthMode:     req.AuthMode,
-		PresetID:     req.PresetID,
-		Models:       req.Models,
-		DefaultModel: req.DefaultModel,
-		WireAPI:      req.WireAPI,
-		Deployment:   req.Deployment,
-		Backend:      req.Backend,
-		Kind:         req.Kind,
+		Name:           req.Name,
+		Protocol:       req.Protocol,
+		BaseURL:        req.BaseURL,
+		APIKey:         req.APIKey,
+		AuthMode:       req.AuthMode,
+		PresetID:       req.PresetID,
+		Models:         req.Models,
+		DefaultModel:   req.DefaultModel,
+		ContextWindows: req.ContextWindows,
+		WireAPI:        req.WireAPI,
+		Deployment:     req.Deployment,
+		Backend:        req.Backend,
+		Kind:           req.Kind,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -228,19 +246,20 @@ func ServeProviderSubRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerUpdateRequest struct {
-	Name         *string   `json:"name"`
-	Protocol     *string   `json:"protocol"`
-	BaseURL      *string   `json:"baseUrl"`
-	APIKey       *string   `json:"apiKey"`
-	AuthMode     *string   `json:"authMode"`
-	PresetID     *string   `json:"presetId"`
-	Models       *[]string `json:"models"`
-	DefaultModel *string   `json:"defaultModel"`
-	WireAPI      *string   `json:"wireApi"`
-	Deployment   *string   `json:"deployment"`
-	Backend      *string   `json:"backend"`
-	Kind         *string   `json:"kind"`
-	ClearAPIKey  bool      `json:"clearApiKey"`
+	Name           *string         `json:"name"`
+	Protocol       *string         `json:"protocol"`
+	BaseURL        *string         `json:"baseUrl"`
+	APIKey         *string         `json:"apiKey"`
+	AuthMode       *string         `json:"authMode"`
+	PresetID       *string         `json:"presetId"`
+	Models         *[]string       `json:"models"`
+	DefaultModel   *string         `json:"defaultModel"`
+	ContextWindows *map[string]int `json:"contextWindows"`
+	WireAPI        *string         `json:"wireApi"`
+	Deployment     *string         `json:"deployment"`
+	Backend        *string         `json:"backend"`
+	Kind           *string         `json:"kind"`
+	ClearAPIKey    bool            `json:"clearApiKey"`
 }
 
 func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
@@ -249,19 +268,20 @@ func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	updated, err := service.UpdateProvider(id, service.ProviderPatch{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		BaseURL:      req.BaseURL,
-		APIKey:       req.APIKey,
-		AuthMode:     req.AuthMode,
-		PresetID:     req.PresetID,
-		Models:       req.Models,
-		DefaultModel: req.DefaultModel,
-		WireAPI:      req.WireAPI,
-		Deployment:   req.Deployment,
-		Backend:      req.Backend,
-		Kind:         req.Kind,
-		ClearAPIKey:  req.ClearAPIKey,
+		Name:           req.Name,
+		Protocol:       req.Protocol,
+		BaseURL:        req.BaseURL,
+		APIKey:         req.APIKey,
+		AuthMode:       req.AuthMode,
+		PresetID:       req.PresetID,
+		Models:         req.Models,
+		DefaultModel:   req.DefaultModel,
+		ContextWindows: req.ContextWindows,
+		WireAPI:        req.WireAPI,
+		Deployment:     req.Deployment,
+		Backend:        req.Backend,
+		Kind:           req.Kind,
+		ClearAPIKey:    req.ClearAPIKey,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
