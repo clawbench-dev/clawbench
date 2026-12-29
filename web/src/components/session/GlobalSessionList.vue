@@ -159,11 +159,14 @@ function sessionStatus(session) {
 }
 
 // Colour is deterministic per project full path; the tag shows only the name.
+// The current project's tag is filled solid (white label) so it stands out
+// from the tinted tags of every other project — colour alone, no wording.
 function projectLabel(session) {
   return session.projectName || session.projectPath || ''
 }
 function projectStyle(session) {
-  return projectTagStyle(session.projectPath || '')
+  const path = session.projectPath || ''
+  return projectTagStyle(path, !!props.currentProjectPath && path === props.currentProjectPath)
 }
 
 function select(session) {

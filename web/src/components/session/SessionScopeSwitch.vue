@@ -1,5 +1,6 @@
 <template>
   <div class="session-scope-switch" role="tablist" :aria-label="t('session.scopeSwitchLabel')">
+    <span class="session-scope-thumb" :class="{ 'is-global': modelValue === 'global' }" aria-hidden="true"></span>
     <button
       type="button"
       role="tab"
@@ -37,49 +38,67 @@ function select(value) {
 </script>
 
 <style scoped>
-/* Restored pre-feature bottom tab bar: full-width equal tabs, top divider,
-   active tab tinted with the accent colour. */
+/* Half-pill switch: one capsule split in two halves — the active half is a
+   solid accent pill with white text, the inactive half sits on a tinted track
+   that is visibly different from the footer's own surface. The pill slides. */
 .session-scope-switch {
-  display: flex;
-  flex: 0 0 auto;
-  align-self: stretch;
-  width: 100%;
-  border-top: 1px solid var(--border-color, #dee2e6);
-  background: var(--bg-secondary, #fff);
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: calc(2 * var(--dp));
+  border-radius: 999px;
+  background: var(--bg-hover, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--border-color, #dee2e6);
+}
+.session-scope-thumb {
+  position: absolute;
+  top: calc(2 * var(--dp));
+  bottom: calc(2 * var(--dp));
+  left: calc(2 * var(--dp));
+  width: calc(50% - 2 * var(--dp));
+  border-radius: 999px;
+  background: var(--accent-color, #4a90d9);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--accent-color, #4a90d9) 45%, transparent);
+  transition: transform var(--duration-base) ease;
+  pointer-events: none;
+}
+.session-scope-thumb.is-global {
+  transform: translateX(100%);
 }
 .session-scope-tab {
-  flex: 1 1 0;
+  position: relative;
+  z-index: 1;
   min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3);
+  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
   border: none;
+  border-radius: 999px;
   background: transparent;
-  color: var(--text-muted, #999);
+  color: var(--text-secondary, #495057);
   font: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-snug);
+  line-height: 1.3;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-base), background var(--duration-base);
+  transition: color var(--duration-base);
 }
-.session-scope-tab + .session-scope-tab {
-  border-left: 1px solid var(--border-color, #dee2e6);
-}
+/* White label on the solid accent pill, in every theme. */
 .session-scope-tab.active {
-  color: var(--accent-color, #0066cc);
-  background: color-mix(in srgb, var(--accent-color, #0066cc) 8%, transparent);
+  color: #fff;
+  font-weight: var(--font-weight-semibold);
 }
 @media (hover: hover) {
   .session-scope-tab:not(.active):hover {
-    color: var(--text-primary, #1a1a1a);
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    color: var(--text-primary, #212529);
   }
 }
 .session-scope-tab:focus-visible {
-  outline: 2px solid var(--accent-color, #0066cc);
+  outline: 2px solid var(--accent-color, #4a90d9);
   outline-offset: -2px;
 }
 </style>

@@ -34,9 +34,7 @@
         @archive="handleArchive"
         @destroy="$emit('destroy', $event)"
       />
-      <div class="session-scope-bar">
-        <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
-      </div>
+      <SessionListFooter :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
     </div>
     <!-- Shared-conversation management lives in the 分享 tab now, so this
          component no longer mounts a drawer. The root stays a single element:
@@ -51,7 +49,7 @@ import { useI18n } from 'vue-i18n'
 import { PanelLeftClose } from 'lucide-vue-next'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import SessionList from '@/components/session/SessionList.vue'
-import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
+import SessionListFooter from '@/components/session/SessionListFooter.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/composables/useSessionSidebar'
 import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
@@ -122,11 +120,6 @@ defineExpose({ loadSessions: () => listRef.value?.loadSessions(), addSessionLoca
 </script>
 
 <style scoped>
-.session-scope-bar {
-  flex-shrink: 0;
-  display: flex;
-  width: 100%;
-}
 .session-sidebar {
   position: relative;
   flex-shrink: 0;
@@ -140,6 +133,10 @@ defineExpose({ loadSessions: () => listRef.value?.loadSessions(), addSessionLoca
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* The footer's sort button drops its label at the narrowest sidebar width
+     (220px) via a container query on this box. */
+  container-type: inline-size;
+  container-name: session-sidebar;
 }
 .session-sidebar-header {
   flex-shrink: 0;

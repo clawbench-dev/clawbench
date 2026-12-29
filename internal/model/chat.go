@@ -279,6 +279,10 @@ type ChatSession struct {
 	// server-side for the global session list (which does not have that
 	// project's workflow endpoints available).
 	WorkflowAgents []GroupMemberPreview `json:"workflowAgents,omitempty"`
+	// IsEmpty is true when the session has no chat_history rows at all (a
+	// freshly created placeholder). Derived at read time, never stored; the
+	// list sorts empty sessions to the bottom when the caller asks for it.
+	IsEmpty bool `json:"isEmpty,omitempty"`
 }
 
 // GroupMemberPreview is the wire shape of one active group member in a session

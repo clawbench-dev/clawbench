@@ -3994,12 +3994,30 @@ paths:
       summary: 会话列表
       operationId: sessionsList
       parameters:
+        - name: sort
+          in: query
+          description: |
+            排序方式：`recent`（最近活动，`updatedAt` 降序）、`created`（创建时间，`createdAt` 降序）、
+            `manual`（用户拖拽顺序 `sortOrder` 升序，同序按 `updatedAt` 降序）。
+            省略或未知值时按 `chat.session_sort_recent` 决定（开=`recent`，关=`created`，保持旧客户端行为）。
+            置顶会话永远是固定在最前的区块。
+          schema:
+            type: string
+            enum: [recent, created, manual]
+        - name: empty_last
+          in: query
+          description: |
+            `1` = 把「空会话」（`chat_history` 里一条消息都没有的新建会话）压到列表最后，
+            与 `sort` 无关；发过第一条消息后自动回到正常位置。省略或 `0` = 不启用。
+          schema:
+            type: string
+            enum: ["0", "1"]
         - name: cursor
           in: query
           description: |
             游标；上一页最后一行的排序时间戳，需与 `cursor_id` 同时提供才生效。
-            默认排序按 `createdAt`，配置项 `chat.session_sort_recent` 开启后改为按 `updatedAt`
-            （最后活动时间）——游标必须取服务端当前排序所依据的那一列，混用会让翻页重复或漏行。
+            时间列由 `sort` 决定（`created` 用 `createdAt`，其余用 `updatedAt`）——游标必须取
+            服务端当前排序所依据的那一列，混用会让翻页重复或漏行。
             `updatedAt` 会在会话收到新消息时变化，翻页期间列表本身发生变化时边界行可能被跳过或重复，
             客户端应按 `id` 去重。
           schema:
@@ -4011,10 +4029,10 @@ paths:
         - name: cursor_sort_order
           in: query
           description: |
-            游标；上一页最后一行的 `sortOrder`。
-            排序为 `pinned DESC, sort_order ASC, <createdAt|updatedAt> DESC, id DESC`
-            （时间列由 `chat.session_sort_recent` 决定，默认 `createdAt`），
-            游标必须同时携带 sort_order 与 pinned，否则同一 (pinned, sort_order) 的行会在每一页重复返回。
+            游标；上一页最后一行的 `sortOrder`（`manual` 排序必须携带）。
+            排序为 `pinned DESC[, 空会话标记 ASC], sort_order ASC, <时间> DESC, id DESC`，
+            游标必须携带全部排序键（`cursor_pinned`、`cursor_empty`、`cursor_sort_order`），
+            否则同一 (pinned, sort_order) 的行会在每一页重复返回。
             省略时退回仅按时间戳 + `id` 比较的行为（不感知置顶与手动顺序）。
           schema:
             type: integer
@@ -4023,6 +4041,14 @@ paths:
           description: |
             游标；上一页最后一行的 `pinned`（`1`/`0`）。置顶会话是固定在最前的区块，
             游标必须携带它才能正确翻页。省略时退回仅按时间戳 + `id` 比较的行为。
+          schema:
+            type: integer
+            enum: [0, 1]
+        - name: cursor_empty
+          in: query
+          description: |
+            游标；上一页最后一行是否空会话（`1`/`0`，取响应里的 `nextCursorEmpty`）。
+            仅 `empty_last=1` 时需要。
           schema:
             type: integer
             enum: [0, 1]
@@ -4184,6 +4210,22 @@ paths:
           description: 每页条数（默认 30，最大 200）。
           schema:
             type: integer
+        - name: sort
+          in: query
+          required: false
+          description: |
+            排序方式：`recent`（最近活动）或 `created`（创建时间）。全局列表没有跨项目拖拽顺序，
+            传 `manual` 时退回按最近活动排。省略时跟随 `chat.session_sort_recent`。
+          schema:
+            type: string
+            enum: [recent, created, manual]
+        - name: empty_last
+          in: query
+          required: false
+          description: `1` = 空会话（没有任何消息）压到列表最后；与 `sort` 无关。
+          schema:
+            type: string
+            enum: ["0", "1"]
         - name: cursor
           in: query
           required: false
@@ -4202,10 +4244,16 @@ paths:
           description: 上一页最后一条是否置顶，1 或 0（取响应里的 nextCursorPinned）。
           schema:
             type: string
+        - name: cursor_empty
+          in: query
+          required: false
+          description: 上一页最后一条是否空会话，1 或 0（取响应里的 nextCursorEmpty）。
+          schema:
+            type: string
       responses:
         "200":
           description: |
-            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?}`，
+            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorEmpty?}`，
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:

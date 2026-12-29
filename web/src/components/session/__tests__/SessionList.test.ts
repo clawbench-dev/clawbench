@@ -1719,7 +1719,8 @@ describe('SessionList', () => {
     await flushPromises()
 
     const firstCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30')
+    // The footer's sort preference rides along: default recent + empty_last=1.
+    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
     expect(wrapper.vm.sessions.length).toBe(1)
     expect(wrapper.vm.hasMore).toBe(true)
 
@@ -1754,7 +1755,7 @@ describe('SessionList', () => {
     expect(listCall).toBeTruthy()
     // Exact URL: a bare `&tag=bug` glued onto the path (`/api/ai/sessions&tag=bug`)
     // is a 404 that cleared the list. `toContain('tag=bug')` alone let that slip.
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&tag=bug')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=bug')
   })
 
   it('encodes the tag name in the filter query string', async () => {
@@ -1768,7 +1769,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&tag=a%26b+c')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=a%26b+c')
   })
 
   it('omits the query string entirely when no tag filter is active', async () => {
@@ -1787,7 +1788,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
   })
 
   it('addSessionLocally prepends session', async () => {

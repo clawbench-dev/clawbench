@@ -241,28 +241,35 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 }
 
 // sessionPageCursor builds the keyset cursor for the last row of a page. The
-// timestamp comes from the same column the list is ordered by (see
-// sessionOrderColumn) so the next page never duplicates or skips a row.
-func sessionPageCursor(last model.ChatSession) (cursor string, id string, pinned int) {
-	t := last.CreatedAt
-	if model.ChatSessionSortRecent {
-		t = last.UpdatedAt
+// timestamp comes from the column the requested sort orders by, and the
+// trailing flags carry every other sort key so the next page neither duplicates
+// nor skips a row.
+func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, empty int, sortOrder int) {
+	t := last.UpdatedAt
+	if service.SessionCursorColumn(spec) == "created_at" {
+		t = last.CreatedAt
 	}
 	if last.Pinned {
 		pinned = 1
 	}
-	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned
+	if last.IsEmpty {
+		empty = 1
+	}
+	sortOrder = last.SortOrder
+	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, empty, sortOrder
 }
 
-// sessionPageParams is the shared limit/cursor parsing for both the project
-// list and the global list. defaultLimit 0 keeps the project list's full-list
-// mode when the caller omits limit; maxLimit > 0 caps page size.
+// sessionPageParams is the shared limit/cursor/sort parsing for both the
+// project list and the global list. defaultLimit 0 keeps the project list's
+// full-list mode when the caller omits limit; maxLimit > 0 caps page size.
 type sessionPageParams struct {
 	limit           int
 	cursor          string
 	cursorID        string
 	cursorPinned    *bool
 	cursorSortOrder *int
+	cursorEmpty     *bool
+	sort            service.SessionSortSpec
 }
 
 func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) sessionPageParams {
@@ -286,6 +293,24 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 			p.cursorSortOrder = &v
 		}
 	}
+	if raw := r.URL.Query().Get("cursor_empty"); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		p.cursorEmpty = &v
+	}
+	// sort=recent|created|manual; omitted falls back to the server's
+	// chat.session_sort_recent switch so older clients keep their behaviour.
+	sortMode := r.URL.Query().Get("sort")
+	if sortMode == "" {
+		if model.ChatSessionSortRecent {
+			sortMode = service.SessionSortRecent
+		} else {
+			sortMode = service.SessionSortCreated
+		}
+	}
+	p.sort = service.SessionSortSpec{
+		Mode:      service.NormalizeSessionSortMode(sortMode),
+		EmptyLast: r.URL.Query().Get("empty_last") == "1",
+	}
 	if p.cursor != "" {
 		// Frontend sends ISO 8601; SQLite stores "YYYY-MM-DD HH:MM:SS".
 		p.cursor = strings.ReplaceAll(p.cursor, "T", " ")
@@ -297,7 +322,7 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 
 // writeSessionPageResponse writes the shared list response shape, adding the
 // keyset cursor of the last returned row for the next page.
-func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int) {
+func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int, spec service.SessionSortSpec) {
 	resp := map[string]interface{}{
 		"sessions": sessions,
 		"hasMore":  hasMore,
@@ -306,16 +331,19 @@ func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSessio
 		resp["totalCount"] = *totalCount
 	}
 	if len(sessions) > 0 {
-		cur, id, pinned := sessionPageCursor(sessions[len(sessions)-1])
+		cur, id, pinned, empty, sortOrder := sessionPageCursor(sessions[len(sessions)-1], spec)
 		resp["nextCursor"] = cur
 		resp["nextCursorId"] = id
 		resp["nextCursorPinned"] = pinned
+		resp["nextCursorEmpty"] = empty
+		resp["nextCursorSortOrder"] = sortOrder
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 // ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
-// every project's visible non-archived sessions, pinned first then most recent.
+// every project's visible non-archived sessions, ordered by the requested sort
+// (pinned first, then activity / creation; empty sessions sink when asked).
 // Spans projects, so the caller's project cookie is only used to resolve agent
 // identity, never as a filter.
 func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
@@ -324,7 +352,11 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params := parseSessionPageParams(r, 30, 200)
-	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned)
+	spec := params.sort
+	spec.Cursor = params.cursor
+	spec.CursorID = params.cursorID
+	spec.CursorPinned = params.cursorPinned
+	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned, spec)
 	if err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
 		return
@@ -332,7 +364,7 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	callerProject := middleware.GetProjectFromCookie(r)
 	decorateSessionRows(sessions, callerProject)
 	attachWorkflowAgents(sessions, callerProject)
-	writeSessionPageResponse(w, sessions, hasMore, nil)
+	writeSessionPageResponse(w, sessions, hasMore, nil, spec)
 }
 
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
@@ -358,11 +390,17 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		var sessions []model.ChatSession
 		var hasMore bool
 		var err error
+		spec := params.sort
+		spec.Cursor = params.cursor
+		spec.CursorID = params.cursorID
+		spec.CursorPinned = params.cursorPinned
+		spec.CursorSortOrder = params.cursorSortOrder
+		spec.CursorEmpty = params.cursorEmpty
 
 		if limit > 0 {
-			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName)
+			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName, spec)
 		} else {
-			sessions, err = service.GetSessions(projectPath, "")
+			sessions, err = service.GetSessions(projectPath, "", spec)
 			hasMore = false
 			if err == nil && tagName != "" {
 				sessions, err = service.FilterSessionsByTag(sessions, projectPath, tagName)
@@ -375,7 +413,7 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		decorateSessionRows(sessions, projectPath)
 		attachWorkflowAgents(sessions, projectPath)
 		totalCount, _ := service.GetSessionCount(projectPath)
-		writeSessionPageResponse(w, sessions, hasMore, &totalCount)
+		writeSessionPageResponse(w, sessions, hasMore, &totalCount, spec)
 
 	case http.MethodPost:
 		// Check session count limit before creating (0 = unlimited)

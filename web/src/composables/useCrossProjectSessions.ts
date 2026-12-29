@@ -19,6 +19,7 @@ import { baseName, normalizeSlashes } from '@/utils/path.ts'
 import { middleEllipsis } from '@/utils/completionMatch.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { usePagedSessionList } from '@/composables/usePagedSessionList'
+import { useSessionSort } from '@/composables/useSessionSort'
 
 const TAG = 'CrossProjectSessions'
 const DISPLAY_PATH_MAX_LEN = 32
@@ -43,6 +44,8 @@ export interface CrossProjectSession {
   unreadCount: number
   updatedAt: string
   pinned: boolean
+  /** No messages yet (a freshly created placeholder); the list sinks it. */
+  isEmpty: boolean
   tags?: Array<{ name: string; scope?: string }>
   projectPath: string
   projectName: string
@@ -92,6 +95,7 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
     unreadCount: Number(raw.unreadCount ?? 0),
     updatedAt: String(raw.updatedAt ?? ''),
     pinned: !!raw.pinned,
+    isEmpty: !!raw.isEmpty,
     tags: Array.isArray(raw.tags) ? (raw.tags as Array<{ name: string; scope?: string }>) : undefined,
     projectPath,
     projectName: baseName(projectPath),
@@ -99,13 +103,17 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
   }
 }
 
+const sort = useSessionSort()
+
 const pager = usePagedSessionList<CrossProjectSession>({
   fetchPage: async (cursor) => {
-    const params = new URLSearchParams({ limit: String(GLOBAL_PAGE_SIZE) })
+    const params = new URLSearchParams({ limit: String(GLOBAL_PAGE_SIZE), ...sort.params.value })
     if (cursor) {
       params.set('cursor', cursor.cursor)
       params.set('cursor_id', cursor.cursorId)
       if (cursor.cursorPinned !== null) params.set('cursor_pinned', String(cursor.cursorPinned))
+      if (cursor.cursorEmpty !== null) params.set('cursor_empty', String(cursor.cursorEmpty))
+      if (cursor.cursorSortOrder !== null) params.set('cursor_sort_order', String(cursor.cursorSortOrder))
     }
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), OVERVIEW_TIMEOUT_MS)
@@ -125,6 +133,8 @@ const pager = usePagedSessionList<CrossProjectSession>({
       nextCursor: String(data.nextCursor ?? ''),
       nextCursorId: String(data.nextCursorId ?? ''),
       nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
+      nextCursorEmpty: typeof data.nextCursorEmpty === 'number' ? data.nextCursorEmpty : null,
+      nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
     }
   },
   keyOf: s => `${s.projectPath}\0${s.id}`,
@@ -155,7 +165,7 @@ export function scheduleRefresh(): void {
 }
 
 watch(
-  [() => store.state.sessionListVersion, () => store.state.projectRoot],
+  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.emptyLast.value],
   () => { refresh() },
 )
 

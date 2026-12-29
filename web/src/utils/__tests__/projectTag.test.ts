@@ -9,4 +9,19 @@ describe('projectTagStyle', () => {
   it('gives different projects different colours', () => {
     expect(projectTagStyle('/work/a').color).not.toBe(projectTagStyle('/work/b').color)
   })
+
+  it('tints the background for other projects', () => {
+    const style = projectTagStyle('/work/a')
+    // Tinted: the hex colour with an alpha suffix, not the solid colour.
+    expect(style.background).toMatch(/^#[0-9a-f]{6}[0-9a-f]{2}$/i)
+    expect(style.background.slice(0, 7)).toBe(style.color)
+  })
+
+  it('fills the current project solid with a white label', () => {
+    const other = projectTagStyle('/work/a')
+    const current = projectTagStyle('/work/a', true)
+    expect(current.color).toBe('#fff')
+    expect(current.background).toBe(other.color)
+    expect(current.borderColor).toBe(other.color)
+  })
 })

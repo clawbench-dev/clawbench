@@ -1,0 +1,194 @@
+package service
+
+import (
+	"strings"
+
+	"clawbench/internal/model"
+)
+
+// Session list ordering modes accepted from the list APIs (`sort=` query).
+const (
+	// SessionSortRecent: most recent activity first (updated_at DESC).
+	SessionSortRecent = "recent"
+	// SessionSortCreated: newest created first (created_at DESC).
+	SessionSortCreated = "created"
+	// SessionSortManual: the user's drag order (sort_order ASC), then activity.
+	SessionSortManual = "manual"
+	// SessionSortLegacy is the pre-menu behaviour: the drag order leads, then
+	// the timestamp column the chat.session_sort_recent switch selects.
+	SessionSortLegacy = ""
+)
+
+// SessionSortSpec is the ordering request for a paged session list.
+//
+// Mode "" (or an unknown value) falls back to recent. EmptyLast pushes sessions
+// that have never had a message to the bottom of the list: a freshly created
+// placeholder must not sit above conversations the user actually had. "Empty"
+// is derived from chat_history (not a flag) so it cannot drift from what the
+// user sees — a fork or a continued task copies messages, so it is NOT empty.
+type SessionSortSpec struct {
+	Mode      string
+	EmptyLast bool
+	// Keyset cursor of the last row of the previous page. CursorEmpty is nil
+	// for a first page; a nil cursor key makes the predicate incomplete and the
+	// caller falls back to the legacy timestamp-only predicate.
+	Cursor          string
+	CursorID        string
+	CursorPinned    *bool
+	CursorSortOrder *int
+	CursorEmpty     *bool
+}
+
+// NormalizeSessionSortMode maps an unknown / empty mode to recent.
+func NormalizeSessionSortMode(mode string) string {
+	switch mode {
+	case SessionSortCreated, SessionSortManual:
+		return mode
+	default:
+		return SessionSortRecent
+	}
+}
+
+// sessionEmptyExpr is 1 when the session row `s` has never had a message.
+//
+// "Empty" is derived from chat_history rather than a column on chat_sessions:
+// every way a session can get content (send, group speech, fork copy, task
+// continue, workflow node turn) writes chat_history, so the predicate cannot
+// drift from what the user sees. It probes idx_history_session_id.
+const sessionEmptyExpr = "(NOT EXISTS (SELECT 1 FROM chat_history eh WHERE eh.session_id = s.id))"
+
+// sortKey is one column of the list's ORDER BY, with its cursor value.
+type sortKey struct {
+	expr string
+	desc bool
+	val  any
+}
+
+// sessionOrderKeys builds the ORDER BY key sequence. withManualOrder is false
+// for the global list, which has no per-project drag order (manual falls back
+// to recent activity there).
+func sessionOrderKeys(spec SessionSortSpec, withManualOrder bool) []sortKey {
+	keys := []sortKey{{expr: "s.pinned", desc: true}}
+	if spec.EmptyLast {
+		keys = append(keys, sortKey{expr: sessionEmptyExpr, desc: false})
+	}
+	mode := spec.Mode
+	if mode != SessionSortLegacy {
+		mode = NormalizeSessionSortMode(mode)
+	}
+	switch mode {
+	case SessionSortManual, SessionSortLegacy:
+		if withManualOrder {
+			keys = append(keys, sortKey{expr: "s.sort_order", desc: false})
+		}
+		if mode == SessionSortLegacy {
+			keys = append(keys, sortKey{expr: sessionOrderColumn(), desc: true})
+		} else {
+			keys = append(keys, sortKey{expr: "s.updated_at", desc: true})
+		}
+	case SessionSortCreated:
+		keys = append(keys, sortKey{expr: "s.created_at", desc: true})
+	default:
+		keys = append(keys, sortKey{expr: "s.updated_at", desc: true})
+	}
+	keys = append(keys, sortKey{expr: "s.id", desc: true})
+	return keys
+}
+
+// sessionListOrderBy renders the ORDER BY tail (without the keyword).
+func sessionListOrderBy(spec SessionSortSpec, withManualOrder bool) string {
+	keys := sessionOrderKeys(spec, withManualOrder)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		dir := "ASC"
+		if k.desc {
+			dir = "DESC"
+		}
+		parts = append(parts, k.expr+" "+dir)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// sessionListCursorPredicate renders the keyset predicate that selects rows
+// strictly AFTER the cursor row, given the same key sequence the ORDER BY uses.
+//
+// Returns ok=false when the cursor is incomplete (any key value missing), in
+// which case the caller keeps its legacy timestamp-only predicate.
+func sessionListCursorPredicate(spec SessionSortSpec, withManualOrder bool) (string, []any, bool) {
+	keys := sessionOrderKeys(spec, withManualOrder)
+	for i := range keys {
+		switch keys[i].expr {
+		case "s.pinned":
+			if spec.CursorPinned == nil {
+				return "", nil, false
+			}
+			keys[i].val = boolToInt(*spec.CursorPinned)
+		case sessionEmptyExpr:
+			if spec.CursorEmpty == nil {
+				return "", nil, false
+			}
+			keys[i].val = boolToInt(*spec.CursorEmpty)
+		case "s.sort_order":
+			if spec.CursorSortOrder == nil {
+				return "", nil, false
+			}
+			keys[i].val = *spec.CursorSortOrder
+		case "s.created_at", "s.updated_at":
+			if spec.Cursor == "" {
+				return "", nil, false
+			}
+			keys[i].val = spec.Cursor
+		case "s.id":
+			if spec.CursorID == "" {
+				return "", nil, false
+			}
+			keys[i].val = spec.CursorID
+		}
+	}
+
+	// Build from the innermost key outwards:
+	//   k0 < v0 OR (k0 = v0 AND (k1 < v1 OR (k1 = v1 AND ...)))
+	// where `<` is `>` for an ascending key.
+	var cond string
+	var args []any
+	for i := len(keys) - 1; i >= 0; i-- {
+		k := keys[i]
+		op := "<"
+		if !k.desc {
+			op = ">"
+		}
+		term := k.expr + " " + op + " ?"
+		a := []any{k.val}
+		if cond != "" {
+			term = "(" + term + " OR (" + k.expr + " = ? AND " + cond + "))"
+			a = append(a, k.val)
+			a = append(a, args...)
+		}
+		cond = term
+		args = a
+	}
+	return "(" + cond + ")", args, true
+}
+
+// SessionCursorColumn returns the timestamp column ("created_at" /
+// "updated_at") the list is ordered by — used to build the next page's cursor.
+func SessionCursorColumn(spec SessionSortSpec) string {
+	switch spec.Mode {
+	case SessionSortLegacy:
+		if model.ChatSessionSortRecent {
+			return "updated_at"
+		}
+		return "created_at"
+	case SessionSortCreated:
+		return "created_at"
+	default:
+		return "updated_at"
+	}
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

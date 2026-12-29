@@ -624,6 +624,13 @@ const localDefaults: Record<string, LocalValue> = {
   //   'global'  — all projects' active sessions, flat, newest first.
   // A per-device display preference, kept across project switches.
   sessionGlobalScope: 'project',
+  // Session list ordering (footer's sort menu): 'recent' | 'created' | 'manual'.
+  // Sent to the server as `sort=`; shared by the project and global lists.
+  sessionSortMode: 'recent',
+  // Push sessions with no messages to the bottom of the list (footer's sort
+  // menu). On by default: a freshly created placeholder must not sit above
+  // conversations the user actually had.
+  sessionSortEmptyLast: true,
   terminalFontSize: 12,
   // Copy-on-select is ON by default, matching mainstream terminals (GNOME
   // Terminal / Windows Terminal / Termius). Only the PC floating-copy-bar

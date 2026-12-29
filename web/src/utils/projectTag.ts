@@ -5,6 +5,10 @@
  * path, so the same project keeps the same colour across sessions/refreshes
  * while two different projects read as distinct colours (even when their
  * directory names match). The tag itself shows only the directory name.
+ *
+ * `current` marks the row's project as the one the user is currently in: the
+ * tag then switches from a tinted background to a solid one (white label), so
+ * it stands out by fill alone — no extra "current" wording.
  */
 const PROJECT_PALETTE = [
   '#2563eb',
@@ -28,8 +32,15 @@ function hashPath(path: string): number {
 }
 
 /** Inline style for a project tag (tinted background + readable foreground). */
-export function projectTagStyle(path: string): Record<string, string> {
+export function projectTagStyle(path: string, current = false): Record<string, string> {
   const color = PROJECT_PALETTE[hashPath(path) % PROJECT_PALETTE.length]
+  if (current) {
+    return {
+      color: '#fff',
+      background: color,
+      borderColor: color,
+    }
+  }
   return {
     color,
     background: `${color}1f`,

@@ -68,6 +68,7 @@
           :prevent-on-filter="false"
           :fallback-tolerance="DRAG_FALLBACK_TOLERANCE"
           :animation="150"
+          :disabled="!manualOrderActive"
           @move="onDragMove"
           @end="onDragEnd"
         >
@@ -264,6 +265,7 @@ import { useListKeys } from '@/composables/useListKeys'
 import { useToast } from '@/composables/useToast'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { usePagedSessionList } from '@/composables/usePagedSessionList'
+import { useSessionSort } from '@/composables/useSessionSort'
 import { useSessionIdentity, reconcileRunningSessions } from '@/composables/useSessionIdentity.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
@@ -782,9 +784,9 @@ function rowClasses(row) {
   }
 }
 
-/** Query string for one page of the project list (tag filter preserved). */
+/** Query string for one page of the project list (tag filter + sort preserved). */
 function buildListQuery(extra = {}) {
-  const params = new URLSearchParams({ limit: String(PROJECT_PAGE_SIZE), ...extra })
+  const params = new URLSearchParams({ limit: String(PROJECT_PAGE_SIZE), ...sort.params.value, ...extra })
   if (activeTag.value) params.set('tag', activeTag.value)
   return `?${params.toString()}`
 }
@@ -798,6 +800,11 @@ function applyFetchedSessions(fetched) {
   expandGroupOf(props.currentSessionId)
 }
 
+const sort = useSessionSort()
+// Drag reordering only applies to the manual sort: in recent / created the
+// order comes from the server and a drop would snap back on the next reload.
+const manualOrderActive = computed(() => sort.mode.value === 'manual')
+
 const pager = usePagedSessionList({
   fetchPage: async (cursor) => {
     const extra = cursor
@@ -805,6 +812,8 @@ const pager = usePagedSessionList({
           cursor: cursor.cursor,
           cursor_id: cursor.cursorId,
           ...(cursor.cursorPinned !== null ? { cursor_pinned: String(cursor.cursorPinned) } : {}),
+          ...(cursor.cursorEmpty !== null ? { cursor_empty: String(cursor.cursorEmpty) } : {}),
+          ...(cursor.cursorSortOrder !== null ? { cursor_sort_order: String(cursor.cursorSortOrder) } : {}),
         }
       : {}
     const data = await coalescedJson(`/api/ai/sessions${buildListQuery(extra)}`)
@@ -815,6 +824,8 @@ const pager = usePagedSessionList({
       nextCursor: String(data.nextCursor ?? ''),
       nextCursorId: String(data.nextCursorId ?? ''),
       nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
+      nextCursorEmpty: typeof data.nextCursorEmpty === 'number' ? data.nextCursorEmpty : null,
+      nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
     }
   },
   keyOf: s => s.id,
@@ -1162,6 +1173,12 @@ function scrollActiveRowIntoView() {
 // disappeared, with no chip left to clear it.
 watch(() => store.state.sessionListVersion, async () => {
   await loadFilterTags()
+  reload()
+})
+
+// The footer's sort menu changed: re-fetch from page 1 (the server owns the
+// order, so the old page's cursor is no longer valid).
+watch([() => sort.mode.value, () => sort.emptyLast.value], () => {
   reload()
 })
 

@@ -47,7 +47,7 @@
       />
       <template #footer>
         <div class="session-scope-footer">
-          <SessionScopeSwitch :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
+          <SessionListFooter :model-value="globalScope ? 'global' : 'project'" @update:model-value="setScope" />
         </div>
       </template>
     </BottomSheet>
@@ -93,7 +93,7 @@ import { PanelRight } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SessionList from '@/components/session/SessionList.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
-import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
+import SessionListFooter from '@/components/session/SessionListFooter.vue'
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -288,6 +288,8 @@ watch(() => store.state.sessionCount, async () => {
 .session-scope-footer {
   width: 100%;
   display: flex;
+  container-type: inline-size;
+  container-name: session-sidebar;
 }
 /* The single-root wrapper exists only to keep this component out of FRAGMENT
    territory (see the template comment). All of its children teleport to <body>,
