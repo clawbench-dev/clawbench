@@ -107,7 +107,14 @@ const secretsLoaded = ref(false)
 const tlsOpen = ref(false)
 const enterpriseOpen = ref(false)
 const configCenterOpen = ref(false)
-const configCenterUrl = ref('')
+const configCenterStatus = ref<{ url?: string; last_sync_at?: string; last_version?: number; last_error?: string } | null>(null)
+const configCenterValue = computed(() => {
+  const s = configCenterStatus.value
+  if (!s || !s.url) return ''
+  if (s.last_error) return `${s.url} · ${t('settings.items.configCenterRowError')}`
+  if (s.last_version) return `${s.url} · v${s.last_version}`
+  return s.url
+})
 const secretsOpen = ref(false)
 const passwordOpen = ref(false)
 
@@ -140,8 +147,7 @@ async function loadEnterprise() {
 
 async function loadConfigCenter() {
   try {
-    const res = await apiGet<{ url?: string }>('/api/config-center')
-    configCenterUrl.value = res.url || ''
+    configCenterStatus.value = await apiGet('/api/config-center')
   } catch (err) {
     appLog.w('SecuritySetting', 'load config center failed', err)
   }
@@ -211,7 +217,7 @@ const rows = computed<SecurityRow[]>(() => {
       hitKeys: ['configCenter'],
       label: t('settings.items.configCenter'),
       description: t('settings.items.configCenterShortDesc'),
-      value: configCenterUrl.value,
+      value: configCenterValue.value,
       onOpen: () => { configCenterOpen.value = true },
     },
     {
