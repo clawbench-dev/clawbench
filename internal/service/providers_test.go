@@ -995,3 +995,72 @@ func TestProviderBackendOwnershipValidation(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, service.ErrProviderInvalid)
 }
+
+// TestSetProviderModelWindows_PersistsAndSkipsNoOpUpdates pins the write path
+// for reported context windows: storing them, keeping them out of the clear on
+// an unrelated edit, clearing them when the endpoint moves, and doing nothing
+// when the value is already identical (the picker probes on every open).
+func TestSetProviderModelWindows_PersistsAndSkipsNoOpUpdates(t *testing.T) {
+	setupProvidersDB(t)
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "W", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://a.example/v1", APIKey: "k",
+		Models: []string{"m"},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, service.SetProviderModelWindows(p.ID, map[string]int{"m": 250000}))
+	got, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"m": 250000}, got.ModelWindows)
+	require.Equal(t, 250000, model.GetProvider(p.ID).ReportedContextWindow("m"),
+		"the in-memory snapshot the turn reads must carry the window")
+
+	// A no-op write must not touch the row at all.
+	before := got.UpdatedAt
+	require.NoError(t, service.SetProviderModelWindows(p.ID, map[string]int{"m": 250000}))
+	after, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after.UpdatedAt)
+
+	// An unrelated edit (just the key) keeps the reported windows.
+	key := "k2"
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{APIKey: &key})
+	require.NoError(t, err)
+	got, _ = service.GetProvider(p.ID)
+	require.Equal(t, map[string]int{"m": 250000}, got.ModelWindows)
+
+	// Moving the endpoint invalidates the reported windows: they described the
+	// old endpoint and would outrank the catalog with a stale number.
+	newURL := "https://b.example/v1"
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{BaseURL: &newURL})
+	require.NoError(t, err)
+	got, _ = service.GetProvider(p.ID)
+	require.Nil(t, got.ModelWindows, "a new endpoint must drop the old endpoint's windows")
+
+	// An empty map clears them.
+	require.NoError(t, service.SetProviderModelWindows(p.ID, map[string]int{"m": 250000}))
+	require.NoError(t, service.SetProviderModelWindows(p.ID, nil))
+	got, _ = service.GetProvider(p.ID)
+	require.Nil(t, got.ModelWindows)
+
+	require.Error(t, service.SetProviderModelWindows(0, map[string]int{"m": 1}))
+	require.ErrorIs(t, service.SetProviderModelWindows(99999, map[string]int{"m": 1}), service.ErrProviderNotFound)
+}
+
+// TestSetProviderModelWindows_NormalizesBeforeStoring pins that values that
+// cannot be a window never reach the database, even via this exported entry
+// point.
+func TestSetProviderModelWindows_NormalizesBeforeStoring(t *testing.T) {
+	setupProvidersDB(t)
+	p, err := service.CreateProvider(model.Provider{
+		Name: "N", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://n.example/v1", APIKey: "k",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, service.SetProviderModelWindows(p.ID, map[string]int{
+		"ok": 100000, "zero": 0, "negative": -5, "huge": model.MaxReportedContextWindow + 1, "models/g": 1048576,
+	}))
+	got, _ := service.GetProvider(p.ID)
+	require.Equal(t, map[string]int{"ok": 100000, "g": 1048576}, got.ModelWindows)
+}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/model"
 )
@@ -59,5 +60,64 @@ func TestCompactionBudgetIsScaledBelowTheWindow(t *testing.T) {
 	if compacted[0].SummaryTokens > 45_000 {
 		t.Fatalf("the pass left %d estimated tokens (from ~60k); budget was not scaled into the estimate scale",
 			compacted[0].SummaryTokens)
+	}
+}
+
+// TestCompactionBudget_DoesNotScaleTheSentinelOrUserBudget pins the other two
+// values KeepBudgetWith returns in the same int as the window-derived budget.
+//
+// KeepRecentTokens < 0 is the sentinel 1 ("keep only the newest exchange") and
+// KeepRecentTokens > 0 is a user's explicit token count already in the
+// estimate's scale. Scaling the sentinel by estimate/measured (< 1 at the 75%
+// trigger) rounds it to 0, and 0 is the "cannot compact" value both split
+// functions bail on — the pass would silently stop firing, which is exactly
+// what the main fix must not introduce.
+func TestCompactionBudget_DoesNotScaleTheSentinelOrUserBudget(t *testing.T) {
+	// ~60k estimated tokens of history; a measurement 13x above the estimate
+	// (the real tool-heavy ratio) keeps scale far below 1.
+	history := manyTurns(60, 2000)
+
+	for _, tc := range []struct {
+		name string
+		keep int
+	}{
+		// Sentinel: must survive as a positive budget so compaction still runs.
+		{"sentinel", -1},
+		// Explicit user budget: must not be scaled at all.
+		{"explicit", 5000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &summaryClient{
+				rounds:         []func(llm.Request) []llm.Event{textRound("ok")},
+				summaryReplies: []string{"SUMMARY"},
+			}
+			var compacted []Event
+			_, _ = RunSync(context.Background(), Spec{
+				Client:             client,
+				Prompt:             "go on",
+				History:            history,
+				WorkDir:            t.TempDir(),
+				Policy:             model.ToolPolicy{Allow: []string{model.CapFSRead}},
+				ContextWindow:      1_000_000,
+				PriorContextTokens: 800_000,
+				CompactSettings:    compaction.Settings{KeepRecentTokens: tc.keep},
+				Summarize:          withSummary(client),
+			}, func(ev Event) {
+				if ev.Kind == EventCompacted {
+					compacted = append(compacted, ev)
+				}
+			})
+			if len(compacted) == 0 {
+				t.Fatalf("KeepRecentTokens=%d must still compact at 80%% of the window", tc.keep)
+			}
+			if tc.keep > 0 {
+				// keepBudget 5000 unscaled: the kept tail stays about that size,
+				// so the pass must keep a substantial part of the 60k history
+				// rather than collapse to the newest exchange.
+				if compacted[0].SummaryTokens < 4000 {
+					t.Fatalf("an explicit keep budget must not be scaled down: after=%d", compacted[0].SummaryTokens)
+				}
+			}
+		})
 	}
 }

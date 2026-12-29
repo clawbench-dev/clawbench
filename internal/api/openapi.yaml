@@ -10062,7 +10062,10 @@ paths:
         不修改任何状态。
 
         - 不带 `model`：对提供商发起一次 `GET {baseUrl}/models`（必要时补 `/v1`），
-          返回 `{ok, status, models?|error?}`。部分网关不暴露模型列表，失败不代表聊天不可用。
+          返回 `{ok, status, models?|modelWindows?|error?}`。部分网关不暴露模型列表，失败不代表聊天不可用。
+          端点若在模型列表里自己声明了上下文窗口（OpenRouter `context_length`、Gemini `inputTokenLimit`、
+          vLLM `max_model_len`），`modelWindows` 给出 `{id: tokens}`；本接口只是诊断、不落库，落库发生在
+          `/api/providers/{id}/models`。
         - 带 `model`：按该提供商的协议真实发送一次最小对话请求（openai → 按 `wireApi`
           走 `/chat/completions` 或 `/v1/responses`，anthropic → `/messages`，gemini →
           `/v1beta/models/{model}:generateContent`），返回

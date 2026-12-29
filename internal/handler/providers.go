@@ -862,24 +862,25 @@ func parseProviderModelIDs(body []byte) []string {
 // declares one. The field name differs per provider family; all of the ones a
 // gateway actually sends are checked. A response without a window field leaves
 // the map empty — "this endpoint does not report windows", never a guess.
+//
+// Every window field is decoded leniently (a number, a numeric string or a JSON
+// float all count, anything else is ignored): a strict int field would make one
+// odd entry fail the WHOLE decode, and the caller would see an empty model list
+// from an endpoint that just answered fine.
 func parseProviderModels(body []byte) ([]string, map[string]int) {
-	// Every candidate window field a /models entry can carry. OpenRouter puts
-	// context_length both flat and under top_provider; Gemini uses
-	// inputTokenLimit (and the OpenAI-compatible Gemini gateway sends
-	// input_token_limit); vLLM sends max_model_len.
 	type modelEntry struct {
-		ID               string `json:"id"`
-		Name             string `json:"name"`
-		ContextLength    int    `json:"context_length"`
-		ContextWindow    int    `json:"context_window"`
-		MaxModelLen      int    `json:"max_model_len"`
-		MaxContextLen    int    `json:"max_context_length"`
-		MaxInputTokens   int    `json:"max_input_tokens"`
-		InputTokenLimit  int    `json:"inputTokenLimit"`
-		InputTokenLimit2 int    `json:"input_token_limit"`
-		TopProvider      *struct {
-			ContextLength int `json:"context_length"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		TopProvider *struct {
+			ContextLength json.RawMessage `json:"context_length"`
 		} `json:"top_provider"`
+		ContextLength    json.RawMessage `json:"context_length"`
+		ContextWindow    json.RawMessage `json:"context_window"`
+		MaxModelLen      json.RawMessage `json:"max_model_len"`
+		MaxContextLen    json.RawMessage `json:"max_context_length"`
+		MaxInputTokens   json.RawMessage `json:"max_input_tokens"`
+		InputTokenLimit  json.RawMessage `json:"inputTokenLimit"`
+		InputTokenLimit2 json.RawMessage `json:"input_token_limit"`
 	}
 	var payload struct {
 		Data   []modelEntry `json:"data"`
@@ -890,17 +891,19 @@ func parseProviderModels(body []byte) ([]string, map[string]int) {
 	}
 	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
 	windows := make(map[string]int)
+	// OpenRouter's own field first, then the provider-level fallback, then the
+	// other families' names.
 	windowOf := func(m modelEntry) int {
-		for _, n := range []int{
+		for _, raw := range []json.RawMessage{
 			m.ContextLength, m.ContextWindow, m.MaxModelLen, m.MaxContextLen,
 			m.MaxInputTokens, m.InputTokenLimit, m.InputTokenLimit2,
 		} {
-			if n > 0 {
+			if n := windowFromJSON(raw); n > 0 {
 				return n
 			}
 		}
-		if m.TopProvider != nil && m.TopProvider.ContextLength > 0 {
-			return m.TopProvider.ContextLength
+		if m.TopProvider != nil {
+			return windowFromJSON(m.TopProvider.ContextLength)
 		}
 		return 0
 	}
@@ -913,7 +916,7 @@ func parseProviderModels(body []byte) ([]string, map[string]int) {
 			return
 		}
 		ids = append(ids, id)
-		if w := windowOf(m); w > 0 {
+		if w := windowOf(m); w > 0 && w <= model.MaxReportedContextWindow {
 			windows[id] = w
 		}
 	}
@@ -927,6 +930,38 @@ func parseProviderModels(body []byte) ([]string, map[string]int) {
 		windows = nil
 	}
 	return ids, windows
+}
+
+// windowFromJSON reads one reported window leniently.
+//
+// Endpoints disagree on the JSON type: most send a number, some quote it
+// ("128000"), a few send a float (1e6). A value that is none of those is
+// ignored (0 = "not reported") rather than failing the whole model-list decode.
+func windowFromJSON(raw json.RawMessage) int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return 0
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(str))
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil {
+		return int(f)
+	}
+	return 0
 }
 
 // serveProviderModels returns the model ids a saved provider advertises. It is
@@ -967,6 +1002,8 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 		// them so compaction and the usage chip use the endpoint's own number
 		// instead of the third-party catalog. A failed probe or an endpoint
 		// that reports nothing leaves the stored windows untouched.
+		// SetProviderModelWindows is a no-op when nothing changed, so opening
+		// the picker repeatedly does not write a row each time.
 		if err := service.SetProviderModelWindows(p.ID, windows); err != nil {
 			slog.Warn("provider: store reported model windows failed", "provider", p.ID, "err", err)
 		} else {

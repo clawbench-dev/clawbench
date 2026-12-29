@@ -304,3 +304,52 @@ func TestProviderNormalized_DropsNonPositiveWindows(t *testing.T) {
 	require.Nil(t, Provider{Name: "y"}.Normalized().ModelWindows,
 		"an empty map normalizes to nil so DB JSON stays '{}'")
 }
+
+// TestProviderNormalized_StripsGeminiModelsPrefixAndBoundsWindow pins two
+// normalizations that keep a reported window usable:
+//
+//   - Gemini lists models as "models/<name>" but callers pass the bare name
+//     (Gemini's request path strips it), so both forms must map to one key.
+//   - A window above MaxReportedContextWindow is junk (a typo'd 1e8 would
+//     switch compaction off), so it is dropped rather than trusted.
+func TestProviderNormalized_StripsGeminiModelsPrefixAndBoundsWindow(t *testing.T) {
+	p := Provider{Name: "x", Protocol: ProviderProtocolOpenAI, ModelWindows: map[string]int{
+		"models/gemini-x": 1048576,
+		"huge":            MaxReportedContextWindow + 1,
+		"fine":            200000,
+	}}.Normalized()
+	require.Equal(t, map[string]int{
+		"gemini-x": 1048576,
+		"fine":     200000,
+	}, p.ModelWindows)
+
+	require.Equal(t, 1048576, p.ReportedContextWindow("gemini-x"))
+	require.Equal(t, 1048576, p.ReportedContextWindow("models/gemini-x"))
+	require.Equal(t, 1048576, p.ReportedContextWindow("cat/gemini-x"))
+	require.Zero(t, p.ReportedContextWindow("huge"))
+}
+
+// TestModelTokenWindowForAgent_ResolvesThroughTheAgentsBinding pins the entry
+// point the chat/task callers use: the model id may be scoped ("p2:<model>") and
+// the provider row comes from the agent's binding.
+func TestModelTokenWindowForAgent_ResolvesThroughTheAgentBinding(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "wide", Models: []CatalogModel{{ID: "m", Context: 1000000}}},
+		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	ReplaceProviders([]*Provider{
+		{ID: 1, Name: "wide-row", PresetID: "wide", ModelWindows: map[string]int{"m": 900000}},
+		{ID: 2, Name: "narrow-row", PresetID: "narrow"},
+	})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	bound := int64(2)
+	agent := &Agent{ID: "a", ProviderID: &bound}
+	require.Equal(t, 128000, ModelTokenWindowForAgent(agent, "m"),
+		"the bound provider's catalog entry decides over the cross-provider minimum")
+	require.Equal(t, 900000, ModelTokenWindowForAgent(agent, ProviderScopedModelID(1, "m")),
+		"a picker-scoped id names its own provider, whose reported window wins")
+	require.Equal(t, 900000, ModelTokenWindowForAgent(nil, ProviderScopedModelID(1, "m")),
+		"no agent still resolves the scope")
+	require.Zero(t, ModelTokenWindowForAgent(nil, "never-heard-of"))
+}

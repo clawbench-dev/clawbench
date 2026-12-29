@@ -140,6 +140,15 @@ func TestContextWindowFor_OverrideAndFallback(t *testing.T) {
 	if got := contextWindowFor(0, "definitely-not-in-the-catalog", nil); got != 0 {
 		t.Fatalf("an unknown model must report 0, got %d", got)
 	}
+	// The serving provider's own reported window outranks the catalog and the
+	// override still outranks both.
+	p := &model.Provider{PresetID: "nope", ModelWindows: map[string]int{"reported": 300000}}
+	if got := contextWindowFor(0, "reported", p); got != 300000 {
+		t.Fatalf("the endpoint's reported window must be used, got %d", got)
+	}
+	if got := contextWindowFor(2048, "reported", p); got != 2048 {
+		t.Fatalf("the explicit override still wins over the reported window, got %d", got)
+	}
 }
 
 // TestBuiltinAgentIDMatchesTestFixtures pins the two constants together:

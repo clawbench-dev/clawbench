@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2043,4 +2044,65 @@ func TestBuildProviderProbeRequest_NoSessionHeaderForOtherProviders(t *testing.T
 
 	assert.Empty(t, req.Header.Get("x-opencode-session"))
 	assert.Empty(t, req.Header.Get("User-Agent"))
+}
+
+// A window field with an unexpected JSON type must not take the whole model
+// list down with it: one quoted number or float used to fail the decode, and
+// the picker would show an endpoint that answers fine as "no models".
+func TestParseProviderModels_ToleratesOddWindowTypes(t *testing.T) {
+	ids, windows := parseProviderModels([]byte(`{"data":[
+		{"id":"a","context_length":"128000"},
+		{"id":"b","context_length":128000.0},
+		{"id":"c","context_length":"not-a-number","max_model_len":32000},
+		{"id":"d"},
+		{"id":"e","context_length":100000000},
+		{"id":"f","context_length":-1}
+	]}`))
+	require.Equal(t, []string{"a", "b", "c", "d", "e", "f"}, ids)
+	require.Equal(t, map[string]int{
+		"a": 128000,
+		"b": 128000,
+		"c": 32000,
+	}, windows, "nonsense values are ignored one by one instead of failing the decode")
+}
+
+// TestProbeProviderModels_NoRewriterWhenUnchanged pins that a repeated probe
+// with the same reported windows does not rewrite the provider row: the
+// picker probes on every open.
+func TestProbeProviderModels_NoRewriteWhenUnchanged(t *testing.T) {
+	db, err := testfixtures.InMemoryDB()
+	require.NoError(t, err)
+	cleanup := store.SetDBForTest(db, db)
+	t.Cleanup(func() {
+		cleanup()
+		_ = db.Close()
+		model.ReplaceProviders(nil)
+	})
+	model.ReplaceProviders(nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"m1","context_length":250000}]}`)
+	}))
+	defer srv.Close()
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "Repeat", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL, APIKey: "k",
+	})
+	require.NoError(t, err)
+
+	probe := func() {
+		rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodGet, fmt.Sprintf("/api/providers/%d/models", p.ID), nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	probe()
+	before, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"m1": 250000}, before.ModelWindows)
+
+	time.Sleep(1100 * time.Millisecond) // CURRENT_TIMESTAMP has second resolution
+	probe()
+	after, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.UpdatedAt, after.UpdatedAt,
+		"an unchanged probe must not write the provider row")
 }

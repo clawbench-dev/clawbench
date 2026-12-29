@@ -175,6 +175,14 @@ func UpdateProvider(id int64, patch ProviderPatch) (*model.Provider, error) {
 		return nil, err
 	}
 	next := applyProviderPatch(*current, patch)
+	// The reported context windows describe ONE endpoint. Moving the row to a
+	// different endpoint (or preset) makes the stored numbers misleading, and
+	// they outrank the catalog in every window lookup — a 1M-window endpoint
+	// left behind a 2M number would compact against the wrong denominator until
+	// someone re-probes the picker. Drop them here; the next probe refills them.
+	if endpointMoved(*current, next) {
+		next.ModelWindows = nil
+	}
 	if verr := validateProviderFields(next); verr != nil {
 		return nil, verr
 	}
@@ -361,6 +369,13 @@ func applyProviderPatch(current model.Provider, patch ProviderPatch) model.Provi
 		next.APIKey = *patch.APIKey
 	}
 	return next.Normalized()
+}
+
+// endpointMoved reports whether a patch points the row at a different endpoint
+// (or preset), which invalidates everything the old endpoint reported about
+// itself. Split out of applyProviderPatch to keep its branch count in budget.
+func endpointMoved(current, next model.Provider) bool {
+	return next.BaseURL != current.BaseURL || next.PresetID != current.PresetID
 }
 
 // DeleteProvider removes a provider.
@@ -767,18 +782,28 @@ func decodeModelWindows(raw string) map[string]int {
 // Only windows are written — the rest of the row is left alone, so a probe
 // racing with a settings edit cannot revert the user's other fields.
 // An empty map clears the stored windows (the endpoint stopped reporting them).
+//
+// When the stored value is already identical this does NOTHING (no write, no
+// cache rebuild): the model picker probes on every open, so an endpoint that
+// reports windows would otherwise rewrite the row and rebuild the whole
+// provider snapshot each time the picker is shown.
 func SetProviderModelWindows(id int64, windows map[string]int) error {
 	if id <= 0 {
 		return ErrProviderNotFound
 	}
+	normalized := model.Provider{ModelWindows: windows}.Normalized().ModelWindows
 	providerWriteMu.Lock()
 	defer providerWriteMu.Unlock()
-	if _, err := GetProvider(id); err != nil {
+	current, err := GetProvider(id)
+	if err != nil {
 		return err
+	}
+	if sameModelWindows(current.ModelWindows, normalized) {
+		return nil
 	}
 	if _, err := store.WriteExec(
 		"UPDATE providers SET model_windows = ? WHERE id = ?",
-		encodeModelWindows(windows), id,
+		encodeModelWindows(normalized), id,
 	); err != nil {
 		return fmt.Errorf("update provider model windows: %w", err)
 	}
@@ -786,6 +811,19 @@ func SetProviderModelWindows(id int64, windows map[string]int) error {
 		slog.Warn("provider cache reload failed", "error", err)
 	}
 	return nil
+}
+
+// sameModelWindows reports whether two reported-window maps are identical.
+func sameModelWindows(a, b map[string]int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeModelIDs(raw string) []string {

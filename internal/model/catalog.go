@@ -475,9 +475,7 @@ func providerContextWindow(p CatalogProvider, modelID string) int {
 // over the row passed in, since the scope is the user's explicit pick.
 func ModelTokenWindowForProvider(id string, p *Provider) int {
 	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
-		if pid <= 0 {
-			return 0
-		}
+		// ParseProviderScopedModelID succeeds only for a positive provider id.
 		id = bare
 		if sp := GetProvider(pid); sp != nil {
 			p = sp
@@ -502,7 +500,9 @@ func ModelTokenWindowForProvider(id string, p *Provider) int {
 // binding) decides, with the cross-provider minimum as the fallback.
 func ModelTokenWindowForAgent(a *Agent, modelID string) int {
 	if a == nil {
-		return ModelTokenWindow(modelID)
+		// A picker-scoped id names its own provider; the bare form falls back
+		// to the cross-provider minimum.
+		return ModelTokenWindowForProvider(modelID, nil)
 	}
 	p, bare := a.ResolveProviderForModel(modelID)
 	return ModelTokenWindowForProvider(bare, p)
