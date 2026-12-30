@@ -960,6 +960,96 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	return run, nil
 }
 
+// RetryHandoff 重新生成一张交接卡：只在交互式运行因「交接卡解析失败」失败时用。
+//
+// 复用失败那一步的节点会话，发一条短提示让模型只基于已有结果补交合法交接卡
+// （不重跑任务、不重复工具步骤）。新的一轮执行记一条新记录；成功后按正常出边
+// 往下走，仍失败就保持失败状态并显示新的原因。
+func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo // 一串校验 + 条件抢运行，拆开会打断先后顺序
+	run, err := getRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, errNotFound
+	}
+	if engineRegistryHas(run.ID) || run.Status == RunRunning {
+		return nil, &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再重试"}
+	}
+	if run.Status != RunFailed {
+		return nil, &GraphError{Status: 409, Msg: "只有失败的运行才能重新生成交接卡"}
+	}
+	if run.Unattended {
+		return nil, &GraphError{Status: 409, Msg: "无人值守运行会自动重试交接卡，不支持手动重新生成"}
+	}
+	var row *RunNode
+	if strings.TrimSpace(execID) != "" {
+		row, err = nodeWithSessionByExec(runID, nodeID, strings.TrimSpace(execID))
+	} else {
+		row, err = latestNodeWithSession(runID, nodeID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.SessionID == "" {
+		return nil, errRunError("该节点还没有可用的会话，无法重新生成交接卡", nodeID)
+	}
+	if !nodeSessionAlive(row.SessionID) ||
+		(store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID)) {
+		// 会话不可续时引擎会退回完整任务书重跑整步，可能重复有副作用的工具步骤；
+		// 这里直接拒绝，让用户重新运行这一步。
+		return nil, errRunError("节点会话已不可续，无法只补交交接卡，请重新运行这一步", nodeID)
+	}
+	if row.Status != NodeFailed || row.FailureKind != FailureKindHandoffParse {
+		return nil, errRunError("这一步不是交接卡解析失败，不能重新生成交接卡", nodeID)
+	}
+	n := nodeByID(run.Snapshot, nodeID)
+	if n == nil {
+		return nil, errNotFound
+	}
+	run.State.ensure()
+	if run.State.NodeStatuses[nodeID] != NodeFailed {
+		return nil, errRunError("这一步已经不在失败状态，请刷新后再试", nodeID)
+	}
+
+	handoffMu.Lock()
+	defer handoffMu.Unlock()
+
+	// 失败原因写进短提示词（去掉统一前缀，只留具体原因）。
+	detail := strings.TrimPrefix(row.Error, "交接卡解析失败：")
+	if strings.TrimSpace(detail) == "" {
+		detail = "上一条回复没有交出可用的交接卡"
+	}
+	state := &run.State
+	state.NodeStatuses[nodeID] = NodePending
+	idx := newNodeIndex(run.Snapshot)
+	for _, edge := range idx.out[nodeID] {
+		delete(state.Verdicts, edge.ID)
+	}
+	appendManual(run, nodeID, detail)
+	markResume(run, nodeID, "handoff_repair")
+
+	// 运行从失败拉回运行中（状态条件更新当闸门）：抢不到说明状态已被别人改走。
+	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunFailed}, RunRunning,
+		runUpdate{Error: strPtr(""), FinishedAt: strPtr(""), WaitReason: strPtr(""), State: state})
+	if serr != nil {
+		slog.Warn("workflow: revive run for handoff retry failed", "run", run.ID, "err", serr)
+		return nil, &GraphError{Status: 500, Msg: "重新生成交接卡失败，请重试"}
+	}
+	if !ok {
+		return nil, &GraphError{Status: 409, Msg: "运行状态变了，请刷新后再试"}
+	}
+	run.Status = RunRunning
+	run.Error = ""
+	run.FinishedAt = ""
+	run.WaitReason = ""
+	stopWaitTimeout(run.ID)
+	resumeClock(run)
+	emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("重新生成「%s」的交接卡", n.Name))
+	StartRun(run)
+	return run, nil
+}
+
 // SubmitHandoff 处理交接卡上的「提交到下一步」。
 //
 // 两种情形：

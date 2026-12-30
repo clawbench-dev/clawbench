@@ -429,3 +429,34 @@ describe('RunStructure lists every execution in time order', () => {
     expect(links[1].text()).toContain('不通过')
   })
 })
+
+describe('RunStructure handoff parse failure', () => {
+  it('offers "regenerate handoff card" only for a failed handoff_parse row on a failed run', async () => {
+    const run = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
+    run.nodes[0].failureKind = 'handoff_parse'
+    run.nodes[0].error = '交接卡解析失败：不是合法的 JSON'
+    run.nodes[0].output = '```cb-card\n{"card":"handoff"\n```'
+    const wrapper = mount(RunStructure, { props: { run } })
+    const btn = wrapper.find('[data-action="workflow-retry-handoff"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('workflow.run.retryHandoff')
+    expect(wrapper.find('.wf-fold-bar').exists()).toBe(true)
+    await btn.trigger('click')
+    expect(wrapper.emitted('retry-handoff')).toEqual([[{ nodeId: 'a', execId: 'exec-1' }]])
+  })
+
+  it('does not offer the retry entry for business failures or while the run is running', () => {
+    const business = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
+    business.nodes[0].failureKind = 'business'
+    expect(mount(RunStructure, { props: { run: business } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
+
+    const parseFailure = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>>; unattended?: boolean }
+    parseFailure.nodes[0].failureKind = 'handoff_parse'
+    parseFailure.status = 'running'
+    expect(mount(RunStructure, { props: { run: parseFailure } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
+
+    parseFailure.status = 'failed'
+    parseFailure.unattended = true
+    expect(mount(RunStructure, { props: { run: parseFailure } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
+  })
+})

@@ -337,6 +337,17 @@ func (s RunStatus) IsWaiting() bool {
 // IsPaused 报告运行是否被用户暂停（可继续）。
 func (s RunStatus) IsPaused() bool { return s == RunPaused }
 
+// NodeFailureKind 是 workflow_run_nodes.failure_kind 的取值：失败节点按原因分类，
+// 让运行记录能区分业务执行失败、模型/适配器协议输出失败和交接卡解析失败。
+// 空串表示没有失败（成功 / 等待 / 跳过）。
+type NodeFailureKind string
+
+const (
+	FailureKindBusiness     NodeFailureKind = "business"
+	FailureKindProtocol     NodeFailureKind = "protocol"
+	FailureKindHandoffParse NodeFailureKind = "handoff_parse"
+)
+
 // NodeStatus 是 workflow_run_nodes.status 的取值。
 type NodeStatus string
 

@@ -713,6 +713,21 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 	default:
+		// nodes/{nodeId}/handoff-retry：交接卡解析失败后重新生成交接卡
+		if nodeID, ok := nodeSubID(sub, "handoff-retry"); ok {
+			var in struct {
+				ExecID string `json:"execId"`
+			}
+			if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
+				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+				return
+			}
+			if _, err := RetryHandoff(run.ID, nodeID, in.ExecID); err != nil {
+				writeWorkflowError(w, r, err)
+				return
+			}
+			break
+		}
 		// nodes/{nodeId}/chat
 		if nodeID, ok := nodeChatID(sub); ok {
 			var in struct {
@@ -743,12 +758,17 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 
 // nodeChatID 从 "nodes/{nodeId}/chat" 里取节点 id。
 func nodeChatID(sub string) (string, bool) {
+	return nodeSubID(sub, "chat")
+}
+
+// nodeSubID 从 "nodes/{nodeId}/{tail}" 里取节点 id。
+func nodeSubID(sub, wantTail string) (string, bool) {
 	rest, ok := strings.CutPrefix(sub, "nodes/")
 	if !ok {
 		return "", false
 	}
 	nodeID, tail, _ := strings.Cut(rest, "/")
-	if nodeID == "" || tail != "chat" {
+	if nodeID == "" || tail != wantTail {
 		return "", false
 	}
 	return nodeID, true

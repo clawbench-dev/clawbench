@@ -146,20 +146,115 @@ func handoffNudgeText() string {
 	return text
 }
 
+// handoffRepairNudgeText 是「写了交接卡但格式不对」时的催卡说明：带上具体解析原因，
+// 并明确只要求模型基于已有结果补交卡片，不重复执行工具步骤。
+func handoffRepairNudgeText(reason string) string {
+	text := "你上一条回复里的交接卡格式不对（" + reason + "）：请在回复末尾重新输出一张合法的 handoff 交接卡（handoff 是交给下一步的内容，routes 是命中的出边 id，可多个）。" +
+		"只基于你刚才已经得到的结果补交这张卡，不要重复执行已经做过的工具步骤，也不要重新完成任务。"
+	if ex := handoffExample(); ex != "" {
+		text += "\n" + ex
+	}
+	return text
+}
+
+// handoffParseFailure 是一条回复里「写了交接卡但解析不了」的失败原因。
+type handoffParseFailure struct {
+	Reason string
+}
+
 // handoffFromMessage 从一条节点会话消息里找交接卡（从后往前，取最新一张）。
 func handoffFromMessage(sessionID string, msgID int64) *handoffInfo {
+	h, _ := handoffFromMessageDetailed(sessionID, msgID)
+	return h
+}
+
+// handoffFromMessageDetailed 同时返回正常交接卡与「解析失败」信息：
+//   - 找到合法交接卡：返回 (h, nil)；
+//   - 没写卡，但回复里出现了写坏的交接卡（非法 JSON、缺 handoff、被包在普通代码块里等）：
+//     返回 (nil, failure)；
+//   - 完全没写交接卡：返回 (nil, nil)。
+func handoffFromMessageDetailed(sessionID string, msgID int64) (*handoffInfo, *handoffParseFailure) {
 	if msgID <= 0 || sessionID == "" {
-		return nil
+		return nil, nil
 	}
 	var content string
 	if err := readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ? AND session_id = ?`, msgID, sessionID).Scan(&content); err != nil {
-		return nil
+		return nil, nil
 	}
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	return handoffFromBlocks(sessionID, blocks)
+	if h := handoffFromBlocks(sessionID, blocks); h != nil {
+		return h, nil
+	}
+	return nil, handoffParseFailureFromBlocks(blocks)
+}
+
+// handoffParseFailureFromBlocks 在块列表里找「想写交接卡但写坏了」的痕迹。
+//
+// 非法 cb-card 块会被卡片转换层原样留在 text 块里（见 internal/ai/block_helpers.go），
+// 所以这里扫文本块：先看 cardkit 认出来的失败块，再看被包在普通 Markdown 代码块
+// 里、或直接以 JSON 文本写出来的交接卡。
+func handoffParseFailureFromBlocks(blocks []model.ContentBlock) *handoffParseFailure {
+	for _, b := range blocks {
+		if b.Type != "text" || b.ParentToolCallID != "" {
+			continue
+		}
+		matches := cardkit.Extract(b.Text)
+		for _, m := range matches {
+			if m.Parsed {
+				continue
+			}
+			// 明确是 handoff 卡写坏了；或 JSON 坏到读不出 card 字段、但原文看得出想写 handoff。
+			// 别的卡片（如写坏的 ask 卡）即使正文提到 handoff，也不算交接卡解析失败。
+			if m.Tag == cardkit.TagHandoff || (m.Tag == "" && looksLikeHandoffCardText(m.Raw)) {
+				return &handoffParseFailure{Reason: handoffCardReasonText(m.Reason)}
+			}
+		}
+		// 已经被 cardkit 认出来的 cb-card 围栏（哪怕是别的卡片写坏了）不再按字面文本判。
+		if len(matches) == 0 {
+			if reason := literalHandoffCardReason(b.Text); reason != "" {
+				return &handoffParseFailure{Reason: reason}
+			}
+		}
+	}
+	return nil
+}
+
+// looksLikeHandoffCardText 报告一段卡片围栏文本是不是想写 handoff（JSON 坏到读不出
+// card 字段时，只能从原文里找 handoff / 交接 字样）。
+func looksLikeHandoffCardText(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "handoff") || strings.Contains(raw, "交接")
+}
+
+// literalHandoffCardReason 检查没有变成 card 块的交接卡文本：被包在普通 Markdown
+// 代码块里（双层围栏）或直接以 JSON 文本输出。没有返回空串。
+func literalHandoffCardReason(text string) string {
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "```cb-card") || strings.Contains(lower, "~~~cb-card") {
+		if strings.Contains(lower, "handoff") || strings.Contains(text, "交接") {
+			return "交接卡被包在普通代码块里，无法识别为 cb-card 块"
+		}
+	}
+	compact := strings.NewReplacer(" ", "", "\n", "", "\r", "", "\t", "").Replace(lower)
+	if strings.Contains(compact, `"card":"handoff"`) {
+		return "交接卡没有放在 cb-card 围栏块里"
+	}
+	return ""
+}
+
+// handoffCardReasonText 把 cardkit 的拒绝码翻成给人看的原因。
+func handoffCardReasonText(reason string) string {
+	switch reason {
+	case cardkit.ReasonMissingAttr:
+		return "缺少 handoff 内容（handoff 为空或缺失）"
+	case cardkit.ReasonBadAttribute:
+		return "不是合法的 JSON 或字段不符合交接卡格式"
+	default:
+		return "交接卡格式不合法"
+	}
 }
 
 // handoffFromBlocks 在块列表里找最后一张交接卡。
