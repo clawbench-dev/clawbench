@@ -150,6 +150,7 @@
               :protocol="p.protocol"
               :detected-protocol="p.detectedProtocol || ''"
               :direction="p.direction || 'forward'"
+              :source="p.source || 'manual'"
               :target-kind="p.targetKind || 'local'"
               :device-id="p.deviceId || ''"
               :bridge-name="bridgeName(p.deviceId)"

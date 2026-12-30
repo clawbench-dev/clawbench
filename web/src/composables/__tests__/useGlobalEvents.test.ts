@@ -1310,6 +1310,27 @@ describe('useGlobalEvents', () => {
             dispatchSpy.mockRestore()
         })
 
+        // The server's idle reaper reclaimed auto-created port mappings: the
+        // window event makes usePortForward drop this device's local listeners.
+        it('dispatches clawbench-port-mapping-reclaimed with the reclaimed local ports', () => {
+            const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+            const ws = connectAndGetWs()
+
+            ws.receive({
+                type: 'event',
+                id: nextId(),
+                event: 'port_mapping_reclaimed',
+                data: { localPorts: [3000, 5173] },
+            })
+
+            const evt = dispatchSpy.mock.calls
+                .map((call: any[]) => call[0])
+                .find((e: any) => e?.type === 'clawbench-port-mapping-reclaimed')
+            expect(evt).toBeDefined()
+            expect((evt as CustomEvent).detail).toEqual({ localPorts: [3000, 5173] })
+            dispatchSpy.mockRestore()
+        })
+
         // The removal broadcast reaches the initiator too, so the payload names
         // it and App.vue drops the event for its own client. That comparison is
         // only possible if BOTH sides use the same id — the WS handshake and the

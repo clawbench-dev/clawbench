@@ -21,7 +21,7 @@
 
 ## 一条映射的规则
 
-- **创建**：全部由用户手动创建（没有自动补建；`browser_navigate`、地址栏、聊天 localhost 链接的自动建映射早已移除），常驻直到手动删除。
+- **创建与来源（`source`）**：每条映射带 `source`：`manual`（用户创建，常驻直到删除）或 `auto`（客户端替用户补建，空闲 30 分钟后由服务端回收）。自动创建的两条路径：聊天里点 localhost 链接（`usePortForward.ensurePortRegistered`）与内置浏览器打开本机地址时横幅点「建立映射」（`useLocalhostAnnotation` / `BrowserPanel`，安卓在 `BrowserActivity`）。**空闲 = 没有打开中的转发连接 且 距上次活动已满 30 分钟**（两半都要成立：长连接页签永远不算空闲，连接刚断也还要再等满一个窗口）。时钟从**注册**开始，并在每次重注册同一条映射、每个连接开、每个连接关时刷新。连接活动由两条数据面分别上报 `BeginForwardConnection`（SSH `handleDirectTCPIP`、h2 `TunnelStream`）；连接闭包按 `*portActivity` 记录而非按本地端口记录，改绑（`RebindPort`）后仍能正确减计数。来源单向升级：手动注册/编辑同一条会把 auto 升为 manual，auto 永不降级 manual。回收后广播 WS 事件 `port_mapping_reclaimed`（`data: {localPorts: number[]}`），客户端据此卸掉本地监听并刷新列表。重启从 DB 恢复的 auto 条目重新给一个完整空闲窗口（使用痕迹只在内存，否则一启动就全被回收）。反向映射不参与回收。`browser_navigate` 打开服务端本机地址那条路不自动建映射（地址原样交给客户端）。
 - **校验**（`MappingInput` → `normalizeMappingInput`）：
   - `targetKind=bridge` 需要 `deviceId` 非空（两个方向都行）；`targetKind=local` 忽略 `deviceId`。
   - `protocol=serial` 必须是 `direction=reverse` + `targetKind=bridge`，且带合法串口规格（`port` 路径或安卓 `usb{vid,pid,serial}`，波特率 50–4000000、数据位 5–8、校验 none/even/odd、停止位 1/2、流控 none/rtscts/xonxoff）；缺省值 115200 8N1 none、保持 60 秒。带 `serial` 但协议不是 serial 直接拒绝。

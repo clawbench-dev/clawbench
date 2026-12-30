@@ -4,7 +4,7 @@ import { useAppMode } from './useAppMode.ts'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
 import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort, isBridgePort } from '@/utils/portForwardUtils.ts'
-import type { PortDirection, ForwardedPort, SerialSpec } from '@/utils/portForwardUtils.ts'
+import type { PortDirection, PortSource, ForwardedPort, SerialSpec } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
 import { useSettingsConfig } from './useSettingsConfig'
@@ -29,6 +29,8 @@ export interface PortMappingExtra {
   serial?: SerialSpec | null
   /** Optional preferred listening port for a new mapping (0/absent = auto). */
   localPort?: number
+  /** Who created it: 'manual' (default) or 'auto' (reclaimed after 30 min idle). */
+  source?: PortSource
 }
 
 const TAG = 'PortForward'
@@ -276,6 +278,32 @@ function ensurePortReboundListener() {
   }) as EventListener)
 }
 
+// Server-side idle reaper reclaimed one or more auto-created mappings (they sat
+// idle for 30 minutes). The registry entry is gone, but the local listener this
+// device bound for it is not — so drop it and refresh instead of waiting for the
+// next poll. The server broadcasts `port_mapping_reclaimed`; useGlobalEvents
+// re-emits it as this window event.
+// The listener is installed once per window and reads the handler off the window,
+// not a module-level variable: tests re-import this module (vi.resetModules) and
+// a module-level flag would install one more listener per import — every old one
+// still firing its stale closure on each event.
+const RECLAIMED_HANDLER = '__clawbenchPortReclaimedHandler'
+
+function ensurePortReclaimedListener() {
+  const host = window as unknown as Record<string, unknown>
+  if (typeof host[RECLAIMED_HANDLER] !== 'function') {
+    window.addEventListener('clawbench-port-mapping-reclaimed', ((e: CustomEvent) => {
+      const handler = (window as unknown as Record<string, unknown>)[RECLAIMED_HANDLER] as
+        ((localPorts: number[]) => void) | undefined
+      const localPorts = (e.detail as { localPorts?: unknown } | null)?.localPorts
+      if (handler && Array.isArray(localPorts)) {
+        handler(localPorts.filter((p): p is number => typeof p === 'number'))
+      }
+    }) as EventListener)
+    host[RECLAIMED_HANDLER] = null
+  }
+}
+
 /** Returns true if any enabled port has an active backend (bridge mappings excluded). */
 function hasActivePorts(): boolean {
   return effectivePorts().some(p => p.enabled && p.active && !isBridgePort(p))
@@ -450,6 +478,18 @@ export function usePortForward() {
         loadPorts(true)
       })()
     }
+  }
+
+  // Auto mappings reclaimed by the server's idle reaper: release this device's
+  // local listeners for them and refresh the list.
+  //
+  // The listener is installed here rather than only in registerPort: an auto
+  // mapping can arrive from the DB at startup (a previous run's), with no
+  // registerPort call in this session at all — and that listener is exactly
+  // what cleans up after it is reclaimed.
+  ensurePortReclaimedListener()
+  ;(window as unknown as Record<string, unknown>)[RECLAIMED_HANDLER] = (localPorts: number[]) => {
+    void Promise.all(localPorts.map(lp => removeNativeForward(lp))).then(() => loadPorts(true))
   }
 
   async function fetchRegisteredPorts(): Promise<ForwardedPort[]> {
@@ -808,6 +848,7 @@ export function usePortForward() {
     }
     if (extra?.serial) body.serial = extra.serial
     if (extra?.localPort && extra.localPort > 0) body.localPort = extra.localPort
+    if (extra?.source) body.source = extra.source
     return body
   }
 
@@ -1729,6 +1770,61 @@ export function usePortForward() {
     }
   }
 
+  async function ensureLocalListener(localPort: number): Promise<boolean> {
+    if (!isAppMode.value) return false
+    const native = getNative()
+    if (!native) return false
+    if (typeof native.testPortReachable === 'function') {
+      try {
+        if ((await native.testPortReachable(localPort)) === true) return true
+      } catch {
+        // 探测失败就继续往下建：建不起来时浏览器会报出真实原因。
+      }
+    }
+    let mapping = ports.value.find(p => p.localPort === localPort && !isReversePort(p) && !isBridgePort(p))
+    if (!mapping) {
+      // 刚登记的映射可能还没进本地的列表（registerPort 里的 loadPorts 是
+      // fire-and-forget 的）：拉一次再看，否则新建路径上这里会永远返回 false。
+      try {
+        await loadPorts(true)
+      } catch {
+        // 列表拉不到就按「没找到」处理，让调用方原样打开。
+      }
+      mapping = ports.value.find(p => p.localPort === localPort && !isReversePort(p) && !isBridgePort(p))
+    }
+    if (!mapping) return false
+    const bound = await addNativeForward(mapping.localPort, mapping.port, mapping.host || '', mapping.direction)
+    return bound !== null
+  }
+
+  /**
+   * Ensure a port is registered for forwarding, registering it if needed.
+   * Returns the localPort that was assigned (may differ from target port).
+   * Idempotent: if already registered with the same (port, host), returns existing localPort.
+   * If the existing port is currently disabled, it is re-enabled so the caller
+   * (e.g. the localhost URL click handler) can actually open it.
+   * Used by localhost URL click handler and the browser's loopback banner.
+   * `_protocol` (the scheme in the URL) is only for building the address — the
+   * mapping's protocol is the target kind, which is always `tcp` here.
+   *
+   * A mapping registered here is AUTO: the user clicked a link, not "add this
+   * port for good", so it is reclaimed after 30 minutes idle. If they later add
+   * the same port from the panel, the server promotes the entry to manual.
+   */
+  async function ensurePortRegistered(port: number, _protocol?: string, host?: string): Promise<number> {
+    // Only forward mappings can satisfy a localhost URL click: a reverse entry
+    // with a matching client-side port exposes it on the SERVER, not here.
+    const existing = ports.value.find(p => p.port === port && p.host === (host || '') && !isReversePort(p) && !isBridgePort(p))
+    if (existing) {
+      if (!existing.enabled) {
+        await setPortEnabled(existing.localPort, true)
+      }
+      return existing.localPort
+    }
+    // protocol 现在只表示目标类型（tcp / serial）；地址里写的 http / https 只用于拼地址。
+    return registerPort(port, '', 'tcp', host, 'forward', { source: 'auto' })
+  }
+
   return {
     ports,
     detectedPorts,
@@ -1784,5 +1880,7 @@ export function usePortForward() {
     openPortWithCheck,
     openInExternalBrowser,
     reconnectPort,
+    ensurePortRegistered,
+    ensureLocalListener,
   }
 }
