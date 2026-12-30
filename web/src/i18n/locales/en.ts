@@ -4592,7 +4592,6 @@ export default {
       system: 'System',
     },
     dockPlugins: {
-      title: 'Feature Layout',
       tabsGroupTitle: 'Left-column tabs',
       tabsGroupDesc: 'Every left-column entry, drag to reorder — permanent tabs and installed apps included. Chat is fixed in the right pane and is not listed here; a feature this environment does not support will not appear in the left column even when switched on.',
       noTabGroupTitle: 'Features without a tab',
@@ -4605,6 +4604,7 @@ export default {
       switchVisible: 'Show in Dock',
       dragHandle: 'Drag to reorder',
       openSettings: 'Feature settings',
+      openAppDetail: 'App details',
       surfaceBackend: 'Background only',
       // No tab AND no master switch (the app center): the row is just a way in
       // to its settings page.
@@ -4614,7 +4614,6 @@ export default {
       // tell apart at a glance.
       surfaceApp: 'App',
       appDesc: 'Off only hides the entry; the app stays installed',
-      openAppCenter: 'Open App center',
       saveFailed: 'Could not save. The previous setting was restored.',
       saving: 'Saving…',
       unknownTab: 'Missing plugin definition: {id}',

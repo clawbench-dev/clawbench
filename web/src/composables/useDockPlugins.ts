@@ -275,13 +275,45 @@ function persist(): void {
 export async function applyDockPreset(
   next: Exclude<DockPreset, 'custom'>,
   commit?: (changes: readonly DockFeatureChange[]) => Promise<void>,
+  /** 当前装着的应用 id（`app:<id>`）。传入时只保留这些；不传则原样保留已有的。 */
+  appIds?: readonly string[],
 ): Promise<void> {
   const plan = dockPresetPlan(next)
   if (commit && plan.features.length > 0) await commit(plan.features)
   preset.value = next
   hidden.value = new Set(plan.hidden)
-  order.value = [...plan.order]
+  order.value = withAppsKept(plan.order, appIds)
   persist()
+}
+
+/**
+ * 把装进来的应用（`app:<id>`）按原来的位置插回预设给出的页签顺序里。
+ *
+ * 预设只管编译进去的功能页签：应用是用户自己装的，一键预设既不能把它隐藏，
+ * 也不该把它拖好的位置冲掉。所以这里保留每个应用在**原顺序里前面有几个页签**，
+ * 再按这个数插回新的页签顺序里（越界就落到末尾）。`appIds` 传了就只留这些
+ * （卸载掉的应用的死 id 顺手清掉），不传则保留原顺序里的全部。
+ */
+function withAppsKept(pluginOrder: readonly DockTabId[], appIds?: readonly string[]): DockTabId[] {
+  const stored = order.value
+  const live = appIds ? new Set(appIds) : null
+  const apps = stored
+    .map((id, index) => ({ id, index }))
+    .filter(({ id }) => id.startsWith('app:') && (!live || live.has(id)))
+    .map(({ id, index }) => ({
+      id,
+      // 这个应用前面有几个页签（只数插件页签，别把应用自己算进去）。
+      after: stored.slice(0, index).filter((x) => !x.startsWith('app:')).length,
+    }))
+  if (apps.length === 0) return [...pluginOrder]
+  const out: DockTabId[] = []
+  let a = 0
+  for (let i = 0; i <= pluginOrder.length; i++) {
+    while (a < apps.length && apps[a].after <= i) out.push(apps[a++].id)
+    if (i < pluginOrder.length) out.push(pluginOrder[i])
+  }
+  while (a < apps.length) out.push(apps[a++].id)
+  return out
 }
 
 /** Show/hide one tab. Core tabs ignore this; any manual change becomes custom. */

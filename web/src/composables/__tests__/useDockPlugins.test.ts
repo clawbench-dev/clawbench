@@ -100,6 +100,39 @@ describe('presets', () => {
     expect(features['share.enabled']).toBe(true)
   })
 
+  it('keeps installed-app entries at their slot across every preset', async () => {
+    // 预设只管编译进去的页签：装进来的应用是用户自己放的，一键预设既不能把
+    // 它藏掉，也不能把它拖好的位置冲掉。
+    const state = useDockPlugins()
+    const appId = 'app:todo-app'
+    const defaults = [...dockTabIdsInDefaultOrder()]
+    // 放在第 4 个页签之后（也就是默认顺序里第 4 个位置）。
+    setDockTabOrder([...defaults.slice(0, 4), appId, ...defaults.slice(4)], [appId])
+    expect(state.storedOrder.value).toContain(appId)
+
+    for (const preset of ['standard', 'minimal', 'developer'] as const) {
+      await applyDockPreset(preset, undefined, [appId])
+      const order = state.storedOrder.value
+      expect(order, `${preset} dropped the app entry`).toContain(appId)
+      // 位置还在：它前面仍然是 4 个页签（预设怎么排页签，应用都不动）。
+      expect(order.slice(0, order.indexOf(appId)).filter((id) => !id.startsWith('app:'))).toHaveLength(4)
+      // 预设从不隐藏它：隐藏集合里只有页签 id。
+      expect([...state.hidden.value].some((id) => id.startsWith('app:'))).toBe(false)
+    }
+  })
+
+  it('drops an app entry that is no longer installed when the preset is applied', async () => {
+    const state = useDockPlugins()
+    const ghost = 'app:ghost'
+    // Put it first so the order really changes (appending it to the end would
+    // equal the merged default and be treated as a no-op).
+    setDockTabOrder([ghost, ...dockTabIdsInDefaultOrder()], [ghost])
+    expect(state.storedOrder.value).toContain(ghost)
+
+    await applyDockPreset('developer', undefined, [])
+    expect(state.storedOrder.value).not.toContain(ghost)
+  })
+
   it('office order parks the hidden developer tabs before settings', async () => {
     await applyDockPreset('standard')
     expect(useDockPlugins().order.value).toEqual([

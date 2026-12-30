@@ -31,6 +31,7 @@ import {
   dockCategoryTitleKey,
   dockTabTitleKey,
 } from '@/composables/dockPluginRuntime'
+import { hostAppTabId, useHostApps } from '@/composables/useHostApps'
 
 /** The category that owns the feature switches (the dock plugin manager). */
 const DOCK_MANAGER_CATEGORY = 'dockPlugins'
@@ -159,6 +160,34 @@ function dockPluginHits(dicts: Dict[], categoryId: string): SettingsHit[] {
   }))
 }
 
+/**
+ * Rows of 功能编排 that are installed apps (runtime data).
+ *
+ * They live on the same page and under the same `data-settings-key`
+ * (`app:<id>`), so they must be findable the same way a plugin row is —
+ * otherwise "search for the thing I installed" is the one entry the box cannot
+ * see. The list itself is read fresh here; the caller's cache is keyed by the
+ * app fingerprint (`appHitsFingerprint`) so installing or removing an app
+ * rebuilds the index.
+ */
+function dockAppHits(dicts: Dict[], categoryId: string): SettingsHit[] {
+  const categoryLabel = categoryLabelOf(categoryId)
+  const { apps, broken } = useHostApps()
+  return [...apps.value, ...broken.value].map(app => ({
+    id: hostAppTabId(app.id),
+    kind: 'item' as const,
+    categoryId,
+    categoryLabel,
+    label: app.name,
+    description: app.description ?? '',
+    haystack: haystackOf(
+      dicts,
+      ['settings.dockPlugins.surfaceApp'],
+      [app.name, app.description ?? '', app.id, categoryLabel],
+    ),
+  }))
+}
+
 /** Category hit + every row hit of that category, in page order. */
 function collectCategory(dicts: Dict[], categoryId: string): SettingsHit[] {
   const titleKey = dockCategoryTitleKey(categoryId) ?? `settings.categories.${categoryId}`
@@ -209,18 +238,40 @@ function searchDicts(): Dict[] {
 
 const cache = new Map<string, SettingsHit[]>()
 
+/**
+ * 已安装应用的指纹。
+ *
+ * 功能编排里的应用行是运行期数据（装一个多一行、删一个少一行），不能像静态
+ * 配置那样按语言缓存一次就锁死；把它并进缓存键，装/删应用后下一次搜索自然
+ * 重建，界面不用刷新。
+ */
+function appHitsFingerprint(): string {
+  const { apps, broken } = useHostApps()
+  return [...apps.value, ...broken.value]
+    .map(a => `${a.id}\u0000${a.name}\u0000${a.description ?? ''}\u0000${a.broken ?? ''}`)
+    .join('\u0001')
+}
+
 /** Every hit in the active locale, built once per locale (the config is static). */
 export function settingsHits(): SettingsHit[] {
   const locale = String(i18n.global.locale.value)
-  const cached = cache.get(locale)
+  const key = `${locale}|${appHitsFingerprint()}`
+  const cached = cache.get(key)
   if (cached) return cached
+  // One entry per locale is enough: the static part is identical and only the
+  // app fingerprint varies. Drop the stale ones so installing/removing apps in a
+  // long session cannot grow this map without bound.
+  for (const k of [...cache.keys()]) {
+    if (k.startsWith(`${locale}|`)) cache.delete(k)
+  }
   const dicts = searchDicts()
   const hits: SettingsHit[] = []
   for (const categoryId of Object.keys(categoryItems)) {
     if (SUB_PAGE_ONLY_CATEGORIES.has(categoryId)) continue
     hits.push(...collectCategory(dicts, categoryId))
   }
-  cache.set(locale, hits)
+  hits.push(...dockAppHits(dicts, DOCK_MANAGER_CATEGORY))
+  cache.set(key, hits)
   return hits
 }
 
