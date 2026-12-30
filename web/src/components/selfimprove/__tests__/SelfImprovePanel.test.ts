@@ -1097,7 +1097,7 @@ describe('SelfImprovePanel · 视觉契约', () => {
     }
   })
 
-  it('整理进度：一共多少会话 / 已整理多少 / 还剩多少 都接在 status 上', async () => {
+  it('整理进度：进度条在 header 里，接在 status 上；本轮细节留在正文', async () => {
     // The panel renders the progress block from the status aggregate's count
     // fields, and from `progress` while a pass is running. If any of them is
     // dropped from the binding the block silently reads 0 / 0.
@@ -1107,8 +1107,14 @@ describe('SelfImprovePanel · 视觉契约', () => {
     expect(src).toMatch(/:improved="status\.improved \?\? 0"/)
     expect(src).toMatch(/:counts-known="status\.countsKnown === true"/)
     expect(src).toMatch(/:progress="status\.progress \?\? null"/)
-    // 进度块在两个页签之外：它是「这一摊事做到哪了」的总结，不是某条内容。
+    // 进度条搬进 header：在 header 容器里、在页签之前。
+    const headerAt = src.indexOf('class="list-header"')
+    expect(headerAt).toBeGreaterThan(-1)
+    expect(src.indexOf('<WorkProgress')).toBeGreaterThan(headerAt)
     expect(src.indexOf('<WorkProgress')).toBeLessThan(src.indexOf('class="si-tabs"'))
+    // 本轮细节留在正文里（跑着时那行「本轮 3 / 12」）。
+    expect(src).toMatch(/data-work-progress-pass/)
+    expect(src).toMatch(/selfImprove\.progress\.passLine/)
   })
 
   it('计数读不到时进度块不显示（不拿 0 冒充「都整理完了」）', async () => {

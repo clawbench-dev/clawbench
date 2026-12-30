@@ -9,6 +9,15 @@
         <span class="panel-header-icon" aria-hidden="true"><Lightbulb :size="16" /></span>
         <span class="panel-header-title">{{ t('nav.selfImprove') }}</span>
       </div>
+      <!-- 整理进度：header 只有 36dp 高，放「已整理 x / y」+ 一小段细条；
+           完整说明在悬停提示里。读不到计数时整块不画。 -->
+      <WorkProgress
+        v-if="statusLoaded && !statusError"
+        :pending="status.pending ?? 0"
+        :improved="status.improved ?? 0"
+        :counts-known="status.countsKnown === true"
+        :progress="status.progress ?? null"
+      />
       <!-- The bar takes the room the breadcrumb leaves and pushes its button to
            the trailing edge (same arrangement as TaskListPage's header). -->
       <ActionBar class="si-header-actions" mode="menu" align="end" size="header" v-tip>
@@ -58,15 +67,17 @@
 
         <LastRunLine v-if="statusLoaded && !statusError" :run="status.lastRun" />
 
-        <!-- 整理进度：一共多少会话、整理了多少、还剩多少。读不到计数时
-             整块不画（组件里判断），不要显示一个假的 0。 -->
-        <WorkProgress
-          v-if="statusLoaded && !statusError"
-          :pending="status.pending ?? 0"
-          :improved="status.improved ?? 0"
-          :counts-known="status.countsKnown === true"
-          :progress="status.progress ?? null"
-        />
+        <!-- 整理进度：已整理 / 总数 + 短条，塞进 header（见上）。
+             这里只留本轮细节（跑着时才有）——「还有 N 个会话待整理」
+             那句文案已删。读不到计数时整块不画，不要显示一个假的 0。 -->
+        <p
+          v-if="statusLoaded && !statusError && progressPass"
+          class="si-passline"
+          data-work-progress-pass
+        >
+          <span class="si-passline__dot" aria-hidden="true"></span>
+          <span>{{ t('selfImprove.progress.passLine', { done: progressPass.done, total: progressPass.total }) }}</span>
+        </p>
 
         <!-- Five status capsules. `.seg` is the shared segmented control, the
              same one the drawer toolbars use — no bespoke button row. -->
@@ -734,6 +745,12 @@ const stopping = ref(false)
 /** 手动执行的量级弹框。 */
 const runDialogOpen = ref(false)
 const runLimitDraft = ref(20)
+
+/** 正在跑的这一轮（total 为 0 的「跑着」等于没进度可讲）。 */
+const progressPass = computed(() => {
+  const p = status.value.progress
+  return p && p.total > 0 ? p : null
+})
 
 /** 待整理的总数：弹框的上限，也是「全部」那个快捷项的数字。 */
 const pendingCount = computed(() => Math.max(0, status.value.pending ?? 0))
@@ -1504,6 +1521,36 @@ onBeforeUnmount(stopTicker)
    edge (same arrangement as TaskListPage's .list-header-actions). */
 .si-header-actions {
   flex: 1 1 auto;
+}
+
+/* 本轮整理进度（正文里、两个页签上面那行）：只在跑着时出现。 */
+.si-passline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.si-passline__dot {
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
+  border-radius: var(--radius-full);
+  background: var(--accent-color);
+  flex-shrink: 0;
+  animation: si-passline-breathe 1.2s ease-in-out infinite;
+}
+
+@keyframes si-passline-breathe {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .si-passline__dot { animation: none; opacity: 1; }
 }
 
 .si-body {
