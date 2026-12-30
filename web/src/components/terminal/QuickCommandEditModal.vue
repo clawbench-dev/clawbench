@@ -26,13 +26,18 @@
         {{ t('terminal.commandAutoExecute') }}
       </CheckboxRow>
       <div v-if="form.auto_execute && hasExistingAutoExec" class="form-hint">{{ t('terminal.autoExecuteWarning') }}</div>
-      <CheckboxRow
-        :model-value="form.project_only"
-        :title="t('terminal.commandProjectOnlyHint')"
-        @update:model-value="(v) => (form.project_only = v)"
-      >
-        {{ t('terminal.commandProjectOnly') }}
-      </CheckboxRow>
+      <div class="form-group">
+        <label class="form-label">{{ t('terminal.commandScopeLabel') }}</label>
+        <div class="scope-row">
+          <ScopeBadge
+            data-role="quick-command-scope-toggle"
+            :scope="form.project_only ? 'project' : 'global'"
+            :hint="form.project_only ? t('terminal.commandScopeProjectHint') : t('terminal.commandScopeGlobalHint')"
+            interactive
+            @click="form.project_only = !form.project_only"
+          />
+        </div>
+      </div>
     </div>
 
     <template #footer>
@@ -47,6 +52,7 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import CheckboxRow from '@/components/common/CheckboxRow.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import '@/assets/form-controls.css'
@@ -126,3 +132,7 @@ async function saveCommand() {
   }
 }
 </script>
+
+<style scoped>
+.scope-row { display: flex; align-items: center; }
+</style>

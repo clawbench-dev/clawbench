@@ -42,9 +42,17 @@ const i18n = createI18n({
           itemRequired: '必填',
           itemSaved: '已保存',
           saveFailed: '保存失败',
+          scopeLabel: '归属',
+          scopeProjectHint: '项目级：只有当前项目能看到。点一下改成全局级',
+          scopeGlobalHint: '全局级：所有项目都能看到。点一下改回项目级',
         },
       },
-      common: { cancel: '取消', save: '保存' },
+      common: {
+        cancel: '取消', save: '保存',
+        scopeProject: '项目级', scopeGlobal: '全局级',
+        scopeProjectHint: '项目级：只有当前项目能看到和使用',
+        scopeGlobalHint: '全局级：所有项目都能看到和使用',
+      },
     },
   },
 })
@@ -171,12 +179,15 @@ describe('QuickSendEditModal', () => {
       expect(mockAddItem).toHaveBeenCalledWith({ label: '继续', command: '请继续执行', project_only: false })
     })
 
-    it('sends project_only when checkbox is checked', async () => {
+    it('sends project_only when scope pill is switched to project', async () => {
       mockAddItem.mockResolvedValue(true)
       const wrapper = mountModal()
       await setFormVm(wrapper, '继续', '请继续执行')
-      ;(wrapper.vm as any).form.project_only = true
+      const badge = q('[data-role="quick-send-scope-toggle"]') as HTMLElement
+      expect(badge.textContent).toContain('全局级')
+      badge.click()
       await nextTick()
+      expect(badge.textContent).toContain('项目级')
 
       const saveBtn = q('.fbtn-primary') as HTMLElement
       saveBtn!.click()
