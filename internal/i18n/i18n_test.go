@@ -609,7 +609,7 @@ func TestLocaleFilesHaveMatchingKeys(t *testing.T) {
 	}
 }
 
-// mustLoadEmbed panics on a missing embedded file: the catalogues are the only
+// mustLoadEmbed panics on a missing embedded file: the catalogs are the only
 // input, so a bad path must fail loudly at startup rather than silently
 // serving untranslated keys.
 func TestMustLoadEmbedPanicsOnMissingFile(t *testing.T) {
