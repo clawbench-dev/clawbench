@@ -76,6 +76,7 @@ import { installLocalMediaFallback } from '../utils/localMediaFallback'
 import { installMediaFullscreenGuard } from '../utils/mediaFullscreenGuard'
 import { installInlineZoom } from '../utils/inlineZoom'
 import { installSvgMediaAutoFit } from '../utils/svgMediaFit'
+import { installHtmlPreviewHeightListener } from '../utils/htmlPreviewBlock'
 import { installExternalLinkClick } from '../utils/externalLinkClick'
 // Follow theme switches made from the share topbar: updates the reactive theme
 // ref (iframe-hosted viewers read it through provide/inject) and re-renders
@@ -100,6 +101,7 @@ installLocalMediaFallback()
 installMediaFullscreenGuard()
 installInlineZoom()
 installSvgMediaAutoFit()
+installHtmlPreviewHeightListener()
 
 // External links are rendered as <span class="md-external-link"> by the shared
 // markdown renderer, so this SPA needs the tap handler too — otherwise a URL in

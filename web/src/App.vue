@@ -5305,7 +5305,7 @@ function handleOverflowOutsideClick(e: MouseEvent) {
     wideOverflowMenuOpen.value = false
   }
   // Close any open table block copy menus (dropdowns injected into markdown)
-  if (!target?.closest('.block-copy-menu') && !target?.closest('.table-block-copy-btn') && !target?.closest('.code-block-copy-btn')) {
+  if (!target?.closest('.block-copy-menu') && !target?.closest('.table-block-copy-btn') && !target?.closest('.code-block-copy-btn') && !target?.closest('.html-preview-copy-btn')) {
     closeAllBlockCopyMenus()
   }
 }

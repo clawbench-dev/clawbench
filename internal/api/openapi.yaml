@@ -10500,7 +10500,9 @@ paths:
         每项含 `id/vendor/name/acpCommand?/detected`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`）、
         工具预算 `toolBudgets`（内置后端的每轮轮数/工具调用/子任务/并发/命令超时，
-        同一框架下所有专家共用），以及按请求算出来的 `agentCount`、
+        同一框架下所有专家共用）、内置智能体基础提示词的覆盖 `basePrompt`（空串 = 用
+        内置默认；仅内置框架）与内置默认全文 `basePromptDefault?`（仅内置框架，设置页
+        拿它做占位提示），以及按请求算出来的 `agentCount`、
         `defaultAgentId?`（跑在它上面的第一个智能体）、`installCmd?`、
         `canRefreshModels`、`modelSources`、`backendHasSpec`、`builtinBackend`、
         `loginHint?`、`loginCmd?`、`supportsQrLogin?`。
@@ -10546,10 +10548,14 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?, tool_budgets?}`。有注册表规格的厂
+        body `{id, name?, acp_command?, tool_budgets?, base_prompt?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
+
+        `base_prompt` 是内置智能体的基础提示词覆盖（写死那段），留空字符串 = 用内置默认；
+        只接受内置（`builtin`）厂商的框架，其他厂商传它返回 400。改动立即对该框架下所有
+        专家生效（运行时重算它们的系统提示词）。
 
         `tool_budgets` 是内置后端的每轮工具预算（`maxRounds` / `maxToolCalls` /
         `maxSubagents` / `maxParallelSubagents` / `bashTimeoutSec`，0＝不限，负数返回
@@ -10588,11 +10594,14 @@ paths:
                       type: integer
                     bashTimeoutSec:
                       type: integer
+                base_prompt:
+                  type: string
+                  description: 内置智能体基础提示词的覆盖（空字符串 = 用内置默认；只接受内置厂商的框架）
       responses:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空或预算为负
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空、预算为负，或给非内置框架传 `base_prompt`
         "404":
           description: 智能体运行框架不存在
         "409":

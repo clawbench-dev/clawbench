@@ -32,6 +32,7 @@ import { installLocalMediaFallback } from './utils/localMediaFallback.ts'
 import { installMediaFullscreenGuard } from './utils/mediaFullscreenGuard.ts'
 import { installInlineZoom } from './utils/inlineZoom.ts'
 import { installSvgMediaAutoFit } from './utils/svgMediaFit.ts'
+import { installHtmlPreviewHeightListener } from './utils/htmlPreviewBlock.ts'
 import { installChunkLoadRecovery } from './utils/chunkLoadRecovery.ts'
 import { installJankMonitor } from './utils/jankMonitor.ts'
 import { renderCrashRecovery } from './utils/renderCrashRecovery.ts'
@@ -89,6 +90,9 @@ installInlineZoom()
 // figure↔media sizing cycle), so they have to be re-measured when the space
 // available changes — window resize, or a side panel collapsing.
 installSvgMediaAutoFit()
+// An inline html-preview iframe reports its document height via postMessage
+// (the sandbox is an opaque origin, so the host cannot measure it itself).
+installHtmlPreviewHeightListener()
 
 // A page left open across a rebuild references chunk hashes that no longer
 // exist, so every later lazy import 404s. Without this hook those failures are

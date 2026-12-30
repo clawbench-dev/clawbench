@@ -94,7 +94,7 @@ func TestBuildMediaPrompt_ReturnsContent(t *testing.T) {
 	result := BuildMediaPrompt()
 	assert.NotEmpty(t, result)
 	assert.Contains(t, result, "Media File Handling")
-	assert.Contains(t, result, "Upload path")
+	assert.Contains(t, result, ".clawbench/uploads/")
 	assert.Contains(t, result, "Reading:")
 	// Generation rules are in common prompt, not media prompt
 	assert.NotContains(t, result, "Generation:")
@@ -148,35 +148,40 @@ func TestBuildCommonPrompt_MediaEmbedRules(t *testing.T) {
 	assert.NotContains(t, prompt, "No absolute paths")
 }
 
-// The shared prompt must tell every agent what the client-side browser tools are
-// for and where to verify a page instead: browser_* drives the user's own
-// browser (127.0.0.1 there is the user's machine), so verifying a page under
-// development belongs to a server-side headless browser MCP (Playwright).
-func TestBuildCommonPrompt_BrowserToolsRule(t *testing.T) {
+// The browser-tool guidance lives in the MCP tool descriptions themselves
+// (internal/mcpserver/tools_browser.go), so the shared prompt must not repeat
+// it: every agent got a paragraph about tools it may not even have.
+func TestBuildCommonPrompt_NoBrowserToolsSection(t *testing.T) {
 	prompt := BuildCommonPrompt()
-	assert.Contains(t, prompt, "## Browser Tools")
-	assert.Contains(t, prompt, "browser_*")
-	assert.Contains(t, prompt, "USER's client")
-	assert.Contains(t, prompt, "Playwright")
-	assert.Contains(t, prompt, "port mapping")
-	assert.Contains(t, prompt, "do NOT use", "the rule must forbid browser_* for verifying a page")
+	assert.NotContains(t, prompt, "## Browser Tools")
+	assert.NotContains(t, prompt, "browser_*")
+	assert.NotContains(t, prompt, "Playwright")
+}
+
+// A lightweight HTML snippet is rendered inline in an iframe by the platform,
+// so the prompt has to teach the «html-preview» fence language.
+func TestBuildCommonPrompt_HtmlPreviewFenceRule(t *testing.T) {
+	prompt := BuildCommonPrompt()
+	assert.Contains(t, prompt, "html-preview")
+	assert.Contains(t, prompt, "lightweight HTML")
+	assert.Contains(t, prompt, "iframe")
 }
 
 // The built-in agent has to be told to settle things itself before it asks.
 //
 // The shared prefix already pushes hard the other way ("anything that expects a
-// user response MUST use a question card", and it is marked Highest Priority),
-// and the Judgment list said only "when the user has to decide, ask" — so the
-// model read every uncertainty as a decision the user had to make and asked
-// instead of spending one tool call. The Initiative section and the go-read-it
-// line are what push back; without them the question habit wins on position.
+// user response MUST use a question card"), and the Judgment list said only
+// "when the user has to decide, ask" — so the model read every uncertainty as a
+// decision the user had to make and asked instead of spending one tool call.
+// The Initiative section and the go-read-it line are what push back; without
+// them the question habit wins on position.
 func TestBuildBuiltinPrompt_AsksOnlyWhenToolsCannotAnswer(t *testing.T) {
 	prompt := BuildBuiltinPrompt()
 
 	assert.Contains(t, prompt, "## Initiative")
-	assert.Contains(t, prompt, "Which tool to use is your call, not theirs")
+	assert.Contains(t, prompt, "do not ask the user")
+	assert.Contains(t, prompt, "offer options instead of just")
 	assert.Contains(t, prompt, "Never replace one read or one command with \"please confirm\"")
-	assert.Contains(t, prompt, "never outsource verification to the user")
 
 	// Initiative must come before Judgment: the model weighs earlier sections
 	// more heavily, and a rule filed after the ask-the-user line loses to it.

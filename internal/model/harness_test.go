@@ -52,6 +52,40 @@ func TestSaveHarnessRoundTrip(t *testing.T) {
 	assert.Equal(t, []string{"low", "high"}, got.ThinkingEffortLevels)
 }
 
+// The harness base prompt override round-trips and replaces the built-in
+// default for every built-in agent on that harness; an empty override keeps
+// the default.
+func TestHarnessBasePromptRoundTripAndOverride(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	resetHarnessGlobals(t)
+	isolateAgentGlobals(t)
+
+	h := &Harness{ID: "builtin", Vendor: "builtin", Name: "ClawBench Agent"}
+	h.BasePrompt = "自定义基础提示词"
+	require.NoError(t, SaveHarness(db, h))
+	require.NoError(t, LoadHarnessesIntoMemoryFromDB(db))
+
+	got := GetHarness("builtin")
+	require.NotNil(t, got)
+	assert.Equal(t, "自定义基础提示词", got.BasePrompt)
+
+	// An agent on that harness uses the override in place of the default.
+	AddAgent(&Agent{ID: "a", Name: "A", HarnessID: "builtin"})
+	a := GetAgent("a")
+	require.NotNil(t, a)
+	assert.Contains(t, a.RuntimeSystemPrompt, "自定义基础提示词")
+	assert.NotContains(t, a.RuntimeSystemPrompt, BuildBuiltinPrompt(),
+		"the override must replace the built-in base prompt, not sit beside it")
+
+	// Updating the harness re-derives its agents' prompts (no restart).
+	UpdateHarness("builtin", func(h *Harness) { h.BasePrompt = "第二版" })
+	assert.Contains(t, GetAgent("a").RuntimeSystemPrompt, "第二版")
+
+	// An empty override falls back to the built-in default.
+	UpdateHarness("builtin", func(h *Harness) { h.BasePrompt = "" })
+	assert.Contains(t, GetAgent("a").RuntimeSystemPrompt, BuildBuiltinPrompt())
+}
+
 // SaveHarness upserts: saving the same id twice must not insert a second row.
 func TestSaveHarnessUpserts(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
