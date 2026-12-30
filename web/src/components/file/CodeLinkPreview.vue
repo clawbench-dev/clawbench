@@ -53,6 +53,14 @@
         :show-line-numbers="showLineNumbers"
         :copied="copied"
         :is-path-copied="isPathCopied"
+        :is-favorited="isFavorited"
+        :mail-enabled="mailEnabled"
+        :share-allowed="shareAllowed"
+        :is-shared="isShared"
+        :show-file-history="showFileHistory"
+        :show-export-html="showExportHtml"
+        :show-open-as-text="showOpenAsText"
+        :show-set-as-background="showSetAsBackground"
         :encoding="effectiveEncoding"
         :detected-encoding="detectedEncoding"
         @toggle-render-view="toggleRenderView"
@@ -68,6 +76,15 @@
         @reveal="handleRevealInTree"
         @open-full="preview.openFull()"
         @view-lightbox="handleViewLightbox"
+        @download="handleDownload"
+        @toggle-favorite="handleToggleFavorite"
+        @share-link="handleShareLink"
+        @send-by-mail="handleSendByMail"
+        @details="detailsOpen = true"
+        @file-history="handleFileHistory"
+        @export-html="handleExportHtml"
+        @open-as-text="handleOpenAsText"
+        @set-as-background="handleSetAsBackground"
       />
       <!-- Notices -->
       <template v-if="showSnippetNotices">
@@ -325,6 +342,14 @@
         :show-line-numbers="showLineNumbers"
         :copied="copied"
         :is-path-copied="isPathCopied"
+        :is-favorited="isFavorited"
+        :mail-enabled="mailEnabled"
+        :share-allowed="shareAllowed"
+        :is-shared="isShared"
+        :show-file-history="showFileHistory"
+        :show-export-html="showExportHtml"
+        :show-open-as-text="showOpenAsText"
+        :show-set-as-background="showSetAsBackground"
         :encoding="effectiveEncoding"
         :detected-encoding="detectedEncoding"
         :on-row-pointer-down="onDragPointerDown"
@@ -341,6 +366,15 @@
         @reveal="handleRevealInTree"
         @open-full="preview.openFull()"
         @view-lightbox="handleViewLightbox"
+        @download="handleDownload"
+        @toggle-favorite="handleToggleFavorite"
+        @share-link="handleShareLink"
+        @send-by-mail="handleSendByMail"
+        @details="detailsOpen = true"
+        @file-history="handleFileHistory"
+        @export-html="handleExportHtml"
+        @open-as-text="handleOpenAsText"
+        @set-as-background="handleSetAsBackground"
       />
 
       <!-- Desktop In-Preview Search Bar (gated on showTextTools, see above) -->
@@ -531,6 +565,33 @@
         aria-hidden="true"
         @pointerdown="onResizePointerDown"
       />
+
+      <!-- File-level dialogs/drawers opened from the shared tool row. Each is
+           mounted only while open and loaded on demand so the preview chunk
+           does not pull the share/markdown-export machinery in on every card.
+           They live INSIDE the Teleport so the component keeps a single root
+           node (the dialogs teleport themselves to body anyway). -->
+      <ShareLinkDialog
+        v-if="shareDialogOpen"
+        :open="shareDialogOpen"
+        :file="shareDialogFile"
+        :is-dir="isDirView"
+        @close="shareDialogOpen = false"
+      />
+      <FileDetailsDrawer
+        v-if="detailsOpen"
+        :file="detailsFile"
+        :open="detailsOpen"
+        @close="detailsOpen = false"
+      />
+      <GitHistoryDrawer
+        v-if="historyOpen"
+        :open="historyOpen"
+        mode="file"
+        :file="detailsFile"
+        @close="historyOpen = false"
+        @open-file="onHistoryOpenFile"
+      />
     </div>
   </Teleport>
 </template>
@@ -558,13 +619,16 @@ const OfficePreview = defineAsyncComponent(buildAsyncComponentOptions({ loader: 
 const ExcalidrawViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/file/ExcalidrawViewer.vue') }))
 const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/file/DrawioViewer.vue') }))
 const OpenApiPreview = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/file/OpenApiPreview.vue') }))
+const ShareLinkDialog = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/file/ShareLinkDialog.vue') }))
+const FileDetailsDrawer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/file/FileDetailsDrawer.vue') }))
+const GitHistoryDrawer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/git/GitHistoryDrawer.vue') }))
 import FileIcon from '@/components/common/FileIcon.vue'
 import HeaderMarquee from '@/components/common/HeaderMarquee.vue'
 import { highlightCode } from '@/utils/globals'
 import { languageVersion } from '@/utils/highlight'
 import { formatFileSize, getFileType } from '@/utils/fileType'
 import { copyText } from '@/utils/clipboard'
-import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download'
+import { buildLocalFileUrl, downloadBlob, downloadFileByPath } from '@/utils/download'
 import { buildHtmlPreviewSrc } from '@/utils/htmlPreview'
 import { splitHighlightedHtml, SCROLL_LOAD_STEP } from '@/utils/codeLinkPreview'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -572,8 +636,18 @@ import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
 import { useAnchoredCard } from '@/composables/useAnchoredCard'
 import { quoteItemFromTarget } from '@/utils/quoteItem.ts'
 import { store } from '@/stores/app'
-import { navToFileInManager } from '@/composables/useFilePathAnnotation'
+import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation'
 import type { useCodeLinkPreview } from '@/composables/useCodeLinkPreview'
+import { useToast } from '@/composables/useToast'
+import { useFavorites } from '@/composables/useFavorites'
+import { useFileShare } from '@/composables/useFileShare'
+import { useFeatureFlags, useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
+import { isDockTabHidden } from '@/composables/useDockPlugins'
+import { sendPathsByMail } from '@/utils/mailAttach'
+import { setWallpaperFromPath } from '@/utils/themeBackground'
+import { isInsideArchive } from '@/utils/archivePreview'
+import { apiGet } from '@/utils/api'
+import { buildPreviewUrl } from '@/utils/codeLinkPreview'
 // The box (size/radius/shadow/stacking) is the shared anchored-card shell; the
 // preview's own stylesheet below only carries its variants and inner chrome.
 import '@/assets/anchored-card.css'
@@ -588,8 +662,14 @@ const props = withDefaults(defineProps<{
   docked: false,
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { localConfig, setLocalConfig } = useSettingsConfig()
+const toast = useToast()
+const { isFavorited: isPathFavorited, addFavorite, removeFavorite, refresh: refreshFavorites } = useFavorites()
+const { refreshFileShare, isFileShared } = useFileShare()
+const { mailEnabled } = useFeatureFlags()
+const shareAllowed = useShareKindAllowed('files')
+const historyTabHidden = computed(() => isDockTabHidden('history'))
 const quoteQuestion = useQuoteQuestion()
 const activeTab = inject<Ref<string> | undefined>('activeTab', undefined)
 /** Shared full-screen image viewer, provided by App.vue (and the share SPA).
@@ -1211,6 +1291,160 @@ bindAnchor(() => props.preview.target.value?.anchorEl)
 let resizeObserver: ResizeObserver | null = null
 
 const targetFilePath = computed(() => props.preview.target.value?.filePath || '')
+
+// ── File-level actions in the shared tool row ──────────────────────────────
+// The row promotes the same file actions the full-screen viewer's header
+// exposes (download / favorite / share link / mail / details). Low-frequency
+// ones (file history / export HTML / open as text / set as background) stay
+// in the "more" menu — the same split FileHeader uses.
+const isFavorited = computed(() => !!targetFilePath.value && isPathFavorited(targetFilePath.value))
+const isShared = computed(() => !!targetFilePath.value && isFileShared(targetFilePath.value))
+
+const isArchiveEntry = computed(() => isInsideArchive(targetFilePath.value))
+
+/**
+ * The fetched content only when it is the WHOLE file: a windowed fetch carries
+ * `windowStart`, and its line count / byte length / Markdown body would all be
+ * partial. Anything that needs the whole document (details counts, HTML export)
+ * must read this instead of `fileContent.content`.
+ */
+const wholeContent = computed(() => {
+  const fc = props.preview.fileContent.value
+  return fc && fc.windowStart === undefined ? fc.content : null
+})
+
+/** Same gates FileHeader uses for its "more" menu entries. */
+const showFileHistory = computed(() => !!targetFilePath.value && !isArchiveEntry.value)
+const showExportHtml = computed(() =>
+  !isDirView.value && isRenderedView.value && isMarkdownView.value
+)
+const showOpenAsText = computed(() => props.preview.errorCode.value === 'binary')
+const showSetAsBackground = computed(() => {
+  const name = fileBaseName.value
+  const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)
+})
+
+// Dialogs/drawers owned by this card (all teleported; mounted only while open).
+const detailsOpen = ref(false)
+const shareDialogOpen = ref(false)
+const historyOpen = ref(false)
+const shareDialogFile = computed(() => ({ name: fileBaseName.value, path: targetFilePath.value }))
+const detailsFile = computed(() => ({
+  name: fileBaseName.value,
+  path: targetFilePath.value,
+  content: wholeContent.value,
+  size: props.preview.fileContent.value?.size,
+  encoding: props.preview.fileContent.value?.encoding,
+}))
+
+// Query the server when the target changes so the share highlight reflects the
+// persisted state (same as FileHeader does for the open file).
+watch(targetFilePath, (path) => {
+  if (path) void refreshFileShare(path)
+})
+
+function handleToggleFavorite() {
+  const path = targetFilePath.value
+  if (!path) return
+  refreshFavorites()
+  if (isPathFavorited(path)) removeFavorite(path)
+  else addFavorite(path, isDirView.value ? 'dir' : 'file')
+}
+
+function handleShareLink() {
+  if (!shareAllowed.value) { notifyFeatureDisabled(); return }
+  if (!targetFilePath.value) return
+  shareDialogOpen.value = true
+}
+
+async function handleSendByMail() {
+  if (!mailEnabled.value) { notifyFeatureDisabled(); return }
+  const path = targetFilePath.value
+  if (!path) return
+  const name = isDirView.value ? fileBaseName.value + '.zip' : fileBaseName.value
+  const res = await sendPathsByMail([path], name)
+  if (res.outcome === 'no-mailbox') {
+    toast.show(t('file.toast.mailNotConfigured'), { icon: 'warning', type: 'error', duration: 3000 })
+  } else if (res.outcome === 'failed') {
+    toast.show(res.error || t('file.toast.mailSendFailed'), { icon: 'error', type: 'error', duration: 3000 })
+  }
+}
+
+function handleFileHistory() {
+  if (historyTabHidden.value) { notifyFeatureDisabled(); return }
+  if (!targetFilePath.value) return
+  historyOpen.value = true
+}
+
+/** From the history drawer: open that file in the full viewer. */
+function onHistoryOpenFile(path: string) {
+  historyOpen.value = false
+  void openFilePath(path)
+}
+
+/**
+ * Export the previewed Markdown as a standalone HTML file — the same flow the
+ * full-screen viewer's header menu runs (shared pipeline, same toasts).
+ */
+async function handleExportHtml() {
+  const filePath = targetFilePath.value
+  if (!filePath) return
+  toast.show(t('file.header.exportingHtml'), { icon: 'file', type: 'info', duration: 0 })
+  try {
+    // Export renders the WHOLE document; the card usually holds only a line
+    // window, so fetch the full text when the window is partial.
+    let content = wholeContent.value
+    if (content == null) {
+      const resp = await apiGet<{ content?: string }>(
+        buildPreviewUrl(filePath, null, props.preview.effectiveEncoding?.value ?? 'auto'),
+      )
+      content = resp.content ?? null
+    }
+    if (content == null) throw new Error('no content')
+    const { exportMarkdownToHtml, imageIssueReasonKey } = await import('@/utils/exportMarkdownHtml.ts')
+    const result = await exportMarkdownToHtml({
+      content,
+      path: filePath,
+      projectRoot: store.state.projectRoot,
+      homeDir: store.state.homeDir,
+      fileName: fileBaseName.value,
+      locale: locale.value,
+    })
+    const htmlName = fileBaseName.value.replace(/\.md$/i, '.html')
+    downloadBlob(result.html, htmlName, 'text/html')
+    const msgs = [t('file.header.exportHtmlSuccess')]
+    if (result.issues.length > 0) {
+      const MAX_DETAILS = 3
+      const detailText = result.issues.slice(0, MAX_DETAILS).map(i => `${i.path}: ${t(imageIssueReasonKey(i.reason))}`).join('; ')
+      const suffix = result.issues.length > MAX_DETAILS ? ` ...${t('file.header.exportHtmlMore', { n: result.issues.length - MAX_DETAILS })}` : ''
+      msgs.push(`${t('file.header.exportHtmlSkippedImages', { n: result.issues.length })} ${detailText}${suffix}`)
+    }
+    toast.show(msgs.join('. '), { icon: 'success', type: 'success', duration: 4000 })
+  } catch {
+    toast.show(t('file.header.exportHtmlFailed'), { icon: 'error', type: 'error', duration: 3000 })
+  }
+}
+
+/** Re-read the target as text (binary / too large files), in the full viewer. */
+async function handleOpenAsText() {
+  const filePath = targetFilePath.value
+  if (!filePath) return
+  props.preview.close()
+  await store.selectFile(filePath, false, false, false, true)
+  window.dispatchEvent(new CustomEvent('open-file-overlay', { detail: { path: filePath } }))
+}
+
+async function handleSetAsBackground() {
+  const filePath = targetFilePath.value
+  if (!filePath) return
+  try {
+    await setWallpaperFromPath(filePath, setLocalConfig)
+    toast.show(t('settings.items.wallpaperSetOk'), { icon: 'image', type: 'success', duration: 2500 })
+  } catch {
+    toast.show(t('settings.items.wallpaperUploadFailed'), { icon: 'warning', type: 'error', duration: 4000 })
+  }
+}
 
 const fileBaseName = computed(() => {
   const p = targetFilePath.value

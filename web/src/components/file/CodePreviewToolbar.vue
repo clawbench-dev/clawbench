@@ -10,8 +10,9 @@
   <div class="code-preview-meta" @pointerdown="onRowPointerDown">
     <ActionBar
       class="code-preview-meta-bar"
-      mode="scroll"
+      mode="menu"
       size="bar"
+      :always-more="hasMenuExtra"
       v-tip
     >
     <!-- The line/size summary is a fixed item: ActionBar pins it to its natural
@@ -160,6 +161,80 @@
     >
       <Maximize2 :size="12" />
     </button>
+
+    <!-- File-level actions promoted into the row (same set the full-screen
+         viewer's header exposes). Anything that does not fit folds into the
+         "more" menu, which is why this bar is mode="menu". -->
+    <button
+      v-if="!isDirView"
+      class="code-preview-btn"
+      :title="t('common.download')"
+      :aria-label="t('common.download')"
+      @click="$emit('download')"
+    >
+      <Download :size="12" />
+    </button>
+    <button
+      class="code-preview-btn"
+      :class="{ active: isFavorited }"
+      :title="isFavorited
+        ? t(isDirView ? 'file.favorite.removeTitle' : 'file.favorite.removeFile')
+        : t(isDirView ? 'file.favorite.add' : 'file.favorite.addFile')"
+      :aria-label="isFavorited
+        ? t(isDirView ? 'file.favorite.removeTitle' : 'file.favorite.removeFile')
+        : t(isDirView ? 'file.favorite.add' : 'file.favorite.addFile')"
+      :aria-pressed="isFavorited"
+      @click="$emit('toggle-favorite')"
+    >
+      <Star :size="12" :fill="isFavorited ? 'currentColor' : 'none'" />
+    </button>
+    <button
+      v-if="shareAllowed"
+      class="code-preview-btn"
+      :class="{ active: isShared }"
+      :title="t('file.header.shareLink')"
+      :aria-label="t('file.header.shareLink')"
+      @click="$emit('share-link')"
+    >
+      <ScreenShare :size="12" />
+    </button>
+    <button
+      v-if="mailEnabled"
+      class="code-preview-btn"
+      :title="t('file.header.sendByMail')"
+      :aria-label="t('file.header.sendByMail')"
+      @click="$emit('send-by-mail')"
+    >
+      <Mail :size="12" />
+    </button>
+    <button
+      class="code-preview-btn"
+      :title="t('file.header.details')"
+      :aria-label="t('file.header.details')"
+      @click="$emit('details')"
+    >
+      <Info :size="12" />
+    </button>
+
+    <!-- Low-frequency actions: reachable from the "more" menu only. -->
+    <template #menu-extra>
+      <button v-if="showFileHistory" class="ab-menu-item" @click="$emit('file-history')">
+        <GitBranch :size="14" />
+        {{ t('file.header.fileHistory') }}
+      </button>
+      <button v-if="showExportHtml" class="ab-menu-item" @click="$emit('export-html')">
+        <FileOutput :size="14" />
+        {{ t('file.header.exportHtml') }}
+      </button>
+      <button v-if="showOpenAsText" class="ab-menu-item" @click="$emit('open-as-text')">
+        <Code2 :size="14" />
+        {{ t('file.header.openAsText') }}
+      </button>
+      <button v-if="showSetAsBackground" class="ab-menu-item" @click="$emit('set-as-background')">
+        <Image :size="14" />
+        {{ t('file.header.setAsBackground') }}
+      </button>
+    </template>
     </ActionBar>
     <!-- Encoding: a TEXT control, so it sits beside the icon bar, not inside it
          (ActionBar's button box would squash it to a 24dp square — see the
@@ -179,9 +254,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ExternalLink, Eye, Folder, Hash, Link, Maximize2, MessageSquare, RefreshCw, ScanSearch, Search, TextWrap } from 'lucide-vue-next'
+import { Code2, Download, ExternalLink, Eye, FileOutput, Folder, GitBranch, Hash, Image, Info, Link, Mail, Maximize2, MessageSquare, RefreshCw, ScanSearch, ScreenShare, Search, Star, TextWrap } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import FileEncodingSelect from '@/components/file/FileEncodingSelect.vue'
@@ -211,6 +286,19 @@ const props = withDefaults(defineProps<{
   showLineNumbers?: boolean
   copied?: boolean
   isPathCopied?: boolean
+  /** Current target is bookmarked (star toggle state). */
+  isFavorited?: boolean
+  /** Feature gates for the promoted file actions (same flags the full viewer
+   *  header uses). */
+  mailEnabled?: boolean
+  shareAllowed?: boolean
+  /** The target already has an active public share link. */
+  isShared?: boolean
+  /** Low-frequency actions that live in the "more" menu only. */
+  showFileHistory?: boolean
+  showExportHtml?: boolean
+  showOpenAsText?: boolean
+  showSetAsBackground?: boolean
   /** The encoding to request: "auto" or a canonical label. */
   encoding?: string
   /** The charset the server actually used ("" when unknown/binary). */
@@ -235,6 +323,14 @@ const props = withDefaults(defineProps<{
   showLineNumbers: true,
   copied: false,
   isPathCopied: false,
+  isFavorited: false,
+  mailEnabled: false,
+  shareAllowed: false,
+  isShared: false,
+  showFileHistory: false,
+  showExportHtml: false,
+  showOpenAsText: false,
+  showSetAsBackground: false,
   encoding: ENCODING_AUTO,
   detectedEncoding: '',
   onRowPointerDown: () => {},
@@ -254,7 +350,21 @@ const emit = defineEmits<{
   (e: 'reveal'): void
   (e: 'open-full'): void
   (e: 'view-lightbox'): void
+  (e: 'download'): void
+  (e: 'toggle-favorite'): void
+  (e: 'share-link'): void
+  (e: 'send-by-mail'): void
+  (e: 'details'): void
+  (e: 'file-history'): void
+  (e: 'export-html'): void
+  (e: 'open-as-text'): void
+  (e: 'set-as-background'): void
 }>()
+
+/** Whether any "more" menu entry exists, so the bar keeps the trigger shown. */
+const hasMenuExtra = computed(() =>
+  Boolean(props.showFileHistory || props.showExportHtml || props.showOpenAsText || props.showSetAsBackground)
+)
 
 /**
  * Click feedback for the toggles in this row.
