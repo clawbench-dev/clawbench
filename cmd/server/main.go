@@ -2464,6 +2464,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// prompt, succeeded nodes keep their output), gated on the same switch.
 	plugworkflow.StartRestartResume()
 
+	// Register this instance with the enterprise config center and keep its
+	// heartbeat going. No-op when no config center is configured.
+	handler.StartConfigCenterHeartbeat()
+
 	// Start HTTP server using the pre-bound listener (blocking)
 	if scheme == schemeHTTPS {
 		if err := srv.ServeTLS(mainLn, tlsCertFile, tlsKeyFile); err != nil && err != http.ErrServerClosed {
