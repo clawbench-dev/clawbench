@@ -15,8 +15,7 @@
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
       <span class="meeting-header__title panel-header-title">{{ t('nav.meeting') }}</span>
       <span class="meeting-header__count count-badge">{{ t('meeting.list.count', { n: sessions.length }) }}</span>
-      <span class="meeting-header__spacer" />
-      <ActionBar class="meeting-actions" mode="menu" size="bar" v-tip>
+      <ActionBar class="meeting-actions" mode="menu" align="end" size="bar" v-tip>
         <RefreshButton
           class="meeting-icon-btn meeting-refresh-btn"
           :loading="loading"
