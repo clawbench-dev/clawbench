@@ -989,6 +989,7 @@ import SplitView from './components/common/SplitView.vue'
 import {
   useWideScreenLayout,
   resolveLeftTabOnEnter,
+  resolveNarrowTabOnExit,
   setActivePane,
   resolveActivePaneOnEnter,
   switchLeftTab,
@@ -4723,6 +4724,10 @@ function activateDockTab(tab: string) {
 
 // Wide-screen mode transitions: keep useTabDrawer's currentTab coherent
 // (chat drawers work in wide mode; collapse returns to the last active tab).
+// The narrow-mode tab captured when wide-screen was entered, so leaving can
+// restore it (see resolveNarrowTabOnExit).
+let narrowTabOnEnter: string | null = null
+let leftTabOnEnter: string | null = null
 watch(isWideScreen, (val) => {
   if (val) {
     // Continuity-first (Q1A): adopt activeTab if non-chat, else keep persisted leftTab
@@ -4740,6 +4745,8 @@ watch(isWideScreen, (val) => {
     // and the chat shortcuts (Ctrl+K/U/←) stayed dead until the user clicked the
     // chat pane.
     const enteredTab = activeTab.value
+    narrowTabOnEnter = enteredTab
+    leftTabOnEnter = next
     if (leftTab.value !== next) {
       switchLeftTab(next) // updates leftTab + activeTab + side effects
     } else if (activeTab.value !== next) {
@@ -4770,6 +4777,14 @@ watch(isWideScreen, (val) => {
     // flush with the screen bottom — don't let a stale --dock-height leave a gap.
     document.documentElement.style.setProperty('--dock-height', '0px')
   } else {
+    // Leaving wide-screen: restore the narrow tab captured on entry unless the
+    // user switched the left column while wide (see resolveNarrowTabOnExit).
+    // Without this, portrait → landscape → portrait from chat landed on the
+    // file manager: entering rewrote activeTab to leftTab's default ('browse').
+    const restored = resolveNarrowTabOnExit(narrowTabOnEnter, leftTabOnEnter, leftTab.value)
+    if (restored && activeTab.value !== restored) activeTab.value = restored
+    narrowTabOnEnter = null
+    leftTabOnEnter = null
     onTabSwitch(activeTab.value)
     // The rail is hidden — its flyout must not linger over the bottom dock.
     wideOverflowMenuOpen.value = false

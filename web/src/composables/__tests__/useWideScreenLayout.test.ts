@@ -11,6 +11,7 @@ import {
   _setWideScreenForTest,
   _resetForTest,
   resolveLeftTabOnEnter,
+  resolveNarrowTabOnExit,
   resolveActivePaneOnEnter,
   setActivePane,
   setLeftCollapsed,
@@ -400,6 +401,24 @@ describe('resolveLeftTabOnEnter', () => {
 
   it('falls back to browse for invalid persisted value', () => {
     expect(resolveLeftTabOnEnter('chat', 'not-a-tab')).toBe('browse')
+  })
+})
+
+describe('resolveNarrowTabOnExit', () => {
+  it('restores the narrow tab captured on entry when the left tab was not switched', () => {
+    // portrait chat → landscape → portrait: must come back to chat, not browse
+    expect(resolveNarrowTabOnExit('chat', 'browse', 'browse')).toBe('chat')
+    expect(resolveNarrowTabOnExit('terminal', 'terminal', 'terminal')).toBe('terminal')
+  })
+
+  it('keeps the current left tab when the user switched the left column while wide', () => {
+    // leftTabOnEnter was 'browse' but the user clicked terminal in the rail
+    expect(resolveNarrowTabOnExit('chat', 'browse', 'terminal')).toBeNull()
+  })
+
+  it('returns null when nothing was captured', () => {
+    expect(resolveNarrowTabOnExit(null, null, 'browse')).toBeNull()
+    expect(resolveNarrowTabOnExit(null, 'browse', 'browse')).toBeNull()
   })
 })
 

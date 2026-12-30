@@ -72,4 +72,15 @@ describe('wide-screen entry focuses the pane the user came from', () => {
     expect(body).toMatch(/resolveActivePaneOnEnter\(enteredTab\)/)
     expect(body).not.toMatch(/resolveActivePaneOnEnter\(activeTab\.value\)/)
   })
+
+  it('restores the captured narrow tab when leaving wide-screen', () => {
+    // portrait chat → landscape → portrait used to land on the file manager,
+    // because entering rewrote activeTab to leftTab's default and leaving never
+    // put the captured narrow tab back.
+    expect(body).toContain('narrowTabOnEnter = enteredTab')
+    expect(body).toContain('resolveNarrowTabOnExit(narrowTabOnEnter, leftTabOnEnter, leftTab.value)')
+    const exitAt = body.indexOf('} else {')
+    expect(exitAt).toBeGreaterThan(-1)
+    expect(body.slice(exitAt)).toContain('activeTab.value = restored')
+  })
 })
