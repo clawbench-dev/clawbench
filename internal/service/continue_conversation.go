@@ -1176,6 +1176,46 @@ func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionI
 // blockTypeCard is the content type of a platform card block.
 const blockTypeCard = "card"
 
+// cardIDsFromMessages returns the ids of every card block carried by the
+// session's messages with id >= anchorID (the anchor message included). A
+// rewind keeps the anchor message and deletes everything after it, so a card
+// block there is either gone with its message or is the card the user answered
+// right after the anchor — in both cases its settlement row must go too.
+func cardIDsFromMessages(tx *sql.Tx, sessionID string, anchorID int64) ([]string, error) {
+	rows, err := tx.Query(
+		`SELECT content FROM chat_history WHERE session_id = ? AND id >= ? AND content LIKE '%"type":"card"%'`,
+		sessionID, anchorID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	seen := make(map[string]bool)
+	var out []string
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return nil, err
+		}
+		var doc struct {
+			Blocks []struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"blocks"`
+		}
+		if err := json.Unmarshal([]byte(content), &doc); err != nil {
+			continue
+		}
+		for _, b := range doc.Blocks {
+			if b.Type == blockTypeCard && b.ID != "" && !seen[b.ID] {
+				seen[b.ID] = true
+				out = append(out, b.ID)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
 // cardNameAsk 是提问卡（ask）的 name。
 const cardNameAsk = "ask"
 
@@ -1663,6 +1703,33 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 		"DELETE FROM btw_questions WHERE session_id = ? AND anchor_message_id IN ("+childPred+")",
 		sessionID, sessionID, anchorID,
 	)
+
+	// Card settlements of the cards being cut away: a card whose block lives in
+	// the anchor message or after it loses its block only if the message goes
+	// (the anchor's card block survives, the answer message after it does not).
+	// Without this the settlement row outlives the answer that produced it and
+	// the surviving card stays "already answered" forever — clicking it again
+	// hits the first-write-wins row and returns 409. Collected BEFORE the
+	// chat_history delete below, in the same transaction so both go together.
+	cutCardIDs, err := cardIDsFromMessages(tx, sessionID, anchorID)
+	if err != nil {
+		return res, err
+	}
+	if len(cutCardIDs) > 0 {
+		args := make([]any, 0, len(cutCardIDs)+1)
+		args = append(args, sessionID)
+		placeholders := make([]string, 0, len(cutCardIDs))
+		for _, id := range cutCardIDs {
+			placeholders = append(placeholders, "?")
+			args = append(args, id)
+		}
+		if _, err := tx.Exec(
+			"DELETE FROM card_settlements WHERE session_id = ? AND card_id IN ("+strings.Join(placeholders, ",")+")",
+			args...,
+		); err != nil {
+			return res, err
+		}
+	}
 
 	result, err := tx.Exec("DELETE FROM chat_history WHERE session_id = ? AND id > ?", sessionID, anchorID)
 	if err != nil {
