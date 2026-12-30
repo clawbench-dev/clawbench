@@ -168,3 +168,92 @@ func TestToolSearchNoMatchSaysSo(t *testing.T) {
 		t.Fatalf("a miss must not load anything")
 	}
 }
+
+// TestDeferredLoadedPersistsAcrossTurns pins the conversation-level memory:
+// a tool loaded in one turn is declared on the next turn of the same session
+// without searching again.
+func TestDeferredLoadedPersistsAcrossTurns(t *testing.T) {
+	store := NewDeferredStore()
+	extra := []tools.Tool{&fakeDeferredTool{name: "mcp__todo__update_todo"}}
+
+	// Turn 1: search loads the tool.
+	first := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("s1", toolSearchName, `{"query":"todo"}`),
+		textRound("done"),
+	}}
+	collect(t, Run(context.Background(), Spec{
+		Client:             first,
+		Prompt:             "turn one",
+		WorkDir:            t.TempDir(),
+		ClawbenchSessionID: "sess-1",
+		DeferredMemory:     store,
+		ExtraTools:         extra,
+	}))
+
+	// Turn 2: a fresh runner, same session — no search needed.
+	second := &scriptedClient{rounds: []func(llm.Request) []llm.Event{textRound("done")}}
+	collect(t, Run(context.Background(), Spec{
+		Client:             second,
+		Prompt:             "turn two",
+		WorkDir:            t.TempDir(),
+		ClawbenchSessionID: "sess-1",
+		DeferredMemory:     store,
+		ExtraTools:         extra,
+	}))
+	if !contains(toolNames(second.request(0).Tools), "mcp__todo__update_todo") {
+		t.Fatalf("a tool loaded in an earlier turn must stay declared, got %v", toolNames(second.request(0).Tools))
+	}
+
+	// Another session must not inherit it.
+	other := &scriptedClient{rounds: []func(llm.Request) []llm.Event{textRound("done")}}
+	collect(t, Run(context.Background(), Spec{
+		Client:             other,
+		Prompt:             "other session",
+		WorkDir:            t.TempDir(),
+		ClawbenchSessionID: "sess-2",
+		DeferredMemory:     store,
+		ExtraTools:         extra,
+	}))
+	if contains(toolNames(other.request(0).Tools), "mcp__todo__update_todo") {
+		t.Fatalf("the loaded set must be per conversation")
+	}
+}
+
+// TestUnloadedDeferredToolCallIsRefused pins the guard: calling a deferred tool
+// whose declaration was never loaded is refused with a pointer to tool_search
+// (the model has never seen its parameters).
+func TestUnloadedDeferredToolCallIsRefused(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("c1", "mcp__todo__update_todo", `{"id":5}`),
+		textRound("done"),
+	}}
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:     client,
+		Prompt:     "update todo 5",
+		WorkDir:    t.TempDir(),
+		ExtraTools: []tools.Tool{&fakeDeferredTool{name: "mcp__todo__update_todo"}},
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected a completed run, got %v", terminal.Kind)
+	}
+	second := client.request(1)
+	found := false
+	for _, msg := range second.Messages {
+		for _, part := range msg.Parts {
+			if part.ToolResult == nil {
+				continue
+			}
+			for _, out := range part.ToolResult.Parts {
+				if strings.Contains(out.Text, "not loaded yet") && strings.Contains(out.Text, "tool_search") {
+					found = true
+				}
+				if strings.Contains(out.Text, "updated") {
+					t.Fatalf("an unloaded deferred tool must not run, got %q", out.Text)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the refusal must tell the model to call tool_search first, got %+v", second.Messages)
+	}
+}

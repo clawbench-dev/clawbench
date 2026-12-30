@@ -177,16 +177,11 @@ func (t *tool) Snippet() string {
 // prompt's rules section, not repeated per tool.
 func (t *tool) Guidelines() []string { return nil }
 
-// Deferred marks EXTERNAL MCP tools as declared on demand: the prompt lists
-// them by name and snippet, and tool_search loads the full parameter schema
-// when the model asks for it. A session with dozens of third-party tools
-// otherwise spends thousands of tokens per model call just on declarations.
-//
-// The built-in clawbench server is NOT deferred: its tools are platform tools
-// used every turn (todo, tasks, workflows) and are already individually
-// switchable in settings, so loading each of them through a search round trip
-// would only add latency.
-func (t *tool) Deferred() bool { return !t.builtin }
+// Deferred marks every MCP tool as declared on demand: the prompt lists it by
+// name and snippet, and tool_search loads the full parameter schema when the
+// model asks for it. Declarations ride every model call, so 100+ tools would
+// otherwise spend thousands of tokens per request on their schemas alone.
+func (t *tool) Deferred() bool { return true }
 
 func (t *tool) Spec() tools.Spec {
 	return tools.Spec{

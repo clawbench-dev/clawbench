@@ -364,13 +364,14 @@ root/link/secret.txt     # 文本路径在 root 内，实际指向 /etc
 
 ### 按需加载（tool_search）
 
-每个工具的 schema 都随每次模型调用发送，几十个 MCP 工具就能吃掉几千 token。所以外部 MCP 工具（`mcptools` 包装的 `tool` 实现了 `tools.Deferred`）默认**只列名不声明**：系统提示的 `<tools>` 段照旧每个工具一行（名字 + 一句话 snippet，后面标 `(call tool_search to load its parameters)`），但 `llm.Request.Tools` 里不带它们的 schema。
+每个工具的 schema 都随每次模型调用发送，92 个内置工具 + 外部服务就能吃掉上万 token。所以**所有 MCP 工具**（`mcptools` 包装的 `tool` 实现了 `tools.Deferred`，内置 `clawbench` 的也算）默认**只列名不声明**：系统提示的 `<tools>` 段照旧每个工具一行（名字 + 一句话 snippet，后面标 `(call tool_search to load its parameters)`，这部分约 2.6k token），但 `llm.Request.Tools` 里不带它们的 schema（约 9k → 只剩已加载的）。
 
-- 此时额外声明一个内置工具 `tool_search`（`internal/agentcore/toolsearch.go`，需要 runner 的已加载集合，所以和 `task` 一样住在 `agentcore` 而不是 `tools`）：传关键词，按「名字命中 > 描述命中」打分，最多返回 12 个；返回里带完整 description 和 parameters JSON，模型照着它就能调。
-- 查到的工具记进本回合的 `loadedDeferred`，**从下一轮起**它的完整声明进 `Tools`，之后直接调，不用再搜。空 query 只列可加载工具、不加载任何东西；没命中就回一句「没有匹配的，可加载的有这些」。
-- 只对**外部 MCP 工具**生效（内置 92 个 `mcp__clawbench__*` 全量声明：它们是平台自带的，本来就在 `<tools>` 里逐个可关，没必要再包一层；`tool_search` 本身也不延迟）。没有任何延迟工具时 `tool_search` 根本不声明，只有内置工具时零开销。
-- `loadedDeferred` 是**每个 run 一份**（一次对话回合），新回合从头开始；子智能体继承 `ExtraTools`，也有自己的 `tool_search`。工具声明的 token 估算（`toolSpecsTokens`）在加载后重算，压缩门槛跟着对齐。
-- 用户/模型调工具走的是同一张 `toolIndex`，需确认卡、参数校验、卡片渲染全按真实工具名走，不经过 `tool_search`。
+- 此时额外声明一个内置工具 `tool_search`（`internal/agentcore/toolsearch.go`，需要 runner 的已加载集合，所以和 `task` 一样住在 `agentcore` 而不是 `tools`）：传关键词，按「名字命中 > 描述命中」打分，最多返回 12 个；返回里带完整 description 和 parameters JSON，模型照着它就能调。空 query 只列可加载工具、不加载任何东西；没命中就回一句「没有匹配的，可加载的有这些」。
+- 查到的工具记进 `loadedDeferred`，**从下一轮起**它的完整声明进 `Tools`。**这份集合按会话记**（`Spec.DeferredMemory`，内置后端注入进程内的 `activeDeferred`，key 是 `ClawbenchSessionID`）：一个会话里搜过一次，之后每一回合的声明里都带着它，不用再搜。没传 `DeferredMemory` 时退化为每个 run 一份。
+- **未加载拒调**：模型直接调一个还没加载的延迟工具时，执行层拒绝并回一句「先调 tool_search 加载它」，不让它盲调（没见过参数说明）。`toolIndex` 里一直有它，只是执行前多了这道判断。
+- 没有任何延迟工具时 `tool_search` 根本不声明。
+- 子智能体继承 `ExtraTools`，也有自己的 `tool_search`；它们与父共用同一个 `DeferredMemory`。工具声明的 token 估算（`toolSpecsTokens`）在加载后重算，压缩门槛跟着对齐。
+- 用户/模型调工具走的是同一张 `toolIndex`，需确认卡、参数校验、卡片渲染全按真实工具名走，不经过 `tool_search`。会话删除/归档时 `DeferredStore.Forget` 可清掉该会话的记录（目前只占内存，重启自然清空）。
 
 ### 结果映射
 

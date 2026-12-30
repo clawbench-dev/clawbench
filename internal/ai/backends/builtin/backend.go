@@ -502,6 +502,7 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// 传下去，MCP 工具再把「哪一次对话在调我」告诉服务端——审计靠它记到对话。
 		ClawbenchSessionID: req.ClawbenchSessionID,
 		AgentID:            agent.ID,
+		DeferredMemory:     activeDeferred,
 		WorkDir:            req.WorkDir,
 		// The skills this agent may use, for skill_list / skill_read. Resolved
 		// from the request's project so a project-scoped skill is visible to the

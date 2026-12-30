@@ -341,32 +341,19 @@ func TestRun_NoCallerContextLeavesArgsAlone(t *testing.T) {
 	assert.Equal(t, string(orig), string(seen))
 }
 
-// TestBuild_OnlyExternalToolsAreDeferred pins the carve-out: built-in
-// clawbench tools are declared up front (they are platform tools used every
-// turn), while third-party MCP tools are loaded on demand via tool_search.
-func TestBuild_OnlyExternalToolsAreDeferred(t *testing.T) {
+// TestBuild_AllMCPToolsAreDeferred pins that both external and built-in
+// clawbench tools load on demand: every declaration rides every model call, so
+// the whole MCP surface is deferred behind tool_search.
+func TestBuild_AllMCPToolsAreDeferred(t *testing.T) {
 	got, _ := Build([]Server{
 		&fakeServer{name: "playwright", tools: []mcp.ToolDef{{Name: "browser_click"}}},
 		&fakeServer{name: model.BuiltinMCPServerName, tools: []mcp.ToolDef{{Name: "list_todos"}}},
 	}, true)
 
-	byName := map[string]tools.Tool{}
 	for _, tl := range got {
-		byName[tl.Name()] = tl
-	}
-	ext, ok := byName["mcp__playwright__browser_click"]
-	if !ok {
-		t.Fatalf("missing external tool, got %v", toolNamesOf(got))
-	}
-	d, ok := ext.(tools.Deferred)
-	if !ok || !d.Deferred() {
-		t.Fatalf("an external MCP tool must be deferred")
-	}
-	bi, ok := byName["mcp__clawbench__list_todos"]
-	if !ok {
-		t.Fatalf("missing built-in tool, got %v", toolNamesOf(got))
-	}
-	if d, ok := bi.(tools.Deferred); ok && d.Deferred() {
-		t.Fatalf("a built-in clawbench tool must not be deferred")
+		d, ok := tl.(tools.Deferred)
+		if !ok || !d.Deferred() {
+			t.Fatalf("%s must be deferred", tl.Name())
+		}
 	}
 }
