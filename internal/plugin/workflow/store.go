@@ -966,8 +966,8 @@ func markRunningNodesFailed(runID, reason string) {
 		reason = reasonCancelled
 	}
 	res, err := writeExec(
-		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
-		reason, now(), runID,
+		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, failure_kind = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
+		reason, string(FailureKindBusiness), now(), runID,
 	)
 	if err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)

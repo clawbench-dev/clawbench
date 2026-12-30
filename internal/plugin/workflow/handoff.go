@@ -225,21 +225,32 @@ func handoffParseFailureFromBlocks(blocks []model.ContentBlock) *handoffParseFai
 // looksLikeHandoffCardText 报告一段卡片围栏文本是不是想写 handoff（JSON 坏到读不出
 // card 字段时，只能从原文里找 handoff / 交接 字样）。
 func looksLikeHandoffCardText(raw string) bool {
-	lower := strings.ToLower(raw)
-	return strings.Contains(lower, "handoff") || strings.Contains(raw, "交接")
+	compact := compactLower(raw)
+	return strings.Contains(compact, `"card"`) && strings.Contains(compact, `"handoff"`)
+}
+
+// compactLower 去掉空白并转小写，方便比对 JSON 里的键值片段。
+func compactLower(s string) string {
+	return strings.NewReplacer(" ", "", "\n", "", "\r", "", "\t", "").Replace(strings.ToLower(s))
 }
 
 // literalHandoffCardReason 检查没有变成 card 块的交接卡文本：被包在普通 Markdown
 // 代码块里（双层围栏）或直接以 JSON 文本输出。没有返回空串。
 func literalHandoffCardReason(text string) string {
-	lower := strings.ToLower(text)
-	if strings.Contains(lower, "```cb-card") || strings.Contains(lower, "~~~cb-card") {
-		if strings.Contains(lower, "handoff") || strings.Contains(text, "交接") {
+	// 双层围栏：某一行以 ```cb-card / ~~~cb-card 开头，后面的内容里确实是
+	// card=handoff 的 JSON（不是正文里随口提到 cb-card 和交接）。
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.ToLower(strings.TrimSpace(line))
+		if !strings.HasPrefix(t, "```cb-card") && !strings.HasPrefix(t, "~~~cb-card") {
+			continue
+		}
+		rest := text[strings.Index(text, line)+len(line):]
+		compact := compactLower(rest)
+		if strings.Contains(compact, `"card"`) && strings.Contains(compact, `"handoff"`) {
 			return "交接卡被包在普通代码块里，无法识别为 cb-card 块"
 		}
 	}
-	compact := strings.NewReplacer(" ", "", "\n", "", "\r", "", "\t", "").Replace(lower)
-	if strings.Contains(compact, `"card":"handoff"`) {
+	if strings.Contains(compactLower(text), `"card":"handoff"`) {
 		return "交接卡没有放在 cb-card 围栏块里"
 	}
 	return ""
