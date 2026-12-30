@@ -35,8 +35,6 @@ import (
 //     model knows the capability is missing for a reason rather than assuming
 //     it forgot how to use it.
 //
-// buildSystemPrompt assembles the system prompt for a run.
-//
 // loadedDeferred is the set of deferred tools whose declaration is already in
 // the request's tool list (per this run and the conversation memory): those
 // lines must NOT say "call tool_search to load its parameters", or the model

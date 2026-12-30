@@ -1194,6 +1194,13 @@ func (r *runner) rebaseContext(beforeEstimate, afterEstimate int) {
 		r.prior = 0
 		return
 	}
+	// The two estimates come from ConversationTokens, which excludes the tool
+	// declarations; the measured number (and the prior floor) include them.
+	// Adding the declaration cost to both sides keeps the ratio on one scale.
+	// Without it a search-loaded declaration would be scaled down with the
+	// conversation on every rewrite and the gate would drift low.
+	beforeEstimate += r.toolSpecsTokens
+	afterEstimate += r.toolSpecsTokens
 	scale := float64(afterEstimate) / float64(beforeEstimate)
 	if r.measured > 0 {
 		r.measured = int(float64(r.measured) * scale)

@@ -4133,6 +4133,19 @@ func HardDeleteSession(sessionID string) error {
 	// leave every member row behind forever, orphaned and invisible (decision
 	// #48). Cascade them in the SAME transaction as the group row, before it is
 	// deleted (the group_id link points at the row being removed).
+	// The member rows are also the session ids their turns record deferred
+	// tools under (group_member_turn passes the member row id as the
+	// ClawbenchSessionID), so collect them for the in-memory cleanup below.
+	var memberIDs []string
+	if rows, qErr := tx.Query("SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType); qErr == nil {
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				memberIDs = append(memberIDs, id)
+			}
+		}
+		_ = rows.Close()
+	}
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
 	// A group's undelivered private notes belong to the group; without this
 	// they would linger forever (the table has no FK to chat_sessions).
@@ -4151,6 +4164,9 @@ func HardDeleteSession(sessionID string) error {
 		WorkflowRunCancelHook(sessionID)
 	}
 	agentcore.ForgetDeferredSession(sessionID)
+	for _, id := range memberIDs {
+		agentcore.ForgetDeferredSession(id)
+	}
 	return nil
 }
 

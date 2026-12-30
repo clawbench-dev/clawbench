@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/dbschema"
 
+	"clawbench/internal/agentcore"
 	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/kb"
@@ -201,6 +202,20 @@ func deleteProjectRows(id int64) ([]string, error) {
 		return nil, err
 	}
 
+	// Collect the session ids first: their deferred-tool records live in
+	// process memory and have to be dropped after the commit (same as
+	// DeleteSession does for a single session).
+	var sessionIDs []string
+	if rows, qErr := tx.QueryContext(ctx, "SELECT id FROM chat_sessions WHERE project_id = ?", id); qErr == nil {
+		for rows.Next() {
+			var sid string
+			if rows.Scan(&sid) == nil {
+				sessionIDs = append(sessionIDs, sid)
+			}
+		}
+		_ = rows.Close()
+	}
+
 	// The project's own sessions, then the registry row.
 	_, err = tx.ExecContext(ctx, "DELETE FROM chat_sessions WHERE project_id = ?", id)
 	if err != nil {
@@ -220,6 +235,9 @@ func deleteProjectRows(id int64) ([]string, error) {
 	err = tx.Commit()
 	if err != nil {
 		return nil, fmt.Errorf("commit project delete: %w", err)
+	}
+	for _, sid := range sessionIDs {
+		agentcore.ForgetDeferredSession(sid)
 	}
 	return deletedAgents, nil
 }

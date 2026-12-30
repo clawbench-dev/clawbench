@@ -343,3 +343,33 @@ func TestDeferredStoreForget(t *testing.T) {
 		t.Fatalf("Forget must drop the session's record")
 	}
 }
+
+// TestToolSearchRebuildsSystemPrompt pins the loop-top rebuild: after a search
+// loads a tool, the NEXT round's system prompt no longer tells the model to
+// search for it (while the first round still did).
+func TestToolSearchRebuildsSystemPrompt(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("s1", toolSearchName, `{"query":"todo"}`),
+		textRound("done"),
+	}}
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:     client,
+		Prompt:     "update todo 5",
+		WorkDir:    t.TempDir(),
+		ExtraTools: []tools.Tool{&fakeDeferredTool{name: "mcp__todo__update_todo"}},
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected a completed run, got %v", terminal.Kind)
+	}
+	first := client.request(0).System
+	second := client.request(1).System
+	if !strings.Contains(first, "- mcp__todo__update_todo: an MCP tool (call tool_search to load its parameters)") {
+		t.Fatalf("round 1 must carry the search hint, got:\n%s", first)
+	}
+	if strings.Contains(second, "mcp__todo__update_todo: an MCP tool (call tool_search") {
+		t.Fatalf("round 2 must drop the search hint after loading, got:\n%s", second)
+	}
+	if !strings.Contains(second, "- mcp__todo__update_todo: an MCP tool\n") {
+		t.Fatalf("round 2 must still list the tool (without the hint), got:\n%s", second)
+	}
+}
