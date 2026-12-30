@@ -11,7 +11,7 @@ import { resolve } from 'node:path'
  */
 const dockCss = readFileSync(resolve(__dirname, '../dock.css'), 'utf-8')
 const button = readFileSync(
-  resolve(__dirname, '../../components/dock/HostAppTabButton.vue'),
+  resolve(__dirname, '../../components/dock/DockTabButton.vue'),
   'utf-8',
 )
 
@@ -36,5 +36,20 @@ describe('dock 应用图标尺寸', () => {
 
   it('组件本身不再自己定尺寸（否则又会和 dock.css 打架）', () => {
     expect(button).not.toMatch(/\.dock-app-icon\s*\{[^}]*width:/)
+  })
+
+  it('非正方形图标等比缩进盒子、带圆角（HostAppTabButton 删掉时丢过这两条）', () => {
+    for (const selector of ['.dock-btn img.dock-app-icon', '.dock-overflow-item img.dock-app-icon']) {
+      const start = dockCss.indexOf(`${selector} {`)
+      expect(start, `${selector} rule not found`).toBeGreaterThan(-1)
+      const body = dockCss.slice(start, start + dockCss.slice(start).indexOf('}'))
+      expect(body).toMatch(/object-fit:\s*contain/)
+      expect(body).toMatch(/border-radius:/)
+    }
+  })
+
+  it('坏应用的红色标记有样式（不是和 liveDot 同一种强调色圆点）', () => {
+    expect(dockCss).toMatch(/\.dock-badge\.app-badge-bad\s*\{[^}]*background:\s*var\(--color-red/)
+    expect(dockCss).toMatch(/\.dock-overflow-item \.app-badge-bad-text\s*\{[^}]*color:\s*var\(--color-red/)
   })
 })

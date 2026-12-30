@@ -51,7 +51,7 @@ describe('wide dock height overflow', () => {
     expect(wideTemplate).toContain('isWideScreen && wideShowOverflowButton')
     expect(wideTemplate).toContain('toggleWideOverflowMenu')
     expect(template).toContain('v-if="wideOverflowMenuOpen"')
-    expect(template).toContain('v-for="entry in widePopupEntries"')
+    expect(template).toContain('v-for="tab in widePopupTabs"')
     // Opens beside the rail, not above a bottom bar.
     expect(template).toContain('dock-overflow-popup--side')
     expect(app).toContain('wideOverflowPopupStyle')
@@ -64,8 +64,8 @@ describe('wide dock height overflow', () => {
       template.indexOf('v-if="wideOverflowMenuOpen"'),
       template.indexOf('Download progress'),
     )
-    expect(popup).toContain(':active="leftTab === entry.tab"')
-    expect(popup).not.toContain('activeTab === entry.tab')
+    expect(popup).toContain(':active="leftTab === tab"')
+    expect(popup).not.toContain('activeTab === tab')
   })
 
   it('re-measures when the rail becomes visible and stops on unmount', () => {

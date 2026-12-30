@@ -64,44 +64,23 @@
                  Only the first N entries that fit the rail's height render
                  inline; the rest move into the overflow menu, exactly like the
                  narrow bottom dock. -->
-            <template v-for="entry in wideInlineEntries" :key="entry.tab">
-              <HostAppTabButton
-                v-if="entry.app"
-                :tab="entry.tab"
-                :title="entry.app.name"
-                :icon="entry.app.icon"
-                variant="wide"
-                :active="leftTab === entry.tab && !leftCollapsed"
-                :bad="hostAppBadReason(entry.app)"
-                @click="handleHostAppTabClick(entry.app.id)"
-              />
+            <template v-for="tab in wideInlineTabs" :key="tab">
               <DockTabButton
-                v-else
-                :tab="entry.tab"
+                :tab="tab"
                 variant="wide"
-                :active="leftTab === entry.tab && !leftCollapsed"
-                :suppress-badge="leftTab === entry.tab"
-                @click="handleWideDockTabClick(entry.tab)"
+                :active="leftTab === tab && !leftCollapsed"
+                :suppress-badge="leftTab === tab"
+                @click="handleWideDockTabClick(tab)"
               />
             </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
-            <HostAppTabButton
-              v-if="wideSingleDirectEntry?.app"
-              :tab="wideSingleDirectEntry.tab"
-              :title="wideSingleDirectEntry.app.name"
-              :icon="wideSingleDirectEntry.app.icon"
-              variant="wide"
-              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
-              :bad="hostAppBadReason(wideSingleDirectEntry.app)"
-              @click="handleHostAppTabClick(wideSingleDirectEntry.app.id)"
-            />
             <DockTabButton
-              v-else-if="wideSingleDirectEntry"
-              :tab="wideSingleDirectEntry.tab"
+              v-if="wideSingleDirectTab"
+              :tab="wideSingleDirectTab"
               variant="wide"
-              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
-              :suppress-badge="leftTab === wideSingleDirectEntry.tab"
-              @click="handleWideDockTabClick(wideSingleDirectEntry.tab)"
+              :active="leftTab === wideSingleDirectTab && !leftCollapsed"
+              :suppress-badge="leftTab === wideSingleDirectTab"
+              @click="handleWideDockTabClick(wideSingleDirectTab)"
             />
             <!-- Overflow button (popup has >1 items). Gated on the layout too:
                  both docks stay mounted, and a hidden duplicate would make
@@ -724,42 +703,21 @@
                  inline; it never reorders them. Host apps are part of the same
                  list now, so they get promoted into the overflow menu instead
                  of overflowing the bar. -->
-            <template v-for="entry in inlineOverflowEntries" :key="entry.tab">
-              <HostAppTabButton
-                v-if="entry.app"
-                :tab="entry.tab"
-                :title="entry.app.name"
-                :icon="entry.app.icon"
-                variant="inline"
-                :active="activeTab === entry.tab"
-                :bad="hostAppBadReason(entry.app)"
-                @click="activateDockTab(entry.tab)"
-              />
+            <template v-for="tab in inlineOverflowTabs" :key="tab">
               <DockTabButton
-                v-else
-                :tab="entry.tab"
+                :tab="tab"
                 variant="inline"
-                :active="activeTab === entry.tab"
-                @click="activateDockTab(entry.tab)"
+                :active="activeTab === tab"
+                @click="activateDockTab(tab)"
               />
             </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
-            <HostAppTabButton
-              v-if="singleDirectEntry?.app"
-              :tab="singleDirectEntry.tab"
-              :title="singleDirectEntry.app.name"
-              :icon="singleDirectEntry.app.icon"
-              variant="inline"
-              :active="activeTab === singleDirectEntry.tab"
-              :bad="hostAppBadReason(singleDirectEntry.app)"
-              @click="activateDockTab(singleDirectEntry.tab)"
-            />
             <DockTabButton
-              v-else-if="singleDirectEntry"
-              :tab="singleDirectEntry.tab"
+              v-if="singleDirectTab"
+              :tab="singleDirectTab"
               variant="inline"
-              :active="activeTab === singleDirectEntry.tab"
-              @click="activateDockTab(singleDirectEntry.tab)"
+              :active="activeTab === singleDirectTab"
+              @click="activateDockTab(singleDirectTab)"
             />
             <!-- Overflow button (popup has >1 items). Same layout gate as the
                  wide rail: only the visible dock may own a
@@ -788,25 +746,14 @@
       <Transition name="dock-popup">
         <div v-if="overflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--stack" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
           <div class="dock-overflow-popup-body">
-            <template v-for="entry in popupOverflowEntries" :key="entry.tab">
-              <HostAppTabButton
-                v-if="entry.app"
-                :tab="entry.tab"
-                :title="entry.app.name"
-                :icon="entry.app.icon"
-                variant="popup"
-                :active="activeTab === entry.tab"
-                :bad="hostAppBadReason(entry.app)"
-                @click="handleOverflowSelect(entry.tab)"
-              />
-              <DockTabButton
-                v-else
-                :tab="entry.tab"
-                variant="popup"
-                :active="activeTab === entry.tab"
-                @click="handleOverflowSelect(entry.tab)"
-              />
-            </template>
+            <DockTabButton
+              v-for="tab in popupOverflowTabs"
+              :key="tab"
+              :tab="tab"
+              variant="popup"
+              :active="activeTab === tab"
+              @click="handleOverflowSelect(tab)"
+            />
           </div>
         </div>
       </Transition>
@@ -818,25 +765,14 @@
     <Teleport to="body">
       <Transition name="dock-popup">
         <div v-if="wideOverflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--side" :style="wideOverflowPopupStyle" @keydown.escape="wideOverflowMenuOpen = false">
-          <template v-for="entry in widePopupEntries" :key="entry.tab">
-            <HostAppTabButton
-              v-if="entry.app"
-              :tab="entry.tab"
-              :title="entry.app.name"
-              :icon="entry.app.icon"
-              variant="popup"
-              :active="leftTab === entry.tab"
-              :bad="hostAppBadReason(entry.app)"
-              @click="handleWideOverflowSelect(entry)"
-            />
-            <DockTabButton
-              v-else
-              :tab="entry.tab"
-              variant="popup"
-              :active="leftTab === entry.tab"
-              @click="handleWideOverflowSelect(entry)"
-            />
-          </template>
+          <DockTabButton
+            v-for="tab in widePopupTabs"
+            :key="tab"
+            :tab="tab"
+            variant="popup"
+            :active="leftTab === tab"
+            @click="handleWideOverflowSelect(tab)"
+          />
         </div>
       </Transition>
     </Teleport>
@@ -885,7 +821,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -1081,8 +1017,6 @@ import {
   isDockPluginAvailable,
   isExternalDockSurface,
   resolveDockBadge,
-  resolveDockIcon,
-  resolveDockTitle,
   runDockOnClick,
   shouldLeaveUnavailableDockTab,
 } from './composables/dockPluginRuntime'
@@ -1092,7 +1026,7 @@ import type {
   DockPanelHostExtras as DockPanelHostExtrasContext,
 } from './composables/dockPluginTypes'
 import DockTabButton from './components/dock/DockTabButton.vue'
-import HostAppTabButton from './components/dock/HostAppTabButton.vue'
+import { resolveDockEntry } from './composables/dockEntries'
 import HostAppFrame from './components/dock/HostAppFrame.vue'
 import {
   hostAppIdFromTabId,
@@ -1615,16 +1549,17 @@ const leftPanelActive = computed(() => (isWideScreen.value ? leftTab.value : act
  */
 const panelTitleBar = computed<{ title: string; icon?: Component; image?: string }>(() => {
   const tab = leftTab.value
-  const app = hostAppByTabId(tab)
-  if (app) {
-    // 应用没配图片图标时退回 Boxes —— 和它自己面板头里的兜底是同一个字形，
-    // 否则宽屏下标题栏是空的（面板头里的那副本已被全局规则隐藏）。
-    return { title: app.name, image: app.icon || undefined, icon: app.icon ? undefined : Boxes }
+  const entry = resolveDockEntry(tab)
+  if (entry) {
+    return {
+      title: entry.title ?? (entry.titleKey ? t(entry.titleKey) : ''),
+      image: entry.image,
+      // 没配图片图标时用条目自己的 lucide 图标（应用是 Boxes）—— 和它自己面板头
+      // 里的兜底是同一个字形，否则宽屏下标题栏是空的。
+      icon: entry.image ? undefined : (entry.icon ?? FolderOpen),
+    }
   }
-  return {
-    title: dockTabTitle(tab),
-    icon: resolveDockIcon(tab) ?? dockTabIcon(tab) ?? FolderOpen,
-  }
+  return { title: dockTabTitle(tab), icon: FolderOpen }
 })
 const panelIsActive = (tabId: string) =>
   isWideScreen.value ? leftTab.value === tabId : activeTab.value === tabId
@@ -1635,8 +1570,9 @@ const panelIsActive = (tabId: string) =>
 const currentPanelTab = computed(() => (isWideScreen.value ? leftTab.value : activeTab.value))
 
 // ── 运行期应用（internal/apphost 托管）──
-// 它们是数据：用户在数据目录里放一个清单就多一个。与编译期页签共用左栏，
-// 但不属于插件注册表，所以不参与预设、排序、开关那一套。
+// 它们是数据：用户在数据目录里放一个清单就多一个。与编译期页签共用左栏、共用
+// 排序和开关（功能编排里一行一个），但不属于插件注册表——来源不同，所以预设
+// 不碰它们（见 useDockPlugins 的 withAppsKept）。
 const { apps: hostApps, broken: brokenHostApps } = useHostApps()
 
 /**
@@ -1660,32 +1596,15 @@ const dockHostAppEntries = computed<HostApp[]>(() =>
 )
 
 /**
- * 按左栏条目 id 找回应用（不是应用条目时返回 undefined）。
+ * 按左栏条目 id 找回**当前真的挂在左栏上**的应用（已按用户收起过滤）。
  *
- * 溢出菜单里现在混着编译期页签和运行期应用，渲染时要按 id 决定用哪个组件。
+ * 只用于导航守卫与项目面板还原：收起的应用不该被程序化跳转重新打开。左栏按钮
+ * 与标题栏的外观走 `resolveDockEntry`（不按收起过滤，收起的应用在应用中心里
+ * 仍然可见）。
  */
-function hostAppByTabId(tab: string): HostApp | undefined {
+function dockHostAppByTabId(tab: string): HostApp | undefined {
   const appId = hostAppIdFromTabId(tab)
   return appId ? dockHostAppEntries.value.find((a) => a.id === appId) : undefined
-}
-
-/**
- * 这个应用现在打不开的原因；能打开就是空串。
- *
- * 三种情况要区分：清单坏了（装的问题）、进程起不来（应用的问题）、只是没启动
- * （正常，点一下就起）。**没启动不算"坏"**——否则每次打开面板都看到一排感叹号。
- */
-function hostAppBadReason(app: HostApp): string {
-  if (app.broken) return app.broken
-  if (app.kind === 'hosted' && app.runtime.state === 'failed') {
-    return app.runtime.lastError || 'failed to start'
-  }
-  return ''
-}
-
-/** 点左栏应用入口：复用页签切换，两条路径一个行为。 */
-function handleHostAppTabClick(appId: string): void {
-  switchTab(hostAppTabId(appId))
 }
 
 /**
@@ -1877,7 +1796,7 @@ function applyPanelTab(tab: string) {
   // 宽屏下运行期应用（`app:<id>`）不是编译期页签，resolvePanelTab 只认后者，
   // 所以在进入 switchLeftTab 之前就承认它们：应用清单已加载完（调用方保证），
   // 并且这个应用真的还挂在左栏上。
-  if (isWideScreen.value && (isDockTabId(tab) || hostAppByTabId(tab))) switchLeftTab(tab)
+  if (isWideScreen.value && (isDockTabId(tab) || dockHostAppByTabId(tab))) switchLeftTab(tab)
   else switchTab(tab)
 }
 
@@ -1885,8 +1804,8 @@ function applyProjectPanel(root: string) {
   const remembered = loadProjectPanel(root)
   // 记住的是运行期应用时直接还原它：resolvePanelTab 只认编译期页签，对它一律
   // 回落 browse，而下面会把结果写回记录——重开项目就再也回不到该应用。应用已被
-  // 删/被收起（hostAppByTabId 已按收起过滤）才走回落。
-  const resolved = hostAppByTabId(remembered ?? '')
+  // 删/被收起（dockHostAppByTabId 已按收起过滤）才走回落。
+  const resolved = dockHostAppByTabId(remembered ?? '')
     ? (remembered as string)
     : resolvePanelTab(
         remembered,
@@ -4620,18 +4539,6 @@ const {
   { primaryCount: 1 },
 )
 
-// 溢出集合里混着编译期页签和运行期应用。渲染时按 tab id 查一下有没有对应的
-// 应用：有就用 HostAppTabButton（图标/标题来自清单），没有就用 DockTabButton。
-const inlineOverflowEntries = computed(() =>
-  inlineOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
-)
-const popupOverflowEntries = computed(() =>
-  popupOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
-)
-const singleDirectEntry = computed(() =>
-  singleDirectTab.value ? { tab: singleDirectTab.value, app: hostAppByTabId(singleDirectTab.value) } : null,
-)
-
 // Wide-screen vertical dock overflow — the SAME measured split as the bottom
 // dock, on the other axis. The rail measures its own height and only promotes
 // as many entries as fit; the rest move into a flyout menu. Before this the
@@ -4651,18 +4558,6 @@ const {
   // No pinned entry: the vertical rail has no chat button, so every tab takes
   // part in the measured split.
   { direction: 'vertical', primaryCount: 0 },
-)
-
-const wideInlineEntries = computed(() =>
-  wideInlineTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
-)
-const widePopupEntries = computed(() =>
-  widePopupTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
-)
-const wideSingleDirectEntry = computed(() =>
-  wideSingleDirectTab.value
-    ? { tab: wideSingleDirectTab.value, app: hostAppByTabId(wideSingleDirectTab.value) }
-    : null,
 )
 
 // The flyout keeps its own state: both docks stay mounted (v-show), and one
@@ -4692,7 +4587,7 @@ const wideOverflowPopupStyle = computed<CSSProperties>(() => {
 const wideOverflowButtonIcon = computed(() => {
   // If the active tab is in the popup, show its icon on the overflow button.
   if (widePopupTabs.value.includes(leftTab.value)) {
-    return dockTabIcon(leftTab.value) ?? MoreHorizontal
+    return resolveDockEntry(leftTab.value)?.icon ?? dockTabIcon(leftTab.value) ?? MoreHorizontal
   }
   return MoreHorizontal
 })
@@ -4716,14 +4611,14 @@ function toggleWideOverflowMenu() {
   wideOverflowMenuOpen.value = !wideOverflowMenuOpen.value
 }
 
-function handleWideOverflowSelect(entry: { tab: string; app?: HostApp }) {
+function handleWideOverflowSelect(tab: string) {
   wideOverflowMenuOpen.value = false
   // Already on this tab: the menu was the whole point of the click.
-  if (leftTab.value === entry.tab) return
-  // Same activation as the inline buttons: runtime apps go through the app
-  // switch, plugin tabs through the wide-dock click (collapse/expand aware).
-  if (entry.app) handleHostAppTabClick(entry.app.id)
-  else handleWideDockTabClick(entry.tab)
+  if (leftTab.value === tab) return
+  // Same activation as the inline buttons (collapse/expand aware). Apps and
+  // plugin tabs share one path — `handleWideDockTabClick` → `activateDockTab`
+  // → `switchTab`, which accepts both ids.
+  handleWideDockTabClick(tab)
 }
 
 // Close the flyout when layout changes (resize promotes/demotes items).
@@ -4792,11 +4687,11 @@ watch([() => localConfig.uiScale], () => {
  * tab is currently active.
  */
 function dockTabTitle(tab: string) {
-  // Runtime title first (Forge names the bound service); otherwise the static
-  // manifest title.
-  const runtimeTitle = resolveDockTitle(tab)
-  if (runtimeTitle) return runtimeTitle
-  const key = dockTabTitleKey(tab)
+  // 条目解析器同时认插件和已安装应用：应用的名字来自它自己的清单，以前这里只问
+  // 插件注册表，应用在溢出按钮的提示里是空的。
+  const entry = resolveDockEntry(tab)
+  if (entry?.title) return entry.title
+  const key = entry?.titleKey ?? dockTabTitleKey(tab)
   return key ? t(key) : ''
 }
 
@@ -5250,9 +5145,12 @@ const overflowPopupStyle = computed<CSSProperties>(() => {
 })
 
 const overflowButtonIcon = computed(() => {
-  // If active tab is in the popup, show its icon on the overflow button
+  // If active tab is in the popup, show its icon on the overflow button.
+  // Through the shared entry resolver: an app without a custom icon gets Boxes
+  // like its own button (one with an image icon falls back to MoreHorizontal —
+  // this button only draws lucide glyphs).
   if (popupOverflowTabs.value.includes(activeTab.value)) {
-    return dockTabIcon(activeTab.value) ?? MoreHorizontal
+    return resolveDockEntry(activeTab.value)?.icon ?? dockTabIcon(activeTab.value) ?? MoreHorizontal
   }
   return MoreHorizontal
 })
