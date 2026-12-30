@@ -106,6 +106,10 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		DeviceID   string            `json:"deviceId"`
 		Serial     *model.SerialSpec `json:"serial"`
 		LocalPort  int               `json:"localPort"`
+		// Source is "auto" only for mappings the client creates on the user's
+		// behalf (the localhost-link click handler, the browser prompt).
+		// Absent/anything else is "manual", which is never reclaimed.
+		Source string `json:"source"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -132,6 +136,7 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		DeviceID:   req.DeviceID,
 		Serial:     req.Serial,
 		LocalPort:  req.LocalPort,
+		Source:     req.Source,
 	})
 	if err != nil {
 		writeMappingError(w, r, err, req.Direction, req.Protocol)

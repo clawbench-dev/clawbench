@@ -13384,6 +13384,9 @@ paths:
         - `active`：正向表示服务端探测目标可连；反向表示服务端是否已绑定 `127.0.0.1:{localPort}`
           （桥接器映射由服务端自己的监听器驱动，本机反向映射由隧道认领驱动）。
         - `enabled`：用户可控的启停。
+        - `source`：`manual`（用户创建，常驻直到删除）或 `auto`（自动补建：聊天里点
+          localhost 链接、内置浏览器本机地址横幅点「建立映射」；空闲 30 分钟后由服务端
+          回收并广播 `port_mapping_reclaimed` 事件）。
 
       responses:
         "200":
@@ -13393,8 +13396,12 @@ paths:
       summary: 新增端口映射
       operationId: proxyPortsCreate
       description: |
-        请求体：`{port, host, name, protocol, direction, targetKind?, deviceId?, serial?, localPort?}`。
+        请求体：`{port, host, name, protocol, direction, targetKind?, deviceId?, serial?, localPort?, source?}`。
         - `direction`：`forward`（默认）或 `reverse`；非法值按 `forward` 处理。
+        - `source`：`manual`（默认）或 `auto`；非法值按 `manual` 处理。`auto` 表示由客户端
+          替用户自动补建的映射（聊天里点 localhost 链接、内置浏览器本机地址横幅点「建立
+          映射」），空闲 30 分钟且没有活动连接时由服务端回收；`manual` 常驻，只能由用户
+          删除。手动注册同一条会把已有的 auto 条目升为 manual。
         - `localPort`（可选，>0）：指定监听端口，只对新注册生效；被占用（或对反向映射越出
           `allowed_ports`、命中保留端口、无法绑定）时直接报错而不是自动改分配。留空则自动分配。
         - `protocol`：`tcp`（默认）/ `serial`；旧的 `http` / `https` / `ssh` 及任何未知值
@@ -13423,6 +13430,8 @@ paths:
         请求体：`{localPort, port, host, name, protocol, direction, targetKind?, deviceId?, serial?}`。
         `localPort` 是不可变键；正向映射在目标端口变化时可能重新分配 `localPort`，
         反向映射的 `localPort`（服务器绑定端口）保持不变。桥接器映射的监听器会按新目标重启。
+        `source` 不在更新范围内：任何一次更新（改端口、名字、主机都算）都会把该条映射升为
+        `manual`（常驻，不再被空闲回收）——用户编辑过它，就是想要它留下来。
         桥接器设备的能力位要求同新增（不满足 400 `ConnectionDeviceLacksCapability` /
         404 `ConnectionDeviceNotFound`）。
       responses:
