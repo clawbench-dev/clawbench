@@ -288,7 +288,10 @@ func TestServeSessionResume_ProjectPathOverride(t *testing.T) {
 	require.NoError(t, err)
 
 	// Exact project_path → restored, even though the cookie is env.ProjectDir.
-	body := `{"session_id": "` + sessionID + `", "project_path": "` + otherDir + `"}`
+	// Built with json.Marshal: a Windows path carries backslashes, and pasting
+	// one into a JSON string literal makes the body invalid (400 before the
+	// handler ever sees the override).
+	body := resumeBody(t, sessionID, otherDir)
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/session/resume", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withProjectCookie(req, env.ProjectDir)
@@ -306,7 +309,7 @@ func TestServeSessionResume_ProjectPathOverride(t *testing.T) {
 	// row stays archived.
 	_, err = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET archived = 1 WHERE id = ?", sessionID)
 	require.NoError(t, err)
-	body = `{"session_id": "` + sessionID + `", "project_path": "` + env.ProjectDir + `"}`
+	body = resumeBody(t, sessionID, env.ProjectDir)
 	req = httptest.NewRequest(http.MethodPost, "/api/ai/session/resume", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withProjectCookie(req, env.ProjectDir)
@@ -1873,4 +1876,16 @@ func newACPConnForHandlerTest(agent *model.Agent, clawbenchSID string) *ai.ACPCo
 // stringPtr returns a pointer to the given string.
 func stringPtr(s string) *string {
 	return &s
+}
+
+// resumeBody renders a resume request body; json.Marshal escapes the
+// backslashes a Windows project path contains.
+func resumeBody(t *testing.T, sessionID, projectPath string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{
+		"session_id":   sessionID,
+		"project_path": projectPath,
+	})
+	require.NoError(t, err)
+	return string(b)
 }
