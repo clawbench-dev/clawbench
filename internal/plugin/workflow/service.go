@@ -994,6 +994,9 @@ func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo
 	if row == nil || row.SessionID == "" {
 		return nil, errRunError("该节点还没有可用的会话，无法重新生成交接卡", nodeID)
 	}
+	if latest, lerr := latestNodeWithSession(runID, nodeID); lerr == nil && latest != nil && latest.ID != row.ID {
+		return nil, errRunError("只能对最新一次失败重新生成交接卡", nodeID)
+	}
 	if !nodeSessionAlive(row.SessionID) ||
 		(store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID)) {
 		// 会话不可续时引擎会退回完整任务书重跑整步，可能重复有副作用的工具步骤；
@@ -1026,8 +1029,41 @@ func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo
 	for _, edge := range idx.out[nodeID] {
 		delete(state.Verdicts, edge.ID)
 	}
-	appendManual(run, nodeID, detail)
+	// 覆盖写入：Manual 之前可能留着用户回答 / 上游变化说明，不能当成解析原因。
+	state.Manual[nodeID] = detail
 	markResume(run, nodeID, "handoff_repair")
+
+	// 下游若已经跑过（成功 / 失败）或被跳过，这一步重新交出交接卡后要让它们
+	// 重新执行一遍，拿到新的上游产出；清掉它们的出边判定，并标进这一波重跑。
+	state.RerunWave = map[string]bool{nodeID: true}
+	seen := map[string]bool{}
+	frontier := make([]string, 0, len(idx.out[nodeID]))
+	for _, edge := range idx.out[nodeID] {
+		if !idx.isCycleEdge(edge) {
+			frontier = append(frontier, edge.To)
+		}
+	}
+	for len(frontier) > 0 {
+		id := frontier[0]
+		frontier = frontier[1:]
+		if seen[id] || id == nodeID {
+			continue
+		}
+		seen[id] = true
+		state.RerunWave[id] = true
+		state.NodeStatuses[id] = NodePending
+		for _, edge := range idx.out[id] {
+			delete(state.Verdicts, edge.ID)
+		}
+		state.Rerun[id] = true
+		delete(state.Resume, id)
+		delete(state.Manual, id)
+		for _, edge := range idx.out[id] {
+			if !idx.isCycleEdge(edge) {
+				frontier = append(frontier, edge.To)
+			}
+		}
+	}
 
 	// 运行从失败拉回运行中（状态条件更新当闸门）：抢不到说明状态已被别人改走。
 	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunFailed}, RunRunning,

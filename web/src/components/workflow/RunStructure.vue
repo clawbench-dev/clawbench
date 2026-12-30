@@ -607,12 +607,18 @@ function linkText(link: TimelineLink): string {
 }
 
 /** 这一步是不是「交接卡解析失败」、且整条运行正停在这个失败上：可重新生成交接卡。 */
+function isLatestRowOfNode(row: Row): boolean {
+  const same = rows.value.filter((r) => r.nodeId === row.nodeId)
+  return same.length === 0 || same[same.length - 1].key === row.key
+}
+
 function canRetryHandoff(row: Row): boolean {
   return (
     row.status === 'failed' &&
     row.failureKind === 'handoff_parse' &&
     props.run.status === 'failed' &&
-    !props.run.unattended
+    !props.run.unattended &&
+    isLatestRowOfNode(row)
   )
 }
 

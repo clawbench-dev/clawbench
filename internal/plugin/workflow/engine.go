@@ -246,6 +246,11 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 	// 这次启动是「新的一次执行」还是「接回同一次执行」：由续跑标记决定（回答
 	// 提问 / 重启后继续 = 同一次；循环回边、自动重试 = 新的一次）。
 	d := e.decideLaunch(state, nodeID)
+	fatalResume := d.fatalResume
+	if fatalResume != "" {
+		// 修复回合的会话已经不可续：不能退回完整任务书重跑整步，直接判失败。
+		d = launchDecision{}
+	}
 
 	var row *RunNode
 	if d.row != nil {
@@ -285,6 +290,21 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 			}()
 			return
 		}
+	}
+
+	if fatalResume != "" {
+		out := nodeOutcome{Status: NodeFailed, Error: "交接卡解析失败：" + fatalResume, FailureKind: FailureKindHandoffParse}
+		if _, werr := writeBackNode(row.ID, row.ExecSeq, out.Status, out.Output, out.Error, out.FailureKind, 0); werr != nil {
+			slog.Warn("workflow: write fatal handoff repair failed", "node_row", row.ID, "err", werr)
+		}
+		row.Status = out.Status
+		row.Error = out.Error
+		row.FailureKind = out.FailureKind
+		e.running[nodeID] = row
+		go func() {
+			e.jobs <- nodeJob{n: n, iter: iter, row: row, finished: true, out: out}
+		}()
+		return
 	}
 
 	prompt, perr := e.nodePromptFor(run, n, state, d)
@@ -1062,6 +1082,9 @@ type launchDecision struct {
 	resumeReason string
 	// row 是续跑时复用的那条节点记录（nil = 新开一条）。
 	row *RunNode
+	// fatalResume 非空表示这一轮必须接回原会话但接不上：不能退回完整任务书，
+	// 直接把节点判失败（修复交接卡回合用）。
+	fatalResume string
 }
 
 // decideLaunch 判定这次启动是「接回同一次执行」还是「新的一次执行」。
@@ -1076,10 +1099,16 @@ func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	}
 	row, err := latestNodeWithSession(e.runID, nodeID)
 	if err != nil || row == nil || row.SessionID == "" || !nodeSessionAlive(row.SessionID) {
+		if reason == "handoff_repair" {
+			return launchDecision{fatalResume: "节点会话已不可续，无法只补交交接卡"}
+		}
 		return launchDecision{}
 	}
 	if store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID) {
-		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
+		// 后端会话已经没了：模型手里没有任务书，必须重发完整版（修复回合除外）。
+		if reason == "handoff_repair" {
+			return launchDecision{fatalResume: "节点会话已不可续，无法只补交交接卡"}
+		}
 		return launchDecision{}
 	}
 	if reason == "rerun" || reason == "handoff_repair" {

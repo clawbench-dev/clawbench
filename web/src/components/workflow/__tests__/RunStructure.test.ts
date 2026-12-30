@@ -459,4 +459,20 @@ describe('RunStructure handoff parse failure', () => {
     parseFailure.unattended = true
     expect(mount(RunStructure, { props: { run: parseFailure } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
   })
+
+  it('shows the retry entry only on the latest failed execution of a node', () => {
+    const run = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
+    run.nodes[0].failureKind = 'handoff_parse'
+    run.nodes[0].error = '交接卡解析失败：旧'
+    run.nodes.push({
+      ...run.nodes[0],
+      id: 'exec-2',
+      execSeq: 1,
+      error: '交接卡解析失败：新',
+    })
+    const wrapper = mount(RunStructure, { props: { run } })
+    const buttons = wrapper.findAll('[data-action="workflow-retry-handoff"]')
+    expect(buttons.length).toBe(1)
+    expect(buttons[0].element.closest('[data-exec-id]')?.getAttribute('data-exec-id')).toBe('exec-2')
+  })
 })

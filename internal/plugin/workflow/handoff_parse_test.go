@@ -151,6 +151,7 @@ func TestRetryHandoff_ReusesSessionAndContinues(t *testing.T) {
 	run.State.Rounds = map[string]int{"a": 0, "b": 0}
 	run.State.Verdicts = map[string]bool{"ea": false}
 	run.State.Counted = map[string]bool{"a": true, "b": true}
+	run.State.Manual = map[string]string{"a": "旧的人工回答"}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
@@ -191,6 +192,7 @@ func TestRetryHandoff_ReusesSessionAndContinues(t *testing.T) {
 	require.Equal(t, "node_a", aRows[1].SessionID, "复用失败那一步的节点会话")
 	require.Empty(t, aRows[1].FailureKind)
 	require.Contains(t, aRows[1].InputPrompt, "解析失败原因：缺少 handoff 内容")
+	require.NotContains(t, aRows[1].InputPrompt, "旧的人工回答", "修复原因覆盖旧内容，不把旧回答当解析原因")
 	require.Contains(t, aRows[1].InputPrompt, "不要重复执行已经做过的工具步骤")
 }
 
@@ -283,4 +285,130 @@ func TestRoute_RetryHandoffRejectsOtherFailures(t *testing.T) {
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+run.ID+"/nodes/a/nope", project, nil))
 	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// 下游已经跑过（成功 / 失败）时，重新生成交接卡后下游也要重跑，不能停在旧结果。
+func TestRetryHandoff_ResetsSettledDownstream(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+
+	g := agentGraph("a", "b")
+	run := &Run{
+		ID: "r_retry_settled", WorkflowID: "wf", WorkflowName: "重试已跑下游", Snapshot: g,
+		Status: RunFailed, Error: "「a」失败", SessionID: "sess_retry_settled",
+		TotalNodes: 2, ProjectID: 0, ProjectPath: project,
+	}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeFailed, "b": NodeSucceeded}
+	run.State.Rounds = map[string]int{"a": 0, "b": 0}
+	run.State.Verdicts = map[string]bool{"ea": true}
+	run.State.Counted = map[string]bool{"a": true, "b": true}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, Status: NodeFailed, SessionID: "node_a", Error: "交接卡解析失败：x",
+		FailureKind: FailureKindHandoffParse, StartedAt: now(), FinishedAt: now(),
+	}))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "b", NodeName: "b", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, Status: NodeSucceeded, SessionID: "node_b", Output: "旧产出", StartedAt: now(), FinishedAt: now(),
+	}))
+	_, err := writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', ?)`,
+		"node_a", fakeAIBackendName, "ext-node_a",
+	)
+	require.NoError(t, err)
+
+	_, err = RetryHandoff(run.ID, "a", "")
+	require.NoError(t, err)
+	done := waitRunSettled(t, run.ID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Equal(t, NodeSucceeded, done.State.NodeStatuses["b"])
+	rows, err := listRunNodes(run.ID)
+	require.NoError(t, err)
+	var bRows []*RunNode
+	for _, r := range rows {
+		if r.NodeID == "b" {
+			bRows = append(bRows, r)
+		}
+	}
+	require.Len(t, bRows, 2, "下游 b 应重新跑出一条新记录")
+	require.Equal(t, NodeSucceeded, bRows[1].Status)
+}
+
+// 只能对最新一次失败重新生成交接卡，旧失败行拒绝。
+func TestRetryHandoff_RejectsStaleExecution(t *testing.T) {
+	useWorkflowRunDB(t)
+	project := newProjectDir(t)
+	run := &Run{ID: "r_retry_stale", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunFailed, SessionID: "sess_stale", TotalNodes: 1, ProjectPath: project}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeFailed}
+	require.NoError(t, insertRun(run))
+	oldRow := &RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, ExecSeq: 0, Status: NodeFailed, SessionID: "node_a", Error: "交接卡解析失败：旧",
+		FailureKind: FailureKindHandoffParse, StartedAt: now(), FinishedAt: now(),
+	}
+	require.NoError(t, insertRunNode(oldRow))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, ExecSeq: 1, Status: NodeFailed, SessionID: "node_a", Error: "交接卡解析失败：新",
+		FailureKind: FailureKindHandoffParse, StartedAt: now(), FinishedAt: now(),
+	}))
+	_, err := writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', ?)`,
+		"node_a", fakeAIBackendName, "ext-node_a",
+	)
+	require.NoError(t, err)
+	_, err = RetryHandoff(run.ID, "a", oldRow.ID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "最新一次")
+}
+
+// 修复回合启动时发现会话不可续：不能退回完整任务书重跑整步，直接判失败。
+func TestEngine_HandoffRepairFailsWhenSessionGone(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+
+	run := &Run{ID: "r_repair_gone", WorkflowID: "wf", WorkflowName: "会话丢了", Snapshot: agentGraph("a"), Status: RunRunning, SessionID: "sess_repair_gone", TotalNodes: 1}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePending}
+	run.State.Rounds = map[string]int{"a": 0}
+	run.State.Resume = map[string]string{"a": "handoff_repair"}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, Status: NodeFailed, SessionID: "gone_session", Error: "交接卡解析失败：x",
+		FailureKind: FailureKindHandoffParse,
+	}))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunFailed, res.status)
+	require.Empty(t, exec.called(), "会话不可续时不能重新执行整步")
+	row, err := latestRunNode(run.ID, "a", 0)
+	require.NoError(t, err)
+	require.Contains(t, row.Error, "交接卡解析失败：节点会话已不可续")
+}
+
+// 修复回合模型仍没写卡：保持交接卡解析失败，不再等用户回答。
+func TestHandoff_RepairTurnStillMissingCardFails(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerNoHandoffBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-nh", Name: "不写卡", Backend: noHandoffBackendName})
+	project := newProjectDir(t)
+
+	run := &Run{ID: "r_repair_missing", WorkflowID: "wf", WorkflowName: "补卡", Snapshot: agentGraph("a").normalized(), Status: RunRunning, SessionID: "sess_repair_missing"}
+	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_repair_missing")
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-nh", Prompt: "补卡", TimeoutSec: 60},
+		ProjectPath: project, RunSessionID: "sess_repair_missing", WorkflowName: "补卡",
+		Interactive: true, HandoffRepair: true,
+	})
+	require.Equal(t, NodeFailed, out.Status)
+	require.Equal(t, FailureKindHandoffParse, out.FailureKind)
+	require.Contains(t, out.Error, "重新生成后仍没有写出交接卡")
 }
