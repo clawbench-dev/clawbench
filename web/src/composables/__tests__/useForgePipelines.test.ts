@@ -73,6 +73,23 @@ describe('useForgePipelines', () => {
     expect(p.pipelines.value).toHaveLength(1)
   })
 
+  it('clears the old rows when the filter changes', async () => {
+    mockFetchForgePipelines.mockResolvedValueOnce({ pipelines: [run(1)], hasMore: false, nextPage: 2, binding })
+    const p = useForgePipelines(() => '/proj')
+    await p.load()
+    expect(p.pipelines.value).toHaveLength(1)
+
+    let release: ((v: unknown) => void) | null = null
+    mockFetchForgePipelines.mockImplementation(() => new Promise(r => { release = r as (v: unknown) => void }))
+    p.setFilter('failure')
+    await Promise.resolve()
+    expect(p.pipelines.value).toHaveLength(0)
+    release!({ pipelines: [run(2)], hasMore: false, nextPage: 2, binding })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(p.pipelines.value).toHaveLength(1)
+  })
+
   it('sends no status param for the "all" filter', async () => {
     mockFetchForgePipelines.mockResolvedValue({ pipelines: [], hasMore: false, nextPage: 2, binding })
     const p = useForgePipelines(() => '/proj')

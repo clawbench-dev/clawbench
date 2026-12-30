@@ -61,7 +61,7 @@
       </div>
     </div>
 
-    <div v-if="detail.loading.value" class="forge-loading forge-loading--skeleton">
+    <div v-if="detail.loading.value && !detail.item.value" class="forge-loading forge-loading--skeleton">
       <PanelSkeleton variant="text" :rows="10" :label="t('forge.loading')" />
     </div>
 

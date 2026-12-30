@@ -148,7 +148,7 @@ export interface UseGitHistoryViewReturn {
   retryLoadMore: () => Promise<void>
   onSearch: (q: string) => Promise<void>
   onRefresh: () => Promise<void>
-  loadCommitFiles: (sha: string) => Promise<void>
+  loadCommitFiles: (sha: string, inPlace?: boolean) => Promise<void>
   loadDiff: () => Promise<void>
   loadWorkingTreeFiles: (opts?: { inPlace?: boolean }) => Promise<void>
   onFilesRefresh: () => void
@@ -640,14 +640,28 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
 
   // ─── Diff loading ────────────────────────────────────────────────────────
 
-  async function loadCommitFiles(sha: string): Promise<void> {
-    filesLoading.value = true
-    files.value = []
-    mergeGroups.value = []
+  let commitFilesSeq = 0
+
+  async function loadCommitFiles(sha: string, inPlace = false): Promise<void> {
+    const seq = ++commitFilesSeq
+    // 刷新同一个提交（inPlace）时保留已有文件列表，等新数据到了直接替换；
+    // 打开另一个提交是换内容，旧列表不属于它，照旧清掉并显示骨架屏。
+    filesLoading.value = !inPlace
+    filesRefreshing.value = inPlace
+    if (!inPlace) {
+      files.value = []
+      mergeGroups.value = []
+    }
     try {
       const resp = await gitFetch(withRepo(`/api/git/commit-files?sha=${encodeURIComponent(sha)}`))
-      if (!resp.ok) { files.value = []; return }
+      if (seq !== commitFilesSeq) return
+      if (!resp.ok) {
+        // 原地刷新失败保留旧列表（刷新失败不该把已有内容变成「没有改动」）。
+        if (!inPlace) files.value = []
+        return
+      }
       const data = await resp.json()
+      if (seq !== commitFilesSeq) return
       if (data && data.merge === true && Array.isArray(data.groups)) {
         mergeGroups.value = data.groups
         files.value = []
@@ -659,10 +673,16 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
         mergeGroups.value = []
       }
     } catch {
-      files.value = []
-      mergeGroups.value = []
+      if (seq !== commitFilesSeq) return
+      if (!inPlace) {
+        files.value = []
+        mergeGroups.value = []
+      }
     } finally {
-      filesLoading.value = false
+      if (seq === commitFilesSeq) {
+        filesLoading.value = false
+        filesRefreshing.value = false
+      }
     }
   }
 
@@ -744,7 +764,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     if (isWorkingTree.value) {
       loadWorkingTreeFiles({ inPlace: true })
     } else {
-      loadCommitFiles(selectedSHA.value as string).catch(() => {})
+      loadCommitFiles(selectedSHA.value as string, true).catch(() => {})
     }
   }
 

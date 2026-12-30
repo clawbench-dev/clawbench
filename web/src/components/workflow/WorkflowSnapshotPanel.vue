@@ -14,7 +14,7 @@
       </button>
     </div>
     <div class="wf-snap-panel-body">
-      <PanelSkeleton v-if="loading" variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
+      <PanelSkeleton v-if="loading && snapshots.length === 0" variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
       <div v-else-if="error" class="wf-snap-error">{{ t('workflow.snapshot.loadFailed') }}</div>
       <EmptyState
         v-else-if="snapshots.length === 0"

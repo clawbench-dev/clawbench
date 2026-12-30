@@ -80,6 +80,23 @@ describe('useForgeItems state filter', () => {
     expect(lastState()).toBe('open')
   })
 
+  it('clears the old rows when the filter changes (content change, not refresh)', async () => {
+    mockFetchForgeItems.mockResolvedValueOnce(page({ items: [{ number: 1, title: 'issue row', type: 'issue', state: 'open', unread: false }] as any }))
+    const items = useForgeItems(() => '/proj')
+    await items.load()
+    expect(items.items.value).toHaveLength(1)
+
+    // Switch to PRs with the response held open: the issue row must not stay
+    // on screen under the PR tab.
+    let release: ((v: unknown) => void) | null = null
+    mockFetchForgeItems.mockImplementation(() => new Promise(r => { release = r as (v: unknown) => void }))
+    items.setType('pr')
+    await Promise.resolve()
+    expect(items.items.value).toHaveLength(0)
+    release!(page())
+    await Promise.resolve()
+  })
+
   it('keeps a non-merged filter when switching tabs', async () => {
     // Only the impossible filter is reset; a valid one must survive the switch
     // or the user's selection would be silently discarded.

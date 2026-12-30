@@ -35,17 +35,12 @@
       <!-- Error banner -->
       <div v-if="error" class="stats-error">{{ errorText }}</div>
 
-      <!-- First load / range switch: skeleton instead of a lone spinner. The
-           range chips above stay live (that is what the user just changed), so
-           the placeholder must sit exactly where the numbers will appear —
-           otherwise the panel reads as frozen while the query runs.
-
-           `!rawLoaded` is kept alongside the delayed flag: during the first
-           load there is a window (before the delay elapses) where neither is
-           true, and falling through to the not-a-repo branch would tell the
-           user their project isn't a git repository before we have looked. -->
+      <!-- First load only (no data yet): skeleton instead of a lone spinner.
+           With data already on screen (refresh / range switch) the old numbers
+           stay until the new ones land. `!rawLoaded` also keeps the panel from
+           falling through to the not-a-repo branch before the first answer. -->
       <StatsSkeleton
-        v-else-if="showSkeleton || !rawLoaded"
+        v-else-if="skeletonVisible"
         :cards="4"
         :table-rows="5"
         :chart="true"
@@ -225,7 +220,6 @@ import { useI18n } from 'vue-i18n'
 import { Clock, Gauge, Table, ChartLine, GitBranch, Code2, Plus, Minus, Scale, GitCommitHorizontal, Zap, Sigma, Coins, CircleDollarSign } from 'lucide-vue-next'
 import StatsSkeleton from '@/components/stats/StatsSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { useDelayedFlag } from '@/composables/useDelayedFlag'
 import UsageChart from '@/components/stats/UsageChart.vue'
 import { useGitCodeStats } from '@/composables/useGitCodeStats'
 import type { UsageRangeKey } from '@/composables/useUsageStats'
@@ -292,13 +286,11 @@ function clearAuthors() {
   selectedAuthors.value = []
 }
 
-// Skeleton gate: see useDelayedFlag. `loading` covers both the very first load
-// and a range switch (raw is deliberately not cleared on switch, so the panel
-// would otherwise keep the previous range's numbers under the new chips).
-const showSkeleton = useDelayedFlag(loading)
-
+// 只有首次加载（还没有任何数据）才显示骨架屏；已有数据时刷新保留旧内容，
+// 等新数据到了直接替换。
 const isGit = computed(() => raw.value?.isGit === true)
 const rawLoaded = computed(() => raw.value !== null)
+const skeletonVisible = computed(() => loading.value && !rawLoaded.value)
 const totalsPresent = computed(() => {
   const t0 = raw.value?.totals
   return !!t0 && (t0.added > 0 || t0.deleted > 0 || t0.commitCnt > 0 || t0.net !== 0)

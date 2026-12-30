@@ -763,6 +763,79 @@ describe('GitHistoryContent — files view refresh button', () => {
     expect(wrapper.find('.drilldown-header .drilldown-refresh-btn').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('keeps a commit\'s file list on screen while refreshing it in place', async () => {
+    routeGitFetch({ wt: [] })
+    const wrapper = mount(GitHistoryContent, {
+      props: { mode: 'project', active: true },
+      global: { stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/git/project-history')) {
+        return Promise.resolve({ ok: true, json: async () => ({ isGit: true, commits: [{ sha: 'c0ffee1', msg: 'first', date: '2026-01-01T00:00:00Z', author: 'a' }], hasMore: false }) })
+      }
+      if (url.startsWith('/api/git/commit-files')) {
+        return Promise.resolve({ ok: true, json: async () => [{ path: 'a.ts', type: 'M', staged: false }] })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vm.onCommitSelect({ sha: 'c0ffee1', msg: 'first' })
+    await flushPromises()
+    expect(wrapper.find('.gft-file').exists()).toBe(true)
+
+    // Hold the refresh response open: the old rows must stay (no skeleton).
+    let release: (v: unknown) => void = () => {}
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/git/commit-files')) {
+        return new Promise(resolve => {
+          release = () => resolve({ ok: true, json: async () => [{ path: 'b.ts', type: 'A', staged: false }] })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vm.onFilesRefresh()
+    await flushPromises()
+    expect(wrapper.find('.git-history-loading--skeleton').exists()).toBe(false)
+    expect(wrapper.find('.gft-file').exists()).toBe(true)
+
+    release(null)
+    await flushPromises()
+    expect(vm.files.map((f: any) => f.path)).toEqual(['b.ts'])
+    expect(wrapper.find('.git-history-loading--skeleton').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the old file list when an in-place commit refresh fails', async () => {
+    routeGitFetch({ wt: [] })
+    const wrapper = mount(GitHistoryContent, {
+      props: { mode: 'project', active: true },
+      global: { stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/git/commit-files')) {
+        return Promise.resolve({ ok: true, json: async () => [{ path: 'a.ts', type: 'M', staged: false }] })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vm.onCommitSelect({ sha: 'c0ffee1', msg: 'first' })
+    await flushPromises()
+    expect(vm.files.map((f: any) => f.path)).toEqual(['a.ts'])
+
+    mockGitFetch.mockResolvedValue({ ok: false, json: async () => ({}) })
+    vm.onFilesRefresh()
+    await flushPromises()
+
+    // A failed refresh must not turn the list into "this commit changed nothing".
+    expect(vm.files.map((f: any) => f.path)).toEqual(['a.ts'])
+    expect(wrapper.find('.git-history-empty').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })
 
 // The commit-meta panel delegates both row actions to its host, because the

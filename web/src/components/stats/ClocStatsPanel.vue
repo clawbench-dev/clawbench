@@ -14,7 +14,7 @@
         <!-- Skeleton while the first scan runs (a full directory walk, so this
              is the one stats load that is reliably slow). -->
         <StatsSkeleton
-          v-else-if="showSkeleton || !clocLoaded"
+          v-else-if="skeletonVisible"
           :cards="4"
           :table-rows="6"
           :chart="true"
@@ -127,7 +127,6 @@ import { useI18n } from 'vue-i18n'
 import { Files, FileCode2, Code2, MessageSquare, Space, FileStack } from 'lucide-vue-next'
 import StatsSkeleton from '@/components/stats/StatsSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { useDelayedFlag } from '@/composables/useDelayedFlag'
 import UsageChart from '@/components/stats/UsageChart.vue'
 import { useGitCodeStats } from '@/composables/useGitCodeStats'
 import type { ClocLanguageRow } from '@/composables/useGitCodeStats'
@@ -146,7 +145,8 @@ const clocRaw = stats.clocRaw
 const clocError = stats.clocError
 
 const clocLoaded = computed(() => clocRaw.value !== null)
-const showSkeleton = useDelayedFlag(stats.clocLoading)
+// 只有首次加载（还没有数据）才显示骨架屏；已有数据时刷新保留旧内容直到新数据到达。
+const skeletonVisible = computed(() => stats.clocLoading.value && !clocLoaded.value)
 const clocLanguages = computed<ClocLanguageRow[]>(() => clocRaw.value?.languages ?? [])
 const clocTotal = computed<ClocLanguageRow>(() => clocRaw.value?.total ?? { name: '', files: 0, code: 0, comment: 0, blank: 0 })
 

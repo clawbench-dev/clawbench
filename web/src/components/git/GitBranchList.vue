@@ -10,7 +10,7 @@
       <ChevronRight v-else :size="16" class="section-chevron" />
     </div>
     <div v-if="hideHeader || !collapsed" class="section-body">
-      <div v-if="loading" class="section-skeleton">
+      <div v-if="loading && branches.length === 0" class="section-skeleton">
         <PanelSkeleton variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
       </div>
       <div v-else-if="error" class="section-error">
