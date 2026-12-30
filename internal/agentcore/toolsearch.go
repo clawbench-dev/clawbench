@@ -95,8 +95,8 @@ func (t *toolSearchTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		return tools.Result{Text: strings.TrimRight(b.String(), "\n"), Display: fmt.Sprintf("%d tools", len(candidates))}
 	}
 
-	matches := matchDeferredTools(candidates, query, maxToolSearchResults)
-	if len(matches) == 0 {
+	all := matchDeferredTools(candidates, query, len(candidates))
+	if len(all) == 0 {
 		names := make([]string, 0, len(candidates))
 		for _, c := range candidates {
 			names = append(names, c.Name())
@@ -108,10 +108,14 @@ func (t *toolSearchTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		}
 		return tools.Result{Text: text}
 	}
+	matches := all
+	if len(matches) > maxToolSearchResults {
+		matches = matches[:maxToolSearchResults]
+	}
 
 	truncated := ""
-	if total := len(matchDeferredTools(candidates, query, len(candidates))); total > len(matches) {
-		truncated = fmt.Sprintf(" (%d of %d matches; add keywords to narrow it)", len(matches), total)
+	if len(all) > len(matches) {
+		truncated = fmt.Sprintf(" (%d of %d matches; add keywords to narrow it)", len(matches), len(all))
 	}
 
 	var b strings.Builder
