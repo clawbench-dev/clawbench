@@ -335,6 +335,7 @@ func setupTestDB(t *testing.T) *sql.DB {
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
 			enabled INTEGER NOT NULL DEFAULT 1,
+			source TEXT NOT NULL DEFAULT 'manual',
 			target_kind TEXT NOT NULL DEFAULT 'local',
 			device_id TEXT NOT NULL DEFAULT '',
 			serial_spec TEXT NOT NULL DEFAULT '',
@@ -2113,4 +2114,289 @@ func TestProxyRegistry_RegisterMapping_ExplicitLocalPort(t *testing.T) {
 	})
 	require.Error(t, err, "a server listening port outside allowed_ports must be refused")
 	require.False(t, isPortRegistered(r, 80))
+}
+
+// ---------- source (manual / auto) + idle reclamation ----------
+
+func TestProxyRegistry_RegisterPort_DefaultsToManual(t *testing.T) {
+	r := newTestRegistry(t)
+
+	_, err := r.RegisterPort(8080, "", "api", "http", "")
+	assert.NoError(t, err)
+
+	ports := r.ListPorts()
+	assert.Len(t, ports, 1)
+	assert.Equal(t, model.PortSourceManual, ports[0].Source,
+		"the plain RegisterPort is the user-initiated path and must register a manual mapping")
+}
+
+func TestProxyRegistry_RegisterMapping_Auto(t *testing.T) {
+	r := newTestRegistry(t)
+
+	_, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	ports := r.ListPorts()
+	assert.Len(t, ports, 1)
+	assert.Equal(t, model.PortSourceAuto, ports[0].Source)
+	assert.True(t, ports[0].IsAuto())
+}
+
+func TestProxyRegistry_RegisterMapping_UnknownSourceIsManual(t *testing.T) {
+	r := newTestRegistry(t)
+
+	_, err := r.RegisterMapping(MappingInput{Port: 8080, Host: "", Name: "api", Protocol: "tcp", Source: "whatever"})
+	assert.NoError(t, err)
+	assert.Equal(t, model.PortSourceManual, r.ListPorts()[0].Source,
+		"an unrecognized source must fall back to manual — the side that is never reclaimed")
+}
+
+// A manual registration of an existing auto mapping takes it over, so it stops
+// being reclaimable.
+func TestProxyRegistry_RegisterPort_ManualTakesOverAuto(t *testing.T) {
+	r := newTestRegistry(t)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, model.PortSourceAuto, r.ListPorts()[0].Source)
+
+	again, err := r.RegisterPort(5173, "", "Vite", "tcp", model.DirectionForward)
+	assert.NoError(t, err)
+	assert.Equal(t, local, again, "the same mapping must keep its local port")
+	assert.Equal(t, model.PortSourceManual, r.ListPorts()[0].Source,
+		"a manual registration must promote the auto mapping")
+}
+
+// The other direction is forbidden: an automatic registration never downgrades
+// a mapping the user created.
+func TestProxyRegistry_RegisterPort_AutoDoesNotDowngradeManual(t *testing.T) {
+	r := newTestRegistry(t)
+
+	_, err := r.RegisterPort(5173, "", "Vite", "tcp", model.DirectionForward)
+	assert.NoError(t, err)
+	assert.Equal(t, model.PortSourceManual, r.ListPorts()[0].Source)
+
+	_, err = r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, model.PortSourceManual, r.ListPorts()[0].Source,
+		"an automatic registration must never make a manual mapping reclaimable")
+}
+
+// Editing a mapping is the user taking it over, so it becomes manual.
+func TestProxyRegistry_UpdatePort_PromotesAutoToManual(t *testing.T) {
+	r := newTestRegistry(t)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	assert.NoError(t, r.UpdatePort(local, 5173, "", "Vite", "tcp", model.DirectionForward))
+	assert.Equal(t, model.PortSourceManual, r.ListPorts()[0].Source,
+		"editing an auto mapping must make it permanent")
+}
+
+// Rebind keeps the source: a client-side port conflict must not change who owns
+// the mapping.
+func TestProxyRegistry_RebindPort_KeepsSource(t *testing.T) {
+	r := newTestRegistry(t)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	assert.NoError(t, r.RebindPort(local, local+1))
+	assert.Equal(t, model.PortSourceAuto, r.ListPorts()[0].Source,
+		"a rebind is a transport detail, not a change of ownership")
+}
+
+func TestProxyRegistry_ReapIdleAutoPorts_RemovesIdleAutoMapping(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	assert.Empty(t, r.ReapIdleAutoPorts(time.Now()), "not idle yet")
+	assert.True(t, isPortRegistered(r, 5173))
+
+	reaped := r.ReapIdleAutoPorts(time.Now().Add(2 * time.Minute))
+	assert.Equal(t, []int{local}, reaped)
+	assert.False(t, isPortRegistered(r, 5173), "the idle auto mapping must be removed")
+}
+
+func TestProxyRegistry_ReapIdleAutoPorts_KeepsManualMapping(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	_, err := r.RegisterPort(5173, "", "Vite", "tcp", model.DirectionForward)
+	assert.NoError(t, err)
+
+	assert.Empty(t, r.ReapIdleAutoPorts(time.Now().Add(time.Hour)))
+	assert.True(t, isPortRegistered(r, 5173), "a manual mapping is never reclaimed")
+}
+
+// An open connection keeps an auto mapping alive no matter how old the clock is.
+func TestProxyRegistry_ReapIdleAutoPorts_KeepsAutoWithOpenConnection(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	_, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	endConn := r.BeginForwardConnection("127.0.0.1", 5173)
+	assert.Empty(t, r.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
+		"a mapping with a live connection is in use, not idle")
+
+	endConn()
+	assert.Empty(t, r.ReapIdleAutoPorts(time.Now()),
+		"closing the connection restarts the idle clock rather than reclaiming at once")
+
+	assert.Equal(t, 1, len(r.ReapIdleAutoPorts(time.Now().Add(2*time.Minute))),
+		"once the clock runs out after the last connection closed, the mapping goes")
+}
+
+// A connection to a port that was never registered (a manual `ssh -L`) must be
+// a no-op, not a crash or a phantom entry.
+func TestProxyRegistry_BeginForwardConnection_UnknownPortIsNoop(t *testing.T) {
+	r := newTestRegistry(t)
+
+	end := r.BeginForwardConnection("127.0.0.1", 65530)
+	end()
+	end() // idempotent
+	assert.Empty(t, r.ListPorts())
+}
+
+func TestProxyRegistry_ReapIdleAutoPorts_FiresReclaimedHook(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	var got []int
+	r.SetPortsReclaimedHook(func(localPorts []int) { got = localPorts })
+
+	reaped := r.ReapIdleAutoPorts(time.Now().Add(2 * time.Minute))
+	assert.Equal(t, []int{local}, reaped)
+	assert.Equal(t, []int{local}, got, "the hook tells clients which local ports were reclaimed")
+}
+
+func TestProxyRegistry_ReapIdleAutoPorts_SkipsReverseMapping(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	_, err := r.RegisterMapping(MappingInput{
+		Port: 3000, Host: "", Name: "reverse", Protocol: "tcp",
+		Direction: model.DirectionReverse, Source: model.PortSourceAuto,
+	})
+	assert.NoError(t, err)
+
+	assert.Empty(t, r.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
+		"a reverse mapping is owned by the client's tunnel session, never reaped")
+}
+
+// An auto mapping survives a restart as auto (the source column round-trips),
+// and a restored auto mapping gets a fresh idle window instead of being reaped
+// on the first round.
+func TestProxyRegistry_AutoSourcePersistsAcrossRestart(t *testing.T) {
+	testDB := setupTestDB(t)
+	cleanup := store.SetDBForTest(testDB, testDB)
+	defer cleanup()
+
+	r := NewProxyRegistry(0)
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	require.NoError(t, err)
+	r.Stop()
+
+	var source string
+	require.NoError(t, testDB.QueryRow(
+		"SELECT source FROM forwarded_ports WHERE local_port = ?", local).Scan(&source))
+	assert.Equal(t, model.PortSourceAuto, source)
+
+	restored := NewProxyRegistry(0)
+	defer restored.Stop()
+	ports := restored.ListPorts()
+	require.Len(t, ports, 1)
+	assert.Equal(t, model.PortSourceAuto, ports[0].Source, "source must survive the DB round-trip")
+	assert.True(t, ports[0].IsAuto())
+
+	restored.SetIdleTimeoutForTest(time.Minute)
+	assert.Empty(t, restored.ReapIdleAutoPorts(time.Now()),
+		"a restored auto mapping starts with a full idle window")
+}
+
+// A manual registration that takes over an auto mapping writes the whole row,
+// so the takeover survives a restart too.
+func TestProxyRegistry_ManualTakeoverPersists(t *testing.T) {
+	testDB := setupTestDB(t)
+	cleanup := store.SetDBForTest(testDB, testDB)
+	defer cleanup()
+
+	r := NewProxyRegistry(0)
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	require.NoError(t, err)
+
+	_, err = r.RegisterPort(5173, "", "Vite", "tcp", model.DirectionForward)
+	require.NoError(t, err)
+	r.Stop()
+
+	var source string
+	require.NoError(t, testDB.QueryRow(
+		"SELECT source FROM forwarded_ports WHERE local_port = ?", local).Scan(&source))
+	assert.Equal(t, model.PortSourceManual, source,
+		"a manual takeover must be persisted, not only flipped in memory")
+}
+
+// Editing a mapping that moves its local port carries the usage clock along:
+// an open connection stays counted, so the mapping is not reaped under it.
+func TestProxyRegistry_UpdatePort_MovesActivityClock(t *testing.T) {
+	r := newTestRegistry(t)
+	r.SetIdleTimeoutForTest(time.Minute)
+
+	local, err := r.RegisterMapping(MappingInput{
+		Port: 5173, Host: "", Name: "浏览器页签", Protocol: "tcp",
+		Direction: model.DirectionForward, Source: model.PortSourceAuto,
+	})
+	require.NoError(t, err)
+
+	endConn := r.BeginForwardConnection("127.0.0.1", 5173)
+	// Retarget to another port: the local port changes (5173 → 5174), and the
+	// mapping becomes manual anyway; the clock must follow the new key.
+	require.NoError(t, r.UpdatePort(local, 5174, "", "Vite", "tcp", model.DirectionForward))
+
+	r.mu.RLock()
+	_, oldHas := r.activity[local]
+	_, newHas := r.activity[local+1]
+	r.mu.RUnlock()
+	assert.False(t, oldHas, "the old key must not keep an activity entry")
+	assert.True(t, newHas, "the usage clock must move to the new key")
+	endConn()
 }

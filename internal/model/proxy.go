@@ -38,11 +38,40 @@ type ForwardedPort struct {
 	Serial     *SerialSpec `json:"serial,omitempty"`
 	Active     bool        `json:"active"`  // Whether the mapping is currently live
 	Enabled    bool        `json:"enabled"` // User-controlled enable/disable; disabled stops forwarding
+	// Source records who created the mapping. Manual ("manual", the default)
+	// mappings stay until the user deletes them; auto ones (created on the
+	// user's behalf when a localhost link in chat is clicked, or when the
+	// built-in browser is told to open a server-local URL) are reclaimed once
+	// they go idle. See ReapIdleAutoPorts in internal/portregistry.
+	Source string `json:"source"`
 	// DetectedProtocol is what the target actually speaks on the wire
 	// ("http" / "https" / "ssh"), filled in from a probe for display only.
 	// Empty when the mapping is serial, was never probed, or the probe did not
 	// recognize the answer (then the UI just shows it as plain TCP).
 	DetectedProtocol string `json:"detectedProtocol,omitempty"`
+}
+
+// Port mapping origins. Source is a one-way ladder: a manual registration may
+// take over an auto entry (the user now wants it for good), but an automatic
+// one never downgrades a mapping the user created or edited.
+const (
+	PortSourceManual = "manual"
+	PortSourceAuto   = "auto"
+)
+
+// NormalizePortSource maps any input to a valid source, defaulting to
+// "manual" — the conservative side, since manual mappings are never reclaimed.
+func NormalizePortSource(source string) string {
+	if source == PortSourceAuto {
+		return PortSourceAuto
+	}
+	return PortSourceManual
+}
+
+// IsAuto reports whether this mapping was created automatically and may be
+// reclaimed once idle.
+func (p *ForwardedPort) IsAuto() bool {
+	return p.Source == PortSourceAuto
 }
 
 // IsBridge reports whether the far end of this mapping is a bridge device.

@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS forwarded_ports (
 	protocol TEXT NOT NULL DEFAULT 'http',
 	direction TEXT NOT NULL DEFAULT 'forward',
 	enabled INTEGER NOT NULL DEFAULT 1,
+	source TEXT NOT NULL DEFAULT 'manual',
 	target_kind TEXT NOT NULL DEFAULT 'local',
 	device_id TEXT NOT NULL DEFAULT '',
 	serial_spec TEXT NOT NULL DEFAULT '',

@@ -973,6 +973,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			name TEXT NOT NULL DEFAULT '',
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
+			source TEXT NOT NULL DEFAULT 'manual',
 			target_kind TEXT NOT NULL DEFAULT 'local',
 			device_id TEXT NOT NULL DEFAULT '',
 			serial_spec TEXT NOT NULL DEFAULT '',
@@ -4129,6 +4130,10 @@ func ensureForwardedPortMappingColumns() error {
 		{"local_port", "ALTER TABLE forwarded_ports ADD COLUMN local_port INTEGER", "UPDATE forwarded_ports SET local_port = port WHERE local_port IS NULL"},
 		{"enabled", "ALTER TABLE forwarded_ports ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", ""},
 		{"direction", "ALTER TABLE forwarded_ports ADD COLUMN direction TEXT NOT NULL DEFAULT 'forward'", ""},
+		// source (manual / auto): idle auto-created mappings get reclaimed. Existing
+		// rows are user-created mappings, so they default to manual — the side
+		// that is never reclaimed.
+		{"source", "ALTER TABLE forwarded_ports ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'", ""},
 		{"target_kind", "ALTER TABLE forwarded_ports ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local'", ""},
 		{"device_id", "ALTER TABLE forwarded_ports ADD COLUMN device_id TEXT NOT NULL DEFAULT ''", ""},
 		{"serial_spec", "ALTER TABLE forwarded_ports ADD COLUMN serial_spec TEXT NOT NULL DEFAULT ''", ""},
