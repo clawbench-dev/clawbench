@@ -84,12 +84,10 @@ export function openBlockLandscape(wrapper: Element, trigger: HTMLElement | null
   }
 
   if (!wrapper.querySelector('table, pre, iframe.html-preview-frame')) return false
-  // NOTE (known limitation): an html-preview figure's iframe is cloned too, so
-  // the clone has a NEW contentWindow — the height postMessage listener (matched
-  // by contentWindow) no longer reaches it. The clone keeps the inline height
-  // the original had, so it looks right as long as the snippet had already
-  // reported its height; a frame still at the 320px default stays 320px in the
-  // fullscreen overlay.
+  // An html-preview figure's iframe is cloned too and becomes a fresh document
+  // with its own contentWindow. Inside the overlay the preview fills the
+  // available height by CSS (`height: auto !important`), so its inline reported
+  // height no longer decides the size there (see css/code-block-header.css).
 
   const isCode = wrapper.classList.contains('code-block-wrapper') || wrapper.classList.contains('html-preview-figure')
   const clone = wrapper.cloneNode(true) as HTMLElement
@@ -121,11 +119,17 @@ export function closeBlockLandscape(): void {
  * button is hidden at that size anyway. `pointer: coarse` is the discriminator
  * (see usePlatformDetect): a touch laptop reporting a fine pointer keeps its
  * upright block.
+ *
+ * An inline HTML preview never rotates: it follows the device's current
+ * orientation (portrait stays portrait, landscape stays landscape). Unlike a
+ * table or a code block, the snippet was designed for the frame it is shown in.
  */
 export function shouldRotateBlockLandscape(input: {
   isTouchPrimary: boolean
   width: number
   height: number
+  isHtmlPreview?: boolean
 }): boolean {
+  if (input.isHtmlPreview) return false
   return input.isTouchPrimary && input.height > input.width
 }
