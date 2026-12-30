@@ -72,6 +72,10 @@
 .dock-btn img.dock-app-icon {
     width: calc(16 * var(--dp));
     height: calc(16 * var(--dp));
+    /* 应用图标未必是正方形：等比缩进盒子里，别被拉伸；圆角与 lucide 图标观感一致。 */
+    object-fit: contain;
+    display: block;
+    border-radius: 3px;
 }
 
 .wide-dock .dock-btn img.dock-app-icon {
@@ -83,6 +87,26 @@
 .dock-overflow-item img.dock-app-icon {
     width: calc(16 * var(--dp));
     height: calc(16 * var(--dp));
+    object-fit: contain;
+    display: block;
+    border-radius: 3px;
+}
+
+/* 打不开的条目（应用清单坏了 / 进程起不来）的红色标记。
+   .dock-badge 本身是「正在进行」的强调色圆点（会议 / 分享），坏掉是错误态，
+   用红色区分；pointer-events 打开，悬停才能看到原因。 */
+.dock-badge.app-badge-bad {
+    background: var(--color-red, #dc2626);
+    animation: none;
+    pointer-events: auto;
+    cursor: help;
+}
+
+.dock-overflow-item .app-badge-bad-text {
+    margin-left: auto;
+    color: var(--color-red, #dc2626);
+    font-weight: var(--font-weight-bold);
+    cursor: help;
 }
 
 .dock-btn.disabled {
