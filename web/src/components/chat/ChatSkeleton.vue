@@ -50,7 +50,9 @@ const rows = [
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-  padding: var(--space-2) 0;
+  /* 左右留白对齐真实消息：消息气泡里的正文离边 --space-6（msg-card 的横向
+     padding），骨架屏之前没有留白，灰条直接贴在面板边上。 */
+  padding: var(--space-2) var(--space-6);
 }
 
 .chat-skeleton-row {

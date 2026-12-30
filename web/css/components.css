@@ -407,6 +407,8 @@
     justify-content: flex-start;
     min-width: 0;
     padding: var(--space-4) 0;
+    /* 列表行（.forge-row）左右内边距 --space-6（12dp），骨架默认只有 8dp。 */
+    --panel-skeleton-inset: calc(12 * var(--dp));
 }
 
 /* The drill-down skeleton previews the body's paragraph lines, so it has to sit

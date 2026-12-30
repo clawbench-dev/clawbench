@@ -131,6 +131,22 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('.messages-stub').exists()).toBe(false)
   })
 
+  // 运行详情还没到时概览页用骨架屏占位，不再只显示一行「正在读取运行…」；
+  // 读取失败那条文案保留在骨架之后的分支里。
+  it('previews the overview with a skeleton while the run detail is loading', async () => {
+    let resolveRun: (v: unknown) => void = () => {}
+    mockGetRunBySession.mockReturnValue(new Promise((r) => { resolveRun = r }))
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    expect(wrapper.find('.wf-run-loading .panel-skeleton').exists()).toBe(true)
+    expect(wrapper.find('.wf-run-overview-empty').exists()).toBe(false)
+    resolveRun({ id: 'run-1' })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.wf-run-loading').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('renders the chat slot once a node is selected', () => {
     const wrapper = mountPanel({
       enabled: true,

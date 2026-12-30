@@ -192,5 +192,10 @@ watch(() => props.currentSessionId, async (id) => {
   font-size: var(--font-size-xs);
   color: var(--text-muted, #8a93a3);
 }
-.global-session-skeleton { padding: var(--space-2) calc(12 * var(--dp)); }
+.global-session-skeleton {
+  padding: var(--space-2) 0;
+  /* 真实行（.session-item）左内边距 --space-6（12dp）；之前骨架外层又加了
+     12dp 再叠骨架自带 8dp，比真实行多缩进 8dp。 */
+  --panel-skeleton-inset: calc(12 * var(--dp));
+}
 </style>
