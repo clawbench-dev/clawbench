@@ -53,11 +53,14 @@
         :show-line-numbers="showLineNumbers"
         :copied="copied"
         :is-path-copied="isPathCopied"
+        :encoding="effectiveEncoding"
+        :detected-encoding="detectedEncoding"
         @toggle-render-view="toggleRenderView"
         @toggle-inspect="htmlInspectActive = !htmlInspectActive"
         @toggle-search="toggleSearch"
         @toggle-word-wrap="toggleWordWrap"
         @toggle-line-numbers="toggleLineNumbers"
+        @set-encoding="setEncoding"
         @refresh="preview.refresh()"
         @quote="handleQuoteToChat"
         @copy="handleCopy"
@@ -322,12 +325,15 @@
         :show-line-numbers="showLineNumbers"
         :copied="copied"
         :is-path-copied="isPathCopied"
+        :encoding="effectiveEncoding"
+        :detected-encoding="detectedEncoding"
         :on-row-pointer-down="onDragPointerDown"
         @toggle-render-view="toggleRenderView"
         @toggle-inspect="htmlInspectActive = !htmlInspectActive"
         @toggle-search="toggleSearch"
         @toggle-word-wrap="toggleWordWrap"
         @toggle-line-numbers="toggleLineNumbers"
+        @set-encoding="setEncoding"
         @refresh="preview.refresh()"
         @quote="handleQuoteToChat"
         @copy="handleCopy"
@@ -719,6 +725,16 @@ const showTextTools = computed(() =>
   && !isExcalidrawView.value
   && !isDrawioView.value
 )
+
+// ── Text encoding ──────────────────────────────────────────────────────────
+// The composable owns the pick and the detected charset; the toolbar only
+// displays them and emits the choice back.
+const effectiveEncoding = computed(() => props.preview.effectiveEncoding?.value ?? 'auto')
+const detectedEncoding = computed(() => props.preview.detectedEncoding?.value ?? '')
+
+function setEncoding(encoding: string): void {
+  props.preview.setEncoding?.(encoding)
+}
 
 /** Code-slice notices ("large file", "truncated window") describe the line
  *  slice. A table / spec / diagram shows its whole document, so they would be

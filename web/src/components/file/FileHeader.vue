@@ -36,6 +36,19 @@
       <ExternalBadge v-if="isExternalFile" kind="file" class="file-header-external" />
     </div>
 
+    <!-- Text encoding picker: a labelled selector sits outside the icon bar
+         (design guide: the bar holds icon buttons only). Shown only when there
+         is text to decode. -->
+    <FileEncodingSelect
+      v-if="hasTextContent && !isUntitled"
+      class="file-header-encoding"
+      :encoding="encoding"
+      :detected-encoding="detectedEncoding"
+      :disabled="editing"
+      :disabled-reason="t('file.codePreview.encodingEditingDisabled')"
+      @change="(enc) => $emit('setEncoding', enc)"
+    />
+
     <!-- Region 2: Toolbar (ResizeObserver target) -->
     <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu" v-tip>
       <!-- Refresh button — first in the toolbar, and the last to collapse.
@@ -228,6 +241,7 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import FileEncodingSelect from '@/components/file/FileEncodingSelect.vue'
 import { useI18n } from 'vue-i18n'
 import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch, Languages} from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
@@ -271,8 +285,12 @@ const props = defineProps({
     canTranslate: Boolean,
     /** A translation is in flight. */
     translateBusy: Boolean,
+    /** Encoding to request ("auto" or a canonical label). */
+    encoding: { type: String, default: 'auto' },
+    /** Charset the server decoded the content with. */
+    detectedEncoding: { type: String, default: '' },
 })
-const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate'])
+const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate', 'setEncoding'])
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()
@@ -740,6 +758,21 @@ function handleFileNameDragEnd() {
 }
 .file-path-hint.copied {
     color: #22c55e;
+}
+
+/* Encoding picker sits beside the icon bar, on the same row. */
+.file-header-encoding {
+    flex-shrink: 0;
+    margin-right: var(--space-1);
+}
+
+/* Narrow screens: keep only the type icon so the file name keeps its room
+   (the chosen charset is still in the tooltip). */
+@media (max-width: 640px) {
+    .file-header-encoding :deep(.file-encoding-label),
+    .file-header-encoding :deep(.menu-select-caret) {
+        display: none;
+    }
 }
 
 /* Region 2: Toolbar — takes remaining space, shrinks to trigger overflow */

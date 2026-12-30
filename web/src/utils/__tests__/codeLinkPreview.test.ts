@@ -611,6 +611,14 @@ describe('codeLinkPreview utils', () => {
     it('omits the window when none is given', () => {
       expect(buildPreviewUrl('src/a.ts', null)).toBe('/api/fs/file/src%2Fa.ts')
     })
+
+    it('appends an explicit encoding and omits auto', () => {
+      expect(buildPreviewUrl('src/a.ts', null, 'GBK')).toBe('/api/fs/file/src%2Fa.ts?encoding=GBK')
+      expect(buildPreviewUrl('src/a.ts', null, 'auto')).toBe('/api/fs/file/src%2Fa.ts')
+      expect(buildPreviewUrl('src/a.ts', null, null)).toBe('/api/fs/file/src%2Fa.ts')
+      expect(buildPreviewUrl('/etc/hosts', { start: 1, end: 2 }, 'GBK'))
+        .toBe('/api/fs/file?target=%2Fetc%2Fhosts&lineStart=1&lineEnd=2&encoding=GBK')
+    })
   })
 
   describe('placeNearAnchor & clampCardPosition', () => {
@@ -720,6 +728,13 @@ describe('codeLinkPreview utils', () => {
     it('builds canonical keys', () => {
       expect(cache.buildKey('/root/dir', 'src/file.ts')).toBe('/root/dir::src/file.ts')
       expect(cache.buildKey('C:\\root', 'src\\file.ts')).toBe('C:/root::src/file.ts')
+    })
+
+    it('separates cache entries by encoding, but auto keeps the plain key', () => {
+      expect(cache.buildKey('/root', 'a.txt', null, 'GBK')).toBe('/root::a.txt::enc=GBK')
+      expect(cache.buildKey('/root', 'a.txt', null, 'auto')).toBe('/root::a.txt')
+      expect(cache.buildKey('/root', 'a.txt', { start: 1, end: 2 }, 'GBK'))
+        .toBe('/root::a.txt::1-2::enc=GBK')
     })
 
     it('sets and gets cached items within TTL', () => {

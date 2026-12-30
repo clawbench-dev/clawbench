@@ -149,12 +149,21 @@ describe('FileDetailsDrawer — detailItems', () => {
     expect(wrapper.text()).toContain('17')
   })
 
-  it('always includes encoding row', () => {
+  it('shows the encoding the server decoded with', () => {
     const wrapper = mountDrawer({
-      file: { name: 'foo.ts', path: 'src/foo.ts' },
+      file: { name: 'foo.ts', path: 'src/foo.ts', encoding: 'GBK' },
       open: true,
     })
-    expect(wrapper.text()).toContain('UTF-8')
+    expect(wrapper.text()).toContain('GBK')
+  })
+
+  it('shows a dash when no encoding was reported (binary / media)', () => {
+    const wrapper = mountDrawer({
+      file: { name: 'photo.png', path: 'src/photo.png' },
+      open: true,
+    })
+    expect(wrapper.text()).toContain('—')
+    expect(wrapper.text()).not.toContain('UTF-8')
   })
 })
 

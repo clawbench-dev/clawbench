@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview'
 import { previewCache } from '@/utils/codeLinkPreview'
 import { _setPlatformForTest, _resetPlatformForTest } from '@/composables/usePlatformDetect'
+import { setEncodingProjectRoot, reloadEncodingPreferences, setPreferredEncoding } from '@/utils/fileEncoding'
 
 const { reactiveStore, reactiveLocalConfig } = await vi.hoisted(async () => {
   const { reactive } = await import('vue')
@@ -121,6 +122,75 @@ describe('useCodeLinkPreview', () => {
     gate.value = false
     await nextTick()
     expect(preview.visible.value).toBe(false)
+  })
+
+  describe('text encoding', () => {
+    beforeEach(() => {
+      localStorage.clear()
+      setEncodingProjectRoot('/home/user/project')
+      reloadEncodingPreferences()
+    })
+
+    it('requests the remembered encoding and exposes the detected one', async () => {
+      setPreferredEncoding('gbk.txt', 'GBK')
+      mockApiGet.mockResolvedValueOnce({
+        content: '中文内容',
+        name: 'gbk.txt',
+        path: 'gbk.txt',
+        supported: true,
+        size: 8,
+        encoding: 'GBK',
+      })
+      const preview = useCodeLinkPreview()
+      preview.showPreview({ filePath: 'gbk.txt' })
+      await vi.runAllTicks()
+      const url = mockApiGet.mock.calls[0][0] as string
+      expect(url).toContain('encoding=GBK')
+      expect(preview.effectiveEncoding.value).toBe('GBK')
+      expect(preview.detectedEncoding.value).toBe('GBK')
+    })
+
+    it('setEncoding re-fetches once with the new encoding', async () => {
+      mockApiGet.mockResolvedValue({
+        content: 'x',
+        name: 'a.txt',
+        path: 'a.txt',
+        supported: true,
+        size: 1,
+        encoding: 'UTF-8',
+      })
+      const preview = useCodeLinkPreview()
+      preview.showPreview({ filePath: 'a.txt' })
+      await vi.runAllTicks()
+      const before = mockApiGet.mock.calls.length
+
+      preview.setEncoding('GBK')
+      await vi.runAllTicks()
+      await nextTick()
+      await vi.runAllTicks()
+      const after = mockApiGet.mock.calls.length
+      expect(after - before).toBe(1)
+      expect(mockApiGet.mock.calls[after - 1][0]).toContain('encoding=GBK')
+      expect(preview.effectiveEncoding.value).toBe('GBK')
+    })
+
+    it('a new target starts from its own remembered pick, not the previous one', async () => {
+      mockApiGet.mockResolvedValue({
+        content: 'x', name: 'a.txt', path: 'a.txt', supported: true, size: 1, encoding: 'UTF-8',
+      })
+      const preview = useCodeLinkPreview()
+      preview.showPreview({ filePath: 'a.txt' })
+      await vi.runAllTicks()
+      preview.setEncoding('GBK')
+      await vi.runAllTicks()
+      await nextTick()
+      await vi.runAllTicks()
+
+      preview.showPreview({ filePath: 'b.txt' })
+      await vi.runAllTicks()
+      expect(preview.effectiveEncoding.value).toBe('auto')
+      expect(mockApiGet.mock.calls[mockApiGet.mock.calls.length - 1][0]).not.toContain('encoding=GBK')
+    })
   })
 
   it('detects media targets and short-circuits the JSON fetch', async () => {

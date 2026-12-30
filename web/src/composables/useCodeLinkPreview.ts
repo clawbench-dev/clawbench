@@ -17,6 +17,7 @@ import { appLog } from '@/utils/appLog'
 import { apiGet } from '@/utils/api'
 import { openFilePath } from '@/composables/useFilePathAnnotation'
 import { parseLineRanges } from '@/utils/lineRanges'
+import { encodingRevision, getPreferredEncoding, setPreferredEncoding } from '@/utils/fileEncoding'
 import { joinPath, isAbsolutePath } from '@/utils/path'
 import { buildDirListUrl } from '@/utils/dirList'
 import { getFileType } from '@/utils/fileType'
@@ -140,6 +141,23 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
   const target = ref<PreviewTarget | null>(null)
   const fileContent = ref<FileContentResponse | null>(null)
   const slicedCode = ref<CodeSliceResult | null>(null)
+  // ── Text encoding ──────────────────────────────────────────────────────
+  // `encodingOverride` is an explicit pick made for the CURRENT target; null
+  // falls back to the per-file remembered preference (utils/fileEncoding), and
+  // "auto" means the server detects. The server does all the decoding and
+  // reports the charset it used back in `fileContent.encoding`.
+  const encodingOverride = ref<string | null>(null)
+  const effectiveEncoding = computed<string>(() => {
+    // Read the revision so a change made elsewhere (the full-screen viewer) is
+    // picked up; the preference map itself is a plain module-level object.
+    void encodingRevision.value
+    if (encodingOverride.value) return encodingOverride.value
+    return getPreferredEncoding(target.value?.filePath)
+  })
+  /** Charset the server actually decoded the shown content with ("" = unknown). */
+  const detectedEncoding = computed(() => fileContent.value?.encoding || '')
+  /** The encoding the in-flight/last fetch was made with (guards the watcher). */
+  let lastRequestedEncoding = '' 
   const errorCode = ref<PreviewErrorCode | null>(null)
   const errorMessage = ref<string | null>(null)
   const isLargeFile = ref(false)
@@ -461,7 +479,8 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     if (!filePath) return false
 
     const projectRoot = store.state.projectRoot || ''
-    const cacheKey = previewCache.buildKey(projectRoot, filePath, next)
+    const enc = effectiveEncoding.value
+    const cacheKey = previewCache.buildKey(projectRoot, filePath, next, enc)
     const cached = previewCache.get(cacheKey)
     if (cached) {
       applyChunk(toLoadedWindow(cached))
@@ -470,7 +489,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
 
     const reqId = currentRequestId
     try {
-      const url = buildPreviewUrl(filePath, next)
+      const url = buildPreviewUrl(filePath, next, enc)
       const resp = await apiGet<FileContentResponse>(url, {
         signal: currentAbortController?.signal,
         timeoutMs: 10_000,
@@ -604,7 +623,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     const filePath = target.value?.filePath
     if (!filePath) return
     try {
-      const resp = await apiGet<FileContentResponse>(buildPreviewUrl(filePath, null), {
+      const resp = await apiGet<FileContentResponse>(buildPreviewUrl(filePath, null, effectiveEncoding.value), {
         signal: currentAbortController?.signal,
         timeoutMs: 10_000,
       })
@@ -630,6 +649,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     opts: { silent?: boolean } = {}
   ) => {
     const reqId = ++currentRequestId
+    lastRequestedEncoding = effectiveEncoding.value
     if (currentAbortController) {
       currentAbortController.abort()
     }
@@ -708,7 +728,8 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
       ?? (needsWholeFile ? null : computeFetchWindow(newTarget, fileTotalLines.value))
 
     const projectRoot = store.state.projectRoot || ''
-    const cacheKey = previewCache.buildKey(projectRoot, newTarget.filePath, win)
+    const enc = effectiveEncoding.value
+    const cacheKey = previewCache.buildKey(projectRoot, newTarget.filePath, win, enc)
 
     if (forceRefresh) {
       previewCache.delete(cacheKey)
@@ -727,7 +748,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     }
 
     try {
-      const url = buildPreviewUrl(newTarget.filePath, win)
+      const url = buildPreviewUrl(newTarget.filePath, win, enc)
       const resp = await apiGet<FileContentResponse>(url, { signal, timeoutMs: 10_000 })
       if (reqId !== currentRequestId) return
 
@@ -813,6 +834,9 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     dirLoading.value = false
     dirError.value = false
     mode.value = wasPinned && previewMode !== 'sheet' ? 'pinned' : previewMode
+    // A new target starts from its own remembered encoding (or auto); a pick
+    // made for the previous file must not carry over.
+    encodingOverride.value = null
     contextExpansion.value = 0
     extraAboveLines.value = 0
     extraBelowLines.value = 0
@@ -895,6 +919,26 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     if (!canRenderDocument.value) return
     renderMode.value = renderMode.value === 'rendered' ? 'source' : 'rendered'
   }
+
+  /**
+   * Pick the text encoding for the current file. Remembered per file, and the
+   * content is re-fetched so the new decoding shows immediately.
+   */
+  const setEncoding = (encoding: string) => {
+    const path = target.value?.filePath
+    if (!path) return
+    setPreferredEncoding(path, encoding)
+    encodingOverride.value = encoding
+  }
+
+  // The pick may also be changed elsewhere (the full-screen viewer on the other
+  // side of a wide screen). When the effective encoding moves away from the one
+  // the content was fetched with, re-fetch so the label and the text agree.
+  watch(effectiveEncoding, (enc) => {
+    if (!visible.value || !target.value) return
+    if (enc === lastRequestedEncoding) return
+    fetchPreview(target.value, true)
+  })
 
   const refresh = () => {
     if (!target.value) return
@@ -1155,6 +1199,10 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     extraBelowLines,
     placement,
     renderMode,
+    encodingOverride,
+    effectiveEncoding,
+    detectedEncoding,
+    setEncoding,
     previewKind,
     isMarkdown,
     isHtml,

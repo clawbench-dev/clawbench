@@ -93,10 +93,13 @@ async function handleUndo() {
 
   busy.value = true
   try {
+    // Undo writes the old text back; use the file's current charset so undoing
+    // does not convert a GBK file to UTF-8 either.
+    const encoding = store.state.currentFile?.encoding || ''
     const resp = await fetch('/api/file/write', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: filePath, content: oldContent }),
+      body: JSON.stringify({ path: filePath, content: oldContent, ...(encoding ? { encoding } : {}) }),
     })
     if (!resp.ok) throw new Error('write failed')
     await store.selectFile(filePath, false, false, false)
