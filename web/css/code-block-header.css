@@ -291,6 +291,18 @@
     margin: auto;
 }
 
+/* The html-preview figure is centered the same way. Two extra selectors on
+   purpose: `.markdown-body > :first-child { margin-top: 0 }` (content.css) is
+   equally specific and loaded later, so it would zero the auto top margin and
+   pin the preview to the top. And `width: 100%` keeps the frame as wide as the
+   panel — `margin: auto` on a flex item cancels the stretch, so without it the
+   frame would shrink to the iframe's 300px. */
+.block-landscape-scroll.markdown-body > .html-preview-figure {
+    flex: 0 0 auto;
+    width: 100%;
+    margin: auto;
+}
+
 /* The paperclip attaches the markdown FILE to chat. The clone has no file
    identity (no `data-file-path` ancestor), so it would be an inert button. */
 .block-landscape .table-block-header .table-block-attach-btn {
