@@ -54,6 +54,16 @@
 
 .meeting-header__spacer { flex: 1; }
 
+/* 右侧工具条：必须跟着头部一起变宽（和画布头部 `.wf-header-toolbar` 同一个坑）。
+   以前靠前面的 `.meeting-header__spacer` 占满剩余空间把它推右，工具条自己的宽度
+   只等于当前内容宽：拉窄 → ActionBar 折叠 → 内容缩到「一个按钮 + 更多」→ 再拉宽
+   它不长回去，按钮永远回不来。改为让它自己吃掉剩余宽度（align="end" 把按钮贴右），
+   并把 spacer 从头部去掉。 */
+.meeting-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* Scroll body under the header. Every meeting screen spends the shared panel
    body inset — list, detail, the two form screens and the running meeting —
    so a card sits on the same left/right edge whichever view you are on. */
