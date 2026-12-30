@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -13,8 +14,14 @@ import (
 
 // pullConfigCenterAtStartup fetches the enterprise config from the config
 // center, merges it over the local config (local-only fields protected),
-// validates the result and persists it. A failure is returned so startup can
-// refuse to continue, as designed.
+// validates the result and persists it.
+//
+// Startup only hard-depends on the config center before the first successful
+// sync: an instance that has never synced refuses to start when the center is
+// unreachable or its config is invalid. Once a version has been synced, the
+// local config.yaml already holds a known-good copy, so a startup failure is
+// logged and recorded in config_center.last_error and startup continues with
+// the local config.
 //
 // The read-merge-write runs under the shared config lock via cfgwrite.UpdateAt
 // against the config file the loader actually resolved (including the
@@ -35,9 +42,15 @@ func pullConfigCenterAtStartup(raw map[string]any, cliURL, configPath string) (m
 	if centerURL == "" {
 		return raw, nil
 	}
+	synced := previouslySynced(raw)
 	boot, err := configcenter.FetchBootstrap(context.Background(), centerURL, configcenter.DefaultTimeout)
 	if err != nil {
-		return nil, err
+		if !synced {
+			return nil, err
+		}
+		slog.Warn("config center unreachable at startup; starting with the last synced local config",
+			"url", centerURL, "err", err)
+		return recordStartupSyncFailure(configPath, raw, centerURL, err), nil
 	}
 	merged, err := cfgwrite.UpdateAt(configPath, func(current map[string]any) (bool, error) {
 		oldMeta, _ := current["config_center"].(map[string]any)
@@ -88,9 +101,54 @@ func pullConfigCenterAtStartup(raw map[string]any, cliURL, configPath string) (m
 		return write, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("保存配置中心下发的内容失败：%w", err)
+		if !synced {
+			return nil, fmt.Errorf("保存配置中心下发的内容失败：%w", err)
+		}
+		slog.Warn("config center config rejected at startup; starting with the last synced local config",
+			"url", centerURL, "err", err)
+		return recordStartupSyncFailure(configPath, raw, centerURL, err), nil
 	}
 	return merged, nil
+}
+
+// previouslySynced reports whether this instance already completed at least
+// one successful sync, meaning the local config carries the last published
+// enterprise config and no longer needs the center to be reachable at boot.
+func previouslySynced(raw map[string]any) bool {
+	if raw == nil {
+		return false
+	}
+	cc, ok := raw["config_center"].(map[string]any)
+	if !ok {
+		return false
+	}
+	return intValue(cc["last_version"]) > 0
+}
+
+// recordStartupSyncFailure stores the failure reason in config_center.last_error
+// (without touching the last good version) and returns the local config view
+// startup should continue with.
+func recordStartupSyncFailure(configPath string, fallback map[string]any, centerURL string, cause error) map[string]any {
+	updated, err := cfgwrite.UpdateAt(configPath, func(current map[string]any) (bool, error) {
+		meta, _ := current["config_center"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		oldURL, _ := meta["url"].(string)
+		oldErr, _ := meta["last_error"].(string)
+		if oldURL == centerURL && oldErr == cause.Error() {
+			return false, nil
+		}
+		meta["url"] = centerURL
+		meta["last_error"] = cause.Error()
+		current["config_center"] = meta
+		return true, nil
+	})
+	if err != nil {
+		slog.Warn("config center: failed to record startup failure", "err", err)
+		return fallback
+	}
+	return updated
 }
 
 func intValue(v any) int {

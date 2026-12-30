@@ -168,3 +168,77 @@ func TestPullConfigCenterAtStartupRejectsBadConfigAndClearsLastError(t *testing.
 		t.Fatalf("same-version startup did not clear last_error on disk:\n%s", data)
 	}
 }
+
+func TestPullConfigCenterAtStartupFallsBackAfterFirstSync(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := "port: 20000\npassword: hash\ntts:\n  engine: local\nconfig_center:\n  url: http://old-center\n  last_version: 3\n  last_sync_at: \"2026-12-29T10:00:00Z\"\n"
+	if err := os.WriteFile(cfgPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Already synced: an unreachable center no longer blocks startup; the
+	// local config is returned unchanged apart from the recorded failure.
+	raw := map[string]any{
+		"port": 20000, "password": "hash",
+		"tts":           map[string]any{"engine": "local"},
+		"config_center": map[string]any{"url": "http://old-center", "last_version": 3, "last_sync_at": "2026-12-29T10:00:00Z"},
+	}
+	merged, err := pullConfigCenterAtStartup(raw, "http://127.0.0.1:1", cfgPath)
+	if err != nil {
+		t.Fatalf("previously synced instance should start offline: %v", err)
+	}
+	if merged["port"] != 20000 || merged["password"] != "hash" {
+		t.Fatalf("local config changed on offline fallback: %+v", merged)
+	}
+	meta := merged["config_center"].(map[string]any)
+	if meta["last_version"] != 3 || meta["last_sync_at"] != "2026-12-29T10:00:00Z" {
+		t.Fatalf("last good sync metadata lost: %+v", meta)
+	}
+	if s, _ := meta["last_error"].(string); !strings.Contains(s, "连不上配置中心") {
+		t.Fatalf("last_error not recorded: %+v", meta)
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "last_error") {
+		t.Fatalf("startup failure was not persisted:\n%s", data)
+	}
+
+	// Already synced: an invalid remote config also falls back to the last
+	// good local config instead of blocking startup.
+	badCenter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 4,
+			"config":  map[string]any{"bogus_top": 1},
+		})
+	}))
+	defer badCenter.Close()
+	raw["config_center"] = map[string]any{"url": badCenter.URL, "last_version": 3, "last_sync_at": "2026-12-29T10:00:00Z"}
+	merged, err = pullConfigCenterAtStartup(raw, badCenter.URL, cfgPath)
+	if err != nil {
+		t.Fatalf("invalid remote config should fall back after first sync: %v", err)
+	}
+	meta = merged["config_center"].(map[string]any)
+	if meta["last_version"] != 3 {
+		t.Fatalf("failed sync advanced last_version: %+v", meta)
+	}
+	if s, _ := meta["last_error"].(string); s == "" {
+		t.Fatalf("invalid remote config did not record last_error: %+v", meta)
+	}
+
+	// Never synced (no last_version): an unreachable center still refuses startup.
+	freshPath := filepath.Join(model.DataDir, "config", "fresh.yaml")
+	if err := os.WriteFile(freshPath, []byte("port: 20000\npassword: hash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pullConfigCenterAtStartup(map[string]any{"port": 20000, "password": "hash"}, "http://127.0.0.1:1", freshPath); err == nil {
+		t.Fatal("expected error for never-synced instance with unreachable config center")
+	}
+}

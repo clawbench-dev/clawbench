@@ -1106,8 +1106,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	// If file doesn't exist: cfg stays zero-value, presence is nil → all defaults apply
 
-	// Enterprise config center: pull before any business initialization. A
-	// failure refuses to start (no silent fallback to a stale local config).
+	// Enterprise config center: pull before any business initialization. An
+	// instance that has never synced refuses to start on failure; one that has
+	// synced before falls back to its last local config.
 	if mergedRaw, cerr := pullConfigCenterAtStartup(rawConfigMap, cliConfigCenter, configPath); cerr != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", cerr)
 		os.Exit(1)
