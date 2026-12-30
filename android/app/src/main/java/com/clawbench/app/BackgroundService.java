@@ -3386,6 +3386,102 @@ public class BackgroundService extends Service {
     }
 
     /**
+     * 替用户建一条「自动」端口映射（浏览器里打开本机地址、用户点了横幅的
+     * 「建立映射」时用）：POST /api/proxy/ports（source=auto），拿到本机监听
+     * 端口后让本机隧道把它绑起来，再回调本机端口（0 = 失败）。
+     *
+     * 回调在主线程。**不依赖后台服务**：这里只是一次 HTTP 请求，服务没在跑时
+     * 也要能用（浏览器页面里点横幅时服务常常就是停着的）。所以起一条一次性
+     * 线程发请求，不占 networkExecutor（那条线程还要跑隧道重连）。
+     */
+    public static void createAutoPortMapping(Context context, int port, java.util.function.IntConsumer onDone) {
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Context app = context.getApplicationContext();
+        final String serverUrl = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SERVER_URL, "");
+        if (serverUrl == null || serverUrl.isEmpty()) {
+            if (onDone != null) onDone.accept(0);
+            return;
+        }
+        final String sessionCookie = sessionCookieFor(serverUrl);
+        if (sessionCookie == null) {
+            AppLog.w(TAG, "createAutoPortMapping: no session cookie, cannot register port " + port);
+            if (onDone != null) onDone.accept(0);
+            return;
+        }
+        Thread t = new Thread(() -> {
+            int localPort = 0;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("port", port);
+                body.put("host", "");
+                body.put("name", "浏览器页签");
+                body.put("protocol", "tcp");
+                body.put("direction", "forward");
+                body.put("source", "auto");
+                OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(10, TimeUnit.SECONDS);
+                if (trustAllSSLContext != null && serverUrl.startsWith("https://")) {
+                    clientBuilder.sslSocketFactory(trustAllSSLContext.getSocketFactory(), new X509TrustManager() {
+                        public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                        public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+                        public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+                    });
+                    clientBuilder.hostnameVerifier((hostname, session) -> true);
+                }
+                okhttp3.RequestBody requestBody = okhttp3.RequestBody.create(
+                        body.toString(), okhttp3.MediaType.parse("application/json; charset=utf-8"));
+                Request request = new Request.Builder()
+                        .url(serverUrl + "/api/proxy/ports")
+                        .header("Cookie", sessionCookie)
+                        .post(requestBody)
+                        .build();
+                try (Response response = clientBuilder.build().newCall(request).execute()) {
+                    if (response.isSuccessful() && response.body() != null) {
+                        JSONObject data = new JSONObject(response.body().string());
+                        localPort = data.optInt("localPort", 0);
+                    } else {
+                        AppLog.w(TAG, "createAutoPortMapping: /api/proxy/ports returned HTTP " + response.code());
+                    }
+                }
+            } catch (Exception e) {
+                AppLog.w(TAG, "createAutoPortMapping failed for port " + port, e);
+            }
+            final int bound = localPort;
+            if (bound > 0) {
+                // 注册表里有了，本机那个监听还得让隧道绑起来。
+                BackgroundService.addForwardedPort(app, bound, port, "");
+            }
+            if (onDone != null) {
+                main.post(() -> onDone.accept(bound));
+            }
+        }, "auto-port-mapping");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * 挑出会话 Cookie（"clawbench_session=..." 或 "cb<port>_clawbench_session=..."）。
+     * 与 native WS / 事件拉取用同一条口径，别把该域下其它 Cookie 一起发出去。
+     */
+    private static String sessionCookieFor(String serverUrl) {
+        String cookies = android.webkit.CookieManager.getInstance().getCookie(serverUrl);
+        if (cookies == null) return null;
+        for (String cookie : cookies.split(";")) {
+            String trimmed = cookie.trim();
+            int eqIdx = trimmed.indexOf('=');
+            if (eqIdx <= 0) continue;
+            String name = trimmed.substring(0, eqIdx);
+            if (name.equals("clawbench_session")
+                    || (name.startsWith("cb") && name.endsWith("_clawbench_session"))) {
+                return trimmed;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Initialize the trust-all SSL context for self-signed HTTPS servers.
      * Called once from MainActivity.onCreate().
      */

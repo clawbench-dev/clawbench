@@ -200,6 +200,18 @@ public class BrowserActivity extends AppCompatActivity {
     private View tunnelWaitingOverlay;
     private TextView tunnelWaitingText;
 
+    /** 本机地址提示横幅：打开 127.0.0.1 / localhost 且没有映射时出现。 */
+    private View loopbackOfferBanner;
+    private TextView loopbackOfferText;
+    /** 横幅对应的目标端口（0 = 当前没在问）。 */
+    private int loopbackOfferPort = 0;
+    /** 横幅是在哪个标签上弹出来的（切标签 / 关标签时据此收起或定位）。 */
+    private String loopbackOfferTabId = "";
+    /** 横幅对应的原始网址（确认后据此改写）。 */
+    private String loopbackOfferUrl = "";
+    /** 用户点过「不用」的端口：本次打开期间不再问。 */
+    private final java.util.Set<Integer> loopbackDeclinedPorts = new java.util.HashSet<>();
+
     /** 新标签页（空白标签时盖住网页区）：搜索框 + 常用站点 + 「继续使用此标签页」。 */
     private View newTabPage;
     private LinearLayout newTabSites;
@@ -598,6 +610,16 @@ public class BrowserActivity extends AppCompatActivity {
         btnStop = findViewById(R.id.btnStop);
         tunnelWaitingOverlay = findViewById(R.id.tunnelWaitingOverlay);
         tunnelWaitingText = findViewById(R.id.tunnelWaitingText);
+        loopbackOfferBanner = findViewById(R.id.loopbackOfferBanner);
+        loopbackOfferText = findViewById(R.id.loopbackOfferText);
+        if (loopbackOfferBanner != null) {
+            View create = findViewById(R.id.btnLoopbackOfferCreate);
+            if (create != null) create.setOnClickListener(v -> confirmLoopbackOffer());
+            View dismiss = findViewById(R.id.btnLoopbackOfferDismiss);
+            if (dismiss != null) dismiss.setOnClickListener(v -> dismissLoopbackOffer());
+            View close = findViewById(R.id.btnLoopbackOfferClose);
+            if (close != null) close.setOnClickListener(v -> dismissLoopbackOffer());
+        }
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         newTabPage = findViewById(R.id.newTabPage);
         newTabSites = findViewById(R.id.newTabSites);
@@ -929,6 +951,9 @@ public class BrowserActivity extends AppCompatActivity {
         Tab leaving = activeTab();
         if (leaving != null && !leaving.id.equals(tabId)) captureThumbnail(leaving);
         activeTabId = tabId;
+        if (!loopbackOfferTabId.isEmpty() && !loopbackOfferTabId.equals(tabId)) {
+            hideLoopbackOffer();
+        }
         for (Tab t : tabs.values()) {
             if (t.view != null) {
                 t.view.setVisibility(t.id.equals(tabId) ? View.VISIBLE : View.GONE);
@@ -942,6 +967,7 @@ public class BrowserActivity extends AppCompatActivity {
     private void closeTab(String tabId) {
         Tab tab = tabs.remove(tabId);
         if (tab == null) return;
+        if (tabId.equals(loopbackOfferTabId)) hideLoopbackOffer();
         // 记住它：菜单里「最近打开的标签页」能把它重新打开。
         pushRecentlyClosed(tab.url, tab.title, tab.favicon);
         destroyTabView(tab);
@@ -3035,17 +3061,101 @@ public class BrowserActivity extends AppCompatActivity {
     /**
      * 打开一个网址：只有「本机地址 + 这个端口有映射」才等隧道，其余直接加载。
      *
-     * 自动建映射早就删掉了，映射只由用户手动创建——所以「等隧道」的判据必须
-     * 是端口在映射表里，而不是「地址是不是 localhost」。没建映射的本机端口，
-     * 本机就是没人监听，等 30 秒再报「隧道连接失败」只会把普通的连不上说成
-     * 隧道问题，还拖住用户半分钟。
+     * 映射可能由用户手动建，也可能是聊天里点链接时自动建的；打开本机地址
+     * 而还没有映射时，先按原地址加载（默认不映射），并在页面上给一条可关闭
+     * 的横幅问用户要不要建一条。点「不用」= 本次打开期间这个端口不再问。
      */
     private void loadOrWaitForTunnel(Tab tab, String url) {
         int port = loopbackPortOf(url);
         if (port > 0 && BackgroundService.hasForwardedPort(this, port)) {
+            if (tab != null && tab.id.equals(loopbackOfferTabId)) hideLoopbackOffer();
             waitForTunnelAndLoad(tab, url, port);
-        } else {
-            loadNow(tab, url);
+            return;
+        }
+        loadNow(tab, url);
+        if (port > 0 && !loopbackDeclinedPorts.contains(port) && !isOwnServerLoopback()) {
+            showLoopbackOffer(tab, port, url);
+        } else if (tab != null && tab.id.equals(loopbackOfferTabId)) {
+            hideLoopbackOffer();
+        }
+    }
+
+    /** 服务端与这台设备同机（页面自己就是从本机地址加载的）：127.0.0.1 就是同一台机器。 */
+    private boolean isOwnServerLoopback() {
+        try {
+            String server = prefs().getString("server_url", "");
+            if (server == null || server.isEmpty()) return false;
+            String h = Uri.parse(server).getHost();
+            if (h == null) return false;
+            h = h.replace("[", "").replace("]", "");
+            return "localhost".equals(h) || "127.0.0.1".equals(h) || "::1".equals(h);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 弹本机地址提示横幅（只在当前标签上显示，切走就收起）。 */
+    private void showLoopbackOffer(Tab tab, int port, String url) {
+        if (tab == null || !tab.id.equals(activeTabId)) return;
+        loopbackOfferPort = port;
+        loopbackOfferTabId = tab.id;
+        loopbackOfferUrl = url;
+        if (loopbackOfferBanner == null) return;
+        String host;
+        try {
+            Uri u = Uri.parse(url);
+            host = (u.getHost() == null ? "" : u.getHost()) + ":" + port;
+        } catch (Exception ignored) {
+            host = ":" + port;
+        }
+        if (loopbackOfferText != null) {
+            loopbackOfferText.setText(getString(R.string.browser_loopback_offer_title, host));
+        }
+        loopbackOfferBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLoopbackOffer() {
+        loopbackOfferPort = 0;
+        loopbackOfferTabId = "";
+        loopbackOfferUrl = "";
+        if (loopbackOfferBanner != null) loopbackOfferBanner.setVisibility(View.GONE);
+    }
+
+    /** 横幅里点「建立映射」：建一条 auto 映射，地址改到本机监听端口再打开。 */
+    private void confirmLoopbackOffer() {
+        int port = loopbackOfferPort;
+        String url = loopbackOfferUrl;
+        String tabId = loopbackOfferTabId;
+        hideLoopbackOffer();
+        if (port <= 0 || url == null || url.isEmpty()) return;
+        BackgroundService.createAutoPortMapping(this, port, bound -> {
+            if (bound <= 0) return;
+            Tab tab = tabs.get(tabId);
+            if (tab == null) return;
+            String rewritten = rewriteLoopbackUrl(url, bound);
+            if (rewritten == null) return;
+            tab.url = rewritten;
+            // 映射已经建好、本机监听正在绑：直接等隧道就绪再加载，不再回头判
+            // hasForwardedPort（那时它还没写进表里，会立刻又弹一次横幅）。
+            waitForTunnelAndLoad(tab, rewritten, bound);
+        });
+    }
+
+    /** 横幅里点「不用 / 关闭」：这个端口本次打开期间不再问。 */
+    private void dismissLoopbackOffer() {
+        if (loopbackOfferPort > 0) loopbackDeclinedPorts.add(loopbackOfferPort);
+        hideLoopbackOffer();
+    }
+
+    /** 把本机地址的端口换成映射后的本机监听端口。 */
+    private static String rewriteLoopbackUrl(String url, int localPort) {
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            if (!"localhost".equals(host) && !"127.0.0.1".equals(host)) return null;
+            return u.buildUpon().encodedAuthority("localhost:" + localPort).build().toString();
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -3223,7 +3333,7 @@ public class BrowserActivity extends AppCompatActivity {
         // 面板底（bg-secondary）：顶部页签条、查找条、右上角菜单、列表抽屉、底部 Footer。
         // （工具条不再是面板底——参考图里它是页面色，和网页区同色，归到下面的 pageSurfaces。）
         int[] surfaces = {R.id.topTabStrip, R.id.findBar, R.id.menuPopup, R.id.listSheet,
-                R.id.browserFooter};
+                R.id.browserFooter, R.id.loopbackOfferBanner};
         for (int id : surfaces) {
             View v = findViewById(id);
             if (v != null) v.setBackgroundColor(p.bgSecondary);
@@ -3288,7 +3398,7 @@ public class BrowserActivity extends AppCompatActivity {
                 R.id.btnOverlayBack, R.id.btnOverlayShare, R.id.btnOverlayCopy,
                 R.id.btnOverlayEdit, R.id.btnFindPrev, R.id.btnFindNext, R.id.btnFindClose,
                 R.id.btnSheetClose, R.id.btnOverlayClear, R.id.btnNewTabSearchClear,
-                R.id.btnTabSearchClear, R.id.btnFindClear};
+                R.id.btnTabSearchClear, R.id.btnFindClear, R.id.btnLoopbackOfferClose};
         for (int id : iconBtns) {
             View v = findViewById(id);
             if (v instanceof ImageView) {
@@ -3318,6 +3428,11 @@ public class BrowserActivity extends AppCompatActivity {
             tintCompoundDrawables((TextView) close, p.error);
         }
 
+        if (loopbackOfferText != null) loopbackOfferText.setTextColor(p.textSecondary);
+        View offerDismiss = findViewById(R.id.btnLoopbackOfferDismiss);
+        if (offerDismiss instanceof TextView) ((TextView) offerDismiss).setTextColor(p.textSecondary);
+        View offerCreate = findViewById(R.id.btnLoopbackOfferCreate);
+        if (offerCreate instanceof TextView) ((TextView) offerCreate).setTextColor(p.accent);
         TextView count = findViewById(R.id.findResultCount);
         if (count != null) count.setTextColor(p.textHint);
         View retry = findViewById(R.id.btnRetry);

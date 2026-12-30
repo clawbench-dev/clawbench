@@ -208,7 +208,7 @@ public class BrowserTunnelGateTest {
                 src.contains("private int localPort"));
         assertFalse("不能再有无条件等隧道的那条重载",
                 src.contains("waitForTunnelAndLoad(tab, url)"));
-        assertEquals("地址栏回车、恢复标签、新标签打开三条入口都过同一道门",
+        assertEquals("地址栏回车、恢复标签、新标签打开三条入口都过同一道门（横幅确认后直接 waitForTunnelAndLoad，不再回头弹横幅）",
                 3, countOccurrences(src, "loadOrWaitForTunnel(tab, "));
     }
 
