@@ -1,9 +1,9 @@
 <template>
-  <!-- Text-encoding picker, shared by the quick-preview tool row and the
-       full-screen file header. Same face in both places: a type icon, the
-       charset label, and a caret. On "auto" the label shows the charset the
-       server actually detected, so the user can see what is on screen. -->
-  <span class="file-encoding-select" :class="{ 'is-compact': compact }">
+  <!-- Text-encoding picker for the file details drawer (a low-frequency
+       setting, so it lives there rather than in the preview toolbars). Plain
+       text like the other detail values, plus a small caret. On "auto" the
+       label shows the charset the server actually detected. -->
+  <span class="file-encoding-select">
     <MenuSelect
       :model-value="encoding"
       :options="options"
@@ -15,9 +15,8 @@
     >
       <template #trigger="{ open }">
         <span class="file-encoding-face">
-          <Type :size="compact ? 12 : 14" />
           <span class="file-encoding-label">{{ label }}</span>
-          <ChevronDown :size="compact ? 10 : 12" :class="{ 'is-open': open }" />
+          <ChevronDown :size="12" :class="{ 'is-open': open }" />
         </span>
       </template>
     </MenuSelect>
@@ -27,7 +26,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Type } from 'lucide-vue-next'
+import { ChevronDown } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import { ENCODING_AUTO, ENCODING_OPTIONS } from '@/utils/fileEncoding'
 
@@ -36,8 +35,6 @@ const props = withDefaults(defineProps<{
   encoding?: string
   /** Charset the server actually used ("" when unknown / binary). */
   detectedEncoding?: string
-  /** Smaller trigger for the 22px preview tool row. */
-  compact?: boolean
   /** Disabled with an explanatory tooltip (e.g. while the file is being
    *  edited: switching encoding re-reads the file and would drop the edits). */
   disabled?: boolean
@@ -45,7 +42,6 @@ const props = withDefaults(defineProps<{
 }>(), {
   encoding: ENCODING_AUTO,
   detectedEncoding: '',
-  compact: false,
   disabled: false,
   disabledReason: '',
 })
@@ -96,33 +92,37 @@ function onChange(value: string | number | (string | number)[]): void {
   flex-shrink: 0;
 }
 
+/* Plain text trigger: same font/size/colour as `.details-value` so the row
+   reads like the other detail values, with only a caret hinting it opens. */
 .file-encoding-select :deep(.menu-select) {
-  /* Borderless trigger that reads as a text control, not a form field: the
-     shared MenuSelect face is a bordered box sized for forms. */
-  height: calc(24 * var(--dp));
-  padding: 0 calc(6 * var(--dp));
-  gap: calc(4 * var(--dp));
+  height: auto;
+  padding: 0;
+  gap: calc(6 * var(--dp));
   border-color: transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-}
-
-.file-encoding-select.is-compact :deep(.menu-select) {
-  height: var(--toolbar-btn-size);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  font-family: inherit;
+  line-height: inherit;
 }
 
 @media (hover: hover) {
   .file-encoding-select :deep(.menu-select:hover) {
     border-color: transparent;
-    background: var(--bg-hover);
-    color: var(--text-primary);
+    background: transparent;
+    color: var(--accent-color);
   }
 }
 
 .file-encoding-select :deep(.menu-select:focus-visible) {
-  box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.file-encoding-select :deep(.menu-select-caret) {
+  color: var(--text-muted, #999);
 }
 
 .file-encoding-face {
@@ -133,7 +133,7 @@ function onChange(value: string | number | (string | number)[]): void {
 }
 
 .file-encoding-label {
-  max-width: calc(84 * var(--dp));
+  max-width: calc(140 * var(--dp));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

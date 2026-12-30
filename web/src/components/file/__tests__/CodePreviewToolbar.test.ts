@@ -34,63 +34,19 @@ describe('CodePreviewToolbar tool buttons', () => {
   it('runs the tools in one bar', async () => {
     const wrapper = mountToolbar()
     await nextTick()
-    const row = wrapper.find('.code-preview-meta-bar')
+    const row = wrapper.find('.code-preview-meta')
     expect(row.classes()).toContain('ab')
     // No visible labels anywhere: the bars are icon-only now.
     expect(row.findAll('.action-label, .copy-btn-label').length).toBe(0)
   })
 
-  it('shows the text encoding picker with the detected charset', async () => {
-    const wrapper = mount(CodePreviewToolbar, {
-      props: {
-        metaText: '120 lines',
-        showTextTools: true,
-        isRenderedView: false,
-        encoding: 'auto',
-        detectedEncoding: 'GBK',
-        isWordWrap: true,
-        showLineNumbers: true,
-        onRowPointerDown: () => {},
-      },
-      global: { plugins: [i18n] },
-    })
+  it('keeps the encoding picker out of the tool row (it lives in file details)', async () => {
+    const wrapper = mountToolbar()
     await nextTick()
-    expect(wrapper.find('.file-encoding-label').text()).toBe('GBK')
-  })
-
-  it('hides the encoding picker for non-text views', async () => {
-    const wrapper = mount(CodePreviewToolbar, {
-      props: {
-        metaText: '120 lines',
-        showTextTools: false,
-        isRenderedView: false,
-        onRowPointerDown: () => {},
-      },
-      global: { plugins: [i18n] },
-    })
-    await nextTick()
+    // The tool row is icon buttons only; encoding is a low-frequency setting
+    // and moved to the file details drawer.
     expect(wrapper.find('.file-encoding-select').exists()).toBe(false)
-  })
-
-  it('emits set-encoding when an encoding is picked', async () => {
-    const wrapper = mount(CodePreviewToolbar, {
-      props: {
-        metaText: '120 lines',
-        showTextTools: true,
-        isRenderedView: false,
-        encoding: 'auto',
-        detectedEncoding: 'UTF-8',
-        isWordWrap: true,
-        showLineNumbers: true,
-        onRowPointerDown: () => {},
-      },
-      global: { plugins: [i18n] },
-    })
-    await nextTick()
-    const select = wrapper.findComponent({ name: 'FileEncodingSelect' })
-    select.vm.$emit('change', 'GBK')
-    await nextTick()
-    expect(wrapper.emitted('set-encoding')?.[0]?.[0]).toBe('GBK')
+    expect(wrapper.findComponent({ name: 'FileEncodingSelect' }).exists()).toBe(false)
   })
 
   it('folds into the "more" menu instead of scrolling sideways', async () => {

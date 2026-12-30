@@ -150,7 +150,7 @@ describe('useCodeLinkPreview', () => {
       expect(preview.detectedEncoding.value).toBe('GBK')
     })
 
-    it('setEncoding re-fetches once with the new encoding', async () => {
+    it('re-fetches when the remembered encoding changes elsewhere (details drawer)', async () => {
       mockApiGet.mockResolvedValue({
         content: 'x',
         name: 'a.txt',
@@ -164,7 +164,7 @@ describe('useCodeLinkPreview', () => {
       await vi.runAllTicks()
       const before = mockApiGet.mock.calls.length
 
-      preview.setEncoding('GBK')
+      setPreferredEncoding('a.txt', 'GBK')
       await vi.runAllTicks()
       await nextTick()
       await vi.runAllTicks()
@@ -181,7 +181,7 @@ describe('useCodeLinkPreview', () => {
       const preview = useCodeLinkPreview()
       preview.showPreview({ filePath: 'a.txt' })
       await vi.runAllTicks()
-      preview.setEncoding('GBK')
+      setPreferredEncoding('a.txt', 'GBK')
       await vi.runAllTicks()
       await nextTick()
       await vi.runAllTicks()
