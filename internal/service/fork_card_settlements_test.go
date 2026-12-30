@@ -54,6 +54,79 @@ func cardBlocks(t *testing.T, content string) []model.ContentBlock {
 	return out
 }
 
+// ---------- rewind: a card cut back becomes answerable again ----------
+
+// A rewind that keeps the card's message but deletes the answer message after
+// it must drop the settlement row: otherwise the card stays "already answered"
+// (first write wins) and clicking it again returns 409 forever.
+func TestRewindSession_ClearsSettlementOfCardsAtOrAfterAnchor(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "user", "帮我选一个", nil, false, "")
+	require.NoError(t, err)
+	// The anchor IS the assistant message that carries the card; rewinding to it
+	// keeps the card block but deletes the answer message after it.
+	anchorID, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openAskCardBlock, nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "claude", sessID, "user", "答：A", nil, false, "")
+	require.NoError(t, err)
+
+	settleAskCard(t, sessID, "card-ask-1", true)
+
+	_, err = service.TruncateSessionAfterMessage(sessID, anchorID)
+	require.NoError(t, err)
+
+	got, err := cardsettle.GetCardSettlements(sessID)
+	require.NoError(t, err)
+	assert.NotContains(t, got, "card-ask-1",
+		"a settlement of a card at/after the rewind anchor must be dropped")
+
+	// The card block is still in the surviving message and is open again: the
+	// answer path must see it as answerable (no settlement, no block state).
+	msgs, err := service.GetChatHistory("/project", "claude", sessID)
+	require.NoError(t, err)
+	var found bool
+	for _, m := range msgs {
+		for _, b := range cardBlocks(t, m.Content) {
+			if b.ID == "card-ask-1" {
+				found = true
+				assert.NotEqual(t, "settled", b.CardState, "the card must be open again")
+				assert.Empty(t, b.CardAnswers)
+			}
+		}
+	}
+	require.True(t, found)
+}
+
+// A settlement of a card before the anchor (its message survives) is untouched.
+func TestRewindSession_KeepsSettlementOfCardsBeforeAnchor(t *testing.T) {
+	setupCardSettlements(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "assistant", openAskCardBlock, nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "claude", sessID, "user", "答：A", nil, false, "")
+	require.NoError(t, err)
+	anchorID, err := service.AddChatMessage("/project", "claude", sessID, "assistant",
+		`{"blocks":[{"type":"card","id":"card-ask-later","name":"ask","done":true,"channel":"message","input":{"questions":[{"id":"q1","question":"后来","options":[{"label":"是"}]}]}}]}`,
+		nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "claude", sessID, "user", "答：是", nil, false, "")
+	require.NoError(t, err)
+
+	settleAskCard(t, sessID, "card-ask-1", true)
+	settleAskCard(t, sessID, "card-ask-later", true)
+
+	_, err = service.TruncateSessionAfterMessage(sessID, anchorID)
+	require.NoError(t, err)
+
+	got, err := cardsettle.GetCardSettlements(sessID)
+	require.NoError(t, err)
+	assert.Contains(t, got, "card-ask-1", "a settlement of a card before the anchor must survive")
+	assert.NotContains(t, got, "card-ask-later")
+}
+
 // ---------- fork: the answer to a card follows the conversation ----------
 
 // A fork copies chat_tool_calls / chat_thinking / card settlements. The
