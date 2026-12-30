@@ -82,55 +82,59 @@ describe('html-preview fenced block', () => {
   })
 })
 
-// The capture path renders model HTML OUTSIDE the sandbox iframe, so it must
-// not re-open the hole: DOMPurify strips scripts/event handlers, and the
-// snippet's own <style> is scoped to the capture container (a bare
-// `body { display: none }` must not blank the app).
-describe('captureHtmlPreviewAsImage safety', () => {
-  it('sanitizes and scopes the snippet before handing it to the snapshot engine', async () => {
+// Copy-as-image re-renders the snippet in a hidden same-origin iframe at the
+// same size and clones its root into the app document with computed styles
+// inlined. That clone is OUTSIDE the sandbox, so it must not re-open the hole
+// the sandbox closes: scripts/event handlers must be stripped, and the snippet
+// must keep its styles (the image is "what you see").
+describe('captureHtmlPreviewAsImage', () => {
+  async function captureOf(srcdoc: string): Promise<HTMLElement> {
     const { captureHtmlPreviewAsImage } = await import('@/utils/htmlPreviewBlock.ts')
     const figure = document.createElement('div')
     figure.className = 'html-preview-figure'
     const iframe = document.createElement('iframe')
     iframe.className = 'html-preview-frame'
-    iframe.setAttribute('srcdoc',
-      '<!DOCTYPE html><html><head><style>body{display:none}</style></head>'
-      + '<body><img src=x onerror="window.__pwn=1"><div class="mark">hi</div></body></html>')
+    iframe.style.width = '300px'
+    iframe.style.height = '200px'
+    iframe.setAttribute('srcdoc', srcdoc)
     figure.appendChild(iframe)
     document.body.appendChild(figure)
 
     let captured: HTMLElement | null = null
     await captureHtmlPreviewAsImage(figure, (el) => { captured = el })
-
-    expect(captured).not.toBeNull()
-    // Sanitized: no event handler, no inline <style> inside the captured tree.
-    expect(captured!.querySelector('img')?.getAttribute('onerror')).toBeNull()
-    expect(captured!.querySelector('style')).toBeNull()
-    expect(captured!.textContent).toContain('hi')
-    // The host is removed after the capture settles.
-    expect(document.querySelector('.html-preview-capture')).toBeNull()
     figure.remove()
+    expect(captured).not.toBeNull()
+    // The hidden host is removed after the capture settles.
+    expect(document.querySelector('iframe[style*="-99999px"]')).toBeNull()
+    return captured!
+  }
+
+  it('strips scripts, event handlers and javascript: URLs from the captured clone', async () => {
+    const captured = await captureOf(
+      '<!DOCTYPE html><html><head><style>.mark{color:red}</style></head>'
+      + '<body><img src=x onerror="window.__pwn=1">'
+      + '<a id="j" href="javascript:window.__pwn=2">x</a>'
+      + '<script>window.__pwn=3</script><div class="mark">hi</div></body></html>')
+
+    expect(captured.querySelector('img')?.getAttribute('onerror')).toBeNull()
+    expect(captured.querySelector('a#j')?.getAttribute('href')).toBeNull()
+    expect(captured.querySelector('script')).toBeNull()
+    expect(captured.querySelector('style')).toBeNull()
+    expect(captured.textContent).toContain('hi')
   })
 
-  it('keeps the snippet stylesheet scoped to the capture container', async () => {
-    // Regression: DOMPurify drops <style>, so sanitizing before pulling the
-    // styles out lost all of the snippet's CSS and the image came out unstyled.
-    const { captureHtmlPreviewAsImage } = await import('@/utils/htmlPreviewBlock.ts')
-    const figure = document.createElement('div')
-    figure.className = 'html-preview-figure'
-    const iframe = document.createElement('iframe')
-    iframe.className = 'html-preview-frame'
-    iframe.setAttribute('srcdoc', buildHtmlPreviewSrcdoc(
+  it('inlines the snippet styles onto the clone so the image is what you see', async () => {
+    const captured = await captureOf(
       '<!DOCTYPE html><html><head><style>.card{background:#eef;border-radius:20px}</style></head>'
-      + '<body><div class="card">hi</div></body></html>'))
-    figure.appendChild(iframe)
-    document.body.appendChild(figure)
+      + '<body><div class="card">hi</div></body></html>')
 
-    let captured: HTMLElement | null = null
-    await captureHtmlPreviewAsImage(figure, (el) => { captured = el })
-
-    const styleText = captured!.parentElement?.querySelector('style')?.textContent || ''
-    expect(styleText).toContain('.html-preview-capture .card{background:#eef;border-radius:20px}')
-    figure.remove()
+    const card = captured.querySelector<HTMLElement>('.card')!
+    expect(card).not.toBeNull()
+    expect(card.style.backgroundColor).toBe('rgb(238, 238, 255)')
+    // The clone is clipped to the frame's box so the image matches what the
+    // user sees. (jsdom has no layout, so only check that a size was applied.)
+    expect(captured.style.width).toMatch(/^\d+px$/)
+    expect(captured.style.height).toMatch(/^\d+px$/)
+    expect(captured.style.overflow).toBe('hidden')
   })
 })

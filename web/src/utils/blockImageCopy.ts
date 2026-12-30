@@ -17,6 +17,14 @@ import logoDataUri from '../../../assets/logo-64.png?inline'
 /** 被截的内容种类 —— 只影响文件名的前缀。 */
 export type SnapshotKind = 'message' | 'code' | 'table'
 
+export interface CopyAsImageOptions {
+  /**
+   * 是否在底部画 ClawBench 品牌条（默认画）。html-preview 的「复制为图片」要求
+   * 所见即所得：图片就是那个预览框，多 38px 的页脚会让高度对不上。
+   */
+  footer?: boolean
+}
+
 const FILE_PREFIX: Record<SnapshotKind, string> = {
   message: 'clawbench-message',
   code: 'clawbench-code',
@@ -33,13 +41,17 @@ function snapshotFileName(kind: SnapshotKind): string {
  *
  * @returns 结果；`'failed'` 时用户已经看到错误提示。
  */
-export function copyElementAsImage(el: Element, kind: SnapshotKind): Promise<ImageClipboardResult> {
+export function copyElementAsImage(
+  el: Element,
+  kind: SnapshotKind,
+  options: CopyAsImageOptions = {},
+): Promise<ImageClipboardResult> {
   const toast = useToast()
   /** 失败原因码（超长时是 `too-large`），在下面的 catch 里记下，提示时读取。 */
   let failureCode = ''
 
   const blobPromise = captureElementToPng(el as HTMLElement, {
-    footer: {
+    footer: options.footer === false ? undefined : {
       logoDataUri,
       label: 'ClawBench',
     },
