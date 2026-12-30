@@ -324,6 +324,28 @@ export function resolveLeftTabOnEnter(currentActiveTab: string, currentLeftTab: 
   return isDockTabId(currentLeftTab) ? currentLeftTab : 'browse'
 }
 
+/**
+ * Leaving wide-screen: decide which narrow-mode tab to show.
+ *
+ * Entering wide-screen rewrites `activeTab` to the left-column tab (Q3B), so
+ * without this the user's narrow tab is lost: rotating chat → landscape → portrait
+ * landed on the file manager (leftTab's default). Restore the tab captured on
+ * entry ONLY when the left column was not switched while wide — if the user did
+ * pick another left tab, the existing rule ("narrow shows the last left tab")
+ * still applies.
+ *
+ * Returns null when nothing should change.
+ */
+export function resolveNarrowTabOnExit(
+  narrowTabOnEnter: string | null,
+  leftTabOnEnter: string | null,
+  currentLeftTab: string,
+): string | null {
+  if (!narrowTabOnEnter) return null
+  if (leftTabOnEnter !== null && currentLeftTab !== leftTabOnEnter) return null
+  return narrowTabOnEnter
+}
+
 /** Normalize + persist the split ratio (persistence owned here, not in SplitView). */
 export function setSplitRatio(ratio: number) {
   splitRatio.value = normalizeRatio(ratio)
