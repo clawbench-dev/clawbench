@@ -110,6 +110,14 @@ func TestBridgeForward_InboundStreamDialsServerSideTarget(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
+				// Drain the request before closing. A socket closed with unread
+				// bytes in its receive buffer makes the OS send RST instead of
+				// FIN (on Windows this reliably discards the "pong" that was
+				// just written), so the relay saw only credit+close and no data
+				// frame. Reading what was sent keeps the teardown a clean FIN.
+				buf := make([]byte, 64)
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				_, _ = c.Read(buf)
 				_, _ = io.WriteString(c, "pong")
 				_ = c.Close()
 			}(c)
