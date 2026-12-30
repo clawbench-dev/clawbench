@@ -541,6 +541,10 @@ type runner struct {
 	messages  []llm.Message
 	toolList  []tools.Tool
 	toolIndex map[string]tools.Tool
+	// loadedDeferred is the set of deferred tools whose declaration tool_search
+	// has already handed to the model this run; they are declared from the next
+	// round on. Per-run: a new turn starts with nothing loaded.
+	loadedDeferred map[string]bool
 	// subagentSlots holds the fan-out decision for the calls of the batch being
 	// executed, keyed by tool-call id: a positive value is the reserved ordinal
 	// (1-based), 0 is a refusal by the per-turn cap.
@@ -1375,11 +1379,72 @@ func (r *runner) buildTools() {
 	for _, t := range r.toolList {
 		r.toolIndex[t.Name()] = t
 	}
-	// Tool declarations ride every request and the provider counts them in the
-	// prompt; record their estimated cost so the local size estimate matches
-	// what the endpoint will actually see.
-	specs := make([]llm.ToolSpec, 0, len(r.toolList))
+	// Deferred tools (external MCP tools) are listed by name only until
+	// tool_search loads their declaration. tool_search itself is declared in
+	// full — it is the one tool the model must always be able to see.
+	r.loadedDeferred = make(map[string]bool)
+	if _, taken := r.toolIndex[toolSearchName]; !taken && r.hasDeferredTools() {
+		r.toolList = append(r.toolList, &toolSearchTool{r: r})
+		r.toolIndex[toolSearchName] = r.toolList[len(r.toolList)-1]
+	}
+	r.refreshToolSpecsTokens()
+}
+
+// hasDeferredTools reports whether any tool opts into deferred declaration.
+func (r *runner) hasDeferredTools() bool {
 	for _, t := range r.toolList {
+		if isDeferred(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDeferred reports whether a tool withholds its declaration until loaded.
+func isDeferred(t tools.Tool) bool {
+	d, ok := t.(tools.Deferred)
+	return ok && d.Deferred()
+}
+
+// declaredTools is the tool list whose full declaration is sent this round:
+// everything except deferred tools that have not been loaded yet.
+func (r *runner) declaredTools() []tools.Tool {
+	out := make([]tools.Tool, 0, len(r.toolList))
+	for _, t := range r.toolList {
+		if isDeferred(t) && !r.loadedDeferred[t.Name()] {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// deferredTools are the tools tool_search can load.
+func (r *runner) deferredTools() []tools.Tool {
+	out := make([]tools.Tool, 0, len(r.toolList))
+	for _, t := range r.toolList {
+		if isDeferred(t) && !r.loadedDeferred[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// markDeferredLoaded records that tool_search handed a tool's declaration to
+// the model, so the next round declares it.
+func (r *runner) markDeferredLoaded(name string) {
+	if r.loadedDeferred == nil {
+		r.loadedDeferred = make(map[string]bool)
+	}
+	r.loadedDeferred[name] = true
+}
+
+// refreshToolSpecsTokens recomputes the declaration cost for the tools that are
+// actually declared now (deferred tools only count once loaded).
+func (r *runner) refreshToolSpecsTokens() {
+	declared := r.declaredTools()
+	specs := make([]llm.ToolSpec, 0, len(declared))
+	for _, t := range declared {
 		s := t.Spec()
 		specs = append(specs, llm.ToolSpec{Name: s.Name, Description: s.Description, Parameters: s.Parameters})
 	}
@@ -1484,7 +1549,7 @@ func (r *runner) toolSpecs(allowTools bool) []llm.ToolSpec {
 		return nil
 	}
 	specs := make([]llm.ToolSpec, 0, len(r.toolList))
-	for _, t := range r.toolList {
+	for _, t := range r.declaredTools() {
 		s := t.Spec()
 		specs = append(specs, llm.ToolSpec{Name: s.Name, Description: s.Description, Parameters: s.Parameters})
 	}
@@ -2630,6 +2695,11 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		}
 		res = tool.Run(callEnv, []byte(c.Arguments))
 		res.Text = r.redactText(res.Text)
+		if c.Name == toolSearchName {
+			// Loading a declaration changes what the next round declares;
+			// keep the size gate's estimate in step with the wire.
+			r.refreshToolSpecsTokens()
+		}
 	}
 	elapsed := time.Since(start)
 
