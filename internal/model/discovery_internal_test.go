@@ -70,6 +70,10 @@ func TestBuildCommonPrompt_AskCardRules(t *testing.T) {
 		"multiSelect",
 		"NOT a tool call",
 		"skipped",
+		`"options": []`,
+		"unknown key",
+		"JSON must be valid",
+		"same language",
 	} {
 		assert.Contains(t, result, want)
 	}

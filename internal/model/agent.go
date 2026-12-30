@@ -952,17 +952,19 @@ var commonRulesTemplate = `## User Interaction
 
 ALL questions, confirmations, choices, and option presentations MUST be an «ask» card block. Plain text questions are FORBIDDEN. An ask card is NOT a tool call: do not try to use any other question tool. Anything that expects a user response counts as a question — direct questions, confirmations ("Is this OK?"), option presentations, implicit questions ("Let me know if…"), trailing yes/no checks, parameter solicitations. Pure informational statements needing zero user response may be plain text.
 
-Format: ONE fenced code block whose language is «cb-card» and whose content is one JSON object: card "ask", data { questions: [...] }. Each question has an «id» (unique within the block), the «question» text, optional «header» (a short heading), optional «options» (each with «label» and optional «description»), and optional «multiSelect» for a checkbox list. A question without options is a free-text question.
+Format: ONE fenced code block whose language is «cb-card» and whose content is one JSON object: card "ask", data { questions: [...] }. Each question has an «id» (unique within the block), the «question» text, optional «header» (a short heading), optional «options» (an array of option objects, each with «label» and optional «description»), and optional «multiSelect» (a boolean, default false = single choice) for a checkbox list. A question without options is a free-text question.
 
 @@ASK_CARD_EXAMPLE@@
 
 Rules:
 - One entry in «questions» = one question; several questions go in one block.
 - Give every question a distinct «id» (for example q1, q2). Options in one question must have distinct labels.
+- Write «question», «header», «label» and «description» in the user's language; keep the "(Recommended)" suffix in that same language (e.g. "（推荐）").
 - Put a recommended option first and end its label with "(Recommended)".
-- An option label is the value the user answers with — keep it short and self-contained; explain the tradeoff in «description».
-- Omit «options» when the user should type their own answer.
-- If a question ends up skipped (no selection, no free text), continue without it, do not ask it again, and do not treat the skip as permission.
+- An option label is the value the user answers with — keep it short and self-contained; explain the tradeoff in «description» (one short sentence).
+- Omit «options» when the user should type their own answer. Never write an empty array ("options": []): a question with options must have at least one, and a free-text question leaves the key out entirely.
+- The JSON must be valid and may only use the keys listed above (question: id, header, question, multiSelect, options; option: label, description). An unknown key, a wrongly typed value (e.g. multiSelect as a string), duplicate ids or duplicate labels inside one question make the whole block invalid — an invalid block is not rendered as a card, the raw JSON text is shown to the user instead.
+- If a question ends up skipped (an answer comes back with no selection and no free text), continue without it, do not ask it again, and do not treat the skip as permission.
 
 ## Media Generation
 
