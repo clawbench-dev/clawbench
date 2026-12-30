@@ -129,6 +129,18 @@
                 </span>
                 <div class="wf-structure-row-actions">
                   <button
+                    v-if="canRetryHandoff(row)"
+                    type="button"
+                    class="wf-retry-handoff-btn"
+                    data-action="workflow-retry-handoff"
+                    :title="t('workflow.run.retryHandoff')"
+                    :aria-label="t('workflow.run.retryHandoff')"
+                    @click.stop="retryHandoff(row)"
+                  >
+                    <RefreshCw :size="12" />
+                    <span>{{ t('workflow.run.retryHandoff') }}</span>
+                  </button>
+                  <button
                     v-if="row.sessionId"
                     type="button"
                     class="wf-open-node-btn"
@@ -259,6 +271,7 @@ import {
   CircleMinus,
   Eye,
   MessageSquareText,
+  RefreshCw,
   XCircle,
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
@@ -284,6 +297,8 @@ const emit = defineEmits<{
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 打开这次运行冻结的工作流快照（只读画布页）。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
+  /** 交接卡解析失败后，让引擎复用当前节点会话重新生成交接卡。 */
+  'retry-handoff': [payload: { nodeId: string; execId: string }]
 }>()
 
 const { t } = useI18n()
@@ -302,6 +317,7 @@ interface Row {
   durationMs: number
   output: string
   error: string
+  failureKind: string
   sessionId: string
   /** 这个节点在本运行里跑了不止一次：行上带「第 N 轮」帮人认出是第几次。 */
   showRound: boolean
@@ -348,6 +364,7 @@ const rows = computed<Row[]>(() => {
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
     error: n.error || '',
+    failureKind: n.failureKind || '',
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
     link,
@@ -589,6 +606,21 @@ function linkText(link: TimelineLink): string {
     : t('workflow.run.linkOk')
 }
 
+/** 这一步是不是「交接卡解析失败」、且整条运行正停在这个失败上：可重新生成交接卡。 */
+function canRetryHandoff(row: Row): boolean {
+  return (
+    row.status === 'failed' &&
+    row.failureKind === 'handoff_parse' &&
+    props.run.status === 'failed' &&
+    !props.run.unattended
+  )
+}
+
+/** 重新生成交接卡（交给父组件调接口并刷新运行详情）。 */
+function retryHandoff(row: Row) {
+  emit('retry-handoff', { nodeId: row.nodeId, execId: row.execId })
+}
+
 /** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
 function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?: string }) {
   if (n.sessionId === '') return
@@ -630,6 +662,8 @@ const expandedOutputs = ref(new Set<string>())
 
 /** 这一行有没有可折叠的长正文（输出或错误）。短内容不显示底部折叠条。 */
 function isFoldable(row: Row): boolean {
+  // 交接卡解析失败时原始回复里可能带一大段 cb-card 源码：默认折叠，点开再看。
+  if (row.failureKind === 'handoff_parse') return true
   return isLongOutput(row.output) || isLongOutput(row.error)
 }
 
@@ -765,6 +799,34 @@ function toggleOutput(key: string) {
 .wf-structure-tool-btn:hover {
   color: var(--text-primary);
   border-color: var(--text-muted);
+}
+
+.wf-retry-handoff-btn {
+  height: calc(28 * var(--dp));
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  color: var(--accent-color);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background var(--duration-base), border-color var(--duration-base);
+}
+
+@media (hover: hover) {
+  .wf-retry-handoff-btn:hover {
+    border-color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-primary));
+  }
+}
+
+.wf-retry-handoff-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 .wf-open-node-btn {

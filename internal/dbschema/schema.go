@@ -857,6 +857,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     input_prompt TEXT NOT NULL DEFAULT '',
     output       TEXT NOT NULL DEFAULT '',
     error        TEXT NOT NULL DEFAULT '',
+    failure_kind TEXT NOT NULL DEFAULT '',
     started_at   DATETIME NOT NULL DEFAULT '',
     finished_at  DATETIME NOT NULL DEFAULT '',
     origin       TEXT NOT NULL DEFAULT ''
