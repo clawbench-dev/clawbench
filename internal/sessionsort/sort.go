@@ -28,26 +28,25 @@ const (
 
 // SessionSortSpec is the ordering request for a paged session list.
 //
-// Mode "" (or an unknown value) falls back to recent. EmptyLast pushes sessions
-// that have never had a message to the bottom of the list: a freshly created
-// placeholder must not sit above conversations the user actually had. "Empty"
-// is derived from chat_history (not a flag) so it cannot drift from what the
-// user sees — a fork or a continued task copies messages, so it is NOT empty.
+// Mode "" (or an unknown value) falls back to recent. HideEmpty drops sessions
+// that have never had a message: a freshly created placeholder is not shown at
+// all. "Empty" is derived from chat_history (not a flag) so it cannot drift
+// from what the user sees — a fork or a continued task copies messages, so it
+// is NOT empty.
 type SessionSortSpec struct {
 	Mode      string
-	EmptyLast bool
+	HideEmpty bool
 	// TagName, when non-empty, restricts the list to sessions carrying a tag of
 	// that name visible in the caller's scope (project list: the project's own
 	// or a global tag; global list: the session's own project's or global).
 	TagName string
-	// Keyset cursor of the last row of the previous page. CursorEmpty is nil
-	// for a first page; a nil cursor key makes the predicate incomplete and the
-	// caller falls back to the legacy timestamp-only predicate.
+	// Keyset cursor of the last row of the previous page. A nil cursor key makes
+	// the predicate incomplete and the caller falls back to the legacy
+	// timestamp-only predicate.
 	Cursor          string
 	CursorID        string
 	CursorPinned    *bool
 	CursorSortOrder *int
-	CursorEmpty     *bool
 }
 
 // NormalizeSessionSortMode maps an unknown / empty mode to recent.
@@ -68,6 +67,10 @@ func NormalizeSessionSortMode(mode string) string {
 // drift from what the user sees. It probes idx_history_session_id.
 const SessionEmptyExpr = "(NOT EXISTS (SELECT 1 FROM chat_history eh WHERE eh.session_id = s.id))"
 
+// SessionHideEmptyFilter is the WHERE fragment applied when spec.HideEmpty is
+// set: the complement of SessionEmptyExpr (sessions with at least one message).
+const SessionHideEmptyFilter = " AND NOT " + SessionEmptyExpr
+
 // sortKey is one column of the list's ORDER BY, with its cursor value.
 type sortKey struct {
 	expr string
@@ -80,9 +83,6 @@ type sortKey struct {
 // to recent activity there).
 func SessionOrderKeys(spec SessionSortSpec, withManualOrder bool) []sortKey {
 	keys := []sortKey{{expr: "s.pinned", desc: true}}
-	if spec.EmptyLast {
-		keys = append(keys, sortKey{expr: SessionEmptyExpr, desc: false})
-	}
 	mode := spec.Mode
 	if mode != SessionSortLegacy {
 		mode = NormalizeSessionSortMode(mode)
@@ -134,11 +134,6 @@ func SessionListCursorPredicate(spec SessionSortSpec, withManualOrder bool) (str
 				return "", nil, false
 			}
 			keys[i].val = BoolToInt(*spec.CursorPinned)
-		case SessionEmptyExpr:
-			if spec.CursorEmpty == nil {
-				return "", nil, false
-			}
-			keys[i].val = BoolToInt(*spec.CursorEmpty)
 		case "s.sort_order":
 			if spec.CursorSortOrder == nil {
 				return "", nil, false

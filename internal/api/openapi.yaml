@@ -4004,11 +4004,11 @@ paths:
           schema:
             type: string
             enum: [recent, created, manual]
-        - name: empty_last
+        - name: hide_empty
           in: query
           description: |
-            `1` = 把「空会话」（`chat_history` 里一条消息都没有的新建会话）压到列表最后，
-            与 `sort` 无关；发过第一条消息后自动回到正常位置。省略或 `0` = 不启用。
+            `1` = 不列出「空会话」（`chat_history` 里一条消息都没有的新建会话），与 `sort` 无关；
+            发过第一条消息后自动重新出现。省略或 `0` = 不过滤。只影响列出与否，不改变排序。
           schema:
             type: string
             enum: ["0", "1"]
@@ -4030,8 +4030,8 @@ paths:
           in: query
           description: |
             游标；上一页最后一行的 `sortOrder`（`manual` 排序必须携带）。
-            排序为 `pinned DESC[, 空会话标记 ASC], sort_order ASC, <时间> DESC, id DESC`，
-            游标必须携带全部排序键（`cursor_pinned`、`cursor_empty`、`cursor_sort_order`），
+            排序为 `pinned DESC, sort_order ASC, <时间> DESC, id DESC`，
+            游标必须携带全部排序键（`cursor_pinned`、`cursor_sort_order`），
             否则同一 (pinned, sort_order) 的行会在每一页重复返回。
             省略时退回仅按时间戳 + `id` 比较的行为（不感知置顶与手动顺序）。
           schema:
@@ -4041,14 +4041,6 @@ paths:
           description: |
             游标；上一页最后一行的 `pinned`（`1`/`0`）。置顶会话是固定在最前的区块，
             游标必须携带它才能正确翻页。省略时退回仅按时间戳 + `id` 比较的行为。
-          schema:
-            type: integer
-            enum: [0, 1]
-        - name: cursor_empty
-          in: query
-          description: |
-            游标；上一页最后一行是否空会话（`1`/`0`，取响应里的 `nextCursorEmpty`）。
-            仅 `empty_last=1` 时需要。
           schema:
             type: integer
             enum: [0, 1]
@@ -4219,10 +4211,10 @@ paths:
           schema:
             type: string
             enum: [recent, created, manual]
-        - name: empty_last
+        - name: hide_empty
           in: query
           required: false
-          description: "`1` = 空会话（没有任何消息）压到列表最后；与 `sort` 无关。"
+          description: "`1` = 不列出空会话（没有任何消息）；与 `sort` 无关，只影响列出与否。"
           schema:
             type: string
             enum: ["0", "1"]
@@ -4252,16 +4244,10 @@ paths:
           description: 上一页最后一条是否置顶，1 或 0（取响应里的 nextCursorPinned）。
           schema:
             type: string
-        - name: cursor_empty
-          in: query
-          required: false
-          description: 上一页最后一条是否空会话，1 或 0（取响应里的 nextCursorEmpty）。
-          schema:
-            type: string
       responses:
         "200":
           description: |
-            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorEmpty?}`，
+            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?}`，
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:

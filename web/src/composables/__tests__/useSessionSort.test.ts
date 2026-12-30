@@ -4,15 +4,15 @@ import { reactive } from 'vue'
 const setLocalConfigMock = vi.hoisted(() => vi.fn())
 const holder = vi.hoisted(() => ({ localConfig: null as null | Record<string, unknown> }))
 vi.mock('@/composables/useSettingsConfig', () => {
-  holder.localConfig = reactive({ sessionSortMode: 'recent', sessionSortEmptyLast: true })
+  holder.localConfig = reactive({ sessionSortMode: 'recent', sessionHideEmpty: false })
   return { localConfig: holder.localConfig, setLocalConfig: setLocalConfigMock }
 })
 
 import {
   currentSessionSortMode,
-  emptyLastEnabled,
+  hideEmptyEnabled,
   setSessionSortMode,
-  setEmptyLast,
+  setHideEmpty,
   useSessionSort,
 } from '@/composables/useSessionSort'
 
@@ -24,12 +24,12 @@ describe('useSessionSort', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     cfg().sessionSortMode = 'recent'
-    cfg().sessionSortEmptyLast = true
+    cfg().sessionHideEmpty = false
   })
 
-  it('defaults to recent with empty-last on', () => {
+  it('defaults to recent with hide-empty off', () => {
     expect(currentSessionSortMode()).toBe('recent')
-    expect(emptyLastEnabled()).toBe(true)
+    expect(hideEmptyEnabled()).toBe(false)
   })
 
   it('falls back to recent for an unknown stored value', () => {
@@ -46,17 +46,17 @@ describe('useSessionSort', () => {
 
   it('builds the query params for the list endpoints', () => {
     const { params } = useSessionSort()
-    expect(params.value).toEqual({ sort: 'recent', empty_last: '1' })
+    expect(params.value).toEqual({ sort: 'recent' })
 
     cfg().sessionSortMode = 'created'
-    cfg().sessionSortEmptyLast = false
-    expect(params.value).toEqual({ sort: 'created' })
+    cfg().sessionHideEmpty = true
+    expect(params.value).toEqual({ sort: 'created', hide_empty: '1' })
   })
 
   it('writes through setLocalConfig', () => {
     setSessionSortMode('manual')
     expect(setLocalConfigMock).toHaveBeenCalledWith('sessionSortMode', 'manual')
-    setEmptyLast(false)
-    expect(setLocalConfigMock).toHaveBeenCalledWith('sessionSortEmptyLast', false)
+    setHideEmpty(true)
+    expect(setLocalConfigMock).toHaveBeenCalledWith('sessionHideEmpty', true)
   })
 })

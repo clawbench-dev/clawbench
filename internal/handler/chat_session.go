@@ -244,7 +244,7 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 // timestamp comes from the column the requested sort orders by, and the
 // trailing flags carry every other sort key so the next page neither duplicates
 // nor skips a row.
-func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, empty int, sortOrder int) {
+func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, sortOrder int) {
 	t := last.UpdatedAt
 	if service.SessionCursorColumn(spec) == "created_at" {
 		t = last.CreatedAt
@@ -252,11 +252,8 @@ func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cu
 	if last.Pinned {
 		pinned = 1
 	}
-	if last.IsEmpty {
-		empty = 1
-	}
 	sortOrder = last.SortOrder
-	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, empty, sortOrder
+	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, sortOrder
 }
 
 // sessionPageParams is the shared limit/cursor/sort parsing for both the
@@ -268,7 +265,6 @@ type sessionPageParams struct {
 	cursorID        string
 	cursorPinned    *bool
 	cursorSortOrder *int
-	cursorEmpty     *bool
 	sort            service.SessionSortSpec
 }
 
@@ -293,10 +289,6 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 			p.cursorSortOrder = &v
 		}
 	}
-	if raw := r.URL.Query().Get("cursor_empty"); raw != "" {
-		v := raw == "1" || strings.EqualFold(raw, "true")
-		p.cursorEmpty = &v
-	}
 	// sort=recent|created|manual; omitted falls back to the server's
 	// chat.session_sort_recent switch so older clients keep their behavior.
 	sortMode := r.URL.Query().Get("sort")
@@ -309,7 +301,7 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 	}
 	p.sort = service.SessionSortSpec{
 		Mode:      service.NormalizeSessionSortMode(sortMode),
-		EmptyLast: r.URL.Query().Get("empty_last") == "1",
+		HideEmpty: r.URL.Query().Get("hide_empty") == "1",
 	}
 	if p.cursor != "" {
 		// Frontend sends ISO 8601; SQLite stores "YYYY-MM-DD HH:MM:SS".
@@ -331,11 +323,10 @@ func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSessio
 		resp["totalCount"] = *totalCount
 	}
 	if len(sessions) > 0 {
-		cur, id, pinned, empty, sortOrder := sessionPageCursor(sessions[len(sessions)-1], spec)
+		cur, id, pinned, sortOrder := sessionPageCursor(sessions[len(sessions)-1], spec)
 		resp["nextCursor"] = cur
 		resp["nextCursorId"] = id
 		resp["nextCursorPinned"] = pinned
-		resp["nextCursorEmpty"] = empty
 		resp["nextCursorSortOrder"] = sortOrder
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -343,9 +334,9 @@ func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSessio
 
 // ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
 // every project's visible non-archived sessions, ordered by the requested sort
-// (pinned first, then activity / creation; empty sessions sink when asked).
-// Spans projects, so the caller's project cookie is only used to resolve agent
-// identity, never as a filter.
+// (pinned first, then activity / creation; empty sessions are dropped when
+// asked). Spans projects, so the caller's project cookie is only used to
+// resolve agent identity, never as a filter.
 func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -396,7 +387,6 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		spec.CursorID = params.cursorID
 		spec.CursorPinned = params.cursorPinned
 		spec.CursorSortOrder = params.cursorSortOrder
-		spec.CursorEmpty = params.cursorEmpty
 
 		if limit > 0 {
 			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName, spec)

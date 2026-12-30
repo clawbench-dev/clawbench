@@ -1229,7 +1229,11 @@ func GetSessions(projectPath, backend string, spec ...SessionSortSpec) ([]model.
 		query += " AND s.backend = ?"
 		args = append(args, backend)
 	}
-	query += " ORDER BY " + sessionListOrderBy(effectiveSortSpec(spec), true)
+	spec0 := effectiveSortSpec(spec)
+	if spec0.HideEmpty {
+		query += sessionHideEmptyFilter
+	}
+	query += " ORDER BY " + sessionListOrderBy(spec0, true)
 
 	rows, err := store.ReadDB().Query(query, args...)
 	if err != nil {
@@ -1364,6 +1368,9 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 
 	if len(spec) > 0 {
 		s := spec[0]
+		if s.HideEmpty {
+			query += sessionHideEmptyFilter
+		}
 		s.Cursor = cursor
 		s.CursorID = cursorID
 		s.CursorPinned = cursorPinned
@@ -1484,6 +1491,9 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 	args := []interface{}{}
 	if len(spec) > 0 {
 		s := spec[0]
+		if s.HideEmpty {
+			query += sessionHideEmptyFilter
+		}
 		s.Cursor = cursor
 		s.CursorID = cursorID
 		s.CursorPinned = cursorPinned
