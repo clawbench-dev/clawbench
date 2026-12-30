@@ -116,6 +116,43 @@
         />
       </SettingsCard>
 
+      <!-- 内置专家（ClawBench Agent）的基础提示词：只有内置框架有这段
+           写死的基础提示词（外部 CLI 自带提示词）。留空 = 用内置默认。 -->
+      <SettingsCard
+        v-if="harness.builtinBackend"
+        :title="t('settings.items.harnessBasePromptSection')"
+      >
+        <div class="harness-detail__base-prompt">
+          <p class="harness-detail__desc">{{ t('settings.items.harnessBasePromptDesc') }}</p>
+          <textarea
+            v-model="basePromptDraft"
+            class="harness-detail__textarea"
+            data-role="harness-base-prompt-input"
+            rows="12"
+            :placeholder="harness.basePromptDefault || ''"
+            :disabled="basePromptSaving"
+            :aria-label="t('settings.items.harnessBasePromptSection')"
+          ></textarea>
+          <p class="harness-detail__desc">{{ t('settings.items.harnessBasePromptHint') }}</p>
+          <div class="harness-detail__base-prompt-actions">
+            <button
+              class="fbtn"
+              type="button"
+              data-action="harness-base-prompt-reset"
+              :disabled="basePromptSaving || basePromptDraft === ''"
+              @click="resetBasePrompt"
+            >{{ t('settings.items.harnessBasePromptReset') }}</button>
+            <button
+              class="fbtn fbtn-primary"
+              type="button"
+              data-action="harness-base-prompt-save"
+              :disabled="basePromptSaving || basePromptDraft === (harness.basePrompt || '')"
+              @click="saveBasePrompt"
+            >{{ t('settings.items.harnessSave') }}</button>
+          </div>
+        </div>
+      </SettingsCard>
+
       <!-- 在用它的专家 -->
       <SettingsCard :title="t('settings.items.harnessSectionAgents')">
         <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
@@ -180,7 +217,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
@@ -360,6 +397,38 @@ const commandDescription = computed(() =>
 
 const deleting = ref(false)
 
+// ── Base prompt override (built-in harness only) ──────────────────────────
+// The draft follows the saved value when the harness changes or a save
+// completes, but never mid-typing (watching the record would wipe the edit).
+const basePromptDraft = ref('')
+const basePromptSaving = ref(false)
+
+watch(
+  () => [harness.value?.id, harness.value?.basePrompt] as const,
+  ([, prompt]) => { basePromptDraft.value = prompt || '' },
+  { immediate: true },
+)
+
+async function saveBasePrompt() {
+  const h = harness.value
+  if (!h || basePromptSaving.value) return
+  basePromptSaving.value = true
+  try {
+    await patchHarness(h.id, { basePrompt: basePromptDraft.value })
+    toast.show(t('settings.items.harnessSaveSuccess'), { icon: 'success', type: 'success', duration: 2000 })
+  } catch {
+    toast.show(t('settings.items.harnessSaveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    basePromptSaving.value = false
+  }
+}
+
+/** Clearing the field returns to the built-in default prompt. */
+async function resetBasePrompt() {
+  basePromptDraft.value = ''
+  await saveBasePrompt()
+}
+
 type EditField = 'name' | 'command'
 const editOpen = ref(false)
 const editField = ref<EditField>('name')
@@ -512,6 +581,44 @@ async function remove() {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
+}
+
+/* Base prompt override card */
+.harness-detail__base-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-7);
+}
+
+.harness-detail__base-prompt .harness-detail__desc {
+  padding: 0;
+  margin: 0;
+}
+
+.harness-detail__textarea {
+  width: 100%;
+  min-height: calc(200 * var(--dp));
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  outline: none;
+  resize: vertical;
+}
+
+.harness-detail__textarea:focus {
+  border-color: var(--accent-color);
+}
+
+.harness-detail__base-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
 }
 
 .harness-detail__agent-row {

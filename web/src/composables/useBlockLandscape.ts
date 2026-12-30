@@ -83,11 +83,17 @@ export function openBlockLandscape(wrapper: Element, trigger: HTMLElement | null
     return true
   }
 
-  if (!wrapper.querySelector('table, pre')) return false
+  if (!wrapper.querySelector('table, pre, iframe.html-preview-frame')) return false
+  // NOTE (known limitation): an html-preview figure's iframe is cloned too, so
+  // the clone has a NEW contentWindow — the height postMessage listener (matched
+  // by contentWindow) no longer reaches it. The clone keeps the inline height
+  // the original had, so it looks right as long as the snippet had already
+  // reported its height; a frame still at the 320px default stays 320px in the
+  // fullscreen overlay.
 
-  const isCode = wrapper.classList.contains('code-block-wrapper')
+  const isCode = wrapper.classList.contains('code-block-wrapper') || wrapper.classList.contains('html-preview-figure')
   const clone = wrapper.cloneNode(true) as HTMLElement
-  const landscapeBtn = clone.querySelector('.table-block-landscape-btn, .code-block-landscape-btn')
+  const landscapeBtn = clone.querySelector('.table-block-landscape-btn, .code-block-landscape-btn, .html-preview-landscape-btn')
   if (landscapeBtn) {
     const closeLabel = gt(isCode ? 'codeBlock.landscapeClose' : 'tableBlock.landscapeClose')
     landscapeBtn.setAttribute('data-action', 'landscape-close')

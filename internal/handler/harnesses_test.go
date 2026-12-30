@@ -532,3 +532,57 @@ func TestAgentCreate_UnknownHarnessIs404(t *testing.T) {
 	w := callHandler(ServeAgents, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+// TestHarnessesPatch_BasePrompt pins the built-in harness's base prompt
+// override: it is stored, echoed by GET, and only the built-in vendor accepts
+// it (another vendor's engine never reads it).
+func TestHarnessesPatch_BasePrompt(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	restore := model.SetBackendRegistryForTest([]model.BackendSpec{
+		{ID: "builtin", Backend: "builtin", Name: "ClawBench Agent", Builtin: true},
+		{ID: "claude", Backend: "claude", Name: "Claude"},
+	})
+	defer restore()
+
+	// A builtin harness row (setupAgentTestEnv only seeds codebuddy/claude).
+	builtinH := &model.Harness{ID: "builtin", Vendor: "builtin", Name: "ClawBench Agent"}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), builtinH))
+	model.AddHarness(builtinH)
+	t.Cleanup(func() { model.DeleteHarness("builtin") })
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":          "builtin",
+		"base_prompt": "你是自定义基础提示词",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	h := model.GetHarness("builtin")
+	require.NotNil(t, h)
+	assert.Equal(t, "你是自定义基础提示词", h.BasePrompt)
+
+	// GET echoes it back for the settings page.
+	getReq := newRequest(t, http.MethodGet, "/api/harnesses", nil)
+	withAuthCookie(getReq, model.SessionToken)
+	gw := callHandler(ServeHarnesses, getReq)
+	require.Equal(t, http.StatusOK, gw.Code)
+	found := false
+	for _, hj := range decodeHarnesses(t, gw.Body.Bytes()) {
+		if hj.ID == "builtin" {
+			assert.Equal(t, "你是自定义基础提示词", hj.BasePrompt)
+			found = true
+		}
+	}
+	assert.True(t, found, "builtin harness missing from the GET payload")
+
+	// A non-builtin vendor is refused (400) — its engine never reads this field.
+	badReq := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":          "claude",
+		"base_prompt": "nope",
+	})
+	withAuthCookie(badReq, model.SessionToken)
+	bw := callHandler(ServeHarnesses, badReq)
+	assert.Equal(t, http.StatusBadRequest, bw.Code)
+	assert.Empty(t, model.GetHarness("claude").BasePrompt)
+}

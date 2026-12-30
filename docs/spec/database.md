@@ -385,6 +385,7 @@ UNIQUE：`(message_id)`
 | acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
 | acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
 | tool_budgets | TEXT | NOT NULL | `'{}'` | 每轮工具预算 JSON（`model.ToolBudgets`：maxRounds / maxToolCalls / maxSubagents / maxParallelSubagents / bashTimeoutSec；同一框架下所有专家共用） |
+| base_prompt | TEXT | NOT NULL | `''` | 内置智能体基础提示词的覆盖（写死那段 `builtinRulesTemplate`）；`''` = 用内置默认。同一框架下所有内置专家共用，运行时重算系统提示词 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 

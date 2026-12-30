@@ -914,7 +914,21 @@ func (a *Agent) applyBackendDerived() {
 	a.ProviderConfigDirBackend = ProviderUsesConfigDir(a.Backend)
 	a.ProviderConfigSecretInFile = ProviderConfigSecretInFile(a.Backend)
 	a.ProviderConfigPath = ProviderConfigDisplayPath(a.Backend, a.ID)
-	a.RuntimeSystemPrompt = ComposeSystemPrompt(a.CustomSystemPrompt, a.BuiltinBackend)
+	a.RuntimeSystemPrompt = ComposeAgentPrompt(a)
+}
+
+// ComposeAgentPrompt composes an agent's runtime prompt from its own custom
+// text and the base prompt of the harness it runs on (an empty override falls
+// back to the built-in default).
+func ComposeAgentPrompt(a *Agent) string {
+	if a == nil {
+		return ComposeSystemPromptWithBase("", false, "")
+	}
+	basePrompt := ""
+	if h := GetHarness(a.HarnessID); h != nil {
+		basePrompt = h.BasePrompt
+	}
+	return ComposeSystemPromptWithBase(a.CustomSystemPrompt, a.BuiltinBackend, basePrompt)
 }
 
 // ComposeSystemPrompt builds the runtime prompt from the built-in agent base,
@@ -934,10 +948,22 @@ func (a *Agent) applyBackendDerived() {
 // custom_system_prompt holds user text now, and the shared prefix is always
 // applied here, so a change to the built-in prompt takes effect on every read.
 func ComposeSystemPrompt(customPrompt string, builtin bool) string {
+	return ComposeSystemPromptWithBase(customPrompt, builtin, "")
+}
+
+// ComposeSystemPromptWithBase is ComposeSystemPrompt with the harness's base
+// prompt override: a non-empty basePrompt replaces the built-in default for
+// this agent. The override is trimmed; an empty or whitespace-only value keeps
+// the default (the settings field clearing itself must not blank the prompt).
+func ComposeSystemPromptWithBase(customPrompt string, builtin bool, basePrompt string) string {
 	parts := make([]string, 0, 4)
 	if builtin {
-		if s := BuildBuiltinPrompt(); s != "" {
-			parts = append(parts, s)
+		base := strings.TrimSpace(basePrompt)
+		if base == "" {
+			base = BuildBuiltinPrompt()
+		}
+		if base != "" {
+			parts = append(parts, base)
 		}
 	}
 	if s := BuildCommonPrompt(); s != "" {

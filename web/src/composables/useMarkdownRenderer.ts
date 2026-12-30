@@ -14,6 +14,7 @@ import { annotateWorktreePathsIn } from '@/composables/useWorktreeAnnotation.ts'
 import { annotateLocalhostUrlsIn } from '@/composables/useLocalhostAnnotation.ts'
 import { annotateBareUrlsIn } from '@/composables/useUrlAnnotation.ts'
 import { annotateExternalLinkTargetsIn } from '@/composables/useExternalLinkAnnotation.ts'
+import { annotateHtmlPreviewBlocksIn } from '@/utils/htmlPreviewBlock.ts'
 import { store } from '@/stores/app.ts'
 import { resetHeadingIds } from '@/utils/markedConfig.ts'
 import { recordSlowOp } from '@/utils/jankMonitor.ts'
@@ -433,6 +434,13 @@ export function renderMarkdown(
         // a `.html` embed is a link by now and no longer an image.
         if (unresolvedLocalImages) parkUnresolvedImagesIn(doc)
         injectTableRowAttrsIn(doc)
+        // html-preview fences become sandboxed iframes here — AFTER DOMPurify
+        // (it strips <iframe>) and BEFORE the code-block header annotation (the
+        // raw <pre> must not be wrapped as an ordinary code block).
+        // Streaming (unresolvedLocalImages) keeps the raw <pre>: the fence is
+        // still growing and the frame would reload on every chunk. The settled
+        // pass renders it once.
+        annotateHtmlPreviewBlocksIn(doc, !unresolvedLocalImages)
         annotateCodeBlockHeadersIn(doc)
         annotateTableBlockHeadersIn(doc)
         annotateExternalLinkTargetsIn(doc)

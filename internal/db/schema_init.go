@@ -2694,6 +2694,16 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: harnesses.base_prompt — the built-in agent's base prompt became
+	// editable per harness (see model.Harness.BasePrompt). '' means the default.
+	var hasHarnessBasePrompt int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('harnesses') WHERE name='base_prompt'").Scan(&hasHarnessBasePrompt)
+	if hasHarnessBasePrompt == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE harnesses ADD COLUMN base_prompt TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add base_prompt column to harnesses: %w", err)
+		}
+	}
+
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
 	var hasAgentSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source'").Scan(&hasAgentSource)
