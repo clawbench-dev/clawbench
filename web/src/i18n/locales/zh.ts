@@ -4605,7 +4605,6 @@ export default {
       system: '系统',
     },
     dockPlugins: {
-      title: '功能编排',
       tabsGroupTitle: '左侧栏页签',
       tabsGroupDesc: '左侧栏的功能入口，拖动可以调整顺序，包括常驻功能和装进来的应用。聊天固定在右栏，不在这个列表里；当前环境不支持的功能，即使打开也不会出现在左侧栏。',
       noTabGroupTitle: '没有页签的功能',
@@ -4618,6 +4617,7 @@ export default {
       switchVisible: '在 Dock 中显示',
       dragHandle: '拖动排序',
       openSettings: '功能设置',
+      openAppDetail: '应用详情',
       // 这一项在左栏有没有页签。功能编排管的就是左栏入口，但有些功能只有
       // 后台能力（WebDAV 共享），开关在这儿、页签没有，不标出来会被当成
       // "页签丢了"。
@@ -4630,7 +4630,6 @@ export default {
       surfaceApp: '应用',
       // 应用行的说明。开关只影响这台设备的左栏，删应用在应用中心。
       appDesc: '关掉只是从左栏收起，不会卸载',
-      openAppCenter: '打开应用中心',
       saveFailed: '保存失败，已恢复原来的设置。',
       saving: '保存中…',
       unknownTab: '缺少插件定义：{id}',
