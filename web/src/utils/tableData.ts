@@ -7,12 +7,27 @@
 
 import katex from 'katex'
 import { escapeHtml } from './html'
+import { EXTERNAL_LINK_CLASS, isExternalHref, LOCALHOST_LINK_ATTR } from './externalLinkNode'
 
-/** Display markup keyed by the original row, independent of sorting and paging. */
+/** Display markup of cells with math or links, keyed by the original row, independent of sorting and paging. */
 export type TableMathCells = Map<string[], string[]>
 
+/**
+ * Opening tag for a link cell. Built from the checked href instead of copied,
+ * so nothing else the source element carries reaches `v-html`.
+ */
+function linkOpenTag(link: Element): string | null {
+    const href = link.getAttribute('data-href')
+    if (!href || !isExternalHref(href)) return null
+    const title = link.getAttribute('title')
+    return `<span class="${EXTERNAL_LINK_CLASS}" data-href="${escapeHtml(href)}"`
+        + (title ? ` title="${escapeHtml(title)}"` : '')
+        + (link.hasAttribute(LOCALHOST_LINK_ATTR) ? ` ${LOCALHOST_LINK_ATTR}` : '')
+        + ' role="link" tabindex="0">'
+}
+
 function readCell(cell: Element, row: string[], mathCells?: TableMathCells): void {
-    if (!cell.querySelector('.katex')) {
+    if (!cell.querySelector(`.katex, .${EXTERNAL_LINK_CLASS}`)) {
         row.push((cell.textContent ?? '').trim())
         return
     }
@@ -38,6 +53,15 @@ function readCell(cell: Element, row: string[], mathCells?: TableMathCells): voi
                 })
                 return source
             }
+        }
+        const linkTag = mathCells && node instanceof Element && node.classList.contains(EXTERNAL_LINK_CLASS)
+            ? linkOpenTag(node)
+            : null
+        if (linkTag) {
+            html += linkTag
+            const label = Array.from(node.childNodes, read).join('')
+            html += '</span>'
+            return label
         }
         return Array.from(node.childNodes, read).join('')
     }

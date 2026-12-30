@@ -31,7 +31,7 @@
       <TaskScheduleCard v-if="!isEventTriggered && !isEmailTriggered && !isWebhookTriggered" :task="task" />
       <TaskEventCard v-else-if="isEventTriggered" :task="task" />
       <TaskMailCard v-else-if="isEmailTriggered" :task="task" />
-      <TaskWebhookCard v-else :task="task" />
+      <TaskWebhookCard v-else-if="isWebhookTriggered" :task="task" />
 
       <!-- Gating script card (collapsible). Shown only when the task has a
            script configured: an empty card would document a feature the task

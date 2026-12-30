@@ -341,6 +341,41 @@ describe('openPendingSessionWhenReady', () => {
     expect(switchSession).toHaveBeenCalledWith('target-session', '/project/B')
     expect(markReadAndRefresh).not.toHaveBeenCalled()
   })
+
+  it('forwards includeArchived so a cross-project archived hit opens in the read-only shell', () => {
+    // Issue #883: a search hit on an archived session from another project
+    // must carry includeArchived — without it the first history fetch omits
+    // include_archived=1, the server answers 404, and the jump lands on some
+    // other session.
+    const currentSessionId = ref('recent-session')
+    const switchSession = vi.fn()
+
+    openPendingSessionWhenReady({
+      currentSessionId,
+      sessionId: 'archived-target',
+      projectPath: '/project/B',
+      includeArchived: true,
+      switchTab: vi.fn(),
+      switchSession,
+    })
+
+    expect(switchSession).toHaveBeenCalledWith('archived-target', '/project/B', { includeArchived: true })
+  })
+
+  it('keeps the two-argument call shape when includeArchived is absent', () => {
+    const currentSessionId = ref('recent-session')
+    const switchSession = vi.fn()
+
+    openPendingSessionWhenReady({
+      currentSessionId,
+      sessionId: 'target-session',
+      projectPath: '/project/B',
+      switchTab: vi.fn(),
+      switchSession,
+    })
+
+    expect(switchSession.mock.calls[0]).toHaveLength(2)
+  })
 })
 
 describe('armed cross-project target', () => {

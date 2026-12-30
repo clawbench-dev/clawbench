@@ -28,12 +28,12 @@ func TestReverseProxy_ForwardsRequest(t *testing.T) {
 	assert.NoError(t, err)
 	defer rp.Close()
 
+	// NewReverseProxy already bound the listener (listenWithRetry), so the
+	// socket accepts connections as soon as Serve's accept loop starts; no
+	// sleep is needed before dialing.
 	go rp.Serve()
 	addr := rp.Addr()
 	assert.NotEmpty(t, addr)
-
-	// Wait for listener to be ready
-	time.Sleep(50 * time.Millisecond)
 
 	// Send a request through the proxy using a real HTTP client
 	resp, err := http.Get("http://" + addr + "/test")
@@ -62,7 +62,6 @@ func TestReverseProxy_SetsCorrectHost(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	resp, err := http.Get("http://" + addr + "/api/data")
 	assert.NoError(t, err)
@@ -87,7 +86,6 @@ func TestReverseProxy_HandlesPort80(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	resp, err := http.Get("http://" + addr + "/")
 	assert.NoError(t, err)
@@ -111,7 +109,6 @@ func TestReverseProxy_SupportsHTTPS(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	// Connect to proxy via plain HTTP (proxy handles TLS to backend)
 	client := &http.Client{Transport: &http.Transport{}}
@@ -164,7 +161,6 @@ func TestReverseProxy_TargetHostRewrite(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	resp, err := http.Get("http://" + addr + "/some/path")
 	assert.NoError(t, err)
@@ -188,7 +184,6 @@ func TestReverseProxy_ResponseBody(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	resp, err := http.Get("http://" + addr + "/")
 	assert.NoError(t, err)
@@ -344,7 +339,6 @@ func TestReverseProxy_RewritesLocationHeader(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	// Use a client that does NOT auto-follow redirects
 	client := &http.Client{
@@ -391,7 +385,6 @@ func TestReverseProxy_RewritesLocationWithDefaultPort(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -423,7 +416,6 @@ func TestReverseProxy_PreservesNonTargetLocation(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -453,7 +445,6 @@ func TestReverseProxy_PreservesRelativeLocation(t *testing.T) {
 
 	go rp.Serve()
 	addr := rp.Addr()
-	time.Sleep(50 * time.Millisecond)
 
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -646,6 +637,8 @@ func TestListenWithRetry_SucceedsAfterFailure(t *testing.T) {
 	addr := occupier.Addr().String()
 	releaseAfter := 40 * time.Millisecond
 	go func() {
+		// Intentional: the sleep is the test stimulus (hold the port for a
+		// moment so the retry loop must actually retry), not a wait for a result.
 		time.Sleep(releaseAfter)
 		_ = occupier.Close()
 	}()

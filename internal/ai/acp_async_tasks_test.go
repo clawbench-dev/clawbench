@@ -368,6 +368,8 @@ func TestAsyncTasksAcrossPromptBoundary(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- w.wait(t.Context(), nil) }()
 		synctest.Wait()
+		// Inside synctest.Test the clock is fake: this advances virtual time
+		// deterministically (a poll loop would never let time move).
 		time.Sleep(2 * defaultACPStallTimeout)
 		require.False(t, conn.isStalled(defaultACPStallTimeout))
 		end("one")

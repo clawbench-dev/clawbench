@@ -1895,7 +1895,8 @@ func TestSendMessageToSessionFromDingTalk_LaunchPath(t *testing.T) {
 	// should not return an error for the launch itself
 	assert.NoError(t, err)
 
-	// Wait briefly for the goroutine to start, then clean up
+	// Wait briefly for the goroutine to start, then clean up. Intentional: no
+	// completion signal exists for "the launch goroutine has started".
 	time.Sleep(100 * time.Millisecond)
 	SetSessionRunning(sessionID, false, true)
 }
@@ -3033,7 +3034,8 @@ func TestSendMessageToSessionFromFeishu_LaunchPath(t *testing.T) {
 	err = SendMessageToSessionFromFeishu(sessionID, "launch from feishu", nil)
 	assert.NoError(t, err)
 
-	// Wait briefly for the goroutine to start, then clean up
+	// Wait briefly for the goroutine to start, then clean up. Intentional: no
+	// completion signal exists for "the launch goroutine has started".
 	time.Sleep(100 * time.Millisecond)
 	SetSessionRunning(sessionID, false, true)
 }

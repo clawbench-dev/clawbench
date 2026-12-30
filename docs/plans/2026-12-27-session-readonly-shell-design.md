@@ -256,3 +256,17 @@ Emits：`back-to-task(taskId, executionId?)`、`resume`。
 5. 任务执行跳会话 + 删 `TaskExecDetail` / `useTaskExecStream` 及其测试（3.3.5 / 3.3.7）。
 6. 会话检索「查看」按钮 + chunk jump 放开（3.3.6）+ 测试。
 7. 文档：`docs/spec/features/scheduled-tasks.md`（执行详情跳会话）、`docs/spec/core/session-lifecycle.md`（归档只读查看）、`docs/spec/core/chat-flow.md`、`internal/api/openapi.yaml`（`GET /api/ai/chat` 新参数与响应字段）。
+
+## 7. 追加（2026-12-28）：顶栏是同一元素的三态 + 只读消息区底色
+
+原型：`docs/plans/2026-12-28-readonly-header-bg-demo.html`（三态切换 + 浅/深主题）。
+
+- **顶栏是同一个元素的三态**（`.chat-title-bar`，不再在面板里另加一条独立的 `ChatReadOnlyBanner` 浮条）：
+  - `normal`：智能体头像 + 名、会话标题 + 改名铅笔。
+  - `scheduled`：`⏰ 任务名 · 执行时间`（主题强调色淡底 + 左缘 3px 色条）。
+  - `archived`：`已归档 · 只读提示`（中性灰淡底 + 左缘 3px 灰条）。
+  - 右侧「展开会话侧栏」按钮三态都在、位置不变（靠 `margin-left: auto`）。
+- **两种只读的区分方式（2026-12-28 多轮反馈后的定稿）**：
+  - `scheduled`（定时任务执行）：靠**消息区纯色淡底**，`--accent-color` 8% 混 `--bg-primary`（`ChatMessageList.vue` 的 `[data-readonly-mode="scheduled"] .chat-messages`）；气泡不铺纹理。
+  - `archived`（归档会话）：靠**气泡上的 45° 灰色斜纹**（`ChatMessageItem.vue`，助手气泡 / 系统行 / 用户气泡，色相 `--text-muted`，用户气泡先混 20% 白提亮再铺）；消息区背景不铺。
+- 底部命令栏 `ChatReadOnlyFooter` 不变（继续对话 / 返回任务 / 恢复会话 / 删除）。

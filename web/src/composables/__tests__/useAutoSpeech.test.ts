@@ -1273,6 +1273,8 @@ describe('useAutoSpeech — sequential auto-speech queue', () => {
     await vi.waitFor(() => expect(audioInstances.length).toBe(2))
 
     // Finish the manual playback: the queued auto-two must NOT play.
+    // Deliberate yield: this asserts the ABSENCE of a new playback, so there is
+    // no observable condition to wait for.
     audioInstances[1].onended()
     await new Promise((r) => setTimeout(r, 20))
     expect(audioInstances.length).toBe(2)
@@ -1296,6 +1298,7 @@ describe('useAutoSpeech — sequential auto-speech queue', () => {
     stopAudio() // user stops
     // Even if the old audio were to end, nothing queued remains.
     expect(audioInstances.length).toBe(1)
+    // Deliberate yield: asserts no queued playback starts after onended.
     audioInstances[0].onended?.()
     await new Promise((r) => setTimeout(r, 20))
     expect(audioInstances.length).toBe(1)
@@ -1954,6 +1957,7 @@ describe('useAutoSpeech — 下一段提前合成（段间不再空等）', () =
     speakQueued('9', '第二段。', undefined, true)
 
     stopAudio()
+    // Deliberate yield: asserts the queue stayed empty (no new playback).
     audioInstances[0].onended?.()
     await new Promise((r) => setTimeout(r, 20))
     expect(audioInstances.length, '停了就不再播下一段').toBe(1)

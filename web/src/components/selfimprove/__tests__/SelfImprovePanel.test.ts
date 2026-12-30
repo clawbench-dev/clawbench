@@ -170,7 +170,6 @@ const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh, en } })
 async function tabNext(w: ReturnType<typeof mountPanel>, index: number): Promise<void> {
   await w.findAll('[role="tab"]')[index].trigger('click')
   await flushPromises()
-  await new Promise((r) => setTimeout(r, 0))
   await flushPromises()
 }
 
@@ -983,11 +982,11 @@ describe('SelfImprovePanel · 审查回归', () => {
 //
 // The panel's cards used to be three stacked bands (subject / meta / a row of
 // two text buttons), which is why the list read as flat strips. The row's
-// actions are now icon-only pills from the shared `.fbtn` family
-// (`.fbtn-icon`), the destructive one wearing `.fbtn-danger` — the same
-// button language as the share centre's action row — and the card's sentence
-// gets a body slot of its own. jsdom has no CSS engine, so the shape is
-// pinned by reading the source.
+// actions are now icon-only buttons from the site-wide `.icon-btn` family
+// (web/css/components.css), the destructive one wearing `.icon-btn--danger` —
+// the same button language as the todo card and the workflow card — and the
+// card's sentence gets a body slot of its own. jsdom has no CSS engine, so the
+// shape is pinned by reading the source.
 describe('SelfImprovePanel · 视觉契约', () => {
   async function panelSource(): Promise<string> {
     const { readFileSync } = await import('node:fs')
@@ -995,15 +994,14 @@ describe('SelfImprovePanel · 视觉契约', () => {
     return readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
   }
 
-  it('每张卡片上的编辑 / 删除是纯图标药丸，且删除用共享的危险色', async () => {
+  it('每张卡片上的编辑 / 删除是纯图标按钮，且删除用共享的危险色', async () => {
     const src = await panelSource()
     // Both actions appear twice (memory tab + skill tab), and each of them
-    // must be an icon-only button from the shared pill family — the same
-    // `.fbtn .fbtn-icon` the share centre's action row uses (design-guide
-    // §按钮). Delete wears the shared `.fbtn-danger` pill (red at rest — on a
-    // touch screen there is no hover to reveal it), not a local colour.
-    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="edit-memory"/g) ?? []).toHaveLength(1)
-    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // must be an icon-only button from the shared `.icon-btn` family — the
+    // same one the todo card uses. Delete wears the shared `.icon-btn--danger`
+    // (only the hover tint turns red, as on the todo card), not a local colour.
+    expect(src.match(/class="icon-btn"\s*[^>]*data-action="edit-memory"/g) ?? []).toHaveLength(1)
+    expect(src.match(/class="icon-btn icon-btn--danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
     // 技能没有内联编辑：卡片上只有「打开」和「删除」
     expect(src).not.toContain('data-action="edit-skill"')
     expect(src).not.toContain('data-skill-desc-input')
@@ -1014,9 +1012,11 @@ describe('SelfImprovePanel · 视觉契约', () => {
     // screen readers — the title is the only explanation left.
     expect(src).toMatch(/:title="t\('selfImprove\.memory\.edit'\)"/)
     expect(src).toMatch(/:aria-label="t\('selfImprove\.memory\.delete'\)"/)
-    // No local button shape may come back.
+    // No local button shape may come back, and the bordered `.fbtn` pills are
+    // gone from the cards entirely.
     expect(src).not.toContain('class="si-litebtn')
     expect(src).not.toMatch(/^\.icon-btn \{/m)
+    expect(src).not.toMatch(/class="fbtn fbtn-icon/)
   })
 
   it('卡片正文有自己的槽位，整句不再被压成一行省略号', async () => {
@@ -1035,14 +1035,24 @@ describe('SelfImprovePanel · 视觉契约', () => {
     expect(rule).not.toMatch(/border:/)
   })
 
-  it('回收站：恢复与清空也是纯图标药丸，清空用共享危险色', async () => {
+  it('回收站：恢复与清空也是纯图标按钮，清空用共享危险色', async () => {
     const src = await panelSource()
-    // Restore is an icon-only pill with no visible label on both deleted lists.
-    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
-    // Clearing the whole deleted block is destructive: same shared danger pill.
-    expect(src.match(/class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
+    // Restore is an icon-only button with no visible label on both deleted lists.
+    expect(src.match(/class="icon-btn"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // Clearing the whole deleted block is destructive: same shared danger button.
+    expect(src.match(/class="icon-btn icon-btn--danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
     expect(src).not.toMatch(/RotateCcw[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.restore'\)/)
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.clear'\)/)
+  })
+
+  it('卡片底部是通栏细线隔开的 Footer，元信息靠左、操作靠右', async () => {
+    const src = await panelSource()
+    const at = src.indexOf('.si-card__foot {')
+    expect(at).toBeGreaterThan(-1)
+    const rule = src.slice(at, src.indexOf('}', at))
+    expect(rule).toContain('border-top: 1px solid var(--border-color)')
+    // The deleted rows get the same footer (line + right-aligned actions).
+    expect(src.match(/class="si-card__foot"/g) ?? []).toHaveLength(4)
   })
 
   it('分组标题可折叠，并带一条把组头与列表分开的发丝线', async () => {
@@ -1240,7 +1250,7 @@ describe('SelfImprovePanel · 回收站单条彻底删除', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
-    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    expect(src.match(/class="icon-btn icon-btn--danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
     // 没有可见文字：图标是按钮里唯一的东西（title/aria-label 说明它）。
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.purge'\)/)
     expect(src).toMatch(/:title="t\('selfImprove\.deleted\.purge'\)"/)

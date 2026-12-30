@@ -785,6 +785,12 @@ let scrollStopTimer = null
 // bottom — after which every follow pin was rejected and the content kept
 // growing below the viewport.
 let userLeftBottom = false
+// Temporary hold created only when a restored reading position lands away from
+// the bottom (see applyRestore). It is NOT a user intent: it keeps async
+// settling of the restored transcript from yanking the reader to the bottom,
+// and is released by the next real output, a user gesture, or an explicit
+// return-to-bottom action.
+let restoreHold = false
 
 // Whether user has scrolled up/down enough to show floating scroll buttons
 // Only one group shows at a time — whichever direction the user last scrolled toward
@@ -888,8 +894,17 @@ const streamPillLabel = computed(() => (
     : t('chat.messageList.streamPillBack')
 ))
 
+function resumeFollowForNewTurn() {
+  if (!userLeftBottom) return
+  if (isUserScrolling(buildScrollState())) return
+  userLeftBottom = false
+  restoredAwayFromBottom = false
+  nextTick(() => scrollToBottom(false))
+}
+
 watch(isStreamingNow, (now, was) => {
   if (now) {
+    if (!was) resumeFollowForNewTurn()
     clearTimeout(pillFarewellTimer)
     pillFarewell.value = false
     return
@@ -956,6 +971,9 @@ function handleScroll() {
   // layout nudge masquerade as a deliberate scroll.
   if (isUserScrolling(buildScrollState())) {
     userLeftBottom = isUserAwayFromBottom(distFromBottom)
+    // A real gesture takes ownership from a restored-position hold: the
+    // distance sampled above now decides whether follow is on or off.
+    restoreHold = false
     // A real user gesture always takes the viewport back from an in-flight
     // programmatic scroll, so the FAB logic below runs normally instead of
     // returning early (which would leave scrolledUp/scrolledDown stale and the
@@ -1136,6 +1154,7 @@ function onScrollStopped() {
   if (dist <= RESUME_FOLLOW_PX) {
     isAtBottom.value = true
     userLeftBottom = false
+    restoreHold = false
   }
 }
 
@@ -1287,6 +1306,7 @@ function buildScrollState() {
     wheelActive,
     mouseDownActive,
     userLeftBottom,
+    restoreHold,
   }
 }
 
@@ -1298,6 +1318,7 @@ function followToBottom(force) {
   // every subsequent non-force pin is rejected and the view stays stuck at the
   // user bubble (the "sends but the streamed reply is never followed" bug).
   if (force) userLeftBottom = false
+  if (force) restoreHold = false
   const el = messagesRef.value
   el.scrollTop = el.scrollHeight
   // Verify the scroll actually reached the bottom — content may have grown
@@ -1472,6 +1493,7 @@ function scrollToBottomSmooth() {
   // next streamed content would be rejected — the list would appear to stop
   // auto-scrolling despite the user being at the bottom.
   userLeftBottom = false
+  restoreHold = false
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   // Ownership released by onScrollStopped when the smooth scroll settles.
 }
@@ -1491,12 +1513,14 @@ function scrollToStreamingMessage() {
     return
   }
   hideScrollFab()
-  // Same latch the index drawer sets: the reader deliberately left the bottom,
-  // so streaming must not yank the view back down mid-scroll.
-  isAtBottom.value = false
-  userLeftBottom = true
+  // This control means "show me the reply being written", so it must not leave
+  // the reader permanently parked: drop both holds so the following tokens
+  // keep pulling the view along (the smooth scroll below owns the motion
+  // until it lands).
+  userLeftBottom = false
+  restoreHold = false
   setProgrammatic(true)
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  target.scrollIntoView({ behavior: 'smooth', block: 'end' })
   queueMessageHighlight(target)
   // Ownership released by onScrollStopped when the smooth scroll settles.
 }
@@ -1534,7 +1558,10 @@ const {
     // Jumping to a mid-list message means the user deliberately left the
     // bottom — latch userLeftBottom so shouldStayPinned() turns false and
     // stream follow / render-flush re-pin do NOT yank them back.
-    if (!val) userLeftBottom = true
+    if (!val) {
+      restoreHold = false
+      userLeftBottom = true
+    }
   },
 })
 
@@ -1902,6 +1929,7 @@ watch(() => props.currentSessionId, (newSid, oldSid) => {
   lastScrollTop = 0
   setProgrammatic(false)
   userLeftBottom = false
+  restoreHold = false
   clearTimeout(scrollStopTimer)
   scrollStopTimer = null
   // Clear every user-input marker (touch / wheel / mouse-drag) so the freshly
@@ -2029,14 +2057,19 @@ function applyRestore(sid, entry) {
       // changed (lazy-loaded history).
       el.scrollTop = entry.scrollTop <= max ? entry.scrollTop : Math.round(entry.ratio * max)
     }
-    // Restoring into the middle of the history must KEEP the follow latch set,
-    // otherwise the next streamed token / render flush yanks the user back to
-    // the bottom — the exact bug this feature exists to fix.
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight
-    isAtBottom.value = dist <= NEAR_BOTTOM_PX
-    userLeftBottom = dist > NEAR_BOTTOM_PX
+    const away = dist > NEAR_BOTTOM_PX
+    isAtBottom.value = !away
+    // Restoring into the middle parks the viewport without declaring a user
+    // intent. The hold blocks async settling / render-flush pins; the next real
+    // output or a user gesture releases it (see the messages watcher and
+    // handleScroll). Putting it on userLeftBottom would leave the reader
+    // parked forever — the "restored then AI keeps writing but never follows"
+    // defect.
+    userLeftBottom = false
+    restoreHold = away
     setProgrammatic(false)
-    if (dist > NEAR_BOTTOM_PX) {
+    if (away) {
       // Surface the existing DOWN FAB group (jump-to-bottom + next message).
       // That group — not the up one — is the "you are not at the latest reply"
       // affordance, so a restored position already has the jump-to-bottom
@@ -2044,6 +2077,9 @@ function applyRestore(sid, entry) {
       restoredAwayFromBottom = true
       restoredTailId = tailIdOf(props.messages)
       showDownFabHint()
+    } else {
+      restoredAwayFromBottom = false
+      restoredTailId = ''
     }
   }
   attempt(0)
@@ -2085,21 +2121,33 @@ watch(() => props.messages, (newMsgs, oldMsgs) => {
     }
   }
 
-  // New messages arrived while the reader sits at a restored position away
-  // from the bottom. The follow latch already keeps the viewport still; re-show
-  // the jump-to-bottom FAB (it auto-hides) so the control is present without a
-  // separate banner.
+  // A real new output row at the tail (not a prepend — the tail id stays the
+  // same when older history is prepended) ends the temporary restore hold and
+  // resumes follow. Once the user has taken over and scrolled away, the same
+  // event instead re-shows the jump-to-bottom FAB (it auto-hides).
   //
-  // Compared by the TAIL message's id, not by array length: load-more prepends
-  // older history to the head, so the length grows with no new message — a
-  // length check popped the FAB on every load-more. See restoredTailId.
   // An empty tail id means the newest row is a transient bubble with no
   // identity yet — comparing '' against the remembered id would fire, then fire
   // AGAIN when that bubble adopts its DB id. Wait for a real identity.
   const tailId = tailIdOf(newMsgs)
-  if (restoredAwayFromBottom && tailId !== '' && tailId !== restoredTailId) {
+  const oldTail = oldMsgs && oldMsgs.length ? oldMsgs[oldMsgs.length - 1] : null
+  const newTail = newMsgs[newMsgs.length - 1]
+  if (tailId !== '' && tailId !== restoredTailId && (restoreHold || restoredAwayFromBottom)) {
     restoredTailId = tailId
-    showDownFabHint()
+    if (restoreHold) {
+      restoreHold = false
+      restoredAwayFromBottom = false
+      nextTick(() => scrollToBottom(false))
+    } else {
+      showDownFabHint()
+    }
+  }
+
+  // A new streaming turn does not inherit a "reading history" pause from the
+  // previous turn — otherwise scrolling up once would stop follow forever.
+  // Within the same turn the pause is preserved (tail streaming stays true).
+  if (oldTail && newTail?.streaming === true && !oldTail.streaming) {
+    resumeFollowForNewTurn()
   }
 
   // Session switches always force-scroll to the bottom; this watcher only
@@ -2146,7 +2194,7 @@ defineExpose({
   // a live-geometry flag that can briefly read false while content is still
   // rendering after a pin — this only reflects user intent, so async render
   // flush / lazy-load growth must keep re-pinning when it is true.
-  shouldStayPinned: () => !userLeftBottom,
+  shouldStayPinned: () => !userLeftBottom && !restoreHold,
   scrolledUp,
   scrolledDown,
   closeUserMsgIndex,
@@ -2220,6 +2268,13 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+/* 只读壳（定时任务执行）的消息区底色（docs/plans/2026-12-27-session-readonly-shell-design.md 第 7 节）：
+   定时任务执行靠**纯色淡底**区分：主题强调色 8% 混底（12% 太浓，6% 看不出），不带纹理。
+   归档会话不铺消息区背景——它的 45° 斜纹铺在消息气泡与系统行上（ChatMessageItem.vue）。 */
+.chat-readonly-shell[data-readonly-mode="scheduled"] .chat-messages {
+  background-color: color-mix(in srgb, var(--accent-color, #4a90d9) 8%, var(--bg-primary));
 }
 
 /* Message list container.

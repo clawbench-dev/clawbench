@@ -236,10 +236,11 @@ describe('QuickSendEditModal', () => {
 
       const cancelBtn = q('.fbtn:not(.fbtn-primary)') as HTMLElement
       cancelBtn!.click()
-      // ModalDialog has a 250ms leave animation before emitting close
-      await new Promise(r => setTimeout(r, 300))
-
-      expect(wrapper.emitted('close')).toBeTruthy()
+      // ModalDialog has a 250ms leave animation before emitting close — wait
+      // for the emission instead of sleeping past the animation.
+      await vi.waitFor(() => {
+        expect(wrapper.emitted('close')).toBeTruthy()
+      })
     })
   })
 })

@@ -174,8 +174,15 @@ describe('appLog HTTP relay', () => {
     appLog.i('Store', 'state loaded')
 
     // Even after the periodic flush window elapses, no request may fire.
-    await new Promise(r => setTimeout(r, 2500))
-    expect(fetchSpy).not.toHaveBeenCalled()
+    // Fake timers: the point is the ABSENCE of a flush, which a fixed sleep
+    // would only guess at (and it costs 2.5s per run).
+    vi.useFakeTimers()
+    try {
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('visibilitychange(hidden) does NOT flush while disabled, but DOES when armed', async () => {
@@ -185,7 +192,9 @@ describe('appLog HTTP relay', () => {
     appLog.d('Test', 'off-window entry')
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))
-    await new Promise(r => setTimeout(r, 50))
+    // Disabled: nothing is scheduled, so flushing microtasks is enough to
+    // prove no request fires.
+    await Promise.resolve()
     expect(fetchSpy).not.toHaveBeenCalled()
 
     // Armed: tab-hide flushes immediately.
@@ -268,8 +277,14 @@ describe('appLog HTTP relay', () => {
     appLog.d('Test', 'hello')
     expect(logSpy).toHaveBeenCalledWith('D', 'Test', 'hello')
     expect(cLog).toHaveBeenCalledWith('[Test]', 'hello')
-    await new Promise(r => setTimeout(r, 2500))
-    expect(fetchSpy).not.toHaveBeenCalled()
+    // Fake timers: advance past several flush windows and prove no HTTP fires.
+    vi.useFakeTimers()
+    try {
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('discards entries when server is unreachable', async () => {
@@ -352,16 +367,24 @@ describe('appLog HTTP relay', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     fetchSpy.mockResolvedValue({ ok: true })
 
-    setLogCaptureEnabled(true)
-    appLog.d('Test', 'first')
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled(), { timeout: 3000 })
+    // Fake timers so the 2s flush tick is deterministic instead of a real
+    // 2.5s wait.
+    vi.useFakeTimers()
+    try {
+      setLogCaptureEnabled(true)
+      appLog.d('Test', 'first')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
 
-    // Switch off: pending entries dropped, timer stopped, no further fetches.
-    setLogCaptureEnabled(false)
-    appLog.d('Test', 'second')
-    const countAfterDisable = fetchSpy.mock.calls.length
-    await new Promise(r => setTimeout(r, 2500))
-    expect(fetchSpy.mock.calls.length).toBe(countAfterDisable)
+      // Switch off: pending entries dropped, timer stopped, no further fetches.
+      setLogCaptureEnabled(false)
+      appLog.d('Test', 'second')
+      const countAfterDisable = fetchSpy.mock.calls.length
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(fetchSpy.mock.calls.length).toBe(countAfterDisable)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -394,13 +417,19 @@ describe('diagLog (ungated diagnostic channel)', () => {
     setLogCaptureEnabled(false)
     _clearBuffer()
 
-    diagLog('Diag', 'startup line', { immediate: true })
+    vi.useFakeTimers()
+    try {
+      diagLog('Diag', 'startup line', { immediate: true })
 
-    // Must land inside the debounce window — that is the whole point. Waiting
-    // for the default 250ms debounce would pass even with `immediate` ignored.
-    await new Promise(r => setTimeout(r, 100))
-    expect(fetchSpy, 'an immediate call must not wait out the debounce').toHaveBeenCalled()
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).entries[0].msg).toBe('startup line')
+      // Must land inside the debounce window — that is the whole point. Waiting
+      // for the default 250ms debounce would pass even with `immediate` ignored.
+      // Advancing zero time keeps us at the very start of that window.
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchSpy, 'an immediate call must not wait out the debounce').toHaveBeenCalled()
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).entries[0].msg).toBe('startup line')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the debounce for non-immediate calls', async () => {
@@ -417,13 +446,19 @@ describe('diagLog (ungated diagnostic channel)', () => {
     setLogCaptureEnabled(false)
     _clearBuffer()
 
-    diagLog('ContentBlocks', 'line 0')
-    // Well past the point an immediate flush would have fired, still inside the
-    // 250ms debounce window.
-    await new Promise(r => setTimeout(r, 100))
-    expect(fetchSpy, 'a non-immediate call must wait out the debounce').not.toHaveBeenCalled()
+    vi.useFakeTimers()
+    try {
+      diagLog('ContentBlocks', 'line 0')
+      // Inside the 250ms debounce window: no flush yet.
+      await vi.advanceTimersByTimeAsync(100)
+      expect(fetchSpy, 'a non-immediate call must wait out the debounce').not.toHaveBeenCalled()
 
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled(), { timeout: 3000 })
+      // Past the window: the coalesced flush fires exactly once.
+      await vi.advanceTimersByTimeAsync(200)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('coalesces a burst into a single request', async () => {
@@ -436,12 +471,21 @@ describe('diagLog (ungated diagnostic channel)', () => {
     setLogCaptureEnabled(false)
     _clearBuffer()
 
-    for (let i = 0; i < 50; i++) diagLog('ContentBlocks', `line ${i}`)
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 50; i++) diagLog('ContentBlocks', `line ${i}`)
 
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled(), { timeout: 3000 })
-    await new Promise(r => setTimeout(r, 400)) // no second flush follows
-    expect(fetchSpy, 'a burst must coalesce, not POST per line').toHaveBeenCalledTimes(1)
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).entries).toHaveLength(50)
+      // One debounce window: a single POST with all 50 lines.
+      await vi.advanceTimersByTimeAsync(250)
+      expect(fetchSpy, 'a burst must coalesce, not POST per line').toHaveBeenCalledTimes(1)
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).entries).toHaveLength(50)
+
+      // Advancing further must not produce a second flush.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reaches the server even when logCapture is disabled', async () => {
@@ -468,6 +512,9 @@ describe('diagLog (ungated diagnostic channel)', () => {
     _clearBuffer()
 
     expect(() => diagLog('ChatStream', 'x')).not.toThrow()
-    await new Promise(r => setTimeout(r, 50))
+    // Let the scheduled flush run and reject; it must not surface as an
+    // unhandled rejection (the caller never awaits it).
+    await Promise.resolve()
+    await Promise.resolve()
   })
 })

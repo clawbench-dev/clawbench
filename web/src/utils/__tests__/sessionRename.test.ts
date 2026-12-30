@@ -76,7 +76,7 @@ describe('buildRenameGenerateOptions', () => {
     const opts = buildRenameGenerateOptions('s1')
 
     await expect(opts.onGenerate()).resolves.toBe('Generated Title')
-    expect(holder.generateSessionTitle).toHaveBeenCalledWith('s1')
+    expect(holder.generateSessionTitle).toHaveBeenCalledWith('s1', undefined)
     expect(holder.toastShow).not.toHaveBeenCalled()
   })
 
@@ -111,7 +111,9 @@ describe('rename generate options are shared, not duplicated', () => {
 
   const files = {
     'App.vue': 'src/App.vue',
-    'SessionList.vue': 'src/components/session/SessionList.vue',
+    // The list's rename action moved into the shared row-actions composable
+    // when the project and global lists were unified onto one row component.
+    'useSessionRowActions.ts': 'src/composables/useSessionRowActions.ts',
   }
 
   it('both entry points call the shared builder', () => {
@@ -152,7 +154,7 @@ describe('rename commit path is shared, not duplicated', () => {
   }
 
   it('the session list commits through the shared helper', () => {
-    const src = webFile('src/components/session/SessionList.vue')
+    const src = webFile('src/composables/useSessionRowActions.ts')
     expect(src).toContain('renameSessionById')
     // A title PATCH of its own is what drifted; pinning still uses apiPatch and
     // is fine, so this looks for the title payload specifically.

@@ -270,11 +270,18 @@
           >
             <button
               class="thinking-item"
-              :class="{ current: v.id === opt.currentValueId }"
+              :class="{ current: v.id === opt.currentValueId, 'is-default': v.id === defaultConfigOptionValue(opt.configId) }"
               @click="selectConfigOption(opt, v.id)"
             >
               <span class="model-item-indicator" :class="{ active: v.id === opt.currentValueId }"></span>
               <span class="model-item-name">{{ v.name }}</span>
+              <span v-if="v.id === defaultConfigOptionValue(opt.configId)" class="default-label">
+                <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
+                <span class="default-star"><Star :size="12" fill="currentColor" /></span>
+              </span>
+              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+                <Star :size="12" />
+              </button>
             </button>
             <div v-if="idx < booleanChoices.length - 1" class="model-divider"></div>
           </div>
@@ -287,11 +294,18 @@
           >
             <button
               class="thinking-item"
-              :class="{ current: v.id === opt.currentValueId }"
+              :class="{ current: v.id === opt.currentValueId, 'is-default': v.id === defaultConfigOptionValue(opt.configId) }"
               @click="selectConfigOption(opt, v.id)"
             >
               <span class="model-item-indicator" :class="{ active: v.id === opt.currentValueId }"></span>
               <span class="model-item-name">{{ v.name || v.id }}</span>
+              <span v-if="v.id === defaultConfigOptionValue(opt.configId)" class="default-label">
+                <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
+                <span class="default-star"><Star :size="12" fill="currentColor" /></span>
+              </span>
+              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+                <Star :size="12" />
+              </button>
             </button>
             <div v-if="idx < (opt.values || []).length - 1" class="model-divider"></div>
           </div>
@@ -336,7 +350,7 @@ import { normalizeTokenRate } from '@/utils/usageDisplay'
 import { attachDragScroll, canDragScroll } from '@/utils/dragScroll'
 import { onHorizontalWheel } from '@/utils/horizontalWheelScroll'
 import { appLog } from '@/utils/appLog'
-import { bareModelId } from '@/utils/modelSelection'
+import { bareModelId, pickDefaultModelId } from '@/utils/modelSelection'
 import { compactGroupMember } from '@/composables/useGroupChat'
 import { useAgents } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
@@ -344,7 +358,7 @@ import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay'
-import { patchAgentPref } from '@/composables/useSettingsConfig'
+import { patchAgentPref, patchAgentConfigOptionDefault } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
 
 const props = defineProps({
@@ -627,7 +641,11 @@ const agentName = computed(() => {
 
 const defaultModelId = computed(() => {
   const agent = getAgent(props.agentId || '')
-  return agent?.preferredModel || ''
+  if (!agent) return ''
+  // Same resolution as the server's DefaultModelID(): preferred model when it
+  // is still usable, otherwise the list's flagged default / first entry. Using
+  // raw preferredModel here sent the star's write to the wrong model key.
+  return pickDefaultModelId(agent.models || [], agent.preferredModel || '')
 })
 
 const defaultThinkingEffort = computed(() => {
@@ -639,6 +657,19 @@ const defaultModeId = computed(() => {
   const agent = getAgent(props.agentId || '')
   return agent?.preferredMode || ''
 })
+
+// Permanent defaults for the agent-declared options ("高级" tab), keyed by the
+// model this drawer's session runs. The star writes this entry; a plain click
+// only changes the current session's own pick.
+const defaultConfigOptions = computed(() => {
+  const agent = getAgent(props.agentId || '')
+  const modelId = effectiveModelId.value || defaultModelId.value
+  return agent?.preferredConfigOptions?.[modelId] || {}
+})
+
+function defaultConfigOptionValue(configId) {
+  return defaultConfigOptions.value[configId] || ''
+}
 
 const filteredModels = computed(() => {
   const q = searchQuery.value.toLowerCase().trim()
@@ -962,6 +993,64 @@ async function setDefaultMode(mode) {
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: modeDisplayName(mode) }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
     toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
+
+function configOptionValueLabel(opt, value) {
+  if (opt?.type === 'boolean') {
+    return value === 'true' ? t('chat.sessionSetting.on') : t('chat.sessionSetting.off')
+  }
+  return (opt?.values || []).find(v => v.id === value)?.name || value
+}
+
+const savingConfigOptionDefault = ref(false)
+
+/**
+ * Set one agent-declared option's value as the permanent default for the model
+ * this session runs, and also apply it to this session (mirrors the model /
+ * thinking / mode stars). A plain click on the row only changes this session.
+ */
+async function setDefaultConfigOption(opt, value) {
+  if (!opt?.configId || !value || savingConfigOptionDefault.value) return
+  const agent = getAgent(props.agentId || '')
+  const modelId = effectiveModelId.value || defaultModelId.value
+  if (!agent) return
+  const picks = { ...(agent.preferredConfigOptions?.[modelId] || {}), [opt.configId]: value }
+  savingConfigOptionDefault.value = true
+  try {
+    try {
+      await patchAgentConfigOptionDefault(props.agentId, modelId, picks)
+    } catch {
+      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      return
+    }
+    // The default is persisted; now apply it to this session too.
+    try {
+      if (isTargeted.value) {
+        if (target.value?.configOptions) {
+          target.value = {
+            ...target.value,
+            configOptions: target.value.configOptions.map(o =>
+              o.configId === opt.configId ? { ...o, currentValueId: value } : o),
+          }
+        }
+        await apiPatch('/api/ai/session/settings', {
+          sessionId: props.targetSessionId,
+          configOptions: { [opt.configId]: value },
+        })
+        emit('changed')
+      } else {
+        identity.setConfigOptionValue(opt.configId, value)
+        emit('switch-config-option', { configId: opt.configId, value })
+      }
+    } catch (err) {
+      appLog.w('SessionDrawer', 'apply default config option to session failed', err)
+      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      return
+    }
+    toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: configOptionValueLabel(opt, value) }), { icon: 'star', type: 'success', duration: 2000 })
+  } finally {
+    savingConfigOptionDefault.value = false
   }
 }
 

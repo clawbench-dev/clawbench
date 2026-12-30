@@ -46,7 +46,7 @@ func TestEventsHandler_ExtractsLocaleFromHeader(t *testing.T) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// Verify locale is stored in the subscription
-	time.Sleep(100 * time.Millisecond) // Allow goroutine to process
+	waitClientConnected(t, mgr, "locale-test")
 	mgr.mu.Lock()
 	sub, ok := mgr.subscriptions["locale-test"]
 	mgr.mu.Unlock()
@@ -90,7 +90,7 @@ func TestEventsHandler_ExtractsLocaleFromCookie(t *testing.T) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// Verify locale is stored from cookie
-	time.Sleep(100 * time.Millisecond)
+	waitClientConnected(t, mgr, "locale-cookie")
 	mgr.mu.Lock()
 	sub, ok := mgr.subscriptions["locale-cookie"]
 	mgr.mu.Unlock()
@@ -129,7 +129,7 @@ func TestEventsHandler_DefaultLocaleWhenNoneProvided(t *testing.T) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// Verify locale defaults to empty (English via i18n fallback)
-	time.Sleep(100 * time.Millisecond)
+	waitClientConnected(t, mgr, "locale-default")
 	mgr.mu.Lock()
 	sub, ok := mgr.subscriptions["locale-default"]
 	mgr.mu.Unlock()
@@ -200,8 +200,10 @@ func TestEventsHandler_ServerCloseOnExit(t *testing.T) {
 	// The handler will detect the close and exit, calling `_ = conn.Close()`.
 	_ = conn.Close(websocket.StatusNormalClosure, "test done")
 
-	// Give the server time to process the disconnect
-	time.Sleep(300 * time.Millisecond)
+	// Wait for the server handler to process the disconnect and exit.
+	if !waitFor(t, 3*time.Second, func() bool { return !mgr.IsClientConnected("close-test") }) {
+		t.Fatal("server never processed the disconnect")
+	}
 }
 
 // TestEventsHandler_ReplayTagsReplayedEvent verifies that events replayed from
@@ -231,9 +233,12 @@ func TestEventsHandler_ReplayTagsReplayedEvent(t *testing.T) {
 	require.NoError(t, err, "first WebSocket connection should succeed")
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	// Allow the subscription to register, then disconnect so the buffer window
-	// opens. The subscription (and its replay buffer) is preserved.
-	time.Sleep(100 * time.Millisecond)
+	// Wait until the handler has finished its setup — StartWriter runs AFTER
+	// EventsHandler clears the replay buffer, so waiting on the writer is the
+	// condition that guarantees the buffer is ready to accept new events.
+	// (waitClientConnected alone returns during Subscribe, before the clear,
+	// and the clear would then wipe the event we buffer below.)
+	waitWriterStarted(t, mgr, clientID)
 	mgr.DisconnectClient(clientID)
 
 	// Broadcast a terminal event while the client is away — it is buffered.
@@ -244,10 +249,10 @@ func TestEventsHandler_ReplayTagsReplayedEvent(t *testing.T) {
 		Data:  &SessionUpdateData{SessionID: "s1", Status: "completed"},
 	})
 
-	// Close the first connection so the handler goroutine exits cleanly before
-	// the reconnect (otherwise the old handler's read loop may interfere).
+	// Close the first connection. No wait is needed before reconnecting: the
+	// old handler's teardown is guarded by DisconnectClientIfCurrent(clientID,
+	// oldConn), which is a no-op once Subscribe installs the new connection.
 	_ = conn.Close(websocket.StatusNormalClosure, "reconnecting")
-	time.Sleep(200 * time.Millisecond)
 
 	// Reconnect — EventsHandler replays the buffered event with Replayed=true.
 	conn2, _, err := websocket.Dial(ctx, wsURL, nil)

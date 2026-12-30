@@ -237,45 +237,135 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)
 	attachAgentIdentity(sessions, projectPath)
+	attachModelNames(sessions)
 }
 
-// ServeProjectSessions handles GET /api/ai/sessions/by-project?path=<abs path>.
-//
-// Read-only browse of ANOTHER project's sessions, reached from the session
-// list's "other projects" cards. The ordinary list endpoint resolves the
-// project from the cookie, so using it here would mean switching the whole
-// workspace (chat, files, terminal) just to read a list.
-//
-// The project must already be registered: an arbitrary path must not be usable
-// to probe the session table.
-func ServeProjectSessions(w http.ResponseWriter, r *http.Request) {
+// sessionPageCursor builds the keyset cursor for the last row of a page. The
+// timestamp comes from the column the requested sort orders by, and the
+// trailing flags carry every other sort key so the next page neither duplicates
+// nor skips a row.
+func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, empty int, sortOrder int) {
+	t := last.UpdatedAt
+	if service.SessionCursorColumn(spec) == "created_at" {
+		t = last.CreatedAt
+	}
+	if last.Pinned {
+		pinned = 1
+	}
+	if last.IsEmpty {
+		empty = 1
+	}
+	sortOrder = last.SortOrder
+	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, empty, sortOrder
+}
+
+// sessionPageParams is the shared limit/cursor/sort parsing for both the
+// project list and the global list. defaultLimit 0 keeps the project list's
+// full-list mode when the caller omits limit; maxLimit > 0 caps page size.
+type sessionPageParams struct {
+	limit           int
+	cursor          string
+	cursorID        string
+	cursorPinned    *bool
+	cursorSortOrder *int
+	cursorEmpty     *bool
+	sort            service.SessionSortSpec
+}
+
+func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) sessionPageParams {
+	p := sessionPageParams{limit: defaultLimit}
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if v, err := strconv.Atoi(l); err == nil && v > 0 {
+			p.limit = v
+		}
+	}
+	if maxLimit > 0 && p.limit > maxLimit {
+		p.limit = maxLimit
+	}
+	p.cursor = r.URL.Query().Get("cursor")
+	p.cursorID = r.URL.Query().Get("cursor_id")
+	if raw := r.URL.Query().Get("cursor_pinned"); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		p.cursorPinned = &v
+	}
+	if raw := r.URL.Query().Get("cursor_sort_order"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			p.cursorSortOrder = &v
+		}
+	}
+	if raw := r.URL.Query().Get("cursor_empty"); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		p.cursorEmpty = &v
+	}
+	// sort=recent|created|manual; omitted falls back to the server's
+	// chat.session_sort_recent switch so older clients keep their behavior.
+	sortMode := r.URL.Query().Get("sort")
+	if sortMode == "" {
+		if model.ChatSessionSortRecent {
+			sortMode = service.SessionSortRecent
+		} else {
+			sortMode = service.SessionSortCreated
+		}
+	}
+	p.sort = service.SessionSortSpec{
+		Mode:      service.NormalizeSessionSortMode(sortMode),
+		EmptyLast: r.URL.Query().Get("empty_last") == "1",
+	}
+	if p.cursor != "" {
+		// Frontend sends ISO 8601; SQLite stores "YYYY-MM-DD HH:MM:SS".
+		p.cursor = strings.ReplaceAll(p.cursor, "T", " ")
+		p.cursor = strings.TrimSuffix(p.cursor, "Z")
+		p.cursor = strings.TrimSuffix(p.cursor, "+00:00")
+	}
+	return p
+}
+
+// writeSessionPageResponse writes the shared list response shape, adding the
+// keyset cursor of the last returned row for the next page.
+func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int, spec service.SessionSortSpec) {
+	resp := map[string]interface{}{
+		"sessions": sessions,
+		"hasMore":  hasMore,
+	}
+	if totalCount != nil {
+		resp["totalCount"] = *totalCount
+	}
+	if len(sessions) > 0 {
+		cur, id, pinned, empty, sortOrder := sessionPageCursor(sessions[len(sessions)-1], spec)
+		resp["nextCursor"] = cur
+		resp["nextCursorId"] = id
+		resp["nextCursorPinned"] = pinned
+		resp["nextCursorEmpty"] = empty
+		resp["nextCursorSortOrder"] = sortOrder
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
+// every project's visible non-archived sessions, ordered by the requested sort
+// (pinned first, then activity / creation; empty sessions sink when asked).
+// Spans projects, so the caller's project cookie is only used to resolve agent
+// identity, never as a filter.
+func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	projectPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if projectPath == "" {
-		model.WriteError(w, model.NewAppError(http.StatusBadRequest, "path is required", nil))
-		return
-	}
-	if _, ok, err := service.ProjectIDByPath(projectPath); err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to resolve project")))
-		return
-	} else if !ok {
-		model.WriteError(w, model.NotFound(fmt.Errorf("unknown project"), "project not found"))
-		return
-	}
-
-	sessions, err := service.GetSessions(projectPath, "")
+	params := parseSessionPageParams(r, 30, 200)
+	spec := params.sort
+	spec.Cursor = params.cursor
+	spec.CursorID = params.cursorID
+	spec.CursorPinned = params.cursorPinned
+	spec.TagName = strings.TrimSpace(r.URL.Query().Get("tag"))
+	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned, spec)
 	if err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to load sessions")))
+		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
 		return
 	}
-	decorateSessionRows(sessions, projectPath)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sessions":   sessions,
-		"totalCount": len(sessions),
-	})
+	callerProject := middleware.GetProjectFromCookie(r)
+	decorateSessionRows(sessions, callerProject)
+	attachWorkflowAgents(sessions, callerProject)
+	writeSessionPageResponse(w, sessions, hasMore, nil, spec)
 }
 
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
@@ -287,56 +377,31 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 
 	switch r.Method {
 	case http.MethodGet:
-		// Parse optional pagination parameters
-		limit := 0
-		if l := r.URL.Query().Get("limit"); l != "" {
-			if v, err := strconv.Atoi(l); err == nil && v > 0 {
-				limit = v
-			}
-		}
-		cursor := r.URL.Query().Get("cursor")
-		cursorID := r.URL.Query().Get("cursor_id")
 		// Optional tag filter: restricts the page to sessions carrying this tag
-		// (visible in this project). Applied server-side so pagination and
-		// hasMore stay correct — filtering only the loaded page client-side
-		// would show "no matches" until the user scrolled far enough.
+		// (visible in this project), applied server-side so pagination stays
+		// correct. Limit/cursor parsing is shared with the global list.
 		tagName := strings.TrimSpace(r.URL.Query().Get("tag"))
-		// cursor_sort_order + cursor_pinned complete the keyset: the list is
-		// ordered by (pinned DESC, sort_order ASC, <ts> DESC, id DESC), where
-		// <ts> is created_at by default and updated_at when
-		// chat.session_sort_recent is enabled. Paging on the timestamp alone
-		// re-returns rows sharing the cursor's (pinned, sort_order) on every
-		// page. Absent/empty keeps the legacy timestamp-only predicate.
-		//
-		// The caller must pass the timestamp from the same column the server
-		// orders by — mixing created_at and updated_at duplicates rows.
-		var cursorSortOrder *int
-		if p := r.URL.Query().Get("cursor_sort_order"); p != "" {
-			if v, err := strconv.Atoi(p); err == nil {
-				cursorSortOrder = &v
-			}
-		}
-		var cursorPinned *bool
-		if p := r.URL.Query().Get("cursor_pinned"); p != "" {
-			v := p == "1" || strings.EqualFold(p, "true")
-			cursorPinned = &v
-		}
-		// Normalize cursor timestamp: frontend sends ISO 8601 (2026-05-16T15:25:50Z)
-		// but SQLite stores as "2026-05-16 15:25:50". Convert T→space and strip Z/+00:00.
-		if cursor != "" {
-			cursor = strings.ReplaceAll(cursor, "T", " ")
-			cursor = strings.TrimSuffix(cursor, "Z")
-			cursor = strings.TrimSuffix(cursor, "+00:00")
-		}
+		params := parseSessionPageParams(r, 0, 0)
+		limit := params.limit
+		cursor := params.cursor
+		cursorID := params.cursorID
+		cursorSortOrder := params.cursorSortOrder
+		cursorPinned := params.cursorPinned
 
 		var sessions []model.ChatSession
 		var hasMore bool
 		var err error
+		spec := params.sort
+		spec.Cursor = params.cursor
+		spec.CursorID = params.cursorID
+		spec.CursorPinned = params.cursorPinned
+		spec.CursorSortOrder = params.cursorSortOrder
+		spec.CursorEmpty = params.cursorEmpty
 
 		if limit > 0 {
-			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName)
+			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName, spec)
 		} else {
-			sessions, err = service.GetSessions(projectPath, "")
+			sessions, err = service.GetSessions(projectPath, "", spec)
 			hasMore = false
 			if err == nil && tagName != "" {
 				sessions, err = service.FilterSessionsByTag(sessions, projectPath, tagName)
@@ -347,12 +412,9 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			return
 		}
 		decorateSessionRows(sessions, projectPath)
+		attachWorkflowAgents(sessions, projectPath)
 		totalCount, _ := service.GetSessionCount(projectPath)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"sessions":   sessions,
-			"hasMore":    hasMore,
-			"totalCount": totalCount,
-		})
+		writeSessionPageResponse(w, sessions, hasMore, &totalCount, spec)
 
 	case http.MethodPost:
 		// Check session count limit before creating (0 = unlimited)
@@ -522,6 +584,18 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Optional ?project_path= lets a cross-project list (the global session
+	// view) act on a session owned by another project without switching the
+	// workspace cookie. Only an exact match with the session's own project is
+	// accepted, mirroring the chat read/send endpoints.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if sp := service.GetSessionProjectPath(sessionID); sp == "" || sp != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
+	}
+
 	// A workflow run session can be archived like any other conversation: the
 	// WorkflowRunCancelHook inside service.ArchiveSession ends its run, so the
 	// run never stays in a non-terminal state with no visible session.
@@ -673,6 +747,17 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	sessionID, ok := requireSessionID(w, r)
 	if !ok {
 		return
+	}
+
+	// Optional ?project_path= (see ArchiveSession): lets the global session
+	// list delete another project's session without switching the workspace
+	// cookie. Only an exact match with the session's own project is accepted.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if sp := service.GetSessionProjectPathIncludeArchived(sessionID); sp == "" || sp != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
 	}
 
 	// A workflow run session can be deleted like any other conversation: the
@@ -890,6 +975,15 @@ func resolveUpdateTargetSession(w http.ResponseWriter, r *http.Request, bodySess
 	if !found {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return "", false
+	}
+	// Optional ?project_path= (the global session list) overrides the cookie
+	// project; only an exact match with the session's own project is accepted.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if projectPath != qp {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return "", false
+		}
+		return sessionID, true
 	}
 	if cookieProject := middleware.GetProjectFromCookie(r); cookieProject != "" && projectPath != cookieProject {
 		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
@@ -1747,6 +1841,87 @@ func agentDisplayIdentity(agentID, projectPath string) (name, avatar string) {
 	return name, avatar
 }
 
+// attachModelNames fills ModelName (the human-readable model label) so a
+// cross-project row whose agent is not in the caller's local agent list still
+// shows the model name instead of a blank/raw id. Sessions with no persisted
+// model show their agent's effective default model.
+func attachModelNames(sessions []model.ChatSession) {
+	for i := range sessions {
+		agent := model.GetAgent(sessions[i].AgentID)
+		id := sessions[i].Model
+		if id == "" && agent != nil {
+			id = agent.DefaultModelID()
+		}
+		if id == "" {
+			continue
+		}
+		sessions[i].ModelName = resolveSessionModelName(agent, id)
+	}
+}
+
+// resolveSessionModelName looks up the display name of a model id within the
+// agent's own model list, falling back to the provider-level model name.
+func resolveSessionModelName(agent *model.Agent, id string) string {
+	if agent != nil {
+		if name := agentModelName(agent.Models, id); name != "" {
+			return name
+		}
+		if name := agentModelName(agent.SelectableProviderModels(), id); name != "" {
+			return name
+		}
+	}
+	return model.ProviderModelName(id)
+}
+
+// agentModelName returns the first model entry's display name matching id.
+func agentModelName(models []model.AgentModel, id string) string {
+	for _, m := range models {
+		if m.ID == id && m.Name != "" {
+			return m.Name
+		}
+	}
+	return ""
+}
+
+// attachWorkflowAgents fills WorkflowAgents for workflow run sessions so the
+// global list can render the same stacked-agent preview as the project list.
+func attachWorkflowAgents(sessions []model.ChatSession, callerProject string) {
+	ids := make([]string, 0)
+	for i := range sessions {
+		if sessions[i].SessionType == "workflow" || sessions[i].SessionType == "workflow_cron" {
+			ids = append(ids, sessions[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	byID := service.GetWorkflowAgentsForSessions(ids)
+	for i := range sessions {
+		agentIDs := byID[sessions[i].ID]
+		if len(agentIDs) == 0 {
+			continue
+		}
+		members := make([]model.GroupMemberPreview, 0, len(agentIDs))
+		for _, aid := range agentIDs {
+			agent := model.GetAgent(aid)
+			if agent == nil {
+				continue
+			}
+			name, avatar := agentDisplayIdentity(aid, callerProject)
+			members = append(members, model.GroupMemberPreview{
+				ID:      aid,
+				AgentID: aid,
+				Name:    name,
+				Backend: agent.Backend,
+				Avatar:  avatar,
+			})
+		}
+		if len(members) > 0 {
+			sessions[i].WorkflowAgents = members
+		}
+	}
+}
+
 // attachAgentIdentity fills AgentName (and, for rows the caller could not
 // resolve itself, AgentAvatar) on a page of sessions. See
 // agentDisplayIdentity for why the client cannot do this alone.
@@ -1771,6 +1946,15 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Optional ?project_path= (the global session list) reads/deletes a
+	// session's project-scoped tags without switching the cookie project.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if _, found, err := service.ProjectIDByPath(qp); err != nil || !found {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		projectPath = qp
+	}
 
 	switch r.Method {
 	case http.MethodGet:
@@ -1778,11 +1962,17 @@ func ServeSessionTags(w http.ResponseWriter, r *http.Request) {
 		// selectable candidate (including unused global tags), while the filter
 		// bar must not offer a tag that would always yield an empty list.
 		inUse := r.URL.Query().Get("inUse") == "1"
+		global := r.URL.Query().Get("scope") == "global"
 		var tags []service.SessionTag
 		var err error
-		if inUse {
+		switch {
+		case inUse && global:
+			// The global session list's filter bar: tags carried by sessions in
+			// any project.
+			tags, err = service.ListGlobalTagsInUse()
+		case inUse:
 			tags, err = service.ListProjectTagsInUse(projectPath)
-		} else {
+		default:
 			tags, err = service.ListSessionTags(projectPath)
 		}
 		if err != nil {

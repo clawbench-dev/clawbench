@@ -92,6 +92,8 @@ func TestACP_MCPProbeResume(t *testing.T) {
 				return
 			}
 			if warm := probeWarmupDuration(); warm > 0 {
+				// 故意等待：部分后端异步挂载 MCP server，probeWarmupDuration 就是
+				// 为此准备的固定预热窗口（可经环境变量覆盖），没有完成信号。
 				time.Sleep(warm)
 			}
 			_, res.NewMarkerSeen = probeTurnWithRetry(t, ctx, proc.extProbeSetup, sid, "new")
@@ -154,6 +156,8 @@ func probeResumePath(t *testing.T, ctx context.Context, proc *mcpProbeProc, sid,
 	t.Log("session/resume accepted")
 
 	if warm := probeWarmupDuration(); warm > 0 {
+		// 故意等待：部分后端异步挂载 MCP server，probeWarmupDuration 就是
+		// 为此准备的固定预热窗口（可经环境变量覆盖），没有完成信号。
 		time.Sleep(warm)
 	}
 	_, marker = probeTurnWithRetry(t, ctx, proc.extProbeSetup, sid, "resume")
@@ -182,6 +186,8 @@ func probeLoadPath(t *testing.T, ctx context.Context, proc *mcpProbeProc, sid, w
 	t.Log("session/load accepted")
 
 	if warm := probeWarmupDuration(); warm > 0 {
+		// 故意等待：部分后端异步挂载 MCP server，probeWarmupDuration 就是
+		// 为此准备的固定预热窗口（可经环境变量覆盖），没有完成信号。
 		time.Sleep(warm)
 	}
 	_, marker = probeTurnWithRetry(t, ctx, proc.extProbeSetup, sid, "load")
@@ -313,6 +319,8 @@ func runHTTPTransportProbe(t *testing.T, ctx context.Context, b mcpProbeBackend,
 	t.Logf("%s: session/new accepted", transport)
 
 	if warm := probeWarmupDuration(); warm > 0 {
+		// 故意等待：部分后端异步挂载 MCP server，probeWarmupDuration 就是
+		// 为此准备的固定预热窗口（可经环境变量覆盖），没有完成信号。
 		time.Sleep(warm)
 	}
 	sawTool, marker := probeTurnWithRetry(t, ctx, proc.extProbeSetup, sid, transport)
@@ -452,6 +460,7 @@ func probeTurnWithRetry(t *testing.T, ctx context.Context, setup *extProbeSetup,
 			return sawTool, sawMarker
 		}
 		if attempt == 1 {
+			// 故意等待：重试间隔，给异步挂载 MCP server 的后端（hermes）留时间。
 			time.Sleep(5 * time.Second)
 		}
 	}

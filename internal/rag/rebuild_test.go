@@ -104,6 +104,8 @@ func TestRebuildCoordinator_ProgressIsMonotonic(t *testing.T) {
 			if _, err := store.BatchResegment(chunks); err != nil {
 				return
 			}
+			// Intentional: pacing the batch loop so the coordinator's progress
+			// is observable across several polls.
 			time.Sleep(120 * time.Millisecond)
 		}
 	}()
@@ -271,7 +273,9 @@ func TestRebuildCoordinator_CancelStopsWatcherBeforeTeardown(t *testing.T) {
 	_ = store.Close()
 
 	// Wait well past the poll interval. With the ticker-only implementation the
-	// watcher fires here and panics on the closed DB.
+	// watcher fires here and panics on the closed DB. Intentional negative
+	// observation window: there is no positive signal for "the watcher would
+	// have fired by now".
 	time.Sleep(3 * rebuildPollInterval)
 
 	assert.Equal(t, "cancelled", coord.GetStatus().Status,

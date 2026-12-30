@@ -172,6 +172,23 @@ func TestRedactPathToken(t *testing.T) {
 			path: "/share/012345",
 			want: "/share/…",
 		},
+		{
+			// Webhook tokens are the task's sole credential too: the public
+			// receiver path must be masked like a share link.
+			name: "webhook receiver token",
+			path: "/api/webhook/tasks/0123456789abcdef0123456789abcdef",
+			want: "/api/webhook/tasks/012345…",
+		},
+		{
+			name: "webhook receiver with trailing slash",
+			path: "/api/webhook/tasks/0123456789abcdef0123456789abcdef/",
+			want: "/api/webhook/tasks/012345…/",
+		},
+		{
+			name: "webhook receiver with no token",
+			path: "/api/webhook/tasks/",
+			want: "/api/webhook/tasks/",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,6 +208,7 @@ func TestRedactPathToken_LeavesNoUsableToken(t *testing.T) {
 	for _, path := range []string{
 		"/share/" + token,
 		"/api/share/" + token + "/session",
+		"/api/webhook/tasks/" + token,
 	} {
 		got := redactPathToken(path)
 		assert.NotContains(t, got, token, "the full token must never be logged")

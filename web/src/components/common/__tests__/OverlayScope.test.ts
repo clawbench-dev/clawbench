@@ -275,6 +275,10 @@ describe('overlay scope — DialogOverlay follows useDialog caller scope', () =>
 
       // Past a couple of animation frames — the leave has committed its
       // leave-to state and the fade is still running.
+      // Deliberate real-time wait: this test asserts the state MID-transition
+      // (still present at 60ms, gone after 260ms). Vue's <Transition> is driven
+      // by rAF + transitionend and does not progress under fake timers, so the
+      // two fixed waits stay.
       await new Promise((resolve) => setTimeout(resolve, 60))
       const fading = document.body.querySelector('.dlg-overlay') as HTMLElement | null
       expect(fading, 'still fading mid-transition').toBeTruthy()

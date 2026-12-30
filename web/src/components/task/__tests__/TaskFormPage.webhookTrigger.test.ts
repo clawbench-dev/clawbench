@@ -50,6 +50,12 @@ vi.mock('@/utils/api', () => ({
   apiPost: vi.fn(),
 }))
 
+vi.mock('@/composables/useShareLinks', () => ({
+  buildShareLinks: async (path: string) => [
+    { url: 'http://127.0.0.1:20000' + path, address: { ip: '127.0.0.1', interface: '', kind: 'current' } },
+  ],
+}))
+
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
 function mountForm() {
@@ -81,15 +87,15 @@ describe('TaskFormPage webhook trigger', () => {
   it('shows a hint instead of a URL until the task has a token', async () => {
     const wrapper = mountForm()
     await flushPromises()
-    expect(wrapper.find('.webhook-url-input').exists()).toBe(false)
-    expect(wrapper.text()).toContain('The webhook URL appears here after you save the task.')
+    expect(wrapper.find('.share-addr-input').exists()).toBe(false)
+    expect(wrapper.text()).toContain('After you save the task, the URL is shown on the task detail page.')
   })
 
   it('renders the full URL built from the token once present', async () => {
     formRef.value.webhookToken = 'abc123'
     const wrapper = mountForm()
     await flushPromises()
-    const input = wrapper.find('.webhook-url-input')
+    const input = wrapper.find('.share-addr-input')
     expect(input.exists()).toBe(true)
     expect((input.element as HTMLInputElement).value).toContain('/api/webhook/tasks/abc123')
   })
@@ -101,9 +107,9 @@ describe('TaskFormPage webhook trigger', () => {
     const wrapper = mountForm()
     await flushPromises()
 
-    const regenBtn = wrapper.findAll('.preset-btn').find((b) => b.text() === 'Regenerate')
-    expect(regenBtn).toBeTruthy()
-    await regenBtn!.trigger('click')
+    const regenBtn = wrapper.find('.webhook-regen-btn')
+    expect(regenBtn.exists()).toBe(true)
+    await regenBtn.trigger('click')
     await flushPromises()
 
     expect(apiPut).toHaveBeenCalledWith('/api/tasks/7', { action: 'regenerateWebhookToken' })

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 
 	"clawbench/internal/ai"
@@ -363,6 +364,269 @@ func TestArchiveSession_BadMethod(t *testing.T) {
 
 	w := callHandler(ArchiveSession, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+func TestArchiveSession_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ArchiveSession, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	for _, row := range rows {
+		assert.NotEqual(t, sessionID, row.ID, "session should be archived in its own project")
+	}
+}
+
+func TestArchiveSession_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ArchiveSession, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	rows, err := service.GetSessions(env.ProjectDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+		}
+	}
+	assert.True(t, found, "a mismatched project_path must not archive the session")
+}
+
+func TestDestroySession_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(DestroySession, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	for _, row := range rows {
+		assert.NotEqual(t, sessionID, row.ID, "session should be deleted in its own project")
+	}
+}
+
+func TestDestroySession_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(DestroySession, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	rows, err := service.GetSessions(env.ProjectDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+		}
+	}
+	assert.True(t, found, "a mismatched project_path must not delete the session")
+}
+
+func TestServeAISessionUpdate_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	sessionID, err := service.CreateSession(otherDir, "claude", "Foreign", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPatch, "/api/ai/session/update?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), map[string]any{
+		"title":  "Renamed from global list",
+		"pinned": true,
+	})
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeAISessionUpdate, req)
+	assertOK(t, w)
+
+	rows, err := service.GetSessions(otherDir, "")
+	require.NoError(t, err)
+	found := false
+	for _, row := range rows {
+		if row.ID == sessionID {
+			found = true
+			assert.Equal(t, "Renamed from global list", row.Title)
+			assert.True(t, row.Pinned)
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestServeAISessionUpdate_ProjectPathMismatch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Mine", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+
+	req := newRequest(t, http.MethodPatch, "/api/ai/session/update?session_id="+sessionID+"&project_path="+url.QueryEscape(otherDir), map[string]any{
+		"title": "Should not apply",
+	})
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeAISessionUpdate, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeSessionTags_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	_, err := store.ProjectIDForPath(otherDir)
+	require.NoError(t, err)
+	req := newRequest(t, http.MethodGet, "/api/ai/session/tags?project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionTags, req)
+	assertOK(t, w)
+
+	req = newRequest(t, http.MethodGet, "/api/ai/session/tags?project_path="+url.QueryEscape("/nonexistent/project-path"), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionTags, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeGlobalSessions_PaginatesAcrossProjects(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	_, err := service.CreateSession(env.ProjectDir, "claude", "Local 1", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	pinnedID, err := service.CreateSession(otherDir, "claude", "Pinned", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	require.NoError(t, service.UpdateSessionPinned(pinnedID, true))
+	_, err = service.CreateSession(otherDir, "claude", "Other 2", "claude", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=2", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+
+	var page1 struct {
+		Sessions []struct {
+			ID          string `json:"id"`
+			ProjectPath string `json:"projectPath"`
+		} `json:"sessions"`
+		HasMore       bool   `json:"hasMore"`
+		NextCursor    string `json:"nextCursor"`
+		NextCursorID  string `json:"nextCursorId"`
+		NextCursorPin int    `json:"nextCursorPinned"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page1))
+	require.Len(t, page1.Sessions, 2)
+	assert.Equal(t, pinnedID, page1.Sessions[0].ID, "pinned session leads the global list")
+	assert.NotEmpty(t, page1.Sessions[0].ProjectPath)
+	assert.True(t, page1.HasMore)
+	assert.NotEmpty(t, page1.NextCursor)
+	assert.NotEmpty(t, page1.NextCursorID)
+
+	req2 := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=2&cursor="+url.QueryEscape(page1.NextCursor)+"&cursor_id="+url.QueryEscape(page1.NextCursorID)+"&cursor_pinned="+strconv.Itoa(page1.NextCursorPin), nil)
+	req2 = withProjectCookie(req2, env.ProjectDir)
+	w2 := callHandler(ServeGlobalSessions, req2)
+	assertOK(t, w2)
+	var page2 struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+		HasMore bool `json:"hasMore"`
+	}
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &page2))
+	require.Len(t, page2.Sessions, 1)
+	assert.False(t, page2.HasMore)
+	seen := map[string]bool{page1.Sessions[0].ID: true, page1.Sessions[1].ID: true}
+	assert.False(t, seen[page2.Sessions[0].ID], "second page must not repeat a first-page row")
+}
+
+func TestServeGlobalSessions_AttachesModelNameAndWorkflowAgents(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// A plain session whose stored model is provider-scoped: the display name
+	// must be filled server-side even though the caller's agent list may not
+	// know that model.
+	plainID, err := service.CreateSession(env.ProjectDir, "claude", "Plain", "claude", "p1:deepseek-v4.1-flash", "default", "chat")
+	require.NoError(t, err)
+	// A workflow run session with a snapshot naming two agents.
+	wfID, err := service.CreateSession(env.ProjectDir, "claude", "Workflow", "", "", "default", "workflow")
+	require.NoError(t, err)
+	pid, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT, project_id INTEGER, snapshot_json TEXT, status TEXT, session_id TEXT, started_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id) VALUES (?, ?, ?, ?, 'running', ?)`,
+		"run-1", "wf-1", pid,
+		`{"nodes":[{"id":"n1","type":"agent","agentId":"claude"},{"id":"n2","type":"agent","agentId":"claude"},{"id":"n3","type":"agent","agentId":"codebuddy"}]}`,
+		wfID,
+	)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=50", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+
+	var page struct {
+		Sessions []struct {
+			ID             string `json:"id"`
+			ModelName      string `json:"modelName"`
+			WorkflowAgents []struct {
+				AgentID string `json:"agentId"`
+				Name    string `json:"name"`
+			} `json:"workflowAgents"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	byID := map[string]int{}
+	for i, s := range page.Sessions {
+		byID[s.ID] = i
+	}
+	require.Contains(t, byID, plainID)
+	require.Contains(t, byID, wfID)
+	assert.Equal(t, "deepseek-v4.1-flash", page.Sessions[byID[plainID]].ModelName)
+	agents := page.Sessions[byID[wfID]].WorkflowAgents
+	require.Len(t, agents, 2, "duplicate agent nodes collapse to one entry each")
+	assert.Equal(t, "claude", agents[0].AgentID)
+	assert.Equal(t, "codebuddy", agents[1].AgentID)
 }
 
 // --- ServeForkSession ---

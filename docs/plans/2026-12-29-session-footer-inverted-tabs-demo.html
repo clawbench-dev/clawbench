@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="github-dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话列表 footer：倒置 tab 页签（吸附在 footer 顶边）+ 右侧排序按钮</title>
+<style>
+  :root {
+    --dp: 1px;
+    --font-size-2xs: calc(10 * var(--dp));
+    --font-size-xs: calc(11 * var(--dp));
+    --font-size-sm: calc(12 * var(--dp));
+    --font-size-md: calc(13 * var(--dp));
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+    --radius-sm: 7px;
+    --radius-xs: 5px;
+    --space-1: calc(2 * var(--dp));
+    --space-2: calc(4 * var(--dp));
+    --space-3: calc(6 * var(--dp));
+    --space-4: calc(8 * var(--dp));
+  }
+  /* ── 主题变量（照 web/css/variables.css 抄，验证换主题也贴合） ── */
+  [data-theme="github-dark"] {
+    --bg-primary: #0d1117; --bg-secondary: #161b22; --bg-tertiary: #21262d;
+    --bg-hover: rgba(255,255,255,0.05); --bg-active: rgba(255,255,255,0.1);
+    --text-primary: #c9d1d9; --text-secondary: #8b949e; --text-muted: #6e7681;
+    --border-color: #30363d; --accent-color: #58a6ff;
+  }
+  [data-theme="github-light"] {
+    --bg-primary: #ffffff; --bg-secondary: #f8f9fa; --bg-tertiary: #e9ecef;
+    --bg-hover: rgba(0,0,0,0.04); --bg-active: rgba(0,0,0,0.08);
+    --text-primary: #212529; --text-secondary: #495057; --text-muted: #6c757d;
+    --border-color: #dee2e6; --accent-color: #4a90d9;
+  }
+  [data-theme="one-dark-pro"] {
+    --bg-primary: #282c34; --bg-secondary: #21252b; --bg-tertiary: #2c313a;
+    --bg-hover: rgba(255,255,255,0.06); --bg-active: rgba(255,255,255,0.12);
+    --text-primary: #abb2bf; --text-secondary: #9da4b0; --text-muted: #7f8794;
+    --border-color: #3e4451; --accent-color: #61afef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    font-size: 14px; line-height: 1.55;
+    transition: background .2s, color .2s;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  h1 { font-size: 19px; margin: 0; }
+  .topbar .spacer { flex: 1; }
+  .topbar button {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .topbar button:hover { background: var(--bg-hover); }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 18px; }
+  h2 { font-size: 13px; margin: 26px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; padding-left: 2px; }
+  .note b { color: var(--text-primary); font-weight: 600; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+
+  /* ══════════ 侧栏外壳 ══════════ */
+  .sidebar {
+    width: 280px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--bg-secondary);
+    display: flex; flex-direction: column;
+  }
+  .sidebar.narrow { width: 220px; }
+  .sidebar-header {
+    display: flex; align-items: center;
+    height: 44px; padding: 0 10px;
+    border-bottom: 1px solid var(--border-color);
+    gap: 6px; white-space: nowrap; overflow: hidden;
+  }
+  .header-leading { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+  .header-leading .title { flex: 1; min-width: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); overflow: hidden; text-overflow: ellipsis; }
+  .header-actions { flex: 1 1 0; min-width: min-content; display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
+  .header-action-btn {
+    width: 28px; height: 28px; border: none; background: transparent;
+    color: var(--text-secondary); border-radius: 6px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .header-action-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .header-action-btn.is-primary { color: var(--accent-color); }
+
+  /* ══════════ 会话行 ══════════ */
+  .list-mock { padding: 4px 0; display: flex; flex-direction: column; }
+  .srow {
+    position: relative; display: flex; align-items: center;
+    border-top: 1px solid var(--border-color);
+    padding: 7px 6px 7px 10px;
+  }
+  .srow:first-child { border-top: none; }
+  .srow:hover { background: var(--bg-hover); }
+  .srow.active { background: color-mix(in srgb, var(--accent-color) 10%, transparent); }
+  .srow.active .stitle { color: var(--accent-color); }
+  .sinfo { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+  .sline1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .stitle { font-size: var(--font-size-md); font-weight: var(--font-weight-medium); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sline2 { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .stime { font-size: var(--font-size-xs); color: var(--text-muted); margin-left: auto; }
+
+  /* ══════════ 项目标签（当前项目实心底色，其余淡色） ══════════ */
+  .ptag {
+    display: inline-flex; align-items: center; gap: 3px; flex-shrink: 1; min-width: 0;
+    max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border-radius: 5px; padding: 1px 6px 1px 5px; font-size: var(--font-size-xs); line-height: 16px;
+    border: 1px solid transparent;
+  }
+  .ptag--current { font-weight: var(--font-weight-semibold); }
+
+  /* ══════════ 底部 footer：倒置 tab 页签（挂在顶边、圆角接龙） ══════════
+     footer 是一条底色比列表区（--bg-secondary）深/浅一层的条（--bg-primary），
+     顶边一条 1px 线（--border-color）把它和列表区分开。
+     页签「倒过来」挂在这条顶边下方：
+       · 顶边平直、底部两角圆角；margin-top:-1px 让页签顶沿压住 footer 的 1px 顶线，
+         把页签宽度内那一段线「吃掉」；
+       · 选中页签有自己的一层底色（= 列表区的 --bg-secondary），像列表区垂下来的一块，
+         左右 + 底边描 1px --border-color，顶边不描；
+       · 顶线在页签两侧用两个 8px 的凹角（::before/::after 径向渐变）平滑弯进页签侧边，
+         不是硬切 —— 这就是「接龙」的那点过渡。
+     未选中的页签透明、无边框、字色 --text-muted。 */
+  .list-footer {
+    position: relative;
+    flex-shrink: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: 0 var(--space-4) 0 0;
+    background: var(--bg-primary);
+    border-top: 1px solid var(--border-color);
+    min-height: calc(36 * var(--dp));
+  }
+  .scope-tabs {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-left: var(--space-4);
+  }
+  .scope-tab {
+    position: relative;
+    min-width: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: calc(6 * var(--dp)) calc(13 * var(--dp)) calc(8 * var(--dp));
+    margin-top: calc(-1 * var(--dp));
+    border: 1px solid transparent;
+    border-top: none;
+    border-radius: 0 0 10px 10px;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium);
+    line-height: 1.2; white-space: nowrap; cursor: pointer;
+    transition: color .15s, background .15s, border-color .15s;
+  }
+  .scope-tab:not(.active):hover { color: var(--text-primary); }
+  /* 选中：自带底色（列表区那层 --bg-secondary），左右+底边描边，顶边不描 →
+     页签顶沿与列表区连成一体，底角圆角像一枚垂下来的标签。 */
+  .scope-tab.active {
+    background: var(--bg-secondary);
+    border-color: var(--border-color);
+    border-top-color: transparent;
+    color: var(--accent-color);
+    font-weight: var(--font-weight-semibold);
+  }
+  /* 顶线在页签两侧的凹角：半径 9px 的四分之一圆，把 1px 横线平滑弯进页签侧边。 */
+  .scope-tab.active::before,
+  .scope-tab.active::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 9px;
+    height: 9px;
+    pointer-events: none;
+  }
+  .scope-tab.active::before {
+    left: -10px;
+    background: radial-gradient(circle at 0 0, transparent 8.5px, var(--bg-secondary) 9px);
+  }
+  .scope-tab.active::after {
+    right: -10px;
+    background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--bg-secondary) 9px);
+  }
+
+  /* 排序按钮：footer 右端，扁平文字/图标按钮（无底无边，和页签区分开） */
+  .sort-btn {
+    flex: 0 0 auto;
+    align-self: center;
+    display: inline-flex; align-items: center; justify-content: center; gap: calc(3 * var(--dp));
+    padding: calc(5 * var(--dp)) calc(6 * var(--dp));
+    border: none; border-radius: var(--radius-xs);
+    background: transparent; color: var(--text-secondary);
+    font: inherit; font-size: var(--font-size-xs); line-height: 1;
+    white-space: nowrap; cursor: pointer;
+    transition: color .15s, background .15s;
+  }
+  .sort-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+  .sort-btn.is-open { color: var(--accent-color); background: var(--bg-active); }
+  .sort-btn .sort-label { max-width: calc(72 * var(--dp)); overflow: hidden; text-overflow: ellipsis; }
+  .sidebar.narrow .sort-btn .sort-label { display: none; }
+  .sort-btn .chev { transition: transform .15s; }
+  .sort-btn.is-open .chev { transform: rotate(180deg); }
+
+  /* ══════════ 排序菜单（PopupMenu 风格） ══════════ */
+  .popup-menu {
+    position: fixed; z-index: 30;
+    min-width: 176px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+    padding: 4px;
+    display: none;
+  }
+  .popup-menu.show { display: block; }
+  .menu-head { font-size: var(--font-size-2xs); color: var(--text-muted); padding: 4px 8px 2px; }
+  .menu-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 6px;
+    font-size: var(--font-size-sm); color: var(--text-primary);
+    cursor: pointer; white-space: nowrap;
+  }
+  .menu-item:hover { background: var(--bg-hover); }
+  .menu-item .menu-text { flex: 1; }
+  .menu-item .menu-desc { font-size: var(--font-size-2xs); color: var(--text-muted); }
+  .menu-item .menu-check { width: 14px; color: var(--accent-color); flex-shrink: 0; }
+  .menu-divider { height: 1px; background: var(--border-color); margin: 4px 0; }
+
+  /* ── 对照：之前那版（实心 footer + 胶囊滑块 + 有边框按钮） ── */
+  .old-footer {
+    display: flex; align-items: center; gap: 4px;
+    padding: 4px 6px; border-top: 1px solid var(--border-color);
+    background: var(--bg-tertiary);
+  }
+  .old-scope { flex: 1; display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 6px; background: var(--bg-hover); }
+  .old-scope span { text-align: center; font-size: 11px; padding: 3px 6px; border-radius: 5px; color: var(--text-secondary); }
+  .old-scope span.on { background: var(--bg-primary); color: var(--accent-color); font-weight: 600; }
+  .old-sort { display: inline-flex; align-items: center; gap: 3px; padding: 4px 6px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 11px; }
+  .old-label { font-size: 12px; color: var(--text-muted); margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>底部 footer：倒置 tab 页签吸附在顶边 + 右侧排序</h1>
+    <span class="spacer"></span>
+    <button id="themeBtn">切换主题：github-dark</button>
+  </div>
+  <p class="sub">两个作用域 tab 做成「倒过来」的页签，挂在 footer 的顶边下方（顶边平直、底角圆角），顶沿压住 footer 的顶线；两侧各有一个 9px 凹角，把那条横线平滑弯进页签侧边（接龙过渡）。选中的页签自带底色（列表区那层 --bg-secondary）。右侧留一小块给排序按钮（扁平图标 + 当前排序名，窄侧栏只留图标）。点页签可切换、点排序按钮可看菜单。</p>
+
+  <h2>整体效果</h2>
+  <div class="row">
+    <!-- ── 280px ── -->
+    <div class="sidebar" id="sb1">
+      <div class="sidebar-header">
+        <div class="header-leading">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span class="title">会话</span>
+        </div>
+        <div class="header-actions">
+          <button class="header-action-btn is-primary" title="新建会话"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+          <button class="header-action-btn" title="搜索"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+        </div>
+      </div>
+      <div class="list-mock">
+        <div class="srow active">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle">帮我整理今天的待办</span>
+              <span class="ptag ptag--current" style="color:#fff;background:#2563eb;border-color:#2563eb">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                clawbench
+              </span>
+            </div>
+            <div class="sline2"><span class="stime">3 分钟前</span></div>
+          </div>
+        </div>
+        <div class="srow">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle">工作流运行 · 代码评审</span>
+              <span class="ptag" style="color:#16a34a;background:#16a34a1f;border-color:#16a34a47">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                ekko-studio
+              </span>
+            </div>
+            <div class="sline2"><span class="stime">1 小时前</span></div>
+          </div>
+        </div>
+        <div class="srow">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle">数据库迁移方案讨论</span>
+              <span class="ptag" style="color:#db2777;background:#db27771f;border-color:#db277747">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                LoopForge
+              </span>
+            </div>
+            <div class="sline2"><span class="stime">昨天</span></div>
+          </div>
+        </div>
+        <div class="srow">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle" style="color:var(--text-muted)">新会话 3</span>
+              <span class="ptag ptag--current" style="color:#fff;background:#2563eb;border-color:#2563eb">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                clawbench
+              </span>
+            </div>
+            <div class="sline2"><span class="stime"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="list-footer">
+        <div class="scope-tabs" role="tablist">
+          <button type="button" class="scope-tab" role="tab" aria-selected="false">本项目</button>
+          <button type="button" class="scope-tab active" role="tab" aria-selected="true">全局</button>
+        </div>
+        <button type="button" class="sort-btn" data-sort-trigger title="排序方式">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+          <span class="sort-label">最近活动</span>
+          <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="popup-menu" data-sort-menu>
+          <div class="menu-head">排序方式</div>
+          <div class="menu-item" data-sort="recent"><span class="menu-check">✓</span><span class="menu-text">最近活动</span><span class="menu-desc">刚聊过的在前</span></div>
+          <div class="menu-item" data-sort="created"><span class="menu-check"></span><span class="menu-text">创建时间</span><span class="menu-desc">新的在前</span></div>
+          <div class="menu-item" data-sort="manual"><span class="menu-check"></span><span class="menu-text">手动排序</span><span class="menu-desc">拖动调整</span></div>
+          <div class="menu-divider"></div>
+          <div class="menu-item" data-sort="empty-bottom"><span class="menu-check">✓</span><span class="menu-text">空会话沉底</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── 220px 窄 ── -->
+    <div class="sidebar narrow" id="sb2">
+      <div class="sidebar-header">
+        <div class="header-leading">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span class="title">会话</span>
+        </div>
+        <div class="header-actions">
+          <button class="header-action-btn is-primary" title="新建会话"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+          <button class="header-action-btn" title="搜索"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+        </div>
+      </div>
+      <div class="list-mock">
+        <div class="srow active">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle">帮我整理今天的待办</span>
+              <span class="ptag ptag--current" style="color:#fff;background:#2563eb;border-color:#2563eb">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                clawbench
+              </span>
+            </div>
+            <div class="sline2"><span class="stime">3 分钟前</span></div>
+          </div>
+        </div>
+        <div class="srow">
+          <div class="sinfo">
+            <div class="sline1">
+              <span class="stitle">工作流运行 · 代码评审</span>
+              <span class="ptag" style="color:#16a34a;background:#16a34a1f;border-color:#16a34a47">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                ekko-studio
+              </span>
+            </div>
+            <div class="sline2"><span class="stime">1 小时前</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="list-footer">
+        <div class="scope-tabs" role="tablist">
+          <button type="button" class="scope-tab" role="tab" aria-selected="false">本项目</button>
+          <button type="button" class="scope-tab active" role="tab" aria-selected="true">全局</button>
+        </div>
+        <button type="button" class="sort-btn" data-sort-trigger title="排序方式">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+          <span class="sort-label">最近活动</span>
+          <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="popup-menu" data-sort-menu>
+          <div class="menu-head">排序方式</div>
+          <div class="menu-item" data-sort="recent"><span class="menu-check">✓</span><span class="menu-text">最近活动</span></div>
+          <div class="menu-item" data-sort="created"><span class="menu-check"></span><span class="menu-text">创建时间</span></div>
+          <div class="menu-item" data-sort="manual"><span class="menu-check"></span><span class="menu-text">手动排序</span></div>
+          <div class="menu-divider"></div>
+          <div class="menu-item" data-sort="empty-bottom"><span class="menu-check">✓</span><span class="menu-text">空会话沉底</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">280px 显示图标 + 当前排序名；220px 只留图标。页签挂在顶边：顶沿 -1px 压住 footer 顶线，两侧 9px 径向渐变凹角让横线平滑弯进页签；选中页签底色 = <b>--bg-secondary</b>（列表区那层），和 footer 的 --bg-primary 分得开。</p>
+
+  <h2>对照：上一版（实心 footer + 胶囊滑块 + 有边框按钮）</h2>
+  <div class="row">
+    <div class="sidebar">
+      <div class="list-mock">
+        <div class="srow active"><div class="sinfo"><div class="sline1"><span class="stitle">帮我整理今天的待办</span></div><div class="sline2"><span class="stime">3 分钟前</span></div></div></div>
+        <div class="srow"><div class="sinfo"><div class="sline1"><span class="stitle">工作流运行 · 代码评审</span></div><div class="sline2"><span class="stime">1 小时前</span></div></div></div>
+      </div>
+      <div class="old-footer">
+        <div class="old-scope"><span>本项目</span><span class="on">全局</span></div>
+        <span class="old-sort">↕ 最近活动 ⌄</span>
+      </div>
+    </div>
+  </div>
+  <p class="old-label">左边是上一版：footer 整条换底色（--bg-tertiary）和列表区拼在一起显脏，滑块和按钮又是两种控件叠在一起。新版改成页签吸附在顶边，只用 --bg-primary / --border-color / --accent-color 三个主题变量，换主题也跟着变。</p>
+</main>
+
+<script>
+  // 主题轮换：验证换主题后 footer 也跟着变
+  const THEMES = ['github-dark', 'github-light', 'one-dark-pro']
+  let themeIdx = 0
+  const themeBtn = document.getElementById('themeBtn')
+  themeBtn.addEventListener('click', () => {
+    themeIdx = (themeIdx + 1) % THEMES.length
+    document.documentElement.dataset.theme = THEMES[themeIdx]
+    themeBtn.textContent = '切换主题：' + THEMES[themeIdx]
+  })
+
+  // 页签切换
+  document.querySelectorAll('.scope-tabs').forEach((tabs) => {
+    const btns = [...tabs.querySelectorAll('.scope-tab')]
+    btns.forEach((b) => b.addEventListener('click', () => {
+      btns.forEach((x) => {
+        x.classList.toggle('active', x === b)
+        x.setAttribute('aria-selected', x === b ? 'true' : 'false')
+      })
+    }))
+  })
+
+  // 排序菜单
+  document.querySelectorAll('.sidebar').forEach((sb) => {
+    const btn = sb.querySelector('[data-sort-trigger]')
+    const menu = sb.querySelector('[data-sort-menu]')
+    if (!btn || !menu) return
+    const label = btn.querySelector('.sort-label')
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const open = menu.classList.toggle('show')
+      btn.classList.toggle('is-open', open)
+      if (open) {
+        const r = btn.getBoundingClientRect()
+        const m = menu.getBoundingClientRect()
+        menu.style.left = Math.max(6, r.right - m.width) + 'px'
+        menu.style.top = Math.max(6, r.top - m.height - 6) + 'px'
+      }
+    })
+    menu.addEventListener('click', (e) => {
+      const item = e.target.closest('.menu-item')
+      if (!item) return
+      e.stopPropagation()
+      if (item.dataset.sort === 'empty-bottom') {
+        item.querySelector('.menu-check').textContent = item.querySelector('.menu-check').textContent ? '' : '✓'
+        return
+      }
+      menu.querySelectorAll('.menu-item[data-sort]').forEach((i) => {
+        if (i.dataset.sort === 'empty-bottom') return
+        i.querySelector('.menu-check').textContent = i === item ? '✓' : ''
+      })
+      if (label) label.textContent = item.querySelector('.menu-text').textContent
+      menu.classList.remove('show')
+      btn.classList.remove('is-open')
+    })
+    document.addEventListener('click', () => {
+      menu.classList.remove('show')
+      btn.classList.remove('is-open')
+    })
+  })
+</script>
+</body>
+</html>

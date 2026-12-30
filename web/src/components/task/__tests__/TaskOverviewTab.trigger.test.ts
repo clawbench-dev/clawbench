@@ -32,6 +32,8 @@ vi.mock('lucide-vue-next', () => {
     Zap: stub('Zap'),
     Braces: stub('Braces'),
     AlertTriangle: stub('AlertTriangle'),
+    // TaskWebhookCard (rendered for a webhook task) uses these.
+    Webhook: stub('Webhook'),
   }
 })
 
@@ -151,6 +153,21 @@ describe('TaskOverviewTab trigger card branching', () => {
     // The cron expression is the tell-tale of the schedule card.
     expect(wrapper.text()).toContain('cron:0 2 * * *')
     // The event card's repository row must not appear.
+    expect(wrapper.find('.event-chips').exists()).toBe(false)
+  })
+
+  it('renders the webhook card for a webhook task, not the schedule card', () => {
+    const webhookTask = {
+      id: 3, name: 'From hook', agentId: 'acp', status: 'active',
+      triggerMode: 'webhook', cronExpr: '', repeatMode: 'unlimited',
+      maxRuns: 0, runCount: 0, runningCount: 0, unreadCount: 0,
+      prompt: 'Handle the request.', webhookToken: 'tok-abc',
+    }
+    const wrapper = mount(TaskOverviewTab, { props: { task: webhookTask } })
+    expect(wrapper.text()).toContain('task.webhook.title')
+    expect(wrapper.text()).toContain('POST')
+    // The cron / event cards must not be the one rendered.
+    expect(wrapper.text()).not.toContain('cron:')
     expect(wrapper.find('.event-chips').exists()).toBe(false)
   })
 

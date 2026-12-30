@@ -137,6 +137,21 @@ describe('TaskDetailPage manual-run button', () => {
     expect(labels).toContain('task.delete')
   })
 
+  // A webhook task has no manual run either: its prompt is written against the
+  // request body injected at trigger time (backend answers 409).
+  it('hides the run button on an active webhook task', () => {
+    const labels = actionLabels(mountWith({ triggerMode: 'webhook' }))
+    expect(labels).not.toContain('task.run')
+    expect(labels).toContain('task.pause')
+    expect(labels).toContain('task.delete')
+  })
+
+  it('hides the run button on a paused webhook task', () => {
+    const labels = actionLabels(mountWith({ status: 'paused', triggerMode: 'webhook' }))
+    expect(labels).not.toContain('task.run')
+    expect(labels).toContain('task.resume')
+  })
+
   // Tasks created before event mode existed carry no triggerMode; the backend
   // also treats an absent value as cron, so the button must stay.
   it('treats an absent triggerMode as cron and keeps the run button', () => {

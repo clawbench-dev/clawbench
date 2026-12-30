@@ -32,6 +32,9 @@ func ServeGenerateSessionTitle(w http.ResponseWriter, r *http.Request) {
 	// Ownership check, same as the recommendation endpoint: the session must
 	// belong to the project named by the cookie.
 	projectPath := middleware.GetProjectFromCookie(r)
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		projectPath = qp
+	}
 	if sessionProject := service.GetSessionProjectPath(sessionID); sessionProject == "" {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return

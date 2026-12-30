@@ -360,17 +360,17 @@ const DefaultOutputTokenBudget = 16384
 // publishes for a model id, or 0 when the snapshot has no entry for it.
 //
 // Like CatalogOutputLimitForModel the match is by model id alone across every
-// provider: the same id carries the same window wherever it is served, and a
-// BYOK endpoint serving a known id keeps it. When several providers disagree the
-// SMALLEST wins — this value is used as a budget the caller must stay UNDER, so
-// assuming a larger window than the endpoint really has produces a hard API
-// error mid-conversation.
+// provider, and when several providers disagree the SMALLEST wins. That is only
+// used to CLAMP an output budget (see clampOutputToWindow), where being
+// conservative is free.
 //
-// Zero means "unknown", and callers must treat it as such rather than as a
-// tiny window: guessing low would compact conversations that fit perfectly.
-//
-// The id must be the model's OWN name. A picker-style id ("p6:<model>") is not
-// understood here — ModelTokenWindow is the entry point for those.
+// It is deliberately NOT the lookup for compaction or any other per-turn
+// decision: the cross-provider minimum is the number of some OTHER provider
+// that happens to publish the same model id (a single third-party 750000 entry
+// shrank a 1M endpoint's budget), so ModelTokenWindowForProvider — user value >
+// endpoint report > this provider's own catalog entry > unknown — is the entry
+// point for those. The id must be the model's own name; scoped forms go through
+// ModelTokenWindowForProvider as well.
 func ModelContextWindow(modelID string) int {
 	cat := CatalogSnapshot()
 	if cat == nil || modelID == "" {
@@ -391,22 +391,114 @@ func ModelContextWindow(modelID string) int {
 	return window
 }
 
-// ModelTokenWindow is ModelContextWindow for any of the id forms a request
-// carries: a picker id ("p6:<model>", see ProviderScopedModelID), a
-// "<provider>/<model>" id, or a bare name.
+// CatalogContextWindowForProvider returns the context window (in tokens) the
+// catalog publishes for modelID at ONE provider row, or 0 when it cannot name
+// one for that endpoint.
 //
-// A picker id is looked up by the model's own name AFTER the scope is
-// stripped. Looking up the scoped form answers "unknown" for every pick made
-// through the picker, and "unknown" turns compaction off — the conversation
-// then grows unchecked until the endpoint rejects it.
-func ModelTokenWindow(id string) int {
-	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
-		if pid <= 0 {
-			return 0
-		}
-		return ModelContextWindow(bare)
+// Same rule as CatalogOutputLimitForProvider: the provider row is the
+// authority (preset id names the entry exactly; a hand-written row is matched
+// by host, smallest among providers sharing it), because the same id is
+// published by dozens of providers whose windows disagree (750000 … 1048576
+// for deepseek-v4.1-flash today). Taking the SMALLEST across every provider
+// (ModelContextWindow) made a 1M-window session on opencode.ai compact against
+// 750000 — 75% of that was 562500 measured tokens, so a healthy session was
+// compacted over and over.
+func CatalogContextWindowForProvider(presetID, baseURL, modelID string) int {
+	cat := CatalogSnapshot()
+	if cat == nil || modelID == "" {
+		return 0
 	}
-	return ModelContextWindow(id)
+	bare := bareModelID(cat, modelID)
+	if id := strings.ToLower(strings.TrimSpace(presetID)); id != "" {
+		if p, ok := cat.Providers[id]; ok {
+			if n := providerContextWindow(p, bare); n > 0 {
+				return n
+			}
+		}
+	}
+	host := hostOf(baseURL)
+	if host == "" {
+		return 0
+	}
+	window := 0
+	for _, p := range cat.Providers {
+		if hostOf(p.BaseURL) != host {
+			continue
+		}
+		n := providerContextWindow(p, bare)
+		if n <= 0 {
+			continue
+		}
+		if window == 0 || n < window {
+			window = n
+		}
+	}
+	return window
+}
+
+// providerContextWindow reads one model's published context window out of one
+// catalog provider.
+func providerContextWindow(p CatalogProvider, modelID string) int {
+	for _, m := range p.Models {
+		if m.ID == modelID {
+			return m.Context
+		}
+	}
+	return 0
+}
+
+// ModelTokenWindowForProvider is the window lookup for a request whose serving
+// provider row is known. Order of trust, and NOTHING after it:
+//
+//  1. what the USER configured for that model on this provider
+//     (Provider.ContextWindows),
+//  2. what the endpoint itself reported for it when its model list was probed
+//     (Provider.ModelWindows),
+//  3. what the models.dev catalog publishes for THIS provider row.
+//
+// 0 means unknown, and unknown means NO automatic compaction (the
+// conversation grows until the endpoint refuses it, and only the overflow
+// recovery path folds then). There is deliberately no cross-provider guess: a
+// minimum over every provider that happens to publish the same model id let a
+// single third-party 750000 entry shrink a 1M-window endpoint's budget and
+// compact a healthy session over and over. Unknown stays unknown.
+//
+// id may carry a picker scope ("p2:<model>"); when it does, that provider wins
+// over the row passed in, since the scope is the user's explicit pick.
+func ModelTokenWindowForProvider(id string, p *Provider) int {
+	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
+		// ParseProviderScopedModelID succeeds only for a positive provider id.
+		id = bare
+		if sp := GetProvider(pid); sp != nil {
+			p = sp
+		}
+	}
+	if p == nil {
+		return 0
+	}
+	if w := p.ConfiguredContextWindow(id); w > 0 {
+		return w
+	}
+	if w := p.ReportedContextWindow(id); w > 0 {
+		return w
+	}
+	if w := CatalogContextWindowForProvider(p.PresetID, p.BaseURL, id); w > 0 {
+		return w
+	}
+	return 0
+}
+
+// ModelTokenWindowForAgent resolves the window for a model id the way a turn
+// on this agent will actually use it: the provider the id names (or the agent's
+// binding) decides. Unknown is 0, which turns automatic compaction off.
+func ModelTokenWindowForAgent(a *Agent, modelID string) int {
+	if a == nil {
+		// A picker-scoped id names its own provider; a bare id without an
+		// agent has no provider row and therefore no window.
+		return ModelTokenWindowForProvider(modelID, nil)
+	}
+	p, bare := a.ResolveProviderForModel(modelID)
+	return ModelTokenWindowForProvider(bare, p)
 }
 
 // bareModelID strips a "<provider>/" prefix when it names a catalog provider.

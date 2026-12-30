@@ -144,7 +144,9 @@ describe('dock renders a single ordered list', () => {
     // restore has to await the fetch instead of only firing it.
     const switchStart = app.indexOf('const appList = loadHostApps()')
     expect(switchStart, 'project switch no longer keeps the app-list promise').toBeGreaterThan(-1)
-    const switchBody = app.slice(switchStart, switchStart + 3000)
+    // The window has to reach the landing call, which now sits ~4k chars in
+    // (the re-entrancy guard and the comments around it grew).
+    const switchBody = app.slice(switchStart, switchStart + 6000)
     const applyAt = switchBody.indexOf('applyProjectPanel(resolvedProjectPath)')
     expect(applyAt, 'applyProjectPanel call not found after app-list fetch').toBeGreaterThan(-1)
     expect(

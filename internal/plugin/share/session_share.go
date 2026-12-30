@@ -211,6 +211,16 @@ func requireOwnedSession(w http.ResponseWriter, r *http.Request, sessionID strin
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return false
 	}
+	// Optional ?project_path= lets the global session list manage a share for
+	// another project's session without switching the cookie project. Only an
+	// exact match with the session's own project is accepted.
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+		if info.ProjectPath != qp {
+			httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return false
+		}
+		return true
+	}
 	if info.ProjectPath != projectPath {
 		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 		return false

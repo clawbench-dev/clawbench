@@ -339,6 +339,66 @@ func ListMemory(scope Scope, projectID int64) ([]MemoryEntry, error) {
 	return loadMemoryLocked(scope, projectID)
 }
 
+// FindMemorySubject returns the subject (the entry's title) of the memory with
+// this id, across every scope file. The confirm dialog uses it to name the
+// entry being deleted instead of showing only its id; a miss returns false and
+// the dialog degrades to the id.
+func FindMemorySubject(id string) (string, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" || Root() == "" {
+		return "", false
+	}
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	if list, err := loadMemoryLocked(ScopeGlobal, 0); err == nil {
+		if subject, ok := memorySubjectIn(list, id); ok {
+			return subject, true
+		}
+	}
+	entries, err := os.ReadDir(memoryDir())
+	if err != nil {
+		return "", false
+	}
+	for _, de := range entries {
+		scope, pid, ok := memoryScopeOfFile(de)
+		if !ok {
+			continue
+		}
+		list, err := loadMemoryLocked(scope, pid)
+		if err != nil {
+			continue
+		}
+		if subject, ok := memorySubjectIn(list, id); ok {
+			return subject, true
+		}
+	}
+	return "", false
+}
+
+// memorySubjectIn returns the subject of the entry with this id, when it has one.
+func memorySubjectIn(list []MemoryEntry, id string) (string, bool) {
+	for _, e := range list {
+		if e.ID == id && e.Subject != "" {
+			return e.Subject, true
+		}
+	}
+	return "", false
+}
+
+// memoryScopeOfFile maps a directory entry to a project-scope memory file's
+// (scope, project id); anything else (subdirs, non-json, the global file) is
+// reported as not a project file.
+func memoryScopeOfFile(de os.DirEntry) (Scope, int64, bool) {
+	if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+		return "", 0, false
+	}
+	scope, pid, ok := parseMemoryScopeFile(de.Name())
+	if !ok || scope == ScopeGlobal {
+		return "", 0, false
+	}
+	return scope, pid, true
+}
+
 // ListLiveMemory returns the injectable entries for a project: globals plus the
 // project's own, applied and neither merged nor archived.
 func ListLiveMemory(projectID int64) (global, project []MemoryEntry) {

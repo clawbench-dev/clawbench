@@ -664,6 +664,9 @@ describe('PdfPreview render budget', () => {
     return wrapper
   }
 
+  // The preview re-renders on debounced timers (80ms detail / 120ms rerender);
+  // some assertions here check the ABSENCE of a detail layer after a scroll, so
+  // the helper waits the whole window out instead of polling a condition.
   const settle = async () => {
     await new Promise((r) => setTimeout(r, 160))
     await flushPromises()

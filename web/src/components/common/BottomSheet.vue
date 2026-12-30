@@ -273,8 +273,16 @@ function handleEscapeKey(e) {
  * stays inert. Interactive elements inside the header slot must `@click.stop`
  * so they do not bubble here (all current consumers do).
  */
-function handleHeaderClick() {
+function handleHeaderClick(e) {
   if (isWideScreen.value) return
+  // Interactive controls inside the header (e.g. the project/global scope
+  // switch) handle their own click; treating it as a header tap closed the
+  // whole drawer on narrow screens.
+  const target = e?.target
+  if (target && typeof target.closest === 'function' &&
+      target.closest('button, a, input, select, textarea, [role="tab"], [role="button"]')) {
+    return
+  }
   handleClose()
 }
 

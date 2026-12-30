@@ -39,9 +39,10 @@ export function useTerminalStatus() {
       platformSupported.value = data.platform_supported ?? true
       cwdProbeSupported.value = data.cwd_probe_supported ?? false
     } catch {
-      terminalRuntimeEnabled.value = false
-      platformSupported.value = false
-      cwdProbeSupported.value = false
+      // Keep the last known answer. A failed probe (server restarting, a
+      // timeout) says nothing about the host: writing false here made the
+      // settings page claim "this OS cannot run a terminal" on a perfectly
+      // supported Linux/macOS server until the next successful probe.
     }
   }
 

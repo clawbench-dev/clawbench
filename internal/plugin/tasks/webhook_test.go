@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -165,7 +166,116 @@ func TestServeTaskByID_TriggerRejectsWebhookTask(t *testing.T) {
 		map[string]any{"action": "trigger"}), env.ProjectDir)
 	w := callHandler(ServeTaskByID, req)
 	assertStatus(t, w, http.StatusConflict)
-	assert.Contains(t, w.Body.String(), "TaskEventTriggerUnsupported")
+	assert.Contains(t, w.Body.String(), "TaskWebhookTriggerUnsupported")
+}
+
+// TestServeTaskWebhook_SuccessTriggersRun asserts a valid POST answers 200 with
+// the task id (the run itself starts in the background).
+func TestServeTaskWebhook_SuccessTriggersRun(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	taskID := createWebhookTask(t, env.ProjectDir, "tok-ok")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook/tasks/tok-ok", strings.NewReader(`{"a":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := callHandler(ServeTaskWebhook, req)
+	assertOK(t, w)
+	assert.Contains(t, w.Body.String(), `"taskId":`+strconv.FormatInt(taskID, 10))
+
+	// The run is started in a goroutine, and it writes to the DB (PauseTask when
+	// the seeded agent id does not exist). Without waiting for it to settle the
+	// teardown closes the DB under it and the write panics in store.WriteExec
+	// (reproduced on the Windows runner). Wait for the task's running flag to
+	// clear before the test returns.
+	waitTaskIdle(t, taskID)
+}
+
+// TestServeTaskWebhook_BusyReturns429 asserts a task that is already running
+// answers 429 so the sender can retry instead of the call vanishing.
+func TestServeTaskWebhook_BusyReturns429(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	taskID := createWebhookTask(t, env.ProjectDir, "tok-busy")
+
+	// Hold the task's single-flight flag, exactly as a running execution does.
+	service.GlobalScheduler.MarkTaskRunning(taskID)
+	t.Cleanup(func() { service.GlobalScheduler.UnmarkTaskRunning(taskID) })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook/tasks/tok-busy", strings.NewReader("x"))
+	w := callHandler(ServeTaskWebhook, req)
+	assertStatus(t, w, http.StatusTooManyRequests)
+	assert.Contains(t, w.Body.String(), "TaskWebhookBusy")
+}
+
+// TestServeTaskByID_SwitchToWebhookRotatesToken asserts switching a task from
+// another trigger mode into webhook mints a fresh token (an old leaked token
+// must not come back to life), while an edit that stays in webhook mode keeps it.
+func TestServeTaskByID_SwitchToWebhookRotatesToken(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	s := service.NewScheduler()
+	t.Cleanup(s.Stop)
+	service.GlobalScheduler = s
+	t.Cleanup(func() { service.GlobalScheduler = nil })
+
+	// A cron task first.
+	body := map[string]any{
+		"name": "switcher", "agent_id": "a1", "prompt": "p",
+		"trigger_mode": "cron", "cron_expr": "0 3 * * *",
+	}
+	req := withProjectCookie(newRequest(t, http.MethodPost, "/api/tasks", body), env.ProjectDir)
+	w := callHandler(ServeTasks, req)
+	assertOK(t, w)
+	var created struct {
+		Task struct {
+			ID int64 `json:"id"`
+		} `json:"task"`
+	}
+	decodeRespJSON(t, w.Body, &created)
+	id := created.Task.ID
+
+	// Switch to webhook: token minted.
+	req = withProjectCookie(newRequest(t, http.MethodPut, "/api/tasks/"+strconv.FormatInt(id, 10),
+		map[string]any{"trigger_mode": "webhook"}), env.ProjectDir)
+	w = callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+	var first struct {
+		Task struct {
+			WebhookToken string `json:"webhookToken"`
+		} `json:"task"`
+	}
+	decodeRespJSON(t, w.Body, &first)
+	require.NotEmpty(t, first.Task.WebhookToken)
+
+	// A prompt edit that stays in webhook mode keeps the same token.
+	req = withProjectCookie(newRequest(t, http.MethodPut, "/api/tasks/"+strconv.FormatInt(id, 10),
+		map[string]any{"prompt": "new prompt"}), env.ProjectDir)
+	w = callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+	var second struct {
+		Task struct {
+			WebhookToken string `json:"webhookToken"`
+		} `json:"task"`
+	}
+	decodeRespJSON(t, w.Body, &second)
+	assert.Equal(t, first.Task.WebhookToken, second.Task.WebhookToken, "an edit in webhook mode must not rotate the token")
+
+	// Leaving and re-entering webhook mode mints a new token.
+	req = withProjectCookie(newRequest(t, http.MethodPut, "/api/tasks/"+strconv.FormatInt(id, 10),
+		map[string]any{"trigger_mode": "cron", "cron_expr": "0 4 * * *"}), env.ProjectDir)
+	w = callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+	req = withProjectCookie(newRequest(t, http.MethodPut, "/api/tasks/"+strconv.FormatInt(id, 10),
+		map[string]any{"trigger_mode": "webhook"}), env.ProjectDir)
+	w = callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+	var third struct {
+		Task struct {
+			WebhookToken string `json:"webhookToken"`
+		} `json:"task"`
+	}
+	decodeRespJSON(t, w.Body, &third)
+	assert.NotEqual(t, first.Task.WebhookToken, third.Task.WebhookToken, "re-entering webhook mode must mint a fresh token")
 }
 
 // webhook 路径的几条「错就报错、不静默」的守卫：
@@ -250,6 +360,10 @@ func TestServeTaskWebhook_SuccessAndBusy(t *testing.T) {
 	decodeRespJSON(t, w.Body, &resp)
 	assert.True(t, resp.OK)
 	assert.Equal(t, taskID, resp.TaskID)
+
+	// Same as SuccessTriggersRun: the background run must settle before the
+	// teardown closes the DB under it.
+	waitTaskIdle(t, taskID)
 }
 
 // 「重新生成 token」的管理端守卫：任务不存在 404、跨项目 403、非 webhook 任务 400。
@@ -278,4 +392,47 @@ func TestServeWebhookTokenRegenerate_Guards(t *testing.T) {
 		map[string]any{"action": "regenerateWebhookToken"}), env.ProjectDir)
 	w = callHandler(ServeTaskByID, req)
 	assertStatus(t, w, http.StatusConflict)
+}
+
+// A webhook task that disappears (or whose scheduler got switched off) between
+// the token lookup and the trigger must answer 404, not a 200 for a run that
+// never started. The scheduler is switched off here so the trigger returns
+// Dropped without touching the task row.
+func TestServeTaskWebhook_DroppedReturns404(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	createWebhookTask(t, env.ProjectDir, "tok-dropped")
+
+	// The token lookup still succeeds (the task row exists, the master switch
+	// is model.TasksEnabled), but the scheduler itself is off → Dropped.
+	service.GlobalScheduler.SetEnabled(false)
+	t.Cleanup(func() { service.GlobalScheduler.SetEnabled(true) })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook/tasks/tok-dropped", strings.NewReader("x"))
+	w := callHandler(ServeTaskWebhook, req)
+	assertStatus(t, w, http.StatusNotFound)
+	assert.Contains(t, w.Body.String(), "NotFound")
+}
+
+// waitTaskIdle waits until the scheduler's running flag for taskID is cleared,
+// i.e. the background execution goroutine has returned. The webhook trigger
+// starts executeTask in a goroutine and the test teardown closes the DB, so a
+// test that returns first can crash the run with a nil-DB write.
+//
+// The probe is the trigger's own single-flight claim: a successful claim means
+// the run had NOT finished (and the claim is handed straight back, so the flag
+// stays cleared); a refusal means the goroutine still holds it.
+func waitTaskIdle(t *testing.T, taskID int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, busy := service.GlobalScheduler.TriggerTaskLoadOrStore(taskID); !busy {
+			return
+		}
+		service.GlobalScheduler.UnmarkTaskRunning(taskID)
+		if time.Now().After(deadline) {
+			t.Fatalf("task %d still running after 10s", taskID)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

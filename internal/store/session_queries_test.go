@@ -48,15 +48,20 @@ func TestNormalizeSessionTypeFilter(t *testing.T) {
 }
 
 func TestSessionTypeFilterTypes(t *testing.T) {
-	// "all" is the user-visible set (chat + group), NOT everything: hidden
-	// group_member and task executions stay out.
-	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}, SessionTypeFilterTypes("all"))
-	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}, SessionTypeFilterTypes("bogus"))
-	// Each concrete filter selects exactly one type — the three are mutually
-	// exclusive ("chat" no longer drags group chats in with it).
+	// "all" is the user-visible set (chat + group + workflow run) PLUS workflow
+	// node sessions: node sessions are where a workflow actually talks, so a
+	// plain search finds workflow content without switching the filter first.
+	// Hidden group_member and task executions stay out.
+	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow, SessionTypeWorkflowNode}, SessionTypeFilterTypes("all"))
+	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow, SessionTypeWorkflowNode}, SessionTypeFilterTypes("bogus"))
+	// Each concrete filter selects exactly one type — the concrete types are
+	// mutually exclusive ("chat" no longer drags group chats in with it).
 	assert.Equal(t, []string{SessionTypeChat}, SessionTypeFilterTypes("chat"))
 	assert.Equal(t, []string{SessionTypeGroup}, SessionTypeFilterTypes("group"))
 	assert.Equal(t, []string{SessionTypeScheduled}, SessionTypeFilterTypes("task"))
+	// "workflow" selects ONLY node sessions — the run session is an aggregate
+	// timeline that carries no node speech.
+	assert.Equal(t, []string{SessionTypeWorkflowNode}, SessionTypeFilterTypes("workflow"))
 }
 
 func TestSessionTypeMatchesFilter(t *testing.T) {
@@ -77,6 +82,11 @@ func TestSessionTypeMatchesFilter(t *testing.T) {
 		// "all" matches every visible type but not hidden/scheduled.
 		{SessionTypeChat, "all", true},
 		{SessionTypeGroup, "all", true},
+		// Workflow node sessions are searchable under "all" and under "workflow".
+		{SessionTypeWorkflowNode, "all", true},
+		{SessionTypeWorkflowNode, "workflow", true},
+		{SessionTypeChat, "workflow", false},
+		{SessionTypeWorkflowNode, "chat", false},
 		{SessionTypeGroupMember, "all", false},
 		{SessionTypeScheduled, "all", false},
 		{SessionTypeGroupMember, "chat", false},
@@ -497,6 +507,37 @@ func TestGetUnindexedMessages(t *testing.T) {
 	assert.Equal(t, "s1", msgs[0].SessionID)
 }
 
+// TestGetUnindexedMessages_WorkflowNodeSessions locks the RAG indexing scope for
+// workflow node sessions: their real speech is indexed (it is where a workflow
+// actually talks, so session search can find it), the engine-written per-turn
+// prompt (source = workflow_prompt) is not (it is a task brief that would pollute
+// every node with the same words), and hidden group member rows stay excluded.
+func TestGetUnindexedMessages_WorkflowNodeSessions(t *testing.T) {
+	setupStoreTestDB(t)
+
+	insertSession(t, "/project", "node-1", "流程 · 步骤", SessionTypeWorkflowNode, "2024-01-01 10:00:00", false)
+	insertSession(t, "/project", "member-1", "member", SessionTypeGroupMember, "2024-01-01 10:00:00", false)
+	insertSession(t, "/project", "run-1", "流程", SessionTypeWorkflow, "2024-01-01 10:00:00", false)
+
+	_, err := UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming, indexed, source) VALUES
+		 (1, 'user', 'node speech', 'node-1', 'workflow', 0, 0, ''),
+		 (1, 'user', 'task brief', 'node-1', 'workflow', 0, 0, 'workflow_prompt'),
+		 (1, 'user', 'member note', 'member-1', 'workflow', 0, 0, ''),
+		 (1, 'system', 'run row', 'run-1', 'workflow', 0, 0, '')`,
+	)
+	require.NoError(t, err)
+
+	msgs, err := GetUnindexedMessages(20)
+	require.NoError(t, err)
+	contents := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		contents = append(contents, m.Content)
+	}
+	assert.ElementsMatch(t, []string{"node speech", "run row"}, contents,
+		"node speech + run rows are indexed; workflow_prompt and group_member rows are not")
+}
+
 func TestMarkMessageIndexed(t *testing.T) {
 	setupStoreTestDB(t)
 
@@ -824,8 +865,8 @@ func TestVisibleSessionTypes_MatchClause(t *testing.T) {
 	assert.Equal(t, quoted, VisibleSessionTypeInClause,
 		"the SQL clause must be derived from visibleSessionTypes, not hand-written")
 
-	// The "all" filter selects exactly the visible set.
-	assert.Equal(t, visibleSessionTypes, SessionTypeFilterTypes(SessionTypeFilterAll))
+	// The "all" filter selects the visible set plus workflow node sessions.
+	assert.Equal(t, append(append([]string{}, visibleSessionTypes...), SessionTypeWorkflowNode), SessionTypeFilterTypes(SessionTypeFilterAll))
 }
 
 // TestVisibleSessionTypes_EmbeddedInQueryBuilders pins that the two Go-side

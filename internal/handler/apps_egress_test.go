@@ -269,7 +269,10 @@ func TestNetFetchRejectsOversizedRequestBody(t *testing.T) {
 }
 
 func TestNetFetchRateLimit(t *testing.T) {
-	restore := setOutboundLimiterForTest(60, 2)
+	// 补充速率必须为 0：前两次调用会真的去拨 api.example.com 并失败，耗时
+	// 取决于 DNS 超时；只要有补充速率（哪怕 60/分钟 = 1 个/秒），一次慢拨
+	// 就能把令牌补回 1 个，第三次调用便被放行，断言结果取决于网络耗时。
+	restore := setOutboundLimiterForTest(0, 2)
 	defer restore()
 
 	svc := map[string]apphost.OutboundService{"svc": {URL: "https://api.example.com/"}}

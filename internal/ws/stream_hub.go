@@ -933,10 +933,9 @@ func (h *StreamHub) EmitLiveRunStateToClient(clientID, sessionID string) {
 
 // emitStateEvent sends a single chat_stream state event to a specific client.
 func (h *StreamHub) emitStateEvent(clientID, sessionID, eventType string, payload any) {
-	// Numbered like every other event of the session (see stream_seq.go): the
-	// client's gap check must not see these as an unnumbered hole, and a client
-	// that subscribes mid-flight must treat what it got as "from here on".
-	seq := internalStreamSeq(sessionID)
+	// Subscribe-time recovery events carry NO StreamSeq: they are not part of
+	// the producing turn's continuous stream. A fabricated number would be
+	// compared with the live turn's last one and misdetect a huge hole.
 	msg := ServerMessage{
 		Type:  MessageTypeEvent,
 		ID:    GenerateEventID(),
@@ -945,24 +944,7 @@ func (h *StreamHub) emitStateEvent(clientID, sessionID, eventType string, payloa
 			SessionID: sessionID,
 			EventType: eventType,
 			Payload:   payload,
-			StreamSeq: seq,
 		},
 	}
 	h.mgr.SendToClient(clientID, msg)
 }
-
-// internalStreamSeq numbers an event the ws layer produces itself (subscribe-time
-// recovery). It is a plain per-session counter kept here, NOT ai's: these events
-// are not part of the producing turn's stream, they only must not look like an
-// unnumbered hole to the client.
-func internalStreamSeq(sessionID string) int64 {
-	internalSeqMu.Lock()
-	defer internalSeqMu.Unlock()
-	internalSeq++
-	return ai.StreamSessionBase(sessionID) + ai.StreamSeqLaneSpan() + internalSeq
-}
-
-var (
-	internalSeqMu sync.Mutex
-	internalSeq   int64
-)

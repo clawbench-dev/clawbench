@@ -90,6 +90,10 @@ type MemoryStore interface {
 	// the text). It runs BEFORE Add so the refusal names the store's own reason
 	// rather than a write failure.
 	Check(fact MemoryFact) error
+	// Subject returns the entry's subject (its title) for one id, so the
+	// confirmation card can name the entry being archived instead of showing
+	// only its id. A miss returns false and the card degrades to the id.
+	Subject(scope string, projectID int64, id string) (string, bool)
 }
 
 // MemoryWriteTool writes or archives one memory.
@@ -117,6 +121,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice, and anything there that no longer holds gets deleted (action=archive).",
 		"A memory marked pinned was locked by the user: do not archive it and do not replace its content — skip it.",
 		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
+		"Do NOT store what code, AGENTS.md or docs/spec already answers (file paths, field values, component names, UI styles), one-off implementation decisions (a card's layout/color/button shape, a field's wording), or a convention the docs already state. Test: still true next month, and a new session cannot know it without reading the code.",
 	}
 }
 
@@ -302,8 +307,14 @@ func (t MemoryWriteTool) archive(env Env, args memoryWriteArgs) Result {
 	if reason == "" {
 		reason = "（未说明原因）"
 	}
+	target := "记忆 " + id
+	if t.Store != nil {
+		if subject, ok := t.Store.Subject(t.Scope, t.ProjectID, id); ok && subject != "" {
+			target = fmt.Sprintf("记忆「%s」（%s）", subject, id)
+		}
+	}
 	if err := env.confirmChange(toolMemoryWriteName, "删除记忆",
-		fmt.Sprintf("记忆 %s\n\n原因：%s", id, clipText(reason, confirmDetailMaxRunes))); err != nil {
+		fmt.Sprintf("%s\n\n原因：%s", target, clipText(reason, confirmDetailMaxRunes))); err != nil {
 		return Result{Text: "删除记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {

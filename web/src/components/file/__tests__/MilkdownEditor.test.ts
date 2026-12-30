@@ -446,6 +446,24 @@ describe('MilkdownEditor table controls', () => {
         wrapper.unmount()
     })
 
+    it('renders the bottom action row as shared icon buttons with 14px glyphs', async () => {
+        const wrapper = mountEditor('段落\n')
+        await waitForEditor(wrapper)
+
+        const buttons = wrapper.findAll('.code-editor-actions button')
+        expect(buttons.length).toBeGreaterThan(0)
+        for (const btn of buttons) {
+            expect(btn.classes()).toContain('icon-btn')
+            expect(btn.classes()).not.toContain('editor-btn')
+            const svg = btn.find('svg')
+            expect(svg.exists()).toBe(true)
+            expect(svg.attributes('width')).toBe('14')
+            expect(svg.attributes('height')).toBe('14')
+        }
+
+        wrapper.unmount()
+    })
+
     it('inserts a table from the editor toolbar', async () => {
         const wrapper = mountEditor('段落\n')
         await waitForEditor(wrapper)

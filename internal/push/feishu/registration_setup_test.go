@@ -15,6 +15,7 @@ import (
 // a nil Register would make Start panic on the first registration.
 func TestNewSetupService_DefaultsRegisterToTheSDK(t *testing.T) {
 	svc := NewSetupService(SetupOptions{})
+	t.Cleanup(svc.CancelAll)
 	require.NotNil(t, svc.opts.Register, "the SDK entry point must be installed")
 	require.NotNil(t, svc.opts.Now, "the clock must be installed")
 	assert.NotNil(t, svc.sessions)
@@ -36,6 +37,7 @@ func TestSetupService_CancelAllAbortsEverySession(t *testing.T) {
 		Persist: func(SetupResult) error { return nil },
 		Now:     time.Now,
 	})
+	t.Cleanup(svc.CancelAll)
 
 	first := svc.Start(context.Background())
 	require.NotEmpty(t, first.ID)
@@ -67,6 +69,7 @@ func TestSetupService_NoQRFailureExplainsItself(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	snap := waitState(t, svc, started.ID)
@@ -89,6 +92,7 @@ func TestSetupService_AccessDeniedIsReportedAsDenied(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	snap := waitState(t, svc, started.ID)
@@ -110,6 +114,7 @@ func TestSetupService_ExpiredQRIsReportedAsExpired(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	snap := waitState(t, svc, started.ID)
@@ -130,6 +135,7 @@ func TestSetupService_QRExpireInSetsTheExpiry(t *testing.T) {
 		Persist: func(SetupResult) error { return nil },
 		Now:     func() time.Time { return now },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	// Drive OnQRCode through the real code path: Start's goroutine builds the
 	// options, so the callback is reachable from the injected Register.

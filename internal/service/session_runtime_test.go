@@ -1484,11 +1484,11 @@ func TestExecuteTask_BackendCreationFailed(t *testing.T) {
 	sub := mgr.Subscribe(nil, &writeMu, "test-client-exec", "")
 	_ = sub
 
-	// Execute the task — should fail at backend creation and emit "failed" event
+	// Execute the task — should fail at backend creation and emit "failed" event.
+	// executeTask emits its events synchronously before returning; waitFor keeps
+	// the assertion robust without assuming a duration.
 	s.executeTask(task, "/test-project", "manual", nil, nil, nil)
-
-	// Give a small window for async processing
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, 3*time.Second, func() bool { return len(sub.GetBufferedEvents()) >= 1 })
 
 	// Verify only "failed" event was broadcast (no "running" event when backend creation fails — ISS-128)
 	buffered := sub.GetBufferedEvents()
@@ -1558,11 +1558,9 @@ func TestExecuteTask_ExecuteStreamError(t *testing.T) {
 	sub := mgr.Subscribe(nil, &writeMu, "test-client-stream-err", "")
 	_ = sub
 
-	// Execute the task — should fail at ExecuteStream and emit "failed" event
+	// Execute the task — should fail at ExecuteStream and emit "failed" event.
 	s.executeTask(task, "/test-project", "auto", nil, nil, nil)
-
-	// Give a small window for async processing
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, 3*time.Second, func() bool { return len(sub.GetBufferedEvents()) >= 1 })
 
 	// Verify "failed" event was broadcast
 	buffered := sub.GetBufferedEvents()
@@ -1833,7 +1831,9 @@ func TestExecuteTask_SessionExecutor_ContextCancelled(t *testing.T) {
 	}
 	executor := NewSessionExecutor(ctx, cfg)
 
-	// Cancel context after a short delay
+	// Cancel context after a short delay. Intentional: the cancellation must
+	// land after the executor starts consuming events, so this is the stimulus,
+	// not a wait for a result.
 	go func() {
 		time.Sleep(10 * time.Millisecond)
 		cancel()
@@ -2074,11 +2074,8 @@ func TestFinalizeOrphanedStreamingMessages_WithOrphan(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Finalize orphans
+	// Finalize orphans (finalizeOrphanedStreamingMessages writes synchronously).
 	finalizeOrphanedStreamingMessages(sessionID, "")
-
-	// Wait briefly for the async goroutine in SetSessionRunning to complete
-	time.Sleep(50 * time.Millisecond)
 
 	// Verify the message was finalized: streaming=0 and content has cancelled=true + warning block
 	var streaming int
@@ -2121,7 +2118,6 @@ func TestFinalizeOrphanedStreamingMessages_WithAlreadyCancelledContent(t *testin
 	require.NoError(t, err)
 
 	finalizeOrphanedStreamingMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Content should NOT have an additional warning block (already cancelled)
 	var updatedContent string
@@ -2158,7 +2154,6 @@ func TestFinalizeOrphanedStreamingMessages_WithInvalidJSON(t *testing.T) {
 	require.NoError(t, err)
 
 	finalizeOrphanedStreamingMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Invalid JSON → fallback content with text block + cancelled=true
 	var updatedContent string
@@ -2220,7 +2215,6 @@ func TestFinalizeOrphanedStreamingMessages_ThinkingBackfilled(t *testing.T) {
 	require.NoError(t, err)
 
 	finalizeOrphanedStreamingMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Message finalized.
 	var updatedContent string
@@ -2290,7 +2284,6 @@ func TestFinalizeOrphanedStreamingMessages_ThinkingAlreadySlimmed(t *testing.T) 
 	require.NoError(t, err)
 
 	finalizeOrphanedStreamingMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Content keeps the existing think_id — not regenerated.
 	var updatedContent string
@@ -2333,7 +2326,6 @@ func TestFinalizeOrphanedStreamingMessages_UserCancelNoWarning(t *testing.T) {
 
 	// Finalize orphans with user cancel reason — should NOT add warning block
 	finalizeOrphanedStreamingMessages(sessionID, "user")
-	time.Sleep(50 * time.Millisecond)
 
 	// Verify: cancelled=true, but NO warning block (user intentionally cancelled)
 	var streaming int
@@ -2376,7 +2368,6 @@ func TestFinalizeOrphanedStreamingMessages_MultipleOrphans(t *testing.T) {
 	require.NoError(t, err)
 
 	finalizeOrphanedStreamingMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Both messages should be finalized
 	var count int
@@ -2408,10 +2399,12 @@ func TestSetSessionRunning_False_NoOrphanFinalization(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Set running=false — should NOT trigger orphan finalization
+	// Set running=false — should NOT trigger orphan finalization. The sleep is a
+	// negative-observation window: give a hypothetical async finalization a
+	// chance to (wrongly) run before asserting the row is untouched.
 	SetSessionRunning(sessionID, false, true)
 
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // negative observation window, see above
 
 	// Verify the orphan was NOT finalized — still streaming=1
 	var streaming int
@@ -2442,9 +2435,8 @@ func TestFinalizeOrphanedMessages_ExplicitCall(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Explicit call — should finalize the orphan
+	// Explicit call — should finalize the orphan (synchronous write).
 	FinalizeOrphanedMessages(sessionID, "")
-	time.Sleep(50 * time.Millisecond)
 
 	// Verify the orphan was finalized
 	var streaming int
@@ -2477,7 +2469,6 @@ func TestFinalizeOrphanedMessages_UserCancelNoWarning(t *testing.T) {
 
 	// Explicit call with user cancel reason — should NOT add warning block
 	FinalizeOrphanedMessages(sessionID, "user")
-	time.Sleep(50 * time.Millisecond)
 
 	// Verify: cancelled=true, but NO warning block
 	var streaming int

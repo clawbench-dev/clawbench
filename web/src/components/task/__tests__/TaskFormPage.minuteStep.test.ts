@@ -62,7 +62,7 @@ async function mountPreset(label: string) {
 // The picker floats in a Teleported popup menu, so it is queried on document.
 const panel = () => document.body.querySelector<HTMLElement>('.picker-panel')!
 const drums = () => Array.from(panel().querySelectorAll<HTMLElement>('.u362-col'))
-const preview = () => panel().querySelector('.u362-al')!.textContent
+const preview = () => Array.from(panel().querySelectorAll<HTMLInputElement>('.u362-part')).map(i => i.value).join(':')
 const ok = () => panel().querySelectorAll<HTMLButtonElement>('.picker-actions:last-child button')[1].click()
 const wheel = (i: number, deltaY: number) =>
   drums()[i].dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }))

@@ -1103,6 +1103,8 @@ func TestWaitForLoadSessionDone(t *testing.T) {
 	// loadSessionActive true → clears shortly after → returns nil (Prompt proceeds).
 	conn.SetLoadSessionActiveForTest(true)
 	go func() {
+		// Intentional: the point of this case is that the flag clears WHILE
+		// waitForLoadSessionDone is waiting, so the delay is the stimulus.
 		time.Sleep(100 * time.Millisecond)
 		conn.SetLoadSessionActiveForTest(false)
 	}()
@@ -1434,6 +1436,8 @@ func TestSpawnLockedInitTimeoutHelper(t *testing.T) {
 	if os.Getenv("GO_WANT_INIT_TIMEOUT_HELPER") != "1" {
 		return
 	}
+	// Intentional: this fake agent never answers Initialize, so the parent's
+	// handshake can only end by timeout — the sleep IS the fixture.
 	time.Sleep(30 * time.Second)
 }
 

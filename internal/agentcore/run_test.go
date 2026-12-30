@@ -691,6 +691,7 @@ func TestRun_CancelDuringClosingRoundIsACancellation(t *testing.T) {
 		toolRound("c1", "glob", `{"pattern":"*.go"}`),
 		func(llm.Request) []llm.Event {
 			// The closing round is still in flight when the context ends.
+			// Intentional: this sleep IS the "slow round" stimulus.
 			time.Sleep(500 * time.Millisecond)
 			return []llm.Event{{Kind: llm.KindText, Text: "too late"}}
 		},
@@ -699,6 +700,7 @@ func TestRun_CancelDuringClosingRoundIsACancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// Intentional: the cancel must land mid-round (stimulus, not a wait).
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()
@@ -760,6 +762,7 @@ func TestRun_ToolCallBudgetStops(t *testing.T) {
 func TestRun_CancellationIsReportedAsCancellation(t *testing.T) {
 	blocking := func(llm.Request) []llm.Event {
 		// Never terminates on its own; the context must end the run.
+		// Intentional: a long block is the fixture that makes the run wait.
 		time.Sleep(5 * time.Second)
 		return []llm.Event{{Kind: llm.KindDone}}
 	}
@@ -767,6 +770,7 @@ func TestRun_CancellationIsReportedAsCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// Intentional: the cancel must land while Run is blocked (stimulus).
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()

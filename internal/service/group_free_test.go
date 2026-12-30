@@ -904,7 +904,7 @@ func TestFreeLoop_ParallelWithUserRunsMembersConcurrently(t *testing.T) {
 		}
 		prompts[turn.MemberRowID] = turn.Prompt
 		mu.Unlock()
-		// Hold briefly so overlaps are actually observable.
+		// Hold briefly so overlaps are actually observable (concurrency stimulus).
 		time.Sleep(20 * time.Millisecond)
 		r := base(ctx, gid, turn)
 		mu.Lock()
@@ -963,6 +963,7 @@ func TestFreeLoop_ParallelUserFirstStillSpeaksMembers(t *testing.T) {
 			peak = cur
 		}
 		mu.Unlock()
+		// Hold briefly so overlaps are actually observable (concurrency stimulus).
 		time.Sleep(20 * time.Millisecond)
 		r := base(ctx, gid, turn)
 		mu.Lock()
@@ -1021,7 +1022,7 @@ func TestFreeLoop_ParallelRespectsLaunchCap(t *testing.T) {
 		}
 		prompts[turn.MemberRowID] = turn.Prompt
 		mu.Unlock()
-		// Hold briefly so overlaps are actually observable.
+		// Hold briefly so overlaps are actually observable (concurrency stimulus).
 		time.Sleep(20 * time.Millisecond)
 		r := base(ctx, gid, turn)
 		mu.Lock()
@@ -1076,6 +1077,7 @@ func peakConcurrencyRunner(t *testing.T, project, groupID string, script map[str
 		}
 		prompts[turn.MemberRowID] = turn.Prompt
 		mu.Unlock()
+		// Hold briefly so overlaps are actually observable (concurrency stimulus).
 		time.Sleep(20 * time.Millisecond)
 		r := base(ctx, gid, turn)
 		mu.Lock()

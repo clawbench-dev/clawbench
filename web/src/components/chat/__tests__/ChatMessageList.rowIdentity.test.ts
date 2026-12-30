@@ -75,6 +75,7 @@ vi.mock('@/composables/useCodeBlockHeader.ts', () => ({
   handleCodeBlockClick: vi.fn(),
   handleTableBlockClick: vi.fn(),
   closeAllTableBlockMenus: vi.fn(),
+  closeAllBlockCopyMenus: vi.fn(),
 }))
 vi.mock('@/composables/useLocalhostAnnotation.ts', () => ({
   useLocalhostUrlClickHandler: () => ({ handleLocalhostUrlClick: vi.fn() }),

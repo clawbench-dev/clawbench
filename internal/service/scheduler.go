@@ -1198,6 +1198,38 @@ func abandonTurn(executor *SessionExecutor, eventCh <-chan ai.StreamEvent, sessi
 // eventCtx, when non-nil, carries the forge event that triggered this run: its
 // variables are rendered into the prompt and its payload is persisted on the
 // execution record for traceability.
+// triggerContextBlock returns the read-only block prepended to a task prompt
+// for the trigger that fired it, plus the URL/summary persisted on the
+// execution row. Empty block means the trigger injects no context (cron /
+// manual runs).
+func triggerContextBlock(mailCtx *MailEventContext, eventCtx *EventContext, webhookCtx *WebhookEventContext) (block, url, summary string) {
+	switch {
+	case mailCtx != nil:
+		block = RenderMailEventContext(*mailCtx)
+		return block, mailCtx.URL, block
+	case eventCtx != nil:
+		block = RenderEventContext(*eventCtx)
+		return block, eventCtx.URL, block
+	case webhookCtx != nil:
+		block = RenderWebhookEventContext(*webhookCtx)
+		return block, webhookCtx.URL, block
+	}
+	return "", "", ""
+}
+
+// renderTriggerPrompt returns the task's prompt with the trigger's template
+// placeholders substituted (NOT including the context block — that is prepended
+// by the caller so placeholders can never expand the injected body).
+func renderTriggerPrompt(task *model.ScheduledTask, mailCtx *MailEventContext, webhookCtx *WebhookEventContext) string {
+	switch {
+	case mailCtx != nil:
+		return applyMailTemplateVars(task.Prompt, *mailCtx)
+	case webhookCtx != nil:
+		return applyWebhookTemplateVars(task.Prompt, *webhookCtx)
+	}
+	return task.Prompt
+}
+
 func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, triggerType string, eventCtx *EventContext, mailCtx *MailEventContext, webhookCtx *WebhookEventContext) { //nolint:gocognit,gocyclo // task execution with session lifecycle
 	// Counted from the FIRST statement, not from the runTurn boundary inside
 	// runTaskTurns: before a turn exists this body creates the session, writes
@@ -1356,8 +1388,17 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// Workflow tasks: the gate above has passed, so create the run and return.
 	// The run continues in the plugin's engine; SettleWorkflowTaskRun settles
 	// the execution row and the notification when it ends.
+	//
+	// The workflow's input is the SAME rendered prompt the prompt path would
+	// have used: the trigger context block and the substituted placeholders are
+	// what the run is about. Passing the raw task.Prompt dropped the request
+	// body (and the mail/forge context) on the floor for workflow tasks.
 	if isWorkflow {
-		s.startWorkflowTask(ctx, task, projectPath, triggerType)
+		input := renderTriggerPrompt(task, mailCtx, webhookCtx)
+		if block, _, _ := triggerContextBlock(mailCtx, eventCtx, webhookCtx); block != "" {
+			input = block + "\n\n" + input
+		}
+		s.startWorkflowTask(ctx, task, projectPath, triggerType, input)
 		return
 	}
 
@@ -1493,36 +1534,13 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// (a task with no script leaves them untouched). The substituted prompt is
 	// what lands in the session history via AddChatMessage below, so the user
 	// can see exactly what the AI was given.
-	renderedPrompt := task.Prompt
-	if mailCtx != nil {
-		renderedPrompt = RenderMailEventContext(*mailCtx) + "\n\n" + task.Prompt
-		renderedPrompt = applyMailTemplateVars(renderedPrompt, *mailCtx)
-		if executionID != 0 {
-			if err := SetTaskExecutionEventPayload(executionID, mailCtx.URL, RenderMailEventContext(*mailCtx)); err != nil {
-				slog.Warn("failed to record mail payload on execution",
-					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
-			}
-		}
-	} else if eventCtx != nil {
-		renderedPrompt = RenderEventContext(*eventCtx) + "\n\n" + task.Prompt
-		// Persist the event payload on the execution so the notification can
-		// deep-link back to the originating issue/PR.
-		if executionID != 0 {
-			if err := SetTaskExecutionEventPayload(executionID, eventCtx.URL, RenderEventContext(*eventCtx)); err != nil {
-				slog.Warn("failed to record event payload on execution",
-					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
-			}
-		}
-	} else if webhookCtx != nil {
-		renderedPrompt = RenderWebhookEventContext(*webhookCtx) + "\n\n" + task.Prompt
-		renderedPrompt = applyWebhookTemplateVars(renderedPrompt, *webhookCtx)
-		if executionID != 0 {
-			if err := SetTaskExecutionEventPayload(executionID, webhookCtx.URL, RenderWebhookEventContext(*webhookCtx)); err != nil {
-				slog.Warn("failed to record webhook payload on execution",
-					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
-			}
-		}
-	}
+	// Template substitution (mail/webhook placeholders, then the gating
+	// script's {{output}} family) runs on the task's OWN prompt, and the
+	// read-only trigger context block is prepended afterwards. Substituting over
+	// the already-spliced string would let a crafted payload expand itself: a
+	// 4000-char webhook body repeating {{webhookBody}} becomes a megabyte-sized
+	// prompt and the length cap means nothing.
+	renderedPrompt := renderTriggerPrompt(task, mailCtx, webhookCtx)
 	if scriptRes != nil {
 		renderedPrompt = renderScriptPrompt(renderedPrompt, *scriptRes)
 		// Persist the script result on the AI-phase execution row too, so the
@@ -1530,6 +1548,18 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		if executionID != 0 {
 			if err := SetTaskExecutionScriptResult(executionID, *scriptRes); err != nil {
 				slog.Warn("failed to record script result on execution",
+					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
+			}
+		}
+	}
+	if block, payloadURL, payloadSummary := triggerContextBlock(mailCtx, eventCtx, webhookCtx); block != "" {
+		renderedPrompt = block + "\n\n" + renderedPrompt
+		// Persist the trigger payload on the execution so the notification can
+		// deep-link back to the originating item (or, for webhook/mail, show
+		// what was sent).
+		if executionID != 0 {
+			if err := SetTaskExecutionEventPayload(executionID, payloadURL, payloadSummary); err != nil {
+				slog.Warn("failed to record trigger payload on execution",
 					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
 			}
 		}
@@ -3016,7 +3046,7 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 // startWorkflowTask is the scheduler-side half of a workflow trigger. It records
 // the execution row, asks the plugin to create the run, links the two, and
 // returns without waiting for the run to finish.
-func (s *Scheduler) startWorkflowTask(ctx context.Context, task *model.ScheduledTask, projectPath, triggerType string) {
+func (s *Scheduler) startWorkflowTask(ctx context.Context, task *model.ScheduledTask, projectPath, triggerType, input string) {
 	if WorkflowTaskRunner == nil {
 		// The plugin registers from init(), but a build without it (tests,
 		// nofrp-style variants) must still be honest rather than silently
@@ -3040,7 +3070,7 @@ func (s *Scheduler) startWorkflowTask(ctx context.Context, task *model.Scheduled
 		TaskName:    task.Name,
 		ProjectPath: projectPath,
 		WorkflowID:  task.WorkflowID,
-		Input:       task.Prompt,
+		Input:       input,
 		TriggerType: triggerType,
 	})
 	if err != nil {
@@ -3099,11 +3129,14 @@ func GetTaskByWebhookToken(token string) (*model.ScheduledTask, error) {
 		return nil, errors.New("webhook token is empty")
 	}
 	var t model.ScheduledTask
+	// The trailing `<> ''` predicate is what lets SQLite use the partial index
+	// idx_tasks_webhook_token (created with the same WHERE clause); without it
+	// every public webhook call is a full table scan.
 	row := store.ReadDB().QueryRow(
 		`SELECT `+taskFullColumns+`
 		FROM scheduled_tasks s
 		LEFT JOIN projects p ON p.id = s.project_id
-		WHERE s.webhook_token = ?`,
+		WHERE s.webhook_token = ? AND s.webhook_token <> ''`,
 		token,
 	)
 	if err := scanScheduledTask(&t, row.Scan); err != nil {
@@ -3132,23 +3165,23 @@ func RegenerateWebhookToken(taskID int64) (string, error) {
 // background.
 //
 // Like the mail path it does NOT block: the HTTP caller is waiting for a quick
-// answer and a run takes minutes. It returns false when the task is already
-// running, so the endpoint can answer "busy" instead of silently dropping the
-// call.
-func (s *Scheduler) TriggerTaskWithWebhookContext(id int64, wc WebhookEventContext) bool {
+// answer and a run takes minutes. The outcome tells the HTTP layer what
+// happened, so it can answer honestly instead of reporting success for a run
+// that never started.
+func (s *Scheduler) TriggerTaskWithWebhookContext(id int64, wc WebhookEventContext) WebhookTriggerOutcome {
 	if s.TasksDisabled() {
 		slog.Debug("webhook task suppressed: tasks are disabled", slog.Int64("task_id", id))
-		return true
+		return WebhookTriggerDropped
 	}
 	task, err := GetTaskByID(id)
 	if err != nil {
 		slog.Warn("webhook task not found", slog.Int64("task_id", id), slog.String("err", err.Error()))
-		return true
+		return WebhookTriggerDropped
 	}
 	if _, loaded := s.taskRunning.LoadOrStore(id, struct{}{}); loaded {
 		slog.Info("webhook task deferred: already running", slog.Int64("task_id", id))
-		return false
+		return WebhookTriggerBusy
 	}
 	go s.executeTask(task, task.ProjectPath, "webhook", nil, nil, &wc)
-	return true
+	return WebhookTriggered
 }

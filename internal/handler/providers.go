@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -35,23 +36,24 @@ const (
 )
 
 type providerResponse struct {
-	ID           int64    `json:"id"`
-	Name         string   `json:"name"`
-	Protocol     string   `json:"protocol"`
-	BaseURL      string   `json:"baseUrl"`
-	AuthMode     string   `json:"authMode"`
-	PresetID     string   `json:"presetId,omitempty"`
-	Models       []string `json:"models"`
-	DefaultModel string   `json:"defaultModel,omitempty"`
-	WireAPI      string   `json:"wireApi"`
-	Deployment   string   `json:"deployment,omitempty"`
-	Backend      string   `json:"backend,omitempty"`
-	Kind         string   `json:"kind,omitempty"`
-	HasKey       bool     `json:"hasKey"`
-	AgentCount   int      `json:"agentCount"`
-	Agents       []string `json:"agents,omitempty"`
-	CreatedAt    string   `json:"createdAt,omitempty"`
-	UpdatedAt    string   `json:"updatedAt,omitempty"`
+	ID             int64          `json:"id"`
+	Name           string         `json:"name"`
+	Protocol       string         `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	AuthMode       string         `json:"authMode"`
+	PresetID       string         `json:"presetId,omitempty"`
+	Models         []string       `json:"models"`
+	DefaultModel   string         `json:"defaultModel,omitempty"`
+	ContextWindows map[string]int `json:"contextWindows,omitempty"`
+	WireAPI        string         `json:"wireApi"`
+	Deployment     string         `json:"deployment,omitempty"`
+	Backend        string         `json:"backend,omitempty"`
+	Kind           string         `json:"kind,omitempty"`
+	HasKey         bool           `json:"hasKey"`
+	AgentCount     int            `json:"agentCount"`
+	Agents         []string       `json:"agents,omitempty"`
+	CreatedAt      string         `json:"createdAt,omitempty"`
+	UpdatedAt      string         `json:"updatedAt,omitempty"`
 }
 
 // providerRevealResponse is the one reply that carries the stored key, and only
@@ -64,24 +66,39 @@ type providerRevealResponse struct {
 
 func toProviderResponse(p *model.Provider, usage map[int64]int, agents []string) providerResponse {
 	return providerResponse{
-		ID:           p.ID,
-		Name:         p.Name,
-		Protocol:     p.Protocol,
-		BaseURL:      p.BaseURL,
-		AuthMode:     p.AuthMode,
-		PresetID:     p.PresetID,
-		Models:       append([]string{}, p.Models...),
-		DefaultModel: p.DefaultModel,
-		WireAPI:      p.WireAPI,
-		Deployment:   p.Deployment,
-		Backend:      p.Backend,
-		Kind:         p.Kind,
-		HasKey:       p.APIKey != "",
-		AgentCount:   usage[p.ID],
-		Agents:       agents,
-		CreatedAt:    p.CreatedAt,
-		UpdatedAt:    p.UpdatedAt,
+		ID:             p.ID,
+		Name:           p.Name,
+		Protocol:       p.Protocol,
+		BaseURL:        p.BaseURL,
+		AuthMode:       p.AuthMode,
+		PresetID:       p.PresetID,
+		Models:         append([]string{}, p.Models...),
+		DefaultModel:   p.DefaultModel,
+		ContextWindows: cloneIntMap(p.ContextWindows),
+		WireAPI:        p.WireAPI,
+		Deployment:     p.Deployment,
+		Backend:        p.Backend,
+		Kind:           p.Kind,
+		HasKey:         p.APIKey != "",
+		AgentCount:     usage[p.ID],
+		Agents:         agents,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
 	}
+}
+
+// cloneIntMap copies a per-model token map so the response never aliases the
+// provider snapshot's own map (a caller mutating the JSON could otherwise write
+// through to the cached row).
+func cloneIntMap(in map[string]int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // ServeProviders handles GET (list) and POST (create).
@@ -122,18 +139,19 @@ func serveProvidersList(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerCreateRequest struct {
-	Name         string   `json:"name"`
-	Protocol     string   `json:"protocol"`
-	BaseURL      string   `json:"baseUrl"`
-	APIKey       string   `json:"apiKey"`
-	AuthMode     string   `json:"authMode"`
-	PresetID     string   `json:"presetId"`
-	Models       []string `json:"models"`
-	DefaultModel string   `json:"defaultModel"`
-	WireAPI      string   `json:"wireApi"`
-	Deployment   string   `json:"deployment"`
-	Backend      string   `json:"backend"`
-	Kind         string   `json:"kind"`
+	Name           string         `json:"name"`
+	Protocol       string         `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	APIKey         string         `json:"apiKey"`
+	AuthMode       string         `json:"authMode"`
+	PresetID       string         `json:"presetId"`
+	Models         []string       `json:"models"`
+	DefaultModel   string         `json:"defaultModel"`
+	ContextWindows map[string]int `json:"contextWindows"`
+	WireAPI        string         `json:"wireApi"`
+	Deployment     string         `json:"deployment"`
+	Backend        string         `json:"backend"`
+	Kind           string         `json:"kind"`
 }
 
 func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
@@ -142,18 +160,19 @@ func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := service.CreateProvider(model.Provider{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		BaseURL:      req.BaseURL,
-		APIKey:       req.APIKey,
-		AuthMode:     req.AuthMode,
-		PresetID:     req.PresetID,
-		Models:       req.Models,
-		DefaultModel: req.DefaultModel,
-		WireAPI:      req.WireAPI,
-		Deployment:   req.Deployment,
-		Backend:      req.Backend,
-		Kind:         req.Kind,
+		Name:           req.Name,
+		Protocol:       req.Protocol,
+		BaseURL:        req.BaseURL,
+		APIKey:         req.APIKey,
+		AuthMode:       req.AuthMode,
+		PresetID:       req.PresetID,
+		Models:         req.Models,
+		DefaultModel:   req.DefaultModel,
+		ContextWindows: req.ContextWindows,
+		WireAPI:        req.WireAPI,
+		Deployment:     req.Deployment,
+		Backend:        req.Backend,
+		Kind:           req.Kind,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -227,19 +246,20 @@ func ServeProviderSubRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerUpdateRequest struct {
-	Name         *string   `json:"name"`
-	Protocol     *string   `json:"protocol"`
-	BaseURL      *string   `json:"baseUrl"`
-	APIKey       *string   `json:"apiKey"`
-	AuthMode     *string   `json:"authMode"`
-	PresetID     *string   `json:"presetId"`
-	Models       *[]string `json:"models"`
-	DefaultModel *string   `json:"defaultModel"`
-	WireAPI      *string   `json:"wireApi"`
-	Deployment   *string   `json:"deployment"`
-	Backend      *string   `json:"backend"`
-	Kind         *string   `json:"kind"`
-	ClearAPIKey  bool      `json:"clearApiKey"`
+	Name           *string         `json:"name"`
+	Protocol       *string         `json:"protocol"`
+	BaseURL        *string         `json:"baseUrl"`
+	APIKey         *string         `json:"apiKey"`
+	AuthMode       *string         `json:"authMode"`
+	PresetID       *string         `json:"presetId"`
+	Models         *[]string       `json:"models"`
+	DefaultModel   *string         `json:"defaultModel"`
+	ContextWindows *map[string]int `json:"contextWindows"`
+	WireAPI        *string         `json:"wireApi"`
+	Deployment     *string         `json:"deployment"`
+	Backend        *string         `json:"backend"`
+	Kind           *string         `json:"kind"`
+	ClearAPIKey    bool            `json:"clearApiKey"`
 }
 
 func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
@@ -248,19 +268,20 @@ func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	updated, err := service.UpdateProvider(id, service.ProviderPatch{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		BaseURL:      req.BaseURL,
-		APIKey:       req.APIKey,
-		AuthMode:     req.AuthMode,
-		PresetID:     req.PresetID,
-		Models:       req.Models,
-		DefaultModel: req.DefaultModel,
-		WireAPI:      req.WireAPI,
-		Deployment:   req.Deployment,
-		Backend:      req.Backend,
-		Kind:         req.Kind,
-		ClearAPIKey:  req.ClearAPIKey,
+		Name:           req.Name,
+		Protocol:       req.Protocol,
+		BaseURL:        req.BaseURL,
+		APIKey:         req.APIKey,
+		AuthMode:       req.AuthMode,
+		PresetID:       req.PresetID,
+		Models:         req.Models,
+		DefaultModel:   req.DefaultModel,
+		ContextWindows: req.ContextWindows,
+		WireAPI:        req.WireAPI,
+		Deployment:     req.Deployment,
+		Backend:        req.Backend,
+		Kind:           req.Kind,
+		ClearAPIKey:    req.ClearAPIKey,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -409,12 +430,15 @@ func serveProviderTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	models, status, probeErr := probeProviderModels(r.Context(), &target)
+	models, windows, status, probeErr := probeProviderModels(r.Context(), &target)
 	result := map[string]any{"ok": probeErr == nil, jsonKeyStatus: status}
 	if probeErr != nil {
 		result[watchMsgError] = probeErr.Error()
 	} else {
 		result["models"] = models
+		if len(windows) > 0 {
+			result["modelWindows"] = windows
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -799,7 +823,13 @@ func clipProbeText(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int, error) {
+// probeProviderModels returns the model ids a provider advertises, plus the
+// context windows the endpoint REPORTS for them (id → tokens; nil when the
+// endpoint reports none). The windows come from the same /models response —
+// OpenRouter-style `context_length`, Gemini `inputTokenLimit`, vLLM
+// `max_model_len` — and are the most trustworthy window there is, because they
+// describe the endpoint actually being called.
+func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, map[string]int, int, error) {
 	base := strings.TrimRight(p.BaseURL, "/")
 	candidates := []string{base + "/models"}
 	if !strings.HasSuffix(base, "/v1") {
@@ -813,7 +843,7 @@ func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int,
 		//nolint:gosec // G704: the URL is the user-configured provider endpoint
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		applyProviderAuth(req, p)
 
@@ -827,43 +857,131 @@ func probeProviderModels(ctx context.Context, p *model.Provider) ([]string, int,
 		_ = resp.Body.Close()
 		lastStatus = resp.StatusCode
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return parseProviderModelIDs(body), resp.StatusCode, nil
+			models, windows := parseProviderModels(body)
+			return models, windows, resp.StatusCode, nil
 		}
 		// Same envelope-parsing and truncation as the chat probe: a gateway
 		// answering with an HTML error page used to put up to 1 MiB of markup
 		// into the settings dialog.
 		lastErr = providerProbeError(resp.StatusCode, body)
 	}
-	return nil, lastStatus, lastErr
+	return nil, nil, lastStatus, lastErr
 }
 
-// parseProviderModelIDs accepts both OpenAI ({"data":[{"id":...}]}) and Gemini
-// ({"models":[{"name":...}]}) shapes, and tolerates anything else by returning
-// an empty list (the probe still counts as reachable).
+// parseProviderModelIDs is parseProviderModels reduced to the ids.
 func parseProviderModelIDs(body []byte) []string {
+	models, _ := parseProviderModels(body)
+	return models
+}
+
+// parseProviderModels accepts both OpenAI ({"data":[{"id":…}]}) and Gemini
+// ({"models":[{"name":…}]}) shapes, and tolerates anything else by returning
+// an empty list (the probe still counts as reachable).
+//
+// It also reads the context window each model declares, when the endpoint
+// declares one. The field name differs per provider family; all of the ones a
+// gateway actually sends are checked. A response without a window field leaves
+// the map empty — "this endpoint does not report windows", never a guess.
+//
+// Every window field is decoded leniently (a number, a numeric string or a JSON
+// float all count, anything else is ignored): a strict int field would make one
+// odd entry fail the WHOLE decode, and the caller would see an empty model list
+// from an endpoint that just answered fine.
+func parseProviderModels(body []byte) ([]string, map[string]int) {
+	type modelEntry struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		TopProvider *struct {
+			ContextLength json.RawMessage `json:"context_length"`
+		} `json:"top_provider"`
+		ContextLength    json.RawMessage `json:"context_length"`
+		ContextWindow    json.RawMessage `json:"context_window"`
+		MaxModelLen      json.RawMessage `json:"max_model_len"`
+		MaxContextLen    json.RawMessage `json:"max_context_length"`
+		MaxInputTokens   json.RawMessage `json:"max_input_tokens"`
+		InputTokenLimit  json.RawMessage `json:"inputTokenLimit"`
+		InputTokenLimit2 json.RawMessage `json:"input_token_limit"`
+	}
 	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
+		Data   []modelEntry `json:"data"`
+		Models []modelEntry `json:"models"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+		return nil, nil
 	}
 	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
-	for _, m := range payload.Data {
-		if m.ID != "" {
-			ids = append(ids, m.ID)
+	windows := make(map[string]int)
+	// OpenRouter's own field first, then the provider-level fallback, then the
+	// other families' names.
+	windowOf := func(m modelEntry) int {
+		for _, raw := range []json.RawMessage{
+			m.ContextLength, m.ContextWindow, m.MaxModelLen, m.MaxContextLen,
+			m.MaxInputTokens, m.InputTokenLimit, m.InputTokenLimit2,
+		} {
+			if n := windowFromJSON(raw); n > 0 {
+				return n
+			}
 		}
+		if m.TopProvider != nil {
+			return windowFromJSON(m.TopProvider.ContextLength)
+		}
+		return 0
+	}
+	add := func(m modelEntry) {
+		id := m.ID
+		if id == "" {
+			id = m.Name
+		}
+		if id == "" {
+			return
+		}
+		ids = append(ids, id)
+		if w := windowOf(m); w > 0 && w <= model.MaxReportedContextWindow {
+			windows[id] = w
+		}
+	}
+	for _, m := range payload.Data {
+		add(m)
 	}
 	for _, m := range payload.Models {
-		if m.Name != "" {
-			ids = append(ids, m.Name)
-		}
+		add(m)
 	}
-	return ids
+	if len(windows) == 0 {
+		windows = nil
+	}
+	return ids, windows
+}
+
+// windowFromJSON reads one reported window leniently.
+//
+// Endpoints disagree on the JSON type: most send a number, some quote it
+// ("128000"), a few send a float (1e6). A value that is none of those is
+// ignored (0 = "not reported") rather than failing the whole model-list decode.
+func windowFromJSON(raw json.RawMessage) int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return 0
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(str))
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil {
+		return int(f)
+	}
+	return 0
 }
 
 // serveProviderModels returns the model ids a saved provider advertises. It is
@@ -898,7 +1016,20 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
-	models, status, probeErr := probeProviderModels(r.Context(), p)
+	models, windows, status, probeErr := probeProviderModels(r.Context(), p)
+	if len(windows) > 0 {
+		// The endpoint reported context windows in its model list: remember
+		// them so compaction and the usage chip use the endpoint's own number
+		// instead of the third-party catalog. A failed probe or an endpoint
+		// that reports nothing leaves the stored windows untouched.
+		// SetProviderModelWindows is a no-op when nothing changed, so opening
+		// the picker repeatedly does not write a row each time.
+		if err := service.SetProviderModelWindows(p.ID, windows); err != nil {
+			slog.Warn("provider: store reported model windows failed", "provider", p.ID, "err", err)
+		} else {
+			result["modelWindows"] = windows
+		}
+	}
 	source := "live"
 	if len(models) == 0 {
 		// The endpoint does not publish a catalog (many Anthropic-compatible

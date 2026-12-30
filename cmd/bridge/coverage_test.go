@@ -691,12 +691,11 @@ func TestRunOnce_ErrorsAndProtocolFlow(t *testing.T) {
 	}
 
 	// 协议流：二进制帧、stream 帧、坏 JSON、空 ID、probe 命令、回写回复。
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedPort := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
+	//
+	// 探测目标用固定端口 1，不用「先 Listen(":0") 再 Close」的临时端口：关掉的
+	// 端口会回到系统临时端口池，并行跑的其他测试包可能正好监听上它，probe 就会
+	// 被误判为可达（CI 上偶发过一次）。端口 1 是特权端口，普通进程占不到。
+	const unreachablePort = 1
 
 	replies := make(chan wsReply, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -711,7 +710,7 @@ func TestRunOnce_ErrorsAndProtocolFlow(t *testing.T) {
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"stream_close","stream_id":"none"}`))
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{bad json`))
 		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"probe","id":"","host":"127.0.0.1","port":1}`))
-		cmd, _ := json.Marshal(wsCommand{ID: "p1", Type: "probe", Host: "127.0.0.1", Port: closedPort})
+		cmd, _ := json.Marshal(wsCommand{ID: "p1", Type: "probe", Host: "127.0.0.1", Port: unreachablePort})
 		_ = c.Write(ctx, websocket.MessageText, cmd)
 		_, data, rErr := c.Read(ctx)
 		if rErr == nil {

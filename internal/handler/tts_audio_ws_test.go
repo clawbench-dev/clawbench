@@ -336,7 +336,10 @@ func TestTTSAudioWS_ClientDisconnect(t *testing.T) {
 	// Close the connection abruptly
 	conn.CloseNow()
 
-	// Give the read goroutine time to detect the disconnect and cancel the job
+	// Give the read goroutine time to detect the disconnect and cancel the job.
+	// Intentional negative-observation window: the assertion below tolerates
+	// either outcome ("job may or may not still exist"), so there is no
+	// positive condition to poll for.
 	time.Sleep(500 * time.Millisecond)
 
 	// Verify the job's cancel was called (read goroutine calls CancelTTSJob on disconnect)

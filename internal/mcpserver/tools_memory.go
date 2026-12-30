@@ -118,6 +118,9 @@ func toolsMemory(srv *mcp.Server, gw *Gateway) {
 			"a memory is injected into every prompt. Scope is always the current project; the user can promote an entry " +
 			"to global. A memory marked pinned=true was locked by the user: do not archive it and do not replace its " +
 			"content. Never store secrets, keys, passwords or long numbers — they are refused. " +
+			"Do not store facts that code, AGENTS.md or docs/spec already answer, or one-off implementation " +
+			"details (a card's layout/color/button shape, a field's wording) — keep only what still holds next " +
+			"month and a new session cannot learn without reading the code. " +
 			"If the thing to remember is long, has several steps, or is something to handle later, use add_todo instead — " +
 			"a memory is only a one-line statement.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args MemoryWriteArgs) (*mcp.CallToolResult, any, error) {

@@ -398,7 +398,7 @@
                        session row = quote into THAT session), so their
                        highlights must not share one range. -->
                   <div class="chat-col" :class="{ 'chat-drop-active': chatDropActive }" @dragenter="onChatColDragEnter" @dragover="onChatColDragOver" @dragleave="onChatColDragLeave" @drop="onChatColDrop">
-                  <div class="chat-title-bar">
+                  <div class="chat-title-bar" :data-state="titleBarState">
                     <!-- Session switch in flight: identity was cleared and the
                          new session's metadata has not arrived yet. Stand in
                          with a skeleton instead of flashing a placeholder (the
@@ -407,6 +407,16 @@
                       <div class="skeleton-block skeleton-circle chat-title-skeleton-avatar"></div>
                       <div class="skeleton-block chat-title-skeleton-title"></div>
                     </template>
+                    <template v-else>
+                    <!-- 只读壳（归档会话 / 定时任务执行）：顶栏换内容不换元素 ——
+                         同一个 .chat-title-bar 的第三种 / 第二种状态，底色与左缘
+                         色条由 [data-state] 给，右侧侧栏按钮照旧在。 -->
+                    <ChatReadOnlyBanner
+                      v-if="isReadOnlySession"
+                      :mode="readOnlyMode"
+                      :task-name="sessionIdentity.currentSessionTask.value?.taskName || ''"
+                      :at="sessionIdentity.currentSessionTask.value?.at || ''"
+                    />
                     <template v-else>
                     <!-- Group sessions: the header shows an overlapping avatar
                          stack (host first, then members) with a trailing "+"
@@ -479,6 +489,7 @@
                       <span class="chat-title-name-text">{{ sessionIdentity.currentSessionTitle.value || t('chat.sessionRename.untitled') }}</span>
                       <Pencil :size="12" />
                     </button>
+                    </template>
                     </template>
                     <!-- Re-open affordance for the session sidebar, right-most in
                          the bar. ONLY rendered while the sidebar is collapsed on
@@ -886,6 +897,7 @@ import InertPathPicker from './components/file/InertPathPicker.vue'
 import Lightbox from './components/media/Lightbox.vue'
 import BlockLandscape from './components/common/BlockLandscape.vue'
 import ChatPanelContent from './components/chat/ChatPanelContent.vue'
+import ChatReadOnlyBanner from './components/chat/ChatReadOnlyBanner.vue'
 import FileManagerContent from './components/file/FileManagerContent.vue'
 import FavoriteRow from './components/file/FavoriteRow.vue'
 import { useFavorites } from './composables/useFavorites'
@@ -1105,6 +1117,16 @@ import './assets/tooltip.css'
 // Dock button/badge primitives are global (shared between this file and the
 // DockTabButton component) — see the file header for why scoped rules cannot.
 import './assets/dock.css'
+import {
+  putProjectSnapshot,
+  getProjectSnapshot,
+  invalidateProjectSnapshot,
+  clearProjectSnapshots,
+  patchProjectSnapshot,
+  armChatHydration,
+  armSessionListHydration,
+  type ProjectSnapshot,
+} from './composables/useProjectSwitchCache'
 
 const isAuthenticated = ref<boolean | null>(null)
 const { t } = useI18n()
@@ -1123,14 +1145,77 @@ const chatRailLabelIsCjk = computed(() => /[\u3400-\u9fff]/.test(chatRailLabel.v
 // Arm the global 401→/login redirect only once the user is authenticated.
 // The mount-time /api/me check (isAuthenticated still null) and the login
 // page itself never trigger it.
-watch(isAuthenticated, (v) => setAuthRedirectEnabled(v === true), { immediate: true })
+watch(isAuthenticated, (v) => {
+  setAuthRedirectEnabled(v === true)
+  if (v === false) clearProjectSnapshots()
+}, { immediate: true })
 
 // SPA hot project switch: key forces Vue to destroy/rebuild the app-container subtree
 const projectKey = ref('initial')
 const switchingProject = ref(false)
 const navigationByProject = new Map()
+// Incremented on every completed project switch; background callbacks compare
+// against it so a slow response from an older switch is dropped instead of
+// painting into the newer project.
+let switchGeneration = 0
 
-async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null) {
+/** Capture the lightweight UI state of the project being left. */
+function buildProjectSnapshot(path: string) {
+  const st = store.state
+  const snap: ProjectSnapshot = {
+    version: 1,
+    savedAt: Date.now(),
+    projectPath: path,
+    projectName: st.projectName,
+    rootPaths: [...(st.rootPaths || [])],
+    homeDir: st.homeDir,
+    limits: {
+      uploadMaxSizeMB: st.uploadMaxSizeMB,
+      uploadMaxFiles: st.uploadMaxFiles,
+      chatInitialMessages: st.chatInitialMessages,
+      chatPageSize: st.chatPageSize,
+      sessionMaxCount: st.sessionMaxCount,
+      recentProjectsMaxCount: st.recentProjectsMaxCount,
+      groupMaxMembers: st.groupMaxMembers,
+    },
+    sessionCount: st.sessionCount,
+    chatUnreadCount: st.chatUnreadCount,
+    taskUnreadCount: st.taskUnreadCount,
+    todoOpenCount: st.todoOpenCount,
+    taskRunning: st.taskRunning,
+    terminalSessionCount: st.terminalSessionCount,
+    portForwardEnabledCount: st.portForwardEnabledCount,
+    gitBranch: st.gitBranch,
+    gitHead: st.gitHead,
+    gitDirty: st.gitDirty,
+    gitWorkingTreeChangeCount: st.gitWorkingTreeChangeCount,
+    tasks: st.tasks,
+    hostApps: hostApps.value,
+  }
+  const sid = sessionIdentity.currentSessionId.value
+  if (sid) {
+    snap.currentSession = {
+      id: sid,
+      title: sessionIdentity.currentSessionTitle.value,
+      backend: sessionIdentity.currentBackend.value,
+      sessionType: sessionIdentity.currentSessionType.value,
+      archived: sessionIdentity.currentSessionArchived.value,
+      task: sessionIdentity.currentSessionTask.value,
+      agentId: sessionIdentity.currentAgentId.value,
+      modelId: sessionIdentity.currentModelId.value,
+      modelName: sessionIdentity.currentModelName.value,
+      autoApprove: sessionIdentity.autoApprove.value,
+      cruise: sessionIdentity.cruise.value,
+    }
+  }
+  const chat = chatPanelContentRef.value?.getChatSnapshot?.()
+  if (chat?.sessionId) snap.chat = chat
+  const list = sessionSidebarRef.value?.getSessionListSnapshot?.()
+  if (list) snap.sessionList = list
+  return snap
+}
+
+async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null, pendingArchived?: boolean) {
   // A live meeting cannot survive a project switch, so the switch is refused
   // until it ends. Every audio segment the recorder uploads and the transcript
   // socket are answered for the CURRENT project only — the server resolves
@@ -1162,7 +1247,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   const previousProjectPath = store.state.projectRoot
   if (previousProjectPath) {
     navigationByProject.set(previousProjectPath, navigation.snapshot())
+    // Capture BEFORE setProject() clears the store. The snapshot is what lets
+    // switching back paint the previous screen immediately.
+    putProjectSnapshot(previousProjectPath, buildProjectSnapshot(previousProjectPath))
   }
+  const snapshot = getProjectSnapshot(newProjectPath)
   // Suppress panel persistence for the whole switch. setProject() below resets
   // the store, which nulls `currentFile` and fires the "file closed → fall back
   // to the file manager" watcher; without this guard that watcher would rewrite
@@ -1187,9 +1276,12 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   }
   try {
   // ── Phase 1: Fade out ──
+  // A cache hit paints the previous screen immediately, so the fixed fade wait
+  // only exists for uncached projects where the new tree would otherwise flash
+  // empty.
   switchingProject.value = true
   await nextTick()
-  await new Promise(r => setTimeout(r, 150))
+  if (!snapshot) await new Promise(r => setTimeout(r, 150))
 
   // ── Phase 2: POST to backend — now returns full init data (roots, homeDir, config) ──
   // Note: do NOT clearOpenFile() here. It runs before setProject(), so it would
@@ -1204,6 +1296,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     switchingProject.value = false
     const msgKey = (err as Error & { msgKey?: string })?.msgKey
     if (msgKey === 'NotADirectory') {
+      invalidateProjectSnapshot(newProjectPath)
       toast.show(t('appHeader.projectPathNotFound'), { icon: 'warning', type: 'error', duration: 3000 })
       fetch('/api/recent-projects', {
         method: 'DELETE',
@@ -1214,6 +1307,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
       // The project path exists in the session DB but is no longer under the
       // configured root paths — e.g. a cross-project session row pointing at a
       // project the admin has since removed from the roots.
+      invalidateProjectSnapshot(newProjectPath)
       toast.show(t('appHeader.projectPathNotAllowed'), { icon: 'warning', type: 'error', duration: 3000 })
     } else {
       toast.show(t('appHeader.switchProjectFailed', { error: (err as Error).message }), { icon: 'warning', type: 'error', duration: 3000 })
@@ -1250,6 +1344,40 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   completionPopover.reset()
   // Drop the live staged input now that it is snapshotted (see above).
   leaveInputDraft(leavingSessionId)
+  // ── Phase 3b: restore the cached snapshot (if any) ──
+  const generation = ++switchGeneration
+  const canRestoreSession = !!snapshot && (!pendingSessionId || snapshot.currentSession?.id === pendingSessionId)
+  if (snapshot) {
+    const st = store.state
+    if (typeof snapshot.sessionCount === 'number') st.sessionCount = snapshot.sessionCount
+    if (typeof snapshot.chatUnreadCount === 'number') st.chatUnreadCount = snapshot.chatUnreadCount
+    if (typeof snapshot.taskUnreadCount === 'number') st.taskUnreadCount = snapshot.taskUnreadCount
+    if (typeof snapshot.todoOpenCount === 'number') st.todoOpenCount = snapshot.todoOpenCount
+    if (typeof snapshot.taskRunning === 'boolean') st.taskRunning = snapshot.taskRunning
+    if (typeof snapshot.terminalSessionCount === 'number') st.terminalSessionCount = snapshot.terminalSessionCount
+    if (typeof snapshot.portForwardEnabledCount === 'number') st.portForwardEnabledCount = snapshot.portForwardEnabledCount
+    if (typeof snapshot.gitBranch === 'string') st.gitBranch = snapshot.gitBranch
+    if (typeof snapshot.gitHead === 'string') st.gitHead = snapshot.gitHead
+    if (typeof snapshot.gitDirty === 'boolean') st.gitDirty = snapshot.gitDirty
+    if (typeof snapshot.gitWorkingTreeChangeCount === 'number') st.gitWorkingTreeChangeCount = snapshot.gitWorkingTreeChangeCount
+    if (Array.isArray(snapshot.tasks)) st.tasks = snapshot.tasks as typeof st.tasks
+    if (canRestoreSession && snapshot.currentSession) {
+      const cs = snapshot.currentSession
+      sessionIdentity.currentSessionId.value = cs.id
+      sessionIdentity.currentSessionTitle.value = cs.title
+      sessionIdentity.currentBackend.value = cs.backend
+      sessionIdentity.currentSessionType.value = cs.sessionType
+      sessionIdentity.currentSessionArchived.value = cs.archived
+      sessionIdentity.currentSessionTask.value = cs.task as typeof sessionIdentity.currentSessionTask.value
+      sessionIdentity.currentAgentId.value = cs.agentId
+      sessionIdentity.currentModelId.value = cs.modelId
+      sessionIdentity.currentModelName.value = cs.modelName
+      sessionIdentity.autoApprove.value = cs.autoApprove
+      sessionIdentity.cruise.value = cs.cruise
+    }
+    if (canRestoreSession && snapshot.chat) armChatHydration(snapshot.chat)
+    if (snapshot.sessionList) armSessionListHydration(resolvedProjectPath, snapshot.sessionList)
+  }
   // Navigation context is a module-level singleton, so it survives the
   // keyed project subtree replacement. Never carry a return target from the
   // previous project into the newly selected project.
@@ -1310,7 +1438,15 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
   // two different conversations in one jump (the cross-project flicker).
-  await sessionIdentity.initSessionFromAPI(pendingSessionId)
+  //
+  // Snapshot hit with a matching session: identity and first screen are already
+  // on screen, so do not block the landing on this request; agents refresh in
+  // the background. Any other case keeps the blocking resolution.
+  if (snapshot && canRestoreSession && !pendingSessionId) {
+    void useAgents().loadAgents().catch(() => {})
+  } else {
+    await sessionIdentity.initSessionFromAPI(pendingSessionId)
+  }
   // Restore the new project's session draft now that identity is resolved.
   // The project switch bypasses the session manager (which does this on a
   // session switch), so the restore has to happen here; without it the
@@ -1326,7 +1462,23 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     loadConfig(),
     loadSSHInfo(),
     loadTerminalStatus(),
-  ])
+  ]).then(() => {
+    if (generation !== switchGeneration || store.state.projectRoot !== resolvedProjectPath) return
+    patchProjectSnapshot(resolvedProjectPath, {
+      sessionCount: store.state.sessionCount,
+      chatUnreadCount: store.state.chatUnreadCount,
+      taskUnreadCount: store.state.taskUnreadCount,
+      todoOpenCount: store.state.todoOpenCount,
+      taskRunning: store.state.taskRunning,
+      terminalSessionCount: store.state.terminalSessionCount,
+      portForwardEnabledCount: store.state.portForwardEnabledCount,
+      gitBranch: store.state.gitBranch,
+      gitHead: store.state.gitHead,
+      gitDirty: store.state.gitDirty,
+      gitWorkingTreeChangeCount: store.state.gitWorkingTreeChangeCount,
+      tasks: store.state.tasks,
+    })
+  })
   // Workspace restore is awaited so `currentFile` is populated BEFORE the
   // remembered panel is applied — a remembered 'view' panel is only meaningful
   // once the file it should display actually exists in state.
@@ -1350,10 +1502,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // project's tab, and writing `currentPanelTab` would record the NEWER project's
   // panel under this one's key. The latest completed switch owns the landing
   // state, so this one stands down.
-  if (store.state.projectRoot === resolvedProjectPath) {
+  if (generation === switchGeneration && store.state.projectRoot === resolvedProjectPath) {
     await appList
     // 等清单期间可能又完成了一次切换（见上面的重入守卫），重判一次再落地。
-    if (store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
+    if (generation === switchGeneration && store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
   }
   // Re-enable panel persistence before Phase 7: a pending navigation switches to
   // tasks or opens a session, and THAT landing panel is what the user should come
@@ -1391,6 +1543,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
       currentSessionId: sessionIdentity.currentSessionId,
       sessionId: pendingSessionId,
       projectPath: resolvedProjectPath,
+      // An archived target (search hit from another project) opens in the
+      // read-only shell: the switch must carry includeArchived, or the history
+      // fetch answers 404 (archived rows are hidden without it) and the jump
+      // lands on a different session.
+      includeArchived: !!pendingArchived,
       switchTab,
       switchSession: sessionIdentity.switchSession,
       // Already on the target (Phase 6 resolved identity to the armed session
@@ -2185,6 +2342,7 @@ import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
 import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
 import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
 import { requestNewWorkflow, requestOpenSnapshot, requestOpenWorkflow } from '@/components/workflow/newRequest'
+import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -2257,6 +2415,9 @@ const isGroupSession = computed(() => sessionIdentity.currentSessionType.value =
 const isWorkflowSession = computed(() => sessionIdentity.currentSessionType.value === 'workflow' || sessionIdentity.currentSessionType.value === 'workflow_cron')
 // 只读壳（归档会话 / 定时任务执行）：拖进来的附件与引用没有落点，整列不接。
 const isReadOnlySession = computed(() => sessionIdentity.currentSessionReadOnly.value)
+// 顶栏三态：普通 = normal，只读两态按模式换样式（定时任务 = scheduled，归档 = archived）。
+const readOnlyMode = computed(() => (sessionIdentity.currentSessionArchived.value ? 'archived' : 'scheduled'))
+const titleBarState = computed(() => (isReadOnlySession.value ? readOnlyMode.value : 'normal'))
 const { agentIds: workflowRunAgentIds } = useWorkflowRunAgents(
   sessionIdentity.currentSessionId,
   isWorkflowSession,
@@ -3374,15 +3535,49 @@ function handleOpenFromSearch(session: SessionSearchResult, messageId?: number) 
     sessionIdentity.sessionDrawer.close()
     return
   }
+  // 工作流节点会话（隐藏行，session_type='workflow_node'）：它不是普通会话，
+  // 切过去会被当成单聊（看不见节点视图，历史也是空的）。它属于某条运行里的
+  // 某次节点执行，所以改成：打开那条运行会话 + 请聊天面板进那个节点的视图。
+  // 命中消息的跳转已在上面按节点会话 id 挂好，节点视图打开后消费。
+  if (session.session_type === 'workflow_node' && session.workflow_target?.run_session_id) {
+    const target = session.workflow_target
+    requestOpenWorkflowNode({
+      sessionId: target.run_session_id,
+      nodeId: target.node_id,
+      name: target.node_name || target.node_id,
+      execId: target.exec_id || '',
+    })
+    if (target.run_archived) {
+      sessionIdentity.switchSession(target.run_session_id, undefined, { includeArchived: true })
+      sessionIdentity.sessionDrawer.close()
+      switchTab('chat')
+      return
+    }
+    handleSessionSelect(target.run_session_id, session.backend, session.project_path || undefined)
+    return
+  }
   // 归档会话：进只读壳（GET /api/ai/chat?include_archived=1），不恢复、不占
   // 会话名额。恢复是只读壳里（或检索页的「恢复会话」）的另一个动作。
   if (session.archived) {
+    // Cross-project archived hit (issue #883): the project cookie must move
+    // first, then the read-only shell opens the target — carrying
+    // includeArchived through the pending jump so the very first history load
+    // uses include_archived=1.
+    if (session.project_path && session.project_path !== store.state.projectRoot) {
+      sessionIdentity.sessionDrawer.close()
+      hotSwitchProject(session.project_path, session.session_id, null, true).catch(() => {
+        appLog.w(TAG, 'cross-project archived session switch failed')
+      })
+      return
+    }
     sessionIdentity.switchSession(session.session_id, undefined, { includeArchived: true })
     sessionIdentity.sessionDrawer.close()
     switchTab('chat')
     return
   }
-  handleSessionSelect(session.session_id, session.backend)
+  // The owning project rides along: handleSessionSelect switches projects first
+  // when it differs from the current one (cross-project search hit, issue #883).
+  handleSessionSelect(session.session_id, session.backend, session.project_path || undefined)
 }
 
 async function handleRenameSession() {
@@ -3422,7 +3617,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
     const resp = await fetch('/api/ai/session/resume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: session.session_id }),
+      body: JSON.stringify({ session_id: session.session_id, project_path: session.project_path || undefined }),
     })
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}))
@@ -3434,7 +3629,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
       return
     }
     sessionSearchDrawer.close()
-    handleSessionSelect(session.session_id, session.backend)
+    handleSessionSelect(session.session_id, session.backend, session.project_path || undefined)
   } catch {
     toast.show(gt('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
   }
@@ -6164,6 +6359,22 @@ onUnmounted(() => {
     overflow: hidden;
     white-space: nowrap;
 }
+/* 顶栏三态里只读两态的样式（docs/plans/2026-12-27-session-readonly-shell-design.md）：
+   顶栏还是同一个元素，只换底色、底边与左缘 3px 色条 —— 定时任务跟主题强调色走，
+   归档用中性灰。右侧的侧栏按钮位置不变。 */
+.chat-title-bar[data-state="scheduled"] {
+    --titlebar-state-accent: var(--accent-color, #0066cc);
+    background: color-mix(in srgb, var(--titlebar-state-accent) 8%, var(--bg-secondary));
+    border-bottom-color: color-mix(in srgb, var(--titlebar-state-accent) 30%, var(--border-color));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--titlebar-state-accent) 70%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
+}
+.chat-title-bar[data-state="archived"] {
+    --titlebar-state-accent: var(--text-muted, #6c757d);
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+    box-shadow: inset 3px 0 0 color-mix(in srgb, var(--titlebar-state-accent) 55%, transparent);
+    padding-left: calc(var(--space-4) + 3px);
+}
 /* Session-switch skeleton in the chat title bar. Geometry only — the fill and
    shimmer come from the global .skeleton-block primitive (web/css/components.css),
    shared with the message-area ChatSkeleton. */
@@ -6234,7 +6445,7 @@ onUnmounted(() => {
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-primary);
+    color: var(--text-secondary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
     padding: calc(3 * var(--dp)) var(--space-2);
@@ -6259,6 +6470,7 @@ onUnmounted(() => {
 }
 .chat-title-name-btn > svg {
     flex: none;
+    color: var(--text-secondary);
 }
 /* Re-open button for the collapsed session sidebar, right-most in the bar.
    Icon-only box, muted at rest, accent on hover/focus; owns `margin-left: auto`

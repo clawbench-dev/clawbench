@@ -1250,6 +1250,7 @@ func TestSessionExecutor_TrackToolDuration(t *testing.T) {
 		Type: "tool_use",
 		Tool: &ai.ToolCall{Name: "Bash", ID: "tool-dur-1", Input: `{"command":"ls"}`, Done: false},
 	})
+	// 故意等待：要测的是工具耗时统计（duration），所以时间间隔就是被测对象。
 	time.Sleep(30 * time.Millisecond)
 	// Tool completes via tool_result — computes duration
 	executor.handleNonTerminalEvent(ai.StreamEvent{
@@ -1336,11 +1337,13 @@ func TestSessionExecutor_TrackToolDuration_InterimThenFinal(t *testing.T) {
 		Type: "tool_use",
 		Tool: &ai.ToolCall{Name: "Edit", ID: "tool-dur-3", Input: `{"file_path":"/a.go"}`, Done: false},
 	})
+	// 故意等待：同上，时间间隔就是被测的耗时。
 	time.Sleep(10 * time.Millisecond)
 	executor.handleNonTerminalEvent(ai.StreamEvent{
 		Type: "tool_use",
 		Tool: &ai.ToolCall{Name: "Edit", ID: "tool-dur-3", Input: `{"file_path":"/a.go"}`, Done: true},
 	})
+	// 故意等待：同上，时间间隔就是被测的耗时。
 	time.Sleep(40 * time.Millisecond)
 	executor.handleNonTerminalEvent(ai.StreamEvent{
 		Type: "tool_result",

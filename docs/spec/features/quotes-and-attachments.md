@@ -346,7 +346,7 @@ chat.attach(['a.ts', 'b.ts'], { to: 'active' }) // 直接进当前会话
 | **拖拽补内容** | **是**（内容不在载荷里时） | 在 `utils/quoteHydrators.ts` 注册一个补内容器 |
 | **类型图标/标签** | **是**（新类型时） | `quoteSourceMeta.ts` + `QuoteDisplayType` + i18n `quoteBar.typeXxx` |
 
-注意「渲染顺序」：已知键按 `locatorKeyOrder` 的固定顺序（commit → task → session → message → execution → meeting → mail → dir），未知键排在后面按字典序。**顺序必须稳定**——同一引用渲染两次必须得到逐字节相同的文本，否则提示词测试和会话标题推导都会变成随机失败。
+注意「渲染顺序」：已知键按 `locatorKeyOrder` 的固定顺序（commit → task → todo → workflow → session → message → execution → meeting → mail → dir），未知键排在后面按字典序。**顺序必须稳定**——同一引用渲染两次必须得到逐字节相同的文本，否则提示词测试和会话标题推导都会变成随机失败。
 
 ### 7.3 注册跳转（`utils/quoteJump.ts`）
 

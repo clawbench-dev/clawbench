@@ -8,6 +8,7 @@ import { LongPressDirective } from '@/directives/longPress'
 import { readWebFile } from '@/testUtils/readWebFile'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
+import { tagFilterTags, projectTagFilter, resetSessionTagFilterForTest } from '@/composables/useSessionTagFilter'
 
 // UI zoom factor driving toFixedCSS()/getZoomedViewport() in the component's
 // clamp math. Defaults to 1 (no zoom); individual tests raise it to prove the
@@ -51,17 +52,18 @@ const { mockGetAgentBackend, mockGetAgentName, mockGetAgentModel, mockDialogHold
   // undefined and the test can never exercise the exclusion.
   const mockStore = { state: reactive({ sessionListVersion: 0, sessionCount: 0, projectRoot: '/proj/current', homeDir: '/home/u' }) }
   const mockCrossState: {
-    groups: any
+    sessions: any
     loading: any
     loaded: any
     total: any
     refresh: any
     scheduleRefresh: any
   } = {
-    groups: null,
+    sessions: null,
     loading: null,
     loaded: null,
     total: null,
+    activeTag: null,
     refresh: vi.fn(),
     scheduleRefresh: vi.fn(),
   }
@@ -153,19 +155,25 @@ vi.mock('@/composables/useDialog', () => ({
   }),
 }))
 vi.mock('@/composables/useSessionIdentity', () => ({
-  useSessionIdentity: () => ({ runningSessionsVersion: { value: 0 } }),
+  useSessionIdentity: () => ({
+    runningSessionsVersion: { value: 0 },
+    currentSessionId: { value: '' },
+    leaveGoneSession: vi.fn(async () => {}),
+  }),
   reconcileRunningSessions: mockReconcileRunningSessions,
   generateSessionTitle: mockGenerateSessionTitle,
   renameSessionById: mockRenameSessionById,
+  clearUsageStateById: vi.fn(),
 }))
 vi.mock('@/composables/useCrossProjectSessions', async () => {
   // Real refs, not plain {value} boxes: Vue only auto-unwraps actual refs in
   // templates, and the component reads crossGroups.length / crossLoading there.
   const { ref } = await import('vue')
-  mockCrossState.groups = ref([])
+  mockCrossState.sessions = ref([])
   mockCrossState.loading = ref(false)
   mockCrossState.loaded = ref(true)
   mockCrossState.total = ref(0)
+  mockCrossState.activeTag = ref('')
   return { useCrossProjectSessions: () => mockCrossState }
 })
 vi.mock('@/utils/format', () => ({ formatRelativeTime: (d: string) => d || 'now' }))
@@ -228,7 +236,7 @@ describe('SessionList', () => {
     mockEventHolder.handler = null
     mockStore.state.sessionListVersion = 0
     mockStore.state.projectRoot = '/proj/current'
-    mockCrossState.groups.value = []
+    mockCrossState.sessions.value = []
     mockCrossState.loading.value = false
     mockCrossState.loaded.value = true
     mockCrossState.total.value = 0
@@ -245,13 +253,18 @@ describe('SessionList', () => {
    * 条件超时也返回，由调用方的断言报错。
    */
   async function waitForWorkflowRows(predicate: () => boolean, timeoutMs = 3000) {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    // vi.waitFor polls until the condition holds; flushPromises between polls
+    // lets the debounced refresh's async work settle.
+    try {
+      await vi.waitFor(async () => {
+        await flushPromises()
+        expect(predicate()).toBe(true)
+      }, { timeout: timeoutMs })
+    } catch {
+      // Timeout returns quietly — the caller's own assertion reports the real
+      // failure (same contract as before).
       await flushPromises()
-      if (predicate()) return
-      await new Promise((r) => setTimeout(r, 20))
     }
-    await flushPromises()
   }
 
   async function mountList(props = {}) {
@@ -771,8 +784,7 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
       // The list watcher debounces the run/workflow refresh by 300ms.
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.findAll('[data-session-id="w1"] .session-item-group .avatar-disc').length === 2)
 
       const chip = wrapper.find('[data-session-id="w1"] .session-item-group')
       expect(chip.find('.group-member-stack').exists()).toBe(true)
@@ -875,8 +887,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-item-workflow-meta .session-wf-dot').exists())
 
       const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
       expect(meta.find('.session-wf-dot').exists()).toBe(true)
@@ -1052,8 +1063,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => i18nCalls.list.some((c) => c.key === 'workflow.run.round'))
 
       const roundCall = i18nCalls.list.find((c) => c.key === 'workflow.run.round')
       expect(roundCall?.params).toEqual({ n: 2 })
@@ -1078,8 +1088,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-running-band').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).toContain('running')
@@ -1104,8 +1113,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-running-line.is-blocked').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).toContain('running')
@@ -1130,8 +1138,9 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      // Wait until the debounced workflow refresh has landed — the finished run
+      // renders its status meta row (a running one would not).
+      await waitForWorkflowRows(() => wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists())
 
       const row = wrapper.find('[data-session-id="w1"]')
       expect(row.classes()).not.toContain('running')
@@ -1177,8 +1186,7 @@ describe('SessionList', () => {
 
       mockFetch.mockClear()
       mockEventHolder.handler?.('workflow_run_update', { run_id: 'r1', workflow_id: 'wf1', session_id: 'w1', status: 'running' })
-      await new Promise((r) => setTimeout(r, 350))
-      await flushPromises()
+      await waitForWorkflowRows(() => mockFetch.mock.calls.some((c: any[]) => String(c[0]).includes('/api/workflow-runs?sessionId=')))
 
       const urls = mockFetch.mock.calls.map((c: any[]) => String(c[0]))
       const bySession = urls.filter((u) => u.includes('/api/workflow-runs?sessionId='))
@@ -1632,37 +1640,58 @@ describe('SessionList', () => {
       .toBe('session.statusUnread')
   })
 
-  it('emits archive after confirmation', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('archives after confirmation through the shared API path', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/archive')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
+    mockFetch.mockClear()
     await wrapper.vm.archiveSession('s1')
-    expect(wrapper.emitted('archive')).toBeTruthy()
+    await flushPromises()
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/archive?session_id=s1'))).toBe(true)
   })
 
-  it('emits destroy via dialog extra action', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('destroys via the archive dialog extra action', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/destroy')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
+    mockFetch.mockClear()
     await wrapper.vm.archiveSession('s1')
     const onExtra = mockDialogHolder.lastOptions?.onExtraAction
     expect(typeof onExtra).toBe('function')
     onExtra()
-    expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+    await flushPromises()
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
   })
 
-  it('destroyFromMenu confirms then emits destroy', async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+  it('destroyFromMenu confirms then destroys', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/session/destroy')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessionCount: 0 }) })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
     mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
+    mockFetch.mockClear()
     await wrapper.vm.destroyFromMenu('s1')
+    await flushPromises()
     expect(mockDialogHolder.lastOptions?.confirmText).toBe('chat.actions.destroySession')
     expect(mockDialogHolder.lastOptions?.dangerous).toBe(true)
-    expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
   })
 
   it('destroyFromMenu does not emit when confirmation is declined', async () => {
@@ -1675,25 +1704,43 @@ describe('SessionList', () => {
     expect(wrapper.emitted('destroy')).toBeFalsy()
   })
 
-  it('loads the whole list in one request, without a limit or cursor', async () => {
-    // No lazy loading: the list is fetched complete so drag-reorder always has
-    // every row, and there is no cursor bookkeeping to get wrong.
+  it('loads the first page with a limit and appends the next page via the cursor', async () => {
     const s1 = sessionsFixture().s1
     const s2 = sessionsFixture().s2
-    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [s1, s2], hasMore: false }) })
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        sessions: [s1],
+        hasMore: true,
+        nextCursor: '2025-01-09T00:00:00Z',
+        nextCursorId: 's1',
+        nextCursorPinned: 0,
+      }),
+    })
     const wrapper = await mountList()
     await wrapper.vm.loadSessions()
     await flushPromises()
 
-    const listCalls = mockFetch.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    // Every list request is the same full fetch — no second, cursor-based call.
-    expect(listCalls.length).toBeGreaterThanOrEqual(1)
-    for (const call of listCalls) {
-      const url = String(call[0])
-      expect(url).not.toContain('limit=')
-      expect(url).not.toContain('cursor')
-    }
-    expect(wrapper.vm.sessions.length).toBe(2)
+    const firstCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
+    // The footer's sort preference rides along: default recent + empty_last=1.
+    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
+    expect(wrapper.vm.sessions.length).toBe(1)
+    expect(wrapper.vm.hasMore).toBe(true)
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ sessions: [s2], hasMore: false }),
+    })
+    await wrapper.vm.loadMoreSessions()
+    await flushPromises()
+
+    const calls = mockFetch.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
+    const nextUrl = String(calls[calls.length - 1][0])
+    expect(nextUrl).toContain('limit=30')
+    expect(nextUrl).toContain('cursor=2025-01-09T00%3A00%3A00Z')
+    expect(nextUrl).toContain('cursor_id=s1')
+    expect(nextUrl).toContain('cursor_pinned=0')
+    expect(wrapper.vm.sessions.map((x: any) => x.id)).toEqual(['s1', 's2'])
   })
 
   it('sends the tag filter with the full-list request', async () => {
@@ -1711,7 +1758,7 @@ describe('SessionList', () => {
     expect(listCall).toBeTruthy()
     // Exact URL: a bare `&tag=bug` glued onto the path (`/api/ai/sessions&tag=bug`)
     // is a 404 that cleared the list. `toContain('tag=bug')` alone let that slip.
-    expect(String(listCall![0])).toBe('/api/ai/sessions?tag=bug')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=bug')
   })
 
   it('encodes the tag name in the filter query string', async () => {
@@ -1725,7 +1772,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?tag=a%26b+c')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=a%26b+c')
   })
 
   it('omits the query string entirely when no tag filter is active', async () => {
@@ -1744,7 +1791,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
   })
 
   it('addSessionLocally prepends session', async () => {
@@ -1895,7 +1942,7 @@ describe('SessionList', () => {
       // version control, not "fork this conversation", so the same action had
       // two unrelated symbols across the app. Pin them to one glyph: a future
       // "tidy up the icons" pass must not re-diverge them.
-      const src = readWebFile('src/components/session/SessionList.vue')
+      const src = readWebFile('src/components/session/SessionRow.vue')
       const chat = readWebFile('src/components/chat/ChatMessageItem.vue')
       expect(chat, 'ChatMessageItem must keep using Split for its fork button').toMatch(
         /<Split v-else :size="14" \/>/,
@@ -1964,7 +2011,7 @@ describe('SessionList', () => {
 
       // The shared commit path is what persists it, and it must receive the
       // member's own id (the row that owns the menu), not the anchor's.
-      expect(mockRenameSessionById).toHaveBeenCalledWith('f1', 'Renamed fork')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('f1', 'Renamed fork', '/proj/current')
     })
 
     it('persists the flattened order so a group travels with its anchor', async () => {
@@ -2018,11 +2065,11 @@ describe('SessionList', () => {
     // Server state changes (e.g. another session added) — next load returns s2.
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s2], hasMore: false }) })
     mockEventHolder.handler?.('session_update')
-    // Debounce is 400ms — advance timers then flush.
-    await new Promise(r => setTimeout(r, 500))
-    await flushPromises()
+    // Debounce is 400ms — wait for the reloaded list rather than sleeping.
+    await vi.waitFor(() => {
+      expect(wrapper.vm.sessions[0]?.id).toBe('s2')
+    })
     expect(wrapper.vm.sessions.length).toBe(1)
-    expect(wrapper.vm.sessions[0].id).toBe('s2')
   })
 
   it('reloads when sessionListVersion bumps (create/archive/destroy/read)', async () => {
@@ -2221,447 +2268,33 @@ describe('SessionList', () => {
     expect(mockRemoveEventHandler).toHaveBeenCalled()
   })
 
-  describe('other-project cards', () => {
-    function crossGroup() {
-      return {
-        name: '/proj/other',
-        displayName: 'other',
-        displayPath: '~/proj/other',
-        lastActiveAt: '2025-01-05',
-        sessions: [
-          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-05' },
-          { id: 'o2', title: 'Other 2', backend: 'acp', agentId: 'agent-2', running: false, pendingCard: false, unreadCount: 3, updatedAt: '2025-01-04' },
-        ],
-      }
-    }
-
-    /** A project with recent activity but no active session right now. */
-    function idleCrossGroup(name = '/proj/idle', lastActiveAt = '2025-01-03') {
-      return {
-        name,
-        displayName: name.split('/').pop(),
-        displayPath: '~' + name,
-        lastActiveAt,
-        sessions: [],
-      }
-    }
-
-    /** Route the two endpoints this suite touches. */
-    function routeListAndBrowse(browseSessions: any[]) {
-      mockFetch.mockImplementation((url: string) => {
-        if (String(url).includes('/api/ai/sessions/by-project')) {
-          return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: browseSessions, totalCount: browseSessions.length }) })
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
-      })
-    }
-
-    it('renders one card per project under the list, both visible at once', async () => {
+  describe('global scope', () => {
+    it('renders the global flat list instead of the project list when globalScope is true', async () => {
       mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      // No tab switch: the project's own rows and the cards coexist.
-      expect(wrapper.find('.session-list-pane').attributes('style') || '').not.toContain('display: none')
-      expect(wrapper.find('.session-item').exists()).toBe(true)
-      expect(wrapper.findAll('.pcard').length).toBe(1)
-      expect(wrapper.findAll('.pcard-row').length).toBe(2)
-      expect(wrapper.find('[data-other-zone]').exists()).toBe(true)
-      // Same scroll container as the project's rows — the cards are not a
-      // separate region with its own height.
-      expect(wrapper.find('.session-list-pane [data-other-zone]').exists()).toBe(true)
-      // And no section heading of their own: the cards start directly.
-      expect(wrapper.find('.other-zone-head').exists()).toBe(false)
-    })
-
-    it('names the owning project and its active count on the card header', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      expect(wrapper.find('.pcard-name').text()).toBe('other')
-      expect(wrapper.find('.pcard-count').text()).toBe('2')
-      expect(wrapper.find('.pcard-path').text()).toBe('~/proj/other')
-    })
-
-    it('marks the card header with the same project glyph as the app header', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup(), idleCrossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      // Every card, active or idle, carries it — the glyph says "this is a
-      // project", which is true of both kinds.
-      const heads = wrapper.findAll('.pcard-head')
-      expect(heads.length).toBe(2)
-      for (const head of heads) {
-        expect(head.find('.pcard-icon').exists(), 'header carries the project glyph').toBe(true)
-      }
-    })
-
-    it('shows an idle project as a header-only card with its last active time', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [idleCrossGroup('/proj/idle', '2025-01-03')]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      const card = wrapper.find('.pcard')
-      expect(card.classes()).toContain('is-idle')
-      // No rows and no count badge: the card is exactly its header until opened.
-      expect(card.findAll('.pcard-row').length).toBe(0)
-      expect(card.find('.pcard-count').exists()).toBe(false)
-      // The count slot carries the recency instead. formatRelativeTime is mocked
-      // to echo its input, so the value proves which timestamp was passed.
-      expect(card.find('.pcard-recent').text()).toBe('2025-01-03')
-    })
-
-    it('opens an idle card into the project\'s full session list', async () => {
-      routeListAndBrowse(browseSessions)
-      mockCrossState.groups.value = [idleCrossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      expect(wrapper.findAll('.pcard-row').length).toBe(0)
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-
-      // The same by-project fetch the active cards use — an idle card needs no
-      // separate code path, it just starts with nothing to show.
-      expect(wrapper.findAll('.pcard-row').length).toBe(2)
-      expect(wrapper.find('.pcard-head').attributes('aria-expanded')).toBe('true')
-    })
-
-    it('keeps the pending/unread language and shows running as a ring', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [{
-        name: '/proj/other',
-        displayName: 'other',
-        displayPath: '~/proj/other',
-        sessions: [
-          { id: 'p1', title: 'Pending', backend: 'acp', agentId: 'a', running: false, pendingCard: true, unreadCount: 0, updatedAt: '2025-01-05' },
-          { id: 'u1', title: 'Unread', backend: 'acp', agentId: 'a', running: false, pendingCard: false, unreadCount: 2, updatedAt: '2025-01-04' },
-          { id: 'r1', title: 'Running', backend: 'acp', agentId: 'a', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-03' },
-        ],
+      mockCrossState.sessions.value = [{
+        id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', model: 'gpt-4',
+        running: false, pendingCard: false, unreadCount: 1, updatedAt: '2025-01-05',
+        projectPath: '/proj/other', projectName: 'other', projectDisplayPath: '~/proj/other',
       }]
-      const wrapper = await mountList()
+      const wrapper = await mountList({ globalScope: true })
       await flushPromises()
-
-      expect(wrapper.find('[data-session-id="p1"] .pcard-row-pending').exists()).toBe(true)
-      expect(wrapper.find('[data-session-id="u1"] .pcard-row-dot').exists()).toBe(true)
-      // Every state sits in the SAME slot, otherwise the titles of a pending /
-      // running / unread row would start at three different x positions.
-      for (const id of ['p1', 'u1', 'r1']) {
-        expect(wrapper.find(`[data-session-id="${id}"] .pcard-row-status`).exists(), `${id} has the slot`).toBe(true)
-      }
-      // A running row says it with a small ring — the cards are compact, so the
-      // project rows' travelling comet is deliberately not reused here.
-      const running = wrapper.find('[data-session-id="r1"]')
-      expect(running.find('.loading-stub').exists(), 'running row shows the ring').toBe(true)
-      expect(running.find('.session-running-band').exists(), 'no comet in the cards').toBe(false)
-      expect(running.find('.pcard-row-pending').exists()).toBe(false)
-      expect(running.find('.pcard-row-dot').exists()).toBe(false)
-    })
-
-    it('hides the section entirely when no other project has activity', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = []
-      const wrapper = await mountList()
-      await flushPromises()
-      // An empty bar would cost height and say nothing.
-      expect(wrapper.find('[data-other-zone]').exists()).toBe(false)
-    })
-
-    it('does not use .session-item for card rows (keyboard nav index isolation)', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-      // Project rows keep .session-item; card rows must not add to that set,
-      // otherwise querySelectorAll('.session-item') indices no longer match
-      // useListNav's count.
-      expect(wrapper.findAll('.session-item').length).toBe(1)
-      expect(wrapper.findAll('.pcard-row').length).toBe(2)
-    })
-
-    it('emits select with the owning project path for card rows', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-      await wrapper.findAll('.pcard-row')[0].trigger('click')
-      expect(wrapper.emitted('select')![0]).toEqual(['o1', 'cli', '/proj/other'])
-    })
-
-    it('does not render the row action button on card rows', async () => {
-      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-      const rows = wrapper.findAll('.pcard-row')
-      expect(rows.length).toBe(2)
-      for (const row of rows) {
-        expect(row.find('.session-more-btn').exists()).toBe(false)
-      }
-    })
-
-    // ── Expanding a card in place ────────────────────────────────────────
-    const browseSessions = [
-      { id: 'b1', title: 'Old one', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: false, pendingCard: false, unreadCount: 0, updatedAt: '2024-12-01' },
-      { id: 'b2', title: 'Another', backend: 'acp', agentId: 'agent-2', running: false, pendingCard: false, unreadCount: 1, updatedAt: '2024-11-01' },
-    ]
-
-    it('expands the card in place and shows the project\'s full list', async () => {
-      routeListAndBrowse(browseSessions)
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-
-      // The request names the project explicitly — the ordinary list endpoint
-      // resolves it from the cookie and would require switching the workspace.
-      const urls = mockFetch.mock.calls.map(c => String(c[0]))
-      expect(urls.some(u => u.includes('/api/ai/sessions/by-project') && u.includes(encodeURIComponent('/proj/other')))).toBe(true)
-
-      // The same card, now taller: no separate view, no overlay.
-      expect(wrapper.find('[data-project-browse]').exists()).toBe(false)
-      expect(wrapper.findAll('.pcard').length).toBe(1)
-      const card = wrapper.find('.pcard')
-      expect(card.classes()).toContain('is-expanded')
-      // Both rows, including the one with no activity (the collapsed card only
-      // lists active sessions).
-      expect(card.findAll('.pcard-row').length).toBe(2)
-      expect(card.find('.pcard-row .pcard-row-title').text()).toBe('Old one')
-      // The header count switches to the full total once loaded.
-      expect(card.find('.pcard-count').text()).toBe('2')
-      expect(card.find('.pcard-head').attributes('aria-expanded')).toBe('true')
-    })
-
-    it('keeps the card unchanged until the list has loaded, then unfolds', async () => {
-      // The flash this guards against: expanding first and showing a loading
-      // placeholder makes the rows jump twice (placeholder, then content).
-      const threeSessions = [
-        ...browseSessions,
-        { id: 'b3', title: 'Third', backend: 'cli', agentId: 'agent-1', running: false, pendingCard: false, unreadCount: 0, updatedAt: '2024-10-01' },
-      ]
-      let release!: () => void
-      const pending = new Promise<void>((resolve) => { release = resolve })
-      mockFetch.mockImplementation((url: string) => {
-        if (String(url).includes('/api/ai/sessions/by-project')) {
-          return pending.then(() => ({ ok: true, json: () => Promise.resolve({ sessions: threeSessions }) }))
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
-      })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-
-      // Still collapsed, same two rows, no placeholder row.
-      expect(wrapper.find('.pcard').classes()).not.toContain('is-expanded')
-      expect(wrapper.findAll('.pcard-row').length).toBe(2)
-      expect(wrapper.find('.pcard .pcard-state').exists()).toBe(false)
-      // The header shows the busy ring in the chevron's slot.
-      expect(wrapper.find('.pcard-head .loading-stub').exists()).toBe(true)
-
-      release()
-      await flushPromises()
-
-      // Only now does the card unfold, straight to the loaded rows.
-      expect(wrapper.find('.pcard').classes()).toContain('is-expanded')
-      expect(wrapper.findAll('.pcard-row').length).toBe(3)
-      expect(wrapper.find('.pcard-head .loading-stub').exists()).toBe(false)
-    })
-
-    it('collapses back to the active sessions when the header is clicked again', async () => {
-      routeListAndBrowse(browseSessions)
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.pcard').classes()).toContain('is-expanded')
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.pcard').classes()).not.toContain('is-expanded')
-      // Back to the two ACTIVE rows from the fixture, not the fetched list.
-      expect(wrapper.findAll('.pcard-row').length).toBe(2)
-      expect(wrapper.find('.pcard-head').attributes('aria-expanded')).toBe('false')
-    })
-
-    it('keeps only one card expanded at a time', async () => {
-      routeListAndBrowse(browseSessions)
-      const second = {
-        name: '/proj/second',
-        displayName: 'second',
-        displayPath: '~/proj/second',
-        sessions: [{ id: 's1x', title: 'Second active', backend: 'cli', agentId: 'a', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-01' }],
-      }
-      mockCrossState.groups.value = [crossGroup(), second]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      const heads = wrapper.findAll('.pcard-head')
-      await heads[0].trigger('click')
-      await flushPromises()
-      await heads[1].trigger('click')
-      await flushPromises()
-
-      const cards = wrapper.findAll('.pcard')
-      expect(cards[0].classes()).not.toContain('is-expanded')
-      expect(cards[1].classes()).toContain('is-expanded')
-    })
-
-    it('opens the clicked session from the expanded card', async () => {
-      routeListAndBrowse(browseSessions)
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-      await wrapper.findAll('.pcard-row')[0].trigger('click')
-      expect(wrapper.emitted('select')![0]).toEqual(['b1', 'cli', '/proj/other'])
-    })
-
-    it('shows an error inside the card when the request fails', async () => {
-      mockFetch.mockImplementation((url: string) => {
-        if (String(url).includes('/api/ai/sessions/by-project')) {
-          return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) })
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
-      })
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      await wrapper.find('.pcard-head').trigger('click')
-      await flushPromises()
-
-      expect(wrapper.find('.pcard .pcard-state').text()).toBe('session.browseFailed')
-      expect(wrapper.findAll('.pcard-row').length).toBe(0)
-    })
-  })
-
-  // ── Tab mode (设置 → 聊天 → 其他项目卡片 → 底部页签) ──
-  //
-  // The cards are the same component in both layouts; what changes is WHERE
-  // they render and whether the project pane is hidden. The setting is a local
-  // (per-device) value, so the test flips the same reactive object the settings
-  // panel writes.
-  describe('other-project tabs mode', () => {
-    function crossGroup() {
-      return {
-        name: '/proj/other',
-        displayName: 'other',
-        displayPath: '~/proj/other',
-        lastActiveAt: '2025-01-05',
-        sessions: [
-          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-05' },
-        ],
-      }
-    }
-
-    /** List + tags endpoints; tags non-empty so the filter bar has something to render. */
-    function routeFetch() {
-      mockFetch.mockImplementation((url: string) => {
-        if (String(url).includes('/api/ai/session/tags')) {
-          return Promise.resolve({ ok: true, json: () => Promise.resolve({ tags: [{ name: 'bug', scope: 'project', count: 1 }] }) })
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
-      })
-    }
-
-    afterEach(() => {
-      // Module-level reactive object shared with the real settings panel.
-      localConfig.sessionOtherProjectMode = 'strip'
-    })
-
-    it('puts the cards in their own pane instead of under the project rows', async () => {
-      localConfig.sessionOtherProjectMode = 'tabs'
-      routeFetch()
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList()
-      await flushPromises()
-
-      // Two panes now; the project one is on screen and holds no cards.
-      const panes = wrapper.findAll('.session-list-pane')
-      expect(panes.length).toBe(2)
-      expect(panes[0].find('[data-other-zone]').exists()).toBe(false)
-      expect(panes[1].find('[data-other-zone]').exists()).toBe(true)
-      expect(panes[1].isVisible()).toBe(false)
-      expect(panes[0].isVisible()).toBe(true)
-    })
-
-    it('switches panes and hides the project tag filter on the other-projects tab', async () => {
-      localConfig.sessionOtherProjectMode = 'tabs'
-      routeFetch()
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList({ activeTab: 'project' })
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
-
-      await wrapper.setProps({ activeTab: 'cross' })
-      await flushPromises()
-
-      const panes = wrapper.findAll('.session-list-pane')
-      expect(panes[0].isVisible()).toBe(false)
-      expect(panes[1].isVisible()).toBe(true)
-      // This project's tags say nothing about another project's sessions.
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
-    })
-
-    it('snaps back to the project tab when the other projects disappear', async () => {
-      localConfig.sessionOtherProjectMode = 'tabs'
-      routeFetch()
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList({ activeTab: 'cross' })
-      await flushPromises()
-      expect(wrapper.emitted('update:activeTab')).toBeUndefined()
-
-      mockCrossState.groups.value = []
-      await flushPromises()
-
-      // Otherwise the bar unmounts and the user is stranded on a pane they can
-      // no longer switch away from.
-      expect(wrapper.emitted('update:activeTab')).toEqual([['project']])
-    })
-
-    it('snaps back when the setting is flipped back to the strip', async () => {
-      localConfig.sessionOtherProjectMode = 'tabs'
-      routeFetch()
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList({ activeTab: 'cross' })
-      await flushPromises()
-
-      localConfig.sessionOtherProjectMode = 'strip'
-      await flushPromises()
-
-      expect(wrapper.emitted('update:activeTab')).toEqual([['project']])
-      // Strip mode has exactly one pane again, with the cards inside it.
+      expect(wrapper.find('.session-list-pane--global .session-item').exists()).toBe(true)
+      expect(wrapper.find('.session-list-pane--global .session-item-project').exists()).toBe(true)
+      // The project pane is not rendered at all in global scope.
       expect(wrapper.findAll('.session-list-pane').length).toBe(1)
-      expect(wrapper.find('.session-list-pane [data-other-zone]').exists()).toBe(true)
     })
 
-    it('does not let arrow keys drive the hidden project rows', async () => {
-      localConfig.sessionOtherProjectMode = 'tabs'
-      routeFetch()
-      mockCrossState.groups.value = [crossGroup()]
-      const wrapper = await mountList({ activeTab: 'cross' })
+    it('forwards the owning project path when a global row is clicked', async () => {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [], hasMore: false }) })
+      mockCrossState.sessions.value = [{
+        id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', model: 'gpt-4',
+        running: false, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-05',
+        projectPath: '/proj/other', projectName: 'other', projectDisplayPath: '~/proj/other',
+      }]
+      const wrapper = await mountList({ globalScope: true })
       await flushPromises()
-
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
-      await flushPromises()
-
-      // No row gets the keyboard highlight while the other pane is on screen.
-      expect(wrapper.findAll('.session-row-active').length).toBe(0)
+      await wrapper.find('.session-list-pane--global .session-item').trigger('click')
+      expect(wrapper.emitted('select')?.at(-1)).toEqual(['o1', 'cli', '/proj/other'])
     })
   })
 
@@ -2966,7 +2599,7 @@ describe('SessionList', () => {
 
       // The API call must carry s2 (not s1) — now via the shared commit path.
       expect(mockRenameSessionById).toHaveBeenCalledTimes(1)
-      expect(mockRenameSessionById).toHaveBeenCalledWith('s2', 'Renamed B')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('s2', 'Renamed B', '/proj/current')
       // Only s2's title updated locally.
       expect(wrapper.vm.sessions.find((s: any) => s.id === 's2').title).toBe('Renamed B')
       expect(wrapper.vm.sessions.find((s: any) => s.id === 's1').title).toBe('Session 1')
@@ -2987,7 +2620,7 @@ describe('SessionList', () => {
       await wrapper.vm.renameSessionFromMenu('s1')
       await flushPromises()
 
-      expect(mockRenameSessionById).toHaveBeenCalledWith('s1', 'Shared path')
+      expect(mockRenameSessionById).toHaveBeenCalledWith('s1', 'Shared path', '/proj/current')
       // …and the list does NOT keep a second PATCH of its own.
       expect(mockFetch.mock.calls.some(c => (c[0] as string).startsWith('/api/ai/session/update'))).toBe(false)
     })
@@ -3035,7 +2668,7 @@ describe('SessionList', () => {
       const title = await mockDialogHolder.lastOptions.onGenerate()
       expect(title).toBe('Generated Title')
       // The generator is bound to the session being renamed, not the current one.
-      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1')
+      expect(mockGenerateSessionTitle).toHaveBeenCalledWith('s1', '/proj/current')
     })
 
     it('rename from the menu toasts when generation yields no title', async () => {
@@ -3149,7 +2782,7 @@ describe('SessionList', () => {
       // Staying in the old project would make every request from the still-open
       // chat carry the wrong project cookie (403), so the list hands the move
       // up to App, which switches projects and reopens the session.
-      expect(wrapper.emitted('select')?.[0]).toEqual(['s1', undefined, '/w/target'])
+      expect(wrapper.emitted('select')?.[0]).toEqual(['s1', 'cli', '/w/target'])
       wrapper.unmount()
     })
 
@@ -3335,25 +2968,29 @@ describe('SessionList', () => {
 
       // Archive item — dismisses and emits.
       await openFor()
+      mockFetch.mockClear()
       clickLastMenu('common.archive')
       await nextTick()
+      await flushPromises()
       expect(wrapper.vm.contextMenu.visible).toBe(false)
-      expect(wrapper.emitted('archive')).toBeTruthy()
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/archive'))).toBe(true)
 
-      // Remove item — dismisses, confirms, then emits destroy. Cancel
-      // first: a declined confirm must not destroy anything.
+      // Remove item — dismisses, confirms, then calls the destroy endpoint.
+      // Cancel first: a declined confirm must not destroy anything.
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(false)
+      mockFetch.mockClear()
       await openFor()
       clickLastMenu('chat.actions.destroySession')
       await flushPromises()
       expect(wrapper.vm.contextMenu.visible).toBe(false)
-      expect(wrapper.emitted('destroy')).toBeFalsy()
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy'))).toBe(false)
 
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
+      mockFetch.mockClear()
       await openFor()
       clickLastMenu('chat.actions.destroySession')
       await flushPromises()
-      expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
+      expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/api/ai/session/destroy?session_id=s1'))).toBe(true)
       wrapper.unmount()
     })
 
@@ -3447,7 +3084,7 @@ describe('SessionList', () => {
       // line-height half-leading pads them out, but leaves the bordered chips
       // visually flush against the meta line — they read as its continuation
       // rather than a row of their own. The tag row must add its own spacing.
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-item-tags\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-item-tags should exist').toBeTruthy()
@@ -3463,7 +3100,7 @@ describe('SessionList', () => {
       // was invisible and unclickable — the tags existed but could not be read.
       // jsdom has no layout engine, so assert the declarations that allow
       // wrapping rather than a rendered geometry.
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-item-tags\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-item-tags should exist').toBeTruthy()
@@ -3472,7 +3109,7 @@ describe('SessionList', () => {
     })
 
     it('lets a long tag name ellipsise instead of widening the row', async () => {
-      const src = String((await import('@/components/session/SessionList.vue?raw')).default)
+      const src = String((await import('@/components/session/SessionRow.vue?raw')).default)
       const rule = src.replace(/\/\*[\s\S]*?\*\//g, '')
         .match(/\.session-tag\s*\{[^}]*\}/)?.[0]
       expect(rule, '.session-tag should exist').toBeTruthy()
@@ -3505,10 +3142,10 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
   })
-  describe('tag filter bar', () => {
-    // The filter bar fetches its own chip set via apiGet (global fetch) while
-    // the list uses fetch directly — route by URL so each call gets the right
-    // payload.
+  // The tag filter moved from a chip bar above the list into the footer's
+  // filter menu (SessionListFooter). These exercise the list's half of it: the
+  // in-use tag fetch, the `tag=` param, and clearing a dead filter.
+  describe('tag filter', () => {
     function routeFetch({ sessions = [], hasMore = false, tags = [] } = {}) {
       mockFetch.mockImplementation((url: string) => {
         if (String(url).includes('/api/ai/session/tags')) {
@@ -3518,16 +3155,11 @@ describe('SessionList', () => {
       })
     }
 
-    it('hides the filter bar when the project has no tags in use', async () => {
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
-      const wrapper = await mountList()
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
-      wrapper.unmount()
+    beforeEach(() => {
+      resetSessionTagFilterForTest()
     })
 
-    it('renders one chip per in-use tag and requests only in-use tags', async () => {
+    it('requests only in-use tags, with the count for each', async () => {
       routeFetch({
         sessions: [sessionsFixture().s1],
         tags: [{ name: 'bug', scope: 'project', count: 2 }, { name: 'urgent', scope: 'global', count: 1 }],
@@ -3536,46 +3168,33 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      const chips = wrapper.findAll('.session-tag-filter-chip')
-      expect(chips.length).toBe(2)
-      expect(chips[0].text()).toContain('bug')
-      // The unused-global case is excluded server-side; assert the client asks
-      // for that view rather than the full candidate list.
+      expect(tagFilterTags.value.map(t => t.name)).toEqual(['bug', 'urgent'])
       const tagCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/session/tags'))
       expect(String(tagCall![0])).toContain('inUse=1')
       wrapper.unmount()
     })
 
-    it('clicking a chip sends the tag to the server and marks it active', async () => {
+    it('has no filter bar above the list any more', async () => {
+      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('sends the applied tag to the server and refetches when it changes', async () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
       mockFetch.mockClear()
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
 
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
 
       const listCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/sessions'))
       expect(String(listCall![0])).toContain('tag=bug')
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
-      wrapper.unmount()
-    })
-
-    it('clicking the active chip again clears the filter', async () => {
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
-      const wrapper = await mountList()
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
-
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).not.toContain('active')
       wrapper.unmount()
     })
 
@@ -3584,59 +3203,39 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
+      expect(projectTagFilter.value).toBe('bug')
 
-      // The tag is deleted (or its last session dropped it): the bar would
-      // vanish, so the filter must not stay applied invisibly.
       routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
       await wrapper.vm.loadFilterTags()
       await flushPromises()
 
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
-      // And the list is no longer constrained by the dead tag.
-      mockFetch.mockClear()
-      routeFetch({ sessions: [sessionsFixture().s1], tags: [] })
-      await wrapper.vm.loadSessions()
-      await flushPromises()
-      const listCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/sessions'))
-      expect(String(listCall![0])).not.toContain('tag=')
+      expect(tagFilterTags.value).toEqual([])
+      expect(projectTagFilter.value).toBe('')
       wrapper.unmount()
     })
 
     it('clears the filter when the project changes, even if the tag name exists there too', async () => {
-      // The new project deliberately also has a "bug" tag in use. Without the
-      // explicit clear in the projectRoot watcher, loadFilterTags would find the
-      // name present and keep the filter — carrying project A's selection into a
-      // different project, where it means nothing. (If the new project had no
-      // tags, the auto-clear would mask this and the test would pass either way.)
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
 
       mockStore.state.projectRoot = '/proj/other'
       routeFetch({ sessions: [], tags: [{ name: 'bug', scope: 'project', count: 4 }] })
       await nextTick()
       await flushPromises()
 
-      // The chip is still offered (the tag exists here) but must be INACTIVE.
-      const chip = wrapper.find('.session-tag-filter-chip')
-      expect(chip.exists()).toBe(true)
-      expect(chip.classes()).not.toContain('active')
+      // The tag is still offered (it exists here) but must be INACTIVE.
+      expect(tagFilterTags.value.some(t => t.name === 'bug')).toBe(true)
+      expect(projectTagFilter.value).toBe('')
       wrapper.unmount()
     })
 
-
     it('re-fetches the list after the applied tag disappears (no dead filter)', async () => {
-      // Regression: the chip set and the list are refreshed by the same watcher,
-      // but the list request captures activeTag synchronously. If the tag is
-      // cleared AFTER that request is issued, the list stays filtered by a tag
-      // whose chip is already gone — the user cannot clear it from the UI.
       const route = (sessions: any[], tags: any[]) => {
         mockFetch.mockImplementation((url: string) => {
           if (String(url).includes('/api/ai/session/tags')) {
@@ -3655,7 +3254,7 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
       expect(wrapper.vm.sessions.length).toBe(1)
 
@@ -3666,16 +3265,13 @@ describe('SessionList', () => {
       await flushPromises()
       await flushPromises()
 
-      // Bar is gone AND the list is no longer constrained by the dead tag.
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(false)
+      // Filter is gone AND the list is no longer constrained by the dead tag.
+      expect(projectTagFilter.value).toBe('')
       expect(wrapper.vm.sessions.length).toBe(2)
       wrapper.unmount()
     })
 
-    it('keeps chips and filter when the tag fetch fails', async () => {
-      // A transient API failure must not be read as "this project has no tags":
-      // that would hide the bar and silently drop the user's filter, with no way
-      // to restore it.
+    it('keeps the tag list and filter when the tag fetch fails', async () => {
       let failTags = false
       mockFetch.mockImplementation((url: string) => {
         if (String(url).includes('/api/ai/session/tags')) {
@@ -3692,32 +3288,25 @@ describe('SessionList', () => {
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
-      await wrapper.find('.session-tag-filter-chip').trigger('click')
+      projectTagFilter.value = 'bug'
       await flushPromises()
 
       failTags = true
       await wrapper.vm.loadFilterTags()
       await flushPromises()
 
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
-      expect(wrapper.find('.session-tag-filter-chip').classes()).toContain('active')
+      expect(tagFilterTags.value.some(t => t.name === 'bug')).toBe(true)
+      expect(projectTagFilter.value).toBe('bug')
       wrapper.unmount()
     })
 
-    it('keeps the filter bar visible when the other-project strip has rows', async () => {
-      // The cards share the column with the project list, but the filter only
-      // describes project sessions — it must not disappear or start filtering
-      // other projects' rows.
+    it('asks for cross-project tags in the global view', async () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
-      mockCrossState.groups.value = [{
-        name: '/proj/other', displayName: 'other', displayPath: '~/proj/other',
-        sessions: [{ id: 'o1', title: 'Other', backend: 'cli', agentId: 'a', running: false, pendingCard: false, unreadCount: 1, updatedAt: '2025-01-05' }],
-      }]
-      const wrapper = await mountList()
+      const wrapper = await mountList({ globalScope: true })
       await wrapper.vm.loadSessions()
       await flushPromises()
-      expect(wrapper.find('.session-tag-filter').exists()).toBe(true)
-      expect(wrapper.findAll('.pcard-row').length).toBe(1)
+      const tagCall = mockFetch.mock.calls.find(c => String(c[0]).includes('/api/ai/session/tags'))
+      expect(String(tagCall![0])).toContain('scope=global')
       wrapper.unmount()
     })
   })

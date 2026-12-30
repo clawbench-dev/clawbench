@@ -1164,7 +1164,7 @@ const unreadCountSubquery = `CASE
 // the backend filter and ORDER BY. Package-level so the query-plan test can
 // EXPLAIN the query production actually runs — asserting on unreadCountSubquery
 // alone would miss a caller that switched back to the grouped-join form.
-const sessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, s.agent_takeover_from,
+const sessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, s.agent_takeover_from, ` + sessionEmptyExpr + ` AS is_empty,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
 		WHERE s.project_id = ? AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
@@ -1181,28 +1181,27 @@ const overviewSessionsQuery = `SELECT s.id, s.title, s.backend, s.agent_id, s.ag
 // pagedSessionsQueryBase is the prefix of GetSessionsPaged' query, up to (not
 // including) the backend/tag/cursor filters and ORDER BY/LIMIT. Package-level
 // for the same reason as sessionsQueryBase.
-const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, s.agent_takeover_from,
+const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, ` + sessionEmptyExpr + ` AS is_empty,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
+		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.project_id = ? AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
 
-// sessionOrderColumn is the timestamp that breaks ties among rows sharing the
-// same (pinned, sort_order) — i.e. any row the user has never dragged.
-//
-// Default is created_at DESC (creation order, stable: a session never moves on
-// its own). When chat.session_sort_recent is on it becomes updated_at DESC
-// (last activity), so the session the user is working in floats to the top —
-// convenient, but it also reorders the sidebar while it is being read, which is
-// why it is opt-in. Manual drag order still wins in both modes because
-// ReorderSessions assigns distinct sort_order values.
-//
-// The alias prefix is required: every caller joins/queries the session table as
-// `s` (including the ROW_NUMBER in ReorderSessions).
-func sessionOrderColumn() string {
-	if model.ChatSessionSortRecent {
-		return "s.updated_at"
+// legacySortSpec is the ordering used when a caller passes no explicit spec:
+// the pre-menu behavior (drag order leads, then the timestamp column the
+// chat.session_sort_recent switch selects), with no empty-session rule.
+// Production handlers always pass an explicit spec.
+func legacySortSpec() SessionSortSpec {
+	return SessionSortSpec{Mode: SessionSortLegacy}
+}
+
+// effectiveSortSpec returns the caller's spec, or the legacy default when the
+// variadic argument was omitted.
+func effectiveSortSpec(spec []SessionSortSpec) SessionSortSpec {
+	if len(spec) > 0 {
+		return spec[0]
 	}
-	return "s.created_at"
+	return legacySortSpec()
 }
 
 // GetSessions retrieves chat sessions for a given project path, ordered by
@@ -1218,7 +1217,7 @@ func sessionOrderColumn() string {
 //
 // The unread count is unreadCountSubquery — see its doc comment for why it is a
 // correlated subquery rather than a grouped join.
-func GetSessions(projectPath, backend string) ([]model.ChatSession, error) {
+func GetSessions(projectPath, backend string, spec ...SessionSortSpec) ([]model.ChatSession, error) {
 	projectID, idErr := store.ProjectIDForPath(projectPath)
 	if idErr != nil {
 		return []model.ChatSession{}, idErr
@@ -1230,7 +1229,7 @@ func GetSessions(projectPath, backend string) ([]model.ChatSession, error) {
 		query += " AND s.backend = ?"
 		args = append(args, backend)
 	}
-	query += " ORDER BY s.pinned DESC, s.sort_order ASC, " + sessionOrderColumn() + " DESC, s.id DESC"
+	query += " ORDER BY " + sessionListOrderBy(effectiveSortSpec(spec), true)
 
 	rows, err := store.ReadDB().Query(query, args...)
 	if err != nil {
@@ -1242,9 +1241,11 @@ func GetSessions(projectPath, backend string) ([]model.ChatSession, error) {
 		var s model.ChatSession
 		var lastRead sql.NullTime
 		var sourceSessionID sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
+		var isEmpty int
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.AgentTakeoverFrom, &isEmpty, &s.UnreadCount); err != nil {
 			return nil, err
 		}
+		s.IsEmpty = isEmpty != 0
 		if lastRead.Valid {
 			s.LastReadAt = &lastRead.Time
 		}
@@ -1318,10 +1319,10 @@ func GetOverviewSessions() ([]model.ChatSession, error) {
 // GetSessionsPaged returns a keyset-paginated page of active chat sessions for
 // projectPath. tagName, when non-empty, restricts the page to sessions carrying
 // a tag of that name visible in this project (global, or this project's own).
-func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cursorID string, cursorSortOrder *int, cursorPinned *bool, tagName string) ([]model.ChatSession, bool, error) {
+func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cursorID string, cursorSortOrder *int, cursorPinned *bool, tagName string, spec ...SessionSortSpec) ([]model.ChatSession, bool, error) {
 	// No limit: return all sessions
 	if limit <= 0 {
-		sessions, err := GetSessions(projectPath, backend)
+		sessions, err := GetSessions(projectPath, backend, spec...)
 		if err != nil {
 			return nil, false, err
 		}
@@ -1360,6 +1361,30 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 			  AND (t.scope = 'global' OR t.project_id = ?))`
 		args = append(args, tagName, projectID)
 	}
+
+	if len(spec) > 0 {
+		s := spec[0]
+		s.Cursor = cursor
+		s.CursorID = cursorID
+		s.CursorPinned = cursorPinned
+		s.CursorSortOrder = cursorSortOrder
+		if cursor != "" && cursorID != "" {
+			if pred, predArgs, ok := sessionListCursorPredicate(s, true); ok {
+				query += " AND " + pred
+				args = append(args, predArgs...)
+			} else {
+				// Partial cursor (a caller that did not track the full sort key):
+				// keep the legacy timestamp + id predicate.
+				orderCol := "s." + SessionCursorColumn(s)
+				query += " AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))"
+				args = append(args, cursor, cursor, cursorID)
+			}
+		}
+		query += " ORDER BY " + sessionListOrderBy(s, true) + " LIMIT ?"
+		args = append(args, limit+1)
+		return queryPagedSessions(query, args, limit)
+	}
+
 	if cursor != "" && cursorID != "" {
 		// The keyset predicate must compare the same column the ORDER BY uses,
 		// or the page boundary lands in the wrong place (duplicates / gaps).
@@ -1386,20 +1411,29 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 	query += " ORDER BY s.pinned DESC, s.sort_order ASC, " + sessionOrderColumn() + " DESC, s.id DESC LIMIT ?"
 	args = append(args, limit+1)
 
+	return queryPagedSessions(query, args, limit)
+}
+
+// queryPagedSessions runs a paged-session query built from either
+// pagedSessionsQueryBase or globalPagedSessionsQueryBase (same column list),
+// scans limit+1 rows to compute hasMore, and returns the page.
+func queryPagedSessions(query string, args []interface{}, limit int) ([]model.ChatSession, bool, error) {
 	rows, err := store.ReadDB().Query(query, args...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
 
-	var sessions []model.ChatSession
+	sessions := []model.ChatSession{}
 	for rows.Next() {
 		var s model.ChatSession
 		var lastRead sql.NullTime
 		var sourceSessionID sql.NullString
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.AgentTakeoverFrom, &s.UnreadCount); err != nil {
+		var isEmpty int
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &isEmpty, &s.UnreadCount); err != nil {
 			return nil, false, err
 		}
+		s.IsEmpty = isEmpty != 0
 		if lastRead.Valid {
 			s.LastReadAt = &lastRead.Time
 		}
@@ -1411,13 +1445,139 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-
 	hasMore := len(sessions) > limit
 	if hasMore {
 		sessions = sessions[:limit]
 	}
-
 	return sessions, hasMore, nil
+}
+
+// globalPagedSessionsQueryBase is the prefix of GetGlobalSessionsPaged's query:
+// every project's visible non-archived sessions, carrying their owning project
+// path so the global list can label each row. Ordering is pinned first, then
+// the same timestamp column the per-project list uses (created_at by default,
+// updated_at when chat.session_sort_recent is on), then id as a stable tiebreak.
+const globalPagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, ` + sessionEmptyExpr + ` AS is_empty,
+		` + unreadCountSubquery + `
+		FROM chat_sessions s
+		LEFT JOIN projects p ON p.id = s.project_id
+		WHERE s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
+
+// globalTagFilterSQL narrows the global list to sessions carrying a tag of the
+// given name. A tag definition is visible to a session when it is global or
+// belongs to that session's own project (mirrors ListGlobalTagsInUse).
+const globalTagFilterSQL = ` AND EXISTS (
+			SELECT 1 FROM session_tag_links l
+			JOIN session_tags t ON t.id = l.tag_id
+			WHERE l.session_id = s.id
+			  AND t.name = ? COLLATE NOCASE
+			  AND (t.scope = 'global' OR t.project_id = s.project_id))`
+
+// GetGlobalSessionsPaged returns one page of every project's sessions, pinned
+// first then most recent (per sessionOrderColumn), with a keyset cursor on
+// (pinned, timestamp, id). limit <= 0 returns an empty page (callers must page).
+func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPinned *bool, spec ...SessionSortSpec) ([]model.ChatSession, bool, error) {
+	if limit <= 0 {
+		return []model.ChatSession{}, false, nil
+	}
+	query := globalPagedSessionsQueryBase
+	args := []interface{}{}
+	if len(spec) > 0 {
+		s := spec[0]
+		s.Cursor = cursor
+		s.CursorID = cursorID
+		s.CursorPinned = cursorPinned
+		if s.TagName != "" {
+			query += globalTagFilterSQL
+			args = append(args, s.TagName)
+		}
+		if cursor != "" && cursorID != "" {
+			if pred, predArgs, ok := sessionListCursorPredicate(s, false); ok {
+				query += " AND " + pred
+				args = append(args, predArgs...)
+			} else {
+				orderCol := "s." + SessionCursorColumn(s)
+				query += " AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))"
+				args = append(args, cursor, cursor, cursorID)
+			}
+		}
+		query += " ORDER BY " + sessionListOrderBy(s, false) + " LIMIT ?"
+		args = append(args, limit+1)
+		return queryPagedSessions(query, args, limit)
+	}
+	if cursor != "" && cursorID != "" {
+		orderCol := sessionOrderColumn()
+		if cursorPinned != nil {
+			pinnedInt := 0
+			if *cursorPinned {
+				pinnedInt = 1
+			}
+			query += " AND (s.pinned < ? OR (s.pinned = ? AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))))"
+			args = append(args, pinnedInt, pinnedInt, cursor, cursor, cursorID)
+		} else {
+			query += " AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))"
+			args = append(args, cursor, cursor, cursorID)
+		}
+	}
+	query += " ORDER BY s.pinned DESC, " + sessionOrderColumn() + " DESC, s.id DESC LIMIT ?"
+	args = append(args, limit+1)
+
+	return queryPagedSessions(query, args, limit)
+}
+
+// GetWorkflowAgentsForSessions returns the agent ids used by each workflow run
+// session's latest snapshot, in node order. Used by the global session list to
+// draw the same stacked-agent preview the project list gets from its workflow
+// endpoints. Non-workflow / unknown sessions are absent from the map.
+func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
+	out := map[string][]string{}
+	if len(sessionIDs) == 0 {
+		return out
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",")
+	args := make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		args[i] = id
+	}
+	rows, err := store.ReadDB().Query(
+		"SELECT session_id, snapshot_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC",
+		args...,
+	)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid, snap string
+		if err := rows.Scan(&sid, &snap); err != nil {
+			continue
+		}
+		var parsed struct {
+			Nodes []struct {
+				Type    string `json:"type"`
+				AgentID string `json:"agentId"`
+			} `json:"nodes"`
+		}
+		if err := json.Unmarshal([]byte(snap), &parsed); err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		agents := make([]string, 0, 2)
+		for _, n := range parsed.Nodes {
+			if n.Type != "agent" || n.AgentID == "" || seen[n.AgentID] {
+				continue
+			}
+			seen[n.AgentID] = true
+			agents = append(agents, n.AgentID)
+		}
+		if len(agents) > 0 {
+			out[sid] = agents
+		}
+	}
+	// A mid-iteration error means the snapshot list is incomplete; return what
+	// we parsed (the caller degrades to no preview) rather than failing.
+	_ = rows.Err()
+	return out
 }
 
 // FilterSessionsByTag narrows an in-memory session slice to those carrying a
@@ -1498,6 +1658,46 @@ func ListProjectTagsInUse(projectPath string) ([]SessionTag, error) {
 		} else {
 			t.Scope = SessionTagScopeProject
 			t.ProjectPath = projectPath
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
+}
+
+// ListGlobalTagsInUse returns the tags actually carried by at least one active
+// chat session in ANY project, most-used first, then by name. This is the
+// global list's filter bar: a tag definition is visible to a session when it
+// is global or belongs to that session's own project, so the count on a chip
+// equals the number of sessions clicking it returns.
+func ListGlobalTagsInUse() ([]SessionTag, error) {
+	rows, err := store.ReadDB().Query(`
+		SELECT MIN(t.name) AS name,
+		       MIN(CASE WHEN t.scope = 'global' THEN 0 ELSE 1 END) AS is_project,
+		       COUNT(DISTINCT s.id) AS cnt
+		FROM session_tags t
+		JOIN session_tag_links l ON l.tag_id = t.id
+		JOIN chat_sessions s ON s.id = l.session_id
+		WHERE (t.scope = 'global' OR t.project_id = s.project_id)
+		  AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)
+		GROUP BY t.name COLLATE NOCASE
+		ORDER BY cnt DESC, name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	tags := []SessionTag{}
+	for rows.Next() {
+		var t SessionTag
+		var isProject int
+		if err := rows.Scan(&t.Name, &isProject, &t.Count); err != nil {
+			return nil, err
+		}
+		if isProject == 0 {
+			t.Scope = SessionTagScopeGlobal
+			t.ProjectPath = ""
+		} else {
+			t.Scope = SessionTagScopeProject
 		}
 		tags = append(tags, t)
 	}

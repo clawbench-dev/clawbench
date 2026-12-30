@@ -162,6 +162,7 @@ func TestBridgeStreamCloseDropsTheStream(t *testing.T) {
 			if err != nil {
 				return
 			}
+			// 故意让连接保持打开一小时：模拟「远端一直不关闭」，不是等待断言。
 			go func(c net.Conn) { time.Sleep(time.Hour); _ = c.Close() }(c)
 		}
 	}()

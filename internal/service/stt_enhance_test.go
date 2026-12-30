@@ -131,14 +131,19 @@ func TestParseSTTEnrichment(t *testing.T) {
 
 func waitForSTTCondition(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	// Generous ceiling: the condition is met by a background goroutine that
+	// also writes the on-disk cache, and the Windows runner's temp-dir I/O made
+	// the 2s window flaky (measured: "condition not met within 2s"). This is a
+	// bound on how long a PASSING run waits, not a timeout assertion.
+	const limit = 15 * time.Second
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("condition not met within 2s")
+	t.Fatalf("condition not met within %s", limit)
 }
 
 // TestSTTEnhancementAutoUsesProjectDocument covers the two-stage answer: the
@@ -248,7 +253,8 @@ func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 	limits := stt.Limits{MaxContextRunes: 200}
 	_, first := STTEnhancement(project, limits)
 	_, second := STTEnhancement(project, limits)
-	time.Sleep(50 * time.Millisecond) // give a stray goroutine a chance to run
+	// 故意等待：给可能存在的后台 goroutine 一个运行窗口（否定断言，无正向信号）。
+	time.Sleep(50 * time.Millisecond)
 	if calls != 0 {
 		t.Fatalf("model called %d times with no model configured", calls)
 	}
@@ -418,6 +424,7 @@ func TestSTTEnhancementStaleSnapshotDoesNotResummarize(t *testing.T) {
 	// 即使调用方拿着「还没摘要」的旧快照来（老签名会直接把这份快照传进来），
 	// 也不能再为同一份文档起一次模型调用。
 	sttEnhanceSummarizeInBackground(project, name, doc, size, modTime, modelKey)
+	// 故意等待：给后台 goroutine 一个运行窗口，断言「没有再次调用模型」（否定断言）。
 	time.Sleep(50 * time.Millisecond)
 	if calls != 0 {
 		t.Fatalf("model called %d times for an already-summarized document, want 0", calls)

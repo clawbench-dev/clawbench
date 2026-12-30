@@ -626,9 +626,9 @@ func SetRunUnattended(runID string, on bool) error {
 	// currentRunUnattended），「运行中切模式立即生效」靠的就是这一步。
 	setRunUnattendedMemory(runID, on)
 	if on {
-		emitSystem(runProjectPath(run), run.SessionID, "已切到无人值守：审批自动通过、不再提问、交接卡自动提交")
+		emitSystem(runProjectPath(run), run.SessionID, "已打开无人值守：审批自动通过、不再提问、交接卡自动提交")
 	} else {
-		emitSystem(runProjectPath(run), run.SessionID, "已切回交互式：开着「交接前问我」的步骤会停下来等你点「提交到下一步」")
+		emitSystem(runProjectPath(run), run.SessionID, "已关闭无人值守：开着「交接前问我」的步骤会停下来等你点「提交到下一步」")
 	}
 	return nil
 }

@@ -38,6 +38,15 @@ func LastWorkflowNodeSession(runSessionID string) string {
 	return wfhistory.LastNodeSession(runSessionID)
 }
 
+// WorkflowNodeTarget 是一条工作流节点会话所属的运行与那次节点执行。
+type WorkflowNodeTarget = wfhistory.NodeTarget
+
+// WorkflowNodeTargets 批量查节点会话的归属（运行会话、节点、那次执行）。
+// 会话搜索命中节点会话时靠它把用户送到「那条运行 + 那个节点视图」。
+func WorkflowNodeTargets(nodeSessionIDs []string) map[string]WorkflowNodeTarget {
+	return wfhistory.NodeTargets(nodeSessionIDs)
+}
+
 // liveStreamSessionInClause / liveStreamSessionArgs 是订阅补发查询的会话清单：
 // 普通会话就是它自己；工作流运行会话还要带上该运行下所有节点会话（流式行写在
 // 节点会话里）。

@@ -103,15 +103,21 @@ func NormalizeSessionSortOrder(v string) string {
 
 // Session type filter values for session search. "task" is the user-facing name
 // for sessions whose stored session_type is 'scheduled' (one per task
-// execution); "chat" is a 1:1 conversation and "group" an AI group chat. The
-// three are MUTUALLY EXCLUSIVE: selecting "chat" lists only 1:1 sessions, never
-// group chats (they get their own entry so a user can find one or the other
-// without the other mixed in). "all" is the union of the visible types.
+// execution); "chat" is a 1:1 conversation, "group" an AI group chat, and
+// "workflow" a workflow NODE session (stored as 'workflow_node' — one node
+// execution's own conversation). The concrete filters are MUTUALLY EXCLUSIVE:
+// selecting "chat" lists only 1:1 sessions, never group chats (they get their
+// own entry so a user can find one or the other without the other mixed in).
+// "all" is the union of the visible types PLUS workflow node sessions (their
+// messages are where a workflow actually talks; the run session only carries
+// system rows), so a plain search finds workflow content without switching the
+// filter first.
 const (
-	SessionTypeFilterAll   = "all"
-	SessionTypeFilterChat  = "chat"
-	SessionTypeFilterGroup = "group"
-	SessionTypeFilterTask  = "task"
+	SessionTypeFilterAll      = "all"
+	SessionTypeFilterChat     = "chat"
+	SessionTypeFilterGroup    = "group"
+	SessionTypeFilterTask     = "task"
+	SessionTypeFilterWorkflow = "workflow"
 )
 
 // NormalizeSessionTypeFilter maps a raw type filter to a known value, defaulting
@@ -124,6 +130,8 @@ func NormalizeSessionTypeFilter(v string) string {
 		return SessionTypeFilterGroup
 	case SessionTypeFilterTask:
 		return SessionTypeFilterTask
+	case SessionTypeFilterWorkflow:
+		return SessionTypeFilterWorkflow
 	default:
 		return SessionTypeFilterAll
 	}
@@ -132,8 +140,10 @@ func NormalizeSessionTypeFilter(v string) string {
 // SessionTypeFilterTypes returns the DB session_type values a filter selects,
 // in a stable order. It is the single source of the filter→types mapping, so
 // the SQL builders (browse + title) and the RAG content-channel post-filter
-// cannot drift apart. "all" is the visible set (chat + group), NOT everything:
-// hidden group_member and task executions stay out.
+// cannot drift apart. "all" is the visible set (chat + group + workflow run)
+// plus workflow NODE sessions, NOT everything: hidden group_member rows and
+// task executions stay out. "workflow" selects ONLY node sessions — the run
+// session is an aggregate timeline that carries no node speech.
 func SessionTypeFilterTypes(filter string) []string {
 	switch NormalizeSessionTypeFilter(filter) {
 	case SessionTypeFilterChat:
@@ -142,8 +152,10 @@ func SessionTypeFilterTypes(filter string) []string {
 		return []string{SessionTypeGroup}
 	case SessionTypeFilterTask:
 		return []string{SessionTypeScheduled}
+	case SessionTypeFilterWorkflow:
+		return []string{SessionTypeWorkflowNode}
 	default:
-		return visibleSessionTypes
+		return append(append([]string{}, visibleSessionTypes...), SessionTypeWorkflowNode)
 	}
 }
 
@@ -485,11 +497,14 @@ func GetUnindexedMessages(limit int) ([]UnindexedMessage, error) {
 		   LEFT JOIN projects p ON p.id = h.project_id
 		   LEFT JOIN chat_sessions s ON s.id = h.session_id
 		  WHERE h.indexed = 0 AND h.streaming = 0
-		    -- 只索引用户可见的会话：群成员行与工作流节点会话是内部连接绑定行
-		    -- （节点会话现在自己存消息，不排除就会被当成一条普通对话索引进知识库，
-		    -- 而它在会话列表里根本看不见）。LEFT JOIN 的 NULL（孤儿行）照旧放行，
-		    -- 用 COALESCE 把未知类型当成可见。
-		    AND COALESCE(s.session_type, '') IN (`+VisibleSessionTypeInClause+`, '')
+		    -- 只索引用户可见的会话 + 工作流节点会话：群成员行是内部连接绑定行，
+		    -- 必须排除（它不是一条对话）。节点会话要索引——它是工作流每一步真正
+		    -- 说话的地方（运行会话只有系统行），不索引就搜不到工作流内容；但引擎
+		    -- 自动拼的「这一步的提示词」行（source = workflow_prompt）是任务书，
+		    -- 索进去会把搜索污染成每个节点都命中同一批词，单独排除。
+		    -- LEFT JOIN 的 NULL（孤儿行）照旧放行，用 COALESCE 把未知类型当成可见。
+		    AND (COALESCE(s.session_type, '') IN (`+VisibleSessionTypeInClause+`, '')
+		         OR (s.session_type = '`+SessionTypeWorkflowNode+`' AND COALESCE(h.source, '') != 'workflow_prompt'))
 		  ORDER BY h.created_at DESC LIMIT ?`,
 		limit,
 	)

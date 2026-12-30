@@ -731,12 +731,13 @@ export function useChatStream(options: UseChatStreamOptions) {
     // Debounced: one hole usually means the whole tail is missing, and every
     // event after it would read as another hole.
     if (csData.event_type === 'stream_start') {
-      // A stream_start begins a new stretch (a new turn, or the re-announcement
-      // after a reconnect), so it must not be compared against the previous
-      // stretch — the server's recovery copy is numbered from a different
-      // range. Drop the baseline here rather than in the branch below: the gap
-      // check runs before dispatch, and would otherwise fire on the very event
-      // that is telling us "start over".
+      // A stream_start begins a new stretch (a new turn, or the subscribe-time
+      // re-announcement after a reconnect), so it must not be compared against
+      // the previous stretch. Drop the baseline here rather than in the branch
+      // below: the gap check runs before dispatch, and would otherwise fire on
+      // the very event that is telling us "start over". Recovery events carry
+      // no stream_seq, so user_message/state events preceding this re-emitted
+      // stream_start are skipped by isStreamSeqGap (missing seq ⇒ no gap).
       sessionSeq.delete(sessionId)
     } else if (isStreamSeqGap(sessionSeq.get(sessionId), csData.stream_seq)) {
       noteStreamGap(sessionId)

@@ -119,6 +119,30 @@ func sendWatchMessage(t *testing.T, conn *websocket.Conn, v any) {
 	require.NoError(t, conn.Write(ctx, websocket.MessageText, data))
 }
 
+// writeUntilWatchEvent rewrites path until a frame of wantType arrives. The
+// server applies a watch frame on its own goroutine (the read loop calls
+// UpdateWatch), so a single write after a fixed sleep races that handoff; a
+// repeated write removes the timing assumption.
+func writeUntilWatchEvent(t *testing.T, conn *websocket.Conn, path, wantType string) []byte {
+	t.Helper()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			_ = os.WriteFile(path, []byte(fmt.Sprintf("v%d", i+2)), 0o644)
+			select {
+			case <-stop:
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+	}()
+	defer func() { close(stop); wg.Wait() }()
+	return waitForWatchEventType(t, conn, wantType)
+}
+
 // ---------- FileWatchWS: pre-upgrade rejection paths ----------
 
 func TestFileWatchWS_MethodNotAllowed(t *testing.T) {
@@ -379,9 +403,7 @@ func TestFileWatchWS_WatchMessageTraversalRejected(t *testing.T) {
 	// UpdateWatch cancels this client's pending debounce timers, so creating the
 	// file first would race the 200ms debounce and drop the event.
 	sendWatchMessage(t, conn, fileWatchMessage{Type: watchMsgWatch, Dir: "."})
-	time.Sleep(200 * time.Millisecond)
-	require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "after_reject.txt"), []byte("x"), 0o644))
-	waitForWatchEventType(t, conn, "dir_change")
+	writeUntilWatchEvent(t, conn, filepath.Join(env.ProjectDir, "after_reject.txt"), "dir_change")
 }
 
 func TestFileWatchWS_InvalidJSONIgnored(t *testing.T) {
@@ -649,12 +671,8 @@ func TestFileWatchWS_MediaFilesReportChanges(t *testing.T) {
 		Dir:   ".",
 		Files: []string{"assets/diagram.png"},
 	})
-	// Let the server apply the watch before touching the file.
-	time.Sleep(300 * time.Millisecond)
 
-	require.NoError(t, os.WriteFile(img, []byte("v2"), 0o644))
-
-	data := waitForWatchEventType(t, conn, "file_change")
+	data := writeUntilWatchEvent(t, conn, img, "file_change")
 	var payload struct {
 		Type string `json:"type"`
 		Path string `json:"path"`
@@ -686,12 +704,9 @@ func TestFileWatchWS_MediaPathTraversalDroppedNotFatal(t *testing.T) {
 		File:  "watched.txt",
 		Files: []string{"../../../etc/passwd"},
 	})
-	time.Sleep(300 * time.Millisecond)
 
 	// The frame was accepted (no error frame) and the open file is still watched.
-	require.NoError(t, os.WriteFile(watched, []byte("v2"), 0o644))
-
-	data := waitForWatchEventType(t, conn, "file_change")
+	data := writeUntilWatchEvent(t, conn, watched, "file_change")
 	var payload struct {
 		Path string `json:"path"`
 	}

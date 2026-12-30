@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import VoiceOverlay from '../VoiceOverlay.vue'
 import i18n from '@/i18n'
 import { useVoiceInput } from '@/composables/useVoiceInput'
@@ -67,7 +67,7 @@ describe('VoiceOverlay', () => {
     serverConfig.value = { stt: { provider: '' } }
     mountOverlay()
     field('abc')
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(document.querySelector('.voice-fab')).toBeNull()
   })
 
@@ -92,7 +92,7 @@ describe('VoiceOverlay', () => {
     term.appendChild(hidden)
     document.body.appendChild(term)
     hidden.focus()
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(document.querySelector('.voice-fab')).toBeNull()
   })
 
@@ -106,7 +106,7 @@ describe('VoiceOverlay', () => {
     opted.setAttribute('data-voice-ignore', '')
     document.body.appendChild(opted)
     opted.focus()
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(document.querySelector('.voice-fab')).toBeNull()
   })
 
@@ -258,7 +258,7 @@ describe('VoiceOverlay', () => {
     const el = field('帮我', 2)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(useVoiceInput().state.value).toBe('idle')
 
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true }))
@@ -291,7 +291,7 @@ describe('VoiceOverlay', () => {
     setShortcutCaptureActive(true)
     try {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
-      await new Promise((r) => setTimeout(r, 0))
+      await flushPromises()
       expect(useVoiceInput().state.value).toBe('idle')
     } finally {
       setShortcutCaptureActive(false)
@@ -360,30 +360,33 @@ describe('VoiceOverlay', () => {
     const fab = await showFab()
     let release!: (s: MediaStream) => void
     const pending = new Promise<MediaStream>((resolve) => { release = resolve })
-    navigator.mediaDevices.getUserMedia = vi.fn(() => pending)
+    const getUserMedia = vi.fn(() => pending)
+    navigator.mediaDevices.getUserMedia = getUserMedia
 
     pointer('pointerdown', fab, 900)
-    // The microphone has not answered yet.
-    await new Promise((r) => setTimeout(r, 200))
+    // The microphone has not answered yet: wait until the take has actually
+    // reached the getUserMedia await (state stays 'idle' until it resolves).
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalled())
+    await flushPromises()
     window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'touch' }))
     release({ getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream)
 
-    await new Promise((r) => setTimeout(r, 50))
-    expect(useVoiceInput().state.value).toBe('idle')
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('idle'))
   })
 
   it('does not start a take when the gesture is cancelled while the microphone is opening', async () => {
     const fab = await showFab()
     let release!: (s: MediaStream) => void
     const pending = new Promise<MediaStream>((resolve) => { release = resolve })
-    navigator.mediaDevices.getUserMedia = vi.fn(() => pending)
+    const getUserMedia = vi.fn(() => pending)
+    navigator.mediaDevices.getUserMedia = getUserMedia
 
     pointer('pointerdown', fab, 900)
-    await new Promise((r) => setTimeout(r, 200))
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalled())
+    await flushPromises()
     pointer('pointercancel', fab, 900)
     release({ getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream)
 
-    await new Promise((r) => setTimeout(r, 50))
-    expect(useVoiceInput().state.value).toBe('idle')
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('idle'))
   })
 })

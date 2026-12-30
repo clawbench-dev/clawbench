@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/cardsettle"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -1076,6 +1078,105 @@ func TestServeRAGSessionSearch_BrowseGroupTypeFilter(t *testing.T) {
 	assert.Equal(t, "group", group.Sessions[0].SessionType)
 }
 
+// TestServeRAGSessionSearch_WorkflowNodeTypeFilter covers the "workflow" type
+// filter: it selects ONLY workflow NODE sessions (stored as workflow_node —
+// one node execution's own conversation), and "all" includes them too so a
+// plain search finds workflow content. The run session itself carries no node
+// speech and is never listed by the "workflow" filter.
+func TestServeRAGSessionSearch_WorkflowNodeTypeFilter(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	insertSession(t, env.ProjectDir, "conv", "Conversation", "2024-01-01 10:00:00", false, "")
+	insertSession(t, env.ProjectDir, "run", "Workflow run", "2024-02-01 10:00:00", false, "workflow")
+	insertSession(t, env.ProjectDir, "node", "流程 · 步骤", "2024-03-01 10:00:00", false, "workflow_node")
+
+	type resp struct {
+		Sessions []struct {
+			SessionID      string `json:"session_id"`
+			SessionType    string `json:"session_type"`
+			WorkflowTarget *struct {
+				RunSessionID string `json:"run_session_id"`
+				NodeID       string `json:"node_id"`
+				NodeName     string `json:"node_name"`
+				ExecID       string `json:"exec_id"`
+			} `json:"workflow_target"`
+		} `json:"sessions"`
+	}
+
+	// "workflow" → the node session only.
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "workflow"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var wf resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &wf))
+	require.Len(t, wf.Sessions, 1)
+	assert.Equal(t, "node", wf.Sessions[0].SessionID)
+	assert.Equal(t, "workflow_node", wf.Sessions[0].SessionType)
+
+	// "all" → visible sessions (chat + workflow run) plus the node session.
+	req = newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "all"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var all resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
+	ids := make([]string, 0, len(all.Sessions))
+	for _, s := range all.Sessions {
+		ids = append(ids, s.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"conv", "run", "node"}, ids)
+}
+
+// TestServeRAGSessionSearch_WorkflowTargetEnriched covers the handler-side
+// target lookup: a workflow NODE session result carries the run + node it
+// belongs to, so the drawer can jump to that run's node view instead of
+// opening the hidden session as a plain chat.
+func TestServeRAGSessionSearch_WorkflowTargetEnriched(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	insertSession(t, env.ProjectDir, "run", "Workflow run", "2024-02-01 10:00:00", false, "workflow")
+	insertSession(t, env.ProjectDir, "node", "流程 · 步骤", "2024-03-01 10:00:00", false, "workflow_node")
+	_, err := store.WriteExec(dbschema.WorkflowRunsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunNodesDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id) VALUES (?, ?, ?, ?, ?)`,
+		"run-1", "wf-1", "{}", "succeeded", "run")
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		"exec-1", "run-1", "n1", "步骤", "succeeded", "node")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"session_type": "workflow"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var result struct {
+		Sessions []struct {
+			SessionID      string `json:"session_id"`
+			WorkflowTarget *struct {
+				RunSessionID string `json:"run_session_id"`
+				NodeID       string `json:"node_id"`
+				NodeName     string `json:"node_name"`
+				ExecID       string `json:"exec_id"`
+			} `json:"workflow_target"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Len(t, result.Sessions, 1)
+	require.NotNil(t, result.Sessions[0].WorkflowTarget)
+	assert.Equal(t, "run", result.Sessions[0].WorkflowTarget.RunSessionID)
+	assert.Equal(t, "n1", result.Sessions[0].WorkflowTarget.NodeID)
+	assert.Equal(t, "步骤", result.Sessions[0].WorkflowTarget.NodeName)
+	assert.Equal(t, "exec-1", result.Sessions[0].WorkflowTarget.ExecID)
+}
+
 // TestServeRAGSessionSearch_GroupMembersEnriched covers the handler-side member
 // preview: a group result must carry group_members (so the drawer renders the
 // stacked avatars) while a 1:1 result must not.
@@ -2003,6 +2104,173 @@ func TestServeRAGRebuildStatus_NoCoordinatorReportsIdle(t *testing.T) {
 	var status map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
 	assert.Equal(t, "idle", status["status"])
+}
+
+// ---------- scope: project / all (issue #883) ----------
+
+// TestServeRAGSessionSearch_ScopeAllSpansProjects pins the core contract: the
+// default scope stays on the cookie project, and scope=all drops the project
+// filter so one search covers every project (browse mode first).
+func TestServeRAGSessionSearch_ScopeAllSpansProjects(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := filepath.Join(filepath.Dir(env.ProjectDir), "other-scope")
+	_ = os.MkdirAll(otherDir, 0o755)
+	insertSession(t, env.ProjectDir, "mine", "Mine", "2024-01-01 10:00:00", false, "")
+	insertSession(t, otherDir, "theirs", "Theirs", "2024-02-01 10:00:00", false, "")
+
+	type resp struct {
+		Sessions []struct {
+			SessionID   string `json:"session_id"`
+			ProjectPath string `json:"project_path"`
+		} `json:"sessions"`
+		Total int `json:"total"`
+	}
+
+	// Default (scope omitted) → cookie project only.
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var projectOnly resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &projectOnly))
+	require.Len(t, projectOnly.Sessions, 1)
+	assert.Equal(t, "mine", projectOnly.Sessions[0].SessionID)
+
+	// scope=all → both projects, each row carrying its project path.
+	req = newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"scope": "all"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeRAGSessionSearch, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var all resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
+	require.Len(t, all.Sessions, 2)
+	assert.Equal(t, 2, all.Total)
+	seen := map[string]string{}
+	for _, s := range all.Sessions {
+		seen[s.SessionID] = s.ProjectPath
+	}
+	assert.Equal(t, env.ProjectDir, seen["mine"])
+	assert.Equal(t, otherDir, seen["theirs"])
+}
+
+// TestServeRAGSessionSearch_ScopeAllDropsMissingProjectDir: a hit whose project
+// directory no longer exists cannot be opened (hotSwitchProject refuses it), so
+// "all" scope must drop it instead of listing a dead row.
+func TestServeRAGSessionSearch_ScopeAllDropsMissingProjectDir(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	goneDir := filepath.Join(filepath.Dir(env.ProjectDir), "gone-scope")
+	_ = os.MkdirAll(goneDir, 0o755)
+	insertSession(t, env.ProjectDir, "alive", "Alive", "2024-01-01 10:00:00", false, "")
+	insertSession(t, goneDir, "dead", "Dead", "2024-02-01 10:00:00", false, "")
+	require.NoError(t, os.RemoveAll(goneDir))
+
+	type resp struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+		} `json:"sessions"`
+		Total int `json:"total"`
+	}
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"scope": "all"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var all resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
+	require.Len(t, all.Sessions, 1)
+	assert.Equal(t, "alive", all.Sessions[0].SessionID)
+	assert.Equal(t, 1, all.Total)
+}
+
+// TestServeRAGSessionSearch_ScopeAllTitleChannel: the title channel honors
+// scope=all too (it is the only channel that runs without RAG configured).
+func TestServeRAGSessionSearch_ScopeAllTitleChannel(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	origStore := rag.GlobalStore
+	t.Cleanup(func() { rag.GlobalStore = origStore })
+	rag.GlobalStore = nil // no RAG store: title channel only
+
+	otherDir := filepath.Join(filepath.Dir(env.ProjectDir), "other-title-scope")
+	_ = os.MkdirAll(otherDir, 0o755)
+	insertSession(t, otherDir, "t-other", "跨项目标题匹配", "2024-02-01 10:00:00", false, "")
+
+	type resp struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+		} `json:"sessions"`
+		Mode string `json:"mode"`
+	}
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"q": "跨项目标题", "scope": "all"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var all resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &all))
+	require.Len(t, all.Sessions, 1)
+	assert.Equal(t, "t-other", all.Sessions[0].SessionID)
+
+	// Same query in the default scope finds nothing (other project).
+	req = newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"q": "跨项目标题"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeRAGSessionSearch, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var none resp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &none))
+	assert.Empty(t, none.Sessions)
+}
+
+// TestServeRAGSessionSearch_ScopeAllStillRequiresProjectCookie: scope=all does
+// not bypass the project-selected guard — a remote caller without the cookie
+// is still refused.
+func TestServeRAGSessionSearch_ScopeAllStillRequiresProjectCookie(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-search", map[string]any{"scope": "all"})
+	w := callHandlerWithAuth(ServeRAGSessionSearch, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+// TestServeRAGSessionFirstMessage_ProjectPathOverride: a cross-project search
+// detail preview passes the session's own project_path; an exact match is
+// accepted, a mismatch is refused.
+func TestServeRAGSessionFirstMessage_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := filepath.Join(filepath.Dir(env.ProjectDir), "other-first-msg-override")
+	_ = os.MkdirAll(otherDir, 0o755)
+	insertSession(t, otherDir, "sess-other", "Other", "2024-01-01 10:00:00", false, "")
+	_, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (project_id, role, content, session_id, backend, created_at) VALUES
+		 (?, 'user', 'hello from other', 'sess-other', 'claude', '2024-01-01 10:00:00')`,
+		store.ProjectIDForTest(t, otherDir),
+	)
+	require.NoError(t, err)
+
+	// Exact match → allowed.
+	req := newRequest(t, http.MethodGet, "/api/rag/session-first-message?session_id=sess-other&project_path="+url.QueryEscape(otherDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionFirstMessage, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var result struct {
+		Content string `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.Equal(t, "hello from other", result.Content)
+
+	// Mismatch → refused.
+	req = newRequest(t, http.MethodGet, "/api/rag/session-first-message?session_id=sess-other&project_path="+url.QueryEscape(env.ProjectDir), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w = callHandlerWithAuth(ServeRAGSessionFirstMessage, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
 // setupRAGStore creates a temporary SQLite ragStore for handler tests.

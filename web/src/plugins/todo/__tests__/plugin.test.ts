@@ -31,6 +31,11 @@ vi.mock('@/i18n', async (importOriginal) => {
 import plugin from '../plugin'
 import { store } from '@/stores/app'
 
+// 预热一次面板模块的转换：冷启动时首条 `await import()` 可能超过 5s 的用例超时
+// （整个文件一起跑时实测 5.0s+，单独跑却通过）。预热发生在测试/钩子的超时窗口
+// 之外，用例里那次 import 命中模块缓存，稳定通过。
+await import('@/components/todo/TodoPanel.vue')
+
 type Handler = (detail: unknown, ctx: Record<string, unknown>) => void
 
 function handler(): Handler {

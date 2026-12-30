@@ -1872,10 +1872,14 @@ func TestScheduleCommandsReEmit_FiresAndEmits(t *testing.T) {
 	stop := conn.ScheduleCommandsReEmit(ch, 50*time.Millisecond)
 	defer stop()
 
-	// Wait for the timer to fire
-	time.Sleep(100 * time.Millisecond)
-
-	events := drainStreamEvents(ch)
+	// Wait for the timer to fire by polling the channel instead of guessing.
+	var events []StreamEvent
+	if !waitFor(t, 2*time.Second, func() bool {
+		events = drainStreamEvents(ch)
+		return len(events) > 0
+	}) {
+		t.Fatal("commands_update was never emitted")
+	}
 	require.Len(t, events, 1)
 	assert.Equal(t, "commands_update", events[0].Type)
 	require.Len(t, events[0].Commands, 2)
@@ -1895,7 +1899,8 @@ func TestScheduleCommandsReEmit_StopCancelsTimer(t *testing.T) {
 	stop := conn.ScheduleCommandsReEmit(ch, 50*time.Millisecond)
 	stop() // Cancel immediately
 
-	// Wait past the timer deadline
+	// Intentional negative-observation window: wait past the timer deadline to
+	// prove the cancelled timer never fires. There is no positive signal.
 	time.Sleep(100 * time.Millisecond)
 
 	events := drainStreamEvents(ch)
@@ -1911,6 +1916,8 @@ func TestScheduleCommandsReEmit_NoCommands_NoEmit(t *testing.T) {
 	stop := conn.ScheduleCommandsReEmit(ch, 50*time.Millisecond)
 	defer stop()
 
+	// Intentional negative-observation window: wait past the timer deadline to
+	// prove no event is emitted when the registry has no commands.
 	time.Sleep(100 * time.Millisecond)
 
 	events := drainStreamEvents(ch)

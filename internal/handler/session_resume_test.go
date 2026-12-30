@@ -269,6 +269,60 @@ func TestServeSessionResume_CrossProjectDenied(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
+// TestServeSessionResume_ProjectPathOverride: a cross-project search detail
+// view resumes an archived session that belongs to another project by naming
+// its project_path. An exact match is accepted (the archived row is restored
+// under its own project), a mismatch is still refused.
+func TestServeSessionResume_ProjectPathOverride(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := filepath.Join(filepath.Dir(env.ProjectDir), "other-resume")
+	require.NoError(t, os.MkdirAll(otherDir, 0o755))
+
+	sessionID := "test-resume-other-project"
+	_, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, archived) VALUES (?, ?, 'claude', 'Other Archived', 1)",
+		sessionID, store.ProjectIDForTest(t, otherDir),
+	)
+	require.NoError(t, err)
+
+	// Exact project_path → restored, even though the cookie is env.ProjectDir.
+	// Built with json.Marshal: a Windows path carries backslashes, and pasting
+	// one into a JSON string literal makes the body invalid (400 before the
+	// handler ever sees the override).
+	body := resumeBody(t, sessionID, otherDir)
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/session/resume", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withProjectCookie(req, env.ProjectDir)
+	w := httptest.NewRecorder()
+	ServeSessionResume(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var archived int
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT archived FROM chat_sessions WHERE id = ?", sessionID,
+	).Scan(&archived))
+	assert.Equal(t, 0, archived, "session should be restored (archived=0)")
+
+	// A project_path that is not the session's own project is refused, and the
+	// row stays archived.
+	_, err = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET archived = 1 WHERE id = ?", sessionID)
+	require.NoError(t, err)
+	body = resumeBody(t, sessionID, env.ProjectDir)
+	req = httptest.NewRequest(http.MethodPost, "/api/ai/session/resume", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withProjectCookie(req, env.ProjectDir)
+	w = httptest.NewRecorder()
+	ServeSessionResume(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT archived FROM chat_sessions WHERE id = ?", sessionID,
+	).Scan(&archived))
+	assert.Equal(t, 1, archived, "a mismatched project_path must not restore the session")
+}
+
 func TestServeSessionResume_SessionCountLimit(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -1822,4 +1876,16 @@ func newACPConnForHandlerTest(agent *model.Agent, clawbenchSID string) *ai.ACPCo
 // stringPtr returns a pointer to the given string.
 func stringPtr(s string) *string {
 	return &s
+}
+
+// resumeBody renders a resume request body; json.Marshal escapes the
+// backslashes a Windows project path contains.
+func resumeBody(t *testing.T, sessionID, projectPath string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{
+		"session_id":   sessionID,
+		"project_path": projectPath,
+	})
+	require.NoError(t, err)
+	return string(b)
 }

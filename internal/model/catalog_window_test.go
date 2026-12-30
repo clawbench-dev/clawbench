@@ -98,28 +98,6 @@ func TestAgentEffectiveModeID(t *testing.T) {
 	require.Equal(t, "yolo", acp.EffectiveModeID())
 }
 
-// TestModelTokenWindow_ResolvesPickerIds pins why compaction ran at all on a
-// model picked through the picker: such an id carries a "p<id>:" scope that the
-// catalog does not know, so a raw lookup answers "unknown" — and an unknown
-// window turns compaction OFF.
-func TestModelTokenWindow_ResolvesPickerIds(t *testing.T) {
-	withCatalogSnapshot(t, []CatalogProvider{
-		{ID: "cat-provider", Models: []CatalogModel{{ID: "scoped-model", Context: 1000000}}},
-	})
-
-	scoped := ProviderScopedModelID(6, "scoped-model")
-	require.Equal(t, "p6:scoped-model", scoped)
-	require.Zero(t, ModelContextWindow(scoped),
-		"the raw lookup is what used to be called, and it cannot see the scope")
-	require.Equal(t, 1000000, ModelTokenWindow(scoped),
-		"the scoped id must resolve to the model's own window")
-
-	require.Equal(t, 1000000, ModelTokenWindow("scoped-model"))
-	require.Equal(t, 1000000, ModelTokenWindow("cat-provider/scoped-model"))
-	require.Zero(t, ModelTokenWindow("p6:never-heard-of"))
-	require.Zero(t, ModelTokenWindow(""))
-}
-
 // TestCatalogOutputLimitForProvider pins the query that read ONE provider row's
 // published output limit.
 //
@@ -204,4 +182,210 @@ func TestOutputTokenBudgetForProvider(t *testing.T) {
 	})
 	require.Equal(t, 32000,
 		OutputTokenBudgetForProvider(&Provider{PresetID: "tiny", BaseURL: "https://tiny.example/v1"}, "m"))
+}
+
+// TestCatalogContextWindowForProvider pins the fix for a 1M-window session that
+// compacted against 750000 and compacted over and over.
+//
+// ModelContextWindow takes the SMALLEST window published for the id across every
+// provider (750000 for deepseek-v4.1-flash today, from one third-party entry)
+// even when the endpoint being called publishes 1000000. The gate at 75% of
+// 750000 fired on a healthy 576k conversation, and compaction could not fold
+// anything — so every tool round paid for another summary call.
+func TestCatalogContextWindowForProvider(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{
+			ID: "opencode", BaseURL: "https://opencode.ai/zen/go",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 1000000}},
+		},
+		{
+			ID: "regolo-ai", BaseURL: "https://api.regolo.ai/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 750000}},
+		},
+		{
+			ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 300000}},
+		},
+	})
+	// The cross-provider lookup stays the conservative minimum.
+	require.Equal(t, 300000, ModelContextWindow("deepseek-v4.1-flash"))
+
+	// The serving endpoint decides: opencode publishes 1000000 for the id.
+	require.Equal(t, 1000000, CatalogContextWindowForProvider("opencode", "https://opencode.ai/zen/go", "deepseek-v4.1-flash"))
+
+	// A hand-written row has no preset id: the host decides, and both opencode
+	// entries live on opencode.ai, so the smallest window there wins.
+	require.Equal(t, 300000, CatalogContextWindowForProvider("", "https://opencode.ai/zen/go", "deepseek-v4.1-flash"))
+
+	// An endpoint the catalog cannot name answers 0 (unknown), never a guess.
+	require.Zero(t, CatalogContextWindowForProvider("", "http://127.0.0.1:18321/v1", "deepseek-v4.1-flash"))
+	require.Zero(t, CatalogContextWindowForProvider("", "", "deepseek-v4.1-flash"))
+	require.Zero(t, CatalogContextWindowForProvider("opencode", "https://opencode.ai/zen/go", "never-heard-of"))
+}
+
+// TestModelTokenWindowForProvider_ScopedPickWins pins that a picker id ("p<id>:")
+// names its own provider row: the user's explicit pick beats the row passed in.
+func TestModelTokenWindowForProvider_ScopedPickWins(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "wide", Models: []CatalogModel{{ID: "m", Context: 1000000}}},
+		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("m", &Provider{PresetID: "wide"}),
+		"the provider row's catalog entry decides")
+
+	// A scoped id names its own provider row, which wins over the row passed in.
+	ReplaceProviders([]*Provider{
+		{ID: 1, Name: "wide-row", PresetID: "wide"},
+		{ID: 2, Name: "narrow-row", PresetID: "narrow"},
+	})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+	require.Equal(t, 1000000, ModelTokenWindowForProvider(ProviderScopedModelID(1, "m"), &Provider{PresetID: "narrow"}),
+		"the picker scope names the provider the user picked")
+	require.Equal(t, 128000, ModelTokenWindowForProvider(ProviderScopedModelID(2, "m"), &Provider{PresetID: "wide"}))
+
+	require.Zero(t, ModelTokenWindowForProvider("m", nil),
+		"no provider row means unknown: no cross-provider guess")
+}
+
+// TestModelTokenWindowForProvider_ConfiguredWins pins the precedence chain:
+// what the USER configured for a model > what the endpoint itself reported >
+// the catalog entry for THIS provider > unknown (0, no compaction). There is
+// deliberately no cross-provider fallback.
+func TestModelTokenWindowForProvider_ConfiguredWins(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "p1", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	p := &Provider{
+		ID: 1, PresetID: "p1", ModelWindows: map[string]int{"m": 400000},
+		ContextWindows: map[string]int{"m": 250000},
+	}
+
+	require.Equal(t, 250000, p.ConfiguredContextWindow("m"))
+	require.Equal(t, 400000, p.ReportedContextWindow("m"))
+	require.Equal(t, 250000, ModelTokenWindowForProvider("m", p),
+		"the user's configured window wins over everything else")
+
+	// Without a configured value the endpoint's own report decides.
+	reported := &Provider{ID: 2, PresetID: "p1", ModelWindows: map[string]int{"m": 400000}}
+	require.Equal(t, 400000, ModelTokenWindowForProvider("m", reported),
+		"the endpoint's own report outranks the catalog")
+	require.Equal(t, 400000, reported.ReportedContextWindow("some-alias/m"),
+		"the reported map is keyed by the endpoint's own id, which some backends prefix")
+	require.Zero(t, reported.ReportedContextWindow("other"))
+	require.Zero(t, (*Provider)(nil).ReportedContextWindow("m"))
+
+	// Only the catalog entry for this provider is left.
+	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 3, PresetID: "p1"}),
+		"no configured or reported value falls back to this provider's catalog entry")
+
+	// A row the snapshot cannot name is UNKNOWN — never another provider's number.
+	require.Zero(t, ModelTokenWindowForProvider("m", &Provider{ID: 4, BaseURL: "http://127.0.0.1:8321/v1"}),
+		"an endpoint with no catalog entry and no report is unknown, not the smallest published window")
+	require.Zero(t, ModelTokenWindowForProvider("unknown-windowless", &Provider{ID: 5}))
+}
+
+// TestProviderNormalized_DropsNonPositiveWindows pins that a reported window of
+// 0 (or a negative number) is stored as "not reported", never as a zero-token
+// window that would compact every message.
+func TestProviderNormalized_DropsNonPositiveWindows(t *testing.T) {
+	p := Provider{Name: "x", Protocol: ProviderProtocolOpenAI, ModelWindows: map[string]int{
+		"good": 200000, "zero": 0, "negative": -1, " ": 1000,
+	}}.Normalized()
+	require.Equal(t, map[string]int{"good": 200000}, p.ModelWindows)
+	require.Nil(t, Provider{Name: "y"}.Normalized().ModelWindows,
+		"an empty map normalizes to nil so DB JSON stays '{}'")
+}
+
+// TestProviderNormalized_StripsGeminiModelsPrefixAndBoundsWindow pins two
+// normalizations that keep a reported window usable:
+//
+//   - Gemini lists models as "models/<name>" but callers pass the bare name
+//     (Gemini's request path strips it), so both forms must map to one key.
+//   - A window above MaxReportedContextWindow is junk (a typo'd 1e8 would
+//     switch compaction off), so it is dropped rather than trusted.
+func TestProviderNormalized_StripsGeminiModelsPrefixAndBoundsWindow(t *testing.T) {
+	p := Provider{Name: "x", Protocol: ProviderProtocolOpenAI, ModelWindows: map[string]int{
+		"models/gemini-x": 1048576,
+		"huge":            MaxReportedContextWindow + 1,
+		"fine":            200000,
+	}}.Normalized()
+	require.Equal(t, map[string]int{
+		"gemini-x": 1048576,
+		"fine":     200000,
+	}, p.ModelWindows)
+
+	require.Equal(t, 1048576, p.ReportedContextWindow("gemini-x"))
+	require.Equal(t, 1048576, p.ReportedContextWindow("models/gemini-x"))
+	require.Equal(t, 1048576, p.ReportedContextWindow("cat/gemini-x"))
+	require.Zero(t, p.ReportedContextWindow("huge"))
+}
+
+// TestModelTokenWindowForAgent_ResolvesThroughTheAgentsBinding pins the entry
+// point the chat/task callers use: the model id may be scoped ("p2:<model>") and
+// the provider row comes from the agent's binding.
+func TestModelTokenWindowForAgent_ResolvesThroughTheAgentBinding(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "wide", Models: []CatalogModel{{ID: "m", Context: 1000000}}},
+		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	ReplaceProviders([]*Provider{
+		{ID: 1, Name: "wide-row", PresetID: "wide", ModelWindows: map[string]int{"m": 900000}},
+		{ID: 2, Name: "narrow-row", PresetID: "narrow"},
+	})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	bound := int64(2)
+	agent := &Agent{ID: "a", ProviderID: &bound}
+	require.Equal(t, 128000, ModelTokenWindowForAgent(agent, "m"),
+		"the bound provider's catalog entry decides")
+	require.Equal(t, 900000, ModelTokenWindowForAgent(agent, ProviderScopedModelID(1, "m")),
+		"a picker-scoped id names its own provider, whose reported window wins")
+	require.Equal(t, 900000, ModelTokenWindowForAgent(nil, ProviderScopedModelID(1, "m")),
+		"no agent still resolves the scope")
+	require.Zero(t, ModelTokenWindowForAgent(nil, "never-heard-of"))
+}
+
+// TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed pins the rule
+// the whole lookup exists for: a self-hosted endpoint that reports no window,
+// sits under no catalog provider, and has no user-configured value is UNKNOWN.
+//
+// It must NOT borrow another provider's number (a single third-party 750000
+// entry for the same model id used to shrink a 1M endpoint's budget on p1 and
+// compact a healthy session over and over). Unknown = no compaction.
+func TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{
+			ID: "opencode", BaseURL: "https://opencode.ai/zen/go",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 1000000}},
+		},
+		{
+			ID: "regolo-ai", BaseURL: "https://api.regolo.ai/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 750000}},
+		},
+	})
+	custom := &Provider{ID: 1, Name: "本地模型网关", BaseURL: "http://127.0.0.1:8321/v1"}
+
+	require.Zero(t, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom),
+		"a custom endpoint is unknown, not the smallest number in the catalog")
+	require.Zero(t, ModelTokenWindowForProvider("p1:deepseek-v4.1-flash", custom))
+
+	// Filling in the window makes it known — the way out for a gateway that
+	// reports nothing and is in no catalog.
+	custom.ContextWindows = map[string]int{"deepseek-v4.1-flash": 256000}
+	require.Equal(t, 256000, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom))
+
+	// An endpoint whose host IS in the catalog keeps using that entry.
+	opencode := &Provider{ID: 2, Name: "opencode", BaseURL: "https://opencode.ai/zen/go"}
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("deepseek-v4.1-flash", opencode))
+}
+
+// TestConfiguredWindowAcceptsTheIdFormsARequestUses pins that a value the user
+// typed for one spelling of the model id is found for the others too.
+func TestConfiguredWindowAcceptsTheIdFormsARequestUses(t *testing.T) {
+	p := &Provider{ContextWindows: map[string]int{"models/gemini-x": 1048576}}
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("models/gemini-x"))
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("gemini-x"))
+	require.Equal(t, 1048576, p.ConfiguredContextWindow("cat/gemini-x"))
+	require.Zero(t, p.ConfiguredContextWindow("other"))
+	require.Zero(t, (*Provider)(nil).ConfiguredContextWindow("gemini-x"))
 }

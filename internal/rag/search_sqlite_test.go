@@ -550,26 +550,43 @@ func TestRAGSessionSearch_TypeFilter(t *testing.T) {
 		testProjectID,
 	)
 	require.NoError(t, err)
+	_, err = serviceDB.Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES ('sess-node', ?, 'claude', '流程 · 步骤', 'workflow_node')",
+		testProjectID,
+	)
+	require.NoError(t, err)
 
-	for i, sid := range []string{"sess-conv", "sess-job", "sess-group"} {
+	for i, sid := range []string{"sess-conv", "sess-job", "sess-group", "sess-node"} {
 		require.NoError(t, store.InsertChunks([]Chunk{
 			makeTestChunk(sid, int64(i+1), 0, testDBQueryOptimization),
 		}))
 	}
 
-	// "all" (and empty) → the visible types only: chat + group. The task run is
-	// excluded here just as the title channel and browse mode exclude it — the
-	// two channels of one response must agree.
+	// "all" (and empty) → the visible types (chat + group + workflow run) plus
+	// workflow node sessions. The task run is excluded here just as the title
+	// channel and browse mode exclude it — the two channels of one response
+	// must agree.
 	all, err := RAGSessionSearch(context.Background(), store, nil, SearchParams{
 		Query:       "database",
 		ProjectPath: testProjectPath,
 		SessionType: "all",
 	}, 10, 20)
 	require.NoError(t, err)
-	require.Len(t, all.Sessions, 2)
-	allIDs := []string{all.Sessions[0].SessionID, all.Sessions[1].SessionID}
-	assert.ElementsMatch(t, []string{"sess-conv", "sess-group"}, allIDs,
-		"search \"all\" must include chat + group and exclude scheduled")
+	require.Len(t, all.Sessions, 3)
+	allIDs := []string{all.Sessions[0].SessionID, all.Sessions[1].SessionID, all.Sessions[2].SessionID}
+	assert.ElementsMatch(t, []string{"sess-conv", "sess-group", "sess-node"}, allIDs,
+		"search \"all\" must include chat + group + workflow node and exclude scheduled")
+
+	// "workflow" → only the workflow NODE session.
+	workflow, err := RAGSessionSearch(context.Background(), store, nil, SearchParams{
+		Query:       "database",
+		ProjectPath: testProjectPath,
+		SessionType: "workflow",
+	}, 10, 20)
+	require.NoError(t, err)
+	require.Len(t, workflow.Sessions, 1)
+	assert.Equal(t, "sess-node", workflow.Sessions[0].SessionID)
+	assert.Equal(t, "workflow_node", workflow.Sessions[0].SessionType)
 
 	// "task" → only the scheduled session, and its type is reported back.
 	task, err := RAGSessionSearch(context.Background(), store, nil, SearchParams{
@@ -612,7 +629,7 @@ func TestRAGSessionSearch_TypeFilter(t *testing.T) {
 		SessionType: "bogus",
 	}, 10, 20)
 	require.NoError(t, err)
-	assert.Len(t, bogus.Sessions, 2)
+	assert.Len(t, bogus.Sessions, 3)
 }
 
 // TestRAGSessionSearch_TypeFilterUnknownTypeTreatedAsChat mirrors the archive

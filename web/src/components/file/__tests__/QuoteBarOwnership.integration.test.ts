@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick, ref } from 'vue'
 
@@ -69,7 +69,6 @@ const i18n = createI18n({
   locale: 'en',
   messages: { en: { file: { editor: { save: 'Save', saving: 'Saving', cancel: 'Cancel', dirty: 'Unsaved' } } } },
 })
-const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 describe('quote bar source ownership integration', () => {
   beforeEach(() => {
@@ -92,7 +91,9 @@ describe('quote bar source ownership integration', () => {
       global: { plugins: [i18n] },
       attachTo: document.body,
     })
-    await wait(50)
+    await vi.waitFor(() => {
+      expect(cm.find('.cm-content').exists()).toBe(true)
+    })
 
     // The user selects text in chat and presses the 讨论/引用 action; at that
     // moment the code viewer's own selection is empty and it receives the same
@@ -105,12 +106,20 @@ describe('quote bar source ownership integration', () => {
       },
       { delay: 0, source: 'chat' },
     )
-    await wait(10)
-    expect(qq.visible.value).toBe(true)
+    await vi.waitFor(() => {
+      expect(qq.visible.value).toBe(true)
+    })
 
     document.dispatchEvent(new Event('pointerup'))
     expect(qq.visible.value).toBe(true)
     expect(qq.quoteData.value?.text).toBe('chat selected')
+
+    // The release schedules a deferred selection re-check (120ms). With no DOM
+    // selection in this test it then closes the bar; wait for that to settle so
+    // the timer cannot fire inside the NEXT test and hide its bar.
+    await vi.waitFor(() => {
+      expect(qq.visible.value).toBe(false)
+    })
 
     cm.unmount()
   })
@@ -128,7 +137,6 @@ describe('quote bar source ownership integration', () => {
     })
     active.value = true
     await nextTick()
-    await wait(10)
 
     qq.showBar(
       {
@@ -137,12 +145,13 @@ describe('quote bar source ownership integration', () => {
       },
       { delay: 0, source: 'chat' },
     )
-    await wait(10)
-    expect(qq.visible.value).toBe(true)
+    await vi.waitFor(() => {
+      expect(qq.visible.value).toBe(true)
+    })
 
     active.value = false
     await nextTick()
-    await wait(10)
+    await flushPromises()
     expect(qq.visible.value).toBe(true)
     expect(qq.quoteData.value?.text).toBe('chat selected 2')
   })

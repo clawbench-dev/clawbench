@@ -20,7 +20,7 @@ import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
  * Errors surface as a toast (the dialog's generic generate handler only logs),
  * so a misconfigured or unreachable model is not a silent no-op.
  */
-export function buildRenameGenerateOptions(sessionId: string) {
+export function buildRenameGenerateOptions(sessionId: string, projectPath?: string) {
   const { serverConfig } = useSettingsConfig()
   if (!isSummaryModelConfigured(serverConfig.value, 'auto_rename')) return {}
 
@@ -31,7 +31,7 @@ export function buildRenameGenerateOptions(sessionId: string) {
     singleLine: true,
     generateText: gt('chat.sessionRename.generate'),
     onGenerate: async () => {
-      const title = await generateSessionTitle(sessionId)
+      const title = await generateSessionTitle(sessionId, projectPath)
       if (!title) {
         toast.show(gt('chat.sessionRename.generateFailed'), { icon: 'warning', type: 'error', duration: 3000 })
         return null

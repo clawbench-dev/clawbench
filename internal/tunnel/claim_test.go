@@ -325,7 +325,8 @@ func TestClaimRegistry_ParkZeroTimeoutUsesDefault(t *testing.T) {
 	}
 
 	// A default-length timeout is minutes, so the connection must still be
-	// alive well after a zero would have expired it instantly.
+	// alive well after a zero would have expired it instantly. Intentional
+	// negative-observation window: there is no signal for "it did not expire".
 	time.Sleep(50 * time.Millisecond)
 	if conn.isClosed() {
 		t.Fatal("a zero timeout must mean DefaultClaimTimeout, not immediate expiry")

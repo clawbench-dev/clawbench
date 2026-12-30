@@ -44,6 +44,22 @@
                name, so only exact-id matches produce a number; the "~" marks a
                consensus across resellers rather than the vendor's own quote. -->
           <span v-if="prices[id]" class="models-price">{{ priceLabel(prices[id]) }}</span>
+          <!-- Per-model context window: the only value known to be right for a
+               self-hosted endpoint that reports none and sits under no catalog
+               entry. Empty = fall through to the endpoint report / catalog. -->
+          <input
+            v-if="isSelected(id)"
+            :value="windowDraft[id] ?? ''"
+            class="models-window"
+            type="number"
+            min="1"
+            inputmode="numeric"
+            :placeholder="windowPlaceholder(id)"
+            :title="windowTitle(id)"
+            :aria-label="t('settings.items.providerModelContextWindow')"
+            :data-model-window="id"
+            @input="onWindowInput(id, $event)"
+          />
           <!-- The default model lives on the row it belongs to (a separate
                <select> duplicated the whole list one screen below it). A star
                is one tap and self-explanatory; disabled until picked. -->
@@ -119,6 +135,8 @@ const props = defineProps<{
   providerId: number | null
   selected: string[]
   defaultModel: string
+  /** Context windows the USER configured per model id (id → tokens). */
+  contextWindows?: Record<string, number>
   /** Values currently typed in the form, so a probe tests what is on screen
    *  (a key or endpoint that is not saved yet can still be verified). `null`
    *  disables the per-model probe (create mode has no id to probe with). */
@@ -128,6 +146,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:selected': [value: string[]]
   'update:defaultModel': [value: string]
+  'update:contextWindows': [value: Record<string, number>]
 }>()
 
 const { t } = useI18n()
@@ -137,6 +156,11 @@ const loading = ref(false)
 const source = ref<'' | 'live' | 'catalog'>('')
 const loadError = ref('')
 const available = ref<string[]>([])
+/** Text mirror of the configured windows so a half-typed number ("12") is not
+ *  coerced into a value that snaps back under the cursor. */
+const windowDraft = ref<Record<string, string>>({})
+/** Context windows the endpoint reported (from the probe), shown as a hint. */
+const reportedWindows = ref<Record<string, number>>({})
 /** Per-million-token prices keyed by model id (issue #643). Ids the catalog does
  *  not know are absent, and their row shows no tag. */
 const prices = ref<Record<string, ModelPrice>>({})
@@ -169,6 +193,9 @@ watch(
     probeGeneration++
     testingModel.value = null
     modelResults.value = {}
+    windowDraft.value = Object.fromEntries(
+      Object.entries(props.contextWindows ?? {}).map(([id, v]) => [id, String(v)]),
+    )
     void load()
   },
   { immediate: true },
@@ -183,12 +210,14 @@ async function load() {
     const data = await apiGet<{
       models?: string[]
       prices?: Record<string, ModelPrice>
+      modelWindows?: Record<string, number>
       source?: 'live' | 'catalog'
       error?: string
     }>(`/api/providers/${props.providerId}/models`)
     if (generation !== loadGeneration) return
     available.value = data.models ?? []
     prices.value = data.prices ?? {}
+    reportedWindows.value = data.modelWindows ?? {}
     source.value = data.source ?? ''
     loadError.value = clipError(data.error ?? '')
   } catch (err) {
@@ -196,6 +225,7 @@ async function load() {
     appLog.w('ProviderModelsPicker', 'load models failed', err)
     available.value = []
     prices.value = {}
+    reportedWindows.value = {}
     source.value = ''
     loadError.value = clipError(err instanceof Error ? err.message : String(err))
   } finally {
@@ -277,6 +307,36 @@ function selectVisible() {
 
 function clearAll() {
   emit('update:selected', [])
+}
+
+/** What the input shows when nothing is configured: the endpoint's reported
+ *  window as a placeholder, so the number is discoverable without being
+ *  mistaken for a saved value. */
+function windowPlaceholder(id: string): string {
+  const reported = reportedWindows.value[id]
+  if (reported && reported > 0) return String(reported)
+  return t('settings.items.providerModelContextWindowPlaceholder')
+}
+
+function windowTitle(id: string): string {
+  const reported = reportedWindows.value[id]
+  const hint = t('settings.items.providerModelContextWindowHint')
+  if (reported && reported > 0) {
+    return `${hint}\n${t('settings.items.providerModelContextWindowReported', { value: reported })}`
+  }
+  return hint
+}
+
+/** Update the configured map on every keystroke; a cleared or invalid field
+ *  drops the entry so it falls back to the endpoint report / catalog. */
+function onWindowInput(id: string, event: Event) {
+  const raw = (event.target as HTMLInputElement).value
+  windowDraft.value = { ...windowDraft.value, [id]: raw }
+  const next: Record<string, number> = { ...(props.contextWindows ?? {}) }
+  const n = Math.trunc(Number(raw))
+  if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) delete next[id]
+  else next[id] = n
+  emit('update:contextWindows', next)
 }
 
 function addCustom() {
@@ -478,6 +538,28 @@ watch(
   white-space: nowrap;
   cursor: pointer;
   padding: 0;
+}
+.models-window {
+  flex-shrink: 0;
+  width: calc(96 * var(--dp));
+  height: calc(26 * var(--dp));
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 0;
+}
+.models-window:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+.models-window::placeholder {
+  color: var(--text-hint);
+  font-size: var(--font-size-2xs);
 }
 .models-price {
   flex-shrink: 0;

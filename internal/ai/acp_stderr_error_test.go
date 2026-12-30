@@ -96,7 +96,7 @@ func TestSpawnLockedStderrExitHelper(t *testing.T) {
 	// Let the parent's stderr copier drain the pipe before stdout closes.
 	// Exiting immediately after the write makes the error path race with that
 	// copier on some CI runners (notably macOS), leaving the captured stderr
-	// empty when Initialize fails.
+	// empty when Initialize fails. Intentional: no completion signal exists.
 	time.Sleep(50 * time.Millisecond)
 	os.Exit(1)
 }

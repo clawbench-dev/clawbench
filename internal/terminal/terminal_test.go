@@ -71,15 +71,13 @@ func TestSessionIdleTimeout(t *testing.T) {
 	}
 	// Don't defer Close — the idle timer will close it
 
-	// Wait for idle timeout to fire
-	time.Sleep(2 * time.Second)
-
-	// Session should be closed now
-	session.mu.Lock()
-	closed := session.closed
-	session.mu.Unlock()
-
-	if !closed {
+	// Wait for the idle timer to close the session (poll instead of assuming
+	// 2s is always enough on a loaded machine).
+	if !waitFor(t, 5*time.Second, func() bool {
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		return session.closed
+	}) {
 		t.Error("expected session to be closed after idle timeout")
 	}
 }
@@ -316,9 +314,7 @@ func TestSession_HandleInput_ClosedSession(t *testing.T) {
 	}
 	session.Close()
 
-	// Wait for close to complete
-	time.Sleep(200 * time.Millisecond)
-
+	// Session.Close is synchronous: closed/running are already set.
 	err = session.HandleInput("test")
 	if err == nil {
 		t.Error("expected error when writing to closed session")
@@ -416,7 +412,6 @@ func TestManager_AllSessionStatus_CleansUpStoppedSessions(t *testing.T) {
 
 	// Force-close the session (without the onClose callback)
 	session.Close()
-	time.Sleep(200 * time.Millisecond)
 
 	// AllSessionStatus should clean up the not-running session
 	sessions := mgr.AllSessionStatus()
@@ -673,8 +668,6 @@ func TestSession_Connect_ClosedSession(t *testing.T) {
 	}
 	session.Close()
 
-	time.Sleep(200 * time.Millisecond)
-
 	// Connecting to a closed session should return error
 	err = session.Connect(nil)
 	if err == nil {
@@ -706,18 +699,15 @@ func TestManager_Close_WithActiveSessions(t *testing.T) {
 	mgr.sessions[sid] = session
 	mgr.mu.Unlock()
 
-	// Close should clean up all sessions
+	// Close should clean up all sessions (closeSessions runs them in parallel).
 	mgr.Close()
 
-	if !session.closed {
-		// Wait a bit for async cleanup
-		time.Sleep(200 * time.Millisecond)
+	if !waitFor(t, 5*time.Second, func() bool {
 		session.mu.Lock()
-		closed := session.closed
-		session.mu.Unlock()
-		if !closed {
-			t.Error("expected session to be closed after manager close")
-		}
+		defer session.mu.Unlock()
+		return session.closed
+	}) {
+		t.Error("expected session to be closed after manager close")
 	}
 }
 
@@ -929,8 +919,8 @@ func TestManager_HandleWebSocket_ReconnectSession(t *testing.T) {
 	// Disconnect conn1 first to avoid the kick race
 	_ = conn1.Close(websocket.StatusNormalClosure, "disconnecting")
 
-	// Wait for disconnect to be processed
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the server to notice the disconnect before reconnecting.
+	waitNoClient(t, mgr)
 
 	// Reconnect with the session ID using a second client
 	reconnectURL := baseURL + "?session=" + sessionID
@@ -1091,9 +1081,10 @@ func TestManager_HandleWebSocket_CloseMessage(t *testing.T) {
 		t.Fatalf("failed to send close: %v", err)
 	}
 
-	// Wait for session to be closed
-	time.Sleep(300 * time.Millisecond)
-
+	// Wait for the session to be closed by the close message.
+	if !waitFor(t, 5*time.Second, func() bool { return mgr.SessionCount() == 0 }) {
+		t.Errorf("expected 0 sessions after close message, got %d", mgr.SessionCount())
+	}
 	sessions := mgr.AllSessionStatus()
 	if len(sessions) != 0 {
 		t.Errorf("expected 0 sessions after close message, got %d", len(sessions))
@@ -1181,9 +1172,9 @@ func TestManager_EvictsDisconnectedSession(t *testing.T) {
 	// mimics a killed app / dropped network, leaving the session orphaned.
 	_ = conn1.Close(websocket.StatusNormalClosure, "abrupt")
 
-	// Give the server's read loop a moment to notice the disconnect and clear
-	// the session's client (Disconnect). The orphaned session stays tracked.
-	time.Sleep(300 * time.Millisecond)
+	// Wait for the server's read loop to notice the disconnect and clear the
+	// session's client (Disconnect). The orphaned session stays tracked.
+	waitNoClient(t, mgr)
 	if got := mgr.SessionCount(); got != 1 {
 		t.Fatalf("expected the orphaned session to still be tracked before eviction, got %d", got)
 	}
@@ -1317,17 +1308,10 @@ func TestManager_HandleWebSocket_SessionExpiredReconnect(t *testing.T) {
 	// Close the connection and close the session
 	_ = conn1.Close(websocket.StatusNormalClosure, "done")
 
-	// Force close the session
+	// Force close the session and wait for it to leave the manager.
 	mgr.CloseSessionByID(sessionID)
-	time.Sleep(200 * time.Millisecond)
-
-	// The expired session must be gone from the manager before we reconnect.
-	deadline := time.Now().Add(3 * time.Second)
-	for mgr.SessionCount() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("expected closed session to be removed, still have %d", mgr.SessionCount())
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !waitFor(t, 3*time.Second, func() bool { return mgr.SessionCount() == 0 }) {
+		t.Fatalf("expected closed session to be removed, still have %d", mgr.SessionCount())
 	}
 
 	// Try to reconnect to the expired session — should create a new one

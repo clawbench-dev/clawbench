@@ -198,7 +198,7 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 		SkillWriteMaxWrites: task.SkillWriteMaxWrites,
 		MaxOutputTokens:     maxOut,
 		Timeout:             task.Timeout,
-		ContextWindow:       contextWindowFor(task.ContextWindow, modelID),
+		ContextWindow:       contextWindowFor(task.ContextWindow, modelID, provider),
 	}
 
 	res, err := agentcore.RunSync(ctx, spec, onEvent)
@@ -229,12 +229,13 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 }
 
 // contextWindowFor is the context window a task runs with: the caller's
-// explicit override when set, otherwise the model's published window.
-func contextWindowFor(override int, modelID string) int {
+// explicit override when set, otherwise the window the serving provider
+// publishes for the model (the cross-provider minimum only as a fallback).
+func contextWindowFor(override int, modelID string, provider *model.Provider) int {
 	if override > 0 {
 		return override
 	}
-	return model.ModelContextWindow(modelID)
+	return model.ModelTokenWindowForProvider(modelID, provider)
 }
 
 // builtinAgentClient resolves the model endpoint for the built-in agent.

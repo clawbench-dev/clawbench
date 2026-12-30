@@ -66,12 +66,17 @@ describe('dock badges and host questions', () => {
     expect(loadTasks).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the terminal available only while the runtime reports it', async () => {
+  it('keeps the terminal available on a supported platform, even when the feature is switched off', async () => {
     const terminal = await load('terminal')
     expect(terminal.badge?.()).toEqual({ count: 2 })
     expect(terminal.available?.()).toBe(true)
+    // A switched-off feature is the feature axis (server /api/features), not a
+    // capability problem — the dock must not claim the OS cannot run it.
     terminalRuntimeEnabled.value = false
+    expect(terminal.available?.()).toBe(true)
+    platformSupported.value = false
     expect(terminal.available?.()).toBe(false)
+    platformSupported.value = true
     terminalRuntimeEnabled.value = true
   })
 

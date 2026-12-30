@@ -146,7 +146,10 @@ const SURFACES: Surface[] = [
     name: 'session list',
     file: 'src/components/session/SessionList.vue',
     skeleton: '.session-list-skeleton',
+    // The row markup/CSS moved into the shared SessionRow component when the
+    // project and global lists were unified onto one row.
     row: '.session-item',
+    rowFile: 'src/components/session/SessionRow.vue',
   },
   {
     name: 'content search results',

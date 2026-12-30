@@ -260,9 +260,11 @@
       :provider-id="provider?.id ?? null"
       :selected="draft.models"
       :default-model="draft.defaultModel"
+      :context-windows="draft.contextWindows"
       :probe="modelsProbe"
       @update:selected="onModelsSelected"
       @update:default-model="draft.defaultModel = $event"
+      @update:context-windows="draft.contextWindows = $event"
     />
 
     <template #footer>
@@ -341,6 +343,8 @@ export interface ProviderRow {
   presetId?: string
   models?: string[]
   defaultModel?: string
+  /** Per-model context windows the user configured (id → tokens). */
+  contextWindows?: Record<string, number>
   hasKey: boolean
   agentCount: number
   /** Names of the agents bound to this provider (list endpoint fills it). */
@@ -359,6 +363,7 @@ export interface ProviderFormValue {
   clearApiKey: boolean
   models: string[]
   defaultModel: string
+  contextWindows: Record<string, number>
 }
 
 const props = defineProps<{
@@ -429,6 +434,7 @@ const draft = reactive({
   presetId: '',
   models: [] as string[],
   defaultModel: '',
+  contextWindows: {} as Record<string, number>,
 })
 
 const canSave = computed(() => draft.name.trim() !== '')
@@ -565,6 +571,7 @@ function resetFromProvider() {
   draft.presetId = p?.presetId ?? ''
   draft.models = [...(p?.models ?? [])]
   draft.defaultModel = p?.defaultModel ?? ''
+  draft.contextWindows = { ...(p?.contextWindows ?? {}) }
 }
 
 /** Reveal / re-hide the key. An edit with a stored key fetches it on first
@@ -670,6 +677,19 @@ function removeModel(id: string) {
   onModelsSelected(draft.models.filter((m) => m !== id))
 }
 
+// A model the user un-picked has no window to keep: drop it from the saved
+// map so a re-pick later does not silently resurrect a stale number.
+watch(
+  () => draft.models,
+  (ids) => {
+    const stale = Object.keys(draft.contextWindows).filter((id) => !ids.includes(id))
+    if (stale.length === 0) return
+    const next = { ...draft.contextWindows }
+    for (const id of stale) delete next[id]
+    draft.contextWindows = next
+  },
+)
+
 function submit() {
   if (!canSave.value || props.saving) return
   emit('submit', {
@@ -686,6 +706,7 @@ function submit() {
     clearApiKey: clearKey.value && draft.apiKey === '',
     models: [...draft.models],
     defaultModel: draft.defaultModel,
+    contextWindows: { ...draft.contextWindows },
   })
 }
 

@@ -83,14 +83,13 @@ func TestClaudeACP_LoadSession_ReplayParsing(t *testing.T) {
 	}
 	require.NotNil(t, conn, "should have a connection after LoadSession")
 
-	// Step 4b: Wait for late-arriving replay notifications (mirrors the 500ms
-	// wait ServeACPLoadSession does before reading the buffer). Without this,
-	// content notifications may not have arrived yet, leaving the buffer short.
-	time.Sleep(500 * time.Millisecond)
-
-	// Step 5: Collect replayed messages from the buffer
+	// Step 4b: Wait for late-arriving replay notifications the same way the
+	// production handler does (buffer stops growing / replay-end marker).
 	client := conn.GetClient()
 	require.NotNil(t, client, "should have ACP client after LoadSession")
+	waitLoadSessionReplaySettled(client)
+
+	// Step 5: Collect replayed messages from the buffer
 
 	buf := client.GetAndClearLoadSessionBuf()
 	t.Logf("LoadSession replayed %d SessionUpdate notifications", len(buf))
@@ -659,11 +658,10 @@ func measureLoadSessionLatency(t *testing.T, agent *model.Agent, acpSSID string)
 	}
 	require.NotNil(t, conn, "should have a connection after LoadSession")
 
-	// Wait for late-arriving notifications (same as ServeACPLoadSession handler)
-	time.Sleep(500 * time.Millisecond)
-
+	// Wait for late-arriving notifications the same way the production handler does.
 	client := conn.GetClient()
 	require.NotNil(t, client, "should have ACP client after LoadSession")
+	waitLoadSessionReplaySettled(client)
 
 	buf := client.GetAndClearLoadSessionBuf()
 
@@ -742,9 +740,9 @@ func TestClaudeACP_LoadSession_LatencyProfile(t *testing.T) {
 
 	// Step 3: Wait for late notifications + read buffer (same as handler)
 	notifsStart := time.Now()
-	time.Sleep(500 * time.Millisecond)
 	client := conn.GetClient()
 	require.NotNil(t, client)
+	waitLoadSessionReplaySettled(client)
 	buf := client.GetAndClearLoadSessionBuf()
 	notifsElapsed := time.Since(notifsStart)
 
@@ -851,10 +849,10 @@ func TestOpenCodeACP_LoadSession_LatencyProfile(t *testing.T) {
 	}
 	require.NotNil(t, conn)
 
-	// Step 3: Read replay buffer
-	time.Sleep(500 * time.Millisecond)
+	// Step 3: Read replay buffer (wait the way the production handler does).
 	client := conn.GetClient()
 	require.NotNil(t, client)
+	waitLoadSessionReplaySettled(client)
 	buf := client.GetAndClearLoadSessionBuf()
 
 	// Parse replay
@@ -940,9 +938,9 @@ func TestACP_LoadSession_ClaudeVsOpenCode(t *testing.T) {
 		}
 		require.NotNil(t, conn)
 
-		time.Sleep(500 * time.Millisecond)
 		client := conn.GetClient()
 		require.NotNil(t, client)
+		waitLoadSessionReplaySettled(client)
 		buf := client.GetAndClearLoadSessionBuf()
 
 		ch := make(chan StreamEvent, 1000)
@@ -1001,9 +999,9 @@ func TestACP_LoadSession_ClaudeVsOpenCode(t *testing.T) {
 		}
 		require.NotNil(t, conn)
 
-		time.Sleep(500 * time.Millisecond)
 		client := conn.GetClient()
 		require.NotNil(t, client)
+		waitLoadSessionReplaySettled(client)
 		buf := client.GetAndClearLoadSessionBuf()
 
 		ch := make(chan StreamEvent, 1000)
@@ -1123,9 +1121,9 @@ func TestClaudeACP_LoadSession_LargeConversation(t *testing.T) {
 	}
 	require.NotNil(t, conn)
 
-	time.Sleep(500 * time.Millisecond)
 	client := conn.GetClient()
 	require.NotNil(t, client)
+	waitLoadSessionReplaySettled(client)
 	buf := client.GetAndClearLoadSessionBuf()
 
 	// Parse

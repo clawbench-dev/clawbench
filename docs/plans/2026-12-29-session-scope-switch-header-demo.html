@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话列表作用域切换移到 header（示意）</title>
+<style>
+  :root {
+    --dp: 1px;
+    --radius-sm: 6px;
+    --font-size-2xs: calc(10 * var(--dp));
+    --font-size-xs: calc(11 * var(--dp));
+    --font-size-sm: calc(12 * var(--dp));
+    --font-size-md: calc(13 * var(--dp));
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+  }
+  [data-theme="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-hover: #1f2630;
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --accent-color: #58a6ff;
+    --border-color: #30363d;
+  }
+  [data-theme="light"] {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f9fa;
+    --bg-tertiary: #e9ecef;
+    --bg-hover: #eef1f4;
+    --text-primary: #212529;
+    --text-secondary: #495057;
+    --text-muted: #6c757d;
+    --accent-color: #4a90d9;
+    --border-color: #dee2e6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 56px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    font-size: 14px; line-height: 1.55;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  h1 { font-size: 19px; margin: 0; }
+  .topbar .spacer { flex: 1; }
+  .topbar button, .variant-tabs button {
+    border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+    border-radius: 8px; padding: 4px 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .topbar button:hover, .variant-tabs button:hover { background: var(--bg-hover); }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 18px; }
+  h2 { font-size: 13px; margin: 26px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; padding-left: 2px; }
+  .note b { color: var(--text-primary); font-weight: 600; }
+
+  .variant-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .variant-tabs button.is-on {
+    border-color: var(--accent-color); color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-secondary));
+  }
+
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+
+  /* ══════════ 侧栏示意 ══════════ */
+  .sidebar {
+    width: 280px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--bg-secondary);
+    display: flex; flex-direction: column;
+  }
+  .sidebar.narrow { width: 220px; }
+  .sidebar-header {
+    display: flex; align-items: center;
+    height: 44px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border-color);
+    gap: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .header-leading {
+    flex: 1 1 0; min-width: 0;
+    display: flex; align-items: center; gap: 6px;
+    overflow: hidden;
+  }
+  .header-leading .title {
+    flex: 1; min-width: 0;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold);
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .header-actions {
+    flex: 1 1 0;
+    min-width: min-content;
+    display: inline-flex; align-items: center; justify-content: flex-end;
+    gap: 2px;
+  }
+  .header-action-btn {
+    width: 28px; height: 28px;
+    border: none; background: transparent;
+    color: var(--text-secondary);
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .header-action-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .header-action-btn.is-primary { color: var(--accent-color); }
+
+  /* ══════════ 作用域切换（缩小版，胶囊形，移到 header 中间） ══════════ */
+  .scope-switch {
+    position: relative;
+    flex: 0 0 auto;
+    display: inline-grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    padding: 2px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
+  .scope-thumb {
+    position: absolute;
+    top: 2px; bottom: 2px; left: 2px;
+    width: calc(50% - 2px);
+    border-radius: 999px;
+    transition: transform .18s ease, background .18s ease, box-shadow .18s ease;
+    pointer-events: none;
+  }
+  .scope-option {
+    position: relative; z-index: 1;
+    height: 22px;
+    padding: 0 11px;
+    border: none; background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    line-height: 1;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color .18s ease;
+    white-space: nowrap;
+  }
+
+  /* ── 变体 A：淡色底 + 主题色字 + 主题色描边（推荐） ── */
+  .variant-a .scope-switch .scope-thumb {
+    background: color-mix(in srgb, var(--accent-color) 20%, var(--bg-primary));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent),
+                0 1px 3px rgba(0, 0, 0, .25);
+  }
+  .variant-a .scope-switch .scope-option.active { color: var(--accent-color); font-weight: var(--font-weight-semibold); }
+
+  /* ── 变体 B：实心主题色底 + 白字 ── */
+  .variant-b .scope-switch .scope-thumb {
+    background: var(--accent-color);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--accent-color) 45%, transparent);
+  }
+  .variant-b .scope-switch .scope-option.active { color: #fff; font-weight: var(--font-weight-semibold); }
+  /* 深色主题的 accent 是浅蓝，白字压不住（对比度不到 3:1），改深色字。 */
+  [data-theme="dark"] .variant-b .scope-switch .scope-option.active { color: var(--bg-primary); }
+
+  .scope-option:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: -2px;
+    border-radius: 999px;
+  }
+
+  /* ══════════ 列表占位 ══════════ */
+  .list-mock { padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .list-mock .li {
+    height: 34px; border-radius: 6px;
+    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    display: flex; align-items: center; padding: 0 10px;
+    font-size: var(--font-size-sm); color: var(--text-secondary);
+  }
+  .list-mock .li.active {
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+    color: var(--text-primary);
+  }
+
+  /* 旧样式（底部大号）仅用于对照，不在 header 里 */
+  .scope-switch-old {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin: 8px 10px 10px;
+    padding: 3px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  }
+  .scope-switch-old .scope-thumb {
+    top: 3px; bottom: 3px; left: 3px;
+    width: calc(50% - 3px);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, .12);
+  }
+  .scope-switch-old .scope-option { height: 28px; font-size: var(--font-size-sm); padding: 0 12px; }
+  .scope-switch-old .scope-option.active { color: var(--accent-color); }
+
+  .old-label { font-size: 12px; color: var(--text-muted); margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>会话列表作用域切换 → 移到 header 中间</h1>
+    <span class="spacer"></span>
+    <button id="themeBtn">切换浅色</button>
+  </div>
+  <p class="sub">原来在侧栏底部的「本项目 / 全局」切换搬到 header 中间（原会话数进度条的位置），进度条删掉；尺寸按当前样式缩小；选中态提高区分度。</p>
+
+  <h2>选中态方案（点下面的按钮切换）</h2>
+  <div class="variant-tabs" id="variantTabs">
+    <button data-variant="a" class="is-on">方案 A：淡色底 + 主题色字 + 描边（推荐）</button>
+    <button data-variant="b">方案 B：实心主题色底 + 白字</button>
+  </div>
+
+  <div class="row">
+    <!-- 280px 标准宽度 -->
+    <div class="sidebar variant-a" id="sb1" data-variant="a">
+      <div class="sidebar-header">
+        <div class="header-leading">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span class="title">会话</span>
+        </div>
+        <div class="scope-switch" role="tablist" aria-label="会话列表作用域">
+          <span class="scope-thumb" aria-hidden="true"></span>
+          <button type="button" role="tab" class="scope-option active" aria-selected="true">本项目</button>
+          <button type="button" role="tab" class="scope-option" aria-selected="false">全局</button>
+        </div>
+        <div class="header-actions">
+          <button class="header-action-btn is-primary" title="新建会话">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="header-action-btn" title="搜索">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button class="header-action-btn" title="收起侧栏">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="list-mock">
+        <div class="li active">帮我整理今天的待办</div>
+        <div class="li">工作流运行 · 代码评审</div>
+        <div class="li">数据库迁移方案讨论</div>
+        <div class="li">写一份周报</div>
+      </div>
+    </div>
+
+    <!-- 220px 窄宽度 -->
+    <div class="sidebar narrow variant-a" data-variant="a">
+      <div class="sidebar-header">
+        <div class="header-leading">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span class="title">会话</span>
+        </div>
+        <div class="scope-switch" role="tablist" aria-label="会话列表作用域">
+          <span class="scope-thumb" aria-hidden="true"></span>
+          <button type="button" role="tab" class="scope-option active" aria-selected="true">本项目</button>
+          <button type="button" role="tab" class="scope-option" aria-selected="false">全局</button>
+        </div>
+        <div class="header-actions">
+          <button class="header-action-btn is-primary" title="新建会话">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="header-action-btn" title="搜索">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button class="header-action-btn" title="收起侧栏">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="list-mock">
+        <div class="li active">帮我整理今天的待办</div>
+        <div class="li">工作流运行 · 代码评审</div>
+        <div class="li">数据库迁移方案讨论</div>
+      </div>
+    </div>
+  </div>
+  <p class="note">宽度：280px 与 220px 两档；点击「本项目 / 全局」可切换看滑动效果。</p>
+
+  <h2>对照：原来的样子（底部大号切换 + header 里的进度条）</h2>
+  <div class="row">
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <div class="header-leading">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span class="title">会话</span>
+        </div>
+        <span style="flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; min-width:42px; height:16px; border-radius:6px; background: color-mix(in srgb, var(--text-primary) 18%, transparent); font-size:10px; font-weight:600; color:#fff;">12/50</span>
+        <div class="header-actions">
+          <button class="header-action-btn is-primary" title="新建会话">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="header-action-btn" title="搜索">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button class="header-action-btn" title="收起侧栏">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="list-mock">
+        <div class="li active">帮我整理今天的待办</div>
+        <div class="li">工作流运行 · 代码评审</div>
+        <div class="li">数据库迁移方案讨论</div>
+        <div class="li">写一份周报</div>
+      </div>
+      <div class="scope-switch-old" role="tablist" aria-label="会话列表作用域">
+        <span class="scope-thumb" aria-hidden="true"></span>
+        <button type="button" role="tab" class="scope-option active" aria-selected="true">本项目</button>
+        <button type="button" role="tab" class="scope-option" aria-selected="false">全局</button>
+      </div>
+    </div>
+  </div>
+  <p class="old-label">黑色主题下，底部旧样式的选中白底几乎看不出区别。</p>
+</main>
+
+<script>
+  // 主题切换
+  const themeBtn = document.getElementById('themeBtn')
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    themeBtn.textContent = next === 'dark' ? '切换浅色' : '切换深色'
+  })
+
+  // 变体切换
+  const tabs = document.getElementById('variantTabs')
+  tabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-variant]')
+    if (!btn) return
+    const v = btn.dataset.variant
+    tabs.querySelectorAll('button').forEach(b => b.classList.toggle('is-on', b === btn))
+    document.querySelectorAll('.sidebar').forEach(sb => {
+      sb.classList.remove('variant-a', 'variant-b')
+      sb.classList.add('variant-' + v)
+    })
+  })
+
+  // 每个切换控件各自维护选中状态 + 滑块位置
+  document.querySelectorAll('.scope-switch, .scope-switch-old').forEach((sw) => {
+    const thumb = sw.querySelector('.scope-thumb')
+    const opts = [...sw.querySelectorAll('.scope-option')]
+    opts.forEach((opt, idx) => {
+      opt.addEventListener('click', () => {
+        opts.forEach((o, i) => {
+          o.classList.toggle('active', i === idx)
+          o.setAttribute('aria-selected', i === idx ? 'true' : 'false')
+        })
+        thumb.style.transform = idx === 1 ? 'translateX(100%)' : 'translateX(0)'
+      })
+    })
+  })
+</script>
+</body>
+</html>

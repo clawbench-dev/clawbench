@@ -92,6 +92,13 @@ export interface AgentRecord {
    * settings page configures exactly that model (issue #746).
    */
   defaultModelConfigOptions?: Record<string, string>
+  /**
+   * Per-model DEFAULT values among the agent's own config options (model id →
+   * configId → value). The session drawer's star button reads/writes the entry
+   * for the model that session runs; the settings page uses the flattened
+   * default-model view above.
+   */
+  preferredConfigOptions?: Record<string, Record<string, string>>
   acpCommand?: string
   acpAvailableModes?: Array<{ id: string; name: string }>
   transport?: string

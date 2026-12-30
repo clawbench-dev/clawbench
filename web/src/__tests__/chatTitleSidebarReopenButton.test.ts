@@ -18,7 +18,7 @@ describe('chat title bar session-sidebar re-open button', () => {
   /** Slice the `.chat-title-bar` block out of the template, bounded by the chat
    *  TabPanel that follows it, so the assertions cannot match anything else. */
   function titleBarBlock(src: string): string {
-    const open = src.indexOf('<div class="chat-title-bar">')
+    const open = src.indexOf('<div class="chat-title-bar"')
     expect(open, '.chat-title-bar must exist').toBeGreaterThan(-1)
     const close = src.indexOf('<TabPanel class="chat-tab-panel"', open)
     expect(close, '.chat-title-bar must be followed by the chat TabPanel').toBeGreaterThan(open)

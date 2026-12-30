@@ -195,6 +195,8 @@ describe('ShotQueue', () => {
     const q = new ShotQueue({
       // Resolves late, so the race is exercised without leaving a promise that
       // never settles (which the runner reports as a leak).
+      // Deliberate: the lateness IS the scenario under test (a slow send racing
+      // the queue's own timeout), so this sleep stays.
       send: () => new Promise<ShotSendResult>((resolve) => setTimeout(() => resolve({ ok: true }), 30)),
       onLost: () => undefined,
       sleep: async () => undefined,

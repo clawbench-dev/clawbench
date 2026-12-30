@@ -161,11 +161,9 @@ async function mountPanel() {
  * machine or waste time on an idle one.
  */
 async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
-  const start = Date.now()
-  while (!cond()) {
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out')
-    await new Promise(r => setTimeout(r, 20))
-  }
+  await vi.waitFor(() => {
+    expect(cond(), 'waitFor timed out').toBe(true)
+  }, { timeout: timeoutMs })
 }
 
 describe('UsageStatsPanel', () => {
@@ -367,8 +365,10 @@ describe('UsageStatsPanel', () => {
     expect(text).toContain('glm-4.6')
     expect(text).toContain('CodeBuddy')
     expect(text).toContain('5')
-    // Flush the debounced reload scheduled by setDims so no timer leaks.
-    await new Promise(r => setTimeout(r, 350))
+    // Wait out the debounced reload scheduled by setDims so no timer leaks.
+    await vi.waitFor(() => {
+      expect(mockApiGet).toHaveBeenCalled()
+    })
   })
 
   it('defaults to a single selected metric column (total)', () => {
@@ -399,10 +399,13 @@ describe('UsageStatsPanel', () => {
       ],
     }))
     const wrapper = await mountPanel()
-    await new Promise(r => setTimeout(r, 400))
+    // The chart type change schedules a debounced reload (300ms); wait for the
+    // chart to actually render rather than sleeping past the debounce.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.usage-chart-stub').length).toBeGreaterThan(0)
+    })
     const text = wrapper.text()
     expect(text).not.toContain('所选时间段内暂无用量数据')
-    expect(wrapper.findAll('.usage-chart-stub').length).toBeGreaterThan(0)
   })
 
   it('renders a scope selector and hides the project dim in project scope', async () => {
@@ -524,7 +527,12 @@ describe('UsageStatsPanel', () => {
 
     expect(metricTrigger.text()).toContain('总 Tokens +2')
 
-    await new Promise(r => setTimeout(r, 350)) // debounced reload
+    // Debounced reload (300ms): wait until a request carrying all three columns
+    // has been issued.
+    await vi.waitFor(() => {
+      const urls = mockApiGet.mock.calls.map(c => String(c[0]))
+      expect(urls.some(u => u.includes('metrics=total') && u.includes('metrics=input') && u.includes('metrics=output'))).toBe(true)
+    })
     const url = mockApiGet.mock.calls[mockApiGet.mock.calls.length - 1][0] as string
     const parsed = new URLSearchParams(url.split('?')[1])
     expect(parsed.getAll('metrics')).toEqual(['total', 'input', 'output'])
@@ -717,8 +725,10 @@ describe('UsageStatsPanel', () => {
     expect(cellTexts).toContain('2.5M')
     expect(cellTexts).toContain('800.0K')
     expect(cellTexts).toContain('3.3M')
-    // Flush the debounced reload scheduled by setMetrics so no timer leaks.
-    await new Promise(r => setTimeout(r, 350))
+    // Wait out the debounced reload scheduled by setMetrics so no timer leaks.
+    await vi.waitFor(() => {
+      expect(mockApiGet).toHaveBeenCalled()
+    })
   })
 
   describe('the stacked-overview breakpoint follows the UI scale', () => {

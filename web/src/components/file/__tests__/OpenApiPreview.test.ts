@@ -86,12 +86,14 @@ function mountPreview(props: Record<string, unknown> = {}) {
 }
 
 async function waitFor(pred: () => boolean, ms = 200): Promise<boolean> {
-  const start = Date.now()
-  while (Date.now() - start < ms) {
-    if (pred()) return true
-    await new Promise((r) => setTimeout(r, 5))
+  try {
+    await vi.waitFor(() => {
+      expect(pred()).toBe(true)
+    }, { timeout: ms })
+    return true
+  } catch {
+    return pred()
   }
-  return pred()
 }
 
 /** Fire a load on the current iframe and wait for the bridge to (re)attach. */
@@ -118,7 +120,8 @@ describe('OpenApiPreview quote bridge', () => {
     const wrapper = mountPreview()
     // Even after loads fire, no bridge may be created without chatQuote.
     await wrapper.find('iframe').trigger('load')
-    await new Promise((r) => setTimeout(r, 30))
+    // Let the post-load microtask loop settle, then assert nothing attached.
+    await new Promise<void>((r) => queueMicrotask(() => queueMicrotask(() => r())))
     expect(bridgeState.attach).not.toHaveBeenCalled()
     wrapper.unmount()
   })

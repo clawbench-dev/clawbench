@@ -62,7 +62,7 @@ function surface(): RecordingSurface {
 /** Let the queued uploads' microtasks run. */
 async function settle(): Promise<void> {
   for (let i = 0; i < 6; i++) await Promise.resolve()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
 }
 
 interface Upload {

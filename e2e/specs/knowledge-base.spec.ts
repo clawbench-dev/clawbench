@@ -230,15 +230,38 @@ test.describe('Knowledge base end to end', () => {
         await page.locator('.dlg-ok').click()
         await expect(sheet).toBeHidden({ timeout: 30000 })
 
+        // The import summary toast is the "import finished" signal: it is only
+        // shown once the folder walk and every file copy have completed. Wait
+        // for it before asserting the rows (it auto-dismisses after ~4s, so a
+        // tolerant wait that only records the text — the doc assertions below
+        // stay authoritative).
+        const importSummary = page.locator('.toast-text').filter({
+          hasText: /Added \d+ files|已加入 \d+ 个文件|\d+ added, \d+ skipped|加入 \d+ 个，跳过/,
+        }).first()
+        let summaryText = '(import summary toast not observed)'
+        try {
+          await expect(importSummary).toBeVisible({ timeout: 15000 })
+          summaryText = (await importSummary.textContent())?.trim() || summaryText
+        } catch {
+          // No summary toast captured; the row assertions below report the failure.
+        }
+
         // Both nested files landed; the image was skipped and the summary says so.
-        // TODO(flaky): one observed run imported only the top-level file (the
-        // nested one never appeared, and the list showed N-1 docs). The walk is
-        // synchronous and covered by TestImportDirectory_AddsSupportedFilesRecursively,
-        // so the suspicion is an environment hiccup, not a selector. If it
-        // recurs, capture the import summary toast first — its added/skipped
-        // counts say whether the server or the UI lost the file.
-        await expect(page.locator('.kb-doc').filter({ hasText: dirFileA })).toBeVisible({ timeout: 30000 })
-        await expect(page.locator('.kb-doc').filter({ hasText: dirFileB })).toBeVisible({ timeout: 30000 })
+        // On failure print the import summary (added/skipped counts) plus the
+        // rows the list actually shows — that says whether the server or the UI
+        // lost the nested file.
+        try {
+          await expect(page.locator('.kb-doc').filter({ hasText: dirFileA })).toBeVisible({ timeout: 30000 })
+          await expect(page.locator('.kb-doc').filter({ hasText: dirFileB })).toBeVisible({ timeout: 30000 })
+        } catch (err) {
+          const titles = await page.locator('.kb-doc').allTextContents().catch(() => [] as string[])
+          throw new Error(
+            `folder import: expected both ${dirFileA} and ${dirFileB} in the doc list.\n` +
+            `import summary: ${summaryText}\n` +
+            `docs listed: ${JSON.stringify(titles.map(t => t.trim()))}\n` +
+            `${(err as Error).message}`,
+          )
+        }
       })
 
       await test.step('reindex the collection and wait until it is searchable again', async () => {

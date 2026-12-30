@@ -109,7 +109,7 @@ describe('conversation share in the input action bar', () => {
 
   it('is NOT in the chat title bar (title bar keeps only rename)', () => {
     const app = readWebFile(APP)
-    const open = app.indexOf('<div class="chat-title-bar">')
+    const open = app.indexOf('<div class="chat-title-bar"')
     expect(open).toBeGreaterThan(-1)
     const close = app.indexOf('<TabPanel class="chat-tab-panel"', open)
     const titleBar = app.slice(open, close)

@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 /**
@@ -213,9 +214,10 @@ describe('installBrowserListeners', () => {
     expect(handlers).toHaveLength(1)
 
     handlers[0]('browser_command', { id: 'w1', name: 'snapshot' })
-    // handleCommand is async; let its promise chain run.
-    await new Promise((r) => setTimeout(r, 0))
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/result', expect.objectContaining({ id: 'w1' }))
+    // handleCommand is async — wait for the result POST instead of yielding once.
+    await vi.waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith('/api/browser/result', expect.objectContaining({ id: 'w1' }))
+    })
     uninstall()
   })
 
@@ -256,7 +258,7 @@ describe('installBrowserListeners', () => {
       return () => {}
     })
     handler!('session_update', { session_id: 's1' })
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     expect(apiPost).not.toHaveBeenCalled()
     uninstall()
   })
@@ -288,8 +290,7 @@ describe('installAndroidBrowserChannel', () => {
   it('does not claim when the native browser page is not open', async () => {
     const restore = installFakeNative(() => false)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
-    await new Promise((r) => setTimeout(r, 0))
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     try {
       expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
     } finally {
@@ -301,7 +302,12 @@ describe('installAndroidBrowserChannel', () => {
   it('claims on install when the native browser page is already alive', async () => {
     const restore = installFakeNative(() => true)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
-    await new Promise((r) => setTimeout(r, 0))
+    await vi.waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/api/browser/claim',
+        expect.objectContaining({ client_id: 'dev-1' }),
+      )
+    })
     try {
       expect(apiPost).toHaveBeenCalledWith(
         '/api/browser/claim',
@@ -320,25 +326,27 @@ describe('installAndroidBrowserChannel', () => {
     vi.stubGlobal('fetch', fetchSpy)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
     try {
-      await new Promise((r) => setTimeout(r, 0))
+      await flushPromises()
       apiPost.mockClear()
 
       // 浏览器页打开：原生推 browser_page_state
       open = true
       window.dispatchEvent(new CustomEvent('browser_page_state', { detail: { open: true } }))
-      await new Promise((r) => setTimeout(r, 0))
-      expect(apiPost).toHaveBeenCalledWith(
-        '/api/browser/claim',
-        expect.objectContaining({ client_id: 'dev-1' }),
-      )
+      await vi.waitFor(() => {
+        expect(apiPost).toHaveBeenCalledWith(
+          '/api/browser/claim',
+          expect.objectContaining({ client_id: 'dev-1' }),
+        )
+      })
 
       // 浏览器页关掉：必须释放认领，否则 AI 选中这台设备要白等一次「请开页签」
       open = false
       apiPost.mockClear()
       window.dispatchEvent(new CustomEvent('browser_page_state', { detail: { open: false } }))
-      await new Promise((r) => setTimeout(r, 0))
+      await vi.waitFor(() => {
+        expect(useBrowserPanel().claimed.value).toBe(false)
+      })
       expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
-      expect(useBrowserPanel().claimed.value).toBe(false)
       const releaseCall = fetchSpy.mock.calls.find((c) => c[0] === '/api/browser/release')
       expect(releaseCall).toBeDefined()
     } finally {
@@ -355,16 +363,21 @@ describe('installAndroidBrowserChannel', () => {
     // 「没有在线的客户端」）。
     const restore = installFakeNative(() => true)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
-    await new Promise((r) => setTimeout(r, 0))
-    await new Promise((r) => setTimeout(r, 0))
-    apiPost.mockClear()
-    try {
-      window.dispatchEvent(new Event('clawbench-reconnect'))
-      await new Promise((r) => setTimeout(r, 0))
+    await vi.waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith(
         '/api/browser/claim',
         expect.objectContaining({ client_id: 'dev-1' }),
       )
+    })
+    apiPost.mockClear()
+    try {
+      window.dispatchEvent(new Event('clawbench-reconnect'))
+      await vi.waitFor(() => {
+        expect(apiPost).toHaveBeenCalledWith(
+          '/api/browser/claim',
+          expect.objectContaining({ client_id: 'dev-1' }),
+        )
+      })
     } finally {
       uninstall()
       restore()
@@ -375,11 +388,11 @@ describe('installAndroidBrowserChannel', () => {
     // 无条件补会把一台根本没开页签的设备塞进可用名单，AI 选中它要白等一次。
     const restore = installFakeNative(() => false)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
-    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
     apiPost.mockClear()
     try {
       window.dispatchEvent(new Event('clawbench-reconnect'))
-      await new Promise((r) => setTimeout(r, 0))
+      await flushPromises()
       expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
     } finally {
       uninstall()
@@ -630,11 +643,15 @@ describe('a command arriving right after the tab is woken up', () => {
     })
     handlers[0]('browser_command', { id: 'w2', name: 'snapshot' })
     // 网页视图在命令到达之后才挂上来（下一轮渲染）。
+    // The registration is deferred by one macrotask on purpose (the command
+    // arrives BEFORE the <webview> ref callback); wait for the result POST
+    // rather than sleeping past the panel's readiness poll.
     setTimeout(() => registerWebview(fakeWebview()), 20)
-    await new Promise((r) => setTimeout(r, 120))
-    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')
-    expect(sent).toBeDefined()
-    expect((sent![1] as { ok: boolean }).ok).toBe(true)
+    await vi.waitFor(() => {
+      const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')
+      expect(sent).toBeDefined()
+      expect((sent![1] as { ok: boolean }).ok).toBe(true)
+    }, { timeout: 5000 })
     uninstall()
   })
 })

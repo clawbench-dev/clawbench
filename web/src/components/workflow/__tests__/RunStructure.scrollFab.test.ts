@@ -125,9 +125,17 @@ describe('RunStructure scroll FAB', () => {
     await wrapper.find('[data-action="workflow-scroll-top"]').trigger('click')
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' })
 
-    // 滚动停下后程序滚动标记放开（SCROLL_STOP_MS 之后）
-    await wrapper.find('.wf-structure').trigger('scroll')
-    await new Promise((r) => setTimeout(r, 320))
+    // 滚动停下后程序滚动标记放开（SCROLL_STOP_MS 之后）。用假时钟精确跨过
+    // 250ms 的停止窗口，不真实睡 320ms（假时钟要在触发 scroll 之前装好，
+    // 否则滚动停止计时器按真实时钟排程）。
+    vi.useFakeTimers()
+    try {
+      await wrapper.find('.wf-structure').trigger('scroll')
+      vi.advanceTimersByTime(320)
+    } finally {
+      vi.useRealTimers()
+    }
+    await nextTick()
 
     geo.scrollTop = 1030
     await wrapper.find('.wf-structure').trigger('scroll')

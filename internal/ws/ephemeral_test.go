@@ -47,7 +47,7 @@ func TestManager_BroadcastEphemeral_DeliversWithoutBuffering(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	time.Sleep(150 * time.Millisecond)
+	waitWriterStarted(t, m, "ephemeral-client")
 
 	m.BroadcastEphemeral(ServerMessage{
 		Type:  MessageTypeEvent,

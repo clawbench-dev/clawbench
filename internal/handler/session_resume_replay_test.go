@@ -84,8 +84,9 @@ func TestServeACPLoadSession_ReplayWriteFail(t *testing.T) {
 	ServeACPLoadSession(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// The replay goroutine sleeps ~500ms before persisting; give it time to run.
-	time.Sleep(1200 * time.Millisecond)
+	// The replay goroutine sleeps ~500ms before persisting, then writes. Wait
+	// for it to finish (replayInFlight) instead of guessing a duration.
+	waitReplayIdle(t)
 }
 
 // TestServeACPLoadSession_BroadcastsDerivedTitle covers the "restored session
@@ -186,6 +187,7 @@ func TestServeACPLoadSession_ReplayToolCallPersistFail(t *testing.T) {
 	ServeACPLoadSession(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// The replay goroutine sleeps ~500ms before persisting; give it time to run.
-	time.Sleep(1200 * time.Millisecond)
+	// The replay goroutine sleeps ~500ms before persisting, then writes. Wait
+	// for it to finish (replayInFlight) instead of guessing a duration.
+	waitReplayIdle(t)
 }

@@ -69,10 +69,11 @@ describe('createSingleTabGuard', () => {
     expect(await b.acquire()).toBe(false)
 
     // The owner reloads/closes → releases → the waiting tab may now take over.
+    // Wait for b to actually observe the release (its callback is the
+    // observable signal) rather than sleeping for the broadcast to land.
+    const sawRelease = settlesWithin(cb => b.whenOwnerReleases(cb), 300)
     a.release()
-
-    // release() is broadcast asynchronously; give it a tick to land.
-    await new Promise(r => setTimeout(r, 60))
+    await expect(sawRelease).resolves.toBe(true)
     const c = makeGuard('tab-c')
     expect(await c.acquire()).toBe(true)
   })
@@ -95,11 +96,12 @@ describe('createSingleTabGuard', () => {
     const b = makeGuard('tab-b')
     expect(await b.acquire()).toBe(false)
 
-    // Owner goes away.
+    // Owner goes away. Wait until b has observed the release, then re-acquire
+    // (simulating pageshow) → must now win.
+    const sawRelease = settlesWithin(cb => b.whenOwnerReleases(cb), 300)
     a.release()
-    await new Promise(r => setTimeout(r, 80))
+    await expect(sawRelease).resolves.toBe(true)
 
-    // b re-acquires (simulating pageshow) → must now win.
     expect(await b.acquire()).toBe(true)
   })
 
@@ -168,7 +170,9 @@ describe('createSingleTabGuard', () => {
     expect(b.__channelForTesting()).toBeNull()
 
     a.release()
-    await new Promise(r => setTimeout(r, 60))
+    // Deliberate zero-delay yield: this asserts the ABSENCE of a callback after
+    // the channel is closed, so there is no observable condition to wait on.
+    await new Promise(r => setTimeout(r, 0))
     expect(cb).not.toHaveBeenCalled()
   })
 
@@ -370,8 +374,12 @@ describe('createSingleTabGuard — Web Locks tier', () => {
     expect(await b.acquire()).toBe(false)
 
     fake.crash('clawbench-single-tab-v1')
-    // Let the queued watch grant and the release latch settle.
-    await new Promise(r => setTimeout(r, 30))
+    // Wait until the release latch has been set (observed through a probe
+    // callback), then register a fresh callback — the latched release must
+    // still fire it.
+    const probe = vi.fn()
+    b.whenOwnerReleases(probe)
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled())
 
     const seen = settlesWithin(cb => b.whenOwnerReleases(cb), 100)
     await expect(seen).resolves.toBe(true)

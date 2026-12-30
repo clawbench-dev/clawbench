@@ -193,6 +193,7 @@ const previewLimit = 10
 const props = defineProps({
   open: Boolean,
   sessionId: { type: String, default: '' },
+  projectPath: { type: String, default: '' },
 })
 
 defineEmits(['close'])
@@ -319,7 +320,8 @@ async function loadStatus() {
   hasPassword.value = false
   expiresAt.value = ''
   try {
-    const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}`)
+    const pq = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}${pq}`)
     if (!resp.ok) throw new Error(resp.statusText)
     const data = await resp.json()
     messages.value = Array.isArray(data.messages) ? data.messages : []
@@ -367,7 +369,8 @@ async function createLink() {
   if (ttlRaw !== '') body.ttlDays = Number(ttlRaw)
   creating.value = true
   try {
-    const resp = await fetch('/api/share/session', {
+    const pq = props.projectPath ? `?project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const resp = await fetch(`/api/share/session${pq}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -410,7 +413,8 @@ async function revokeLink() {
   if (!confirmed) return
   errorMsg.value = ''
   try {
-    const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}`, { method: 'DELETE' })
+    const pq = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}${pq}`, { method: 'DELETE' })
     if (!resp.ok) throw new Error(resp.statusText)
     linkUrl.value = ''
     password.value = ''

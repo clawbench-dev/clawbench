@@ -1074,7 +1074,8 @@ func TestOnChatBotMessage_FileWithNoStickyTargetAsksForSession(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Give the (should-be-absent) goroutine a chance to run.
+	// Give the (should-be-absent) goroutine a chance to run. Intentional
+	// negative-observation window: no positive signal exists for "nothing ran".
 	time.Sleep(100 * time.Millisecond)
 	if *gotCode != "" {
 		t.Errorf("must not download without a target session, got code %q", *gotCode)

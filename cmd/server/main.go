@@ -66,6 +66,7 @@ import (
 	"clawbench/internal/push/wechat"
 	"clawbench/internal/rag"
 	"clawbench/internal/secretrequest"
+	"clawbench/internal/selfimprove"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/speech"
@@ -1981,6 +1982,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		return t, nil
 	})
+	// 确认弹窗里要写清删的是哪条记忆（「记忆「主题」」）。
+	confirm.SetMemorySubjectLookup(selfimprove.FindMemorySubject)
 	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。
 	confirm.SetKBCollectionLookup(func(id int64) (string, bool) {
 		c, err := kb.GetCollection(id)

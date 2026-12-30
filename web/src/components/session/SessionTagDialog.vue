@@ -1,120 +1,146 @@
 <template>
-  <ModalDialog :open="open" :title="t('sessionTags.title')" :z-index="2600" @close="close">
-    <div class="session-tags-dialog">
+  <!-- BottomSheet: on a phone it is a bottom drawer, on a wide screen the same
+       content renders as a centred card — one implementation for both shells. -->
+  <BottomSheet :open="open" auto @close="close">
+    <template #header>
+      <span class="bs-header-title">{{ t('sessionTags.title') }}</span>
+      <div v-if="sessionTitle" class="bs-header-description st-header-sub">{{ sessionTitle }}</div>
+    </template>
+
+    <div class="st-body">
       <!-- Failures must be visible: a silent catch leaves the user staring at an
-           unchanged dialog with no way to tell a failed save from a no-op. -->
+           unchanged list with no way to tell a failed save from a no-op. -->
       <div v-if="errorMsg" class="st-error">{{ errorMsg }}</div>
-      <!-- Existing candidates: global tags + this project's tags -->
-      <div class="st-section-label">{{ t('sessionTags.existingLabel') }}</div>
-      <PanelSkeleton v-if="loading" class="st-skeleton" variant="text" :rows="3" :label="t('common.loading')" />
-      <div v-else-if="candidates.length === 0" class="st-empty">{{ t('sessionTags.emptyCandidates') }}</div>
-      <div v-else class="st-candidate-list">
-        <div
-          v-for="tag in candidates"
-          :key="tag.name"
-          class="st-candidate"
-          :class="{ selected: isSelected(tag.name), pending: tag.pending }"
-        >
-          <!-- The chip itself is the toggle. It replaced a checkbox + label pair:
-               the checkbox duplicated what the chip already said, and the filled
-               style below states the selection on its own. -->
+
+      <!-- Create a new tag: sits at the top of the list. The scope picker only
+           appears once a name is being typed — it has nothing to say before. -->
+      <div class="st-add" :class="{ typing: newTagName.trim().length > 0 }">
+        <div class="st-add-field">
+          <Plus :size="14" class="st-add-plus" aria-hidden="true" />
+          <input
+            v-model="newTagName"
+            class="form-input st-input"
+            type="text"
+            maxlength="32"
+            :placeholder="t('sessionTags.addPlaceholder')"
+            :aria-label="t('sessionTags.addPlaceholder')"
+            @keydown.enter.prevent="addNewTag"
+          />
+          <!-- 回车也能建，但手机上回车键不在手边（还要先收起键盘），
+               所以右边给一个明确的按钮。没打字时禁用。 -->
           <button
+            class="fbtn fbtn-primary st-add-btn"
             type="button"
-            class="st-chip"
-            :class="{ active: isSelected(tag.name) }"
-            :style="chipStyle(tag.name)"
-            :aria-pressed="isSelected(tag.name)"
-            :title="tag.name"
-            @click="toggleTag(tag.name)"
-          >
-            <!-- 全局级标签带一枚作用域胶囊（和工作流同一个组件）；项目级是默认，
-                 不加标记。 -->
-            <ScopeBadge
-              v-if="tag.scope === 'global'"
-              class="st-chip-scope"
-              scope="global"
-              :hint="t('sessionTags.globalHint')"
-            />
-            <span class="st-chip-name">{{ tag.name }}</span>
-          </button>
-          <!-- Deleting removes the label from every session; confirm first.
-               A SIBLING of the chip, not a child: a <button> inside a <button> is
-               invalid HTML and the parser would break the nesting. It is
-               positioned over the chip's right edge so the two never fight for
-               width, and stays permanently visible rather than appearing on
-               hover — a hover-only control is undiscoverable and does not exist
-               on touch at all. -->
-          <button
-            class="st-delete-btn"
-            type="button"
-            :title="t('sessionTags.deleteTag')"
-            :aria-label="t('sessionTags.deleteTag')"
-            @click.stop="requestDelete(tag)"
-          >
-            <Trash2 :size="12" />
-          </button>
+            data-action="tag-add"
+            :disabled="!newTagName.trim()"
+            @click="addNewTag"
+          >{{ t('common.create') }}</button>
+        </div>
+        <div v-if="newTagName.trim().length > 0" class="st-add-opts">
+          <div class="seg" role="group" :aria-label="t('sessionTags.scopeLabel')">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: newTagScope === 'project' }"
+              data-role="tag-scope-project"
+              @click="newTagScope = 'project'"
+            >{{ t('common.scopeProject') }}</button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: newTagScope === 'global' }"
+              data-role="tag-scope-global"
+              @click="newTagScope = 'global'"
+            >{{ t('common.scopeGlobal') }}</button>
+          </div>
+          <span class="st-add-hint">{{ newTagScope === 'global' ? t('common.scopeGlobalHint') : t('common.scopeProjectHint') }}</span>
         </div>
       </div>
 
-      <!-- Create a new tag -->
-      <div class="st-section-label">{{ t('sessionTags.addLabel') }}</div>
-      <div class="st-add-row">
-        <input
-          v-model="newTagName"
-          class="form-input st-input"
-          type="text"
-          maxlength="32"
-          :placeholder="t('sessionTags.addPlaceholder')"
-          @keydown.enter.prevent="addNewTag"
-        />
-        <ScopeBadge
-          class="st-scope-toggle"
-          data-role="tag-scope-toggle"
-          :scope="newTagScope === 'global' ? 'global' : 'project'"
-          :hint="newTagScope === 'global' ? t('sessionTags.globalHint') : t('sessionTags.projectHint')"
-          interactive
-          @click="newTagScope = newTagScope === 'global' ? 'project' : 'global'"
-        />
-        <button class="st-add-btn" type="button" :disabled="!canAdd" @click="addNewTag">
-          <Plus :size="14" />
-          {{ t('common.create') }}
-        </button>
+      <PanelSkeleton v-if="loading" class="st-skeleton" variant="text" :rows="3" :label="t('common.loading')" />
+      <div v-else-if="candidates.length === 0" class="st-empty">{{ t('sessionTags.emptyCandidates') }}</div>
+      <div v-else class="st-list">
+        <template v-for="tag in candidates" :key="tag.name">
+          <!-- Deleting a tag definition affects every session, so it confirms
+               in place on its own row instead of opening a second dialog. -->
+          <div v-if="confirmingName === tag.name" class="st-confirm">
+            <span class="st-confirm-text">{{ t('sessionTags.deleteConfirm', { name: tag.name }) }}</span>
+            <button class="fbtn" type="button" data-action="tag-delete-cancel" @click="confirmingName = ''">{{ t('common.cancel') }}</button>
+            <button class="fbtn fbtn-danger" type="button" data-action="tag-delete-confirm" @click="confirmDelete(tag)">{{ t('common.delete') }}</button>
+          </div>
+          <div
+            v-else
+            class="st-row"
+            :class="{ selected: isSelected(tag.name), pending: tag.pending }"
+          >
+            <!-- The whole row is the toggle. The delete button is a SIBLING of
+                 this button, never a child: nested <button> is invalid HTML. -->
+            <button
+              type="button"
+              class="st-row-main"
+              role="checkbox"
+              :aria-checked="isSelected(tag.name)"
+              :data-tag="tag.name"
+              @click="toggleTag(tag.name)"
+            >
+              <span class="st-check" aria-hidden="true"><Check :size="12" /></span>
+              <span class="st-name">{{ tag.name }}</span>
+              <ScopeBadge
+                v-if="tag.scope === 'global'"
+                class="st-scope"
+                scope="global"
+                :hint="t('sessionTags.globalHint')"
+              />
+              <span v-if="tag.count > 0" class="st-count">{{ t('sessionTags.sessionCount', tag.count, { named: { count: tag.count } }) }}</span>
+            </button>
+            <button
+              class="st-del"
+              type="button"
+              :title="t('sessionTags.deleteTag')"
+              :aria-label="t('sessionTags.deleteTag')"
+              :data-tag="tag.name"
+              @click="askDelete(tag)"
+            >
+              <Trash2 :size="14" />
+            </button>
+          </div>
+        </template>
       </div>
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" @click="close">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" type="button" :disabled="saving" @click="save">
-        {{ t('common.confirm') }}
-      </button>
+      <span class="st-foot-status" data-role="tag-save-status">
+        {{ savedFlash ? t('sessionTags.saved') : t('sessionTags.selectedCount', { count: selected.length }) }}
+      </span>
+      <button class="fbtn fbtn-primary" type="button" data-action="tag-done" @click="close">{{ t('common.done') }}</button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, Trash2 } from 'lucide-vue-next'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import { Check, Plus, Trash2 } from 'lucide-vue-next'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import '@/assets/form-controls.css'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
-import { useDialog } from '@/composables/useDialog.ts'
 import { apiGet, apiDelete, apiPatch } from '@/utils/api.ts'
-import { tagAccent, readableTextOn } from '@/utils/tagColor.ts'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app.ts'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
   sessionId: { type: String, default: '' },
+  projectPath: { type: String, default: '' },
   initialTags: { type: Array, default: () => [] },
+  /** The conversation being tagged, shown under the title. */
+  sessionTitle: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close'])
 
 const { t } = useI18n()
-const dialog = useDialog()
 
 const candidates = ref([])      // selectable registry entries
 const selected = ref([])        // names currently attached to the session
@@ -123,35 +149,16 @@ const saving = ref(false)
 const errorMsg = ref('')
 const newTagName = ref('')
 const newTagScope = ref('project')
+const confirmingName = ref('')  // the row showing its inline delete confirmation
+const savedFlash = ref(false)
 
-/**
- * Inline style for a chip: the per-theme accent, plus — when the chip is filled
- * (selected) — the label colour that stays readable on that fill.
- *
- * The fill colour is the tag's own accent, so the label must be chosen per tag.
- * `readableTextOn` picks the better of black/white by WCAG luminance, which is
- * what the hardcoded per-theme rule in SessionTagFilterBar cannot do: several
- * palette entries are dark enough that white looks right but scores below
- * 4.5:1. Tag accents come from TAG_PALETTE as literal hex, so this needs no
- * getComputedStyle / theme watcher — the light and dark variants are handed to
- * CSS and it picks one via [data-theme-base], the same way the border colour
- * already worked.
- */
-function chipStyle(name) {
-  const { light, dark } = tagAccent(name)
-  return {
-    '--tag-accent-light': light,
-    '--tag-accent-dark': dark,
-    '--st-chip-text-light': readableTextOn(light),
-    '--st-chip-text-dark': readableTextOn(dark),
-  }
-}
+let savedTimer = null
 
 /**
  * Normalize a tag name the same way the backend does (`strings.Fields` + join,
  * lowercased): trim, collapse whitespace runs, and lowercase. Without this a
  * name typed as "Needs  review" would render that way in the dialog but come
- * back as "needs review" after saving, i.e. the chip would silently change.
+ * back as "needs review" after saving, i.e. the row would silently change.
  * Lowercasing matters because the backend treats tag identity as
  * case-insensitive, so "Bug" and "bug" are the SAME tag.
  */
@@ -159,18 +166,8 @@ function normalizeTagName(raw) {
   return String(raw ?? '').trim().split(/\s+/).filter(Boolean).join(' ').toLowerCase()
 }
 
-const canAdd = computed(() => normalizeTagName(newTagName.value).length > 0)
-
 function isSelected(name) {
   return selected.value.includes(name)
-}
-
-function toggleTag(name) {
-  if (isSelected(name)) {
-    selected.value = selected.value.filter(n => n !== name)
-  } else {
-    selected.value = [...selected.value, name]
-  }
 }
 
 /**
@@ -183,48 +180,95 @@ function scopeFor(name) {
   return newTagScope.value
 }
 
+// ── Saving ────────────────────────────────────────────────────────────────────
+//
+// Every change is persisted immediately — there is no 确定 button to press.
+// Rapid clicks must not race: one PATCH at a time, and anything that changed
+// while it was in flight triggers exactly one more with the latest selection.
+let saveInFlight = false
+let saveDirty = false
+
+async function persist() {
+  if (!props.sessionId) return
+  if (saveInFlight) { saveDirty = true; return }
+  saveInFlight = true
+  saving.value = true
+  try {
+    do {
+      saveDirty = false
+      const tags = selected.value.map(name => ({ name, scope: scopeFor(name) }))
+      const projectQuery = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
+      await apiPatch(
+        `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}${projectQuery}`,
+        { tags }
+      )
+      // Anything just created now exists server-side, so it is no longer a
+      // local-only ("pending") row and can be deleted through the server.
+      candidates.value = candidates.value.map(c => (c.pending ? { ...c, pending: false } : c))
+      errorMsg.value = ''
+      store.state.sessionListVersion++
+      flashSaved()
+    } while (saveDirty)
+  } catch (err) {
+    appLog.e('SessionTagDialog', 'Failed to save tags:', err)
+    errorMsg.value = t('sessionTags.saveFailed')
+  } finally {
+    saveInFlight = false
+    saving.value = false
+  }
+}
+
+function flashSaved() {
+  savedFlash.value = true
+  clearTimeout(savedTimer)
+  savedTimer = setTimeout(() => { savedFlash.value = false }, 1600)
+}
+
+function toggleTag(name) {
+  if (isSelected(name)) {
+    selected.value = selected.value.filter(n => n !== name)
+  } else {
+    selected.value = [...selected.value, name]
+  }
+  persist()
+}
+
 function addNewTag() {
   const name = normalizeTagName(newTagName.value)
   if (!name) return
   // Adding a name that already exists in the candidate list must not create a
-  // duplicate chip — just select it.
+  // duplicate row — just select it.
   if (!candidates.value.some(c => c.name === name)) {
-    // `pending: true` marks a tag that exists only in this dialog. It has no
-    // server-side definition yet, which requestDelete relies on: asking the
-    // server to delete it would fail and the row would appear undeletable.
+    // `pending: true` marks a tag that has no server-side definition yet.
     candidates.value = [...candidates.value, { name, scope: newTagScope.value, count: 0, pending: true }]
   }
   if (!isSelected(name)) selected.value = [...selected.value, name]
   newTagName.value = ''
+  persist()
+}
+
+// ── Deleting a tag definition ────────────────────────────────────────────────
+
+function askDelete(tag) {
+  confirmingName.value = tag.name
 }
 
 /**
- * Removes a tag from this dialog.
- *
- * For a tag that already exists server-side this deletes the DEFINITION (from
- * every session), which is why it confirms first and sends the scope the user
- * saw — when the same name exists globally and as a project tag, omitting the
- * scope could destroy a global label shared by every project.
- *
- * A tag created in this dialog but not yet saved has no server-side definition,
- * so there is nothing to delete: the request would fail and the row would look
- * undeletable. Dropping it locally is exactly "undo the creation", and it needs
- * no confirmation since nothing outside this dialog is affected.
+ * Deletes the tag DEFINITION (from every session). A tag created in this
+ * dialog whose save has not landed yet has no server-side definition, so it is
+ * simply dropped locally.
  */
-async function requestDelete(tag) {
+async function confirmDelete(tag) {
+  confirmingName.value = ''
   if (tag.pending) {
     candidates.value = candidates.value.filter(c => c.name !== tag.name)
     selected.value = selected.value.filter(n => n !== tag.name)
     return
   }
-  const confirmed = await dialog.confirm(
-    t('sessionTags.deleteConfirm', { name: tag.name }),
-    { confirmText: t('common.delete'), cancelText: t('common.cancel') }
-  )
-  if (!confirmed) return
   errorMsg.value = ''
   try {
-    const query = `name=${encodeURIComponent(tag.name)}&scope=${encodeURIComponent(tag.scope || 'project')}`
+    const projectQuery = props.projectPath ? `&project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const query = `name=${encodeURIComponent(tag.name)}&scope=${encodeURIComponent(tag.scope || 'project')}${projectQuery}`
     await apiDelete(`/api/ai/session/tags?${query}`)
     candidates.value = candidates.value.filter(c => c.name !== tag.name)
     selected.value = selected.value.filter(n => n !== tag.name)
@@ -236,20 +280,23 @@ async function requestDelete(tag) {
   }
 }
 
+// ── Loading ───────────────────────────────────────────────────────────────────
+
 async function load() {
   if (!props.sessionId) return
   loading.value = true
   errorMsg.value = ''
   try {
-    const res = await apiGet(`/api/ai/session/tags`)
+    const tagsQuery = props.projectPath ? `?project_path=${encodeURIComponent(props.projectPath)}` : ''
+    const res = await apiGet(`/api/ai/session/tags${tagsQuery}`)
     candidates.value = res?.tags || []
     // Seed the selection from the session list's already-loaded copy so the
-    // dialog opens instantly; the save is authoritative either way.
+    // sheet opens instantly; the save is authoritative either way.
     selected.value = [...(props.initialTags || [])]
   } catch (err) {
     appLog.e('SessionTagDialog', 'Failed to load tags:', err)
     candidates.value = []
-    // Without this the dialog renders "no tags yet" while the session's real
+    // Without this the sheet renders "no tags yet" while the session's real
     // tags are still selected but invisible — the user would think the session
     // has no tags at all.
     errorMsg.value = t('sessionTags.loadFailed')
@@ -258,290 +305,266 @@ async function load() {
   }
 }
 
-async function save() {
-  if (!props.sessionId) return
-  saving.value = true
-  errorMsg.value = ''
-  try {
-    // A name typed into the input but not yet committed with the 创建 button
-    // must not be silently dropped: the user filled the field and pressed
-    // 确定, so saving without it looks like the tag was lost. Fold it into the
-    // payload (and mark it selected) before sending.
-    const pending = normalizeTagName(newTagName.value)
-    const names = pending && !selected.value.includes(pending)
-      ? [...selected.value, pending]
-      : selected.value
-    const tags = names.map(name => ({ name, scope: scopeFor(name) }))
-    await apiPatch(
-      `/api/ai/session/update?session_id=${encodeURIComponent(props.sessionId)}`,
-      { tags }
-    )
-    store.state.sessionListVersion++
-    emit('close')
-  } catch (err) {
-    appLog.e('SessionTagDialog', 'Failed to save tags:', err)
-    // Keep the dialog open with the user's edits intact so a retry is possible;
-    // the error row is what tells them the first attempt did not stick.
-    errorMsg.value = t('sessionTags.saveFailed')
-  } finally {
-    saving.value = false
-  }
-}
-
 function close() {
   emit('close')
 }
 
-// Reset transient input and (re)load candidates each time the dialog opens.
+// Reset transient input and (re)load candidates each time the sheet opens.
 //
 // `immediate` matters: the parent may mount this component with `open` already
-// true (or keep it mounted and flip the flag), and without it a dialog that is
+// true (or keep it mounted and flip the flag), and without it a sheet that is
 // open at mount time would render an empty candidate list forever.
 watch(() => props.open, (open) => {
   if (!open) return
   newTagName.value = ''
   newTagScope.value = 'project'
+  confirmingName.value = ''
+  errorMsg.value = ''
   selected.value = [...props.initialTags]
   load()
 }, { immediate: true })
+
+onBeforeUnmount(() => clearTimeout(savedTimer))
 </script>
 
 <style scoped>
-/* The shared .modal-body is padding-free by design (modal-card.css) — it only
-   provides the scroll container, so every dialog must inset its own content or
-   it renders flush against the card edge. Matches the convention used by the
-   other dialogs (e.g. .jump-dialog-body). */
-.session-tags-dialog {
+/* .bs-body has no padding of its own (modal-card.css) — every consumer insets
+   its content. Left/right 8dp + the row's own 8dp lines the tag names up with
+   the header title at 16dp. */
+.st-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-6) var(--space-7);
+  gap: calc(3 * var(--dp));
+  padding: 0 var(--space-4) var(--space-4);
 }
 
-.st-section-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
-  margin-top: var(--space-2);
+.st-header-sub {
+  min-width: 0;
 }
 
-.st-empty {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  padding: var(--space-3) 0;
-}
-
-/* Placeholder for the candidate chips: a couple of short text runs, since the
-   list is a wrapping chip row rather than full-width lines. */
-.st-skeleton {
-  padding: var(--space-3) 0;
-}
-
-/* Same visual language as the other dialogs' error rows
-   (e.g. .copy-agent-dialog__error). */
 .st-error {
   font-size: var(--font-size-md);
   color: #e74c3c;
   padding: var(--space-4) var(--space-6);
   background: rgba(231, 76, 60, 0.1);
   border-radius: var(--radius-sm);
+  margin-top: var(--space-4);
 }
 
-/* Chips flow at their natural width and wrap onto the next line when the row
-   fills up. An even-width grid (minmax(120px, 1fr)) was tried first and
-   rejected: it stretched short tags like "bug" out to a fixed 120px, so every
-   chip was mostly empty padding and the row read as a table of boxes rather
-   than a cluster of labels. Sizing to content keeps the pill shape proportional
-   to its text, which is what the filter bar does too. */
-.st-candidate-list {
+/* ── New tag ── */
+.st-add {
+  padding: var(--space-4) 0 var(--space-3);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  max-height: calc(220 * var(--dp));
-  overflow-y: auto;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
-/* The cell shrink-wraps its chip (inline-flex, so it takes the chip's width
-   rather than a column's) and is a positioning context for the overlaid delete
-   button. It carries no surface of its own: with the chip stating the selection
-   by fill, a tinted cell would be a second, differently-shaped block around it.
-   max-width:100% keeps an over-long name from pushing the chip past the row —
-   the name span ellipsises instead. */
-.st-candidate {
+.st-add-field {
   position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  min-width: 0;
-}
-
-/* The chip is the toggle. A <button> so it is keyboard-reachable and announces
-   pressed state; the checkbox it replaced provided both for free. */
-.st-chip {
-  --tag-accent: var(--tag-accent-light);
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  /* No flex-grow: the chip is only as wide as its label needs, so the cell that
-     shrink-wraps it ends up content-sized too. */
-  min-width: 0;
-  /* Room for the overlaid delete button, which is permanently visible and sits
-     at right:3px with an 18px width — i.e. its left edge is 21px in from the
-     chip's right border. Absolute offsets are measured from the padding box, so
-     padding-right must clear 21px or a long tag name ellipsises underneath the
-     icon. --space-8 (20px) is a pixel short, hence the +4px of slack. */
-  padding: calc(4 * var(--dp)) calc(var(--space-8) + calc(4 * var(--dp))) calc(4 * var(--dp)) var(--space-3);
-  /* Reset UA button chrome: without an explicit border and background the
-     browser paints its own. */
-  border: 1px solid color-mix(in srgb, var(--tag-accent) 30%, transparent);
-  border-radius: calc(999 * var(--dp));
-  background: color-mix(in srgb, var(--tag-accent) 12%, transparent);
-  color: var(--tag-accent);
-  font-size: var(--font-size-xs);
-  font-family: inherit;
-  line-height: calc(16 * var(--dp));
-  cursor: pointer;
-  transition: background var(--duration-fast, 120ms) ease, color var(--duration-fast, 120ms) ease;
+  gap: var(--space-3);
 }
 
-/* Selected = filled with the tag's own accent, matching the filter bar's active
-   chip so the same tag looks the same in both places.
- *
- * The label colour is resolved per theme from --st-chip-text-{light,dark}, set
- * inline by chipStyle() via readableTextOn. A hardcoded #fff would sit as low as
- * 1.67:1 on the light-theme palette entries (see tagColor.ts). */
-.st-chip.active {
-  background: var(--tag-accent);
-  border-color: var(--tag-accent);
-  color: var(--st-chip-text-light);
-}
-
-[data-theme-base="dark"] .st-chip {
-  --tag-accent: var(--tag-accent-dark);
-}
-
-[data-theme-base="dark"] .st-chip.active {
-  color: var(--st-chip-text-dark);
-}
-
-/* Hover on an unselected chip deepens its own tint — the same recipe the filter
-   bar uses. The cell stays transparent so the only thing that reacts is the
-   pill the pointer is actually over. */
-.st-chip:hover:not(.active) {
-  background: color-mix(in srgb, var(--tag-accent) 22%, transparent);
-}
-
-.st-chip:focus-visible {
-  outline: 2px solid var(--accent-color, #0066cc);
-  outline-offset: 1px;
-}
-
-/* A tag typed in this dialog but not yet saved. Dashed rather than a colour or
-   badge: it needs no width and reuses the chip's own border. It also explains
-   why deleting this one skips the confirmation — there is nothing server-side
-   to destroy yet. */
-.st-candidate.pending .st-chip {
-  border-style: dashed;
-}
-
-/* 胶囊嵌在标签 chip 里，去掉它自己的底色/描边，只留图标和文字，颜色跟着
-   chip 走（选中填充和未选中描边两种状态都要看得清）。 */
-.st-chip-scope {
+.st-add-btn {
   flex-shrink: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  opacity: 0.75;
 }
 
-.st-chip-name {
+.st-add-plus {
+  position: absolute;
+  left: var(--space-5);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* 外观走共享的 .form-input（assets/form-controls.css），这里只留布局。 */
+.st-input {
+  flex: 1;
+  min-width: 0;
+  padding-left: calc(var(--space-5) + 20 * var(--dp));
+}
+
+.st-add-opts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 分段控件不许被提示文字挤窄（390 宽下「全局级」会被切掉）。 */
+.st-add-opts .seg {
+  flex-shrink: 0;
+}
+
+.st-add-hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Overlaid on the chip's right edge, vertically centred, and always visible.
- *
- * It is a sibling of the chip (nesting buttons is invalid), so it must be
- * positioned rather than laid out, and @click.stop keeps a tap on it from also
- * toggling the chip. Always shown rather than revealed on hover: a control that
- * only appears on hover is undiscoverable, and on touch there is no hover at
- * all. The chip reserves room for it via its right padding, so it never covers
- * the label. */
-.st-delete-btn {
-  position: absolute;
-  right: calc(3 * var(--dp));
-  top: 50%;
-  transform: translateY(-50%);
+/* ── Tag rows ── */
+.st-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+}
+
+.st-skeleton {
+  padding: var(--space-3) 0;
+}
+
+.st-empty {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  padding: var(--space-4) var(--space-4) var(--space-5);
+}
+
+.st-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-fast, 120ms) ease;
+}
+
+.st-row:hover {
+  background: var(--bg-hover);
+}
+
+.st-row.selected {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+}
+
+/* The row body is the toggle: a <button> so it is keyboard-reachable and
+   announces checked state. Its own chrome is reset — the row paints the
+   hover/selected surface. */
+.st-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  height: calc(38 * var(--dp));
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st-check {
+  flex-shrink: 0;
+  width: calc(18 * var(--dp));
+  height: calc(18 * var(--dp));
+  border-radius: calc(6 * var(--dp));
+  border: 1.5px solid var(--border-color);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
+  color: transparent;
+  transition: background var(--duration-fast, 120ms) ease, border-color var(--duration-fast, 120ms) ease, color var(--duration-fast, 120ms) ease;
+}
+
+.st-row.selected .st-check {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: #fff;
+}
+
+.st-name {
+  min-width: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-row.selected .st-name {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 全局级标记：共享的作用域胶囊（只读，不可点）。 */
+.st-scope {
+  flex-shrink: 0;
+}
+
+.st-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Always visible (never hover-only): a hover reveal is undiscoverable and does
+   not exist on touch at all. */
+.st-del {
+  flex-shrink: 0;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  margin-right: var(--space-2);
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: color var(--duration-fast, 120ms) ease, background var(--duration-fast, 120ms) ease;
 }
 
-.st-delete-btn:hover {
+.st-del:hover {
   color: var(--color-red, #ef4444);
-  background: var(--bg-tertiary);
+  background: color-mix(in srgb, var(--color-red, #ef4444) 12%, transparent);
 }
 
-.st-delete-btn:focus-visible {
+.st-row-main:focus-visible,
+.st-del:focus-visible,
+.st-add-opts :deep(.seg-btn):focus-visible {
   outline: 2px solid var(--accent-color, #0066cc);
   outline-offset: 1px;
 }
 
-.st-add-row {
+/* ── Inline delete confirmation ── */
+.st-confirm {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  min-height: calc(38 * var(--dp));
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-red, #ef4444) 12%, transparent);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
 }
 
-/* .st-input 的控件外观走共享的 .form-input（assets/form-controls.css），
-   这里只留行内布局。 */
-.st-input {
+.st-confirm-text {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.st-scope-toggle {
+.st-confirm .fbtn {
   flex-shrink: 0;
 }
 
-.st-add-btn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-6);
-  /* Explicit border: this is a <button>, and without one the UA paints its own
-     chrome, which reads as an unstyled element next to the input/select. */
-  border: 1px solid var(--accent-color, #0066cc);
-  border-radius: var(--radius-sm);
-  background: var(--accent-color, #0066cc);
-  color: #fff;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  transition: opacity var(--duration-base) ease;
+/* ── Footer status ── */
+.st-foot-status {
+  margin-right: auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
-
-.st-add-btn:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.st-add-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 </style>

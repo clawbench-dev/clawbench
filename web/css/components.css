@@ -576,9 +576,10 @@
    Kept identical across all four views on purpose: the filter affordance is the
    same control, so a per-view variant would be a gratuitous inconsistency. */
 
-/* Filter rows sit under the tab bar. */
+/* Filter rows sit under the tab bar, with the same breathing room on both sides
+   so the filter pill never touches the list (or the search field) below it. */
 .forge-toolbar {
-    padding: var(--space-4) var(--space-6) 0;
+    padding: var(--space-4) var(--space-6);
     flex-shrink: 0;
 }
 
@@ -1186,6 +1187,13 @@
 .icon-btn:focus-visible {
   outline: calc(2 * var(--dp)) solid var(--accent-color);
   outline-offset: calc(1 * var(--dp));
+}
+
+/* The one action in a row that should stand out (save): accent glyph on the
+   same square. No solid accent block — accent + white text fails contrast in
+   most themes (same rule as ActionBar's `.is-primary`). */
+.icon-btn--primary:not(:disabled) {
+  color: var(--accent-color);
 }
 
 /* Destructive row action: only the hover tint turns red — the resting state

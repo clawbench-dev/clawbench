@@ -1288,7 +1288,7 @@ defineExpose({ requestBack, confirmLeave })
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   padding: calc(3 * var(--dp)) var(--space-2);
@@ -1311,6 +1311,11 @@ defineExpose({ requestBack, confirmLeave })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.wf-name-btn > svg {
+  flex: none;
+  color: var(--text-secondary);
 }
 
 /* 快照页头部：流程名只读文本 + 「快照 · 时间」小徽标（与只读横幅同一组位置）。 */

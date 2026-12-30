@@ -750,11 +750,12 @@ export function toggleCruise(enabled: boolean) {
  *
  * Returns false when there is nothing to rename or the request failed.
  */
-export async function renameSessionById(sessionId: string, title: string): Promise<boolean> {
+export async function renameSessionById(sessionId: string, title: string, projectPath?: string): Promise<boolean> {
   const trimmed = title.trim()
   if (!sessionId || !trimmed) return false
   try {
-    const resp = await fetch('/api/ai/session/update', {
+    const query = projectPath ? `?project_path=${encodeURIComponent(projectPath)}` : ''
+    const resp = await fetch(`/api/ai/session/update${query}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, title: trimmed }),
@@ -780,11 +781,12 @@ export async function renameSession(title: string): Promise<boolean> {
 }
 
 /** Ask the server to summarize the session's user messages into a title. */
-export async function generateSessionTitle(sessionId: string): Promise<string | null> {
+export async function generateSessionTitle(sessionId: string, projectPath?: string): Promise<string | null> {
   if (!sessionId) return null
   try {
+    const query = projectPath ? `&project_path=${encodeURIComponent(projectPath)}` : ''
     const data = await apiPost<{ title?: string }>(
-      `/api/ai/session/generate-title?session_id=${encodeURIComponent(sessionId)}`,
+      `/api/ai/session/generate-title?session_id=${encodeURIComponent(sessionId)}${query}`,
       {},
       // The LLM call is bounded server-side by 60s; the default 10s client
       // timeout would abort it mid-generation and surface a false failure.

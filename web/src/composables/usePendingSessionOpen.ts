@@ -92,7 +92,13 @@ export interface OpenPendingSessionOptions {
   /** Activates the chat tab. Injected so this stays free of App.vue internals. */
   switchTab: (tab: string) => void
   /** Opens the session (App.vue passes sessionIdentity.switchSession). */
-  switchSession: (sessionId: string, projectPath?: string) => void | Promise<void>
+  switchSession: (sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) => void | Promise<void>
+  /**
+   * Open the target in the read-only archived shell (a cross-project search
+   * hit on an archived session). Forwarded as switchSession's opts; omitted
+   * when false so the call shape stays two-argument for ordinary jumps.
+   */
+  includeArchived?: boolean
   /**
    * What to do when identity ALREADY equals the target — i.e. the jump's first
    * history load fetched it (the armed target) and the conversation is on
@@ -131,13 +137,14 @@ export interface OpenPendingSessionOptions {
  * no-op when identity was already resolved.
  */
 export function openPendingSessionWhenReady(opts: OpenPendingSessionOptions): () => void {
-  const { currentSessionId, sessionId, projectPath, switchTab, switchSession, isStillRelevant, markReadAndRefresh } = opts
+  const { currentSessionId, sessionId, projectPath, switchTab, switchSession, isStillRelevant, markReadAndRefresh, includeArchived } = opts
 
   const relevant = () => (isStillRelevant ? isStillRelevant() : true)
 
   const open = () => {
     switchTab('chat')
-    switchSession(sessionId, projectPath)
+    if (includeArchived) switchSession(sessionId, projectPath, { includeArchived: true })
+    else switchSession(sessionId, projectPath)
   }
 
   /**

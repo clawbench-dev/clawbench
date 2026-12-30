@@ -26,7 +26,8 @@ func TestUsageMeterWorker_TicksButSkipsAggregateWhenDisabled(t *testing.T) {
 		return ""
 	})
 	w.Start()
-	time.Sleep(60 * time.Millisecond)
+	// Poll for at least one tick instead of assuming 60ms is enough.
+	waitTicks(t, &calls, 1)
 	w.Stop()
 
 	assert.Greater(t, calls.Load(), int32(0),
@@ -53,7 +54,8 @@ func TestUsageMeterWorker_RunsCheckWhenEnabled(t *testing.T) {
 		return ""
 	})
 	w.Start()
-	time.Sleep(60 * time.Millisecond)
+	// Poll for the second tick instead of assuming 60ms is enough.
+	waitTicks(t, &calls, 2)
 	w.Stop()
 
 	assert.GreaterOrEqual(t, calls.Load(), int32(2), "the tick must repeat, not run once")
@@ -73,6 +75,9 @@ func TestUsageMeterWorker_StartIsIdempotent(t *testing.T) {
 	})
 	w.Start()
 	w.Start()
+	// Intentional observation window: the assertion is an upper bound on the
+	// tick count ("a second loop would double it"), which needs a window long
+	// enough for ticks to happen — there is no positive signal for "no 2nd loop".
 	time.Sleep(50 * time.Millisecond)
 	w.Stop()
 
@@ -178,4 +183,20 @@ func TestReconfigureUsageMeterWorker_StartsAndWakes(t *testing.T) {
 		service.ReconfigureUsageMeterWorker()
 		service.ReconfigureUsageMeterWorker() // second call must not block either
 	})
+}
+
+// waitTicks polls until the counter reaches want, failing after 3s. Replaces the
+// fixed sleeps that guessed how many tick intervals would have elapsed.
+func waitTicks(t *testing.T, calls *atomic.Int32, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if calls.Load() >= want {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("worker did not tick %d time(s) within 3s (got %d)", want, calls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }

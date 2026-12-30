@@ -82,6 +82,8 @@ func TestBackstop_DeadMidToolIsClosed(t *testing.T) {
 	quiet := 60 * time.Millisecond
 
 	conn.SetToolInFlight(true)
+	// Intentional: the backstop decision is purely time-based (elapsed > quiet),
+	// so waiting past the window IS the fixture.
 	time.Sleep(2 * quiet)
 
 	overdue := BackgroundTurnBackstop("sid-dead", quiet, 0)
@@ -109,7 +111,7 @@ func TestBackstop_FramesKeepItAlive(t *testing.T) {
 			ToolCallUpdate: &acp.SessionToolCallUpdate{},
 		}, true)
 		// The elapsed time only has to be well under `quiet`, which it is by
-		// orders of magnitude whatever the machine does.
+		// orders of magnitude whatever the machine does. Intentional pacing.
 		time.Sleep(5 * time.Millisecond)
 		if overdue := BackgroundTurnBackstop("sid-frames", quiet, 0); overdue >= 0 {
 			t.Fatalf("a turn producing tool frames was treated as silent (%s overdue)", overdue)
@@ -129,6 +131,8 @@ func TestBackstop_HousekeepingIsNotActivity(t *testing.T) {
 		touchConnActivity(conn, acp.SessionUpdate{
 			AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{},
 		}, false)
+		// Intentional: the quiet window is the assertion's subject, so waiting
+		// half of it per heartbeat is the fixture.
 		time.Sleep(quiet / 2)
 	}
 	if overdue := BackgroundTurnBackstop("sid-heartbeat", quiet, 0); overdue < 0 {

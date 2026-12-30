@@ -759,7 +759,10 @@ describe('useVoiceInput', () => {
     await vi.waitFor(() => expect(env.workletNode.port.onmessage).toBeTypeOf('function'))
 
     env.workletNode.port.onmessage!({ data: new Int16Array(160).fill(8000).buffer })
-    // Long enough for the pipeline to have delivered everything.
+    // Deliberate real wait: this simulates the user pausing for a while before
+    // releasing, so the 150ms pipeline slack (PIPELINE_SLACK_MS) has already
+    // elapsed and stop() must not add another wait. A condition cannot express
+    // "time has passed".
     await new Promise((resolve) => setTimeout(resolve, 400))
 
     const started = Date.now()

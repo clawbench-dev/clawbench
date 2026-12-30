@@ -725,6 +725,52 @@ func fmtACPStateSummary(sessionID string) string {
 	return fmt.Sprintf("mode=%s model=%s effort=%s", mode, model, effort)
 }
 
+// waitForACPState polls cond until it returns true or the timeout elapses. Used
+// instead of fixed sleeps after a config-option RPC: SetSessionConfigOption is
+// synchronous, but the cached state can still be refreshed by an incoming
+// session/update notification a moment later.
+func waitForACPState(t *testing.T, timeout time.Duration, cond func() bool) bool {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitLoadSessionReplaySettled blocks until the LoadSession replay buffer stops
+// growing, mirroring the production waitForReplaySettled in
+// internal/handler/session_sync.go: the authoritative "history replay end"
+// marker when the agent sends one, else a quiet window on the buffer length.
+func waitLoadSessionReplaySettled(client *ClawBenchACPClient) {
+	const quietWindow = 500 * time.Millisecond
+	const maxWait = 15 * time.Second
+	deadline := time.Now().Add(maxWait)
+	quietStart := time.Now()
+	lastLen := client.GetLoadSessionBufLen()
+	for time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		if client.ReplayEndSeen() {
+			time.Sleep(quietWindow)
+			return
+		}
+		cur := client.GetLoadSessionBufLen()
+		if cur != lastLen {
+			lastLen = cur
+			quietStart = time.Now()
+			continue
+		}
+		if time.Since(quietStart) >= quietWindow {
+			return
+		}
+	}
+}
+
 // cachedModeState returns the cached ModeState for the given ClawBench session.
 func cachedModeState(sessionID string) *ModeState {
 	return GetACPConnManager().GetCachedStateByClawbenchSID(sessionID).Mode
@@ -1148,8 +1194,12 @@ func testACPModeSwitch(t *testing.T, cfg acpTestConfig) {
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "mode", "plan")
 
-	// Give the agent a moment to process the config change
-	time.Sleep(500 * time.Millisecond)
+	// The RPC is synchronous; poll the cached state for the switch to land
+	// rather than assuming a fixed 500ms is enough.
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedModeState(sessionID)
+		return st != nil && st.CurrentModeID == "plan"
+	})
 
 	// If connection died, the mode was unsupported or caused a crash
 	if !conn.IsAlive() {
@@ -1199,7 +1249,10 @@ func testACPModelSwitch(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "model", targetModel)
-	time.Sleep(500 * time.Millisecond)
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedModelListState(sessionID)
+		return st != nil && st.CurrentModelID == targetModel
+	})
 
 	if !conn.IsAlive() {
 		t.Skip("Model switch caused connection death")
@@ -1274,7 +1327,10 @@ func testACPThinkingEffortSwitch(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "thinkingEffort", targetLevel)
-	time.Sleep(500 * time.Millisecond)
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedThinkingEffortState(sessionID)
+		return st != nil && st.CurrentID == targetLevel
+	})
 
 	// Re-check: if SET failed, the agent marked it as unsupported
 	if conn.IsConfigUnsupported("thinkingEffort") {
@@ -1310,7 +1366,8 @@ func testACPUnsupportedConfig(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "nonexistent_config_option_xyz", "some_value")
-	time.Sleep(500 * time.Millisecond)
+	// SetSessionConfigOption is synchronous; the assertion below is about the
+	// connection surviving, which is already settled when the call returns.
 
 	// Connection should still be alive (graceful degradation — errors are logged internally)
 	assert.True(t, conn.IsAlive(), "connection should survive unsupported config attempt")
@@ -1341,7 +1398,7 @@ func testACPConfigDedup(t *testing.T, cfg acpTestConfig) {
 
 	ctx := context.Background()
 	conn.SetSessionConfigOption(ctx, "model", modelList.CurrentModelID)
-	time.Sleep(500 * time.Millisecond)
+	// The set is synchronous; no wait is needed before the dedup call below.
 
 	// Second set with same value should be deduplicated
 	// (verified at unit level in acp_pool_test.go; here we ensure no crash)
@@ -1415,7 +1472,10 @@ func testACPResumeModePreserved(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "mode", "plan")
-	time.Sleep(500 * time.Millisecond)
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedModeState(sessionID)
+		return st != nil && st.CurrentModeID == "plan"
+	})
 
 	if !conn.IsAlive() {
 		t.Skip("Mode switch caused connection death (may not be supported)")
@@ -1483,7 +1543,10 @@ func testACPResumeModelPreserved(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "model", targetModel)
-	time.Sleep(500 * time.Millisecond)
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedModelListState(sessionID)
+		return st != nil && st.CurrentModelID == targetModel
+	})
 
 	if !conn.IsAlive() {
 		t.Skip("Model switch caused connection death")
@@ -1552,7 +1615,10 @@ func testACPResumeThinkingPreserved(t *testing.T, cfg acpTestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn.SetSessionConfigOption(ctx, "thinkingEffort", targetLevel)
-	time.Sleep(500 * time.Millisecond)
+	waitForACPState(t, 5*time.Second, func() bool {
+		st := cachedThinkingEffortState(sessionID)
+		return st != nil && st.CurrentID == targetLevel
+	})
 
 	if !conn.IsAlive() {
 		t.Skip("Thinking effort switch caused connection death (may not be supported)")
@@ -1887,7 +1953,11 @@ func testACPLongRunningConfigConsistency(t *testing.T, cfg acpTestConfig) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		conn.SetSessionConfigOption(ctx, "thinkingEffort", effort)
 		cancel()
-		time.Sleep(200 * time.Millisecond)
+		// Poll the cached effort instead of assuming 200ms is enough.
+		waitForACPState(t, 5*time.Second, func() bool {
+			es := cachedThinkingEffortState(sessionID)
+			return es != nil && es.CurrentID == effort
+		})
 
 		if !conn.IsAlive() {
 			t.Logf("Turn %d: thinkingEffort=%q caused connection death", i+1, effort)

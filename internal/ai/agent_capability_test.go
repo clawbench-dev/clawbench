@@ -578,6 +578,8 @@ func TestRegistry_LoadFromDB_InvalidDB_LogsAndReturns(t *testing.T) {
 	reg := resetGlobalRegistryForTest(t)
 	// Update without DB → persistAsync runs but no-op
 	reg.Update("a1", &AgentCapability{AvailableModes: []ModeDef{{ID: "x"}}})
+	// Intentional: persistAsync spawns a goroutine and there is no completion
+	// signal; this gives it a chance to run (and to panic if it were broken).
 	time.Sleep(50 * time.Millisecond)
 }
 
@@ -592,6 +594,7 @@ func TestRegistry_PersistAsync_NilDBIsNoop(t *testing.T) {
 
 	// No DB — persistAsync should be a no-op, not panic.
 	// We do not call it directly; Update triggers it. Just wait a tick.
+	// Intentional: no completion signal exists for the fire-and-forget goroutine.
 	time.Sleep(50 * time.Millisecond)
 }
 
@@ -602,7 +605,7 @@ func TestRegistry_PersistAsync_NotInRegistry(t *testing.T) {
 	// nil DB and agent not registered — should early-return
 	reg := resetGlobalRegistryForTest(t)
 	reg.persistAsync("missing-agent")
-	// Give goroutine time to not run anything
+	// Give goroutine time to not run anything (intentional: no completion signal).
 	time.Sleep(20 * time.Millisecond)
 }
 

@@ -354,18 +354,14 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		if req.ForceCompact {
 			req.CompactInstructions = ai.CompactCommandInstructions(prompt)
 		}
-		// With a known window the engine compacts, so replay everything and let
-		// the summary decide what leaves the context. Only an unknown window
-		// needs the local token budget as a last-resort guard.
-		budget := builtinHistoryFallbackTokens
-		// The catalog is keyed by the model's own name, not by the provider-
-		// scoped form the picker hands out (issue #753). Looking up the scoped
-		// id would answer "unknown window" and silently fall back to the local
-		// token budget instead of letting the engine compact.
-		if model.ModelTokenWindow(agentModel) > 0 {
-			budget = 0
-		}
-		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, budget)
+		// Replay everything and let the engine decide. A known window makes it
+		// compact with a summary; an UNKNOWN window turns automatic compaction
+		// off entirely — the conversation grows until the endpoint refuses it.
+		// There is deliberately no local token-budget fallback either: cutting
+		// turns silently here is the exact "it forgot what I said" failure the
+		// summary exists to replace, and it would also stop the conversation
+		// from ever reaching the overflow the provider can actually report.
+		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, 0)
 		// A summary stands in for the turns it folded, but those turns are
 		// still in the database — say so, and say which session to export
 		// when the model needs a verbatim detail the summary lost. Skipped on

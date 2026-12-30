@@ -378,7 +378,8 @@ func TestHandleToolCallUpdate_DifferentToolIDsAreIndependent(t *testing.T) {
 	d, ch := newTestDebouncer()
 
 	d.handleToolCallUpdate(makeToolCallUpdate("tool-1", false))
-	// Small delay to offset timers
+	// Intentional: offset the two debounce timers so they cannot coalesce into
+	// one fire (the delay is the stimulus).
 	time.Sleep(10 * time.Millisecond)
 	d.handleToolCallUpdate(makeToolCallUpdate("tool-2", false))
 

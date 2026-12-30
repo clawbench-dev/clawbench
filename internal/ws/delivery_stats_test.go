@@ -146,8 +146,12 @@ func TestRecordDeliveryDrop_LogsAgainAfterWindow(t *testing.T) {
 	deliveryLoggedMu.Unlock()
 	require.False(t, first.IsZero())
 
-	// Past the (tiny) window, the same pair is logged again.
-	time.Sleep(2 * time.Millisecond)
+	// Past the (tiny) window, the same pair is logged again. Poll until the
+	// clock has actually moved past the window rather than assuming 2ms is
+	// enough.
+	if !waitFor(t, time.Second, func() bool { return time.Now().After(first.Add(deliveryLogWindow)) }) {
+		t.Fatal("clock never passed the log window")
+	}
 	recordDeliveryDrop(DropReasonNoSubscribers, "s", "done")
 	deliveryLoggedMu.Lock()
 	second := deliveryLoggedAt[key]

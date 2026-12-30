@@ -48,7 +48,7 @@ vi.mock('@/utils/appLog', () => ({
 }))
 
 /** An async chain cannot be awaited to "done" without draining its ticks. */
-const drain = () => new Promise((resolve) => setTimeout(resolve, 0))
+const drain = () => new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(() => resolve())))
 
 async function forgePlugin() {
   return (await import('@/plugins/forge/plugin')).default

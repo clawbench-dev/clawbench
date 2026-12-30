@@ -272,10 +272,11 @@ describe('FileManagerContent — favorite folders', () => {
 
     // The overlay covers the toolbar, so the button is unreachable while open;
     // clicking the backdrop is the way out. ModalDialog plays a 250ms leave
-    // animation before it emits `close`.
+    // animation before it emits `close` — wait for the closed state.
     await wrapper.find('.modal-overlay').trigger('click')
-    await new Promise(r => setTimeout(r, 300))
-    expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
+    await vi.waitFor(() => {
+      expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
+    })
   })
 
   it('closes with the footer Close button', async () => {

@@ -4,20 +4,17 @@
       <List :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ t('session.title') }}</span>
     </div>
-    <!-- Quota meter. It sits between two equal-flex groups (leading / actions),
-         so it lands on the header's center line whenever both sides fit.
-         Exact centering and non-overlap are mutually exclusive on a narrow
-         sidebar: with 4–5 buttons the action row alone needs more than half the
-         header, so a truly centered meter would sit on top of the buttons.
-         Hence the trailing group's `min-width: min-content`: when it cannot
-         shrink any further the meter slides left (still beside the actions)
-         instead of overlapping them. Measured at 220/280/360/480px. -->
-    <div v-if="sessionMaxCount > 0" class="session-counter">
-      <div class="session-counter-bar">
-        <div class="session-counter-fill" :style="{ width: sessionPct + '%', background: sessionBarColor }"></div>
-        <span class="session-counter-text">{{ sessionCount }}/{{ sessionMaxCount }}</span>
-      </div>
-    </div>
+    <!-- Center slot. Hosts may drop a control here (the sidebar puts the
+       project/global scope switch on this spot). It sits between two
+       equal-flex groups (leading / actions), so it lands on the header's
+       center line whenever both sides fit. Exact centering and non-overlap are
+       mutually exclusive on a narrow sidebar: with 4–5 buttons the action row
+       alone needs more than half the header, so a truly centered control would
+       sit on top of the buttons. Hence the trailing group's
+       `min-width: min-content`: when it cannot shrink any further the center
+       slides left (still beside the actions) instead of overlapping them.
+       Measured at 220/280/360/480px. -->
+    <slot name="center" />
     <ActionBar class="session-header-actions" mode="menu" align="end" size="bar" v-tip>
       <slot name="actions" />
       <!-- Create is the row's primary action, so it leads the row: the buttons
@@ -42,15 +39,12 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { List, Search, Plus } from 'lucide-vue-next'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 
 const props = defineProps({
-  sessionCount: { type: Number, default: 0 },
-  sessionMaxCount: { type: Number, default: 0 },
   // When pinned (fixed sidebar), additionally show a manual refresh button.
   pinned: { type: Boolean, default: false },
   // Drives the refresh-button spin for the real load duration; the parent
@@ -66,20 +60,13 @@ function triggerRefresh() {
 }
 
 const { t } = useI18n()
-
-const sessionPct = computed(() => props.sessionMaxCount > 0 ? Math.min((props.sessionCount / props.sessionMaxCount) * 100, 100) : 0)
-const sessionBarColor = computed(() => {
-  if (props.sessionCount >= props.sessionMaxCount && props.sessionMaxCount > 0) return '#ef4444'
-  if (sessionPct.value >= 80) return '#f59e0b'
-  return 'var(--accent-color, #0066cc)'
-})
 </script>
 
 <style scoped>
 /* Header content — a flex row: an equal-flex leading group (icon + title), the
-   auto-width quota meter, and an equal-flex actions group. Equal `flex: 1 1 0`
+   auto-width center slot, and an equal-flex actions group. Equal `flex: 1 1 0`
    on the two side groups gives them the same share of the free space, which is
-   what puts the middle meter on the header's center line. Used directly inside
+   what puts the center slot on the header's center line. Used directly inside
    BottomSheet's own .bs-header (drawer) or a wrapper header provided by the
    sidebar, so it must be a self-contained flex container. */
 .session-list-header-content {
@@ -100,10 +87,10 @@ const sessionBarColor = computed(() => {
   align-items: center;
   gap: calc(3 * var(--dp));
   /* At the narrowest sidebar with every optional button present the header
-     simply cannot fit title + meter + actions, and this group is what gives
+     simply cannot fit title + center + actions, and this group is what gives
      (the actions floor at min-content). Clipping here keeps the losing content
-     from painting underneath the meter; without it the icon box spills over the
-     meter and reads as an overlap. */
+     from painting underneath the center; without it the icon box spills over the
+     center and reads as an overlap. */
   overflow: hidden;
 }
 .session-header-leading .bs-header-title {
@@ -113,43 +100,14 @@ const sessionBarColor = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* `flex: 0 0 auto` — the meter keeps its natural width; it is the side groups
-   that absorb the slack, and centering depends on them being equal. */
-.session-counter {
+/* The center slot keeps its natural width; it is the side groups that absorb
+   the slack, and centering depends on them being equal. */
+.session-list-header-content > :not(.session-header-leading):not(.session-header-actions) {
   flex: 0 0 auto;
 }
-.session-counter-bar {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: calc(42 * var(--dp));
-  height: calc(16 * var(--dp));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text-primary) 18%, transparent);
-  overflow: hidden;
-}
-.session-counter-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 100%;
-  border-radius: var(--radius-sm);
-  transition: width 0.3s ease, background 0.3s ease;
-}
-.session-counter-text {
-  position: relative;
-  z-index: 1;
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-semibold);
-  color: #fff;
-  line-height: 1;
-  letter-spacing: calc(0.3 * var(--dp));
-  text-shadow: 0 0 calc(2 * var(--dp)) rgba(0, 0, 0, 0.3);
-}
 /* `min-width: min-content` floors the shrink at the buttons' own width: without
-   it the group would keep shrinking and the meter would overlap the buttons on
-   a narrow sidebar. With it the meter slides left instead.
+   it the group would keep shrinking and the center would overlap the buttons on
+   a narrow sidebar. With it the center slides left instead.
    `max-width: 100%` caps the floor's effect when the labels are on: min-content
    then grows past the header, the bar spilled out and was clipped, and its own
    width kept reporting "the labels fit" — so they never came back off when the

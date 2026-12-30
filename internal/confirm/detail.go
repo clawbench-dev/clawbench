@@ -37,6 +37,15 @@ func SetTodoTitleLookup(fn func(id int64) (string, error)) {
 	todoTitleLookup = fn
 }
 
+// memorySubjectLookup 由 main 注入，按 id 查记忆的主题（标题）。与 taskLookup
+// 同理：查不到只是描述不够好，绝不能挡住弹窗。
+var memorySubjectLookup func(id string) (string, bool)
+
+// SetMemorySubjectLookup 由 main 在启动时调用，注入记忆主题查询。
+func SetMemorySubjectLookup(fn func(id string) (string, bool)) {
+	memorySubjectLookup = fn
+}
+
 // mcpServerNamesLookup 由 main 注入，返回当前配置里的 MCP 服务名。
 // 与 taskLookup 同理：查不到只是描述不够好，绝不能挡住弹窗。
 var mcpServerNamesLookup func() []string
@@ -748,6 +757,11 @@ func describeMemoryWrite(r *http.Request) string {
 	if r.Method == http.MethodDelete {
 		// 记忆 id 是字符串（如 mem-20261217-abcd），不是纯数字，不能用 shortID。
 		if id := path.Base(strings.TrimSuffix(r.URL.Path, "/")); id != "" && id != "memory" {
+			if memorySubjectLookup != nil {
+				if subject, ok := memorySubjectLookup(id); ok && subject != "" {
+					return fmt.Sprintf("记忆「%s」（%s）", subject, id)
+				}
+			}
 			return "记忆 " + id
 		}
 	}

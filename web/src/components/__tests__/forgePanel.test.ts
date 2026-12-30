@@ -300,9 +300,9 @@ async function mountOnIssues() {
     props: { active: true, projectPath: '/proj' },
     global: globalOpts,
   })
-  await new Promise(r => setTimeout(r, 0))
+  await flushPromises()
   await wrapper.findAll('.panel-tab')[1].trigger('click')
-  await new Promise(r => setTimeout(r, 0))
+  await flushPromises()
   return wrapper
 }
 
@@ -348,7 +348,7 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(wrapper.text()).toContain('Which repository?')
     expect(wrapper.text()).toContain('Bind a repository')
     // 没绑定仓库的空状态同样保留页头行（图标 + 页签名）。
@@ -363,7 +363,7 @@ describe('ForgePanelContent', () => {
       { platform: 'github', host: 'github.com', owner: 'a', repo: 'b', type: 'issue', number: 7, title: 'A bug', state: 'open', author: 'alice', commentCount: 2, url: 'u', createdAt: '', updatedAt: '2026-09-10T00:00:00Z', slug: 'a/b' },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(wrapper.text()).toContain('A bug')
     expect(wrapper.text()).toContain('#7')
     expect(wrapper.find('.forge-row').exists()).toBe(true)
@@ -380,7 +380,7 @@ describe('ForgePanelContent', () => {
     ]
 
     const issues = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(issues.find('.forge-search input').attributes('placeholder')).toBe('Search issues')
 
     // The mock's `type` is a plain object, so this second mount is what proves
@@ -390,9 +390,9 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await prs.findAll('.panel-tab')[2].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(prs.find('.forge-search input').attributes('placeholder')).toBe('Search pull requests')
   })
 
@@ -407,7 +407,7 @@ describe('ForgePanelContent', () => {
       { platform: 'github', host: 'github.com', owner: 'a', repo: 'b', type: 'issue', number: 7, title: 'A bug', state: 'open', author: 'alice', commentCount: 2, url: 'https://github.com/a/b/issues/7', createdAt: '', updatedAt: '2026-09-10T00:00:00Z', slug: 'a/b' },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const row = wrapper.find('.forge-row')
     expect(row.find('.forge-row-chevron').exists(), 'the chevron must be gone').toBe(false)
@@ -440,7 +440,7 @@ describe('ForgePanelContent', () => {
       { platform: 'github', host: 'github.com', owner: 'a', repo: 'b', type: 'issue', number: 8, title: 'Another bug', state: 'open', author: 'bob', commentCount: 0, url: 'u', createdAt: '', updatedAt: '2026-09-10T00:00:00Z', slug: 'a/b' },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     // Both rows render, yet nothing in the header counts them.
     expect(wrapper.findAll('.forge-row')).toHaveLength(2)
     expect(wrapper.find('.forge-header-count').exists()).toBe(false)
@@ -451,7 +451,7 @@ describe('ForgePanelContent', () => {
     state.isBound.value = true
     state.items.value = []
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     // Four connected page tabs in the shared PanelTabBar. Pipelines is
     // a peer of Issues and PRs: a CI run is neither, and it needs its own
     // filters, so it cannot be a chip or a filter inside another tab.
@@ -475,13 +475,13 @@ describe('ForgePanelContent', () => {
     // Issues tab: no merged option.
     state.type.value = 'issue'
     const issues = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(stateFilterOptions(issues)).not.toContain('Merged')
 
     // Change-request tab: merged is offered.
     state.type.value = 'pr'
     const prs = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(stateFilterOptions(prs)).toContain('Merged')
   })
 
@@ -493,11 +493,11 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const tabs = wrapper.findAll('.panel-tab')
     await tabs[3].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(tabs[3].classes()).toContain('active')
     // The pipeline list has its own loader; the issue/PR list must not be
@@ -522,9 +522,9 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.findAll('.panel-tab')[3].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const row = wrapper.find('.forge-pipeline-row')
     expect(row.find('.forge-row-chevron').exists()).toBe(false)
@@ -549,9 +549,9 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.findAll('.panel-tab')[3].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // A run has no open/closed state and no assignee, so there must be no
     // state or assignee filter at all — not one that is shown and ignored.
@@ -573,9 +573,9 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.findAll('.panel-tab')[3].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // A busy repository produces far more green runs than anyone wants to
     // scroll, and the reason to open this tab is usually "what broke".
@@ -592,7 +592,7 @@ describe('ForgePanelContent', () => {
     state.items.value = []
     state.type.value = 'issue'
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     let tabs = wrapper.findAll('.panel-tab')
     // Index 0 is the unread tab; this test is on Issues (index 1).
     expect(tabs[0].classes()).not.toContain('active')
@@ -622,12 +622,12 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     // Drop the mount-time refresh so only the click's effect is observed.
     mockLoad.mockClear()
 
     await wrapper.findAll('.panel-tab')[1].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockLoad, 'entering the Issues tab must fetch its list').toHaveBeenCalled()
   })
@@ -644,12 +644,12 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     mockLoad.mockClear()
     mockSetType.mockClear()
 
     await wrapper.findAll('.panel-tab')[2].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockSetType).toHaveBeenCalledWith('pr')
     expect(mockLoad, 'setType already loads; a second load would duplicate it').not.toHaveBeenCalled()
@@ -664,7 +664,7 @@ describe('ForgePanelContent', () => {
     state.isBound.value = true
     state.items.value = []
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     const html = wrapper.html()
     // Header brand mark is still present.
     expect(html).toContain('lucide-github')
@@ -688,7 +688,7 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(wrapper.html()).toContain('lucide-github')
     expect(wrapper.html()).not.toContain('lucide-git-pull-request')
   })
@@ -713,19 +713,24 @@ describe('ForgePanelContent', () => {
       },
       attachTo: document.body,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // Open the badge menu. PopupMenu teleports to body, so query the document
     // rather than the wrapper.
     await wrapper.find('.forge-repo-badge').trigger('click')
-    await new Promise(r => setTimeout(r, 100))
+    // PopupMenu teleports and opens on the next tick; wait for its rows rather
+    // than guessing a delay.
+    await vi.waitFor(() => {
+      const items = Array.from(document.body.querySelectorAll('.forge-repo-menu-item'))
+      expect(items.length, 'the switcher menu should list change + open + unbind').toBe(3)
+    })
     const items = Array.from(document.body.querySelectorAll('.forge-repo-menu-item'))
-    expect(items.length, 'the switcher menu should list change + open + unbind').toBe(3)
     ;(items[0] as HTMLElement).click()
-    await new Promise(r => setTimeout(r, 150))
 
-    expect(document.body.querySelector('.modal-overlay'), '更换仓库 must open the dialog').not.toBeNull()
-    expect(document.body.querySelector('.forge-bind-form')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.modal-overlay'), '更换仓库 must open the dialog').not.toBeNull()
+      expect(document.body.querySelector('.forge-bind-form')).not.toBeNull()
+    })
 
     wrapper.unmount()
     document.body.querySelectorAll('.modal-overlay').forEach(el => el.remove())
@@ -753,13 +758,14 @@ describe('ForgePanelContent', () => {
       },
       attachTo: document.body,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     await wrapper.find('.forge-repo-badge').trigger('click')
-    await new Promise(r => setTimeout(r, 100))
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.forge-repo-menu-item[href]'), 'the dropdown must expose an anchor entry').not.toBeNull()
+    })
 
     const link = document.body.querySelector('.forge-repo-menu-item[href]') as HTMLAnchorElement | null
-    expect(link, 'the dropdown must expose an anchor entry').not.toBeNull()
     // The resolved API scheme is reused, not assumed https: this instance is
     // reached over plain http, so an https URL would not load.
     expect(link!.getAttribute('href')).toBe('http://git.internal.corp:8080/acme/widgets')
@@ -785,13 +791,13 @@ describe('ForgePanelContent', () => {
       },
       attachTo: document.body,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     await wrapper.find('.forge-repo-badge').trigger('click')
-    await new Promise(r => setTimeout(r, 100))
-
-    const items = Array.from(document.body.querySelectorAll('.forge-repo-menu-item'))
-    expect(items.length, 'only change + unbind remain').toBe(2)
+    await vi.waitFor(() => {
+      const items = Array.from(document.body.querySelectorAll('.forge-repo-menu-item'))
+      expect(items.length, 'only change + unbind remain').toBe(2)
+    })
     expect(document.body.querySelector('.forge-repo-menu-item[href]')).toBeNull()
 
     wrapper.unmount()
@@ -822,7 +828,7 @@ describe('ForgePanelContent', () => {
       },
       attachTo: document.body,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // Nothing rendered before the click.
     expect(document.body.querySelector('.modal-overlay')).toBeNull()
@@ -830,12 +836,12 @@ describe('ForgePanelContent', () => {
     const button = wrapper.findAll('.forge-state .empty-state__action button')[0]
     expect(button.text()).toContain('Bind a repository')
     await button.trigger('click')
-    await new Promise(r => setTimeout(r, 50))
 
     // The dialog body must be in the DOM (ModalDialog teleports to body).
-    const overlay = document.body.querySelector('.modal-overlay')
-    expect(overlay, 'clicking Bind must open the dialog').not.toBeNull()
-    expect(document.body.querySelector('.forge-bind-form')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('.modal-overlay'), 'clicking Bind must open the dialog').not.toBeNull()
+      expect(document.body.querySelector('.forge-bind-form')).not.toBeNull()
+    })
 
     wrapper.unmount()
     document.body.querySelectorAll('.modal-overlay').forEach(el => el.remove())
@@ -854,7 +860,7 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     const buttons = wrapper.findAll('.forge-state .empty-state__action button')
     expect(buttons).toHaveLength(1)
     expect(buttons[0].text()).toContain('Bind a repository')
@@ -871,7 +877,7 @@ describe('ForgePanelContent', () => {
       { platform: 'github', host: 'github.com', owner: 'acme', repo: 'widgets', type: 'issue', number: 7, title: 'A bug', state: 'open', author: 'alice', commentCount: 0, url: 'u', createdAt: '', updatedAt: '', slug: 'acme/widgets' },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // On the list view there is nothing to go back to.
     expect(canNavigateBack()).toBe(false)
@@ -898,9 +904,9 @@ describe('ForgePanelContent', () => {
       props: { active: false, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.findAll('.panel-tab')[1].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.find('.forge-row').trigger('click')
     // Even with a detail open, an inactive tab must not swallow the back press.
     expect(canNavigateBack()).toBe(false)
@@ -914,7 +920,7 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     const badge = wrapper.find('.forge-repo-badge')
     expect(badge.exists()).toBe(true)
     expect(badge.text()).toContain('acme/widgets')
@@ -928,7 +934,7 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(wrapper.find('.forge-repo-menu-item').exists()).toBe(false)
 
     await wrapper.find('.forge-repo-badge').trigger('click')
@@ -948,11 +954,11 @@ describe('ForgePanelContent', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     await wrapper.find('.forge-repo-badge').trigger('click')
     // Unbind is the last entry; the open-repository anchor sits before it.
     await wrapper.findAll('.forge-repo-menu-item')[2].trigger('click')
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(mockDeleteBinding).toHaveBeenCalledTimes(1)
     // refresh() re-reads the binding so the unbound card takes over.
     expect(mockLoadBinding).toHaveBeenCalled()
@@ -963,7 +969,7 @@ describe('ForgePanelContent', () => {
     state.isBound.value = true
     state.error.value = { message: 'bad credentials', code: 'ForgeAuthFailed' }
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     expect(wrapper.text()).toContain('Auth failed')
     expect(wrapper.text()).toContain('bad credentials')
     expect(wrapper.text()).toContain('Retry')
@@ -985,7 +991,7 @@ describe('ForgePanelContent', () => {
       code: 'ForgeNoCredential',
     }
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const title = wrapper.find('.forge-error-title')
     expect(title.exists()).toBe(true)
@@ -1002,7 +1008,7 @@ describe('ForgePanelContent', () => {
       { platform: 'github', host: 'github.com', owner: 'acme', repo: 'widgets', type: 'issue', number: 7, title: 'A bug', state: 'open', author: 'alice', commentCount: 0, url: 'u', createdAt: '', updatedAt: '', slug: 'acme/widgets' },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     // The detail only mounts once a row is opened.
     await wrapper.find('.forge-row').trigger('click')
@@ -1041,7 +1047,7 @@ describe('ForgePanelContent unread rows', () => {
       { platform: 'github', host: 'github.com', owner: 'a', repo: 'b', type: 'issue', number: 8, title: 'New', state: 'open', author: 'bob', commentCount: 0, url: 'u', createdAt: '', updatedAt: '', slug: 'a/b', unread: true },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const rows = wrapper.findAll('.forge-row')
     expect(rows).toHaveLength(2)
@@ -1058,7 +1064,7 @@ describe('ForgePanelContent unread rows', () => {
       { platform: 'github', host: 'github.com', owner: 'a', repo: 'b', type: 'issue', number: 8, title: 'New', state: 'open', author: 'bob', commentCount: 0, url: 'u', createdAt: '', updatedAt: '', slug: 'a/b', unread: true },
     ]
     const wrapper = await mountOnIssues()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     await wrapper.find('.forge-row').trigger('click')
 
@@ -1072,7 +1078,7 @@ describe('ForgePanelContent unread rows', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const btn = wrapper.find('.clear-unread-btn')
     expect(btn.exists()).toBe(true)
@@ -1087,7 +1093,7 @@ describe('ForgePanelContent unread rows', () => {
       props: { active: true, projectPath: '/proj' },
       global: globalOpts,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     const btn = wrapper.find('.clear-unread-btn')
     expect(btn.attributes('disabled')).toBeUndefined()
@@ -1592,7 +1598,7 @@ describe('ForgePanelContent non-official host warning', () => {
       global: warningOpts,
       attachTo: document.body,
     })
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
     const button = wrapper.findAll('.forge-state .empty-state__action button')[0]
     await button.trigger('click')
     await flushPromises()
@@ -1698,7 +1704,7 @@ describe('ForgePanelContent non-official host warning', () => {
 
     const row = document.body.querySelector('.forge-remote-row') as HTMLElement
     row.click()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockSetBinding).toHaveBeenCalledWith(
       expect.objectContaining({ host: 'git.internal.corp', scheme: 'http' }),
@@ -1727,7 +1733,7 @@ describe('ForgePanelContent non-official host warning', () => {
 
     const row = document.body.querySelector('.forge-remote-row') as HTMLElement
     row.click()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockSetBinding).toHaveBeenCalledWith(
       expect.objectContaining({ platform: 'gitea', host: 'git.internal.corp' }),
@@ -1760,7 +1766,7 @@ describe('ForgePanelContent non-official host warning', () => {
 
     const row = document.body.querySelector('.forge-remote-row') as HTMLElement
     row.click()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockSetBinding).toHaveBeenCalledWith(
       expect.objectContaining({ platform: 'github', host: 'github.com' }),
@@ -1786,7 +1792,7 @@ describe('ForgePanelContent non-official host warning', () => {
     const submit = Array.from(document.body.querySelectorAll('button'))
       .find(b => b.textContent?.trim() === 'Bind') as HTMLElement
     submit.click()
-    await new Promise(r => setTimeout(r, 0))
+    await flushPromises()
 
     expect(mockSetBinding).toHaveBeenCalledWith(
       expect.objectContaining({ url: 'https://git.internal.corp/acme/widgets.git', platform: 'gitea' }),

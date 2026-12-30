@@ -1,24 +1,12 @@
 <template>
   <div class="session-list">
-    <!-- Tag filter bar. Sits above the scroll area (not inside the pane) so it
-         stays visible while the list scrolls, and is shared by both hosts
-         (pinned sidebar and mobile drawer) since they both render SessionList.
-         In tab mode it belongs to THIS project's tab only: the other projects'
-         sessions are not described by this project's tags. -->
-    <SessionTagFilterBar
-      v-if="!tabsMode || activeTab === 'project'"
-      :tags="filterTags"
-      :active-tag="activeTag"
-      @toggle="toggleTagFilter"
-    />
-
-    <!-- One scroll area per tab. In strip mode the other projects' cards are
-         NOT a separate region: they sit after the project's own rows and
-         scroll with them, so there is no height budget to negotiate and
-         nothing can be squeezed. In tab mode each pane scrolls on its own. -->
+    <!-- Tag filter used to be a chip bar pinned above the list. It now lives
+         in the footer (a 「筛选」 button next to the sort button) and opens a
+         menu — the bar ate a chunk of list height on every screen even when
+         nobody was filtering. -->
     <div class="session-list-body">
     <!-- ── Project pane: one list, with derived sessions folded into groups ── -->
-    <div v-show="!tabsMode || activeTab === 'project'" ref="listRef" class="session-list-pane">
+    <div v-if="!globalScope" ref="listRef" class="session-list-pane">
       <!-- Only show the full-screen skeleton on first load / when the list is empty.
            On background refreshes the existing list stays visible so it can be
            swapped seamlessly to the new data (see loadSessions). -->
@@ -72,294 +60,96 @@
           :prevent-on-filter="false"
           :fallback-tolerance="DRAG_FALLBACK_TOLERANCE"
           :animation="150"
+          :disabled="!manualOrderActive"
           @move="onDragMove"
           @end="onDragEnd"
         >
           <template v-for="row in visibleRows" :key="row.session.id">
-            <div
+            <SessionRow
               :data-session-id="row.session.id"
-              class="session-row"
               :class="[rowClasses(row), { 'is-quote-drop': quoteDropSessionId === row.session.id }]"
+              :session="row.session"
+              :active="row.session.id === currentSessionId"
+              :running="row.running"
+              :blocked="row.blocked"
+              :status="row.status"
+              :depth="row.depth"
+              :is-anchor="row.isAnchor"
+              :child-count="row.childCount"
+              :collapsed="isForkCollapsed(row.session.id)"
+              :show-project-tag="false"
+              :workflow-stack-members="workflowStackMembers(row.session.id)"
+              :workflow-tone="workflowRowTone(row.session.id)"
+              :workflow-status-text="workflowRowStatusText(row.session.id)"
+              :workflow-round-text="workflowRowRoundText(row.session.id)"
               @dragover="onRowDropOver($event, row.session.id)"
               @dragleave="onRowDragLeave(row.session.id)"
               @drop="onRowDrop($event, row.session.id)"
+              @select="selectSession(row.session.id, row.session.backend)"
+              @menu="showMenuFromButton"
+              @toggle-fork="toggleForkCollapsed"
             >
-              <!-- The edge carries exactly ONE signal. A running row gets the
-                   travelling comet (driven by v-running-sweep); a blocked row
-                   gets a full-width amber bar breathing in place instead.
-
-                   These are two separate elements on purpose, not one element
-                   restyled: the directive writes `transform` through the Web
-                   Animations API, which outranks any plain CSS `transform`, so
-                   a single element would keep travelling even when blocked. -->
-              <span v-if="row.running" class="session-running-line" :class="{ 'is-blocked': row.blocked }">
-                <i v-if="row.blocked" class="session-running-band"></i>
-                <i v-else v-running-sweep class="session-running-band"></i>
-              </span>
-              <!-- 主行（会话格 + ⋮）单独包一层：.session-row 是竖排（主行 + 子行），
-                   这一层负责把会话格与 ⋮ 横排。运行光带挂在整块 .session-row 的
-                   底边，跟普通会话行一致（子行只是行里的一部分，不另画光带）。 -->
-              <div class="session-row-main">
+              <template #after>
+                <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
+                     （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
+                     跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
                 <div
-                  class="session-item"
-                :class="{ active: row.session.id === currentSessionId }"
-                @click="selectSession(row.session.id, row.session.backend)"
-              >
-                <div class="session-item-info">
-                  <div class="session-item-header">
-                    <span class="session-item-title">{{ row.session.title }}</span>
-                    <!-- Generation chip, shown from the SECOND generation on.
-                         A direct fork (depth 1) needs no label: the indent, the
-                         tree rail and the anchor's "N forks" count already say
-                         "this hangs off that row" three times over, and the chip
-                         spends the title line's scarcest space repeating it. Only
-                         a fork OF a fork carries a fact the structure cannot
-                         express — that it is not a sibling of the rows above it. -->
-                    <span v-if="row.depth > 1" class="session-fork-gen" :title="t('session.forkGenerationTitle', { n: row.depth })">{{ t('session.forkGeneration', { n: row.depth }) }}</span>
-                  </div>
-                  <div class="session-item-meta">
-                    <span class="session-item-time">{{ formatRelativeTime(row.session.updatedAt) }}</span>
-                    <!-- Workflow runs are sessions with the same stacked-agent preview a
-                         group row uses: the agents its graph runs. The run's identity is
-                         the flow, not an agent, so the single-agent chip below is skipped
-                         for workflow rows. -->
-                    <span v-if="(row.session.sessionType === 'workflow' || row.session.sessionType === 'workflow_cron')" class="session-item-group">
-                      <Network :size="12" />
-                      <AvatarStack v-if="workflowStackMembers(row.session.id).length" class="group-member-stack" :members="workflowStackMembers(row.session.id)" size="sm" :max="4" />
-                    </span>
-                    <!-- Group rows swap the single-agent chip for a group glyph
-                         plus a stacked member preview: a group's agentId is its
-                         HOST, so the agent chip would read as a 1:1 chat. -->
-                    <span v-if="workflowRows[row.session.id] && workflowRowMetaVisible(row.session.id)" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
-                      <template v-if="workflowRowShowsStatus(row.session.id)">
-                        <span class="session-wf-dot"></span>
-                        {{ workflowStatusLabel(row.session.id) }}
-                      </template>
-                      <template v-if="workflowRows[row.session.id].round > 0">
-                        <span v-if="workflowRowShowsStatus(row.session.id)" class="session-wf-meta-sep">·</span>
-                        {{ t('workflow.run.round', { n: workflowRows[row.session.id].round + 1 }) }}
-                      </template>
-                    </span>
-                    <span v-if="row.session.sessionType === 'group'" class="session-item-group">
-                      <Users :size="12" />
-                      <GroupMemberStack :members="row.session.groupMembers || []" />
-                    </span>
-                    <span v-else-if="(row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
-                    <!-- Group mode: an independent tag with its own glyph, so it
-                         reads as metadata about the group rather than a suffix
-                         of the member stack. Omitted when the mode is unknowable
-                         (empty roster) — never guessed. -->
-                    <span v-if="row.session.sessionType === 'group' && groupModeLabel(row.session)" class="session-item-group-mode">
-                      <component :is="groupModeIcon(row.session)" :size="10" />
-                      {{ groupModeLabel(row.session) }}
-                    </span>
-                    <!-- A group's `model` is the HOST's model, not a property of
-                         the group; showing it beside the member stack reads as
-                         "the group runs on one model". Suppressed for groups. -->
-                    <span v-if="row.session.model && row.session.sessionType !== 'group' && (row.session.sessionType !== 'workflow' && row.session.sessionType !== 'workflow_cron')" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
-                  </div>
-                  <!-- Fork-group toggle, inlined on the anchor row itself.
-                       A separate header row made the group read as "a session,
-                       then an unrelated section"; putting the control inside the
-                       row means the anchor IS the group, so there is only one
-                       thing on screen in both states.
-
-                       It is a real <button> so it can be tabbed to, and
-                       @click.stop keeps it from also selecting the session
-                       underneath (the row's own click handler). It deliberately
-                       carries no `.session-item`, because keyboard navigation
-                       maps its index onto querySelectorAll('.session-item') —
-                       an extra match here would shift every row after it. -->
+                  v-if="activeWorkflowNodes[row.session.id]?.length"
+                  class="session-wf-nodes"
+                  data-role="workflow-active-nodes"
+                >
                   <button
-                    v-if="row.isAnchor"
-                    class="session-fork-toggle"
-                    :class="{ collapsed: isForkCollapsed(row.session.id) }"
-                    :aria-expanded="!isForkCollapsed(row.session.id)"
-                    :title="t('session.forkGroupTitle')"
-                    @click.stop="toggleForkCollapsed(row.session.id)"
+                    v-for="node in activeWorkflowNodes[row.session.id]"
+                    :key="node.id"
+                    type="button"
+                    class="session-wf-child"
+                    :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
+                    :data-node-id="node.nodeId"
+                    @click.stop="openWorkflowNodeFromList(row.session, node)"
                   >
-                    <ChevronDown :size="11" class="fork-toggle-chevron" />
-                    <Split :size="11" />
-                    <span>{{ t('session.forkCount', { n: row.childCount }) }}</span>
+                    <span class="session-wf-child-avatar">
+                      <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
+                    </span>
+                    <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
+                    <span class="session-wf-child-status">
+                      <span
+                        class="li-spinner session-wf-child-ring"
+                        :class="{ 'is-waiting': node.status === 'waiting_input' }"
+                        aria-hidden="true"
+                      ></span>
+                      {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
+                    </span>
                   </button>
-                  <div v-if="row.session.tags && row.session.tags.length" class="session-item-tags">
-                    <span
-                      v-for="tag in row.session.tags"
-                      :key="tag.name"
-                      class="session-tag"
-                      :style="tagAccentStyle(tag.name)"
-                    >{{ tag.name }}</span>
-                  </div>
                 </div>
-                <!-- Status slot. One element, two mutually exclusive states
-                     (see rowStatus): pending outranks unread. They used to
-                     share a single dot, which made "there is a reply" and "it
-                     is blocked waiting for your approval" look identical.
-
-                     A running row shows NOTHING here: the bottom-edge comet
-                     already carries "work is progressing", so a second marker
-                     in the slot would say the same thing twice. With no status
-                     the element is not rendered at all, so the slot costs the
-                     row no width. -->
-                <span
-                  v-if="row.status"
-                  class="session-status"
-                  :class="`is-${row.status}`"
-                  :title="statusLabel(row.status)"
-                  :aria-label="statusLabel(row.status)"
-                  role="img"
-                >
-                  <ShieldAlert v-if="row.status === 'pending'" :size="14" />
-                </span>
-              </div>
-                <!-- 工作流运行会话行跟普通会话一样给 ⋮ 菜单（置顶 / 重命名 / 标签 /
-                     移动项目 / 归档 / 删除），只是「分享」对它不给（见下方菜单项）。 -->
-                <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
-                  <MoreVertical :size="15" />
-                </button>
-              </div>
-              <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
-                   （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
-                   跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
-              <div
-                v-if="activeWorkflowNodes[row.session.id]?.length"
-                class="session-wf-nodes"
-                data-role="workflow-active-nodes"
-              >
-                <button
-                  v-for="node in activeWorkflowNodes[row.session.id]"
-                  :key="node.id"
-                  type="button"
-                  class="session-wf-child"
-                  :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
-                  :data-node-id="node.nodeId"
-                  @click.stop="openWorkflowNodeFromList(row.session, node)"
-                >
-                  <span class="session-wf-child-avatar">
-                    <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
-                  </span>
-                  <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
-                  <span class="session-wf-child-status">
-                    <span
-                      class="li-spinner session-wf-child-ring"
-                      :class="{ 'is-waiting': node.status === 'waiting_input' }"
-                      aria-hidden="true"
-                    ></span>
-                    {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
-                  </span>
-                </button>
-              </div>
-            </div>
+              </template>
+            </SessionRow>
           </template>
         </VueDraggable>
       </template>
+      <div v-if="hasMore || loadingMore" ref="projectSentinel" class="session-load-more-sentinel">
+        <span v-if="loadingMore" class="session-load-more-text">{{ t('common.loading') }}</span>
+      </div>
 
-      <!-- ── Other projects: sessions elsewhere, as cards ──
-           Strip mode (the default): the cards sit directly under the project's
-           own rows and scroll with them. Tab mode: the same cards fill their
-           own pane below (see .session-list-pane--cross). One component, two
-           placements — the card markup and its expand logic are identical. -->
-      <OtherProjectCards
-        v-if="!tabsMode && crossGroups.length > 0"
-        :groups="crossGroups"
-        @select="selectCrossSession"
-      />
     </div><!-- /session-list-pane -->
 
-    <!-- ── Other projects pane: tab mode only ──
-         A separate scroll container, so switching tabs never carries the other
-         pane's scroll position across (and the project pane's drag list is
-         never mixed with rows it does not own). -->
-    <div
-      v-if="tabsMode"
-      v-show="activeTab === 'cross'"
-      class="session-list-pane session-list-pane--cross"
-    >
-      <OtherProjectCards v-if="crossGroups.length > 0" :groups="crossGroups" @select="selectCrossSession" />
-      <div v-else class="session-empty">{{ t('session.crossEmpty') }}</div>
+    <!-- ── Global pane: every project's active sessions, flat, newest first ── -->
+    <div v-else class="session-list-pane session-list-pane--global">
+      <GlobalSessionList
+        :sessions="globalSessions"
+        :loading="globalLoading"
+        :loading-more="globalLoadingMore"
+        :has-more="globalHasMore"
+        :current-session-id="currentSessionId"
+        :current-project-path="store.state.projectRoot"
+        :running-session-ids="runningSessionIds"
+        :is-active="isActive"
+        @select="selectGlobalSession"
+        @load-more="loadMoreGlobalSessions"
+      />
     </div>
     </div><!-- /session-list-body -->
 
-    <!-- Session menu (pin/rename/tags/archive/remove), opened from the row's ⋮
-         button or a right-click on the row. Reuses the shared file-manager
-         context menu (.context-menu / .context-menu-item in css/components.css)
-         so positioning, styling and viewport clamping stay in one place. -->
-    <Teleport to="body">
-      <div v-if="contextMenu.visible" class="context-menu visible" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
-        <div class="context-menu-item" @click.stop="togglePin(contextMenu.sessionId, contextMenu.pinned)">
-          <component :is="contextMenu.pinned ? PinOff : Pin" :size="14" />
-          {{ contextMenu.pinned ? t('common.unpin') : t('common.pin') }}
-        </div>
-        <div class="context-menu-item" @click.stop="renameSessionFromMenu(contextMenu.sessionId)">
-          <PencilLine :size="14" />
-          {{ t('common.rename') }}
-        </div>
-        <div class="context-menu-item" @click.stop="openTagDialogFromMenu(contextMenu.sessionId)">
-          <Tags :size="14" />
-          {{ t('common.setTags') }}
-        </div>
-        <!-- Re-bind the conversation to another existing project, history kept
-             (issue #685). A group moves as a whole (timeline + all member rows);
-             task executions belong to their task and do not get this entry. -->
-        <div
-          v-if="canMoveFromMenu"
-          class="context-menu-item"
-          data-menu-item="move-project"
-          @click.stop="openMoveDialogFromMenu(contextMenu.sessionId)"
-        >
-          <FolderInput :size="14" />
-          {{ t('sessionMove.title') }}
-        </div>
-        <!-- Doubles as the share-state indicator (mirrors the file header's
-             "Share link" item): highlighted, with a trailing check, when this
-             conversation already has a live public link. The label itself stays
-             plain — the check is the same "this option is on" language the file
-             menu uses for word wrap / line numbers.
-             Gone entirely when the 分享 master switch is off: turning it off
-             revokes every conversation link server-side, so the entry could
-             only open a dialog that cannot publish. -->
-        <div
-          v-if="shareAllowed && canShareFromMenu"
-          class="context-menu-item"
-          :class="{ active: isSessionShared(contextMenu.sessionId) }"
-          @click.stop="openShareDialogFromMenu(contextMenu.sessionId)"
-        >
-          <MessageSquareShare :size="14" />
-          {{ t('sessionShare.button') }}
-          <span v-if="isSessionShared(contextMenu.sessionId)" class="wrap-check">✓</span>
-        </div>
-        <div class="context-menu-item" @click.stop="archiveFromMenu(contextMenu.sessionId)">
-          <Archive :size="14" />
-          {{ t('common.archive') }}
-        </div>
-        <div class="context-menu-divider" />
-        <div class="context-menu-item danger" @click.stop="destroyFromMenu(contextMenu.sessionId)">
-          <Trash2 :size="14" />
-          {{ t('chat.actions.destroySession') }}
-        </div>
-      </div>
-      <!-- Full-viewport click-catcher: one tap/click anywhere dismisses the menu. -->
-      <div v-if="contextMenu.visible" class="ctx-overlay" @click="closeContextMenu" />
-    </Teleport>
-
-    <SessionMoveDialog
-      :open="moveDialog.open"
-      :session-id="moveDialog.sessionId"
-      :current-path="moveDialog.currentPath"
-      @close="moveDialog.open = false"
-      @moved="handleSessionMoved"
-    />
-    <SessionTagDialog
-      :open="tagDialog.open"
-      :session-id="tagDialog.sessionId"
-      :initial-tags="tagDialog.initialTags"
-      @close="tagDialog.open = false"
-    />
-    <SessionShareDialog
-      :open="shareDialog.open"
-      :session-id="shareDialog.sessionId"
-      @close="shareDialog.open = false"
-    />
+    <SessionRowMenu :actions="rowActions" />
   </div>
 </template>
 
@@ -367,26 +157,22 @@
 import { ref, reactive, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
-import { Archive, ChevronDown, Pin, PinOff, PencilLine, MessageSquareShare, Tags, Trash2, MoreVertical, Split, Users, Crown, AtSign, ShieldAlert, FolderInput } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import SessionTagDialog from '@/components/session/SessionTagDialog.vue'
-import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
-import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
-import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
+import SessionRow from '@/components/session/SessionRow.vue'
+import SessionRowMenu from '@/components/session/SessionRowMenu.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import AvatarStack from '@/components/common/AvatarStack.vue'
-import { Network } from 'lucide-vue-next'
 import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
-import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
-import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { useAgents } from '@/composables/useAgents'
 import { useSessionShare } from '@/composables/useSessionShare'
+import { useSessionRowActions } from '@/composables/useSessionRowActions'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
-import { useDialog } from '@/composables/useDialog.ts'
 import { useToast } from '@/composables/useToast'
-import { useSessionIdentity, reconcileRunningSessions, renameSessionById } from '@/composables/useSessionIdentity.ts'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
+import { usePagedSessionList } from '@/composables/usePagedSessionList'
+import { useSessionSort } from '@/composables/useSessionSort'
+import { useSessionIdentity, reconcileRunningSessions } from '@/composables/useSessionIdentity.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
@@ -394,30 +180,26 @@ import { hasItemDragData, hasPendingItemDrag, readItemDragData, takePendingItemD
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
-import { formatRelativeTime } from '@/utils/format.ts'
-import { baseName } from '@/utils/path.ts'
-import { apiPatch, apiPut } from '@/utils/api.ts'
+import { projectTagFilter, globalTagFilter, tagFilterTags } from '@/composables/useSessionTagFilter'
+import { apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
-import { rowStatus, statusLabelKey } from '@/utils/sessionRowStatus'
-import OtherProjectCards from '@/components/session/OtherProjectCards.vue'
-import { toFixedCSS, localConfig } from '@/composables/useSettingsConfig'
-import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
-import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
+import { rowStatus } from '@/utils/sessionRowStatus'
+import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
-import { buildRenameGenerateOptions } from '@/utils/sessionRename'
+import { takeSessionListHydration } from '@/composables/useProjectSwitchCache'
 
 const props = defineProps({
   currentSessionId: String,
   runningSessionIds: { type: Set, default: () => new Set() },
   isActive: { type: Boolean, default: true },
-  /** Which pane the list shows in tab mode ('project' | 'cross'). Owned by the
-   *  host because the tab bar lives outside the list's scroll area. */
-  activeTab: { type: String, default: 'project' },
+  /** Wide-screen sidebar scope switch: true = global flat active-session list,
+   *  false = this project's sessions. Narrow hosts leave it false. */
+  globalScope: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select', 'archive', 'destroy', 'update:activeTab'])
+const emit = defineEmits(['select'])
 
 /**
  * How far the pointer may travel before Sortable turns a press on the ⋮ button
@@ -441,40 +223,25 @@ const emit = defineEmits(['select', 'archive', 'destroy', 'update:activeTab'])
 const DRAG_FALLBACK_TOLERANCE = 12
 
 const { t } = useI18n()
-const { getAgentBackend, getAgentName, getAgentAvatar, getAgentModel } = useAgents()
-const { isSessionShared, setSharedSessionIds, resetSessionShareState } = useSessionShare()
-const dialog = useDialog()
+const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
+const { setSharedSessionIds, resetSessionShareState } = useSessionShare()
 const toast = useToast()
 // 分享 switches (功能编排). Off revokes every conversation link, so the
 // "已分享" badges must go too — a stale check would advertise a link that 404s.
 // Gated per KIND: only conversation links are created from this menu, so a
 // per-kind switch for files/meetings must not remove it.
-const shareAllowed = useShareKindAllowed('sessions')
 const { runningSessionsVersion } = useSessionIdentity()
-const { groups: crossGroups } = useCrossProjectSessions()
-
-/**
- * Where the other projects' sessions live (设置 → 聊天 → 其他项目卡片):
- *   strip — cards under this project's rows, one scroll (default)
- *   tabs  — a bottom bar switching between this project and the others
- * Read straight from the local config so flipping the setting re-lays-out an
- * already-mounted list (both hosts share this one reactive object).
- */
-const tabsMode = computed(() => localConfig.sessionOtherProjectMode === 'tabs')
-
-/**
- * In tab mode the "other projects" pane has nothing to switch to once the last
- * card goes away — the bar unmounts and the pane would be stranded. Snap back
- * to this project. Also runs when the user flips the setting back to 'strip'
- * while sitting on the cross tab.
- */
-watch(
-  [() => crossGroups.value.length, tabsMode],
-  ([count, tabs]) => {
-    if (props.activeTab === 'project') return
-    if (!tabs || count === 0) emit('update:activeTab', 'project')
-  },
-)
+const {
+  sessions: globalSessions,
+  loading: globalLoading,
+  loadingMore: globalLoadingMore,
+  hasMore: globalHasMore,
+  loadMore: loadMoreGlobalSessions,
+} = useCrossProjectSessions()
+// The global view's tag filter is part of the cross-project fetch key; the
+// project view's lives next to it in the same shared module. Both are written
+// by the footer's filter menu and read here for the `tag=` param.
+const globalActiveTag = globalTagFilter
 
 // ── Dropping a quote onto a row ─────────────────────────────────────────────
 // A quote dragged from a commit / task / issue / meeting can be dropped on the
@@ -625,13 +392,17 @@ let workflowRefreshTimer = null
 // in `sessions`.
 const membersByAnchor = ref(new Map())
 const sessionsById = ref(new Map())
-const loading = ref(false)
 const refreshing = ref(false) // a reload (loadSessions) is in flight
+const projectSentinel = ref(null)
+const PROJECT_PAGE_SIZE = 30
 // Tag filter. Single-select: '' means no filter. Sent to the server so the
-// returned set matches what the chips promise.
-const activeTag = ref('')
-// Tags in use in the current project (with session counts), for the filter bar.
-const filterTags = ref([])
+// returned set matches what the filter menu promises. The two views keep
+// separate selections so switching scope does not carry a filter across; both
+// live in the shared module because the footer's filter control (a sibling of
+// this list) drives them.
+const activeTag = projectTagFilter
+// Tags in use in the displayed scope (with session counts), for the filter menu.
+const filterTags = tagFilterTags
 const listRef = ref(null)
 let reloadDebounce = null
 let removeEventHandler = null
@@ -669,89 +440,6 @@ function expandGroupOf(sessionId) {
   }
 }
 
-
-/**
- * The group's chat mode, derived from the member preview: the preview's
- * `isHost` is read straight from the group row's authoritative host pointer
- * (see service.GroupMembersForGroups), so a member carrying it means host mode
- * and a non-empty roster without one means free mode.
- *
- * Returns '' when the mode cannot be told apart — an empty roster (a preview
- * fetch that failed, or a free group whose members are all disabled). The chip is then
- * simply omitted rather than guessed: showing the wrong mode is worse than
- * showing none.
- */
-function groupModeOf(session) {
-  const members = session.groupMembers || []
-  if (members.length === 0) return ''
-  return members.some(m => m.isHost) ? 'host' : 'free'
-}
-
-/** Display label for a group row's mode chip ('' when unknown). */
-function groupModeLabel(session) {
-  const mode = groupModeOf(session)
-  if (mode === 'host') return t('group.hostMode')
-  if (mode === 'free') return t('group.freeMode')
-  return ''
-}
-
-/** Icon for a group row's mode chip: a crown for the host, an @ for the
- *  free-mode relay (members @-mention each other to hand over the floor). */
-function groupModeIcon(session) {
-  return groupModeOf(session) === 'host' ? Crown : AtSign
-}
-
-/** Tooltip / aria label for a status slot (see utils/sessionRowStatus). */
-function statusLabel(status) {
-  return t(statusLabelKey(status))
-}
-
-/**
- * Agent display identity for a session row's chip.
- *
- * The local agent list is scoped to the CURRENT project, so a row from another
- * project may name an agent that is scoped to ITS project and absent from the
- * list — `getAgentName` then falls back to the raw id and `getAgentBackend`
- * returns '', which also degrades the icon to an initial letter. The server
- * therefore ships the identity on the session row itself.
- *
- * Order differs per field on purpose: the name prefers the server (it resolves
- * against the full registry, which the local list cannot), while the avatar
- * prefers the local agent (the server only ships an avatar for agents the
- * caller cannot resolve, so both orders agree — this one avoids shipping the
- * SVG twice when they overlap).
- *
- * `backend` prefers the agent too, so every row that resolves today renders
- * byte-identically; the row's own column is only the fallback for an agent the
- * local list does not know.
- */
-function sessionAgentName(session) {
-  return session?.agentName || getAgentName(session?.agentId) || ''
-}
-
-function sessionAgentBackend(session) {
-  return getAgentBackend(session?.agentId) || session?.backend || ''
-}
-
-function sessionAgentAvatar(session) {
-  return getAgentAvatar(session?.agentId) || session?.agentAvatar || ''
-}
-
-/**
- * Display name for a session row's model chip.
- *
- * `session.model` stores the model ID (it is what gets sent back to the agent),
- * which for ACP backends can be a variant string like cursor's "default[]" —
- * meaningless to the user. Resolve it against the agent's model list to show the
- * human name ("Auto"); fall back to the raw ID when the list has no match (the
- * model was retired, or the agents list has not loaded yet).
- */
-function sessionModelLabel(session) {
-  const id = session?.model
-  if (!id) return ''
-  const model = session.agentId ? getAgentModel(session.agentId, id) : undefined
-  return model?.name || id
-}
 
 /**
  * The rows actually rendered, in order: each top-level row followed by its
@@ -877,6 +565,22 @@ function workflowStackMembers(sessionId) {
   }))
 }
 
+function workflowRowTone(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id)) return ''
+  return runStatusTone(wf.status)
+}
+function workflowRowStatusText(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id) || !workflowRowShowsStatus(id)) return ''
+  return workflowStatusLabel(id)
+}
+function workflowRowRoundText(id) {
+  const wf = workflowRows.value[id]
+  if (!wf || !workflowRowMetaVisible(id) || !(wf.round > 0)) return ''
+  return t('workflow.run.round', { n: wf.round + 1 })
+}
+
 function workflowStatusLabel(sessionId) {
   const run = workflowRows.value[sessionId]
   if (!run) return ''
@@ -994,62 +698,74 @@ function rowClasses(row) {
   }
 }
 
-/** Resolve a session by id across the whole list, group members included. */
-function findSession(sessionId) {
-  return sessionsById.value.get(sessionId)
+/** Query string for one page of the project list (tag filter + sort preserved). */
+function buildListQuery(extra = {}) {
+  const params = new URLSearchParams({ limit: String(PROJECT_PAGE_SIZE), ...sort.params.value, ...extra })
+  if (activeTag.value) params.set('tag', activeTag.value)
+  return `?${params.toString()}`
 }
 
+function applyFetchedSessions(fetched) {
+  reconcileRunningSessions(fetched)
+  const grouping = buildSessionForkTree(fetched)
+  sessions.value = grouping.topSessions
+  membersByAnchor.value = grouping.membersByAnchor
+  sessionsById.value = grouping.byId
+  expandGroupOf(props.currentSessionId)
+}
+
+const sort = useSessionSort()
+// Drag reordering only applies to the manual sort: in recent / created the
+// order comes from the server and a drop would snap back on the next reload.
+const manualOrderActive = computed(() => sort.mode.value === 'manual')
+
+const pager = usePagedSessionList({
+  fetchPage: async (cursor) => {
+    const extra = cursor
+      ? {
+          cursor: cursor.cursor,
+          cursor_id: cursor.cursorId,
+          ...(cursor.cursorPinned !== null ? { cursor_pinned: String(cursor.cursorPinned) } : {}),
+          ...(cursor.cursorEmpty !== null ? { cursor_empty: String(cursor.cursorEmpty) } : {}),
+          ...(cursor.cursorSortOrder !== null ? { cursor_sort_order: String(cursor.cursorSortOrder) } : {}),
+        }
+      : {}
+    const data = await coalescedJson(`/api/ai/sessions${buildListQuery(extra)}`)
+    if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
+    return {
+      rows: data.sessions || [],
+      hasMore: !!data.hasMore,
+      nextCursor: String(data.nextCursor ?? ''),
+      nextCursorId: String(data.nextCursorId ?? ''),
+      nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
+      nextCursorEmpty: typeof data.nextCursorEmpty === 'number' ? data.nextCursorEmpty : null,
+      nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
+    }
+  },
+  keyOf: s => s.id,
+  loadingOnlyWhenEmpty: true,
+  clearOnError: true,
+  onPage: (rows) => {
+    applyFetchedSessions(rows)
+  },
+  onError: (err) => appLog.e('SessionList', 'Failed to load sessions:', err),
+})
+
+const loading = pager.loading
+const loadingMore = pager.loadingMore
+const hasMore = pager.hasMore
+
 async function loadSessions() {
-  // Keep the existing list on screen during background refreshes — only show
-  // the loading spinner when there is nothing to render yet. This prevents the
-  // "clear then refill" flash when a WS-triggered reload fires.
-  //
-  // The whole list is fetched in one request (no pagination): a project has
-  // few enough sessions that paging only added cursor bookkeeping, and it made
-  // drag-reorder ambiguous (the client could not know about rows it had not
-  // loaded). Omitting `limit` selects the backend's full-list path.
-  loading.value = sessions.value.length === 0
   refreshing.value = true
   try {
-    // Coalesced: this component is mounted twice (pinned sidebar + mobile
-    // drawer), and both reload on the same signals, so without this the list is
-    // fetched twice for identical data.
-    const data = await coalescedJson(`/api/ai/sessions${buildTagQuery()}`)
-    const fetched = data.sessions || []
-    reconcileRunningSessions(fetched)
-    // Group the server order into top-level rows + their groups. `sessions`
-    // holds the top-level rows in server order; the members hang off the map.
-    const grouping = buildSessionForkTree(fetched)
-    sessions.value = grouping.topSessions
-    membersByAnchor.value = grouping.membersByAnchor
-    sessionsById.value = grouping.byId
-    // A reload rebuilds the groups, so a member that is now the current session
-    // (opened while the previous snapshot was on screen) needs its group open.
-    expandGroupOf(props.currentSessionId)
-    if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
-  } catch (err) {
-    appLog.e('SessionList', 'Failed to load sessions:', err)
-    sessions.value = []
-    membersByAnchor.value = new Map()
-    sessionsById.value = new Map()
+    await pager.loadFirst()
   } finally {
-    loading.value = false
     refreshing.value = false
   }
 }
 
-/**
- * The tag filter query string, or '' when no filter is applied.
- *
- * Must start with '?' — the base URL (`/api/ai/sessions`) carries no query
- * string of its own, and a bare `&tag=…` gets glued onto the path, which the
- * router answers with 404 (the failed fetch then wipes the whole list).
- * Built via URLSearchParams so later params can be appended without repeating
- * the separator by hand.
- */
-function buildTagQuery() {
-  if (!activeTag.value) return ''
-  return `?${new URLSearchParams({ tag: activeTag.value }).toString()}`
+async function loadMoreSessions() {
+  return pager.loadMore()
 }
 
 /**
@@ -1066,8 +782,11 @@ async function loadFilterTags() {
   let tags
   try {
     // Coalesced: both SessionList instances (sidebar + drawer) load tags on
-    // mount and on every sessionListVersion bump.
-    const res = await coalescedJson('/api/ai/session/tags?inUse=1')
+    // mount and on every sessionListVersion bump. In the global view the chips
+    // come from every project (scope=global), so a tag used in another project
+    // is offered here too.
+    const url = props.globalScope ? '/api/ai/session/tags?inUse=1&scope=global' : '/api/ai/session/tags?inUse=1'
+    const res = await coalescedJson(url)
     tags = res.tags || []
   } catch (err) {
     // Keep the previous chips on failure. Treating an error as "no tags" would
@@ -1077,15 +796,15 @@ async function loadFilterTags() {
     return
   }
   filterTags.value = tags
+  if (props.globalScope) {
+    if (globalActiveTag.value && !tags.some(tg => tg.name === globalActiveTag.value)) {
+      globalActiveTag.value = ''
+    }
+    return
+  }
   if (activeTag.value && !tags.some(tg => tg.name === activeTag.value)) {
     activeTag.value = ''
   }
-}
-
-/** Apply/clear the tag filter from a chip click (single-select toggle). */
-function toggleTagFilter(name) {
-  activeTag.value = activeTag.value === name ? '' : name
-  loadSessions()
 }
 
 function selectSession(sessionId, backend) {
@@ -1093,60 +812,51 @@ function selectSession(sessionId, backend) {
 }
 
 /**
- * Other-project row click. Emits the owning project path as a third argument so
- * App.vue can hot-switch projects before opening the session. The row's class is
- * deliberately `.pcard-row` (NOT `.session-item`): scrollActiveIntoView maps
- * useListNav's index onto `querySelectorAll('.session-item')`, and the nav count
- * only covers project rows — sharing the class would silently corrupt keyboard
- * navigation.
+ * Global row click. Emits the owning project path as a third argument so
+ * App.vue can hot-switch projects before opening the session (or open it
+ * directly when it belongs to the current project). Global rows use their own
+ * class (`.global-session-item`), never `.session-item`: scrollActiveIntoView
+ * maps useListNav's index onto `querySelectorAll('.session-item')`, and the
+ * project list's keyboard navigation must not see global rows.
  */
-function selectCrossSession(session, projectPath) {
-  emit('select', session.id, session.backend, projectPath)
+function selectGlobalSession(sessionId, backend, projectPath) {
+  emit('select', sessionId, backend, projectPath)
 }
 
-async function archiveSession(sessionId) {
-  const isRunning = props.runningSessionIds.has(sessionId)
-  const confirmMsg = isRunning ? t('session.confirmArchiveRunning') : t('session.confirmArchive')
-  const confirmed = await dialog.confirm(confirmMsg, {
-    confirmText: t('chat.actions.archiveSession'),
-    extraText: t('chat.archive.destroyBtn'),
-    extraPrimedText: t('chat.archive.destroyBtnPrimed'),
-    onExtraAction: () => emit('destroy', sessionId),
-  })
-  if (confirmed) {
-    const session = findSession(sessionId)
-    emit('archive', sessionId, session?.backend)
-  }
-}
-
-const contextMenu = reactive({ visible: false, x: 0, y: 0, sessionId: '', pinned: false })
-
-/** Resolve a session by id, open the menu anchored at viewport coords. */
-function openContextMenu(x, y, sessionId, pinned) {
-  contextMenu.visible = true
-  // Viewport (getBoundingClientRect) space → position:fixed CSS space: under
-  // the app's CSS UI-zoom the raw clientX/clientY would be over-scaled and push
-  // the menu past the right/bottom edge. toFixedCSS applies the inverse scale.
-  contextMenu.x = toFixedCSS(x)
-  contextMenu.y = toFixedCSS(y)
-  contextMenu.sessionId = sessionId
-  contextMenu.pinned = !!pinned
-  nextTick(() => clampContextMenu())
-}
-
-/**
- * Open the session menu from the row's ⋮ button, anchored under its bottom-right
- * corner. This is the only menu entry point — see the template comment for why
- * there is no right-click / long-press binding.
- */
-function showMenuFromButton(event, session) {
-  const btn = event.currentTarget
-  const rect = btn?.getBoundingClientRect?.()
-  // Right-align the menu with the button and drop it just below.
-  const x = rect ? rect.right : (event.clientX ?? 0)
-  const y = rect ? rect.bottom : (event.clientY ?? 0)
-  openContextMenu(x, y, session.id, session.pinned)
-}
+const rowActions = useSessionRowActions({
+  getSessions: () => Array.from(sessionsById.value.values()),
+  isRunning: (s) => !!(s.running || props.runningSessionIds.has(s.id)),
+  onSelectMoved: (sessionId, backend, targetPath) => emit('select', sessionId, backend, targetPath),
+  getCurrentSessionId: () => props.currentSessionId,
+})
+// Destructured so the component keeps the same public surface it had when the
+// menu lived inline (tests and the row handlers reach these through the vm).
+const {
+  contextMenu,
+  showMenuFromButton,
+  shareAllowed,
+  closeContextMenu,
+  openContextMenu,
+  togglePin,
+  renameSessionFromMenu,
+  openTagDialogFromMenu,
+  openMoveDialogFromMenu,
+  openShareDialogFromMenu,
+  archiveSession,
+  archiveFromMenu,
+  destroyFromMenu,
+  canMoveFromMenu,
+  canShareFromMenu,
+  isSessionShared,
+  moveDialog,
+  tagDialog,
+  shareDialog,
+  handleSessionMoved,
+} = rowActions
+// The menu template lives in SessionRowMenu (shared with the global list);
+// these bindings stay on the component so existing callers/tests that reach
+// them through the vm keep working.
+void [openContextMenu, togglePin, renameSessionFromMenu, openTagDialogFromMenu, openMoveDialogFromMenu, openShareDialogFromMenu, archiveSession, archiveFromMenu, destroyFromMenu, moveDialog, tagDialog, shareDialog, handleSessionMoved, canMoveFromMenu, canShareFromMenu, isSessionShared]
 
 // ── Manual drag reordering (issue #492) ──
 // SortableJS reorders `sessions` (the top-level rows) in place via v-model, so
@@ -1242,164 +952,6 @@ async function onDragEnd(evt) {
   }
 }
 
-function closeContextMenu() {
-  contextMenu.visible = false
-}
-
-// Clamp menu position to stay within the viewport on all sides. Shared with the
-// file manager and workflow list (utils/contextMenuClamp.ts) so a new menu
-// cannot forget the clamping again.
-function clampContextMenu() {
-  const pos = clampMenuToViewport(contextMenu, visibleContextMenu())
-  contextMenu.x = pos.x
-  contextMenu.y = pos.y
-}
-
-async function togglePin(sessionId, currentPinned) {
-  closeContextMenu()
-  const newPinned = !currentPinned
-  // Optimistic update
-  const session = findSession(sessionId)
-  if (session) session.pinned = newPinned
-  try {
-    await apiPatch(`/api/ai/session/update?session_id=${encodeURIComponent(sessionId)}`, { pinned: newPinned })
-    // Refresh list to ensure correct sort order
-    store.state.sessionListVersion++
-  } catch (err) {
-    // Rollback on failure
-    if (session) session.pinned = currentPinned
-    appLog.e('SessionList', 'Failed to toggle pin:', err)
-  }
-}
-
-async function renameSessionFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  const current = session.title || ''
-  const newTitle = await dialog.prompt(
-    t('chat.sessionRename.prompt'),
-    {
-      title: t('chat.sessionRename.title'),
-      value: current,
-      placeholder: t('chat.sessionRename.placeholder'),
-      confirmText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      ...buildRenameGenerateOptions(sessionId),
-    }
-  )
-  if (newTitle === null || newTitle.trim() === '' || newTitle.trim() === current) return
-  // Shared commit path: it also syncs the OPEN session's header title when the
-  // row being renamed is the one on screen. Patching here directly left the
-  // header stale until the session was reopened.
-  const ok = await renameSessionById(sessionId, newTitle)
-  if (!ok) return
-  // The list keeps its own optimistic copy so the row updates without waiting
-  // for the reload the version bump triggers.
-  session.title = newTitle.trim()
-}
-
-// Archive goes through archiveSession so the confirmation dialog is preserved.
-// The standalone archive button used to be the only confirmed entry point;
-// removing it in favour of this menu would otherwise drop the confirmation
-// entirely (the menu's sibling "remove" item still confirms, so this keeps the
-// two destructive actions consistent).
-function archiveFromMenu(sessionId) {
-  closeContextMenu()
-  return archiveSession(sessionId)
-}
-
-async function destroyFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  const title = session.title || t('session.unnamed')
-  const isRunning = props.runningSessionIds.has(sessionId)
-  const confirmed = await dialog.confirm(
-    t(isRunning ? 'session.confirmDestroyRunning' : 'session.confirmDestroy', { title }),
-    { confirmText: t('chat.actions.destroySession'), title: t('chat.actions.destroySession'), dangerous: true }
-  )
-  if (confirmed) emit('destroy', sessionId)
-}
-
-// Tag dialog state. `initialTags` seeds the checkboxes from the already-loaded
-// list so the dialog paints instantly; the PATCH on save is authoritative.
-const tagDialog = reactive({ open: false, sessionId: '', initialTags: [] })
-
-function openTagDialogFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  tagDialog.sessionId = sessionId
-  tagDialog.initialTags = (session.tags || []).map(tag => tag.name)
-  tagDialog.open = true
-}
-
-// Move-to-project dialog (issue #685). Both a single conversation and a whole
-// group can move; task executions cannot, so the menu entry is hidden for
-// anything else rather than opening a dialog that can only fail.
-const moveDialog = reactive({ open: false, sessionId: '', currentPath: '' })
-
-const canMoveFromMenu = computed(() => {
-  const s = findSession(contextMenu.sessionId)
-  const type = s?.sessionType || 'chat'
-  return type === 'chat' || type === 'group' || type === 'workflow' || type === 'workflow_cron'
-})
-
-// 工作流运行会话不支持分享：它的时间线是跨会话聚合出来的，分享快照只读一条
-// 会话的消息，导出的内容会缺节点产出。其余菜单项（置顶 / 重命名 / 标签 /
-// 移动项目 / 归档 / 删除）对运行会话都成立，跟普通会话一样给。
-const canShareFromMenu = computed(() => {
-  const s = findSession(contextMenu.sessionId)
-  return (s?.sessionType || 'chat') !== 'workflow' && (s?.sessionType || 'chat') !== 'workflow_cron'
-})
-
-function openMoveDialogFromMenu(sessionId) {
-  closeContextMenu()
-  const session = findSession(sessionId)
-  if (!session) return
-  moveDialog.sessionId = sessionId
-  // The row already carries its project path; the dialog uses it to leave the
-  // current project out of the target list.
-  moveDialog.currentPath = session.projectPath || store.state.projectRoot || ''
-  moveDialog.open = true
-}
-
-// The conversation now belongs to another project, so it must vanish from this
-// project's list. Bumping sessionListVersion re-runs the list load, which is
-// the same path every other mutation uses.
-//
-// The OPEN conversation is the exception: moving it also switches projects
-// (every request from here carries the project cookie, so leaving it open in
-// the OLD project would 403 on the next message), and that switch reloads the
-// list itself — with the NEW project's cookie. Bumping here as well would start
-// a second, older-cookie load that can resolve after the fresh one and put the
-// moved row back; the row is gone either way once the switch lands, so the
-// refresh is left to the switch.
-function handleSessionMoved(targetPath) {
-  const movedId = moveDialog.sessionId
-  toast.show(t('sessionMove.success', { name: baseName(targetPath) }), {
-    icon: 'folder',
-    type: 'success',
-    duration: 2000,
-  })
-  if (movedId && movedId === props.currentSessionId) {
-    emit('select', movedId, undefined, targetPath)
-    return
-  }
-  store.state.sessionListVersion++
-}
-
-// Conversation share dialog. Only the session id is needed: the dialog loads
-// the message list and the existing share state itself.
-const shareDialog = reactive({ open: false, sessionId: '' })
-
-function openShareDialogFromMenu(sessionId) {
-  closeContextMenu()
-  if (!shareAllowed.value) { notifyFeatureDisabled(); return }
-  shareDialog.sessionId = sessionId
-  shareDialog.open = true
-}
 function addSessionLocally(session) {
   if (!session) return
   if (sessions.value.some(s => s.id === session.id)) return
@@ -1434,17 +986,32 @@ const listNav = useListNav({
   scrollSelector: '.session-item',
   scrollContainer: () => listRef.value,
 })
-// Keyboard navigation covers the project rows only. The other-project strip is
-// deliberately outside useListNav (click/tap only) — its rows are not part of
-// the project's order, and mixing them in would make arrow keys jump between
-// projects mid-list.
-// In tab mode the project rows stay mounted (v-show) while the other pane is
-// on screen, so `isActive` alone would let arrow keys walk a list the user
-// cannot see.
+// Keyboard navigation covers the project rows only. Global rows have their own
+// useListNav instance inside GlobalSessionList; in global mode this one is
+// closed so arrow keys never walk the hidden project list.
 useListKeys({
-  isOpen: () => props.isActive && (!tabsMode.value || props.activeTab === 'project'),
+  isOpen: () => props.isActive && !props.globalScope,
   nav: listNav,
 })
+
+const { arm: armProjectSentinel, disarm: disarmProjectSentinel } = useInfiniteScroll({
+  target: () => projectSentinel.value,
+  root: () => listRef.value,
+  threshold: 0.1,
+  rootMargin: '120px',
+  canLoad: () => props.globalScope === false && hasMore.value && !loadingMore.value && !loading.value,
+  onLoad: () => { void loadMoreSessions() },
+})
+
+watch(
+  () => [sessions.value.length, hasMore.value, loading.value, props.globalScope],
+  async () => {
+    await nextTick()
+    if (!props.globalScope && sessions.value.length > 0 && hasMore.value) armProjectSentinel()
+    else disarmProjectSentinel()
+  },
+  { immediate: true },
+)
 
 watch(visibleRows, () => listNav.reset())
 
@@ -1505,6 +1072,7 @@ watch(() => props.currentSessionId, async (id) => {
 
 /** Scroll the row carrying .session-item.active into view. */
 function scrollActiveRowIntoView() {
+  if (props.globalScope) return false
   const rows = listRef.value?.querySelectorAll('.session-row') || []
   for (const row of rows) {
     if (row.querySelector('.session-item.active')) {
@@ -1529,6 +1097,26 @@ function scrollActiveRowIntoView() {
 watch(() => store.state.sessionListVersion, async () => {
   await loadFilterTags()
   reload()
+})
+
+// The footer's sort menu changed: re-fetch from page 1 (the server owns the
+// order, so the old page's cursor is no longer valid).
+watch([() => sort.mode.value, () => sort.emptyLast.value], () => {
+  reload()
+})
+
+// The footer's tag filter menu changed the applied tag for THIS view: re-fetch
+// from page 1. (The global view's filter is part of the cross-project fetch
+// key, so useCrossProjectSessions reloads itself.)
+watch(activeTag, () => {
+  if (props.globalScope) return
+  reload()
+})
+
+// Switching between the project view and the global view swaps which chip set
+// the filter bar shows (project tags vs every project's tags).
+watch(() => props.globalScope, () => {
+  loadFilterTags()
 })
 
 /**
@@ -1562,7 +1150,11 @@ watch(shareAllowed, (enabled, wasEnabled) => {
   else if (wasEnabled === false) void refreshSessionShares()
 })
 
-defineExpose({ loadSessions, addSessionLocally, reload })
+function getSessionListSnapshot() {
+  return { rows: sessions.value, totalCount: store.state.sessionCount }
+}
+
+defineExpose({ loadSessions, addSessionLocally, reload, getSessionListSnapshot })
 
 /**
  * 应用页用指针驱动的一次拖拽（沙箱 iframe 里的 HTML5 拖拽投递不到父页面，
@@ -1600,6 +1192,13 @@ function onItemPointerDrag(ev) {
 
 onMounted(() => {
   window.addEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
+  // Snapshot hydration from a project switch: show the previous list first,
+  // then let loadSessions() refresh it in the background.
+  const hydrated = takeSessionListHydration(store.state.projectRoot)
+  if (hydrated && Array.isArray(hydrated.rows)) {
+    sessions.value = hydrated.rows
+    if (typeof hydrated.totalCount === 'number') store.state.sessionCount = hydrated.totalCount
+  }
   loadSessions()
   loadFilterTags()
   // Seed the share badges for this project in one request.
@@ -1633,7 +1232,7 @@ onUnmounted(() => {
   removeEventHandler?.()
   removeEventHandler = null
   if (reloadDebounce) { clearTimeout(reloadDebounce); reloadDebounce = null }
-  contextMenu.visible = false
+  closeContextMenu()
 })
 </script>
 
@@ -1663,19 +1262,15 @@ onUnmounted(() => {
   overflow-y: auto;
 }
 
-/* Tab mode only. The cards ARE the whole pane, so the first card's top border
-   lands exactly on the pane's top edge — on top of the header's own divider —
-   and reads as "the card has no top". The smallest step token is enough to
-   pull the two lines apart; anything more just looks like a stray gap.
-   Strip mode needs none of this: there the cards follow the project's rows,
-   whose spacing already separates them. */
-.session-list-pane--cross {
-  padding-top: var(--space-1);
-}
-
-.session-rows {
+.session-load-more-sentinel {
   display: flex;
-  flex-direction: column;
+  justify-content: center;
+  padding: calc(10 * var(--dp));
+  min-height: calc(20 * var(--dp));
+}
+.session-load-more-text {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #8a93a3);
 }
 
 /* Drag feedback (SortableJS classes). `.sortable-ghost` is the placeholder left
@@ -1736,21 +1331,11 @@ onUnmounted(() => {
   border-radius: var(--radius-xs);
   cursor: pointer;
 }
-.session-fork-toggle:hover {
-  text-decoration: underline;
-}
-.session-fork-toggle:focus-visible {
-  outline: 2px solid var(--accent-color, #0066cc);
-  outline-offset: calc(2 * var(--dp));
-}
 /* Rotates to point right when collapsed, matching the chevron convention the
    cross-project headers use. */
 .session-fork-toggle .fork-toggle-chevron {
   transition: transform var(--duration-slow) ease;
   flex-shrink: 0;
-}
-.session-fork-toggle.collapsed .fork-toggle-chevron {
-  transform: rotate(-90deg);
 }
 
 /* Members span the FULL row width: the indent is `padding-left`, NOT
@@ -1847,28 +1432,6 @@ onUnmounted(() => {
   padding: var(--space-2) 0;
 }
 
-.session-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  min-height: calc(44 * var(--dp));
-  /* The right inset is 8px, not the 12px the other three sides use: the status
-     slot adds its own 8px `margin-left`, and the slot is the last thing before
-     the trailing ⋮ cell. Measured on the live 1440px layout, 12px here put the
-     slot's left edge exactly on the title's ellipsis boundary (0px gap) while
-     leaving 10px unused on the ⋮ side — the dot read as crammed against the
-     text for no reason. 8px + 8px balances the two gaps at ~11px each. */
-  padding: var(--space-5) var(--space-4) var(--space-5) var(--space-6);
-  cursor: pointer;
-}
-
-.session-row.session-row-active {
-  background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  border-radius: 0;
-}
-
 /* Selected-row tint. Declared on the row (not on .session-item) so it fills the
    trailing button cell as well — when it lived on .session-item the cell kept
    showing the row's own background (green for a running session) and the
@@ -1954,15 +1517,6 @@ onUnmounted(() => {
   background: var(--pending-track);
 }
 
-.session-running-line.is-blocked .session-running-band {
-  left: 0;
-  width: 100%;
-  background: var(--pending-comet);
-  filter: none;
-  transform: none;
-  animation: session-comet-hold 1.7s ease-in-out infinite;
-}
-
 @keyframes session-comet-hold {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
@@ -2036,43 +1590,6 @@ onUnmounted(() => {
   background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
-.session-item-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.session-item-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 1;
-  min-width: 0;
-}
-
-.session-item-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-
-.session-item-title {
-  font-size: var(--font-size-md);
-  color: var(--text-primary, #1a1a1a);
-  font-weight: var(--font-weight-medium);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── Tag row: the bottom line of each session entry ──
    Accent comes from --tag-accent-{light,dark}, set inline per tag by
    tagAccentStyle() (same palette as tool calls). --tag-accent resolves the
@@ -2102,31 +1619,8 @@ onUnmounted(() => {
   margin-top: var(--space-2);
 }
 
-.session-tag {
-  --tag-accent: var(--tag-accent-light);
-  /* shrink allowed so a very long name ellipsises on its own line instead of
-     forcing the row wider than the pane */
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0 var(--space-3);
-  border-radius: calc(999 * var(--dp));
-  font-size: var(--font-size-xs);
-  line-height: calc(16 * var(--dp));
-  color: var(--tag-accent);
-  background: color-mix(in srgb, var(--tag-accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tag-accent) 30%, transparent);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 :root[data-theme-base="dark"] .session-tag {
   --tag-accent: var(--tag-accent-dark);
-}
-
-.session-item.active .session-item-title {
-  color: var(--accent-color, #0066cc);
 }
 
 /* ── Status slot: the row's right-hand signal ──
@@ -2358,40 +1852,6 @@ onUnmounted(() => {
   transition: background var(--duration-base), color var(--duration-base);
 }
 
-@media (hover: hover) {
-  .session-more-btn:hover {
-    color: var(--accent-color, #0066cc);
-  }
-}
-
-.session-more-btn:active {
-  color: var(--accent-color, #0066cc);
-}
-
-.session-item-time {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.session-item-agent {
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  font-weight: var(--font-weight-medium);
-  flex-shrink: 0;
-  background: var(--bg-tertiary, #e9ecef);
-  color: var(--text-secondary, #495057);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Group rows: a group glyph + stacked member previews. Deliberately NOT the
    agent chip's pill background — the stack's own 2px rings already read as a
    cluster, and a pill behind them would double the visual weight. */
@@ -2434,43 +1894,9 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.session-item-workflow-meta[data-tone='running'],
-.session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
-}
-
-.session-item-workflow-meta[data-tone='ok'] {
-  color: var(--color-success, #2f9e44);
-}
-
-.session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #d33);
-}
-
-.session-wf-dot {
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
-  border-radius: 50%;
-  background: currentColor;
-}
-
 /* 状态与轮次同时显示时两者之间的分隔点。 */
 .session-wf-meta-sep {
   margin: 0 2px;
-}
-
-.session-item-model {
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  font-weight: var(--font-weight-medium);
-  flex-shrink: 1;
-  background: rgba(100, 100, 100, 0.08);
-  color: var(--text-muted, #999);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ── Pinned marker ──

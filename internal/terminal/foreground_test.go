@@ -43,19 +43,6 @@ func TestSession_IsForegroundShell(t *testing.T) {
 	waitFor(t, 3*time.Second, session.IsForegroundShell)
 }
 
-// waitFor polls cond until it returns true or the timeout elapses.
-func waitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return true
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return cond()
-}
-
 func TestForegroundIsShell_NilPTY(t *testing.T) {
 	if ForegroundIsShell(nil) {
 		t.Error("nil PTY must not report a shell")

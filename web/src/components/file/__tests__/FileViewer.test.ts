@@ -1785,7 +1785,9 @@ describe('FileViewer — inline TOC dock jump integration (real CodeMirror)', ()
 
   it('forwards TocDock jump so the parent can scroll the code editor', async () => {
     const wrapper = mountIntegration()
-    await new Promise(r => setTimeout(r, 120))
+    await vi.waitFor(() => {
+      expect(wrapper.findComponent({ name: 'TocDock' }).exists()).toBe(true)
+    })
     const dock = wrapper.findComponent({ name: 'TocDock' })
     dock.vm.$emit('jump', 2)
     await nextTick()

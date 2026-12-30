@@ -476,30 +476,6 @@ describe('settingsFieldMap', () => {
     expect(entry.spec.sectionHeader).toBe('settings.items.sessionListSection')
   })
 
-  it('puts the other-project card settings in a card of their own', () => {
-    // The two values are one feature (how many cards, how far back counts), so
-    // they belong together — and NOT inside 消息与历史, where they read as yet
-    // another row about session counts.
-    const sessionEntries = categoryItems['sessions']
-    const keys = ['chat.recent_project_cards_max_count', 'chat.recent_project_cards_window_hours']
-    const rows = sessionEntries.filter(e => e.type === 'item' && keys.includes(e.spec.key as string))
-    expect(rows.length).toBe(2)
-    for (const row of rows) {
-      if (row.type !== 'item') continue
-      expect(row.spec.sectionHeader).toBe('settings.items.recentProjectCardsSectionHeader')
-      // A number row without a floor would let the user enter 0, which the
-      // server rejects with a 400 the form cannot explain.
-      expect(row.spec.type).toBe('number')
-      expect(row.spec.min).toBe(1)
-    }
-
-    // Adjacent on purpose: the renderer groups by RUNS of the same header, so
-    // anything inserted between these two rows would split them into two
-    // one-row cards.
-    const indices = rows.map(r => sessionEntries.indexOf(r))
-    expect(Math.abs(indices[1] - indices[0])).toBe(1)
-  })
-
   it('every server item in categoryItems has a corresponding field map entry', () => {
     const map = getServerFieldToLabelKey()
     for (const entries of Object.values(categoryItems)) {
@@ -1610,42 +1586,6 @@ describe('usage meter cycle type', () => {
 })
 
 
-// The session list's "other projects" placement is a LOCAL setting read directly
-// by two components (`SessionList` for the panes, `SessionListTabs` for the bar).
-// Pin the panel row to the values those components compare against, so a rename
-// in one place cannot silently turn the tab bar into a no-op.
-describe('session list other-project placement', () => {
-  function spec() {
-    const items = categoryItems['sessions'] ?? []
-    const found = items
-      .map(entry => (entry as any).spec)
-      .find(s => s?.key === 'sessionOtherProjectMode')
-    expect(found, 'the row must exist in 设置 → 会话管理').toBeTruthy()
-    return found
-  }
-
-  it('is a local select with exactly the two values the components understand', () => {
-    const row = spec()
-    expect(row.source).toBe('local')
-    expect(row.type).toBe('select')
-    expect(row.options.map(o => o.value)).toEqual(['strip', 'tabs'])
-  })
-
-  it('defaults to the strip, so an untouched device keeps the current layout', () => {
-    expect(localConfig.sessionOtherProjectMode).toBe('strip')
-  })
-
-  it('has both locales for the row and its options', () => {
-    const row = spec()
-    for (const locale of [zh, en]) {
-      const items = (locale as any).settings.items
-      expect(items.sessionOtherProjectMode).toBeTruthy()
-      expect(items.sessionOtherProjectModeDesc).toBeTruthy()
-      for (const opt of row.options) expect(items[opt.labelKey.split('.').pop()]).toBeTruthy()
-    }
-  })
-})
-
 // Every field of the usage-meter rule is optional; the enable switch is the only
 // on/off. These pin the panel wiring that makes that visible: the switch must be
 // part of the snapshot/save contract, and the numeric fields must accept 0
@@ -1726,9 +1666,6 @@ describe('chat and session management are separate pages', () => {
       'session.max_count',
       'chat.session_sort_recent',
       'swipeSession',
-      'chat.recent_project_cards_max_count',
-      'chat.recent_project_cards_window_hours',
-      'sessionOtherProjectMode',
       // lifecycle
       'chat.auto_continue_enabled',
       'chat.auto_continue_max_retries',

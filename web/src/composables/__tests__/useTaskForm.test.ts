@@ -337,6 +337,48 @@ describe('useTaskForm', () => {
     })
   })
 
+  // ── Webhook-triggered tasks ──
+
+  describe('webhook trigger payload', () => {
+    it('sends trigger_mode=webhook, no cron expression and no mail fields', async () => {
+      const { form } = createForm({ mode: 'create' })
+      form.form.value.name = 'From hook'
+      form.form.value.agentId = 'agent-1'
+      form.form.value.prompt = 'Handle it'
+      form.form.value.triggerMode = 'webhook'
+      form.form.value.cronExpr = '0 9 * * *' // stale value must be cleared
+      form.form.value.mailAccountId = 7 // stale mail fields must be cleared
+      form.form.value.mailSubject = 'subj'
+
+      mockApiPost.mockResolvedValue({ task: { id: 'task-wh' } })
+      await form.submit()
+
+      expect(mockApiPost).toHaveBeenCalledWith('/api/tasks', expect.objectContaining({
+        trigger_mode: 'webhook',
+        cron_expr: '',
+        event_types: '',
+        mail_account_id: 0,
+        mail_subject: '',
+      }))
+    })
+
+    it('init reads webhookToken from task data', () => {
+      const { form } = createForm({ mode: 'edit' })
+      form.init({
+        id: 6,
+        name: 'Hook task',
+        cronExpr: '',
+        agentId: 'agent-1',
+        prompt: 'go',
+        repeatMode: 'unlimited',
+        maxRuns: 0,
+        triggerMode: 'webhook',
+        webhookToken: 'tok-abc',
+      })
+      expect(form.form.value.webhookToken).toBe('tok-abc')
+    })
+  })
+
   // ── Event-triggered tasks ──
 
   describe('event trigger payload', () => {

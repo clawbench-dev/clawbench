@@ -4,7 +4,10 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en'
 import RichTextBlock from '../RichTextBlock.vue'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { configureMarkedRenderer } from '@/utils/markedConfig'
 import { splitTableBlocks } from '@/utils/tableBlockSplit'
+
+configureMarkedRenderer()
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
@@ -66,6 +69,89 @@ describe('RichTextBlock', () => {
     expect(wrapper.find('.dt').exists()).toBe(true)
     expect(wrapper.find('.dt').classes()).not.toContain('is-data')
     expect(wrapper.find('.dt-bar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps table-cell links clickable after the turn settles', async () => {
+    const md = [
+      '| 项目 | 链接 |',
+      '| --- | --- |',
+      '| A | https://example.com/a |',
+      '| B | [文档](https://example.com/doc) |',
+      '| C | github.com/foo/bar |',
+    ].join('\n')
+    const html = renderMarkdownHtml(md)
+    const wrapper = mountBlock(html, true)
+    expect(wrapper.findAll('table .md-external-link')).toHaveLength(3)
+    await wrapper.setProps({ streaming: false })
+
+    const links = wrapper.findAll('.dt-grid .md-external-link')
+    expect(links).toHaveLength(3)
+    expect(links.map(l => l.attributes('data-href'))).toEqual([
+      'https://example.com/a',
+      'https://example.com/doc',
+      'https://github.com/foo/bar',
+    ])
+    expect(links[1].text()).toBe('文档')
+
+    // 排序 / 筛选 / 复制读的是纯文本 rows，不夹带链接标记
+    const table = splitTableBlocks(html, true).find(s => s.kind === 'table')
+    expect(table?.rows.map(r => r[1])).toEqual([
+      'https://example.com/a',
+      '文档',
+      'github.com/foo/bar',
+    ])
+    wrapper.unmount()
+  })
+
+  it('keeps links clickable when a Markdown table becomes interactive', async () => {
+    const md = [
+      '| [Docs](https://example.com/h) | link |',
+      '| --- | --- |',
+      '| A | see https://example.com/a?x=1&y=2 now |',
+      '| B | [**doc** $x^2$](https://example.com/doc "the title") |',
+      '| C | http://localhost:5173/app |',
+      '| D | plain |',
+    ].join('\n')
+    const html = renderMarkdownHtml(md)
+    const wrapper = mountBlock(html, true)
+    const hrefs = () => wrapper.findAll('table .md-external-link').map(a => a.attributes('data-href'))
+    const expected = [
+      'https://example.com/h',
+      'https://example.com/a?x=1&y=2',
+      'https://example.com/doc',
+      'http://localhost:5173/app',
+    ]
+    expect(hrefs()).toEqual(expected)
+    await wrapper.setProps({ streaming: false })
+    expect(wrapper.find('.dt-grid').exists()).toBe(true)
+    expect(hrefs()).toEqual(expected)
+
+    const doc = wrapper.find('.md-external-link[title="the title"]')
+    expect(doc.attributes()).toMatchObject({ role: 'link', tabindex: '0' })
+    expect(doc.text()).toContain('doc')
+    expect(doc.find('.katex').exists()).toBe(true)
+
+    // Sorting, filtering and copying still work on plain text.
+    const table = splitTableBlocks(html, true).find(s => s.kind === 'table')
+    expect(table?.headers).toEqual(['Docs', 'link'])
+    expect(table?.rows.map(r => r[1])).toEqual([
+      'see https://example.com/a?x=1&y=2 now', 'doc x^2', 'http://localhost:5173/app', 'plain',
+    ])
+    wrapper.unmount()
+  })
+
+  it('takes only an external address and a title over from a link', () => {
+    const wrapper = mountBlock(tableBlock('<table><thead><tr><th>a</th></tr></thead><tbody>'
+      + '<tr><td><span class="md-external-link" data-href="javascript:alert(1)">bad</span></td></tr>'
+      + '<tr><td><span class="md-external-link" data-href="https://e.test/&quot; onclick=&quot;x" onclick="x" style="color:red">&lt;b&gt;ok</span></td></tr>'
+      + '</tbody></table>'))
+    const links = wrapper.findAll('.dt-grid .md-external-link')
+    expect(links).toHaveLength(1)
+    expect(Object.keys(links[0].attributes()).sort()).toEqual(['class', 'data-href', 'role', 'tabindex'])
+    expect(links[0].text()).toBe('<b>ok')
+    expect(wrapper.find('.dt-grid b').exists()).toBe(false)
+    expect(wrapper.findAll('.dt-grid td')[0].text()).toBe('bad')
     wrapper.unmount()
   })
 

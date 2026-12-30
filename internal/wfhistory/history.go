@@ -63,6 +63,66 @@ func NodeSessions(runSessionID string) []string {
 	return out
 }
 
+// NodeTarget 描述一条工作流节点会话所属的运行与那次节点执行。
+type NodeTarget struct {
+	RunSessionID string
+	NodeID       string
+	NodeName     string
+	ExecID       string
+	RunArchived  bool
+}
+
+// NodeTargets 批量查节点会话的归属（运行会话、节点、那次执行）。
+//
+// 一次节点执行 = 一条节点会话，但节点会话本身在会话列表里看不见、也不能当
+// 普通单聊打开；会话搜索命中它时要把用户送到「那条运行 + 那个节点视图」，
+// 所以结果里带上这份归属。一条会话对应多条执行记录时取最新一次
+// （started_at 降序，同一秒按插入顺序）。查不到（孤儿行 / 表缺失）就不出现。
+func NodeTargets(nodeSessionIDs []string) map[string]NodeTarget {
+	out := map[string]NodeTarget{}
+	if len(nodeSessionIDs) == 0 || !store.ReadDBReady() {
+		return out
+	}
+	args := make([]any, len(nodeSessionIDs))
+	for i, id := range nodeSessionIDs {
+		args[i] = id
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT n.session_id, COALESCE(r.session_id, ''), n.node_id, n.node_name, n.id,
+		        COALESCE(rs.archived, 0)
+		   FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		   LEFT JOIN chat_sessions rs ON rs.id = r.session_id
+		  WHERE n.session_id IN (`+placeholders(len(nodeSessionIDs))+`)
+		    AND r.session_id != ''
+		  ORDER BY n.started_at DESC, n.rowid DESC`,
+		args...,
+	)
+	if err != nil {
+		slog.Warn("workflow node targets: query failed", "err", err)
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var sid, runSid, nodeID, nodeName, execID string
+		var archived int
+		if err := rows.Scan(&sid, &runSid, &nodeID, &nodeName, &execID, &archived); err != nil {
+			continue
+		}
+		if _, seen := out[sid]; seen {
+			continue // 已取到最新那条
+		}
+		out[sid] = NodeTarget{
+			RunSessionID: runSid,
+			NodeID:       nodeID,
+			NodeName:     nodeName,
+			ExecID:       execID,
+			RunArchived:  archived == 1,
+		}
+	}
+	return out
+}
+
 // LastNodeSession 返回一次运行最后开始的那次节点执行的会话 id（没有返回 ""）。
 //
 // 按 workflow_run_nodes 自己的执行顺序判定（started_at 升序，同一秒按插入

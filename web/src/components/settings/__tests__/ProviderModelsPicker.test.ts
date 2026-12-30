@@ -263,6 +263,37 @@ describe('ProviderModelsPicker', () => {
     expect(wrapper.find('[data-model-test="m-a"]').attributes('disabled')).toBeUndefined()
   })
 
+  it('shows a context-window input on selected rows and emits the edited map', async () => {
+    const wrapper = mountPicker({ selected: ['m-a'], contextWindows: { 'm-a': 128000 } })
+    await flushPromises()
+
+    const inputs = wrapper.findAll('[data-model-window]')
+    expect(inputs).toHaveLength(1)
+    expect((inputs[0].element as HTMLInputElement).value).toBe('128000')
+
+    await inputs[0].setValue('256000')
+    expect(wrapper.emitted('update:contextWindows')?.at(-1)).toEqual([{ 'm-a': 256000 }])
+
+    // Clearing the field removes the configured value (falls back to the
+    // endpoint report / catalog) instead of saving a zero.
+    await inputs[0].setValue('')
+    expect(wrapper.emitted('update:contextWindows')?.at(-1)).toEqual([{}])
+  })
+
+  it('shows the endpoint-reported window as the placeholder when none is configured', async () => {
+    mockGet.mockResolvedValue({
+      models: ['m-a'],
+      modelWindows: { 'm-a': 1000000 },
+      source: 'live',
+    })
+    const wrapper = mountPicker({ selected: ['m-a'], contextWindows: {} })
+    await flushPromises()
+
+    const input = wrapper.find('[data-model-window]')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(input.attributes('placeholder')).toBe('1000000')
+  })
+
   it('hides the probe when the form has nothing to probe with (create mode)', async () => {
     // Rows still render from the endpoint list; only the probe is unavailable,
     // so the assertion must have rows to be about.

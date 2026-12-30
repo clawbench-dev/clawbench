@@ -94,7 +94,7 @@ vi.mock('@/composables/useListNav', () => ({
   useListNav: () => ({ activeIndex: ref(0), reset: vi.fn() }),
 }))
 vi.mock('@/composables/useListKeys', () => ({ useListKeys: vi.fn() }))
-vi.mock('@/composables/useSettingsConfig', () => ({ patchAgentPref: vi.fn() }))
+vi.mock('@/composables/useSettingsConfig', () => ({ patchAgentPref: vi.fn(), patchAgentConfigOptionDefault: vi.fn() }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: vi.fn() }) }))
 vi.mock('@/utils/api', () => ({
   apiGet: vi.fn().mockResolvedValue({}),

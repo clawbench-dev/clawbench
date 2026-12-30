@@ -81,6 +81,7 @@ func TestSetupService_SuccessPersistsCredentials(t *testing.T) {
 			reloaded++
 		},
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	require.Equal(t, SetupWaiting, started.State)
@@ -118,6 +119,7 @@ func TestSetupService_PersistFailureIsTerminal(t *testing.T) {
 			reloaded++
 		},
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	snap := waitState(t, svc, started.ID)
@@ -171,6 +173,7 @@ func TestSetupService_MapsSDKOutcomes(t *testing.T) {
 				Register: (&fakeRegister{qrURL: "https://open.feishu.cn/page/launcher", err: tc.err}).run,
 				Persist:  func(SetupResult) error { return nil },
 			})
+			t.Cleanup(svc.CancelAll)
 			started := svc.Start(context.Background())
 			snap := waitState(t, svc, started.ID)
 			assert.Equal(t, tc.wantState, snap.State)
@@ -198,6 +201,7 @@ func TestSetupService_StartIsIdempotent(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	first := svc.Start(context.Background())
 	second := svc.Start(context.Background())
@@ -237,6 +241,7 @@ func TestSetupService_CancelStopsTheRegistration(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	svc.Cancel(started.ID)
@@ -250,6 +255,7 @@ func TestSetupService_CancelStopsTheRegistration(t *testing.T) {
 // instead of polling a dead id forever.
 func TestSetupService_PollUnknownID(t *testing.T) {
 	svc := NewSetupService(SetupOptions{Register: (&fakeRegister{}).run})
+	t.Cleanup(svc.CancelAll)
 	_, ok := svc.Poll("nope")
 	assert.False(t, ok)
 }
@@ -267,6 +273,7 @@ func TestSetupService_ReapsFinishedSessions(t *testing.T) {
 		Persist:  func(SetupResult) error { return nil },
 		Now:      func() time.Time { return now },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	first := svc.Start(context.Background())
 	waitState(t, svc, first.ID)
@@ -292,6 +299,7 @@ func TestSetupService_MissingCredentialsIsAFailure(t *testing.T) {
 		},
 		Persist: func(SetupResult) error { return nil },
 	})
+	t.Cleanup(svc.CancelAll)
 
 	started := svc.Start(context.Background())
 	snap := waitState(t, svc, started.ID)

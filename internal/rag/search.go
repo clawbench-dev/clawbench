@@ -41,9 +41,11 @@ type SearchParams struct {
 	PreferMode       string `json:"prefer_mode,omitempty"` // "hybrid" (default) or "fts"
 	Archived         string `json:"archived,omitempty"`    // "all" (default) | "active" | "archived"
 	SortOrder        string `json:"sort,omitempty"`        // "relevance" (default) | "newest" | "oldest"
-	// SessionType filters by session kind: "all" (default) | "chat" | "task".
-	// "task" matches sessions whose stored session_type is 'scheduled'. Applied
-	// post-aggregation, because rag_chunks carries no session_type column.
+	// SessionType filters by session kind: "all" (default) | "chat" | "group" |
+	// "workflow" | "task". "task" matches sessions whose stored session_type is
+	// 'scheduled', "workflow" matches workflow NODE sessions ('workflow_node').
+	// Applied post-aggregation, because rag_chunks carries no session_type
+	// column.
 	SessionType string `json:"session_type,omitempty"`
 }
 
@@ -236,6 +238,21 @@ type SessionSearchResult struct {
 	// speaker still shows their own name rather than a generic label. Empty for
 	// 1:1 and task sessions.
 	GroupSpeakers map[string]string `json:"group_speakers,omitempty"`
+	// WorkflowTarget is the run + node a workflow NODE session belongs to
+	// (session_type = workflow_node). A node session is hidden and cannot be
+	// opened as a plain chat, so the drawer jumps to its run and opens that
+	// node's view instead. Nil for every other session type. Populated by the
+	// handler (the rag package must not import wfhistory/service).
+	WorkflowTarget *WorkflowNodeTarget `json:"workflow_target,omitempty"`
+}
+
+// WorkflowNodeTarget is the run/node a workflow NODE session belongs to.
+type WorkflowNodeTarget struct {
+	RunSessionID string `json:"run_session_id"`
+	NodeID       string `json:"node_id"`
+	NodeName     string `json:"node_name,omitempty"`
+	ExecID       string `json:"exec_id,omitempty"`
+	RunArchived  bool   `json:"run_archived,omitempty"`
 }
 
 // ChunkHit represents a single matching chunk within a session search result.

@@ -111,11 +111,9 @@ const chartOptions: unknown[] = []
 
 /** Poll until `cond` holds — the skeleton gate is time-based by design. */
 async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
-  const start = Date.now()
-  while (!cond()) {
-    if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out')
-    await new Promise(r => setTimeout(r, 20))
-  }
+  await vi.waitFor(() => {
+    expect(cond(), 'waitFor timed out').toBe(true)
+  }, { timeout: timeoutMs })
 }
 
 async function mountPanel() {

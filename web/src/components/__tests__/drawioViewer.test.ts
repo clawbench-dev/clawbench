@@ -439,7 +439,7 @@ describe('DrawioViewer theme', () => {
 
     document.documentElement.setAttribute('data-theme-base', 'dark')
     // MutationObserver callbacks are microtasks, and the watcher then re-renders.
-    await new Promise((r) => setTimeout(r, 0))
+    await new Promise<void>((r) => queueMicrotask(() => queueMicrotask(() => r())))
     await nextTick()
 
     expect(wrapper.find('iframe').attributes('src')).toContain('dark=1')

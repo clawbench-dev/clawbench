@@ -187,3 +187,10 @@ func (memoryToolStore) List(scope string, projectID int64) ([]string, error) {
 	}
 	return out, nil
 }
+
+// Subject names one entry by id for the confirmation card. Ids are globally
+// unique (see routes.go findMemory), so the id alone identifies the entry and
+// the lookup need not stay inside this tool's scope.
+func (memoryToolStore) Subject(_ string, _ int64, id string) (string, bool) {
+	return FindMemorySubject(id)
+}

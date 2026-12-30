@@ -173,8 +173,9 @@ func TestClusterWorker_IsRunning(t *testing.T) {
 	var runningDuring atomic.Bool
 
 	cw.ComputeOnce()
-	// The goroutine starts async, so IsRunning should be true briefly
-	// Wait a tiny bit to let the goroutine start
+	// Intentional sleep: the worker goroutine starts asynchronously and there is
+	// no positive signal for "it has started"; the assertion below explicitly
+	// tolerates a fast finish, so this is only a sampling point.
 	time.Sleep(50 * time.Millisecond)
 	runningDuring.Store(cw.IsRunning())
 
@@ -349,7 +350,8 @@ func TestClusterWorker_Stop(t *testing.T) {
 	insertTestUserMessages(t, "sess-1", longContents)
 
 	cw.ComputeOnce()
-	// Give goroutine time to start and enter extracting/clustering
+	// Intentional sleep: the worker goroutine starts asynchronously; there is no
+	// positive signal for "it is mid-compute" before Stop is called.
 	time.Sleep(100 * time.Millisecond)
 
 	// Stop should cancel the goroutine

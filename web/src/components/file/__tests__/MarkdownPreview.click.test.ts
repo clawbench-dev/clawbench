@@ -429,12 +429,13 @@ describe('MarkdownPreview — change navigation wiring', () => {
     await nextTick()
     await nextTick()
 
-    // The flash lands on the next frame (after the jump scroll).
+    // The flash lands on the next animation frame (after the jump scroll).
     await wrapper.find('.fcn-btn-next').trigger('click')
-    await new Promise(r => setTimeout(r, 50))
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.diff-marker-inline.diff-marker-rail-flash').length).toBe(1)
+    })
 
     const flashed = wrapper.findAll('.diff-marker-inline.diff-marker-rail-flash')
-    expect(flashed.length).toBe(1)
     // index 1 → the second marker (modified-1-p).
     expect(flashed[0].attributes('data-marker-id')).toBe('modified-1-p')
   })
@@ -446,9 +447,11 @@ describe('MarkdownPreview — change navigation wiring', () => {
     await nextTick()
     await nextTick()
 
-    // prev() at index 0 is a no-op.
+    // prev() at index 0 is a no-op. Deliberate wait for a frame: this asserts
+    // the ABSENCE of a flash, so there is no condition to wait on.
     await wrapper.find('.fcn-btn-prev').trigger('click')
-    await new Promise(r => setTimeout(r, 50))
+    await new Promise(r => requestAnimationFrame(() => r(null)))
+    await new Promise(r => requestAnimationFrame(() => r(null)))
     expect(wrapper.findAll('.diff-marker-rail-flash').length).toBe(0)
   })
 

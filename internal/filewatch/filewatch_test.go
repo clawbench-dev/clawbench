@@ -797,16 +797,15 @@ func TestUpdateWatch_RearmsWatchAfterDirRecreated(t *testing.T) {
 	require.NoError(t, os.WriteFile(img, []byte("v1"), 0o644))
 
 	fw.UpdateWatch("c1", "", "", img)
-	time.Sleep(100 * time.Millisecond)
 
 	// Delete and recreate the directory: the watch on it is now gone.
 	require.NoError(t, os.RemoveAll(dir))
 	require.NoError(t, os.Mkdir(dir, 0o755))
-	time.Sleep(100 * time.Millisecond)
 
-	// Re-targeting must re-establish the watch.
+	// Re-targeting must re-establish the watch. UpdateWatch calls fsnotify.Add
+	// synchronously under fw.mu, so the watch is armed by the time it returns —
+	// no sleep needed before the write below.
 	fw.UpdateWatch("c1", "", "", img)
-	time.Sleep(200 * time.Millisecond)
 
 	require.NoError(t, os.WriteFile(img, []byte("v2"), 0o644))
 
@@ -1104,10 +1103,8 @@ func TestFileWatcher_RealDirChangeEvent(t *testing.T) {
 	ch := fw.RegisterClient("c1")
 
 	dir := t.TempDir()
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, "")
-
-	// Wait for watch to be established
-	time.Sleep(100 * time.Millisecond)
 
 	// Create a new file in the directory — this should trigger a Create event on the dir
 	newFile := filepath.Join(dir, "newfile.txt")
@@ -1129,10 +1126,8 @@ func TestFileWatcher_RealFileWriteEvent(t *testing.T) {
 	err := os.WriteFile(file, []byte("initial"), 0o644)
 	assert.NoError(t, err)
 
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, file)
-
-	// Wait for watch to be established
-	time.Sleep(100 * time.Millisecond)
 
 	// Modify the file
 	err = os.WriteFile(file, []byte("modified"), 0o644)
@@ -1153,9 +1148,8 @@ func TestFileWatcher_DebounceRealEvents(t *testing.T) {
 	err := os.WriteFile(file, []byte("initial"), 0o644)
 	assert.NoError(t, err)
 
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, file)
-
-	time.Sleep(100 * time.Millisecond)
 
 	// Rapid writes
 	for i := range 5 {
@@ -1178,10 +1172,9 @@ func TestFileWatcher_MultipleClientsRealEvents(t *testing.T) {
 	file := filepath.Join(dir, "shared.txt")
 	_ = os.WriteFile(file, []byte("hello"), 0o644)
 
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, file)
 	fw.UpdateWatch("c2", dir, file)
-
-	time.Sleep(100 * time.Millisecond)
 
 	// Modify the file
 	_ = os.WriteFile(file, []byte("world"), 0o644)
@@ -1205,12 +1198,11 @@ func TestFileWatcher_UpdateWatchSwitchesFile(t *testing.T) {
 	_ = os.WriteFile(file1, []byte("a"), 0o644)
 	_ = os.WriteFile(file2, []byte("b"), 0o644)
 
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, file1)
-	time.Sleep(100 * time.Millisecond)
 
 	// Switch to watching file2
 	fw.UpdateWatch("c1", dir, file2)
-	time.Sleep(100 * time.Millisecond)
 
 	// Modify file2 — should trigger file_change
 	_ = os.WriteFile(file2, []byte("b-modified"), 0o644)
@@ -1234,6 +1226,8 @@ func TestFileWatcher_ConcurrentRegisterUnregister(t *testing.T) {
 			ch := fw.RegisterClient(id)
 			dir := t.TempDir()
 			fw.UpdateWatch(id, dir, "")
+			// Keep the client alive briefly so the 20 goroutines overlap; this
+			// is concurrency pressure, not a wait for an assertion.
 			time.Sleep(50 * time.Millisecond)
 			fw.UnregisterClient(id)
 			// Channel should be closed
@@ -1297,7 +1291,9 @@ func TestStopFileWatcher_DoesNotCloseWatcherBeforeTakingLock(t *testing.T) {
 		close(finished)
 	}()
 
-	// Let the teardown goroutine run up to its lock acquisition.
+	// Let the teardown goroutine run up to its lock acquisition. Intentional
+	// sleep: there is no observable signal for "goroutine is blocked on fw.mu",
+	// and the assertion below is a negative one (watcher must NOT be closed).
 	time.Sleep(100 * time.Millisecond)
 
 	// While the lock is held the watcher must still be open. Add reports
@@ -1496,15 +1492,17 @@ func TestFileWatcher_RealEventSurvivesInWindowRetarget(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("initial"), 0o644))
 	require.NoError(t, os.WriteFile(img, []byte("png"), 0o644))
 
+	// UpdateWatch adds the fsnotify watch synchronously before returning.
 	fw.UpdateWatch("c1", dir, file)
-	time.Sleep(100 * time.Millisecond)
 
 	// Step 2: the AI writes the file (atomic temp+rename, as file_ops.go does).
 	tmp := filepath.Join(dir, ".clawbench-write-tmp")
 	require.NoError(t, os.WriteFile(tmp, []byte("edited"), 0o644))
 	require.NoError(t, os.Rename(tmp, file))
 
-	// Step 3: re-target inside the debounce window (media list changed).
+	// Step 3: re-target inside the debounce window (media list changed). This
+	// sleep is intentional: it keeps the re-target inside the 200ms debounce
+	// window, which is the behavior under test (a time-based window).
 	time.Sleep(50 * time.Millisecond)
 	fw.UpdateWatch("c1", dir, file, img)
 

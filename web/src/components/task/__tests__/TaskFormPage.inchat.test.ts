@@ -7,6 +7,10 @@ import { ref } from 'vue'
 // vue-i18n below does not break createI18n.
 vi.mock('@/i18n', () => ({
   default: { global: { t: (key: string) => key, locale: { value: 'zh' } } },
+  // The form imports useTaskTab (to refresh the store after rotating a webhook
+  // token), which pulls useSettingsConfig — its module-load migration reads
+  // this key from the i18n module.
+  STORAGE_KEY: 'clawbench-locale',
 }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
@@ -20,6 +24,7 @@ vi.mock('lucide-vue-next', () => {
     GitBranch: stub('GitBranch'),
     Info: stub('Info'),
     Save: stub('Save'),
+    RefreshCw: stub('RefreshCw'),
   }
 })
 
@@ -32,6 +37,8 @@ vi.mock('@/components/common/AgentIcon.vue', () => ({ default: childStub }))
 vi.mock('@/components/common/AgentSelectorDrawer.vue', () => ({ default: childStub }))
 vi.mock('@/components/common/LoadingIndicator.vue', () => ({ default: childStub }))
 vi.mock('@/components/common/MenuSelect.vue', () => ({ default: childStub }))
+vi.mock('@/components/common/ShareAddressList.vue', () => ({ default: childStub }))
+vi.mock('@/composables/useShareLinks', () => ({ buildShareLinks: async () => [] }))
 
 const agents = vi.hoisted(() => [
   { id: 'agent-own', name: 'MyAgent', backend: 'claude' },

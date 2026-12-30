@@ -121,6 +121,14 @@ vi.mock('@/utils/portForwardUtils', () => ({
     isBridgePort: (p: { targetKind?: string }) => p.targetKind === 'bridge',
 }))
 
+// Warm the module graph up front: the very first `await import()` of
+// usePortForward transforms its whole dependency chain, and under a busy
+// parallel vitest run that alone can exceed the 5s test timeout — making the
+// first test fail on scheduling, not on behaviour. A top-level await happens
+// while the file is loaded, outside any test/hook timeout, so the per-test
+// imports below hit the transform cache.
+await import('@/composables/usePortForward')
+
 describe('usePortForward', () => {
     beforeEach(() => {
         vi.resetModules()
@@ -1341,11 +1349,11 @@ describe('usePortForward', () => {
             expect(tunnelStatus.value).toBe('unknown')
 
             await registerPort(3000, 'App', 'http')
-            // The re-check is fire-and-forget; let it settle.
-            await new Promise(r => setTimeout(r, 0))
-            await new Promise(r => setTimeout(r, 0))
-
-            expect(tunnelStatus.value).toBe('ok')
+            // The re-check is fire-and-forget — wait for its verdict instead of
+            // sleeping.
+            await vi.waitFor(() => {
+                expect(tunnelStatus.value).toBe('ok')
+            })
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -1361,8 +1369,13 @@ describe('usePortForward', () => {
             mockApiPost.mockResolvedValue({ localPort: 3000 })
             let releasePorts: (v: unknown) => void = () => {}
             let portsHangs = false
+            // Resolves once the re-check's ports fetch is actually parked, so the
+            // test never has to guess with a sleep.
+            let portsHangStarted: () => void = () => {}
+            const portsHanging = new Promise<void>((resolve) => { portsHangStarted = resolve })
             mockApiGet.mockImplementation((url: string) => {
                 if (url === '/api/proxy/ports' && portsHangs) {
+                    portsHangStarted()
                     return new Promise(resolve => { releasePorts = resolve })
                 }
                 return Promise.resolve({ ports: [] })
@@ -1374,8 +1387,7 @@ describe('usePortForward', () => {
             // Hang the ports fetch the re-check will issue, then run the add.
             portsHangs = true
             const pending = registerPort(3000, 'App', 'http')
-            await new Promise(r => setTimeout(r, 0))
-            await new Promise(r => setTimeout(r, 0))
+            await portsHanging
 
             // The re-check's loadPorts is parked on the hanging fetch right now.
             expect(loading.value).toBe(false)
@@ -1395,8 +1407,11 @@ describe('usePortForward', () => {
             mockApiPost.mockResolvedValue({ localPort: 3000 })
             let releasePorts: (v: unknown) => void = () => {}
             let portsHangs = false
+            let portsHangStarted: () => void = () => {}
+            const portsHanging = new Promise<void>((resolve) => { portsHangStarted = resolve })
             mockApiGet.mockImplementation((url: string) => {
                 if (url === '/api/proxy/ports' && portsHangs) {
+                    portsHangStarted()
                     return new Promise(resolve => { releasePorts = resolve })
                 }
                 if (url === '/api/proxy/ports') {
@@ -1419,8 +1434,7 @@ describe('usePortForward', () => {
 
             portsHangs = true
             const pending = registerPort(3000, 'App', 'http')
-            await new Promise(r => setTimeout(r, 0))
-            await new Promise(r => setTimeout(r, 0))
+            await portsHanging
 
             // Re-check is in flight — the verdict must not have been reset.
             expect(tunnelStatus.value).toBe('ok')
@@ -2032,10 +2046,9 @@ describe('usePortForward', () => {
             expect(tunnelStatus.value).toBe('unknown')
 
             await setPortEnabled(8080, true)
-            await new Promise(r => setTimeout(r, 0))
-            await new Promise(r => setTimeout(r, 0))
-
-            expect(tunnelStatus.value).toBe('ok')
+            await vi.waitFor(() => {
+                expect(tunnelStatus.value).toBe('ok')
+            })
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -3426,6 +3439,8 @@ describe('usePortForward', () => {
                 return { enabled: true, host: 'test', port: 22, username: 'u', fingerprint: 'f', command: 'c', connectionStats: null }
             })
             // A reconnect that takes the full 15s connect timeout.
+            // Deliberate: the test runs under fake timers and needs a reconnect
+            // that OUTLIVES several poll ticks — not an "eventually true" wait.
             const mockReconnect = vi.fn().mockImplementation(
                 () => new Promise(resolve => setTimeout(() => resolve(false), 15000)),
             )
@@ -3522,6 +3537,8 @@ describe('usePortForward', () => {
                 return { enabled: true, host: 'test', port: 22, username: 'u', fingerprint: 'f', command: 'c', connectionStats: null }
             })
             // Every reconnect takes 15s and fails.
+            // Deliberate: fake timers + a long pending reconnect is the point of
+            // the stop→start staleness test, so this sleep stays.
             const mockReconnect = vi.fn().mockImplementation(
                 () => new Promise(resolve => setTimeout(() => resolve(false), 15000)),
             )

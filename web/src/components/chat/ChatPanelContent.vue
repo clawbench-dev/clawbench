@@ -11,15 +11,6 @@
          Also mirrored by a sticky toast (startBusy) for the elapsed counter. -->
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
-    <!-- 只读壳提示条：这条会话不在会话列表里（定时任务的一次执行 / 归档会话）。
-         只回答「这是什么」，动作按钮在底部的 ChatReadOnlyFooter。 -->
-    <ChatReadOnlyBanner
-      v-if="isReadOnlySession"
-      :mode="readOnlyMode"
-      :task-name="identity.currentSessionTask.value?.taskName || ''"
-      :at="identity.currentSessionTask.value?.at || ''"
-    />
-
     <!-- Messages -->
     <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
          wraps the SAME message list, so node speakers render through the ordinary
@@ -537,6 +528,7 @@
 
 <script setup>
 import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick, defineAsyncComponent } from 'vue'
+import { takeChatHydration } from '@/composables/useProjectSwitchCache'
 import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
@@ -557,7 +549,6 @@ import QuoteDetailDrawer from './QuoteDetailDrawer.vue'
 import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
 import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
-import ChatReadOnlyBanner from './ChatReadOnlyBanner.vue'
 import ChatReadOnlyFooter from './ChatReadOnlyFooter.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
@@ -2032,6 +2023,20 @@ const session = useChatSession({
   onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
+// Snapshot hydration from a project switch: the previous project's chat was
+// cached; show it immediately and let the mount loadHistory refresh it without
+// an overlay. Only used when the cached session matches the restored identity.
+let hydratedFromSnapshot = false
+{
+  const snap = takeChatHydration()
+  if (snap && snap.sessionId && snap.sessionId === identity.currentSessionId.value) {
+    messages.value = snap.messages
+    session.hasMore.value = snap.hasMore
+    session.oldestLoadedId.value = snap.oldestLoadedId
+    hydratedFromSnapshot = true
+  }
+}
+
 // onTurnBoundary: a producer turn just ended for the current session, which
 // means that turn's reply just finalized and stamped its completed_at. For a
 // normal session the unread query compares COALESCE(completed_at, created_at) >
@@ -2880,7 +2885,11 @@ watch(() => props.active, async (val) => {
     const isFirstOpen = !hasLoadedOnce
     // Open/Re-open: load history (with overlay, skip if unchanged) and fix stale layout state from v-show display:none
     // skipIfUnchanged=true preserves scroll position when no new messages arrived while tab was hidden
-    await session.loadHistory(isFirstOpen, true, true)
+    // Hydrated from a project-switch snapshot: skip the overlay for this first
+    // pass so the cached messages stay on screen while the refresh runs.
+    const fromSnapshot = hydratedFromSnapshot
+    hydratedFromSnapshot = false
+    await session.loadHistory(isFirstOpen, !fromSnapshot, true)
     hasLoadedOnce = true
   }
 }, { immediate: true })
@@ -4153,12 +4162,20 @@ watch(
         () => identity.currentSessionId.value,
         () => messages.value.length,
         () => session.switching.value,
+        () => (nodeViewActive.value ? (workflowNode.value?.sessionId || '') : ''),
+        () => visibleMessages.value.length,
         pendingMessageNavigation,
     ],
     ([sid]) => {
+        // 节点视图里当前看的是那条节点会话（隐藏行），不是运行会话：搜索命中
+        // 节点会话里的消息时，pending 里挂的是节点会话 id，只有按它匹配才跳得
+        // 过去。不在节点视图时退回运行会话 id（普通会话的路径不变）。
+        const effectiveSid = nodeViewActive.value
+            ? (workflowNode.value?.sessionId || '')
+            : sid
         const decision = decidePendingNavigation(
             pendingMessageNavigation.value,
-            sid,
+            effectiveSid,
             session.switching.value,
         )
         // Only the session identity gates consumption — the target message may
@@ -4593,6 +4610,12 @@ onUnmounted(() => {
 // watcher nor onBeforeUnmount can read the id anymore).
 defineExpose({
     savePositionNow: () => messageListRef.value?.savePositionNow(),
+    getChatSnapshot: () => ({
+      sessionId: identity.currentSessionId.value,
+      messages: messages.value,
+      hasMore: session.hasMore.value,
+      oldestLoadedId: session.oldestLoadedId.value,
+    }),
 })
 </script>
 

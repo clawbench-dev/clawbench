@@ -204,7 +204,10 @@ describe('SettingsGroupPanel terminalTheme lazy-load', () => {
   it('loads terminal themes on open and fills preview colors (no error banner)', async () => {
     mockLoadThemes.mockResolvedValue(makeThemes())
     const wrapper = await openThemePicker()
-    await new Promise(r => setTimeout(r, 50))
+    // Wait for the theme list to load and the preview shells to render.
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.tpc-shell').length).toBeGreaterThan(0)
+    })
     await nextTick()
 
     // No error banner after successful load

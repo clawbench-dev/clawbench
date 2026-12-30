@@ -10,6 +10,7 @@ import (
 
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/text/language"
 	"gopkg.in/yaml.v3"
 )
 
@@ -606,4 +607,13 @@ func TestLocaleFilesHaveMatchingKeys(t *testing.T) {
 			t.Errorf("%s is missing from active.zh.yaml", key)
 		}
 	}
+}
+
+// mustLoadEmbed panics on a missing embedded file: the catalogs are the only
+// input, so a bad path must fail loudly at startup rather than silently
+// serving untranslated keys.
+func TestMustLoadEmbedPanicsOnMissingFile(t *testing.T) {
+	assert.Panics(t, func() {
+		mustLoadEmbed(i18n.NewBundle(language.English), "locales/no-such-file.yaml")
+	})
 }

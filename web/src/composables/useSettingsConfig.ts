@@ -619,14 +619,23 @@ const localDefaults: Record<string, LocalValue> = {
   // newline and users tap the send button (or press Ctrl/Cmd+Enter on an
   // external keyboard), matching mainstream mobile AI agent apps.
   mobileEnterToSend: false,
-  // Where the OTHER projects' sessions go in the session list:
-  //   'strip' — the default: cards under the project's own rows, one scroll.
-  //   'tabs'  — a two-slot bar at the bottom switches between this project and
-  //             the other ones.
-  // A per-device display preference (a phone and a desktop can reasonably
-  // disagree), unlike the card limit / recency window in the same settings
-  // group, which are server values because the server computes the cards.
-  sessionOtherProjectMode: 'strip',
+  // Which scope the wide-screen session list shows:
+  //   'project' — the default: this project's sessions.
+  //   'global'  — all projects' active sessions, flat, newest first.
+  // A per-device display preference, kept across project switches.
+  sessionGlobalScope: 'project',
+  // Session list ordering (footer's sort menu): 'recent' | 'created' | 'manual'.
+  // Sent to the server as `sort=`; shared by the project and global lists.
+  sessionSortMode: 'recent',
+  // Which projects the session SEARCH covers (issue #883):
+  //   'project' — the default: the project the workspace cookie points at.
+  //   'all'     — every project's sessions, rows carry a project tag.
+  // A per-device display preference, remembered across openings.
+  sessionSearchScope: 'project',
+  // Push sessions with no messages to the bottom of the list (footer's sort
+  // menu). On by default: a freshly created placeholder must not sit above
+  // conversations the user actually had.
+  sessionSortEmptyLast: true,
   terminalFontSize: 12,
   // Copy-on-select is ON by default, matching mainstream terminals (GNOME
   // Terminal / Windows Terminal / Termius). Only the PC floating-copy-bar
@@ -1088,6 +1097,29 @@ export async function patchAgentFields(
 }
 
 /**
+ * Save the permanent DEFAULT for one agent-declared config option on a given
+ * model (the session drawer's star button).
+ *
+ * Same `preferred_config_options` flat map as the settings page, plus
+ * `preferred_config_options_model` so the server writes the entry for the
+ * model this session runs instead of the agent's default model. The server
+ * derives `preferredConfigOptions`/`defaultModelConfigOptions`, so re-fetch
+ * the list rather than mirroring the payload locally.
+ */
+export async function patchAgentConfigOptionDefault(
+  agentId: string,
+  modelId: string,
+  picks: Record<string, string>,
+): Promise<void> {
+  await apiPatch('/api/agents', {
+    id: agentId,
+    preferred_config_options: picks,
+    preferred_config_options_model: modelId,
+  })
+  await useAgents().loadAgents(true)
+}
+
+/**
  * Patch an agent's settings-panel configurable field on the server.
  * Supports: name, specialty, custom_system_prompt, sort_order,
  * plus the original preferred_model/preferred_thinking_effort/transport.
@@ -1538,6 +1570,7 @@ export function useSettingsConfig() {
     getServerValueWithDefault,
     setServerValue,
     patchAgentPref,
+    patchAgentConfigOptionDefault,
     patchAgentField,
     getAgentModelPref,
     getAgentThinkingPref,

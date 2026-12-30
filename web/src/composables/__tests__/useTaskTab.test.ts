@@ -915,7 +915,8 @@ describe('useTaskTab', () => {
       expect(selectedTaskId.value).toBe(1)
 
       // Give any fire-and-forget call a chance to land before asserting absence.
-      await new Promise(r => setTimeout(r, 0))
+      await Promise.resolve()
+      await Promise.resolve()
       expect(mockFetch).not.toHaveBeenCalledWith('/api/tasks/1', expect.objectContaining({ method: 'PUT' }))
     })
 

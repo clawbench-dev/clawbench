@@ -1778,7 +1778,9 @@ func TestServeAgentsGet_PrefetchACPStateForUncachedAgent(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Wait briefly for the background prefetch goroutine to run
+	// Wait briefly for the background prefetch goroutine to run. Intentional:
+	// the goroutine has no completion signal, and the assertion below is a
+	// negative one (no acpState for an agent without AcpCommand).
 	time.Sleep(300 * time.Millisecond)
 
 	// Verify that a prefetch connection was created for the agent

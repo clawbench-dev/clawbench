@@ -472,6 +472,7 @@ async function saveDraft(value: ProviderFormValue) {
       clearApiKey: value.clearApiKey,
       models: value.models,
       defaultModel: value.defaultModel,
+      contextWindows: value.contextWindows,
     })
     // The verdict belonged to the configuration that was just replaced; a green
     // "connection OK" left over an edited endpoint is worse than no verdict.

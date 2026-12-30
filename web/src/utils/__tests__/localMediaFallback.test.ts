@@ -265,7 +265,7 @@ describe('streaming re-render (placeholder must not flicker)', () => {
   // inserts a brand-new <img>. The observations below are the invariant that
   // keeps Android WebView (and any slow renderer) from blinking: the placeholder
   // comes back in the same microtask, before the frame is painted.
-  const flushMutations = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const flushMutations = () => new Promise<void>((resolve) => queueMicrotask(() => queueMicrotask(() => resolve())))
 
   let host: HTMLElement
 

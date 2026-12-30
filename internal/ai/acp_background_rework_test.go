@@ -365,6 +365,8 @@ func TestStopWhileAwaitingSparesEarlierTasks(t *testing.T) {
 				require.Error(t, <-done)
 				require.Equal(t, earlier, conn.IsAlive())
 				require.Equal(t, earlier, conn.HasBackgroundWork())
+				// Inside synctest.Test the clock is fake: this advances virtual
+				// time deterministically (a poll loop would never let it move).
 				time.Sleep(time.Second)
 			})
 		})

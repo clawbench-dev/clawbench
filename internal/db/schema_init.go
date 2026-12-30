@@ -2513,6 +2513,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	for _, col := range []struct{ name, ddl string }{
 		{"models", "ALTER TABLE providers ADD COLUMN models TEXT NOT NULL DEFAULT '[]'"},
 		{"default_model", "ALTER TABLE providers ADD COLUMN default_model TEXT NOT NULL DEFAULT ''"},
+		// model_windows: the context windows the endpoint reported for its
+		// models when its model list was probed (JSON object id → tokens).
+		{"model_windows", "ALTER TABLE providers ADD COLUMN model_windows TEXT NOT NULL DEFAULT '{}'"},
+		// context_windows: the context windows the USER configured per model
+		// (JSON object id → tokens); outranks the endpoint report and catalog.
+		{"context_windows", "ALTER TABLE providers ADD COLUMN context_windows TEXT NOT NULL DEFAULT '{}'"},
 	} {
 		var has int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('providers') WHERE name=?", col.name).Scan(&has)
