@@ -660,7 +660,7 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 	handleRunAction(w, r, run, sub, project)
 }
 
-func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, projectPath string) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, projectPath string) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	switch sub {
 	case "cancel":
 		if err := CancelRun(run.ID); err != nil {
