@@ -21,8 +21,6 @@
  */
 
 import { gt as translate } from '@/composables/useLocale'
-import DOMPurify from 'dompurify'
-import { scopeAppCss } from '@/utils/styleScope'
 
 /** Fence language the model writes for an inline HTML snippet. */
 export const HTML_PREVIEW_LANG = 'html-preview'
@@ -238,68 +236,62 @@ export function htmlPreviewSource(figure: Element): string {
 }
 
 /**
- * Render the snippet into a detached, same-origin container and hand it to the
- * shared snapshot engine — the iframe itself cannot be rasterized (an iframe
- * inside an SVG foreignObject does not paint), so copy-as-image captures the
- * snippet's DOM instead.
+ * Copy-as-image for an inline HTML preview: re-render the SAME srcdoc document
+ * at the SAME size as the frame the user is looking at, then hand a static
+ * snapshot of its root element to the shared snapshot engine.
  *
- * ⚠️ This path renders model-written HTML OUTSIDE the sandbox iframe, so it must
- * not re-open the hole the sandbox exists to close: the snippet goes through
- * DOMPurify first (drops <script>, event handlers like onerror/onload), and any
- * <style> it carries is scoped to the capture container (scopeAppCss) so a
- * `body { display: none }` cannot blank the app while the snapshot runs.
+ * Why re-render instead of capturing the visible iframe: the iframe itself
+ * cannot be rasterized (an iframe inside an SVG foreignObject does not paint),
+ * and its document is an opaque origin (sandbox=allow-scripts), so the parent
+ * cannot read it. A hidden same-origin iframe with the same srcdoc, width and
+ * height gives the identical layout; its root element is cloned into the app
+ * document with computed styles inlined (the snapshot engine's core trick).
  *
- * The element handed to `capture` is a STATIC inner container, never the
- * off-screen fixed host: the snapshot engine copies each element's computed
- * style into the clone, so capturing a `position: fixed; left: -99999px` node
- * would paint it outside the canvas (a blank image).
+ * ⚠️ The clone is mounted in the app document, so anything that was inert
+ * inside the sandbox must be made inert again: scripts/styles/embeds are
+ * dropped and event-handler / javascript: attributes are stripped (the
+ * sandbox's no-scripts rule is not carried over by cloneNode).
+ *
+ * `document.write` is synchronous and everything before `capture` is sync —
+ * the clipboard write has to happen inside the click gesture.
  */
 export async function captureHtmlPreviewAsImage(
   figure: Element,
   capture: (el: HTMLElement) => Promise<unknown> | void,
 ): Promise<void> {
-  const width = Math.ceil(figure.getBoundingClientRect().width || 0) || 600
+  const frame = figure.querySelector<HTMLIFrameElement>('iframe.html-preview-frame')
+  const frameRect = frame?.getBoundingClientRect()
+  const width = Math.ceil(frameRect?.width || figure.getBoundingClientRect().width || 0) || 600
+  const height = Math.ceil(frameRect?.height || 0) || DEFAULT_HEIGHT_PX
+  const srcdoc = frame?.getAttribute('srcdoc') || buildHtmlPreviewSrcdoc(htmlPreviewSource(figure))
 
-  // Pull the snippet's own <style> blocks out BEFORE sanitizing: DOMPurify
-  // strips <style> (not in its default allowlist), so sanitizing first loses
-  // the whole stylesheet and the capture comes out unstyled. The styles are
-  // scoped to the capture container and live in a <style> that is a SIBLING of
-  // the captured subtree (computed styles still apply, but it is not part of
-  // the image).
-  const parsed = document.createElement('div')
-  parsed.innerHTML = htmlPreviewSource(figure)
-  let scopedCss = ''
-  for (const st of Array.from(parsed.querySelectorAll('style'))) {
-    scopedCss += scopeAppCss(st.textContent || '', {
-      scope: '.html-preview-capture',
-      keyframesPrefix: 'hp-',
-    })
-    st.remove()
-  }
-
-  // Sanitize the markup: same trust level as the iframe, just rendered inline.
-  const clean = String(DOMPurify.sanitize(parsed.innerHTML, {
-    FORBID_TAGS: ['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'base', 'link', 'meta'],
-  }))
-  parsed.innerHTML = clean
+  // The hidden re-render frame: same document, same box. `allow-same-origin`
+  // WITHOUT `allow-scripts` so the snippet's scripts stay blocked while we can
+  // read the document.
+  const render = document.createElement('iframe')
+  render.setAttribute('sandbox', 'allow-same-origin')
+  render.style.cssText = `display:block;width:${width}px;height:${height}px;border:0;`
 
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;left:-99999px;top:0;pointer-events:none;'
-  const style = document.createElement('style')
-  // BASE_CSS carries `body { … }` rules for the iframe document — it must be
-  // scoped here too, or it would restyle the app's own <body> while the
-  // snapshot runs (a visible layout jump).
-  style.textContent = scopeAppCss(BASE_CSS, {
-    scope: '.html-preview-capture',
-    keyframesPrefix: 'hp-base-',
-  }) + '\n' + scopedCss
-  const inner = document.createElement('div')
-  inner.className = 'html-preview-capture'
-  inner.style.cssText = `width:${width}px;padding:12px;box-sizing:border-box;`
-  inner.innerHTML = parsed.innerHTML
-  host.appendChild(style)
-  host.appendChild(inner)
+  host.appendChild(render)
   document.body.appendChild(host)
+
+  const inner = document.createElement('div')
+  inner.style.cssText =
+    `width:${width}px;height:${height}px;overflow:hidden;`
+    + `background:${getComputedStyle(figure).backgroundColor};`
+
+  const doc = render.contentDocument
+  if (doc) {
+    doc.open()
+    doc.write(srcdoc)
+    doc.close()
+    if (doc.documentElement) {
+      inner.appendChild(snapshotDocumentElement(doc.documentElement, width, height))
+    }
+  }
+  host.appendChild(inner)
 
   // `capture` must be called synchronously (the clipboard write has to happen
   // inside the click gesture), so start it before awaiting anything.
@@ -309,4 +301,48 @@ export async function captureHtmlPreviewAsImage(
   } finally {
     host.remove()
   }
+}
+
+/** Elements that were inert in the sandboxed frame but would go live in the app document. */
+const LIVE_CONTENT_SELECTOR = 'script, style, link, meta, base, iframe, frame, frameset, object, embed'
+
+/**
+ * Clone a rendered document root and make it self-contained: every element gets
+ * its computed style as an inline style (no stylesheet needed), and live
+ * content (scripts, event handlers, javascript: URLs) is stripped.
+ */
+function snapshotDocumentElement(root: HTMLElement, width: number, height: number): HTMLElement {
+  const clone = root.cloneNode(true) as HTMLElement
+  const srcEls = [root, ...Array.from(root.querySelectorAll('*'))]
+  const cloneEls = [clone, ...Array.from(clone.querySelectorAll('*'))]
+  for (let i = 0; i < srcEls.length; i++) {
+    const cs = getComputedStyle(srcEls[i])
+    let text = ''
+    for (let j = 0; j < cs.length; j++) {
+      const prop = cs[j]
+      const val = cs.getPropertyValue(prop)
+      if (!val) continue
+      if (val.includes('url(') && !/url\(\s*["']?data:/.test(val)) continue
+      text += `${prop}:${val};`
+    }
+    cloneEls[i].setAttribute('style', text)
+  }
+
+  for (const el of Array.from(clone.querySelectorAll(LIVE_CONTENT_SELECTOR))) el.remove()
+  for (const el of [clone, ...Array.from(clone.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      if (name.startsWith('on')) el.removeAttribute(attr.name)
+      else if (/^\s*javascript:/i.test(attr.value) && /^(href|src|xlink:href|action|formaction)$/.test(name)) {
+        el.removeAttribute(attr.name)
+      }
+    }
+  }
+
+  // The visible frame is a viewport of exactly this size: clip the clone to it
+  // so the image has the same size as what the user sees.
+  clone.style.width = `${width}px`
+  clone.style.height = `${height}px`
+  clone.style.overflow = 'hidden'
+  return clone
 }

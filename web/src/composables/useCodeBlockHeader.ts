@@ -314,9 +314,10 @@ export function handleHtmlPreviewClick(event: MouseEvent): boolean {
         closeAllBlockCopyMenus()
         closeBlockCopyMenuFromItem(btn)
         // An iframe does not paint inside an SVG foreignObject, so the snapshot
-        // captures the snippet's DOM in a detached container instead (sanitized
-        // + scoped CSS — see captureHtmlPreviewAsImage).
-        void captureHtmlPreviewAsImage(figure, (el) => copyElementAsImage(el, 'code'))
+        // re-renders the snippet in a hidden same-origin frame at the same size
+        // and captures that DOM instead (see captureHtmlPreviewAsImage). No
+        // footer: the image must be exactly the preview the user sees.
+        void captureHtmlPreviewAsImage(figure, (el) => copyElementAsImage(el, 'code', { footer: false }))
         return true
     }
 
