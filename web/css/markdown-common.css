@@ -529,15 +529,24 @@
 
 /* ── 助手气泡与文件预览里的 Markdown 元素分色 ──
    作用于助手气泡（.chat-message.assistant）与 Markdown 渲染面（.markdown-body：
-   文件预览、任务详情、确认卡等）；用户气泡与表格弹窗不变。
+   文件预览、任务详情、确认卡等）；用户气泡与表格弹窗不变。深度思考区
+   （.thinking-inline-content）也排除在外——那是整块压成次级文字的安静小字。
 
    颜色来源是**每套主题自己的代码语法配色**（--code-syntax-*，36 套主题各不
    相同），不是 --accent-color——那 36 套里有 22 套的强调色都是蓝色，看起来
-   就会千篇一律。每个 token 再按主题明暗掺一点黑/白压住饱和度，保证 36 套主
-   题下最低对比度 ≥3:1（最差 everforest-light 的 h4 3.25，正文元素 ≥4.5）。
-   h1→h4 逐级向正文色靠：一级最艳，四级几乎就是正文色。
+   就会千篇一律。每个 token 再按主题明暗掺一点黑/白压住饱和度：36 套主题 ×
+   5 个底色（bg-primary / secondary / tertiary / elevated / code-bg）里最差
+   的是 h1 在 everforest-light 的 bg-tertiary 上 4.55:1，其余元素都 ≥4.5。
+   h1→h4 是同一色相逐级降饱和（掺更多黑白），明度越来越接近正文色。
 
-   没有开关：这是主题配色的一部分，始终生效。 */
+   两处刻意例外：删除线用状态红 --color-red（要「带一点红」），斜体用
+   --text-secondary（要「比正文淡一档」）。斜体在 solarized-dark 的气泡底
+   （--bg-tertiary）上只有 3.75:1——比该主题的正文色 4.82:1 低，这是「淡一档」
+   的代价；它与既有 `blockquote` 的次级文字色同一个值，不算新增风险。
+   刻意只给到 h4：h5/h6 很少出现，保持正文色。
+
+   这些 --md-* 是 Markdown 面专用局部 token，随本文件走（不进 variables.css
+   的主题块）。没有开关：这是主题配色的一部分，始终生效。 */
 :root[data-theme-base="light"] {
     --md-h1: color-mix(in srgb, var(--code-syntax-heading) 55%, #000);
     --md-h2: color-mix(in srgb, var(--code-syntax-heading) 45%, #000);
@@ -564,53 +573,54 @@
     --md-del: color-mix(in srgb, var(--color-red) 55%, #fff);
 }
 
-:is(.chat-message.assistant, .markdown-body) h1 {
+:is(.chat-message.assistant, .markdown-body) h1:not(.thinking-inline-content *) {
     color: var(--md-h1);
 }
 
-:is(.chat-message.assistant, .markdown-body) h2 {
+:is(.chat-message.assistant, .markdown-body) h2:not(.thinking-inline-content *) {
     color: var(--md-h2);
 }
 
-:is(.chat-message.assistant, .markdown-body) h3 {
+:is(.chat-message.assistant, .markdown-body) h3:not(.thinking-inline-content *) {
     color: var(--md-h3);
 }
 
-:is(.chat-message.assistant, .markdown-body) h4 {
+:is(.chat-message.assistant, .markdown-body) h4:not(.thinking-inline-content *) {
     color: var(--md-h4);
 }
 
-/* 行内代码。代码块里的 code 有自己的语法高亮，不在此列。 */
-:is(.chat-message.assistant, .markdown-body) :not(pre) > code {
+/* 行内代码。代码块里的 code 有自己的语法高亮；带标注类名的 <code> 芯片
+   （文件路径 / commit / 分支 / worktree）有自己的配色，不能染成普通代码。 */
+:is(.chat-message.assistant, .markdown-body) :not(pre) > code:not(.chat-file-path):not(.chat-file-path-inert):not(.chat-commit-hash):not(.chat-commit-hash-pending):not(.chat-worktree-path):not(.chat-branch-name):not(.thinking-inline-content *) {
     color: var(--md-code);
 }
 
 /* 引用块左侧竖线 */
-:is(.chat-message.assistant, .markdown-body) blockquote {
+:is(.chat-message.assistant, .markdown-body) blockquote:not(.thinking-inline-content *) {
     border-left-color: var(--md-quote);
 }
 
 /* 列表圆点 / 序号 */
-:is(.chat-message.assistant, .markdown-body) li::marker {
+:is(.chat-message.assistant, .markdown-body) li:not(.thinking-inline-content *)::marker {
     color: var(--md-marker);
 }
 
-/* 表头文字 */
-:is(.chat-message.assistant, .markdown-body) th {
+/* 表头文字。数据表（.dt-grid）的表头在 table.css 里同一条 --md-th 上色。 */
+:is(.chat-message.assistant, .markdown-body) th:not(.thinking-inline-content *) {
     color: var(--md-th);
 }
 
 /* 分隔线 */
-:is(.chat-message.assistant, .markdown-body) hr {
+:is(.chat-message.assistant, .markdown-body) hr:not(.thinking-inline-content *) {
     border-top-color: var(--md-hr);
 }
 
 /* 删除线：带一点红 */
-:is(.chat-message.assistant, .markdown-body) del {
+:is(.chat-message.assistant, .markdown-body) del:not(.thinking-inline-content *) {
     color: var(--md-del);
 }
 
 /* 斜体：比正文淡一档 */
-:is(.chat-message.assistant, .markdown-body) em {
+:is(.chat-message.assistant, .markdown-body) em:not(.thinking-inline-content *) {
     color: var(--text-secondary);
 }

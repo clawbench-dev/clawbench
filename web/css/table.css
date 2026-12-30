@@ -350,7 +350,10 @@
 
 .chat-message.assistant th {
     font-size: var(--font-size-md);
-    color: var(--text-primary);
+    /* 表头文字用 Markdown 元素分色（--md-th 定义在 css/markdown-common.css 末尾）。
+       普通 markdown 表格走这条；数据表（.dt-grid）的表头在文件末尾的同一条
+       --md-th 上色，见「Markdown 元素分色」一节。 */
+    color: var(--md-th, var(--text-primary));
 }
 
 .chat-message.assistant td {
@@ -827,4 +830,23 @@
 .chat-message.user .dt .dt-grid th:hover {
     /* 悬停态：同样比静止态深一档。 */
     background: rgba(0, 0, 0, 0.18);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Markdown 元素分色：数据表表头
+   ──────────────────────────────────────────────────────────────────────────
+   表头颜色的唯一归属地在这里（table.css 是表格样式的唯一归属地）。
+   markdown 表格在聊天与文件预览里都走 DataTable（.dt-grid），它的表头色
+   来自上面那几条 `.dt.is-data .dt-grid th` / `.dt:not(.is-data) .dt-grid th`
+   （0,3,1）与 `.dt.is-data .dt-grid th.is-sorted`（0,4,1）—— 都比
+   markdown-common.css 里的 `:is(.chat-message.assistant, .markdown-body) th`
+   （0,3,1）更具体或更靠后，所以必须在这里用同一条 --md-th 覆盖，否则表头
+   色永远不生效。用户气泡是白字，不在此列。 */
+.markdown-body .dt.is-data .dt-grid th,
+.chat-message.assistant .dt.is-data .dt-grid th,
+.markdown-body .dt:not(.is-data) .dt-grid th,
+.chat-message.assistant .dt:not(.is-data) .dt-grid th,
+.markdown-body .dt.is-data .dt-grid th.is-sorted,
+.chat-message.assistant .dt.is-data .dt-grid th.is-sorted {
+    color: var(--md-th);
 }
