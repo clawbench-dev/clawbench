@@ -549,6 +549,9 @@ type runner struct {
 	// has already handed to the model this run; they are declared from the next
 	// round on. Per-run: a new turn starts with nothing loaded.
 	loadedDeferred map[string]bool
+	// deferredChanged marks that the loaded set grew since the system prompt
+	// was built, so the <tools> section has to be rebuilt.
+	deferredChanged bool
 	// subagentSlots holds the fan-out decision for the calls of the batch being
 	// executed, keyed by tool-call id: a positive value is the reserved ordinal
 	// (1-based), 0 is a refusal by the per-turn cap.
@@ -728,6 +731,15 @@ func (r *runner) run(ctx context.Context) { //nolint:gocyclo // 一轮对话的�
 	r.compactIfNeeded(runCtx, system)
 
 	for {
+		// A sub-agent may have loaded a tool while this turn was running, and
+		// tool_search may have loaded one in the previous round: fold both into
+		// this run's set and rebuild the prompt's tool lines to match.
+		r.syncDeferredFromMemory()
+		if r.deferredChanged {
+			system = r.rebuildSystemPrompt()
+			r.refreshToolSpecsTokens()
+			r.deferredChanged = false
+		}
 		round, ok := r.beginRound(runCtx, system)
 		if !ok {
 			return
@@ -831,9 +843,17 @@ func (r *runner) prepareConversation() string {
 	// that runs before this turn's first request (see contextTokens).
 	r.prior = r.spec.PriorContextTokens
 
-	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes)
+	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred)
 	r.system = system
 	return system
+}
+
+// rebuildSystemPrompt regenerates the system prompt after the loaded-deferred
+// set changed (a tool_search loaded new tools). Without it the <tools> section
+// keeps telling the model to search for a tool it can already call.
+func (r *runner) rebuildSystemPrompt() string {
+	r.system = buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred)
+	return r.system
 }
 
 // toolEnv is the tool-execution environment for one run.
@@ -1447,9 +1467,32 @@ func (r *runner) markDeferredLoaded(name string) {
 	if r.loadedDeferred == nil {
 		r.loadedDeferred = make(map[string]bool)
 	}
+	if r.loadedDeferred[name] {
+		return
+	}
 	r.loadedDeferred[name] = true
+	r.deferredChanged = true
 	if r.spec.DeferredMemory != nil && r.spec.ClawbenchSessionID != "" {
 		r.spec.DeferredMemory.MarkDeferredLoaded(r.spec.ClawbenchSessionID, name)
+	}
+}
+
+// syncDeferredFromMemory merges the conversation's loaded set (which a
+// sub-agent may have extended while this turn was running) into this run's
+// set. Called at each round boundary so a tool a child loaded becomes callable
+// here without waiting for the next turn.
+func (r *runner) syncDeferredFromMemory() {
+	if r.spec.DeferredMemory == nil || r.spec.ClawbenchSessionID == "" {
+		return
+	}
+	for _, name := range r.spec.DeferredMemory.LoadedDeferred(r.spec.ClawbenchSessionID) {
+		if r.loadedDeferred == nil {
+			r.loadedDeferred = make(map[string]bool)
+		}
+		if !r.loadedDeferred[name] {
+			r.loadedDeferred[name] = true
+			r.deferredChanged = true
+		}
 	}
 }
 
@@ -1462,7 +1505,15 @@ func (r *runner) refreshToolSpecsTokens() {
 		s := t.Spec()
 		specs = append(specs, llm.ToolSpec{Name: s.Name, Description: s.Description, Parameters: s.Parameters})
 	}
+	old := r.toolSpecsTokens
 	r.toolSpecsTokens = compaction.ToolSpecsTokens(specs)
+	// The provider's measurement (r.measured) counted the declarations of the
+	// previous request. When a search adds declarations the next request
+	// carries more than that, so add the delta — otherwise the gate keeps
+	// using the old, smaller number for the rest of the turn.
+	if r.measured > 0 && r.toolSpecsTokens != old {
+		r.measured += r.toolSpecsTokens - old
+	}
 }
 
 // DeferredMemory is the conversation-wide record of loaded deferred tools.
@@ -1528,6 +1579,19 @@ func (s *DeferredStore) Forget(sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.sessions, sessionID)
+}
+
+// DefaultDeferredStore is the process-wide record of loaded deferred tools,
+// keyed by ClawBench session id. The built-in backend injects it into every
+// turn so a tool searched once stays loaded for the whole conversation.
+var DefaultDeferredStore = NewDeferredStore()
+
+// ForgetDeferredSession drops one conversation's loaded-deferred record.
+// Called by the service layer when a session is archived or deleted: the
+// record is process memory keyed by session id and would otherwise grow with
+// every session ever opened.
+func ForgetDeferredSession(sessionID string) {
+	DefaultDeferredStore.Forget(sessionID)
 }
 
 // canDelegate reports whether this run may spawn a sub-agent.

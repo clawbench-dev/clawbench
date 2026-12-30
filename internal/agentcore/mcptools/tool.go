@@ -119,12 +119,11 @@ func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 			took[i]++
 			name := uniqueName(used, sources[i].server.ServerName(), def.Name)
 			out = append(out, &tool{
-				server:  sources[i].server.ServerName(),
-				srv:     sources[i].server,
-				def:     def,
-				name:    name,
-				vision:  supportsVision,
-				builtin: sources[i].builtin,
+				server: sources[i].server.ServerName(),
+				srv:    sources[i].server,
+				def:    def,
+				name:   name,
+				vision: supportsVision,
 			})
 			if !sources[i].builtin {
 				capped++
@@ -155,12 +154,11 @@ func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 
 // tool is one MCP tool exposed to the loop.
 type tool struct {
-	server  string
-	srv     Server
-	def     mcp.ToolDef
-	name    string
-	vision  bool
-	builtin bool
+	server string
+	srv    Server
+	def    mcp.ToolDef
+	name   string
+	vision bool
 }
 
 func (t *tool) Name() string { return t.name }

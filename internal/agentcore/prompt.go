@@ -34,7 +34,14 @@ import (
 //  5. unavailable — tools the caller tried to attach and could not, so the
 //     model knows the capability is missing for a reason rather than assuming
 //     it forgot how to use it.
-func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string) string {
+//
+// buildSystemPrompt assembles the system prompt for a run.
+//
+// loadedDeferred is the set of deferred tools whose declaration is already in
+// the request's tool list (per this run and the conversation memory): those
+// lines must NOT say "call tool_search to load its parameters", or the model
+// would search again for a tool it can already call.
+func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string, loadedDeferred map[string]bool) string {
 	var b strings.Builder
 
 	if s := strings.TrimSpace(agentPrompt); s != "" {
@@ -42,7 +49,7 @@ func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, polic
 		b.WriteString("\n\n")
 	}
 
-	b.WriteString(section("tools", renderToolList(toolList)))
+	b.WriteString(section("tools", renderToolList(toolList, loadedDeferred)))
 	b.WriteString(section("rules", renderRules(toolList, policy, workDir != "")))
 	b.WriteString(section("environment", renderEnvironment(workDir)))
 	b.WriteString(section("unavailable", renderToolNotes(toolNotes)))
@@ -61,7 +68,7 @@ func section(name, body string) string {
 }
 
 // renderToolList renders one line per tool: its name and what it is for.
-func renderToolList(toolList []tools.Tool) string {
+func renderToolList(toolList []tools.Tool, loadedDeferred map[string]bool) string {
 	if len(toolList) == 0 {
 		return ""
 	}
@@ -69,11 +76,11 @@ func renderToolList(toolList []tools.Tool) string {
 	for _, t := range toolList {
 		snippet := t.Snippet()
 		if snippet == "" {
-			b.WriteString("- " + t.Name() + "\n")
-			continue
+			b.WriteString("- " + t.Name())
+		} else {
+			fmt.Fprintf(&b, "- %s: %s", t.Name(), snippet)
 		}
-		fmt.Fprintf(&b, "- %s: %s", t.Name(), snippet)
-		if isDeferred(t) {
+		if isDeferred(t) && !loadedDeferred[t.Name()] {
 			b.WriteString(" (call tool_search to load its parameters)")
 		}
 		b.WriteString("\n")

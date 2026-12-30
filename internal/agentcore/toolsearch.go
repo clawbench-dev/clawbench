@@ -40,7 +40,7 @@ func (t *toolSearchTool) Guidelines() []string {
 	return []string{
 		"Tools whose name starts with " + tools.MCPNamePrefix + " are listed by name only. " +
 			"Before calling one whose parameters you have not seen, call tool_search with a keyword " +
-			"(e.g. \"todo update\"); a loaded tool stays callable for the rest of the run.",
+			"(e.g. \"todo update\"); a loaded tool stays callable for the rest of this conversation.",
 	}
 }
 
@@ -101,13 +101,21 @@ func (t *toolSearchTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		for _, c := range candidates {
 			names = append(names, c.Name())
 		}
-		return tools.Result{
-			Text: fmt.Sprintf("No MCP tool matches %q. Loadable tools: %s.", query, strings.Join(names, ", ")),
+		already := r.loadedNames()
+		text := fmt.Sprintf("No MCP tool matches %q. Loadable tools: %s.", query, strings.Join(names, ", "))
+		if len(already) > 0 {
+			text += " Already loaded: " + strings.Join(already, ", ") + "."
 		}
+		return tools.Result{Text: text}
+	}
+
+	truncated := ""
+	if total := len(matchDeferredTools(candidates, query, len(candidates))); total > len(matches) {
+		truncated = fmt.Sprintf(" (%d of %d matches; add keywords to narrow it)", len(matches), total)
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Loaded %d tool(s); they are callable from the next round on:\n", len(matches))
+	fmt.Fprintf(&b, "Loaded %d tool(s)%s; they are callable from the next round on:\n", len(matches), truncated)
 	for _, m := range matches {
 		r.markDeferredLoaded(m.Name())
 		spec := m.Spec()
@@ -124,6 +132,19 @@ func (t *toolSearchTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		b.WriteString("\n")
 	}
 	return tools.Result{Text: strings.TrimRight(b.String(), "\n"), Display: fmt.Sprintf("%d tools", len(matches))}
+}
+
+// loadedNames returns the names already loaded this run, sorted.
+func (r *runner) loadedNames() []string {
+	if len(r.loadedDeferred) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.loadedDeferred))
+	for name := range r.loadedDeferred {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // matchDeferredTools scores the candidates against the query tokens and returns
