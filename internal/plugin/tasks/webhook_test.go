@@ -381,3 +381,23 @@ func TestServeWebhookTokenRegenerate_Guards(t *testing.T) {
 	w = callHandler(ServeTaskByID, req)
 	assertStatus(t, w, http.StatusConflict)
 }
+
+// A webhook task that disappears (or whose scheduler got switched off) between
+// the token lookup and the trigger must answer 404, not a 200 for a run that
+// never started. The scheduler is switched off here so the trigger returns
+// Dropped without touching the task row.
+func TestServeTaskWebhook_DroppedReturns404(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	createWebhookTask(t, env.ProjectDir, "tok-dropped")
+
+	// The token lookup still succeeds (the task row exists, the master switch
+	// is model.TasksEnabled), but the scheduler itself is off → Dropped.
+	service.GlobalScheduler.SetEnabled(false)
+	t.Cleanup(func() { service.GlobalScheduler.SetEnabled(true) })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook/tasks/tok-dropped", strings.NewReader("x"))
+	w := callHandler(ServeTaskWebhook, req)
+	assertStatus(t, w, http.StatusNotFound)
+	assert.Contains(t, w.Body.String(), "NotFound")
+}

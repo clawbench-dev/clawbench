@@ -298,7 +298,7 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 		p.cursorEmpty = &v
 	}
 	// sort=recent|created|manual; omitted falls back to the server's
-	// chat.session_sort_recent switch so older clients keep their behaviour.
+	// chat.session_sort_recent switch so older clients keep their behavior.
 	sortMode := r.URL.Query().Get("sort")
 	if sortMode == "" {
 		if model.ChatSessionSortRecent {
@@ -1855,28 +1855,32 @@ func attachModelNames(sessions []model.ChatSession) {
 		if id == "" {
 			continue
 		}
-		name := ""
-		if agent != nil {
-			for _, m := range agent.Models {
-				if m.ID == id && m.Name != "" {
-					name = m.Name
-					break
-				}
-			}
-			if name == "" {
-				for _, m := range agent.SelectableProviderModels() {
-					if m.ID == id && m.Name != "" {
-						name = m.Name
-						break
-					}
-				}
-			}
-		}
-		if name == "" {
-			name = model.ProviderModelName(id)
-		}
-		sessions[i].ModelName = name
+		sessions[i].ModelName = resolveSessionModelName(agent, id)
 	}
+}
+
+// resolveSessionModelName looks up the display name of a model id within the
+// agent's own model list, falling back to the provider-level model name.
+func resolveSessionModelName(agent *model.Agent, id string) string {
+	if agent != nil {
+		if name := agentModelName(agent.Models, id); name != "" {
+			return name
+		}
+		if name := agentModelName(agent.SelectableProviderModels(), id); name != "" {
+			return name
+		}
+	}
+	return model.ProviderModelName(id)
+}
+
+// agentModelName returns the first model entry's display name matching id.
+func agentModelName(models []model.AgentModel, id string) string {
+	for _, m := range models {
+		if m.ID == id && m.Name != "" {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 // attachWorkflowAgents fills WorkflowAgents for workflow run sessions so the

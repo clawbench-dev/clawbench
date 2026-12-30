@@ -1220,7 +1220,7 @@ func triggerContextBlock(mailCtx *MailEventContext, eventCtx *EventContext, webh
 // renderTriggerPrompt returns the task's prompt with the trigger's template
 // placeholders substituted (NOT including the context block — that is prepended
 // by the caller so placeholders can never expand the injected body).
-func renderTriggerPrompt(task *model.ScheduledTask, mailCtx *MailEventContext, eventCtx *EventContext, webhookCtx *WebhookEventContext) string {
+func renderTriggerPrompt(task *model.ScheduledTask, mailCtx *MailEventContext, webhookCtx *WebhookEventContext) string {
 	switch {
 	case mailCtx != nil:
 		return applyMailTemplateVars(task.Prompt, *mailCtx)
@@ -1394,7 +1394,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// what the run is about. Passing the raw task.Prompt dropped the request
 	// body (and the mail/forge context) on the floor for workflow tasks.
 	if isWorkflow {
-		input := renderTriggerPrompt(task, mailCtx, eventCtx, webhookCtx)
+		input := renderTriggerPrompt(task, mailCtx, webhookCtx)
 		if block, _, _ := triggerContextBlock(mailCtx, eventCtx, webhookCtx); block != "" {
 			input = block + "\n\n" + input
 		}
@@ -1540,7 +1540,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// the already-spliced string would let a crafted payload expand itself: a
 	// 4000-char webhook body repeating {{webhookBody}} becomes a megabyte-sized
 	// prompt and the length cap means nothing.
-	renderedPrompt := renderTriggerPrompt(task, mailCtx, eventCtx, webhookCtx)
+	renderedPrompt := renderTriggerPrompt(task, mailCtx, webhookCtx)
 	if scriptRes != nil {
 		renderedPrompt = renderScriptPrompt(renderedPrompt, *scriptRes)
 		// Persist the script result on the AI-phase execution row too, so the

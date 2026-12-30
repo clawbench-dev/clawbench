@@ -114,6 +114,13 @@ describe('quote bar source ownership integration', () => {
     expect(qq.visible.value).toBe(true)
     expect(qq.quoteData.value?.text).toBe('chat selected')
 
+    // The release schedules a deferred selection re-check (120ms). With no DOM
+    // selection in this test it then closes the bar; wait for that to settle so
+    // the timer cannot fire inside the NEXT test and hide its bar.
+    await vi.waitFor(() => {
+      expect(qq.visible.value).toBe(false)
+    })
+
     cm.unmount()
   })
 

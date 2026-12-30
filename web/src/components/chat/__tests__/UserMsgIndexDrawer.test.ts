@@ -28,6 +28,10 @@ vi.mock('@/components/common/SearchInput.vue', () => ({
   default: {
     name: 'SearchInput',
     props: { modelValue: { type: String, default: '' }, placeholder: { type: String, default: '' } },
+    // The drawer focuses the search box after the sheet's slide-up animation;
+    // a template-only stub exposes no focus(), so the delayed call threw an
+    // uncaught "focus is not a function".
+    methods: { focus: () => {} },
     emits: ['update:modelValue', 'enter', 'down', 'up'],
     template:
       '<input class="search-stub" :value="modelValue" :placeholder="placeholder" @input="$emit(\'update:modelValue\', $event.target.value)" @keydown.enter="$emit(\'enter\')" @keydown.down.prevent="$emit(\'down\')" @keydown.up.prevent="$emit(\'up\')" />',

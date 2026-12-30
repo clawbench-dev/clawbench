@@ -170,7 +170,7 @@ func TestRenderTriggerPrompt_DoesNotExpandInjectedBody(t *testing.T) {
 	wc := &WebhookEventContext{ContentType: "text/plain", ReceivedAt: "t0", Body: body}
 	task := &model.ScheduledTask{Prompt: "handle it", TriggerMode: "webhook"}
 
-	prompt := renderTriggerPrompt(task, nil, nil, wc)
+	prompt := renderTriggerPrompt(task, nil, wc)
 	block, _, _ := triggerContextBlock(nil, nil, wc)
 	full := block + "\n\n" + prompt
 
@@ -181,7 +181,7 @@ func TestRenderTriggerPrompt_DoesNotExpandInjectedBody(t *testing.T) {
 
 	// A placeholder in the user's prompt IS substituted (that is the feature).
 	task.Prompt = "payload: {{webhookBody}}"
-	assert.Equal(t, "payload: "+body, renderTriggerPrompt(task, nil, nil, wc))
+	assert.Equal(t, "payload: "+body, renderTriggerPrompt(task, nil, wc))
 }
 
 // TestExecuteTask_WebhookContextInjectedAndRecorded drives one webhook run and
@@ -274,6 +274,7 @@ func TestGetTaskByWebhookToken_UsesIndex(t *testing.T) {
 		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
 		plan.WriteString(detail + "\n")
 	}
+	require.NoError(t, rows.Err())
 	assert.Contains(t, plan.String(), "idx_tasks_webhook_token",
 		"the webhook token lookup must use the partial index, got plan:\n%s", plan.String())
 }

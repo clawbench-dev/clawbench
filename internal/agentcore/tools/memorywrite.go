@@ -121,7 +121,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice, and anything there that no longer holds gets deleted (action=archive).",
 		"A memory marked pinned was locked by the user: do not archive it and do not replace its content — skip it.",
 		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
-		"Do NOT store what code, AGENTS.md or docs/spec already answers (file paths, field values, component names, UI styles), one-off implementation decisions (a card's layout/colour/button shape, a field's wording), or a convention the docs already state. Test: still true next month, and a new session cannot know it without reading the code.",
+		"Do NOT store what code, AGENTS.md or docs/spec already answers (file paths, field values, component names, UI styles), one-off implementation decisions (a card's layout/color/button shape, a field's wording), or a convention the docs already state. Test: still true next month, and a new session cannot know it without reading the code.",
 	}
 }
 

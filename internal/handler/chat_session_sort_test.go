@@ -82,5 +82,5 @@ func TestServeSessions_SortParams(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &gpage))
 	require.Len(t, gpage.Sessions, 2)
-	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honours empty_last too")
+	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honors empty_last too")
 }

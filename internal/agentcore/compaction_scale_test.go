@@ -121,3 +121,26 @@ func TestCompactionBudget_DoesNotScaleTheSentinelOrUserBudget(t *testing.T) {
 		})
 	}
 }
+
+// The window-derived budget is clamped to at least 1 estimated token. Without
+// the clamp a conversation whose measured count is orders of magnitude above
+// the estimate scales the budget to 0, and 0 is the "cannot compact" value the
+// split functions bail on — the pass would silently stop firing.
+func TestCompactionBudget_ClampsScaledKeepToAtLeastOne(t *testing.T) {
+	r := &runner{
+		spec: Spec{
+			ContextWindow: 100, // KeepBudget(100) = 40, scaled down below 1
+		},
+		messages: manyTurns(2, 100),
+		measured: 1_000_000, // measured >> estimate → scale ≈ 0
+	}
+	r.measuredAt = len(r.messages)
+
+	keep, excess := r.compactionBudget("")
+	if keep != 1 {
+		t.Fatalf("a scaled keep budget below 1 must clamp to 1, got %d", keep)
+	}
+	if excess <= 0 {
+		t.Fatalf("the conversation is far over the window, excess must be positive, got %d", excess)
+	}
+}

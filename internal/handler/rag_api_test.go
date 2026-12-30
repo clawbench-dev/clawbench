@@ -2186,7 +2186,7 @@ func TestServeRAGSessionSearch_ScopeAllDropsMissingProjectDir(t *testing.T) {
 	assert.Equal(t, 1, all.Total)
 }
 
-// TestServeRAGSessionSearch_ScopeAllTitleChannel: the title channel honours
+// TestServeRAGSessionSearch_ScopeAllTitleChannel: the title channel honors
 // scope=all too (it is the only channel that runs without RAG configured).
 func TestServeRAGSessionSearch_ScopeAllTitleChannel(t *testing.T) {
 	env, teardown := setupTestEnv(t)

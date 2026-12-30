@@ -27,11 +27,15 @@ import (
 	"clawbench/internal/portregistry"
 )
 
-// waitFor polls cond until it returns true or the timeout elapses. Used instead
-// of fixed sleeps that guessed how long the accept/handshake goroutine takes.
-func waitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
+// waitForTimeout is how long the SSH tests wait for the accept/handshake
+// goroutine to settle; every caller used the same value.
+const waitForTimeout = 3 * time.Second
+
+// waitFor polls cond until it returns true or waitForTimeout elapses. Used
+// instead of fixed sleeps that guessed how long the accept/handshake takes.
+func waitFor(t *testing.T, cond func() bool) bool {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(waitForTimeout)
 	for {
 		if cond() {
 			return true
@@ -640,7 +644,7 @@ func TestSSHServer_ConnectionStats_ClientConnected(t *testing.T) {
 	client := testSSHClient(t, srv.addr, "clawbench", "test-password")
 
 	// Wait for the server to record the connection.
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().Connected }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().Connected }) {
 		t.Fatal("server never reported the client as connected")
 	}
 
@@ -659,7 +663,7 @@ func TestSSHServer_ConnectionStats_ClientConnected(t *testing.T) {
 	client.Close()
 
 	// Wait for server to detect the disconnect.
-	if !waitFor(t, 3*time.Second, func() bool { return !srv.ConnectionStats().Connected }) {
+	if !waitFor(t, func() bool { return !srv.ConnectionStats().Connected }) {
 		t.Fatal("server never detected the disconnect")
 	}
 
@@ -679,7 +683,7 @@ func TestSSHServer_ConnectionStats_MultipleClients(t *testing.T) {
 	client1 := testSSHClient(t, srv.addr, "clawbench", "test-password")
 	client2 := testSSHClient(t, srv.addr, "clawbench", "test-password")
 
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().ClientCount == 2 }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().ClientCount == 2 }) {
 		t.Fatalf("expected 2 clients, got %d", srv.ConnectionStats().ClientCount)
 	}
 
@@ -689,7 +693,7 @@ func TestSSHServer_ConnectionStats_MultipleClients(t *testing.T) {
 	}
 
 	client1.Close()
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().ClientCount == 1 }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().ClientCount == 1 }) {
 		t.Fatalf("expected 1 client after one disconnect, got %d", srv.ConnectionStats().ClientCount)
 	}
 
@@ -699,7 +703,7 @@ func TestSSHServer_ConnectionStats_MultipleClients(t *testing.T) {
 	}
 
 	client2.Close()
-	if !waitFor(t, 3*time.Second, func() bool { return !srv.ConnectionStats().Connected }) {
+	if !waitFor(t, func() bool { return !srv.ConnectionStats().Connected }) {
 		t.Fatal("server never reported all clients disconnected")
 	}
 
@@ -717,7 +721,7 @@ func TestSSHServer_ConnectionStats_ActiveChannels(t *testing.T) {
 	srv := testServerHelper(t, "test-password", portReg)
 	client := testSSHClient(t, srv.addr, "clawbench", "test-password")
 
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().ClientCount == 1 }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().ClientCount == 1 }) {
 		t.Fatal("server never recorded the client connection")
 	}
 
@@ -734,7 +738,7 @@ func TestSSHServer_ConnectionStats_ActiveChannels(t *testing.T) {
 	}
 	defer conn.Close()
 
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().ActiveChannels >= 1 }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().ActiveChannels >= 1 }) {
 		t.Fatal("server never reported the opened channel")
 	}
 
@@ -745,7 +749,7 @@ func TestSSHServer_ConnectionStats_ActiveChannels(t *testing.T) {
 
 	// Close the forwarded connection
 	conn.Close()
-	if !waitFor(t, 3*time.Second, func() bool { return srv.ConnectionStats().ActiveChannels == 0 }) {
+	if !waitFor(t, func() bool { return srv.ConnectionStats().ActiveChannels == 0 }) {
 		t.Fatal("server never reported the channel as closed")
 	}
 

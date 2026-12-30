@@ -161,3 +161,16 @@
   background: var(--border-color, #e5e5e5);
   margin: var(--space-1) 0;
 }
+
+/* The webhook card's URL row: the address field takes all the width the label
+   leaves over, otherwise the shared `.overview-row` (justify-content:
+   space-between, value sized to its content) leaves a dead gap between label
+   and field. The label also sits at the top rather than centred, so it stays
+   put when the "show all addresses" list expands below the field.
+   It lives here (not in the component's scoped block) because `.overview-value`
+   is shared card chrome — see taskOverviewCard.css.test.ts. */
+.webhook-url-row .overview-value {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}

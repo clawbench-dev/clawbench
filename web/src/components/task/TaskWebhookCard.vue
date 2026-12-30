@@ -75,11 +75,6 @@ watch(
 .webhook-url-row {
   align-items: flex-start;
 }
-.webhook-url-row .overview-value {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-}
 
 .webhook-card-hint {
   font-size: var(--font-size-xs, 11px);

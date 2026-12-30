@@ -29,9 +29,7 @@ func Register(port int) {
 		// 能力轴只看平台：终端管理器不在（功能关着）是 Enabled 那一轴的事。
 		// 以前写 mgr != nil，开关一关 available 也变 false，和"系统不支持"混在
 		// 一起，前端把开关藏掉还显示"需要 Linux / macOS"。
-		Available: func() bool {
-			return terminal.PlatformSupported()
-		},
+		Available:    terminal.PlatformSupported,
 		APIPrefixes:  []string{"/api/terminal/", "/api/ssh-connections"},
 		MountRoutes:  MountTerminalRoutes,
 		ConfigFields: config.Fields("terminal"),

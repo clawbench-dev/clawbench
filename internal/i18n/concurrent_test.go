@@ -41,10 +41,10 @@ func TestConcurrentLocalize(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				loc := locales[(g+i)%len(locales)]
 				l := LocalizerForLocale(loc)
 
@@ -70,10 +70,10 @@ func TestConcurrentLocalizer(t *testing.T) {
 	const goroutines = 16
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 100; i++ {
+			for range 100 {
 				if g%2 == 0 {
 					_ = BackgroundText("SessionNotRunning")
 				} else {

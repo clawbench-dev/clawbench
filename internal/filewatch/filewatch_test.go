@@ -1502,7 +1502,7 @@ func TestFileWatcher_RealEventSurvivesInWindowRetarget(t *testing.T) {
 
 	// Step 3: re-target inside the debounce window (media list changed). This
 	// sleep is intentional: it keeps the re-target inside the 200ms debounce
-	// window, which is the behaviour under test (a time-based window).
+	// window, which is the behavior under test (a time-based window).
 	time.Sleep(50 * time.Millisecond)
 	fw.UpdateWatch("c1", dir, file, img)
 

@@ -253,3 +253,60 @@ func TestSharePublic_SessionPayloadIsDeterministic(t *testing.T) {
 	assert.Equal(t, filex.BodyETag(first.Body.Bytes()), first.Header().Get("ETag"),
 		"the ETag must be derived from the body the client received")
 }
+
+// ─── Cross-project management via ?project_path= ─────────────────────────────
+//
+// The global session list manages a share for another project's session
+// without switching the cookie project: an exact ?project_path= match is
+// accepted, a mismatch is refused (403), and an empty value falls back to the
+// cookie project.
+
+func TestSessionShareManage_ProjectPathParamAllowsAnotherProject(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, _ := seedShareSession(t, env, "sess-qp-match")
+	token := createSessionShareViaAPI(t, env, sessionID, nil)
+
+	// Cookie project is env.ProjectDir, but the query names the session's own
+	// project → accepted.
+	req := newRequest(t, http.MethodGet,
+		"/api/share/session?session_id="+sessionID+"&project_path="+env.ProjectDir, nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareManage, req)
+	assertOK(t, w)
+	var resp sessionShareResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, token, resp.Token)
+}
+
+func TestSessionShareManage_ProjectPathParamMismatchIs403(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, _ := seedShareSession(t, env, "sess-qp-mismatch")
+
+	// A different project path must not be able to manage this session's share.
+	req := newRequest(t, http.MethodGet,
+		"/api/share/session?session_id="+sessionID+"&project_path=/some/other/project", nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareManage, req)
+	assertStatus(t, w, http.StatusForbidden)
+}
+
+func TestSessionShareManage_EmptyProjectPathParamFallsBackToCookie(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, _ := seedShareSession(t, env, "sess-qp-empty")
+	token := createSessionShareViaAPI(t, env, sessionID, nil)
+
+	req := newRequest(t, http.MethodGet,
+		"/api/share/session?session_id="+sessionID+"&project_path=", nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareManage, req)
+	assertOK(t, w)
+	var resp sessionShareResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, token, resp.Token)
+}

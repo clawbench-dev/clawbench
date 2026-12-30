@@ -136,14 +136,14 @@ func TestSessionSortPaged_EmptyLastCursorWalksAllRows(t *testing.T) {
 	setupDB(t)
 	projectPath := "/test/sort-empty-paged"
 
-	filled := []string{}
+	filled := make([]string, 0, 3)
 	for i := range 3 {
 		id := helperCreateSession(t, projectPath, "claude", fmt.Sprintf("F%d", i))
 		addUserMessage(t, projectPath, id)
 		setSessionTimes(t, id, fmt.Sprintf("2025-01-%02d 00:00:00", i+1), fmt.Sprintf("2025-02-%02d 00:00:00", i+1))
 		filled = append(filled, id)
 	}
-	empties := []string{}
+	empties := make([]string, 0, 2)
 	for i := range 2 {
 		id := helperCreateSession(t, projectPath, "claude", fmt.Sprintf("E%d", i))
 		setSessionTimes(t, id, fmt.Sprintf("2025-03-%02d 00:00:00", i+1), fmt.Sprintf("2025-03-%02d 00:00:00", i+1))
@@ -155,7 +155,7 @@ func TestSessionSortPaged_EmptyLastCursorWalksAllRows(t *testing.T) {
 	var cursor, cursorID string
 	var cursorPinned *bool
 	var cursorEmpty *bool
-	for page := 0; page < 5; page++ {
+	for range 5 {
 		spec.Cursor, spec.CursorID = cursor, cursorID
 		spec.CursorPinned, spec.CursorEmpty = cursorPinned, cursorEmpty
 		rows, hasMore, err := service.GetSessionsPaged(projectPath, "", 2, cursor, cursorID, nil, cursorPinned, "", spec)
@@ -185,7 +185,7 @@ func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 	setupDB(t)
 	projectPath := "/test/sort-manual-paged"
 
-	ids := []string{}
+	ids := make([]string, 0, 5)
 	for i := range 5 {
 		id := helperCreateSession(t, projectPath, "claude", fmt.Sprintf("M%d", i))
 		addUserMessage(t, projectPath, id)
@@ -199,7 +199,7 @@ func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 	var cursor, cursorID string
 	var cursorPinned, cursorEmpty *bool
 	var cursorSortOrder *int
-	for page := 0; page < 6; page++ {
+	for range 6 {
 		spec := service.SessionSortSpec{
 			Mode: service.SessionSortManual, EmptyLast: true,
 			Cursor: cursor, CursorID: cursorID,

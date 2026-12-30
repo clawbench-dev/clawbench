@@ -217,3 +217,63 @@ func TestNodeTargets(t *testing.T) {
 	assert.NotContains(t, got, orphan)
 	assert.Empty(t, wfhistory.NodeTargets(nil))
 }
+
+// NodeTargets 读不到库（表被关掉）时返回空表，不 panic、不报错——会话搜索
+// 命中节点会话时的归属是增强信息，拿不到就退化。
+func TestNodeTargets_DegradesWhenQueryFails(t *testing.T) {
+	setupDB(t)
+	store.Close()
+
+	got := wfhistory.NodeTargets([]string{"node-1"})
+	assert.Empty(t, got)
+}
+
+// 一条节点会话对应多条执行记录时只取最新那条（按 started_at 降序）：
+// 重复命中的行被跳过，而不是让较旧的一次覆盖它。
+func TestNodeTargets_TakesNewestPerSession(t *testing.T) {
+	setupDB(t)
+
+	runSid := helperCreateSessionWithType(t, "workflow")
+	nodeSid := helperCreateSessionWithType(t, "workflow_node")
+
+	_, err := store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id)
+		 VALUES ('wfr-nt2', 'wf-1', '{}', 'succeeded', ?)`, runSid)
+	require.NoError(t, err)
+	for _, row := range []struct{ id, started string }{
+		{"wfn-a", "2026-01-01 09:00:00"},
+		{"wfn-b", "2026-01-01 10:00:00"},
+		{"wfn-c", "2026-01-01 08:00:00"},
+	} {
+		_, err = store.WriteExec(
+			`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id, started_at)
+			 VALUES (?, 'wfr-nt2', 'n1', '甲', 'succeeded', ?, ?)`, row.id, nodeSid, row.started)
+		require.NoError(t, err)
+	}
+
+	got := wfhistory.NodeTargets([]string{nodeSid})
+	require.Contains(t, got, nodeSid)
+	assert.Equal(t, "wfn-b", got[nodeSid].ExecID, "the newest execution must win")
+}
+
+// 运行会话被归档时归属信息要带出来（会话列表靠它把归档行画成归档态）。
+func TestNodeTargets_ReportsArchivedRun(t *testing.T) {
+	setupDB(t)
+
+	runSid := helperCreateSessionWithType(t, "workflow")
+	nodeSid := helperCreateSessionWithType(t, "workflow_node")
+	_, err := store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id)
+		 VALUES ('wfr-nt3', 'wf-1', '{}', 'succeeded', ?)`, runSid)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id, started_at)
+		 VALUES ('wfn-arch', 'wfr-nt3', 'n1', '甲', 'succeeded', ?, '2026-01-01 09:00:00')`, nodeSid)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`UPDATE chat_sessions SET archived = 1 WHERE id = ?`, runSid)
+	require.NoError(t, err)
+
+	got := wfhistory.NodeTargets([]string{nodeSid})
+	require.Contains(t, got, nodeSid)
+	assert.True(t, got[nodeSid].RunArchived)
+}

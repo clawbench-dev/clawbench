@@ -282,6 +282,10 @@ describe('PreviewSearchBar', () => {
       const iframe = document.createElement('iframe')
       document.body.appendChild(iframe)
       iframe.contentDocument!.body.innerHTML = html
+      // The iframe has its OWN document, so the host-document stub above does
+      // not reach it: without this, revealMatch's scrollIntoView call throws
+      // "is not a function" (jsdom implements no layout) as an uncaught error.
+      ;(iframe.contentWindow!.Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {}
       return iframe
     }
 

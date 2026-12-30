@@ -1187,26 +1187,8 @@ const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.a
 		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.project_id = ? AND s.archived = 0 AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)`
 
-// sessionOrderColumn is the timestamp that breaks ties among rows sharing the
-// same (pinned, sort_order) — i.e. any row the user has never dragged.
-//
-// The alias prefix is required: every caller joins/queries the session table as
-// `s` (including the ROW_NUMBER in ReorderSessions).
-//
-// Legacy default: created_at DESC (creation order, stable: a session never
-// moves on its own) unless chat.session_sort_recent is on, in which case
-// updated_at DESC. The list APIs now take an explicit SessionSortSpec
-// (see session_sort.go); this helper stays for ReorderSessions, which numbers
-// unposted rows in the same order the list shows them.
-func sessionOrderColumn() string {
-	if model.ChatSessionSortRecent {
-		return "s.updated_at"
-	}
-	return "s.created_at"
-}
-
 // legacySortSpec is the ordering used when a caller passes no explicit spec:
-// the pre-menu behaviour (drag order leads, then the timestamp column the
+// the pre-menu behavior (drag order leads, then the timestamp column the
 // chat.session_sort_recent switch selects), with no empty-session rule.
 // Production handlers always pass an explicit spec.
 func legacySortSpec() SessionSortSpec {
@@ -1592,6 +1574,9 @@ func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
 			out[sid] = agents
 		}
 	}
+	// A mid-iteration error means the snapshot list is incomplete; return what
+	// we parsed (the caller degrades to no preview) rather than failing.
+	_ = rows.Err()
 	return out
 }
 

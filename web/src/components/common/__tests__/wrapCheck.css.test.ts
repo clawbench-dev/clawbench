@@ -116,8 +116,10 @@ describe('no component re-declares .wrap-check', () => {
     // context menu; losing the class on either makes that menu's "on" state
     // invisible while the other keeps working.
     const fileHeader = readWebFile('src/components/file/FileHeader.vue')
-    const sessionList = readWebFile('src/components/session/SessionList.vue')
+    // The session list's menu markup moved into the shared row-menu component
+    // when the project and global lists were unified onto one row.
+    const sessionMenu = readWebFile('src/components/session/SessionRowMenu.vue')
     expect(fileHeader).toMatch(/class="wrap-check"/)
-    expect(sessionList).toMatch(/class="wrap-check"/)
+    expect(sessionMenu).toMatch(/class="wrap-check"/)
   })
 })

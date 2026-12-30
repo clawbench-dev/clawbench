@@ -203,6 +203,11 @@ function advance(ms: number) {
   }
 }
 
+// 预热一次模块转换：整个文件并发跑时，首条 `await import('../useFreeDialog')`
+// 可能超过 5s 的用例超时（单独跑却通过）。预热发生在测试/钩子的超时窗口之外，
+// 用例里那次 import 命中模块缓存，稳定通过。
+await import('../useFreeDialog')
+
 describe('useFreeDialog', () => {
   beforeEach(() => {
     vi.resetModules()
