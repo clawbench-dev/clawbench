@@ -111,4 +111,26 @@ describe('captureHtmlPreviewAsImage safety', () => {
     expect(document.querySelector('.html-preview-capture')).toBeNull()
     figure.remove()
   })
+
+  it('keeps the snippet stylesheet scoped to the capture container', async () => {
+    // Regression: DOMPurify drops <style>, so sanitizing before pulling the
+    // styles out lost all of the snippet's CSS and the image came out unstyled.
+    const { captureHtmlPreviewAsImage } = await import('@/utils/htmlPreviewBlock.ts')
+    const figure = document.createElement('div')
+    figure.className = 'html-preview-figure'
+    const iframe = document.createElement('iframe')
+    iframe.className = 'html-preview-frame'
+    iframe.setAttribute('srcdoc', buildHtmlPreviewSrcdoc(
+      '<!DOCTYPE html><html><head><style>.card{background:#eef;border-radius:20px}</style></head>'
+      + '<body><div class="card">hi</div></body></html>'))
+    figure.appendChild(iframe)
+    document.body.appendChild(figure)
+
+    let captured: HTMLElement | null = null
+    await captureHtmlPreviewAsImage(figure, (el) => { captured = el })
+
+    const styleText = captured!.parentElement?.querySelector('style')?.textContent || ''
+    expect(styleText).toContain('.html-preview-capture .card{background:#eef;border-radius:20px}')
+    figure.remove()
+  })
 })

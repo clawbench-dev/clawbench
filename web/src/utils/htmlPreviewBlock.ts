@@ -260,17 +260,14 @@ export async function captureHtmlPreviewAsImage(
 ): Promise<void> {
   const width = Math.ceil(figure.getBoundingClientRect().width || 0) || 600
 
-  // Sanitize first: same trust level as the iframe, just rendered inline.
-  const clean = String(DOMPurify.sanitize(htmlPreviewSource(figure), {
-    FORBID_TAGS: ['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'base', 'link', 'meta'],
-  }))
+  // Pull the snippet's own <style> blocks out BEFORE sanitizing: DOMPurify
+  // strips <style> (not in its default allowlist), so sanitizing first loses
+  // the whole stylesheet and the capture comes out unstyled. The styles are
+  // scoped to the capture container and live in a <style> that is a SIBLING of
+  // the captured subtree (computed styles still apply, but it is not part of
+  // the image).
   const parsed = document.createElement('div')
-  parsed.innerHTML = clean
-
-  // Scope the snippet's own <style> to the capture container so it cannot leak
-  // into the app; keep the scoped CSS in a <style> that is a SIBLING of the
-  // captured subtree (computed styles still apply, but it is not part of the
-  // image).
+  parsed.innerHTML = htmlPreviewSource(figure)
   let scopedCss = ''
   for (const st of Array.from(parsed.querySelectorAll('style'))) {
     scopedCss += scopeAppCss(st.textContent || '', {
@@ -279,6 +276,12 @@ export async function captureHtmlPreviewAsImage(
     })
     st.remove()
   }
+
+  // Sanitize the markup: same trust level as the iframe, just rendered inline.
+  const clean = String(DOMPurify.sanitize(parsed.innerHTML, {
+    FORBID_TAGS: ['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'base', 'link', 'meta'],
+  }))
+  parsed.innerHTML = clean
 
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;left:-99999px;top:0;pointer-events:none;'
