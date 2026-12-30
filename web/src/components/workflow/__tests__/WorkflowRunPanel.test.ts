@@ -13,11 +13,14 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockGetRunBySession, mockGetRun, mockSetRunUnattended } = vi.hoisted(() => ({
+const { mockGetRunBySession, mockGetRun, mockSetRunUnattended, mockRetryHandoff, mockToastShow } = vi.hoisted(() => ({
   mockGetRunBySession: vi.fn(),
   mockGetRun: vi.fn(),
   mockSetRunUnattended: vi.fn(),
+  mockRetryHandoff: vi.fn(),
+  mockToastShow: vi.fn(),
 }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
@@ -25,6 +28,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     getRunBySession: mockGetRunBySession,
     getRun: mockGetRun,
     setRunUnattended: mockSetRunUnattended,
+    retryHandoff: mockRetryHandoff,
   }
 })
 
@@ -41,6 +45,7 @@ describe('WorkflowRunPanel', () => {
     mockGetRunBySession.mockResolvedValue(null)
     mockGetRun.mockResolvedValue(null)
     mockSetRunUnattended.mockResolvedValue(undefined)
+    mockRetryHandoff.mockResolvedValue(undefined)
   })
 
   it('renders the message slot without any run chrome when disabled', () => {
@@ -265,6 +270,48 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
     expect(wrapper.vm.waitingAnswerTarget()).toEqual({ runId: 'run-1', nodeId: 'n2' })
+    wrapper.unmount()
+  })
+
+  // 交接卡解析失败后点「重新生成交接卡」：调 retryHandoff(runId, nodeId, execId)，
+  // 成功后刷新详情并提示；失败时提示错误（不静默）。
+  it('retries a failed handoff through the api and reloads the run', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'failed', unattended: false,
+      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
+      nodes: [
+        { id: 'exec-1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'failed', failureKind: 'handoff_parse', sessionId: 'ns1' },
+      ],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const btn = wrapper.find('[data-action="workflow-retry-handoff"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockRetryHandoff).toHaveBeenCalledWith('run-1', 'n1', 'exec-1')
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.retryHandoffStarted')
+    wrapper.unmount()
+  })
+
+  it('toasts an error when the handoff retry fails', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'failed', unattended: false,
+      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
+      nodes: [
+        { id: 'exec-1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'failed', failureKind: 'handoff_parse', sessionId: 'ns1' },
+      ],
+    })
+    mockRetryHandoff.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    await wrapper.find('[data-action="workflow-retry-handoff"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.retryHandoffFailed', expect.anything())
     wrapper.unmount()
   })
 })
