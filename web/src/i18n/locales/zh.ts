@@ -2369,7 +2369,6 @@ export default {
       ratio: '已整理 {done} / {total}',
       running: '正在整理…',
       passLine: '本轮 {done} / {total}',
-      remaining: '还有 {n} 个会话待整理',
       allDone: '全部整理完了',
     },
     skill: {

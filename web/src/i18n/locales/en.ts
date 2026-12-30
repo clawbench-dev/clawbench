@@ -2343,7 +2343,6 @@ export default {
       ratio: '{done} of {total} reviewed',
       running: 'Reviewing…',
       passLine: 'this pass {done} / {total}',
-      remaining: '{n} sessions still waiting',
       allDone: 'All caught up',
     },
     skill: {
