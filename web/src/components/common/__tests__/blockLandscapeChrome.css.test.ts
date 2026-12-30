@@ -58,6 +58,12 @@ describe('block landscape chrome', () => {
     expect(declsOf('.block-landscape-scroll > .table-block-wrapper,\n.block-landscape-scroll > .code-block-wrapper')).toMatch(/margin:\s*auto/)
   })
 
+  it('centers the html-preview figure on all four sides without shrinking it', () => {
+    const decls = declsOf('.block-landscape-scroll.markdown-body > .html-preview-figure')
+    expect(decls).toMatch(/margin:\s*auto/)
+    expect(decls).toMatch(/width:\s*100%/)
+  })
+
   it('does not pass `fill` to the live table (it would force flex:1 and defeat centering)', () => {
     const tag = overlaySrc.match(/<DataTable[\s\S]*?\/>/)
     expect(tag).not.toBeNull()
