@@ -43,7 +43,12 @@ func TestIndexerEndToEnd(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("# 标题\n\n这是关于数据库查询优化的说明。\n\n另一段：索引重建。"), 0o644))
 	doc, err := AddDocumentFromPath(col.ID, src)
 	require.NoError(t, err)
-	require.Equal(t, StatusPending, doc.Status)
+	// finishAdd 插入后会立刻 triggerIndexer()，所以这里的「还没开始索引」状态是
+	// 瞬时值：轮询间隔 20ms 的索引协程可能已经把这一行改成 extracting。断言它
+	// 是 pending 会让结果取决于 goroutine 的调度顺序（CI 上实测偶发红）。
+	// 这里只断言「不是已经完成 / 失败的终态」。
+	require.Contains(t, []string{StatusPending, StatusExtracting}, doc.Status,
+		"a freshly added document must be queued or already being extracted")
 	require.Greater(t, doc.SizeBytes, int64(0))
 
 	deadline := time.Now().Add(5 * time.Second)
