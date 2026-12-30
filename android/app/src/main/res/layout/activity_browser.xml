@@ -255,6 +255,67 @@
             android:progressDrawable="@drawable/bg_progress_bar"
             android:visibility="gone" />
 
+        <!-- 本机地址提示横幅：浏览器里打开 127.0.0.1 / localhost 且还没有映射时
+             出现，问用户要不要建一条端口映射（服务端机器上的服务）。可关闭；
+             点「不用」= 本次打开期间这个端口不再问。 -->
+        <LinearLayout
+            android:id="@+id/loopbackOfferBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="11dp"
+            android:paddingEnd="5dp"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
+            android:background="@color/browser_toolbar_bg"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/loopbackOfferText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/browser_loopback_offer_title"
+                android:textColor="@color/browser_url_hint_color"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnLoopbackOfferCreate"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="7dp"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/browser_loopback_offer_create"
+                android:textColor="@color/browser_icon_tint"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnLoopbackOfferDismiss"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="2dp"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/browser_loopback_offer_dismiss"
+                android:textColor="@color/browser_url_hint_color"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnLoopbackOfferClose"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:src="@drawable/ic_browser_close"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_tab_close"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                app:tint="@color/browser_icon_tint" />
+        </LinearLayout>
+
         <!-- 页内查找条（菜单「页内查找」展开） -->
         <LinearLayout
             android:id="@+id/findBar"
