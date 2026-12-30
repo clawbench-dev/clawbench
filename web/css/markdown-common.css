@@ -526,3 +526,91 @@
 .table-row-value .chat-file-open-btn svg {
     display: block;
 }
+
+/* ── 助手气泡与文件预览里的 Markdown 元素分色 ──
+   作用于助手气泡（.chat-message.assistant）与 Markdown 渲染面（.markdown-body：
+   文件预览、任务详情、确认卡等）；用户气泡与表格弹窗不变。
+
+   颜色来源是**每套主题自己的代码语法配色**（--code-syntax-*，36 套主题各不
+   相同），不是 --accent-color——那 36 套里有 22 套的强调色都是蓝色，看起来
+   就会千篇一律。每个 token 再按主题明暗掺一点黑/白压住饱和度，保证 36 套主
+   题下最低对比度 ≥3:1（最差 everforest-light 的 h4 3.25，正文元素 ≥4.5）。
+   h1→h4 逐级向正文色靠：一级最艳，四级几乎就是正文色。
+
+   没有开关：这是主题配色的一部分，始终生效。 */
+:root[data-theme-base="light"] {
+    --md-h1: color-mix(in srgb, var(--code-syntax-heading) 55%, #000);
+    --md-h2: color-mix(in srgb, var(--code-syntax-heading) 45%, #000);
+    --md-h3: color-mix(in srgb, var(--code-syntax-heading) 38%, #000);
+    --md-h4: color-mix(in srgb, var(--code-syntax-heading) 32%, #000);
+    --md-code: color-mix(in srgb, var(--code-syntax-type) 55%, #000);
+    --md-quote: color-mix(in srgb, var(--code-syntax-keyword) 55%, #000);
+    --md-marker: color-mix(in srgb, var(--code-syntax-string) 55%, #000);
+    --md-th: color-mix(in srgb, var(--code-syntax-number) 55%, #000);
+    --md-hr: color-mix(in srgb, var(--code-syntax-comment) 45%, #000);
+    --md-del: color-mix(in srgb, var(--color-red) 55%, #000);
+}
+
+:root[data-theme-base="dark"] {
+    --md-h1: color-mix(in srgb, var(--code-syntax-heading) 55%, #fff);
+    --md-h2: color-mix(in srgb, var(--code-syntax-heading) 45%, #fff);
+    --md-h3: color-mix(in srgb, var(--code-syntax-heading) 38%, #fff);
+    --md-h4: color-mix(in srgb, var(--code-syntax-heading) 32%, #fff);
+    --md-code: color-mix(in srgb, var(--code-syntax-type) 55%, #fff);
+    --md-quote: color-mix(in srgb, var(--code-syntax-keyword) 55%, #fff);
+    --md-marker: color-mix(in srgb, var(--code-syntax-string) 55%, #fff);
+    --md-th: color-mix(in srgb, var(--code-syntax-number) 55%, #fff);
+    --md-hr: color-mix(in srgb, var(--code-syntax-comment) 45%, #fff);
+    --md-del: color-mix(in srgb, var(--color-red) 55%, #fff);
+}
+
+:is(.chat-message.assistant, .markdown-body) h1 {
+    color: var(--md-h1);
+}
+
+:is(.chat-message.assistant, .markdown-body) h2 {
+    color: var(--md-h2);
+}
+
+:is(.chat-message.assistant, .markdown-body) h3 {
+    color: var(--md-h3);
+}
+
+:is(.chat-message.assistant, .markdown-body) h4 {
+    color: var(--md-h4);
+}
+
+/* 行内代码。代码块里的 code 有自己的语法高亮，不在此列。 */
+:is(.chat-message.assistant, .markdown-body) :not(pre) > code {
+    color: var(--md-code);
+}
+
+/* 引用块左侧竖线 */
+:is(.chat-message.assistant, .markdown-body) blockquote {
+    border-left-color: var(--md-quote);
+}
+
+/* 列表圆点 / 序号 */
+:is(.chat-message.assistant, .markdown-body) li::marker {
+    color: var(--md-marker);
+}
+
+/* 表头文字 */
+:is(.chat-message.assistant, .markdown-body) th {
+    color: var(--md-th);
+}
+
+/* 分隔线 */
+:is(.chat-message.assistant, .markdown-body) hr {
+    border-top-color: var(--md-hr);
+}
+
+/* 删除线：带一点红 */
+:is(.chat-message.assistant, .markdown-body) del {
+    color: var(--md-del);
+}
+
+/* 斜体：比正文淡一档 */
+:is(.chat-message.assistant, .markdown-body) em {
+    color: var(--text-secondary);
+}
