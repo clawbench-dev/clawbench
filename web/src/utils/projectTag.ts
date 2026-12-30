@@ -7,8 +7,9 @@
  * directory names match). The tag itself shows only the directory name.
  *
  * `current` marks the row's project as the one the user is currently in: the
- * tag then switches from a tinted background to a solid one (white label), so
- * it stands out by fill alone — no extra "current" wording.
+ * tag keeps the tinted background but draws a solid border in the project
+ * colour and a slightly bolder label, so it stands out by border alone — no
+ * extra "current" wording.
  */
 const PROJECT_PALETTE = [
   '#2563eb',
@@ -36,9 +37,10 @@ export function projectTagStyle(path: string, current = false): Record<string, s
   const color = PROJECT_PALETTE[hashPath(path) % PROJECT_PALETTE.length]
   if (current) {
     return {
-      color: '#fff',
-      background: color,
+      color,
+      background: `${color}1f`,
       borderColor: color,
+      fontWeight: '600',
     }
   }
   return {

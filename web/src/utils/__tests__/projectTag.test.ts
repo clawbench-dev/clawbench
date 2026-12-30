@@ -17,11 +17,12 @@ describe('projectTagStyle', () => {
     expect(style.background.slice(0, 7)).toBe(style.color)
   })
 
-  it('fills the current project solid with a white label', () => {
+  it('highlights the current project with a solid border', () => {
     const other = projectTagStyle('/work/a')
     const current = projectTagStyle('/work/a', true)
-    expect(current.color).toBe('#fff')
-    expect(current.background).toBe(other.color)
+    expect(current.color).toBe(other.color)
+    expect(current.background).toBe(other.background)
     expect(current.borderColor).toBe(other.color)
+    expect(current.fontWeight).toBe('600')
   })
 })

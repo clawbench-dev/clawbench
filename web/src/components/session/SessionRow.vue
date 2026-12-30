@@ -33,6 +33,7 @@
             <span
               v-if="showProjectTag"
               class="session-item-project"
+              :class="{ 'is-current': projectCurrent }"
               :style="projectStyle"
               :title="session.projectPath || ''"
             >
@@ -158,6 +159,7 @@ const props = defineProps({
   showProjectTag: { type: Boolean, default: false },
   projectLabel: { type: String, default: '' },
   projectStyle: { type: Object, default: null },
+  projectCurrent: { type: Boolean, default: false },
   workflowStackMembers: { type: Array, default: () => [] },
   workflowTone: { type: String, default: '' },
   workflowStatusText: { type: String, default: '' },
@@ -480,6 +482,13 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* WebView bold compensation — same mechanism as chat markdown bold
+ * (web/css/markdown-common.css): font-weight alone renders lighter/softer in
+ * Android WebView (bold synthesized by fattening outlines), so thicken glyphs
+ * with a thin uniform -webkit-text-stroke under [data-webview-mode] only. */
+[data-webview-mode] .session-item-project.is-current {
+  -webkit-text-stroke: 0.1px currentColor;
 }
 .session-item-tags {
   display: flex;
