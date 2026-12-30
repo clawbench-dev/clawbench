@@ -131,14 +131,19 @@ func TestParseSTTEnrichment(t *testing.T) {
 
 func waitForSTTCondition(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	// Generous ceiling: the condition is met by a background goroutine that
+	// also writes the on-disk cache, and the Windows runner's temp-dir I/O made
+	// the 2s window flaky (measured: "condition not met within 2s"). This is a
+	// bound on how long a PASSING run waits, not a timeout assertion.
+	const limit = 15 * time.Second
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("condition not met within 2s")
+	t.Fatalf("condition not met within %s", limit)
 }
 
 // TestSTTEnhancementAutoUsesProjectDocument covers the two-stage answer: the

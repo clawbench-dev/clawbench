@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -180,6 +181,13 @@ func TestServeTaskWebhook_SuccessTriggersRun(t *testing.T) {
 	w := callHandler(ServeTaskWebhook, req)
 	assertOK(t, w)
 	assert.Contains(t, w.Body.String(), `"taskId":`+strconv.FormatInt(taskID, 10))
+
+	// The run is started in a goroutine, and it writes to the DB (PauseTask when
+	// the seeded agent id does not exist). Without waiting for it to settle the
+	// teardown closes the DB under it and the write panics in store.WriteExec
+	// (reproduced on the Windows runner). Wait for the task's running flag to
+	// clear before the test returns.
+	waitTaskIdle(t, taskID)
 }
 
 // TestServeTaskWebhook_BusyReturns429 asserts a task that is already running
@@ -352,6 +360,10 @@ func TestServeTaskWebhook_SuccessAndBusy(t *testing.T) {
 	decodeRespJSON(t, w.Body, &resp)
 	assert.True(t, resp.OK)
 	assert.Equal(t, taskID, resp.TaskID)
+
+	// Same as SuccessTriggersRun: the background run must settle before the
+	// teardown closes the DB under it.
+	waitTaskIdle(t, taskID)
 }
 
 // 「重新生成 token」的管理端守卫：任务不存在 404、跨项目 403、非 webhook 任务 400。
@@ -400,4 +412,27 @@ func TestServeTaskWebhook_DroppedReturns404(t *testing.T) {
 	w := callHandler(ServeTaskWebhook, req)
 	assertStatus(t, w, http.StatusNotFound)
 	assert.Contains(t, w.Body.String(), "NotFound")
+}
+
+// waitTaskIdle waits until the scheduler's running flag for taskID is cleared,
+// i.e. the background execution goroutine has returned. The webhook trigger
+// starts executeTask in a goroutine and the test teardown closes the DB, so a
+// test that returns first can crash the run with a nil-DB write.
+//
+// The probe is the trigger's own single-flight claim: a successful claim means
+// the run had NOT finished (and the claim is handed straight back, so the flag
+// stays cleared); a refusal means the goroutine still holds it.
+func waitTaskIdle(t *testing.T, taskID int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, busy := service.GlobalScheduler.TriggerTaskLoadOrStore(taskID); !busy {
+			return
+		}
+		service.GlobalScheduler.UnmarkTaskRunning(taskID)
+		if time.Now().After(deadline) {
+			t.Fatalf("task %d still running after 10s", taskID)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
