@@ -85,6 +85,10 @@ type Spec struct {
 	// A sub-agent inherits them (childSpec copies Spec), which is intended: a
 	// delegated task often needs the same external tools.
 	ExtraTools []tools.Tool
+	// DeferredMemory, when set, remembers which deferred tools have been
+	// loaded in earlier turns of the same conversation. Nil means the loaded
+	// set lives only for this run.
+	DeferredMemory DeferredMemory
 	// Skills supplies the skills this agent may use, for the skill_list /
 	// skill_read tools. Nil means "this run has no skill source": those tools
 	// are then not declared at all.
@@ -1379,10 +1383,17 @@ func (r *runner) buildTools() {
 	for _, t := range r.toolList {
 		r.toolIndex[t.Name()] = t
 	}
-	// Deferred tools (external MCP tools) are listed by name only until
-	// tool_search loads their declaration. tool_search itself is declared in
-	// full — it is the one tool the model must always be able to see.
+	// Deferred tools (MCP tools) are listed by name only until tool_search
+	// loads their declaration. tool_search itself is declared in full — it is
+	// the one tool the model must always be able to see. Loaded tools are
+	// remembered for the whole conversation when the caller passed a
+	// DeferredMemory, so the model searches once per conversation, not per turn.
 	r.loadedDeferred = make(map[string]bool)
+	if r.spec.DeferredMemory != nil && r.spec.ClawbenchSessionID != "" {
+		for _, name := range r.spec.DeferredMemory.LoadedDeferred(r.spec.ClawbenchSessionID) {
+			r.loadedDeferred[name] = true
+		}
+	}
 	if _, taken := r.toolIndex[toolSearchName]; !taken && r.hasDeferredTools() {
 		r.toolList = append(r.toolList, &toolSearchTool{r: r})
 		r.toolIndex[toolSearchName] = r.toolList[len(r.toolList)-1]
@@ -1437,6 +1448,9 @@ func (r *runner) markDeferredLoaded(name string) {
 		r.loadedDeferred = make(map[string]bool)
 	}
 	r.loadedDeferred[name] = true
+	if r.spec.DeferredMemory != nil && r.spec.ClawbenchSessionID != "" {
+		r.spec.DeferredMemory.MarkDeferredLoaded(r.spec.ClawbenchSessionID, name)
+	}
 }
 
 // refreshToolSpecsTokens recomputes the declaration cost for the tools that are
@@ -1449,6 +1463,71 @@ func (r *runner) refreshToolSpecsTokens() {
 		specs = append(specs, llm.ToolSpec{Name: s.Name, Description: s.Description, Parameters: s.Parameters})
 	}
 	r.toolSpecsTokens = compaction.ToolSpecsTokens(specs)
+}
+
+// DeferredMemory is the conversation-wide record of loaded deferred tools.
+//
+// A deferred tool's declaration is only sent once tool_search loaded it, and
+// the provider refuses calls to tools that are not declared in the current
+// request — so without a record the model would have to search again on every
+// turn of the same conversation. Implementations must be safe for concurrent
+// use (a sub-agent may load a tool while the parent turn is running).
+type DeferredMemory interface {
+	// LoadedDeferred returns the deferred tool names already loaded for this
+	// conversation.
+	LoadedDeferred(sessionID string) []string
+	// MarkDeferredLoaded records one loaded tool for this conversation.
+	MarkDeferredLoaded(sessionID, name string)
+}
+
+// DeferredStore is an in-memory DeferredMemory, keyed by conversation id.
+// A nil store is never used; callers that want no persistence leave
+// Spec.DeferredMemory nil.
+type DeferredStore struct {
+	mu       sync.Mutex
+	sessions map[string]map[string]bool
+}
+
+// NewDeferredStore returns an empty store.
+func NewDeferredStore() *DeferredStore {
+	return &DeferredStore{sessions: map[string]map[string]bool{}}
+}
+
+// LoadedDeferred implements DeferredMemory.
+func (s *DeferredStore) LoadedDeferred(sessionID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := s.sessions[sessionID]
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
+	}
+	return out
+}
+
+// MarkDeferredLoaded implements DeferredMemory.
+func (s *DeferredStore) MarkDeferredLoaded(sessionID, name string) {
+	if sessionID == "" || name == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := s.sessions[sessionID]
+	if set == nil {
+		set = map[string]bool{}
+		s.sessions[sessionID] = set
+	}
+	set[name] = true
+}
+
+// Forget drops a conversation's record (session deleted or archived).
+func (s *DeferredStore) Forget(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, sessionID)
 }
 
 // canDelegate reports whether this run may spawn a sub-agent.
@@ -2659,6 +2738,15 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		// lets it correct itself instead of retrying the same name.
 		res = tools.Result{
 			Text:    fmt.Sprintf("There is no tool named %q. Available tools: %s.", c.Name, r.availableToolNames()),
+			IsError: true,
+		}
+	} else if isDeferred(tool) && !r.loadedDeferred[c.Name] {
+		// A deferred tool the model has not loaded yet: its declaration was
+		// not sent, so the model is guessing at its parameters. Refuse and
+		// point it at tool_search instead of running a call it cannot see.
+		res = tools.Result{
+			Text: fmt.Sprintf("%q is an on-demand tool whose parameters are not loaded yet. "+
+				"Call tool_search with a keyword matching its name first, then call it.", c.Name),
 			IsError: true,
 		}
 	} else if violations := argViolations(tool, c); len(violations) > 0 {
