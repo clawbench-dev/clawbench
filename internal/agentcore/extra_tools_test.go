@@ -121,7 +121,7 @@ func TestSubagent_InheritsExtraTools(t *testing.T) {
 // failed to attach must be explained, not silently absent.
 func TestBuildSystemPrompt_ToolNotes(t *testing.T) {
 	got := buildSystemPrompt("", "/tmp/x", nil, model.ToolPolicy{},
-		[]string{"github: command \"npx\" not found in PATH"})
+		[]string{"github: command \"npx\" not found in PATH"}, nil)
 	if !strings.Contains(got, "<unavailable>") {
 		t.Fatalf("expected an unavailable section, got:\n%s", got)
 	}
@@ -129,7 +129,7 @@ func TestBuildSystemPrompt_ToolNotes(t *testing.T) {
 		t.Fatalf("the note must reach the prompt, got:\n%s", got)
 	}
 
-	clean := buildSystemPrompt("", "/tmp/x", nil, model.ToolPolicy{}, nil)
+	clean := buildSystemPrompt("", "/tmp/x", nil, model.ToolPolicy{}, nil, nil)
 	if strings.Contains(clean, "<unavailable>") {
 		t.Fatalf("an empty notes list must not leave an empty section, got:\n%s", clean)
 	}
@@ -140,7 +140,7 @@ func TestBuildSystemPrompt_ToolNotes(t *testing.T) {
 func TestBuildSystemPrompt_MCPRule(t *testing.T) {
 	withMCP := buildSystemPrompt("", "/tmp/x", []tools.Tool{
 		&fakeExtraTool{name: "mcp__demo__echo"},
-	}, model.ToolPolicy{}, nil)
+	}, model.ToolPolicy{}, nil, nil)
 	if !strings.Contains(withMCP, "external MCP server") {
 		t.Fatalf("expected the MCP boundary rule, got:\n%s", withMCP)
 	}
@@ -150,7 +150,7 @@ func TestBuildSystemPrompt_MCPRule(t *testing.T) {
 
 	without := buildSystemPrompt("", "/tmp/x", []tools.Tool{
 		&fakeExtraTool{name: "read"},
-	}, model.ToolPolicy{}, nil)
+	}, model.ToolPolicy{}, nil, nil)
 	if strings.Contains(without, "external MCP server") {
 		t.Fatalf("the MCP rule must not appear without MCP tools, got:\n%s", without)
 	}

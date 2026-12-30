@@ -20,6 +20,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/agentcore"
 	"clawbench/internal/ai"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
@@ -2410,6 +2411,7 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
+	agentcore.ForgetDeferredSession(sessionID)
 	return nil
 }
 
@@ -2501,6 +2503,7 @@ func DeleteSession(projectPath, sessionID string) error {
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
+	agentcore.ForgetDeferredSession(sessionID)
 	return nil
 }
 
@@ -4147,6 +4150,7 @@ func HardDeleteSession(sessionID string) error {
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
+	agentcore.ForgetDeferredSession(sessionID)
 	return nil
 }
 

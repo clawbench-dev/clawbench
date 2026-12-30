@@ -60,11 +60,11 @@ func TestDeferredToolsAreListedButNotDeclared(t *testing.T) {
 	if !contains(names, toolSearchName) {
 		t.Fatalf("tool_search must be declared when deferred tools exist, got %v", names)
 	}
-	if !strings.Contains(req.System, "- mcp__todo__update_todo: an MCP tool") {
-		t.Fatalf("the deferred tool must still be listed in the prompt, got:\n%s", req.System)
+	if !strings.Contains(req.System, "- mcp__todo__update_todo: an MCP tool (call tool_search to load its parameters)") {
+		t.Fatalf("an unloaded deferred tool must be listed with the search hint, got:\n%s", req.System)
 	}
-	if !strings.Contains(req.System, "tool_search") {
-		t.Fatalf("the prompt must point at tool_search, got:\n%s", req.System)
+	if !strings.Contains(req.System, "<rules>") || !strings.Contains(req.System, "call tool_search with a keyword") {
+		t.Fatalf("the rules section must point at tool_search, got:\n%s", req.System)
 	}
 }
 
@@ -255,5 +255,91 @@ func TestUnloadedDeferredToolCallIsRefused(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the refusal must tell the model to call tool_search first, got %+v", second.Messages)
+	}
+}
+
+// TestMatchDeferredToolsScoresAndCaps pins the documented rule: name hits beat
+// description hits, ties break on the name, and the result is capped.
+func TestMatchDeferredToolsScoresAndCaps(t *testing.T) {
+	cands := make([]tools.Tool, 0, 20)
+	for i := 0; i < 15; i++ {
+		cands = append(cands, &fakeDeferredTool{name: "mcp__todo__tool" + string(rune('a'+i))})
+	}
+	// A description-only hit: its name has nothing to do with "todo", but the
+	// description does.
+	cands = append(cands, &fakeDeferredTool{name: "mcp__kb__search"})
+	// fakeDeferredTool's Spec description says "updates a todo item", so the
+	// kb tool matches "todo" on description only (score 1).
+
+	got := matchDeferredTools(cands, "todo", 12)
+	if len(got) != 12 {
+		t.Fatalf("expected the result to be capped at 12, got %d", len(got))
+	}
+	for _, tl := range got {
+		if tl.Name() == "mcp__kb__search" {
+			t.Fatalf("a description-only hit must not outrank name hits, got %v", got)
+		}
+	}
+	// Name matches are sorted by name among equal scores.
+	if got[0].Name() != "mcp__todo__toola" || got[1].Name() != "mcp__todo__toolb" {
+		t.Fatalf("ties must break on the name, got %s, %s", got[0].Name(), got[1].Name())
+	}
+}
+
+// TestLoadedDeferredToolLosesTheSearchHint pins the prompt side: once a tool
+// is loaded, its <tools> line must not tell the model to search for it again.
+func TestLoadedDeferredToolLosesTheSearchHint(t *testing.T) {
+	store := NewDeferredStore()
+	store.MarkDeferredLoaded("sess-x", "mcp__todo__update_todo")
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{textRound("ok")}}
+	collect(t, Run(context.Background(), Spec{
+		Client:             client,
+		Prompt:             "hi",
+		WorkDir:            t.TempDir(),
+		ClawbenchSessionID: "sess-x",
+		DeferredMemory:     store,
+		ExtraTools:         []tools.Tool{&fakeDeferredTool{name: "mcp__todo__update_todo"}},
+	}))
+	sys := client.request(0).System
+	if !strings.Contains(sys, "- mcp__todo__update_todo: an MCP tool\n") {
+		t.Fatalf("a loaded tool must be listed without the search hint, got:\n%s", sys)
+	}
+	if strings.Contains(sys, "mcp__todo__update_todo: an MCP tool (call tool_search") {
+		t.Fatalf("a loaded tool must not carry the search hint, got:\n%s", sys)
+	}
+}
+
+// TestDeferredLoadUpdatesMeasuredTokens pins the size gate: after a search adds
+// declarations, the provider's measurement anchor must grow by the delta so
+// the compaction gate sees the bigger prompt.
+func TestDeferredLoadUpdatesMeasuredTokens(t *testing.T) {
+	r := &runner{
+		toolList:       []tools.Tool{&fakeDeferredTool{name: "mcp__todo__update_todo"}},
+		loadedDeferred: map[string]bool{},
+		measured:       1000,
+		measuredAt:     0,
+	}
+	r.toolSpecsTokens = 0
+	r.measured = 1000
+	r.markDeferredLoaded("mcp__todo__update_todo")
+	r.refreshToolSpecsTokens()
+	if r.toolSpecsTokens == 0 {
+		t.Fatalf("loading a tool must add its declaration cost")
+	}
+	if r.measured != 1000+r.toolSpecsTokens {
+		t.Fatalf("measured must grow by the declaration delta, got %d (delta %d)", r.measured, r.toolSpecsTokens)
+	}
+}
+
+// TestDeferredStoreForget pins the session cleanup hook.
+func TestDeferredStoreForget(t *testing.T) {
+	s := NewDeferredStore()
+	s.MarkDeferredLoaded("a", "mcp__x__y")
+	if len(s.LoadedDeferred("a")) != 1 {
+		t.Fatalf("expected one loaded tool")
+	}
+	s.Forget("a")
+	if len(s.LoadedDeferred("a")) != 0 {
+		t.Fatalf("Forget must drop the session's record")
 	}
 }

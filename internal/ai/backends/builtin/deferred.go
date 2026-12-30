@@ -10,5 +10,7 @@ import "clawbench/internal/agentcore"
 // provider refuses a call to a tool that is not declared in the current
 // request. Without this the model would search for the same tool again on every
 // turn of the same conversation. Memory only — a restart starts empty, which
-// just means the model searches once more.
-var activeDeferred = agentcore.NewDeferredStore()
+// just means the model searches once more. The service layer clears a
+// conversation's entry when its session is archived or deleted
+// (agentcore.ForgetDeferredSession).
+var activeDeferred = agentcore.DefaultDeferredStore
