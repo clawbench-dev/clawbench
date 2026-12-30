@@ -30,11 +30,12 @@
       <MoreHorizontal :size="16" />
     </button>
 
-    <!-- Mounted only when there is something to show: PopupMenu teleports to
-         <body>, and an always-present teleport breaks tests (and any host) that
-         reset the body between mounts. -->
+    <!-- Mounted only while open: PopupMenu teleports to <body>, and an
+         always-present teleport breaks tests (and any host) that reset the body
+         between mounts. The "more" button itself stays; the menu mounts on the
+         click that opens it (PopupMenu positions itself when mounted open). -->
     <PopupMenu
-      v-if="mode === 'menu' && (alwaysMore || hiddenItems.length > 0)"
+      v-if="mode === 'menu' && menuOpen"
       v-model:show="menuOpen"
       :target-element="moreBtnRef"
       :menu-items-count="menuItemCount"
