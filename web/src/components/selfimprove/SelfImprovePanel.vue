@@ -1564,7 +1564,9 @@ onBeforeUnmount(stopTicker)
 }
 
 .si-skeleton {
-  padding: var(--space-2);
+  /* 真实卡片（.si-card__head）左右内边距 --space-4（8dp），外层的横向留白
+     不能叠加，否则骨架比真实内容多缩进 4dp。 */
+  padding: var(--space-2) 0;
 }
 
 /* ── Banners ─────────────────────────────────────────────── */

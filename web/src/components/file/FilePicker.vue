@@ -497,6 +497,10 @@ onBeforeUnmount(() => search.cancelSearch())
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* 骨架行对齐真实行（.fp-row 左右内边距 14dp），骨架默认只有 8dp。 */
+.fp-list > .panel-skeleton {
+  --panel-skeleton-inset: calc(14 * var(--dp));
+}
 .fp-row {
   display: flex;
   align-items: center;
