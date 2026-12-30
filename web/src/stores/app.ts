@@ -1,9 +1,10 @@
 // Global application state (singleton reactive store)
 import { reactive } from 'vue'
 import { apiGet, apiPost } from '@/utils/api'
+import { clearPreferredEncoding, getPreferredEncoding, setPreferredEncoding, setEncodingProjectRoot } from '@/utils/fileEncoding'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { appLog } from '@/utils/appLog'
-import { baseName, dirName, isAbsolutePath } from '@/utils/path.ts'
+import { baseName, dirName, isAbsolutePath, joinPath } from '@/utils/path.ts'
 import { resolveDirRequest } from '@/utils/dirPath.ts'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast'
@@ -142,6 +143,13 @@ interface CurrentFile {
     specJson?: string
     linkTarget?: string
     isSymlink?: boolean
+    /** Charset the server decoded the content with (e.g. "UTF-8", "GBK"). */
+    encoding?: string
+    /** The encoding that was requested for this read ("auto" when detected). */
+    requestedEncoding?: string
+    /** The file was opened via "Open as text" (forceText=1); keep sending it
+     *  when the encoding is switched so the binary placeholder does not return. */
+    forcedText?: boolean
 }
 
 interface AppState {
@@ -290,6 +298,7 @@ async function loadProject(): Promise<void> {
         state.projectName = baseName(data.path)
         state.homeDir = data.homeDir || ''
         localStorage.setItem('currentProjectPath', data.path)
+        setEncodingProjectRoot(state.projectRoot)
     } catch (error) {
         appLog.e(TAG, '[loadProject] failed:', error)
     }
@@ -312,6 +321,7 @@ async function setProject(path: string): Promise<string> {
     if (data.homeDir) state.homeDir = data.homeDir
     if (data.roots?.length) state.rootPaths = data.roots
     applyServerLimits(data)
+    setEncodingProjectRoot(state.projectRoot)
     return data.path || path
 }
 
@@ -349,6 +359,7 @@ function resetProjectState(): void {
     state.projectName = ''
     state.rootPaths = []
     state.homeDir = ''
+    setEncodingProjectRoot('')
     // Media versions are keyed by PROJECT-RELATIVE path, so they belong to the
     // project being left behind — `assets/logo.png` in the new project must not
     // inherit the old project's version, and the old project's paths must stop
@@ -547,18 +558,26 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
         // Project-internal relative paths continue to use URL path encoding.
         if (!noLoading) state.fileLoading = true
         const isAbsPath = isAbsolutePath(path)
+        // The text encoding the user picked for this file (per-path, see
+        // utils/fileEncoding). "auto" is the default and sends nothing.
+        const encoding = getPreferredEncoding(path)
+        const encodingParam = encoding && encoding !== 'auto' ? `encoding=${encodeURIComponent(encoding)}` : ''
         let url: string
         if (isAbsPath) {
-            url = forceText
-                ? `/api/fs/file?target=${encodeURIComponent(path)}&forceText=1`
-                : `/api/fs/file?target=${encodeURIComponent(path)}`
+            url = `/api/fs/file?target=${encodeURIComponent(path)}`
         } else {
             // Strip leading slash to prevent double-slash URLs (/api/fs/file//path)
             // which Go's ServeMux decodes from %2F, causing InvalidFilePath errors.
             const cleanPath = path.replace(/^\/+/, '')
-            url = forceText
-                ? `/api/fs/file/${encodeURIComponent(cleanPath)}?forceText=1`
-                : `/api/fs/file/${encodeURIComponent(cleanPath)}`
+            url = `/api/fs/file/${encodeURIComponent(cleanPath)}`
+        }
+        const params: string[] = []
+        if (forceText) params.push('forceText=1')
+        if (encodingParam) params.push(encodingParam)
+        if (params.length) {
+            // The absolute-path URL already carries `?target=...`.
+            const sep = url.includes('?') ? '&' : '?'
+            url += `${sep}${params.join('&')}`
         }
         const resp = await fetch(url)
         if (!resp.ok) {
@@ -580,7 +599,9 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
         if (forceText) {
             data.isBinary = false
             data.tooLarge = false
+            data.forcedText = true
         }
+        data.requestedEncoding = encoding
         // Detect HTML files for preview mode
         const htmlExts = ['.html', '.htm', '.xhtml']
         if (htmlExts.some(ext => lower.endsWith(ext))) {
@@ -631,12 +652,16 @@ async function deleteFile(filePath: string): Promise<void> {
     if (!confirmed) {
         return
     }
+    let deleted = false
     try {
         await apiPost('/api/file/delete', { path: filePath })
+        deleted = true
     } catch (err: unknown) {
         // File not found = already deleted (e.g. concurrent delete), treat as success
         const msgKey = (err as Error & { msgKey?: string })?.msgKey
-        if (msgKey !== 'FileNotFoundShort') {
+        if (msgKey === 'FileNotFoundShort') {
+            deleted = true
+        } else {
             appLog.e(TAG, '[deleteFile] API error:', err)
             useToast().show(gt('file.toast.deleteFailed'), { type: 'error', icon: 'warning' })
         }
@@ -644,6 +669,7 @@ async function deleteFile(filePath: string): Promise<void> {
     if (state.currentFile?.path === filePath) {
         closeCurrentFile(filePath)
     }
+    if (deleted) clearPreferredEncoding(filePath)
     await Promise.all([loadFiles(state.currentDir, false, 0, true), loadGitBranch()])
 }
 
@@ -716,6 +742,15 @@ async function deleteFiles(paths: string[]): Promise<void> {
         appLog.e(TAG, '[deleteFiles] some deletes failed:', realFailures.map(r => (r as PromiseRejectedResult).reason))
         useToast().show(gt('file.toast.deleteFailed'), { type: 'error', icon: 'warning' })
     }
+    // Only paths that really went away lose their remembered encoding.
+    const failed = new Set<string>()
+    results.forEach((r, i) => {
+        if (r.status !== 'fulfilled') {
+            const msgKey = ((r as PromiseRejectedResult).reason as Error & { msgKey?: string })?.msgKey
+            if (msgKey !== 'FileNotFoundShort') failed.add(paths[i])
+        }
+    })
+    for (const p of paths) if (!failed.has(p)) clearPreferredEncoding(p)
     if (state.currentFile && paths.includes(state.currentFile.path)) {
         closeCurrentFile()
     }
@@ -735,6 +770,13 @@ async function renameFile(path: string, newName: string): Promise<void> {
             throw err
         }
     }
+    // The remembered text encoding is keyed by path — carry it over to the
+    // new name so a renamed GBK file stays GBK.
+    const remembered = getPreferredEncoding(path)
+    if (remembered !== 'auto') {
+        setPreferredEncoding(joinPath(dirName(path), newName), remembered)
+    }
+    clearPreferredEncoding(path)
     // If the renamed file is currently being viewed, re-select it at the new path
     if (state.currentFile?.path === path) {
         const dir = dirName(path)

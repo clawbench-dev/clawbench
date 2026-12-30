@@ -130,6 +130,11 @@ type FileContent struct {
 	SpecJSON   string `json:"specJson,omitempty"`
 	LinkTarget string `json:"linkTarget,omitempty"`
 	IsSymlink  bool   `json:"isSymlink,omitempty"`
+	// Encoding is the canonical text encoding the content was decoded with
+	// (e.g. "UTF-8", "GBK"). Empty for binary/raw responses where no decoding
+	// happened. Present so the client can show what it is looking at and write
+	// edits back in the same encoding.
+	Encoding string `json:"encoding,omitempty"`
 
 	// TooLarge marks a metadata-only response: the file exceeds the inline cap
 	// so Content is empty and the caller must fall back to a raw/download

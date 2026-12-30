@@ -116,7 +116,9 @@ const detailItems = computed(() => {
     items.push({ label: t('file.details.lineCount'), value: lineCount.value })
     items.push({ label: t('file.details.charCount'), value: charCount.value })
   }
-  items.push({ label: t('file.details.encoding'), value: 'UTF-8' })
+  // Show what the file was actually decoded with; binary/media responses
+  // carry no encoding, so report a dash instead of claiming UTF-8.
+  items.push({ label: t('file.details.encoding'), value: props.file.encoding || '—' })
   return items
 })
 </script>

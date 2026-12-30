@@ -6498,6 +6498,15 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: encoding
+          in: query
+          description: |
+            文本编码。省略或 `auto` 表示由服务端探测（BOM → 合法 UTF-8 → 自动识别 → GB18030 兜底）；
+            也可指定 UTF-8 / GBK / GB18030 / Big5 / UTF-16LE / UTF-16BE / Shift_JIS / EUC-KR / EUC-JP /
+            ISO-8859-1 等。不认识的编码名一律 400 `InvalidEncoding`（与文件类型无关）。
+            响应里的 `encoding` 是本次实际使用的编码。
+          schema:
+            type: string
       responses:
         "200":
           description: |
@@ -6545,6 +6554,9 @@ paths:
                   windowTruncated:
                     type: boolean
                     description: 是否因窗口字节上限被截断（如存在超长行）。
+                  encoding:
+                    type: string
+                    description: 本次内容解码所用的规范编码名（如 `UTF-8`、`GBK`）；二进制响应不带。
         "400":
           $ref: "#/components/responses/Error"
         "403":
@@ -6643,6 +6655,13 @@ paths:
                   type: string
                 content:
                   type: string
+                encoding:
+                  type: string
+                  description: |
+                    content 是 UTF-8 文本，写入前按此编码编码回字节（用于在编辑器里保存
+                    非 UTF-8 文件时保持原编码）。省略或 `UTF-8` 直接写 UTF-8。
+                    不认识的编码 400 `InvalidEncoding`；文本含该编码无法表示的字符
+                    400 `EncodingEncodeFailed`（文件不会被改动）。
       responses:
         "200":
           description: 结果
@@ -6845,6 +6864,11 @@ paths:
           description: 为 1 时强制以附件下载
           schema:
             type: string
+        - name: encoding
+          in: query
+          description: 文本编码（省略或 `auto` 自动探测），同 `GET /api/fs/file`；不认识的编码 400 `InvalidEncoding`
+          schema:
+            type: string
       responses:
         "200":
           description: 条目文本预览（JSON）或原始字节
@@ -6867,6 +6891,9 @@ paths:
                     type: boolean
                   truncated:
                     type: boolean
+                  encoding:
+                    type: string
+                    description: 本次内容解码所用的规范编码名（二进制响应不带）
             application/octet-stream:
               schema:
                 type: string

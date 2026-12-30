@@ -138,6 +138,8 @@ InvalidAppID: 无效的应用 ID
 MissingCapability: 缺少能力名
 InvalidJSON: JSON 格式无效
 InvalidLineRange: 无效的行范围
+InvalidEncoding: 不支持的编码
+EncodingEncodeFailed: 文本含有当前编码无法表示的字符，请改用 UTF-8 保存
 InvalidURLAttachment: URL 附件必须是 http(s) 地址
 EmptyItemAttachment: 应用条目里没有内容（标题、正文、图片都是空的）
 FileTooLargeOrInvalid: 文件过大或格式无效

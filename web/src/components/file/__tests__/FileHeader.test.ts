@@ -315,6 +315,24 @@ describe('FileHeader', () => {
     expect(getMenuOpen(wrapper)).toBe(false)
   })
 
+  it('shows the encoding picker for text files and emits setEncoding', async () => {
+    const wrapper = mountHeader({
+      file: { name: 'main.ts', path: '/tmp/main.ts', content: 'code', encoding: 'GBK' },
+      detectedEncoding: 'GBK',
+    })
+    const picker = wrapper.findComponent({ name: 'FileEncodingSelect' })
+    expect(picker.exists()).toBe(true)
+    expect(picker.props('detectedEncoding')).toBe('GBK')
+    picker.vm.$emit('change', 'GB18030')
+    await nextTick()
+    expect(wrapper.emitted('setEncoding')?.[0]?.[0]).toBe('GB18030')
+  })
+
+  it('hides the encoding picker for media files', () => {
+    const wrapper = mountHeader({ file: { name: 'photo.png', path: '/tmp/photo.png', content: null } })
+    expect(wrapper.findComponent({ name: 'FileEncodingSelect' }).exists()).toBe(false)
+  })
+
   it('renders header actions with file-header-btn class', () => {
     const wrapper = mountHeader()
     const btns = wrapper.findAll('.file-header-btn')

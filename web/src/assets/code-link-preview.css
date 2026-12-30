@@ -501,6 +501,18 @@ body.code-preview-resizing * {
   flex-shrink: 0;
 }
 
+/* The icon bar inside the row takes the remaining width; the encoding picker
+   (a text control, so it lives beside the bar, not inside it — ActionBar's
+   button box would squash it) hugs the trailing edge. */
+.code-preview-meta-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.code-preview-meta-encoding {
+  flex-shrink: 0;
+}
+
 .code-preview-meta:active {
   cursor: grabbing;
 }

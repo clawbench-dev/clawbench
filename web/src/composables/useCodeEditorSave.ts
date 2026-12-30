@@ -31,12 +31,21 @@ export function useCodeEditorSave() {
     async function writeFile(path: string, content: string): Promise<boolean> {
         saving.value = true
         try {
+            // Write back in the file's original charset: the content is UTF-8
+            // text decoded from whatever the file was, so saving without this
+            // would silently convert a GBK file to UTF-8.
+            const encoding = store.state.currentFile?.path === path
+                ? (store.state.currentFile?.encoding || '')
+                : ''
             const resp = await fetch('/api/file/write', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ path, content }),
+                body: JSON.stringify({ path, content, ...(encoding ? { encoding } : {}) }),
             })
-            if (!resp.ok) throw new Error('write failed')
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => null) as { error?: string } | null
+                throw new Error(err?.error || 'write failed')
+            }
             // Update the in-memory content in place — no re-fetch needed. The
             // text just written IS the on-disk state, so reloading would only
             // add a network round-trip and scroll flash with no benefit.
@@ -46,8 +55,13 @@ export function useCodeEditorSave() {
             markFileSaved(path)
             show(t('file.editor.saved'), { icon: 'success', type: 'success', duration: 2000 })
             return true
-        } catch {
-            show(t('file.editor.saveFailed'), { icon: 'error', type: 'error', duration: 2000 })
+        } catch (err: unknown) {
+            // Prefer the server's reason (e.g. "characters the encoding cannot
+            // represent") over the generic failure toast when it gave one.
+            const msg = err instanceof Error && err.message && err.message !== 'write failed'
+                ? err.message
+                : t('file.editor.saveFailed')
+            show(msg, { icon: 'error', type: 'error', duration: 3000 })
             return false
         } finally {
             saving.value = false

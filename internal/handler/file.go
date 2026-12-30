@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"clawbench/internal/filex"
 	"clawbench/internal/gitignore"
@@ -476,6 +477,15 @@ func GetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The optional text encoding (?encoding=auto|utf-8|gbk|...). Validated up
+	// front for the same reason as the line range: an unknown label is a 400
+	// for every file, never a silent fallback. "" / "auto" mean "detect".
+	encodingName, encodingOK := filex.ResolveEncoding(r.URL.Query().Get("encoding"))
+	if !encodingOK {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidEncoding")
+		return
+	}
+
 	// A line window is streamed line by line and never holds the file in
 	// memory, so the whole-file size ceiling must not apply to it — that was
 	// what made the preview pane refuse large files it could perfectly well
@@ -488,7 +498,7 @@ func GetFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if m.virtualArchive != "" {
-		writeArchiveVirtualFileResponse(w, r, m)
+		writeArchiveVirtualFileResponse(w, r, m, encodingName)
 		return
 	}
 
@@ -523,11 +533,11 @@ func GetFile(w http.ResponseWriter, r *http.Request) {
 	// existing on a large file. forceText still ignores the window (its whole
 	// point is the sanitized whole-document response).
 	if hasWindow && !forceText {
-		writeLineWindowResponse(w, m, winStart, winEnd)
+		writeLineWindowResponse(w, m, winStart, winEnd, encodingName)
 		return
 	}
 
-	writeWholeFileResponse(w, m, isText)
+	writeWholeFileResponse(w, m, isText, forceText, encodingName)
 }
 
 // resolveGetFileTarget resolves and validates the file a GetFile request refers
@@ -576,32 +586,59 @@ func resolveGetFileTarget(w http.ResponseWriter, r *http.Request, enforceSizeLim
 
 // writeWholeFileResponse reads the file in full and answers with its content,
 // sanitizing non-text files (forceText, or a non-text extension that sniffed as
-// text) and converting an OpenAPI YAML spec to JSON for ReDoc.
-func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText bool) {
+// text), decoding the bytes to UTF-8 text, and converting an OpenAPI YAML spec
+// to JSON for ReDoc.
+//
+// encodingName is the canonical label from ResolveEncoding ("" = detect).
+func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText, forceText bool, encodingName string) {
 	content, err := os.ReadFile(m.absPath)
 	if err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("cannot read file")))
 		return
 	}
 
-	// Sanitize content for non-text files when forceText is used,
-	// or when the file passed binary sniffing (non-text ext but actually text).
+	// A binary forced to text has no meaningful charset to guess — decoding it
+	// as GB18030 would turn arbitrary bytes into plausible-looking Chinese, so
+	// that path only honours an explicit choice and otherwise reads as UTF-8
+	// (invalid bytes become U+FFFD).
+	requested := encodingName
+	if forceText && requested == "" {
+		requested = "UTF-8"
+	}
+
+	// Sanitize content for non-text files when forceText is used, or when the
+	// file passed binary sniffing (non-text ext but actually text). Sanitize
+	// runs on RAW bytes (binary printable-filter); for a sniffed-text file the
+	// byte-level truncation would cut a GBK character in half, so truncation
+	// happens on the DECODED text instead.
 	var truncated bool
-	if !isText {
+	if !isText && (forceText || hasBinaryContent(content)) {
 		content, truncated = sanitizeTextContent(content)
 	}
 
-	subtype := model.DetectSubtype(m.info.Name(), string(content))
+	text, usedEncoding, decErr := filex.DecodeText(content, requested)
+	if decErr != nil {
+		model.WriteError(w, model.Internal(fmt.Errorf("cannot decode file")))
+		return
+	}
+	if !isText && !forceText && !hasBinaryContent(content) {
+		if len(text) > filex.MaxForceTextSize {
+			text = truncateTextBytes(text, filex.MaxForceTextSize)
+			truncated = true
+		}
+	}
+
+	subtype := model.DetectSubtype(m.info.Name(), text)
 	var specJSON string
 	if subtype == model.SubtypeOpenAPI && isYAMLSpec(m.info.Name()) {
-		specJSON = model.ConvertSpecToJSON(string(content))
+		specJSON = model.ConvertSpecToJSON(text)
 	}
 
 	respPath := responsePath(m.absPath, m.projectPath, m.isExternal)
 	linkTarget, isSymlink := resolveLinkTarget(m.absPath, m.projectPath, m.isExternal)
 
 	writeJSON(w, http.StatusOK, FileContent{
-		Content:    string(content),
+		Content:    text,
 		Name:       m.info.Name(),
 		Path:       respPath,
 		Supported:  model.IsSupportedFile(m.info.Name()),
@@ -611,7 +648,21 @@ func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText bo
 		SpecJSON:   specJSON,
 		LinkTarget: linkTarget,
 		IsSymlink:  isSymlink,
+		Encoding:   usedEncoding,
 	})
+}
+
+// truncateTextBytes cuts decoded UTF-8 text to at most max bytes without
+// splitting a character (the decoded equivalent of TruncateAtUTF8Boundary).
+func truncateTextBytes(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 // isYAMLSpec reports whether name is a YAML document, which is the only OpenAPI
@@ -651,8 +702,8 @@ func writeBinaryFileResponse(w http.ResponseWriter, m fileResponseMeta) {
 
 // writeLineWindowResponse answers a line-window request for the quick-preview
 // pane, streaming only the requested lines instead of the whole file.
-func writeLineWindowResponse(w http.ResponseWriter, m fileResponseMeta, winStart, winEnd int) {
-	win, readErr := readFileLineWindow(m.absPath, winStart, winEnd)
+func writeLineWindowResponse(w http.ResponseWriter, m fileResponseMeta, winStart, winEnd int, encodingName string) {
+	win, readErr := readFileLineWindow(m.absPath, winStart, winEnd, encodingName)
 	if readErr != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("cannot read file")))
 		return
@@ -684,6 +735,7 @@ func writeLineWindowResponse(w http.ResponseWriter, m fileResponseMeta, winStart
 		WindowStart:     win.Start,
 		WindowEnd:       win.End,
 		WindowTruncated: win.Truncated,
+		Encoding:        win.Encoding,
 	})
 }
 
@@ -1590,6 +1642,8 @@ type lineWindow struct {
 	Start, End int
 	// Truncated reports that the byte cap cut the window short.
 	Truncated bool
+	// Encoding is the canonical charset the bytes were decoded with.
+	Encoding string
 }
 
 // readFileLineWindow streams absPath and returns the lines [startLine, endLine]
@@ -1602,7 +1656,7 @@ type lineWindow struct {
 // separator, a bare "\r" or "\n" each count as one, and a file ending in a
 // separator has a trailing empty line (so "a\n" is 2 lines). An empty file has 0
 // lines, matching sliceCodeForPreview's empty-content special case.
-func readFileLineWindow(absPath string, startLine, endLine int) (lineWindow, error) {
+func readFileLineWindow(absPath string, startLine, endLine int, encodingName string) (lineWindow, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
 		return lineWindow{}, err
@@ -1614,11 +1668,38 @@ func readFileLineWindow(absPath string, startLine, endLine int) (lineWindow, err
 		return lineWindow{}, err
 	}
 	if info.Size() == 0 {
-		return lineWindow{}, nil
+		// An empty file is UTF-8 by definition; report it the same way the
+		// whole-file path does so both paths agree on `encoding`.
+		enc := encodingName
+		if enc == "" {
+			enc = "UTF-8"
+		}
+		return lineWindow{Encoding: enc}, nil
+	}
+
+	// Auto-detect from the file head, then rewind: the decoder must read the
+	// whole stream from byte 0. Detection only looks at a bounded prefix, so a
+	// huge file is never loaded to guess its encoding.
+	usedEncoding := encodingName
+	explicit := usedEncoding != ""
+	if !explicit {
+		head := make([]byte, filex.EncodingSniffSize)
+		n, readErr := io.ReadFull(f, head)
+		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+			return lineWindow{}, readErr
+		}
+		usedEncoding = filex.DetectEncoding(head[:n])
+		if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+			return lineWindow{}, seekErr
+		}
+	}
+	decoded, decErr := filex.NewDecodingReader(f, usedEncoding, explicit)
+	if decErr != nil {
+		return lineWindow{}, decErr
 	}
 
 	w := &lineWindowCollector{startLine: startLine, endLine: endLine}
-	if err := w.scan(f); err != nil {
+	if err := w.scan(decoded); err != nil {
 		return lineWindow{}, err
 	}
 
@@ -1633,6 +1714,7 @@ func readFileLineWindow(absPath string, startLine, endLine int) (lineWindow, err
 		Start:      startLine,
 		End:        startLine - 1,
 		Truncated:  w.truncated,
+		Encoding:   usedEncoding,
 	}
 	if len(w.lines) > 0 {
 		win.End = startLine + len(w.lines) - 1

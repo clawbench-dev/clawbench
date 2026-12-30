@@ -7,13 +7,13 @@
        `.code-preview-sheet-row2` + a bottom pill-button footer while the other
        two rendered this row, so the same preview had two different toolbars.
        Keep the surfaces on this markup: any divergence here is the bug. -->
-  <ActionBar
-    class="code-preview-meta"
-    mode="scroll"
-    size="bar"
-    @pointerdown="onRowPointerDown"
-    v-tip
-  >
+  <div class="code-preview-meta" @pointerdown="onRowPointerDown">
+    <ActionBar
+      class="code-preview-meta-bar"
+      mode="scroll"
+      size="bar"
+      v-tip
+    >
     <!-- The line/size summary is a fixed item: ActionBar pins it to its natural
          width while measuring, so "does it fit" is answered about the tools. -->
     <div class="code-preview-meta-info">
@@ -89,7 +89,6 @@
     >
       <RefreshCw :size="12" />
     </button>
-
     <span class="code-preview-actions-divider" />
 
     <!-- Actions: Quote, Copy Code (code view). Then the contiguous file
@@ -161,7 +160,22 @@
     >
       <Maximize2 :size="12" />
     </button>
-  </ActionBar>
+    </ActionBar>
+    <!-- Encoding: a TEXT control, so it sits beside the icon bar, not inside it
+         (ActionBar's button box would squash it to a 24dp square — see the
+         design guide). Same gate as the other text tools. The face shows the
+         detected charset while on Auto, so the user can see what is on screen
+         without opening the menu. -->
+    <FileEncodingSelect
+      v-if="showTextTools && !isRenderedView"
+      compact
+      class="code-preview-meta-encoding"
+      :encoding="encoding"
+      :detected-encoding="detectedEncoding"
+      @pointerdown.stop
+      @change="onEncodingChange"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -170,7 +184,9 @@ import { useI18n } from 'vue-i18n'
 import { ExternalLink, Eye, Folder, Hash, Link, Maximize2, MessageSquare, RefreshCw, ScanSearch, Search, TextWrap } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
+import FileEncodingSelect from '@/components/file/FileEncodingSelect.vue'
 import { useToast } from '@/composables/useToast'
+import { ENCODING_AUTO } from '@/utils/fileEncoding'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -195,6 +211,10 @@ const props = withDefaults(defineProps<{
   showLineNumbers?: boolean
   copied?: boolean
   isPathCopied?: boolean
+  /** The encoding to request: "auto" or a canonical label. */
+  encoding?: string
+  /** The charset the server actually used ("" when unknown/binary). */
+  detectedEncoding?: string
   /** Row pointerdown. Floating passes its drag starter; docked/sheet pass a
    *  no-op (their row is not a drag handle). */
   onRowPointerDown?: (e: PointerEvent) => void
@@ -215,6 +235,8 @@ const props = withDefaults(defineProps<{
   showLineNumbers: true,
   copied: false,
   isPathCopied: false,
+  encoding: ENCODING_AUTO,
+  detectedEncoding: '',
   onRowPointerDown: () => {},
 })
 
@@ -224,6 +246,7 @@ const emit = defineEmits<{
   (e: 'toggle-search'): void
   (e: 'toggle-word-wrap'): void
   (e: 'toggle-line-numbers'): void
+  (e: 'set-encoding', encoding: string): void
   (e: 'refresh'): void
   (e: 'quote'): void
   (e: 'copy'): void
@@ -268,6 +291,10 @@ function onToggleRenderView(): void {
 function onToggleInspect(): void {
   reportToggle('file.toggleNames.inspectElement', !props.isInspecting)
   emit('toggle-inspect')
+}
+
+function onEncodingChange(encoding: string): void {
+  emit('set-encoding', encoding)
 }
 
 /** The search toggle doubles as the F2 focus target (see CodeLinkPreview). */

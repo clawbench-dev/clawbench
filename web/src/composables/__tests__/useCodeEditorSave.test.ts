@@ -6,7 +6,7 @@ const { toastShow, markSaved, markFileSaved, prompt, adoptUntitledPath, storeSta
     markFileSaved: vi.fn(),
     prompt: vi.fn(),
     adoptUntitledPath: vi.fn(),
-    storeState: { currentFile: null as null | { untitled?: boolean; targetDir?: string; path?: string } },
+    storeState: { currentFile: null as null | { untitled?: boolean; targetDir?: string; path?: string; encoding?: string } },
 }))
 
 vi.mock('@/composables/useToast.ts', () => ({
@@ -60,6 +60,42 @@ describe('useCodeEditorSave', () => {
         expect(markSaved).not.toHaveBeenCalled()
         expect(markFileSaved).not.toHaveBeenCalled()
         expect(toastShow).toHaveBeenCalled()
+    })
+
+    it('writes back in the file\'s original encoding', async () => {
+        storeState.currentFile = { path: '/tmp/a.txt', encoding: 'GBK' }
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+        const { saveFile } = useCodeEditorSave()
+        await saveFile('/tmp/a.txt', '中文')
+        expect(globalThis.fetch).toHaveBeenCalledWith('/api/file/write', expect.objectContaining({
+            body: JSON.stringify({ path: '/tmp/a.txt', content: '中文', encoding: 'GBK' }),
+        }))
+    })
+
+    it('sends the encoding for a UTF-8 file too', async () => {
+        storeState.currentFile = { path: '/tmp/a.txt', encoding: 'UTF-8' }
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+        const { saveFile } = useCodeEditorSave()
+        await saveFile('/tmp/a.txt', 'hi')
+        expect(globalThis.fetch).toHaveBeenCalledWith('/api/file/write', expect.objectContaining({
+            body: JSON.stringify({ path: '/tmp/a.txt', content: 'hi', encoding: 'UTF-8' }),
+        }))
+    })
+
+    it('surfaces the server reason when the encoding cannot represent the text', async () => {
+        storeState.currentFile = { path: '/tmp/a.txt', encoding: 'GBK' }
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: false,
+            json: async () => ({ error: '文本含有当前编码无法表示的字符，请改用 UTF-8 保存', msgKey: 'EncodingEncodeFailed' }),
+        }))
+        const { saveFile } = useCodeEditorSave()
+        const ok = await saveFile('/tmp/a.txt', '你好😀')
+        expect(ok).toBe(false)
+        expect(toastShow).toHaveBeenCalledWith(
+            '文本含有当前编码无法表示的字符，请改用 UTF-8 保存',
+            expect.objectContaining({ type: 'error' }),
+        )
+        expect(markSaved).not.toHaveBeenCalled()
     })
 
     // An empty path no longer means "nothing to save" — it means the buffer is a
