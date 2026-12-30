@@ -17,11 +17,18 @@
         <label class="form-label">{{ t('chat.quickSend.itemCommand') }} <span class="required">*</span></label>
         <textarea class="form-input form-textarea" v-model="form.command" :placeholder="t('chat.quickSend.itemCommand')" rows="8" style="min-height: calc(160 * var(--dp))" />
       </div>
-      <CheckboxRow
-        :model-value="form.project_only"
-        :title="t('chat.quickSend.projectOnlyHint')"
-        @update:model-value="(v) => (form.project_only = v)"
-      >{{ t('chat.quickSend.projectOnly') }}</CheckboxRow>
+      <div class="form-group">
+        <label class="form-label">{{ t('chat.quickSend.scopeLabel') }}</label>
+        <div class="scope-row">
+          <ScopeBadge
+            data-role="quick-send-scope-toggle"
+            :scope="form.project_only ? 'project' : 'global'"
+            :hint="form.project_only ? t('chat.quickSend.scopeProjectHint') : t('chat.quickSend.scopeGlobalHint')"
+            interactive
+            @click="form.project_only = !form.project_only"
+          />
+        </div>
+      </div>
       <div v-if="formError" class="form-error">{{ formError }}</div>
     </div>
 
@@ -36,7 +43,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
-import CheckboxRow from '@/components/common/CheckboxRow.vue'
+import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import { useQuickSend, type QuickSendItem } from '@/composables/useQuickSend'
@@ -106,3 +113,7 @@ async function saveItem() {
   }
 }
 </script>
+
+<style scoped>
+.scope-row { display: flex; align-items: center; }
+</style>
