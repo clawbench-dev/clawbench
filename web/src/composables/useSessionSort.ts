@@ -3,9 +3,9 @@
  *
  * Two independent knobs live in the footer's sort menu:
  *   - `sessionSortMode`: 'recent' (last activity) | 'created' | 'manual' (drag order)
- *   - `sessionSortEmptyLast`: push sessions with no messages to the bottom
+ *   - `sessionHideEmpty`: drop sessions with no messages from the list
  *
- * Both are sent to the server as `sort=` / `empty_last=` so the project list
+ * Both are sent to the server as `sort=` / `hide_empty=` so the project list
  * and the global list share one ordering (and pagination stays correct).
  */
 import { computed } from 'vue'
@@ -21,29 +21,29 @@ export function currentSessionSortMode(): SessionSortMode {
   return (SESSION_SORT_MODES as string[]).includes(v) ? (v as SessionSortMode) : 'recent'
 }
 
-export function emptyLastEnabled(): boolean {
-  return localConfig.sessionSortEmptyLast !== false
+export function hideEmptyEnabled(): boolean {
+  return localConfig.sessionHideEmpty === true
 }
 
 export function setSessionSortMode(mode: SessionSortMode): void {
   setLocalConfig('sessionSortMode', mode)
 }
 
-export function setEmptyLast(enabled: boolean): void {
-  setLocalConfig('sessionSortEmptyLast', enabled)
+export function setHideEmpty(enabled: boolean): void {
+  setLocalConfig('sessionHideEmpty', enabled)
 }
 
 /** Reactive sort spec for components and fetch builders. */
 export function useSessionSort() {
   const mode = computed<SessionSortMode>(() => currentSessionSortMode())
-  const emptyLast = computed(() => emptyLastEnabled())
+  const hideEmpty = computed(() => hideEmptyEnabled())
   return {
     mode,
-    emptyLast,
+    hideEmpty,
     /** Query params for the list endpoints. */
     params: computed(() => ({
       sort: mode.value,
-      ...(emptyLast.value ? { empty_last: '1' } : {}),
+      ...(hideEmpty.value ? { hide_empty: '1' } : {}),
     })),
   }
 }

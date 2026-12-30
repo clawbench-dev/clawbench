@@ -281,7 +281,7 @@ type ChatSession struct {
 	WorkflowAgents []GroupMemberPreview `json:"workflowAgents,omitempty"`
 	// IsEmpty is true when the session has no chat_history rows at all (a
 	// freshly created placeholder). Derived at read time, never stored; the
-	// list sorts empty sessions to the bottom when the caller asks for it.
+	// list drops empty sessions when the caller asks for it (hide_empty).
 	IsEmpty bool `json:"isEmpty,omitempty"`
 }
 

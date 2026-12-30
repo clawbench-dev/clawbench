@@ -117,7 +117,6 @@ const pager = usePagedSessionList<CrossProjectSession>({
       params.set('cursor', cursor.cursor)
       params.set('cursor_id', cursor.cursorId)
       if (cursor.cursorPinned !== null) params.set('cursor_pinned', String(cursor.cursorPinned))
-      if (cursor.cursorEmpty !== null) params.set('cursor_empty', String(cursor.cursorEmpty))
       if (cursor.cursorSortOrder !== null) params.set('cursor_sort_order', String(cursor.cursorSortOrder))
     }
     const ac = new AbortController()
@@ -138,7 +137,6 @@ const pager = usePagedSessionList<CrossProjectSession>({
       nextCursor: String(data.nextCursor ?? ''),
       nextCursorId: String(data.nextCursorId ?? ''),
       nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
-      nextCursorEmpty: typeof data.nextCursorEmpty === 'number' ? data.nextCursorEmpty : null,
       nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
     }
   },
@@ -170,7 +168,7 @@ export function scheduleRefresh(): void {
 }
 
 watch(
-  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.emptyLast.value, () => activeTag.value],
+  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.hideEmpty.value, () => activeTag.value],
   () => { refresh() },
 )
 

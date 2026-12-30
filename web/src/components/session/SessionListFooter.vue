@@ -118,16 +118,16 @@
         <button
           type="button"
           class="session-sort-menu-item"
-          :class="{ active: sort.emptyLast.value }"
+          :class="{ active: sort.hideEmpty.value }"
           role="menuitemcheckbox"
-          :aria-checked="sort.emptyLast.value"
-          data-sort-mode="empty-last"
-          @click.stop="toggleEmptyLast"
+          :aria-checked="sort.hideEmpty.value"
+          data-sort-mode="hide-empty"
+          @click.stop="toggleHideEmpty"
         >
           <span class="session-sort-menu-check" aria-hidden="true">
-            <Check v-if="sort.emptyLast.value" :size="14" />
+            <Check v-if="sort.hideEmpty.value" :size="14" />
           </span>
-          <span class="session-sort-menu-text">{{ t('session.sortEmptyLast') }}</span>
+          <span class="session-sort-menu-text">{{ t('session.sortHideEmpty') }}</span>
         </button>
       </div>
     </PopupMenu>
@@ -140,7 +140,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowUpDown, Check, ChevronDown, Filter } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
-import { useSessionSort, setSessionSortMode, setEmptyLast } from '@/composables/useSessionSort'
+import { useSessionSort, setSessionSortMode, setHideEmpty } from '@/composables/useSessionSort'
 import { tagFilterTags, projectTagFilter, globalTagFilter } from '@/composables/useSessionTagFilter'
 import { tagAccent, readableTextOn } from '@/utils/tagColor'
 
@@ -209,8 +209,8 @@ function chooseMode(mode) {
   setSessionSortMode(mode)
 }
 
-function toggleEmptyLast() {
-  setEmptyLast(!sort.emptyLast.value)
+function toggleHideEmpty() {
+  setHideEmpty(!sort.hideEmpty.value)
 }
 </script>
 

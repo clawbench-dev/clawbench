@@ -12,8 +12,8 @@ import (
 	"clawbench/internal/store"
 )
 
-// TestServeSessions_SortParams covers the list API's sort=/empty_last= wiring:
-// the mode picks the ordering, empty_last sinks message-less sessions, and the
+// TestServeSessions_SortParams covers the list API's sort=/hide_empty= wiring:
+// the mode picks the ordering, hide_empty drops message-less sessions, and the
 // response cursor carries every sort key for the next page.
 func TestServeSessions_SortParams(t *testing.T) {
 	env, teardown := setupTestEnv(t)
@@ -56,22 +56,21 @@ func TestServeSessions_SortParams(t *testing.T) {
 	// Default sort is created (newest first): the fresh placeholder leads.
 	ids, raw := list("")
 	assert.Equal(t, []string{placeholder, older}, ids, "default ordering is newest-created first")
-	// Last row of the created page is `older` (has a message) → flag 0.
-	assert.Equal(t, float64(0), raw["nextCursorEmpty"], "cursor carries the empty flag of the last row")
 	assert.Contains(t, raw, "nextCursorSortOrder", "cursor carries the manual sort order")
+	assert.NotContains(t, raw, "nextCursorEmpty", "the empty flag is gone — empty sessions are filtered, not sorted")
 
 	// sort=recent puts the session with a message first.
 	ids, _ = list("&sort=recent")
 	assert.Equal(t, []string{older, placeholder}, ids, "sort=recent orders by last activity")
 
-	// empty_last=1 sinks the placeholder under every mode.
-	for _, q := range []string{"&sort=recent&empty_last=1", "&sort=created&empty_last=1", "&sort=manual&empty_last=1"} {
+	// hide_empty=1 drops the placeholder under every mode.
+	for _, q := range []string{"&sort=recent&hide_empty=1", "&sort=created&hide_empty=1", "&sort=manual&hide_empty=1"} {
 		ids, _ = list(q)
-		assert.Equal(t, []string{older, placeholder}, ids, "empty_last=1 must sink the placeholder (%s)", q)
+		assert.Equal(t, []string{older}, ids, "hide_empty=1 must drop the placeholder (%s)", q)
 	}
 
 	// The global endpoint accepts the same parameters.
-	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=30&sort=recent&empty_last=1", nil)
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=30&sort=recent&hide_empty=1", nil)
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeGlobalSessions, req)
 	assertOK(t, w)
@@ -81,6 +80,6 @@ func TestServeSessions_SortParams(t *testing.T) {
 		} `json:"sessions"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &gpage))
-	require.Len(t, gpage.Sessions, 2)
-	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honors empty_last too")
+	require.Len(t, gpage.Sessions, 1)
+	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honors hide_empty too")
 }

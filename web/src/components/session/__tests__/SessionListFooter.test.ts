@@ -7,7 +7,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 const setLocalConfigMock = vi.hoisted(() => vi.fn())
-const localConfig = vi.hoisted(() => ({ sessionSortMode: 'recent', sessionSortEmptyLast: true }))
+const localConfig = vi.hoisted(() => ({ sessionSortMode: 'recent', sessionHideEmpty: false }))
 vi.mock('@/composables/useSettingsConfig', () => ({
   localConfig,
   setLocalConfig: setLocalConfigMock,
@@ -24,7 +24,7 @@ describe('SessionListFooter', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localConfig.sessionSortMode = 'recent'
-    localConfig.sessionSortEmptyLast = true
+    localConfig.sessionHideEmpty = false
     resetSessionTagFilterForTest()
     document.body.innerHTML = ''
   })
@@ -45,14 +45,14 @@ describe('SessionListFooter', () => {
     wrapper.unmount()
   })
 
-  it('opens the sort menu and lists the three modes plus the empty-last toggle', async () => {
+  it('opens the sort menu and lists the three modes plus the hide-empty toggle', async () => {
     const wrapper = mountFooter()
     await wrapper.find('[data-role="session-sort-btn"]').trigger('click')
     await nextTick()
     const items = document.querySelectorAll('[data-sort-mode]')
     expect(items.length).toBe(4)
     expect(document.querySelector('[data-sort-mode="recent"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(document.querySelector('[data-sort-mode="empty-last"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-sort-mode="hide-empty"]')?.getAttribute('aria-checked')).toBe('false')
     wrapper.unmount()
   })
 
@@ -65,12 +65,12 @@ describe('SessionListFooter', () => {
     wrapper.unmount()
   })
 
-  it('toggles the empty-last switch', async () => {
+  it('toggles the hide-empty switch', async () => {
     const wrapper = mountFooter()
     await wrapper.find('[data-role="session-sort-btn"]').trigger('click')
     await nextTick()
-    ;(document.querySelector('[data-sort-mode="empty-last"]') as HTMLElement).click()
-    expect(setLocalConfigMock).toHaveBeenCalledWith('sessionSortEmptyLast', false)
+    ;(document.querySelector('[data-sort-mode="hide-empty"]') as HTMLElement).click()
+    expect(setLocalConfigMock).toHaveBeenCalledWith('sessionHideEmpty', true)
     wrapper.unmount()
   })
 

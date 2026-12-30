@@ -1996,7 +1996,7 @@ export default {
     sortCreatedDesc: 'Newest created first',
     sortManual: 'Manual order',
     sortManualDesc: 'Drag to arrange',
-    sortEmptyLast: 'Empty sessions at the bottom',
+    sortHideEmpty: 'Hide empty sessions',
     globalScopeToGlobal: 'Show all active sessions',
     globalScopeToProject: 'Back to this project’s sessions',
     globalEmpty: 'No sessions yet',

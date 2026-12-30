@@ -2019,7 +2019,7 @@ export default {
     sortCreatedDesc: '新创建的在前',
     sortManual: '手动排序',
     sortManualDesc: '拖动调整',
-    sortEmptyLast: '空会话沉底',
+    sortHideEmpty: '隐藏空会话',
     globalScopeToGlobal: '查看全局活跃会话',
     globalScopeToProject: '回到本项目会话',
     globalEmpty: '暂无会话',
