@@ -72,7 +72,11 @@ func renderToolList(toolList []tools.Tool) string {
 			b.WriteString("- " + t.Name() + "\n")
 			continue
 		}
-		fmt.Fprintf(&b, "- %s: %s\n", t.Name(), snippet)
+		fmt.Fprintf(&b, "- %s: %s", t.Name(), snippet)
+		if isDeferred(t) {
+			b.WriteString(" (call tool_search to load its parameters)")
+		}
+		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
