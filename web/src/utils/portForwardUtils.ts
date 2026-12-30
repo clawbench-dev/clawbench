@@ -7,6 +7,13 @@
 export type PortDirection = 'forward' | 'reverse'
 
 /**
+ * Who created the mapping. `manual` mappings stay until the user deletes them;
+ * `auto` ones (created when a localhost link in chat is clicked, or when the
+ * browser is told to open a server-local URL) are reclaimed after 30 minutes idle.
+ */
+export type PortSource = 'manual' | 'auto'
+
+/**
  * Serial port spec carried by a `protocol === 'serial'` mapping. Field names
  * follow the wire contract (`dataBits`, `stopBits`, `keepSecs`).
  */
@@ -36,6 +43,8 @@ export interface ForwardedPort {
   detectedProtocol?: string
   /** Omitted by older backends; treat as 'forward'. */
   direction?: PortDirection
+  /** Omitted by older backends; treat as 'manual'. */
+  source?: PortSource
   /** `local` (this client / server loopback) or `bridge` (a registered bridge). */
   targetKind?: 'local' | 'bridge'
   /** The bridge that dials the target when `targetKind === 'bridge'`. */
@@ -49,6 +58,11 @@ export interface ForwardedPort {
 /** True when the port is an ssh -R mapping (local service exposed to the server). */
 export function isReversePort(p: ForwardedPort): boolean {
   return p.direction === 'reverse'
+}
+
+/** True when the mapping was created automatically and can be reclaimed when idle. */
+export function isAutoPort(p: ForwardedPort): boolean {
+  return p.source === 'auto'
 }
 
 /**

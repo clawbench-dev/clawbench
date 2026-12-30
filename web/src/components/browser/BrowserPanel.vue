@@ -289,6 +289,37 @@
       {{ lastError }}
     </div>
 
+    <!-- 本机地址提示横幅：浏览器跑在客户端里，127.0.0.1 默认是这台设备；
+         如果服务其实在服务端那台机器上，可以建一条端口映射再打开。
+         可关闭；关掉 / 点「不用」= 本次打开期间这个端口不再问。 -->
+    <div v-if="loopbackOffer" class="browser-loopback-offer" role="status" data-role="browser-loopback-offer">
+      <Globe :size="15" class="browser-loopback-offer-icon" aria-hidden="true" />
+      <div class="browser-loopback-offer-text">
+        <span class="browser-loopback-offer-title">{{ t('browser.loopbackOfferTitle', { address: loopbackOffer.address }) }}</span>
+        <span class="browser-loopback-offer-desc">{{ t('browser.loopbackOfferDesc') }}</span>
+      </div>
+      <button
+        class="browser-loopback-offer-btn primary"
+        type="button"
+        data-action="loopback-offer-create"
+        @click="confirmLoopbackOffer"
+      >{{ t('browser.loopbackOfferCreate') }}</button>
+      <button
+        class="browser-loopback-offer-btn"
+        type="button"
+        data-action="loopback-offer-dismiss"
+        @click="dismissLoopbackOffer"
+      >{{ t('browser.loopbackOfferDismiss') }}</button>
+      <button
+        class="browser-loopback-offer-close"
+        type="button"
+        :title="t('browser.done')"
+        :aria-label="t('browser.done')"
+        data-action="loopback-offer-close"
+        @click="dismissLoopbackOffer"
+      ><X :size="14" /></button>
+    </div>
+
     <!-- 网页本身。
 
          桌面端：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面状态）。
@@ -521,6 +552,7 @@ import {
 } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
+import { useAppMode } from '@/composables/useAppMode'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { registerBackHandler } from '@/composables/useBackHandler'
@@ -537,6 +569,13 @@ import {
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
 import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
 import { browserErrorReason, normalizeAddressInput, SEARCH_BASE_URL } from '@/utils/browserAddress'
+import { pageIsLoopbackOrigin, parseLoopbackTarget, rewriteUrlToLocalPort } from '@/utils/loopbackUrl'
+import {
+  decideLoopbackOpen,
+  declineLoopbackPort,
+  findLoopbackMapping,
+  type LoopbackOffer,
+} from '@/composables/useBrowserLoopback'
 import {
   createAndroidBrowserView,
   hideAndroidBrowser,
@@ -589,6 +628,7 @@ import { appLog } from '@/utils/appLog'
 const props = defineProps<{ active?: boolean }>()
 const { t } = useI18n()
 const { busy, lastError, claimed } = useBrowserPanel()
+const { isAppMode } = useAppMode()
 const { onEvent } = useGlobalEvents()
 const toast = useToast()
 const dialog = useDialog()
@@ -896,6 +936,10 @@ function closeTab(tabId: string): void {
   // 记住它：「最近打开的标签页」里还能把它重新打开（空白标签没有网址，会被忽略）。
   const closing = tabs.value[idx]
   pushRecentlyClosed(closing.url, closing.title, Date.now(), closing.favicon)
+  if (loopbackOfferTabId === tabId) {
+    loopbackOffer.value = null
+    loopbackOfferTabId = ''
+  }
   detachTabWebview(tabId)
   const av = androidViews.get(tabId)
   if (av) {
@@ -922,6 +966,7 @@ function selectTab(tabId: string): void {
     lastNativeFind = ''
   }
   activeTabId.value = tabId
+  if (loopbackOfferTabId && loopbackOfferTabId !== tabId) loopbackOffer.value = null
   tabSwitcherOpen.value = false
   tabFilter.value = ''
   const tab = tabs.value.find((t) => t.id === tabId)
@@ -1076,15 +1121,100 @@ const tabListeners = new Map<string, (ev: Event) => void>()
 /** 状态灯上的一句话：只在 AI 真的在操作时才有内容。 */
 const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
 
+/** 本机地址横幅：正在等用户回答的那一条（null = 不显示）。 */
+const loopbackOffer = ref<LoopbackOffer | null>(null)
+/** 这条横幅是在哪个标签上弹出来的（横幅期间可能切了标签或关掉它）。 */
+let loopbackOfferTabId = ''
+/** 导航代次：异步判定（要查映射列表）回来时，若用户已经发起了新导航就放弃。 */
+let navGen = 0
+
 /**
- * 地址栏回车。
+ * 所有「打开一个网址」的入口都走这里。
  *
- * 这里做的三件事都不能省：把输入补成网址（`天气` → 搜索，`localhost:3000`
- * → http://localhost:3000）；导航失败要看得见——`loadURL` 会抛错，吞掉它
- * 就变成「回车毫无反应」；成功时地址栏写成规范化后的网址。
- *
- * 地址原样打开，不自动建端口映射（本机地址指向用户这台机器；要访问长在
- * 服务端机器上的服务，由用户在端口映射面板手动创建映射后再打开）。
+ * 普通地址同步直开，不绕异步这一圈；本机地址（127.0.0.1 / localhost）先按原
+ * 地址打开（默认不映射），再异步判一次要不要映射：已有覆盖这个端口的映射就
+ * 改写到本机监听端口；没有就弹横幅问用户要不要建一条。
+ */
+function goToUrl(url: string): void {
+  const gen = ++navGen
+  loopbackOffer.value = null
+  if (!parseLoopbackTarget(url) || !isAppMode.value || pageIsLoopbackOrigin(window.location)) {
+    navigateTo(url)
+    return
+  }
+  const tabId = activeTabId.value
+  navigateTo(url)
+  void refineLoopbackNavigation(url, tabId, gen)
+}
+
+async function refineLoopbackNavigation(url: string, tabId: string, gen: number): Promise<void> {
+  let decision: ReturnType<typeof decideLoopbackOpen> = { kind: 'none' }
+  try {
+    const { usePortForward } = await import('@/composables/usePortForward')
+    const pf = usePortForward()
+    if (pf.isAppMode.value) {
+      await pf.loadPorts(true)
+      decision = decideLoopbackOpen(url, {
+        appMode: true,
+        sameMachine: pageIsLoopbackOrigin(window.location),
+        tunnelSupported: getNative()?.getCapabilities?.().tunnel !== false,
+        existing: findLoopbackMapping(pf.ports.value, loopbackPortOf(url)),
+      })
+    }
+  } catch (err) {
+    appLog.w(TAG, 'refineLoopbackNavigation failed', err)
+  }
+  // 用户在等的时候又发起了新导航（或关掉了那个标签）：放弃这次改写/横幅。
+  if (gen !== navGen || !tabs.value.some(t => t.id === tabId)) return
+  if (decision.kind === 'rewrite') {
+    if (tabId !== activeTabId.value) selectTab(tabId)
+    navigateTo(decision.url)
+    return
+  }
+  if (decision.kind === 'offer') {
+    loopbackOffer.value = decision.offer
+    loopbackOfferTabId = tabId
+  }
+}
+
+/** 从地址里取端口（不是本机地址或没写端口时返回 0）。 */
+function loopbackPortOf(url: string): number {
+  return parseLoopbackTarget(url)?.port ?? 0
+}
+
+/** 横幅里点「建立映射」：建一条 auto 映射，把地址改到本机监听端口再打开。 */
+async function confirmLoopbackOffer(): Promise<void> {
+  const offer = loopbackOffer.value
+  if (!offer) return
+  loopbackOffer.value = null
+  // 横幅弹出后那个标签可能已经被关掉了：退回当前标签。
+  const tabId = tabs.value.some(t => t.id === loopbackOfferTabId) ? loopbackOfferTabId : activeTabId.value
+  try {
+    const { usePortForward } = await import('@/composables/usePortForward')
+    const pf = usePortForward()
+    const localPort = await pf.ensurePortRegistered(offer.port, offer.protocol)
+    await pf.ensureLocalListener(localPort)
+    if (!tabs.value.some(t => t.id === tabId)) return
+    if (tabId && tabId !== activeTabId.value) selectTab(tabId)
+    const rewritten = rewriteUrlToLocalPort(offer.url, localPort)
+    navGen += 1
+    navigateTo(rewritten)
+  } catch (err) {
+    appLog.w(TAG, 'confirmLoopbackOffer failed', err)
+    toast.show(t('browser.loadError.unknown'), { icon: 'error', type: 'error' })
+  }
+}
+
+/** 横幅里点「不用 / 关闭」：这个端口本次打开期间不再问。 */
+function dismissLoopbackOffer(): void {
+  const offer = loopbackOffer.value
+  if (offer) declineLoopbackPort(offer.port)
+  loopbackOffer.value = null
+}
+
+/**
+ * 地址栏回车。导航本身走 `goToUrl`：本机地址先按原地址打开，再判一次要不要
+ * 映射（已有映射就改写到本机监听端口，没有就弹横幅问用户要不要建一条）。
  */
 function clearAddress(): void {
   address.value = ''
@@ -1096,7 +1226,7 @@ function navigateFromAddress(): void {
   const url = normalizeAddressInput(address.value)
   if (!url) return
   address.value = url
-  navigateTo(url)
+  goToUrl(url)
 }
 
 function openFromNewTab(): void {
@@ -1104,14 +1234,14 @@ function openFromNewTab(): void {
   if (!url) return
   newTabQuery.value = ''
   address.value = url
-  navigateTo(url)
+  goToUrl(url)
 }
 
 function openNewTabUrl(url: string): void {
   if (!url) return
   newTabQuery.value = ''
   address.value = url
-  navigateTo(url)
+  goToUrl(url)
 }
 
 function clearNewTabQuery(): void {
@@ -1308,7 +1438,7 @@ function retryActive(): void {
   const tab = activeTab()
   if (!tab?.url) return
   tab.error = ''
-  navigateTo(tab.url)
+  goToUrl(tab.url)
 }
 
 /** 点了一条地址栏联想：搜索那条按搜索词走，历史那条直接打开。 */
@@ -1386,7 +1516,7 @@ function openListRow(row: ListRow): void {
       return
     }
     newTab()
-    navigateTo(row.url)
+    goToUrl(row.url)
     return
   }
   address.value = row.url
@@ -1679,24 +1809,8 @@ function openParkedUrl(): void {
     // 硬导航，当作这条请求没被受理。
     if (tab && tab.id === before) return
   }
-  if (tab) {
-    tab.src = url
-    tab.url = url
-    tab.title = ''
-    tab.error = ''
-    tab.loading = true
-    tab.favicon = ''
-    tab.thumb = ''
-    address.value = url
-  }
-  const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
-  // `loadURL` only exists on a real Electron <webview>; in a plain browser
-  // (and in tests) the element is an unknown tag with no such method. Setting
-  // `src` above is what actually navigates in that case.
-  if (typeof view?.loadURL === 'function') {
-    view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'open parked url failed', err))
-  }
-  if (nativeBrowser) reportViewRect()
+  if (tab) address.value = url
+  goToUrl(url)
 }
 
 onBeforeUnmount(() => {
@@ -1704,6 +1818,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onPanelKeydown)
   window.removeEventListener('clawbench-reconnect', onReconnectClaim)
   window.removeEventListener('pagehide', onPageHide)
+  loopbackOffer.value = null
   saveTabs()
   for (const [key, fn] of tabListeners) {
     const [tabId, type] = key.split(':')
@@ -2209,6 +2324,86 @@ watch(tabs, () => saveTabs(), { deep: true })
   color: var(--color-red);
   background: color-mix(in srgb, var(--color-red) 8%, transparent);
   border-bottom: 1px solid var(--border-color);
+}
+
+/* 本机地址提示横幅：工具条下面、网页区上面的一条可关闭横幅。 */
+.browser-loopback-offer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  background: color-mix(in srgb, var(--color-amber, #f59e0b) 10%, var(--bg-primary));
+  border-bottom: 1px solid var(--border-color);
+}
+
+.browser-loopback-offer-icon {
+  flex-shrink: 0;
+  color: var(--color-amber, #b45309);
+}
+
+.browser-loopback-offer-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.browser-loopback-offer-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-loopback-offer-desc {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.browser-loopback-offer-btn {
+  flex-shrink: 0;
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-5);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.browser-loopback-offer-btn.primary {
+  border-color: transparent;
+  background: var(--color-primary, #3b82f6);
+  color: #fff;
+}
+
+.browser-loopback-offer-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+@media (max-width: 560px) {
+  .browser-loopback-offer {
+    flex-wrap: wrap;
+  }
+
+  .browser-loopback-offer-desc {
+    display: none;
+  }
 }
 
 /* ── 网页区 ─────────────────────────────────────────────────────────── */

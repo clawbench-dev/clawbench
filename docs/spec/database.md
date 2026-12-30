@@ -1039,8 +1039,9 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | port | INTEGER | NOT NULL | — | 目标端口；`serial` 目标没有 TCP 端口，固定 0 |
 | host | TEXT | NOT NULL | `''` | 目标主机（空 = 127.0.0.1）；serial 目标为空串 |
 | name | TEXT | NOT NULL | `''` | 映射显示名 |
-| protocol | TEXT | NOT NULL | `'http'` | `http` / `https` / `ssh` / `serial` |
+| protocol | TEXT | NOT NULL | `'http'` | 目标类型：`tcp`（普通 TCP 端点；旧的 http/https/ssh 与未知值都归一成 tcp）/ `serial` |
 | direction | TEXT | NOT NULL | `'forward'` | `forward`（服务端拨号，ssh -L）/ `reverse`（服务端监听、对端拨号，ssh -R） |
+| source | TEXT | NOT NULL | `'manual'` | manual（用户创建，常驻）/ auto（自动补建，空闲 30 分钟回收）。老行一律 manual |
 | target_kind | TEXT | NOT NULL | `'local'` | 反向映射对端：`local`（本机客户端）/ `bridge`（某台桥接器，服务端监听并经设备通道直推） |
 | device_id | TEXT | NOT NULL | `''` | `target_kind=bridge` 时的桥接器稳定设备 id（逻辑关联 `connection_devices.id`） |
 | serial_spec | TEXT | NOT NULL | `''` | `protocol=serial` 时的串口规格 JSON（`port` / `usb{vid,pid,serial}` / `baud` / `dataBits` / `parity` / `stopBits` / `flow` / `keepSecs`） |
@@ -1927,6 +1928,7 @@ erDiagram
         TEXT name
         TEXT protocol
         TEXT direction
+        TEXT source
         TEXT target_kind
         TEXT device_id
         TEXT serial_spec
