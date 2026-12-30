@@ -3351,7 +3351,7 @@ describe('SessionList move-to-project refresh', () => {
     const menus = document.body.querySelectorAll('.context-menu.visible')
     const menu = menus[menus.length - 1]
     const item = menu?.querySelector('[data-menu-item="move-project"]') as HTMLElement | null
-    expect(item, 'the menu should offer "移动到工作区"').toBeTruthy()
+    expect(item, 'the menu should offer "移动到项目"').toBeTruthy()
     item!.click()
     await flushPromises()
   }
