@@ -623,8 +623,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   - 一致性也是原因之一：**其余加载指示器都不受该偏好影响**——`RefreshButton` 与底边彗星都走 **WAAPI**（`Element.animate`），而 WAAPI **从不查这个偏好**。所以只在这里 opt-out 会让它成为全站唯一会停的指示器，用户看到的现象就是「为什么只有这个不动」。
 - **切换会话的骨架屏**：`.skeleton-block` 是**全局**原语（`web/css/components.css`，含 `skeleton-shimmer` keyframes 与圆形变体 `.skeleton-circle`），两个不同作用域的组件共用它——`App.vue` 的聊天标题栏与 `components/chat/ChatSkeleton.vue`（消息区仿真气泡）。**几何由调用方给**（`width`/`height`/`--skeleton-radius`），原语只管填充与微光。触发条件是**共享的 `switching` ref**（`useChatSession.ts` 导出、`resetChatSessionState()` 里复位）：会话切换期间身份被 `clearSessionIdentity` 清空，标题栏以前会闪出「AI 对话」占位（该兜底文案已从 `useAgents.agentHeaderTitle` 与两个 locale 中**彻底删除**，无 agent 时返回 `''`，由 `v-else-if="currentAgentId"` 门控）。骨架屏**响应** `prefers-reduced-motion`（微光不承载信息，冻结成静态灰块即预期），与 `BusyBar` 的「不 opt-out」相反。守卫：`ChatSkeleton.test.ts`、`chatTitleSkeleton.test.ts`。
 - **数据统计的骨架屏**：`components/stats/StatsSkeleton.vue` 复用同一个 `.skeleton-block` 原语，按面板形状给出「总览卡 → 表格行 → 图表」三段（各段由 `cards`/`table-rows`/`chart` 按需关闭）。它**不复用** `.stats-card-panel`——那个类已经在 usage/cloc/git 三个 scoped 块里各有一份，再加第四份只会让漂移更难收；改用自带的 `.stats-skeleton-section`，几何刻意与真卡一致。可见块全部 `aria-hidden`，加载文案由唯一的 `role="status"` 承载（否则读屏用户在加载期间听到的是空白）。行宽是**固定循环**而非随机：微光已经在表达「加载中」，随机宽度会在重渲染时跳动、读作内容先到再变。
-  - **触发要延迟一拍**（`composables/useDelayedFlag.ts`，默认 120ms）：统计查询是本地 SQLite 聚合，常在几十毫秒内返回，每次点周期都闪一次灰块比等待本身更扎眼；延迟后只有真正慢的加载才显示骨架屏。源标志变 false 时**立即**清除，不留尾随骨架屏。
-  - **骨架屏必须替换掉旧数字**，不能覆盖在旧数字上：用户抱怨的「静默卡住」正是「控件已变、数字没变、也没有任何加载信号」——保留上一周期的数值等于把旧数据冒充新数据。
+  - **只在首次加载（还没有数据）时显示**：已经有数据时刷新/切时间范围都保留旧数字，新数据到了直接替换（口径见下面「刷新已有数据时不许切回骨架屏」那条；原先的 `useDelayedFlag` 延迟一拍与「骨架屏必须替换旧数字」两条已废弃）。
 - **面板首屏骨架屏（`components/common/PanelSkeleton.vue`）**：所有 dock 面板的**首次加载**都用它，不再用居中圆环。圆环只说「在等」，不说「要来的长什么样」，而且会让整个面板塌成一个字形。三种形状 `variant`：
   - `list`（默认）——行 = `[leading 图标块] 主文本 + 副文本 [meta 块]`，`leading`/`meta` 可关。用于文件列表、会话列表、Git 提交、Forge 列表、任务、通知、代理端口、选择器、会议记录、会议资源页签。
   - `grid`——方形缩略图 + 标题，几何对齐 `.file-grid`（`minmax(90px,1fr)`）。用于文件网格与搜索结果网格。
@@ -634,6 +633,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   - **必须铺满容器并左对齐**：`.git-history-loading` / `.forge-loading` / `.task-loading` 等旧容器是 `display:flex` 的**默认横向**容器且 `align-items:center`，直接把骨架塞进去会缩成中间一条窄柱。做法是加 `--skeleton` 修饰类（`align-items:stretch; justify-content:flex-start`），或给骨架一个自带宽度的类。
     - **宽度必须由骨架自己声明（`width:100%`），不能只靠修饰类**：`align-items:stretch` 作用在横向容器的**交叉轴（高度）**上，给不了宽度；而骨架内部所有行宽都是百分比，父宽为 0 时全部归零 —— 实测流水线详情整块量到 **0px**（面板一片空白、看着像没接骨架屏），列表也只剩 leading/meta 的固定宽度（96px / 541px 容器）。守卫 `PanelSkeleton.test.ts` 直接钉源码里的 `width: 100%`（jsdom 不做布局，测不了几何）。
   - **只替换首屏，不替换三种「有内容在场」的加载**：①已有数据的刷新遮罩（文件管理器切目录时的 `dirLoading && displayEntries.length > 0`，旧行必须留在原地）②「加载更多」页脚 ③按钮内联 spinner / 进行中动作（如消息索引的 `jumping`）。这三类继续用 `LoadingIndicator`。
+  - **刷新已有数据时不许切回骨架屏**（用户口径：原来有值就保留原值，新数据到了直接替换；只有原来没有任何数据才显示骨架屏）：左栏各页签的骨架屏条件必须写成「正在加载 **且** 这一块还没有数据」（`loading && items.length === 0`、`loading && !detail`、`loading.value && !raw.value` 之类）；**换内容**（换项目、换提交、换会议、换筛选条件）则要先清掉旧数据，旧数据不属于新对象，不能借着「保留旧值」留在屏幕上。统计三页（用量 / 代码存量 / 代码量）原本在切时间范围时故意用骨架替换旧数字，现在也改为保留旧数字。守卫：`components/common/__tests__/panelSkeletonRefreshRule.test.ts`（列出的 16 个文件逐个钉住每个骨架的 `v-if` 必须同时带「正在加载」与「没有数据」条件；其它面板打开一个新对象时用 `loading` 直判，语义等价）。
   - **「是不是首屏」看「这块内容是不是第一次出现」，不看「页面有没有在请求」**：同一个面板第二次进来时数据已经在手上，就不该再闪一次灰块；只有「内容为空、只等数据」的那一次才算首屏。反过来，**只要一个视图有这样一个首屏，就必须用骨架屏**——哪怕它藏在页签里、藏在弹层里。视频会议是这条的样板：记录列表、记录详情、详情里的「资源」页签、重新生成计划面板四处都有独立的首屏，四处都用骨架屏；而会议进行中的界面没有首屏（进去就是实时画面），所以不套骨架。判断时别按「整个 tab 算不算一个面板」切，按**每个会单独等待数据的视图**切。
   - **新增一个面板 / 面板里的新视图，必须同步加进守卫清单，否则等于没接**：
     - `components/common/__tests__/panelSkeletonUsage.test.ts` 的 `PANELS`——不在清单里的面板退回居中圆环，测试永远绿。视频会议这四处（2026-11 补上）就漏了整整一轮：当时清单里 47 个面板、`live/` 一个都没有，所以一直没人发现它们还是转圈。
@@ -912,6 +912,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/common/__tests__/spinnerUnification.test.ts` | 迁移到 LoadingIndicator 的 6 处保留各自 `--li-color`、不再自带 animation/keyframes、`size` 用档位而非数字 |
 | `components/common/__tests__/PanelSkeleton.test.ts` | 骨架屏三种形状、`leading`/`meta` 可关、可见块 `aria-hidden` + 唯一 `role=status`、行宽固定循环 |
 | `components/common/__tests__/panelSkeletonUsage.test.ts` | 清单内的面板首屏必须渲染 `PanelSkeleton`；白名单外的面板级 `LoadingIndicator` 失败；`.skeleton-block` 必须留在全局表且组件内不得重述。**新增面板要手动加进 `PANELS`**，否则它退回转圈也照样绿 |
+| `components/common/__tests__/panelSkeletonRefreshRule.test.ts` | 左栏各页签的骨架屏 `v-if` 必须带「没有数据」条件：已有数据时刷新保留旧内容，只有首次加载（空）才显示骨架屏 |
 | `components/chat/__tests__/chatPanelBusyWiring.test.ts` | `startBusy` 认领制（不抢占）、各自只释放自己的 kind、BusyBar 已挂载、卸载清 ticker |
 | `components/file/__tests__/dockedPaneStacking.css.test.ts` | 停靠预览窗格层级 |
 | `components/forge/__tests__/forgeDetailChrome.css.test.ts` | forge 面板 chrome 全局 |

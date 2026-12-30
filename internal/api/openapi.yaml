@@ -16356,6 +16356,30 @@ paths:
       responses:
         "200":
           description: 已回答
+  /api/workflow-runs/{id}/nodes/{nodeId}/handoff-retry:
+    post:
+      tags: [Workflows]
+      summary: 交接卡解析失败后重新生成交接卡
+      description: >-
+        仅交互式运行因交接卡解析失败而失败时可用。复用当前节点会话发一条短提示，
+        只要求模型基于已有结果补交合法交接卡，不重跑任务；成功则继续往下走，
+        仍失败则保持失败并更新原因。
+      operationId: workflowRunsRetryHandoff
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次失败执行；不给回落该节点最新一次执行
+      responses:
+        "200":
+          description: 已重新开始生成交接卡
+        "409":
+          description: 运行状态或节点状态不允许重试
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
     post:
       tags: [Workflows]

@@ -1092,7 +1092,7 @@ defineExpose({ requestBack, confirmLeave })
       </div>
     </div>
 
-    <PanelSkeleton v-if="loading" class="wf-canvas-loading" variant="text" :rows="10" :label="t('common.loading')" />
+    <PanelSkeleton v-if="loading && nodes.length === 0 && edges.length === 0" class="wf-canvas-loading" variant="text" :rows="10" :label="t('common.loading')" />
     <div v-else-if="loadError" class="wf-canvas-error">
       <span>{{ t('workflow.canvas.loadFailed') }}</span>
       <button class="wf-btn" @click="load">{{ t('common.retry') }}</button>

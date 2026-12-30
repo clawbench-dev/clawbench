@@ -201,6 +201,40 @@ describe('WorkflowList', () => {
     expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
   })
 
+  it('shows the skeleton on the first load (nothing to keep on screen)', async () => {
+    let release: ((v: unknown) => void) | null = null
+    mockListWorkflows.mockImplementation(() => new Promise(r => { release = r as (v: unknown) => void }))
+    const wrapper = mountList()
+    await nextTick()
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(true)
+    release!([summary()])
+    await flushPromises()
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+  })
+
+  it('keeps the existing cards while a silent reload runs (no skeleton)', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+
+    // The data-refresh path calls reload() → load() (not silent): with cards
+    // already on screen the placeholder must not replace them.
+    let release: ((v: unknown) => void) | null = null
+    mockListWorkflows.mockImplementation(() => new Promise(r => { release = r as (v: unknown) => void }))
+    const vm = wrapper.vm as unknown as { reload: () => Promise<void> }
+    void vm.reload()
+    await nextTick()
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+
+    release!([summary({ id: 'wf-2', name: 'Fresh' })])
+    await flushPromises()
+    expect(wrapper.find('.workflow-list-skeleton').exists()).toBe(false)
+    expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
+  })
+
   it('falls back to the empty state when loading fails', async () => {
     mockListWorkflows.mockRejectedValue(new Error('boom'))
     const wrapper = mountList()

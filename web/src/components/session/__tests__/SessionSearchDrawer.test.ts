@@ -834,7 +834,7 @@ describe('SessionSearchDrawer', () => {
     expect(tag.exists()).toBe(true)
     expect(tag.text()).toBe('tmp')
     expect(tag.attributes('title')).toBe('/tmp')
-    // The current project's tag is filled solid (projectTagStyle current=true).
+    // The current project's tag gets the solid border and bolder label (projectTagStyle current=true).
     expect(tag.attributes('style')).toContain('background')
 
     mockSearchState.mockReturnValue(createState({ query: 'test', results: [sampleResult], scope: 'project' }))

@@ -257,6 +257,7 @@
               <span
                 v-if="searchState.scope === 'all' && session.project_path"
                 class="session-search-item-project"
+                :class="{ 'is-current': session.project_path === store.state.projectRoot }"
                 :style="projectTagStyle(session.project_path, session.project_path === store.state.projectRoot)"
                 :title="session.project_path"
               >{{ baseName(session.project_path) }}</span>
@@ -280,6 +281,7 @@
         <span
           v-if="searchState.scope === 'all' && selectedSession.project_path"
           class="session-search-item-project detail-meta-project"
+          :class="{ 'is-current': selectedSession.project_path === store.state.projectRoot }"
           :style="projectTagStyle(selectedSession.project_path, selectedSession.project_path === store.state.projectRoot)"
           :title="selectedSession.project_path"
         >{{ baseName(selectedSession.project_path) }}</span>
@@ -1214,6 +1216,12 @@ defineExpose({ focusSearchInput })
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* WebView bold compensation — same mechanism as chat markdown bold
+ * (web/css/markdown-common.css): thicken glyphs with a thin uniform
+ * -webkit-text-stroke under [data-webview-mode] only. */
+[data-webview-mode] .session-search-item-project.is-current {
+  -webkit-text-stroke: 0.1px currentColor;
 }
 
 /* In the detail meta bar the tag sits inline with the badges; the timestamp's

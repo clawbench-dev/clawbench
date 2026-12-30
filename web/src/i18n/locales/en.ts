@@ -2343,7 +2343,6 @@ export default {
       ratio: '{done} of {total} reviewed',
       running: 'Reviewing…',
       passLine: 'this pass {done} / {total}',
-      remaining: '{n} sessions still waiting',
       allDone: 'All caught up',
     },
     skill: {
@@ -8530,6 +8529,9 @@ export default {
       stageNo: 'Stage {n}',
       stageParallelShort: '{n} in parallel',
       stageWaitingHint: 'Reply in the input box below and the run will continue',
+      retryHandoff: 'Regenerate handoff card',
+      retryHandoffStarted: 'Regenerating handoff card…',
+      retryHandoffFailed: 'Failed to regenerate the handoff card, please try again',
       stageFollowed: 'Handed off to the next step: {node}',
       stageViewingOther: 'You are viewing this step; the engine is now at “{node}”',
       openNode: 'Open chat',

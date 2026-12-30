@@ -1,6 +1,6 @@
 <template>
   <div class="project-detail">
-    <PanelSkeleton v-if="loading" class="project-detail__skeleton" variant="text" :rows="8" :label="t('common.loading')" />
+    <PanelSkeleton v-if="loading && !detail" class="project-detail__skeleton" variant="text" :rows="8" :label="t('common.loading')" />
     <div v-else-if="!detail" class="project-detail__empty">{{ t('settings.items.projectLoadFailed') }}</div>
     <template v-else>
       <div class="project-detail__head">
@@ -263,8 +263,12 @@ onMounted(load)
 // Re-fetch when the route's project id changes without a remount (e.g. a
 // deep-link or pendingSettingsCategory navigating project:1 → project:2). The
 // component is keyed by id in the parent, but a watcher keeps it correct even
-// if that ever changes, and avoids rendering the previous project's stats.
-watch(() => props.projectId, load)
+// if that ever changes. Clear the previous project's detail first: 骨架屏只在
+// 没有数据时显示，留着旧 detail 会把上一个项目的统计画在新 id 下面。
+watch(() => props.projectId, () => {
+  detail.value = null
+  void load()
+})
 </script>
 
 <style scoped>

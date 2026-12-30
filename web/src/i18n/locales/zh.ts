@@ -2369,7 +2369,6 @@ export default {
       ratio: '已整理 {done} / {total}',
       running: '正在整理…',
       passLine: '本轮 {done} / {total}',
-      remaining: '还有 {n} 个会话待整理',
       allDone: '全部整理完了',
     },
     skill: {
@@ -8545,6 +8544,9 @@ export default {
       stageNo: '第 {n} 阶段',
       stageParallelShort: '并行 {n} 个',
       stageWaitingHint: '在下面输入框里回复它，运行会接着往下走',
+      retryHandoff: '重新生成交接卡',
+      retryHandoffStarted: '正在重新生成交接卡…',
+      retryHandoffFailed: '重新生成交接卡失败，请稍后再试',
       stageFollowed: '已交接到下一步：{node}',
       stageViewingOther: '你正在看这一步的会话；引擎现在停在「{node}」',
       openNode: '进入会话',

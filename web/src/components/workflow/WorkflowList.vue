@@ -43,7 +43,7 @@
     <!-- 只有这一块滚动：头部固定，卡片在它下面滚。 -->
     <div class="workflow-list-body">
 
-      <PanelSkeleton v-if="loading" class="workflow-list-skeleton" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
+      <PanelSkeleton v-if="loading && items.length === 0" class="workflow-list-skeleton" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
 
       <EmptyState
         v-else-if="items.length === 0"

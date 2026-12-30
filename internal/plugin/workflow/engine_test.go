@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
 	iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, exec_seq INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
 	input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+	failure_kind TEXT NOT NULL DEFAULT '',
 	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '',
 	origin TEXT NOT NULL DEFAULT ''
 );
@@ -112,12 +113,12 @@ func TestStore_NodeWriteBackFencesStaleExecution(t *testing.T) {
 	require.NoError(t, insertRunNode(row))
 
 	// 正常写回。
-	ok, err := writeBackNode(row.ID, 0, NodeSucceeded, "out", "", 11)
+	ok, err := writeBackNode(row.ID, 0, NodeSucceeded, "out", "", "", 11)
 	require.NoError(t, err)
 	require.True(t, ok)
 
 	// 同一 exec_seq 再写：状态已不是执行中，被条件 UPDATE 拦住。
-	ok, err = writeBackNode(row.ID, 0, NodeFailed, "late", "late", 12)
+	ok, err = writeBackNode(row.ID, 0, NodeFailed, "late", "late", FailureKindBusiness, 12)
 	require.NoError(t, err)
 	require.False(t, ok, "已完成节点的晚到结果必须被丢弃")
 
@@ -129,7 +130,7 @@ func TestStore_NodeWriteBackFencesStaleExecution(t *testing.T) {
 	// exec_seq 不匹配（新执行已开）也丢弃。
 	next := &RunNode{RunID: "r1", NodeID: "a", ExecSeq: 1, Status: NodeRunning}
 	require.NoError(t, insertRunNode(next))
-	ok, _ = writeBackNode(row.ID, 0, NodeFailed, "stale", "stale", 0)
+	ok, _ = writeBackNode(row.ID, 0, NodeFailed, "stale", "stale", FailureKindBusiness, 0)
 	require.False(t, ok, "旧 exec_seq 的结果必须被丢弃")
 }
 

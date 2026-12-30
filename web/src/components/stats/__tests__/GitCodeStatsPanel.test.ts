@@ -109,7 +109,7 @@ function routeMock(gitResp: unknown, usageResp: unknown = EMPTY_USAGE) {
 
 const chartOptions: unknown[] = []
 
-/** Poll until `cond` holds — the skeleton gate is time-based by design. */
+/** Poll until `cond` holds (reactive updates may need a couple of ticks). */
 async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
   await vi.waitFor(() => {
     expect(cond(), 'waitFor timed out').toBe(true)
@@ -362,9 +362,9 @@ describe('GitCodeStatsPanel', () => {
     expect(wrapper.text()).toContain('git 统计失败')
   })
 
-  // --- Skeleton on range switch ---
+  // --- Skeleton only on first load; a range switch keeps the old numbers ---
 
-  it('shows a skeleton instead of stale numbers while a new range loads', async () => {
+  it('keeps the old numbers while a new range loads and swaps them in place', async () => {
     routeMock(mockResponse({ totals: { added: 2500, deleted: 300, net: 2200, commitCnt: 12 }, rows: [] }))
     const wrapper = await mountPanel()
     expect(wrapper.text()).toContain('+2.2K')
@@ -379,21 +379,34 @@ describe('GitCodeStatsPanel', () => {
     stats.setRange({ rangeKey: '7d' })
     await nextTick()
 
-    // A fast local query must not flash: the previous numbers stay briefly.
     expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
     expect(wrapper.text()).toContain('+2.2K')
 
-    await waitFor(() => wrapper.find('.skeleton-stub').exists())
-    // Once the skeleton is up the old range's numbers are gone — leaving them
-    // under the new chip is what read as a frozen panel.
-    expect(wrapper.text()).not.toContain('+2.2K')
-    expect(wrapper.text()).not.toContain('提交数')
+    // Let any reactive update settle: the panel already has data, so no
+    // skeleton and the old numbers stay until the new ones land.
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
+    expect(wrapper.text()).toContain('+2.2K')
+    expect(wrapper.text()).toContain('提交数')
 
     // Settle the pending requests so the module-level composable state is not
     // left mid-flight for the next test.
     expect(pending.length).toBeGreaterThan(0)
     for (const release of pending) release(mockResponse({ rows: [] }))
     await flushPromises()
+  })
+
+  it('shows the skeleton when there is no data yet (first load)', async () => {
+    resetGitStats()
+    const pending: ((v: unknown) => void)[] = []
+    mockApiGet.mockImplementation(() => new Promise(r => { pending.push(r as (v: unknown) => void) }))
+    const wrapper = await mountPanel()
+    await waitFor(() => wrapper.find('.skeleton-stub').exists())
+    for (const release of pending) release(mockResponse({ rows: [] }))
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
   })
 
   it('shows loading (not a ratio) while the two halves of the window disagree', async () => {

@@ -11,7 +11,7 @@
       />
     </div>
 
-    <PanelSkeleton v-if="loading" class="projects-skeleton" variant="list" :rows="6" :meta="false" :label="t('common.loading')" />
+    <PanelSkeleton v-if="loading && projects.length === 0" class="projects-skeleton" variant="list" :rows="6" :meta="false" :label="t('common.loading')" />
     <div v-else-if="filtered.length === 0" class="projects-empty">
       {{ query ? t('settings.items.projectListNoMatch', { query }) : t('settings.items.projectListEmpty') }}
     </div>

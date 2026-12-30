@@ -116,8 +116,10 @@ type RunNode struct {
 	InputPrompt string     `json:"inputPrompt"`
 	Output      string     `json:"output"`
 	Error       string     `json:"error"`
-	StartedAt   string     `json:"startedAt"`
-	FinishedAt  string     `json:"finishedAt"`
+	// FailureKind 是失败分类（业务 / 协议输出 / 交接卡解析），空串 = 没有失败。
+	FailureKind NodeFailureKind `json:"failureKind,omitempty"`
+	StartedAt   string          `json:"startedAt"`
+	FinishedAt  string          `json:"finishedAt"`
 	// Origin 是这一行的来历：空 = 引擎正常执行；"rerun" = 用户点交接卡「从节点
 	// 重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点）。
 	Origin string `json:"origin,omitempty"`
@@ -699,7 +701,7 @@ func scanRun(s sqlScanner) (*Run, error) {
 // ---------------------------------------------------------------------------
 
 const runNodeCols = `id, run_id, node_id, node_name, node_type, agent_id, model, iteration, attempt,
-	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at, origin`
+	exec_seq, status, session_id, message_id, input_prompt, output, error, failure_kind, started_at, finished_at, origin`
 
 // insertRunNode 写一条节点记录。
 func insertRunNode(n *RunNode) error {
@@ -707,9 +709,9 @@ func insertRunNode(n *RunNode) error {
 		n.ID = newID("wfn")
 	}
 	_, err := writeExec(
-		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(19)+`)`,
+		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(20)+`)`,
 		n.ID, n.RunID, n.NodeID, n.NodeName, n.NodeType, n.AgentID, n.Model, n.Iteration, n.Attempt,
-		n.ExecSeq, string(n.Status), n.SessionID, n.MessageID, n.InputPrompt, n.Output, n.Error,
+		n.ExecSeq, string(n.Status), n.SessionID, n.MessageID, n.InputPrompt, n.Output, n.Error, string(n.FailureKind),
 		n.StartedAt, n.FinishedAt, n.Origin,
 	)
 	return err
@@ -770,12 +772,12 @@ func listRunNodes(runID string) ([]*RunNode, error) {
 // 只有 exec_seq 与当前记录一致、且状态仍是「执行中/等提问/等确认」时才写。
 // 受影响行数为 0 表示这次执行已经被替换（超时、重试、人工继续），调用方必须
 // 丢弃结果，更不能广播。
-func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, errMsg string, messageID int64) (bool, error) {
+func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, errMsg string, failureKind NodeFailureKind, messageID int64) (bool, error) {
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes
-		    SET status = ?, output = ?, error = ?, message_id = ?, finished_at = ?
+		    SET status = ?, output = ?, error = ?, failure_kind = ?, message_id = ?, finished_at = ?
 		  WHERE id = ? AND exec_seq = ? AND status IN ('running','waiting_input')`,
-		string(status), output, errMsg, messageID, now(), nodeRowID, execSeq,
+		string(status), output, errMsg, string(failureKind), messageID, now(), nodeRowID, execSeq,
 	)
 	if err != nil {
 		return false, err
@@ -792,7 +794,7 @@ func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, err
 func resumeRunNode(nodeRowID string, execSeq int) (bool, error) {
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes
-		    SET status = 'running', error = '', finished_at = ''
+		    SET status = 'running', error = '', failure_kind = '', finished_at = ''
 		  WHERE id = ? AND exec_seq = ? AND status IN ('running','pending','waiting_input','interrupted')`,
 		nodeRowID, execSeq,
 	)
@@ -964,8 +966,8 @@ func markRunningNodesFailed(runID, reason string) {
 		reason = reasonCancelled
 	}
 	res, err := writeExec(
-		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
-		reason, now(), runID,
+		`UPDATE workflow_run_nodes SET status = 'failed', error = ?, failure_kind = ?, finished_at = ? WHERE run_id = ? AND status IN ('running','waiting_input')`,
+		reason, string(FailureKindBusiness), now(), runID,
 	)
 	if err != nil {
 		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
@@ -1078,8 +1080,9 @@ func nodesWithSession(runID string) ([]*RunNode, error) {
 func scanRunNode(s sqlScanner) (*RunNode, error) {
 	var n RunNode
 	var status string
+	var failureKind string
 	err := s.Scan(&n.ID, &n.RunID, &n.NodeID, &n.NodeName, &n.NodeType, &n.AgentID, &n.Model, &n.Iteration, &n.Attempt,
-		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt, &n.Origin)
+		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &failureKind, &n.StartedAt, &n.FinishedAt, &n.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1087,6 +1090,7 @@ func scanRunNode(s sqlScanner) (*RunNode, error) {
 		return nil, err
 	}
 	n.Status = NodeStatus(status)
+	n.FailureKind = NodeFailureKind(failureKind)
 	return &n, nil
 }
 

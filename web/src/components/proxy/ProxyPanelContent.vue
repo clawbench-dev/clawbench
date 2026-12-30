@@ -136,7 +136,7 @@
         <div v-if="activeTab === 'maps'" class="proxy-pane" data-pane="maps">
           <div class="proxy-hint">{{ t('proxy.mapsHint') }}</div>
 
-          <div v-if="loading" class="proxy-skeleton">
+          <div v-if="loading && ports.length === 0" class="proxy-skeleton">
             <PanelSkeleton variant="list" :rows="5" :meta="true" :label="t('common.loading')" />
           </div>
           <div v-else-if="ports.length > 0" class="proxy-list">

@@ -33,6 +33,7 @@
         :show-project-tag="true"
         :project-label="projectLabel(session)"
         :project-style="projectStyle(session)"
+        :project-current="isCurrentProject(session)"
         @select="select(session)"
         @menu="showMenuFromButton"
       />
@@ -85,14 +86,18 @@ function sessionStatus(session) {
 }
 
 // Colour is deterministic per project full path; the tag shows only the name.
-// The current project's tag is filled solid (white label) so it stands out
-// from the tinted tags of every other project — colour alone, no wording.
+// The current project's tag gets the solid border and bolder label, so it
+// stands out from the faintly bordered tags of every other project — colour
+// alone, no wording.
 function projectLabel(session) {
   return session.projectName || session.projectPath || ''
 }
-function projectStyle(session) {
+function isCurrentProject(session) {
   const path = session.projectPath || ''
-  return projectTagStyle(path, !!props.currentProjectPath && path === props.currentProjectPath)
+  return !!props.currentProjectPath && path === props.currentProjectPath
+}
+function projectStyle(session) {
+  return projectTagStyle(session.projectPath || '', isCurrentProject(session))
 }
 
 function select(session) {

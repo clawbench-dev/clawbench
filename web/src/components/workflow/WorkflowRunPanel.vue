@@ -78,6 +78,7 @@
         :run="run"
         @open-node="onOpenNode"
         @open-snapshot="(p) => emit('open-snapshot', p)"
+        @retry-handoff="onRetryHandoff"
       />
       <div v-else class="wf-run-overview-empty">{{ resolveError ? t('workflow.run.loadFailed') : t('workflow.run.loading') }}</div>
     </template>
@@ -109,6 +110,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
+import { useToast } from '@/composables/useToast'
 import { store } from '@/stores/app'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
@@ -119,6 +121,7 @@ import { useRunPolling } from './useRunPolling'
 import {
   computeProgress,
   getRunBySession,
+  retryHandoff,
   runStatusKey,
   runStatusTone,
   setRunUnattended,
@@ -175,6 +178,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 const TAG = 'WorkflowRunPanel'
 
 const runId = ref<string | null>(null)
@@ -303,6 +307,24 @@ const statusLabel = computed(() => {
 
 function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) {
   emit('open-node', payload)
+}
+
+/** 交接卡解析失败后重新生成交接卡：调接口让引擎复用节点会话补交，再刷新详情。 */
+const retryingHandoff = ref(false)
+async function onRetryHandoff(payload: { nodeId: string; execId: string }) {
+  const r = run.value
+  if (!r || retryingHandoff.value) return
+  retryingHandoff.value = true
+  try {
+    await retryHandoff(r.id, payload.nodeId, payload.execId)
+    await reload(true)
+    toast.show(t('workflow.run.retryHandoffStarted'))
+  } catch (err) {
+    appLog.w(TAG, 'retry handoff failed', err)
+    toast.show(t('workflow.run.retryHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    retryingHandoff.value = false
+  }
 }
 
 /**

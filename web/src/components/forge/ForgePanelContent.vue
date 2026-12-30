@@ -206,7 +206,7 @@
             <button class="fbtn" @click="onRefreshClick">{{ t('forge.retry') }}</button>
           </div>
 
-          <div v-else-if="pipelines.loading.value" class="forge-loading forge-loading--skeleton">
+          <div v-else-if="pipelines.loading.value && pipelines.pipelines.value.length === 0" class="forge-loading forge-loading--skeleton">
             <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('forge.loading')" />
           </div>
 
@@ -307,7 +307,7 @@
           <button class="fbtn" @click="onRefreshClick">{{ t('forge.retry') }}</button>
         </div>
 
-        <div v-else-if="items.loading.value" class="forge-loading forge-loading--skeleton">
+        <div v-else-if="items.loading.value && items.items.value.length === 0" class="forge-loading forge-loading--skeleton">
           <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('forge.loading')" />
         </div>
 

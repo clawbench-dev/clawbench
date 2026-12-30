@@ -179,6 +179,11 @@ export function useForgeItems(getProjectPath: () => string) {
         }
     }
 
+    // 换筛选条件是「换内容」不是「刷新」：先清掉旧行，免得新条件下先显示上一份
+    // 筛选/另一个类型（issue 行出现在 PR 页签下）的行，等新数据回来才换掉。
+    function clearList() {
+        items.value = []
+    }
     function setType(t: 'issue' | 'pr') {
         if (type.value === t) return
         type.value = t
@@ -186,20 +191,24 @@ export function useForgeItems(getProjectPath: () => string) {
         // tab cannot express selected (issues have no merged state), or the
         // list would come back permanently empty with no visible cause.
         if (t === 'issue' && state.value === 'merged') state.value = 'open'
+        clearList()
         void load()
     }
     function setState(s: 'open' | 'closed' | 'merged' | 'all') {
         if (state.value === s) return
         state.value = s
+        clearList()
         void load()
     }
     function setMineFilter(f: ForgeFilter) {
         if (mineFilter.value === f) return
         mineFilter.value = f
+        clearList()
         void load()
     }
     function setQuery(q: string) {
         query.value = q
+        clearList()
         void load()
     }
 
@@ -461,6 +470,8 @@ export function useForgePipelines(getProjectPath: () => string) {
     function setFilter(f: ForgePipelineFilter) {
         if (filter.value === f) return
         filter.value = f
+        // 换筛选条件是「换内容」：旧筛选下的行不能留在新条件下。
+        pipelines.value = []
         void load()
     }
 

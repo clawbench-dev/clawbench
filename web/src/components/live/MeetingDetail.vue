@@ -57,7 +57,7 @@
     <!-- First load: the pane below the header is an article (minutes /
          transcript / chat), so the placeholder previews paragraph lines. It
          keeps the body's own padding, which is what the real content sits on. -->
-    <div v-if="loading" class="meeting-body">
+    <div v-if="loading && !record" class="meeting-body">
       <PanelSkeleton variant="text" :rows="10" :label="t('common.loading')" />
     </div>
     <div v-else-if="!record" class="meeting-body">
@@ -1362,6 +1362,14 @@ async function askDelete(): Promise<void> {
 watch(
   () => props.token,
   () => {
+    // 换到另一场会：旧记录属于上一场，先清掉，骨架屏按「没有数据」显示。
+    record.value = null
+    minutesText.value = ''
+    transcriptText.value = ''
+    revisedText.value = ''
+    transcriptCues.value = []
+    chat.value = []
+    shots.value = []
     activeTab.value = props.initialTab ?? 'resources'
     loadedContentAt.minutes = -1
     loadedContentAt.transcript = -1

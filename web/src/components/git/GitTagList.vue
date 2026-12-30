@@ -1,6 +1,6 @@
 <template>
   <div class="git-tag-list">
-    <div v-if="loading" class="section-skeleton">
+    <div v-if="loading && tags.length === 0" class="section-skeleton">
       <PanelSkeleton variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
     </div>
     <div v-else-if="error" class="section-error">

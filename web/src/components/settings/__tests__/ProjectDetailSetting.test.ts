@@ -150,6 +150,25 @@ describe('ProjectDetailSetting', () => {
     expect(wrapper.text()).not.toContain('alpha')
   })
 
+  it('clears the previous project while the new id loads (skeleton, not stale data)', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('id=7')) return detailResponse({ id: 7, path: '/home/me/alpha' })
+      return new Promise<Response>(() => {}) // id=8 hangs
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountDetail(7)
+    await flushPromises()
+    expect(wrapper.text()).toContain('alpha')
+
+    await wrapper.setProps({ projectId: 8 })
+    await flushPromises()
+
+    // The previous project's detail must not stay under the new id: with the
+    // detail cleared the skeleton (no data yet) is what shows.
+    expect(wrapper.text()).not.toContain('alpha')
+    expect(wrapper.find('.project-detail__skeleton').exists()).toBe(true)
+  })
+
   it('switches project and lands on the chat tab', async () => {
     const hotSwitch = vi.fn(async () => {})
     const switchTab = vi.fn()

@@ -106,6 +106,8 @@ export interface RunNode {
   inputPrompt: string
   output: string
   error: string
+  /** 失败分类：'business' 业务执行失败 / 'protocol' 模型或适配器异常结束 / 'handoff_parse' 交接卡解析失败。 */
+  failureKind?: string
   startedAt: string
   finishedAt: string
   /** 这一行的来历：空 = 引擎正常执行；'rerun' = 用户点交接卡「从节点重跑」补的那一行。 */
@@ -454,6 +456,14 @@ export async function setRunUnattended(runId: string, enabled: boolean): Promise
 
 export async function answerQuestion(runId: string, nodeId: string, answer: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
+}
+
+/** 交接卡解析失败后重新生成交接卡：复用当前节点会话，只让模型补交合法交接卡。 */
+export async function retryHandoff(runId: string, nodeId: string, execId = ''): Promise<void> {
+  await apiPost(
+    `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/handoff-retry`,
+    execId ? { execId } : {},
+  )
 }
 
 // ───────────────────────────── 运行状态展示 ─────────────────────────────

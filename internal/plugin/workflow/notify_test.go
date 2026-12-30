@@ -120,14 +120,14 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	require.NoError(t, insertRunNode(row))
 
 	*frames = nil
-	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", 1)
+	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", "", 1)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 
 	// 写回被条件拦住（旧执行晚到）时不广播。
 	*frames = nil
-	ok, err = writeBackNode(row.ID, row.ExecSeq, NodeFailed, "", "late", 2)
+	ok, err = writeBackNode(row.ID, row.ExecSeq, NodeFailed, "", "late", FailureKindBusiness, 2)
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.Empty(t, *frames)
