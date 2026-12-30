@@ -282,40 +282,21 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		if err != nil {
 			// 连节点记录都写不进去：这一步算失败，按失败出边处理。
 			slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
-			go func() {
-				e.jobs <- nodeJob{
-					n: n, iter: iter, finished: true,
-					out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error(), FailureKind: FailureKindBusiness},
-				}
-			}()
+			e.failNodeNow(n, iter, nil, "写节点记录失败："+err.Error(), FailureKindBusiness)
 			return
 		}
 	}
 
 	if fatalResume != "" {
-		out := nodeOutcome{Status: NodeFailed, Error: "交接卡解析失败：" + fatalResume, FailureKind: FailureKindHandoffParse}
-		if _, werr := writeBackNode(row.ID, row.ExecSeq, out.Status, out.Output, out.Error, out.FailureKind, 0); werr != nil {
-			slog.Warn("workflow: write fatal handoff repair failed", "node_row", row.ID, "err", werr)
-		}
-		row.Status = out.Status
-		row.Error = out.Error
-		row.FailureKind = out.FailureKind
-		e.running[nodeID] = row
-		go func() {
-			e.jobs <- nodeJob{n: n, iter: iter, row: row, finished: true, out: out}
-		}()
+		e.finishNodeFailedNow(n, iter, nodeID, row,
+			"交接卡解析失败："+fatalResume, FailureKindHandoffParse)
 		return
 	}
 
 	prompt, perr := e.nodePromptFor(run, n, state, d)
 	if perr != nil {
 		// 变量引用不存在：直接失败，不静默替换。
-		go func() {
-			e.jobs <- nodeJob{
-				n: n, iter: iter, row: row, finished: true,
-				out: nodeOutcome{Status: NodeFailed, Error: perr.Error(), FailureKind: FailureKindBusiness},
-			}
-		}()
+		e.failNodeNow(n, iter, row, perr.Error(), FailureKindBusiness)
 		return
 	}
 	// 人工补充是「喂给这一次启动」的一次性输入：拼进提示词后就没有了，下一次
@@ -325,7 +306,22 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		slog.Warn("workflow: write node prompt failed", "node_row", row.ID, "err", err)
 	}
 
-	st := nodeStart{
+	st := e.newNodeStart(run, n, row, iter, prompt, d)
+	e.running[nodeID] = row
+	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
+	go func() {
+		e.jobs <- nodeJob{n: n, iter: iter, row: row, out: e.execute(ctx, st)}
+	}()
+}
+
+// newNodeStart 组装一次节点执行的启动参数。
+//
+// 交互相关的三轴在这里一次算清：Interactive 决定执行模式（取消原因、错误
+// 本地化等），Unattended 是运行级无人值守，AskAllowed 是「这一轮能不能提问」
+// （运行级交互 AND 节点开关，且修复交接卡的回合不许再提问）。
+func (e *engine) newNodeStart(run *Run, n Node, row *RunNode, iter int, prompt string, d launchDecision) nodeStart {
+	unattended := e.unattendedNow(run)
+	return nodeStart{
 		RunID:        e.runID,
 		RunNodeID:    row.ID,
 		ExecSeq:      row.ExecSeq,
@@ -339,19 +335,43 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		// 这次执行要接着用的节点会话（空 = 新开一条）。
 		NodeSessionID: d.sessionID,
 		// 交互模式下节点提问就会停下来等人；无人值守不问。
-		Interactive: !e.unattendedNow(run),
+		Interactive: !unattended,
 		// AskAllowed 是「这个节点这一轮能不能提问」：运行级交互 AND 节点开关。
-		// 与 Interactive 分开：Interactive 决定执行模式（取消原因、错误本地化等），
-		// 节点开关只决定提问算不算等待。修复交接卡的回合只要求补交卡片，不许再提问。
-		AskAllowed:    !e.unattendedNow(run) && nodeAllowsQuestion(n) && d.resumeReason != "handoff_repair",
-		Unattended:    e.unattendedNow(run),
-		HandoffRepair: d.resumeReason == "handoff_repair",
-		AutoApprove:   run.Snapshot.AutoApprove || e.unattendedNow(run),
+		// 与 Interactive 分开：Interactive 决定执行模式，节点开关只决定提问算不算
+		// 等待。修复交接卡的回合只要求补交卡片，不许再提问。
+		AskAllowed:    !unattended && nodeAllowsQuestion(n) && d.resumeReason != resumeReasonHandoffRepair,
+		Unattended:    unattended,
+		HandoffRepair: d.resumeReason == resumeReasonHandoffRepair,
+		AutoApprove:   run.Snapshot.AutoApprove || unattended,
 	}
-	e.running[nodeID] = row
-	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
+}
+
+// failNodeNow 把一个「还没开始执行就失败」的结局投回 jobs channel。
+//
+// row 可以为 nil（连节点记录都没写进去时）；调用方此时还没有把节点放进
+// e.running，所以这里也不登记。
+func (e *engine) failNodeNow(n Node, iter int, row *RunNode, msg string, kind NodeFailureKind) {
 	go func() {
-		e.jobs <- nodeJob{n: n, iter: iter, row: row, out: e.execute(ctx, st)}
+		e.jobs <- nodeJob{
+			n: n, iter: iter, row: row, finished: true,
+			out: nodeOutcome{Status: NodeFailed, Error: msg, FailureKind: kind},
+		}
+	}()
+}
+
+// finishNodeFailedNow 把一次「交接卡修复回合已不可续」的节点直接判失败：
+// 记下失败结局、登记到 e.running，再把结局投回 jobs channel。
+func (e *engine) finishNodeFailedNow(n Node, iter int, nodeID string, row *RunNode, msg string, kind NodeFailureKind) {
+	out := nodeOutcome{Status: NodeFailed, Error: msg, FailureKind: kind}
+	if _, werr := writeBackNode(row.ID, row.ExecSeq, out.Status, out.Output, out.Error, out.FailureKind, 0); werr != nil {
+		slog.Warn("workflow: write fatal handoff repair failed", "node_row", row.ID, "err", werr)
+	}
+	row.Status = out.Status
+	row.Error = out.Error
+	row.FailureKind = out.FailureKind
+	e.running[nodeID] = row
+	go func() {
+		e.jobs <- nodeJob{n: n, iter: iter, row: row, finished: true, out: out}
 	}()
 }
 
@@ -1014,6 +1034,10 @@ func noAskNoteFor(run *Run, n Node) string {
 //
 // 无人值守时没人能回答提问卡片，引擎也不会把提问识别成等待；与其让卡片画出来
 // 没人答，不如直接要求模型别问、按最合理的假设继续（与群聊无人值守同一口径）。
+// resumeReasonHandoffRepair marks a node resumed to re-issue a handoff card
+// after the previous one failed to parse (see RetryHandoff).
+const resumeReasonHandoffRepair = "handoff_repair"
+
 const unattendedNote = "本次运行是无人值守模式：" + service.UnattendedNoAskNote
 
 // nodeNoAskNote 是交互式运行里「允许提问」关掉的节点追加的一句要求。
@@ -1044,7 +1068,7 @@ func resumeOpening(reason string) string {
 		return "继续这一步。用户看了你的产出后接着说（按它改，改完再交出一张交接卡）："
 	case "rerun":
 		return "上游的交接内容变了（见下面的「人工补充」），请在原有成果基础上更新这一步，改完交出一张新的交接卡："
-	case "handoff_repair":
+	case resumeReasonHandoffRepair:
 		return "上一条回复的交接卡格式不对，请只基于你刚才已有的结果重新输出一张合法的交接卡；不要重复执行已经做过的工具步骤，也不要重新完成任务："
 	default:
 		return "请从刚才中断的位置继续执行。"
@@ -1059,7 +1083,7 @@ func resumeOpening(reason string) string {
 func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 	prompt := resumeOpening(reason)
 	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
-		if reason == "handoff_repair" {
+		if reason == resumeReasonHandoffRepair {
 			prompt += "\n\n解析失败原因：" + clipText(manual, maxManualChars)
 		} else {
 			prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
@@ -1099,19 +1123,19 @@ func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	}
 	row, err := latestNodeWithSession(e.runID, nodeID)
 	if err != nil || row == nil || row.SessionID == "" || !nodeSessionAlive(row.SessionID) {
-		if reason == "handoff_repair" {
+		if reason == resumeReasonHandoffRepair {
 			return launchDecision{fatalResume: "节点会话已不可续，无法只补交交接卡"}
 		}
 		return launchDecision{}
 	}
 	if store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID) {
 		// 后端会话已经没了：模型手里没有任务书，必须重发完整版（修复回合除外）。
-		if reason == "handoff_repair" {
+		if reason == resumeReasonHandoffRepair {
 			return launchDecision{fatalResume: "节点会话已不可续，无法只补交交接卡"}
 		}
 		return launchDecision{}
 	}
-	if reason == "rerun" || reason == "handoff_repair" {
+	if reason == "rerun" || reason == resumeReasonHandoffRepair {
 		// 从节点重跑的下游 / 重新生成交接卡：这是新的一轮（新记录行），但沿用
 		// 原来的会话。原记录已经成功 / 失败，不能复用（resumeRunNode 只认未结束的行）。
 		return launchDecision{sessionID: row.SessionID, resumeReason: reason}

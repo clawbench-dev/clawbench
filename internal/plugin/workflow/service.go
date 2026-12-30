@@ -965,7 +965,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 // 复用失败那一步的节点会话，发一条短提示让模型只基于已有结果补交合法交接卡
 // （不重跑任务、不重复工具步骤）。新的一轮执行记一条新记录；成功后按正常出边
 // 往下走，仍失败就保持失败状态并显示新的原因。
-func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo // 一串校验 + 条件抢运行，拆开会打断先后顺序
+func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo,gocognit // 一串校验 + 条件抢运行，拆开会打断先后顺序
 	run, err := getRun(runID)
 	if err != nil {
 		return nil, err
@@ -1031,7 +1031,7 @@ func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo
 	}
 	// 覆盖写入：Manual 之前可能留着用户回答 / 上游变化说明，不能当成解析原因。
 	state.Manual[nodeID] = detail
-	markResume(run, nodeID, "handoff_repair")
+	markResume(run, nodeID, resumeReasonHandoffRepair)
 
 	// 下游若已经跑过（成功 / 失败）或被跳过，这一步重新交出交接卡后要让它们
 	// 重新执行一遍，拿到新的上游产出；清掉它们的出边判定，并标进这一波重跑。

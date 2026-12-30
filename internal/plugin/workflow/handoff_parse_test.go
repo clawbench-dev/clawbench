@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/ai"
@@ -411,4 +412,94 @@ func TestHandoff_RepairTurnStillMissingCardFails(t *testing.T) {
 	require.Equal(t, NodeFailed, out.Status)
 	require.Equal(t, FailureKindHandoffParse, out.FailureKind)
 	require.Contains(t, out.Error, "重新生成后仍没有写出交接卡")
+}
+
+// 未知的运行 id 返回 not found（不是 500，也不是空运行）。
+func TestRetryHandoff_UnknownRunIsNotFound(t *testing.T) {
+	useWorkflowRunDB(t)
+	_, err := RetryHandoff("r_no_such_run", "a", "")
+	require.Error(t, err)
+}
+
+// 运行还在跑（或引擎仍在登记表里）时拒绝：不能一边跑一边重新生成交接卡。
+func TestRetryHandoff_RejectsRunningRun(t *testing.T) {
+	useWorkflowRunDB(t)
+	run := &Run{ID: "r_retry_running", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, SessionID: "sess_r", TotalNodes: 1}
+	require.NoError(t, insertRun(run))
+	_, err := RetryHandoff(run.ID, "a", "")
+	require.Error(t, err)
+	var ge *GraphError
+	require.ErrorAs(t, err, &ge)
+	assert.Equal(t, 409, ge.Status)
+}
+
+// 只有失败的运行能重新生成：成功 / 已取消的运行都拒绝。
+func TestRetryHandoff_RejectsNonFailedRun(t *testing.T) {
+	useWorkflowRunDB(t)
+	for _, status := range []RunStatus{RunSucceeded, RunCancelled} {
+		run := &Run{ID: "r_retry_" + string(status), WorkflowID: "wf", Snapshot: agentGraph("a"), Status: status, SessionID: "sess_" + string(status), TotalNodes: 1}
+		require.NoError(t, insertRun(run))
+		_, err := RetryHandoff(run.ID, "a", "")
+		require.Error(t, err, "status %s must be rejected", status)
+	}
+}
+
+// 该节点还没有任何带会话的执行记录时给出明确错误（不是空指针）。
+func TestRetryHandoff_RejectsNodeWithoutSession(t *testing.T) {
+	useWorkflowRunDB(t)
+	run := &Run{ID: "r_retry_nosess", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunFailed, SessionID: "sess_ns", TotalNodes: 1}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeFailed}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent",
+		Status: NodeFailed, SessionID: "", Error: "交接卡解析失败：x", FailureKind: FailureKindHandoffParse,
+	}))
+	_, err := RetryHandoff(run.ID, "a", "")
+	require.Error(t, err)
+}
+
+// 指定的 execID 不是最新一次执行时拒绝：只允许对最新那次失败重新生成，
+// 否则补交的卡片会挂到一条已被取代的记录上。
+func TestRetryHandoff_RejectsStaleExecID(t *testing.T) {
+	useWorkflowRunDB(t)
+	run := &Run{ID: "r_retry_stale_exec", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunFailed, SessionID: "sess_se", TotalNodes: 1}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeFailed}
+	require.NoError(t, insertRun(run))
+	old := &RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 1,
+		Status: NodeFailed, SessionID: "node_se", Error: "交接卡解析失败：old", FailureKind: FailureKindHandoffParse,
+	}
+	require.NoError(t, insertRunNode(old))
+	latest := &RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 2,
+		Status: NodeFailed, SessionID: "node_se", Error: "交接卡解析失败：new", FailureKind: FailureKindHandoffParse,
+	}
+	require.NoError(t, insertRunNode(latest))
+	_, err := writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', 'ext-1')`,
+		"node_se", fakeAIBackendName,
+	)
+	require.NoError(t, err)
+	_, err = RetryHandoff(run.ID, "a", old.ID)
+	require.Error(t, err)
+}
+
+// 节点已经不在失败状态（例如别处已重试成功）时给出明确错误。
+func TestRetryHandoff_RejectsNodeNoLongerFailed(t *testing.T) {
+	useWorkflowRunDB(t)
+	run := &Run{ID: "r_retry_state_drift", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunFailed, SessionID: "sess_sd", TotalNodes: 1}
+	// 账本里该节点已经不是失败态（与行记录的失败态不一致）。
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent",
+		Status: NodeFailed, SessionID: "node_sd", Error: "交接卡解析失败：x", FailureKind: FailureKindHandoffParse,
+	}))
+	_, err := writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', 'ext-sd')`,
+		"node_sd", fakeAIBackendName,
+	)
+	require.NoError(t, err)
+	_, err = RetryHandoff(run.ID, "a", "")
+	require.Error(t, err)
 }
