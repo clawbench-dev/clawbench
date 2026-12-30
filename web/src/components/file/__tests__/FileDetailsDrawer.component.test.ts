@@ -12,6 +12,7 @@ vi.mock('vue-i18n', () => ({
 
 const { mockStore } = vi.hoisted(() => ({
   mockStore: {
+    selectFile: vi.fn(),
     state: {
       projectRoot: '/proj',
       currentDir: '/proj/src',
@@ -149,21 +150,39 @@ describe('FileDetailsDrawer — detailItems', () => {
     expect(wrapper.text()).toContain('17')
   })
 
-  it('shows the encoding the server decoded with', () => {
+  it('shows the encoding selector with the decoded charset for text files', async () => {
     const wrapper = mountDrawer({
-      file: { name: 'foo.ts', path: 'src/foo.ts', encoding: 'GBK' },
+      file: { name: 'foo.ts', path: 'src/foo.ts', content: 'x', encoding: 'GBK' },
       open: true,
     })
-    expect(wrapper.text()).toContain('GBK')
+    const picker = wrapper.findComponent({ name: 'FileEncodingSelect' })
+    expect(picker.exists()).toBe(true)
+    expect(picker.props('detectedEncoding')).toBe('GBK')
   })
 
-  it('shows a dash when no encoding was reported (binary / media)', () => {
+  it('omits the encoding row when no encoding was reported (binary / media)', () => {
     const wrapper = mountDrawer({
       file: { name: 'photo.png', path: 'src/photo.png' },
       open: true,
     })
-    expect(wrapper.text()).toContain('—')
-    expect(wrapper.text()).not.toContain('UTF-8')
+    expect(wrapper.findComponent({ name: 'FileEncodingSelect' }).exists()).toBe(false)
+  })
+
+  it('remembers the picked encoding and re-reads the file', async () => {
+    const { setEncodingProjectRoot, reloadEncodingPreferences, getPreferredEncoding } =
+      await import('@/utils/fileEncoding')
+    setEncodingProjectRoot('/proj')
+    reloadEncodingPreferences()
+    mockStore.selectFile = vi.fn().mockResolvedValue(true)
+    const wrapper = mountDrawer({
+      file: { name: 'gbk.txt', path: 'gbk.txt', content: 'x', encoding: 'GB18030' },
+      open: true,
+    })
+    const picker = wrapper.findComponent({ name: 'FileEncodingSelect' })
+    picker.vm.$emit('change', 'GBK')
+    await flushPromises()
+    expect(getPreferredEncoding('gbk.txt')).toBe('GBK')
+    expect(mockStore.selectFile).toHaveBeenCalledWith('gbk.txt', false, false, false, false)
   })
 })
 

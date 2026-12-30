@@ -24,6 +24,21 @@
           />
         </div>
       </div>
+      <!-- Text encoding: a low-frequency setting, so it lives here in the file
+           details drawer instead of the preview toolbars. Picking one remembers
+           it per file and re-reads the file with it. -->
+      <div v-if="fileEncoding" class="details-row details-row-encoding">
+        <span class="details-label">{{ t('file.details.encoding') }}</span>
+        <div class="details-value-wrap">
+          <FileEncodingSelect
+            :encoding="fileEncoding"
+            :detected-encoding="file?.encoding || ''"
+            :disabled="editing"
+            :disabled-reason="t('file.codePreview.encodingEditingDisabled')"
+            @change="handleEncodingChange"
+          />
+        </div>
+      </div>
     </div>
 
   </BottomSheet>
@@ -36,8 +51,11 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { copyText } from '@/utils/clipboard'
 import FileIcon from '@/components/common/FileIcon.vue'
+import FileEncodingSelect from '@/components/file/FileEncodingSelect.vue'
 import { store } from '@/stores/app.ts'
 import { getFileType, formatFileSize } from '@/utils/fileType.ts'
+import { encodingRevision, getPreferredEncoding, setPreferredEncoding } from '@/utils/fileEncoding'
+import { useFileEditor } from '@/composables/useFileEditor.ts'
 
 const props = defineProps({
   file: Object,
@@ -116,11 +134,32 @@ const detailItems = computed(() => {
     items.push({ label: t('file.details.lineCount'), value: lineCount.value })
     items.push({ label: t('file.details.charCount'), value: charCount.value })
   }
-  // Show what the file was actually decoded with; binary/media responses
-  // carry no encoding, so report a dash instead of claiming UTF-8.
-  items.push({ label: t('file.details.encoding'), value: props.file.encoding || '—' })
   return items
 })
+
+// ── Text encoding ──────────────────────────────────────────────────────────
+// Shown as a selector row when the server decoded the file as text (binary /
+// media responses carry no `encoding`). The pick is remembered per file and
+// the store re-reads the file with it; the server reports back the charset it
+// actually used.
+const fileEditor = useFileEditor()
+const editing = fileEditor.editing
+
+const fileEncoding = computed(() => {
+  if (!props.file?.encoding) return ''
+  // `encodingRevision` is read so the label refreshes when the pick changes.
+  void encodingRevision.value
+  return getPreferredEncoding(props.file?.path)
+})
+
+function handleEncodingChange(encoding) {
+  const path = props.file?.path
+  if (!path || editing.value) return
+  setPreferredEncoding(path, encoding)
+  // Keep forceText for a file opened via "Open as text": without it the
+  // re-request returns isBinary and the placeholder comes back.
+  void store.selectFile(path, false, false, false, props.file?.forcedText === true)
+}
 </script>
 
 <style scoped>
@@ -161,6 +200,12 @@ const detailItems = computed(() => {
 
 .details-value-copyable {
   cursor: pointer;
+}
+
+/* The encoding selector sits where a value would; its own trigger supplies the
+   text face, so the row only needs to keep the label column aligned. */
+.details-row-encoding {
+  cursor: default;
 }
 
 .details-copy-btn {

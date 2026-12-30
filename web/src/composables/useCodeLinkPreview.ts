@@ -17,7 +17,7 @@ import { appLog } from '@/utils/appLog'
 import { apiGet } from '@/utils/api'
 import { openFilePath } from '@/composables/useFilePathAnnotation'
 import { parseLineRanges } from '@/utils/lineRanges'
-import { encodingRevision, getPreferredEncoding, setPreferredEncoding } from '@/utils/fileEncoding'
+import { encodingRevision, getPreferredEncoding } from '@/utils/fileEncoding'
 import { joinPath, isAbsolutePath } from '@/utils/path'
 import { buildDirListUrl } from '@/utils/dirList'
 import { getFileType } from '@/utils/fileType'
@@ -142,22 +142,21 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
   const fileContent = ref<FileContentResponse | null>(null)
   const slicedCode = ref<CodeSliceResult | null>(null)
   // ── Text encoding ──────────────────────────────────────────────────────
-  // `encodingOverride` is an explicit pick made for the CURRENT target; null
-  // falls back to the per-file remembered preference (utils/fileEncoding), and
-  // "auto" means the server detects. The server does all the decoding and
-  // reports the charset it used back in `fileContent.encoding`.
-  const encodingOverride = ref<string | null>(null)
+  // The per-file remembered pick (utils/fileEncoding; "auto" = let the server
+  // detect). The pick is changed from the file details drawer, which re-reads
+  // the file; the server does the decoding and reports the charset it used
+  // back in `fileContent.encoding`.
   const effectiveEncoding = computed<string>(() => {
-    // Read the revision so a change made elsewhere (the full-screen viewer) is
+    // Read the revision so a change made elsewhere (the details drawer) is
     // picked up; the preference map itself is a plain module-level object.
     void encodingRevision.value
-    if (encodingOverride.value) return encodingOverride.value
     return getPreferredEncoding(target.value?.filePath)
   })
   /** Charset the server actually decoded the shown content with ("" = unknown). */
   const detectedEncoding = computed(() => fileContent.value?.encoding || '')
   /** The encoding the in-flight/last fetch was made with (guards the watcher). */
-  let lastRequestedEncoding = '' 
+  let lastRequestedEncoding = ''
+
   const errorCode = ref<PreviewErrorCode | null>(null)
   const errorMessage = ref<string | null>(null)
   const isLargeFile = ref(false)
@@ -834,9 +833,6 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     dirLoading.value = false
     dirError.value = false
     mode.value = wasPinned && previewMode !== 'sheet' ? 'pinned' : previewMode
-    // A new target starts from its own remembered encoding (or auto); a pick
-    // made for the previous file must not carry over.
-    encodingOverride.value = null
     contextExpansion.value = 0
     extraAboveLines.value = 0
     extraBelowLines.value = 0
@@ -920,20 +916,9 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     renderMode.value = renderMode.value === 'rendered' ? 'source' : 'rendered'
   }
 
-  /**
-   * Pick the text encoding for the current file. Remembered per file, and the
-   * content is re-fetched so the new decoding shows immediately.
-   */
-  const setEncoding = (encoding: string) => {
-    const path = target.value?.filePath
-    if (!path) return
-    setPreferredEncoding(path, encoding)
-    encodingOverride.value = encoding
-  }
-
-  // The pick may also be changed elsewhere (the full-screen viewer on the other
-  // side of a wide screen). When the effective encoding moves away from the one
-  // the content was fetched with, re-fetch so the label and the text agree.
+  // The pick is changed in the file details drawer (a low-frequency setting).
+  // When the remembered encoding moves away from the one the content was
+  // fetched with, re-fetch so the preview follows it.
   watch(effectiveEncoding, (enc) => {
     if (!visible.value || !target.value) return
     if (enc === lastRequestedEncoding) return
@@ -1199,10 +1184,8 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     extraBelowLines,
     placement,
     renderMode,
-    encodingOverride,
     effectiveEncoding,
     detectedEncoding,
-    setEncoding,
     previewKind,
     isMarkdown,
     isHtml,

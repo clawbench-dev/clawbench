@@ -20,9 +20,6 @@
       :html-inspect-active="htmlInspectActive"
       :can-translate="canTranslate"
       :translate-busy="translating"
-      :encoding="fileEncoding"
-      :detected-encoding="file?.encoding || ''"
-      @set-encoding="handleSetEncoding"
       @translate="translateTo()"
       @delete="handleDeleteRequest(file.path)"
       @toggle-view="handleToggleViewRequest"
@@ -453,7 +450,6 @@ import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
 import { useToast } from '@/composables/useToast.ts'
 import { useFeatureFlags } from '@/composables/useFeatureFlags'
 import { useCodeEditorSave } from '@/composables/useCodeEditorSave.ts'
-import { encodingRevision, getPreferredEncoding, setPreferredEncoding } from '@/utils/fileEncoding'
 import { wysiwygBlockReason } from '@/utils/markdownWysiwyg.ts'
 import { getNative } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
@@ -1922,47 +1918,6 @@ function handleOpenAsText() {
     if (!props.file?.path) return
     store.selectFile(props.file.path, false, false, false, true)
 }
-
-// ── Text encoding ──────────────────────────────────────────────────────────
-// The pick is remembered per file (utils/fileEncoding) and the store re-reads
-// the file with it; the server reports back the charset it actually used.
-// `encodingRevision` is read so the label refreshes when the pick changes
-// (the preference map itself is a plain module-level object).
-const fileEncoding = computed(() => {
-  void encodingRevision.value
-  return getPreferredEncoding(props.file?.path)
-})
-
-function handleSetEncoding(encoding) {
-    const path = props.file?.path
-    if (!path) return
-    // Switching encoding re-reads the file, which replaces the editor buffer;
-    // doing that while editing would silently discard unsaved edits. The
-    // selector is disabled while editing (see FileHeader), this is the guard.
-    if (editing.value) return
-    setPreferredEncoding(path, encoding)
-    // Keep forceText for a file opened via "Open as text": without it the
-    // re-request returns isBinary and the placeholder comes back.
-    void store.selectFile(path, false, false, false, props.file?.forcedText === true)
-}
-
-// The encoding can be changed from the quick-preview card on the other side of
-// the screen; when the remembered pick no longer matches what this file was
-// actually read with, re-read it so the label and the text stay in sync.
-watch(
-    () => [fileEncoding.value, props.file?.path, props.file?.requestedEncoding],
-    () => {
-        const path = props.file?.path
-        if (!path || editing.value) return
-        // A switch made right here already started a re-read; don't stack a
-        // second request for the same pick.
-        if (store.state.fileLoading) return
-        const wanted = fileEncoding.value
-        const used = props.file?.requestedEncoding || 'auto'
-        if (wanted === used) return
-        void store.selectFile(path, false, false, false, props.file?.forcedText === true)
-    }
-)
 
 function handleDownload(path) {
     downloadFileByPath(path, props.file?.name)
