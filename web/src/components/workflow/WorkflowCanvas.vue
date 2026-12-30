@@ -996,9 +996,12 @@ defineExpose({ requestBack, confirmLeave })
       />
 
       <div class="wf-header-toolbar">
-        <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
-        <span v-if="snapshotMode" class="wf-run-banner" :title="t('workflow.snapshot.readonlyHint')">{{ t('workflow.snapshot.readonly') }}</span>
         <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
+          <!-- 只读横幅是 ActionBar 的「非按钮子元素」：放在栏里而不是栏外，
+             这样它永远紧贴着按钮（栏右侧对齐），不会在栏变宽后漂到左边。
+             ActionBar 量宽时会把非按钮子元素钉在原宽并从可用宽度里扣掉。 -->
+          <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+          <span v-if="snapshotMode" class="wf-run-banner" :title="t('workflow.snapshot.readonlyHint')">{{ t('workflow.snapshot.readonly') }}</span>
           <button
             v-if="!snapshotMode"
             type="button"
@@ -1350,13 +1353,18 @@ defineExpose({ requestBack, confirmLeave })
 }
 
 /* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。
-   `align-self: stretch` 让这条线撑满整条 header 的高度。 */
+   `align-self: stretch` 让这条线撑满整条 header 的高度。
+
+   `flex: 1 1 auto`（不是 `0 1 auto`）：工具栏必须跟着容器一起变宽。
+   写成 `0 1 auto` 时，拉窄 → ActionBar 折叠 → 工具栏的内容宽度缩到只剩
+   「一个按钮 + 更多」→ 工具栏自己也缩到那么宽；再拉宽时它不长回去，
+   ActionBar 永远量到折叠后的那点宽度，按钮就再也回不来了。 */
 .wf-header-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
   padding-left: var(--space-3);
