@@ -261,6 +261,11 @@ describe('bridge: native notification IPC', () => {
     expect(handlers.has('native:dismiss-notification')).toBe(true)
   })
 
+  it('registers the drag-out channel the preload invokes', () => {
+    // Alt+drag in the file manager calls `dragFilesOut` → `native:drag-files-out`.
+    expect(handlers.has('native:drag-files-out')).toBe(true)
+  })
+
   it('dismiss-notification resolves without throwing for any subject', async () => {
     // Best-effort contract: an unknown subject is a no-op, never a rejection.
     await expect(invoke('native:dismiss-notification', '', 's1')).resolves.toBeUndefined()

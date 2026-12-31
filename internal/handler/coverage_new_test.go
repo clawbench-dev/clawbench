@@ -186,11 +186,43 @@ func TestServeFileArchive_WrongMethod(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	req := newRequest(t, http.MethodGet, "/api/file/archive", nil)
+	req := newRequest(t, http.MethodPut, "/api/file/archive", nil)
 	withProjectCookie(req, env.ProjectDir)
 
 	w := callHandler(ServeFileArchive, req)
 	assertStatus(t, w, http.StatusMethodNotAllowed)
+}
+
+// The GET form exists for the browser drag-out (a DownloadURL can only carry
+// a URL), so the same zip must come back from ?path= repeats.
+func TestServeFileArchive_GetQueryPaths(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	createTestFile(t, env.ProjectDir, "a.txt", "aaa")
+	createTestFile(t, env.ProjectDir, "b.txt", "bbb")
+
+	req := newRequest(t, http.MethodGet, "/api/file/archive?path=a.txt&path=b.txt", nil)
+	withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeFileArchive, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "application/zip", w.Header().Get("Content-Type"))
+
+	reader, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	require.NoError(t, err)
+	assert.Len(t, reader.File, 2)
+}
+
+func TestServeFileArchive_GetMissingPath_Returns400(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodGet, "/api/file/archive", nil)
+	withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeFileArchive, req)
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestServeFileArchive_NoAccessiblePaths_Returns400(t *testing.T) {

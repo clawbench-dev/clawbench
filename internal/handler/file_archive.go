@@ -15,25 +15,34 @@ import (
 // maxArchivePaths limits the number of paths in a single archive request.
 const maxArchivePaths = 1000
 
-// ServeFileArchive handles POST /api/file/archive
-// Accepts { paths: ["rel/path1", "rel/path2"] } and streams a zip archive.
-// Paths can be files or directories; each is walked and added to the zip.
+// ServeFileArchive handles POST /api/file/archive (body { paths: [...] }) and
+// GET /api/file/archive?path=a&path=b — both stream a zip archive. The GET form
+// exists because a browser can only carry a URL in a drag-out (`DownloadURL`),
+// which is how the file manager lets you drag files to the desktop; a
+// multi-file drag becomes one zip. Paths can be files or directories; each is
+// walked and added to the zip.
 func ServeFileArchive(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // multi-format archive creation
-	if !requireMethod(w, r, http.MethodPost) {
+	if !requireMethod(w, r, http.MethodPost, http.MethodGet) {
 		return
 	}
 
-	var req struct {
-		Paths []string `json:"paths"`
+	var paths []string
+	if r.Method == http.MethodGet {
+		paths = r.URL.Query()["path"]
+	} else {
+		var req struct {
+			Paths []string `json:"paths"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		paths = req.Paths
 	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if len(req.Paths) == 0 {
+	if len(paths) == 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
 		return
 	}
-	if len(req.Paths) > maxArchivePaths {
+	if len(paths) > maxArchivePaths {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveFailed")
 		return
 	}
@@ -44,7 +53,7 @@ func ServeFileArchive(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		relPath string // original relative path for zip entry prefix
 	}
 	var entries []absEntry
-	for _, p := range req.Paths {
+	for _, p := range paths {
 		absPath, ok := resolveAbsPath(w, r, p)
 		if !ok {
 			return

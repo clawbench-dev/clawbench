@@ -6796,6 +6796,29 @@ paths:
           description: 结果
 
   /api/file/archive:
+    get:
+      tags: [Files]
+      summary: 打包为 zip（GET 形式，供浏览器拖出下载）
+      operationId: fileArchiveGet
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 要打包的路径（项目相对或绝对），可重复传多个
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "200":
+          description: zip 字节
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
     post:
       tags: [Files]
       summary: 打包为 zip

@@ -161,8 +161,9 @@ export interface AttachDragOptions {
   endLine?: number
   /** Multi-selection: the whole dragged set (line ranges never combine with it). */
   entries?: AttachDragEntry[]
-  /** `move` for file-manager browse rows, which can also be dropped on a folder. */
-  effectAllowed?: 'copy' | 'move'
+  /** `move` for file-manager browse rows, which can also be dropped on a folder;
+   *  `copyMove` when the same drag can also land on the OS desktop (browser drag-out). */
+  effectAllowed?: 'copy' | 'move' | 'copyMove'
 }
 
 /**
