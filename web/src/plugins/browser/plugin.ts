@@ -2,7 +2,7 @@ import { Globe } from 'lucide-vue-next'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 import { parkBrowserUrl } from '@/composables/useBrowserOpen'
 import { appLog } from '@/utils/appLog'
-import { getNative } from '@/utils/clawbenchNative'
+import { getNative, getNativeHostPlatform } from '@/utils/clawbenchNative'
 
 const TAG = 'BrowserPlugin'
 
@@ -39,7 +39,7 @@ export default {
    * 不该再出现：用户的要求是「永远不再看到内置的那个浏览器」。宿主据此不把它
    * 当页签（左栏不画页签按钮、也不挂面板），但点入口仍然走 onClick 打开原生页。
    *
-   * 桌面端没有这回事——那边左栏页签本身就是浏览器。
+   * 桌面端和鸿蒙没有这回事——那边左栏页签本身就是浏览器。
    */
   externalSurface: () => isAndroidHost(),
   unavailableReasonKey: 'settings.dockPlugins.unavailable.browser',
@@ -47,11 +47,11 @@ export default {
    * 安卓上点这个入口 = 打开「浏览器页面」（独立的一页），不是在主界面里盖
    * 一块网页——网页盖在所有浮层之上时，页面里任何弹层都挡不住它。
    *
-   * 桌面端不动：那边是左栏里一个真页签（Electron 的 <webview>）。
+   * 桌面端和鸿蒙不动：那边是左栏里一个真页签。
    */
   onClick: () => {
     if (!isAndroidHost()) return
-    const native = androidNative()
+    const native = getNative()
     if (typeof native?.openBrowserPage !== 'function') return
     try {
       void Promise.resolve(native.openBrowserPage()).catch(() => {})
@@ -88,26 +88,16 @@ export default {
   ],
 } satisfies DockPlugin
 
-/** 安卓原生桥（拿不到就是 undefined）。 */
-function androidNative(): { openBrowserPage?: () => Promise<void> } | undefined {
-  try {
-    const w = window as unknown as { ClawBenchNative?: { openBrowserPage?: () => Promise<void> } }
-    return w.ClawBenchNative
-  } catch {
-    return undefined
-  }
-}
-
+/**
+ * 只认安卓壳。鸿蒙同样是 isNativeApp + browserShow，但它没有独立的浏览器页面，
+ * 网页就盖在本页签里——按「不是桌面就是安卓」判断会让鸿蒙的浏览器页签消失，
+ * 点入口也没有反应。
+ */
 function isAndroidHost(): boolean {
   try {
-    const w = window as unknown as {
-      ClawBenchNative?: { isNativeApp?: () => boolean; isDesktopApp?: () => boolean; browserShow?: unknown }
-    }
-    const native = w.ClawBenchNative
-    if (!native) return false
-    if (native.isNativeApp?.() !== true) return false
-    if (native.isDesktopApp?.() === true) return false
-    return typeof native.browserShow === 'function'
+    const native = getNative()
+    return getNativeHostPlatform() === 'android' &&
+      !!native && 'browserShow' in native && typeof native.browserShow === 'function'
   } catch {
     return false
   }

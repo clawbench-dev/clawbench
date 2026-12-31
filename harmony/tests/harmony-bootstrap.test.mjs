@@ -24,7 +24,8 @@ function createPage({ origin = 'https://example.com', path = '/', subframe = fal
   window.top = subframe ? {} : window;
   if (native) window.ClawBenchNative = native;
   runInNewContext(code.replace('__HARMONY_CONFIG__', JSON.stringify({
-    origin: 'https://example.com', channel: 'random-channel', language: 'zh', theme: 'gruvbox-dark', version: '0.1.2'
+    origin: 'https://example.com', channel: 'random-channel', language: 'zh', theme: 'gruvbox-dark', version: '0.1.2',
+    deviceName: 'Pura 90 Pro'
   })), {
     window, location: { origin, pathname: path },
     setTimeout(handler, delay) {
@@ -96,7 +97,6 @@ test('the legacy browser probe finds the native view without gaining server mana
   const { port, messages } = connectPort(page);
   const native = page.window.ClawBenchNative;
   assert.equal(native.isNativeApp(), true);
-  assert.equal(native.isDesktopApp(), false);
   assert.equal(native.getHostPlatform(), 'harmonyos');
   assert.ok(Object.isFrozen(native));
   assert.deepEqual(Object.getOwnPropertyNames(native).sort(), ['browserShow', 'getHostPlatform', 'isDesktopApp', 'isNativeApp']);
@@ -106,6 +106,56 @@ test('the legacy browser probe finds the native view without gaining server mana
   assert.equal(messages[0].method, 'browserShow');
   assert.deepEqual(messages[0].args.map(arg => JSON.parse(arg)), ['tab-1', rect]);
   port.onmessage({ data: JSON.stringify({ id: messages[0].id, result: 'null' }) });
+  assert.equal(page.timers.size, 0);
+});
+
+test('released browser plugins offer the in-panel browser on HarmonyOS', () => {
+  const { window } = createPage();
+  const probe = window.ClawBenchNative;
+  const bridge = window.ClawBenchHarmony;
+  // The host checks shipped in each release, reduced to the members they read.
+  const mobile = native => native.isNativeApp() === true && native.isDesktopApp() !== true &&
+    typeof native.browserShow === 'function';
+  const available0156 = probe.isDesktopApp() === true || mobile(probe);
+  const available0158 = bridge.isDesktopApp() === true || mobile(bridge);
+  const externalSurface0158 = mobile(probe);
+  assert.equal(available0156, true);
+  assert.equal(available0158, true);
+  assert.equal(externalSurface0158, false, 'the browser tab must not be replaced by an Android page');
+  // The panel picks its native view through the real bridge.
+  assert.equal(bridge.isDesktopApp(), false);
+});
+
+test('the device name is available synchronously', () => {
+  assert.equal(createPage().window.ClawBenchHarmony.getDeviceName(), 'Pura 90 Pro');
+});
+
+test('clipboard images travel as base64 and failures reject', async () => {
+  const page = createPage();
+  const { port, messages } = connectPort(page);
+  const bridge = page.window.ClawBenchHarmony;
+  const written = bridge.writeClipboardImage('iVBORw0=');
+  const read = bridge.readClipboardImage();
+  assert.deepEqual(messages.map(m => m.method), ['writeClipboardImage', 'readClipboardImage']);
+  assert.deepEqual(messages[0].args, [JSON.stringify('iVBORw0=')]);
+  // Reading may wait for the user to answer the permission prompt; writing a
+  // large image decodes pixels on the native side.
+  assert.deepEqual([...page.timerDelays.values()], [300000, 300000]);
+  port.onmessage({ data: JSON.stringify({ id: messages[0].id, result: 'true' }) });
+  port.onmessage({ data: JSON.stringify({ id: messages[1].id, result: JSON.stringify('iVBORw0=') }) });
+  assert.equal(await written, true);
+  assert.equal(await read, 'iVBORw0=');
+  const failed = bridge.writeClipboardImage('');
+  port.onmessage({ data: JSON.stringify({ id: messages[2].id, error: 'failed' }) });
+  await assert.rejects(failed, /failed/);
+});
+
+test('oversized clipboard images reject before reaching the native message cap', async () => {
+  const page = createPage();
+  const { messages } = connectPort(page);
+  const tooBig = 'A'.repeat(12 * 1024 * 1024 - 1024 + 1);
+  await assert.rejects(page.window.ClawBenchHarmony.writeClipboardImage(tooBig), /too large/);
+  assert.equal(messages.length, 0);
   assert.equal(page.timers.size, 0);
 });
 

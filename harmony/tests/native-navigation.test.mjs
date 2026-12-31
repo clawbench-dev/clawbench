@@ -72,6 +72,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
     isTrustedAppUrl, parseServerAddress, APP_VERSION, isLocalLoginPage, portBrowserUrl, Error,
     Date: { now },
     NativeFailure, nativeMessage, formatNativeError, loopbackUrl,
+    deviceDisplayName: () => 'Fixture phone',
     SandboxSession: class {
       constructor(url) { this.url = url; }
       open(url) { this.url = url; }
@@ -1169,4 +1170,24 @@ test('returning to login keeps the newest accepted rotation even when it was que
   assert.deepEqual(writes, ['first-rotation', 'latest-rotation']);
   assert.equal(displayedPassword, 'latest-rotation');
   assert.equal(h.instance.showWeb, false);
+});
+
+test('clipboard images pass the bridge size limit that still applies to other calls', async () => {
+  const { instance } = host();
+  const images = [];
+  const texts = [];
+  instance.clipboard = {
+    async writeImage(value) { images.push(value.length); },
+    async write(value) { texts.push(value.length); }
+  };
+  const answers = [];
+  const port = { postMessageEvent: message => answers.push(JSON.parse(message)) };
+  const large = 'A'.repeat(200000);
+  const send = (id, method) => instance.receiveBridge(
+    JSON.stringify({ id, method, args: [JSON.stringify(large)] }), port, instance.connectionId, instance.documentId);
+  await send(1, 'writeClipboardImage');
+  await send(2, 'writeClipboardText');
+  assert.deepEqual(images, [large.length]);
+  assert.deepEqual(texts, []);
+  assert.deepEqual(answers, [{ id: 1, result: 'true' }]);
 });
