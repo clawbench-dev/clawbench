@@ -273,6 +273,16 @@ describe('RunStructure output rendering', () => {
     expect(sfc).toContain('max-height: none')
     expect(sfc).not.toMatch(/\.wf-output-box\.is-collapsed \{/)
   })
+
+  // 卡片里的输出正文把 .markdown-body 自带的 overflow-x: hidden 改成了
+  // overflow: visible，必须自己补长词折行兜底，否则一个长路径 / 长 URL
+  // 会把整条时间轴撑宽，概览页出现横向滚动条。
+  it('wraps long unbreakable tokens inside the output card', () => {
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
+    expect(sfc).toMatch(
+      /\.wf-structure-row-output \.wf-output-md \{[\s\S]*?overflow-wrap:\s*anywhere[\s\S]*?\}/,
+    )
+  })
 })
 
 describe('RunStructure initial prompt card', () => {

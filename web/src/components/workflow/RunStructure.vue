@@ -1266,6 +1266,10 @@ function toggleOutput(key: string) {
   margin: 0;
   padding: 0;
   overflow: visible;
+  /* 长路径 / 长 URL 这类没有空格的词必须在卡片里折行：这里把 .markdown-body
+     自带的 overflow-x: hidden 换成了 visible，又不继承聊天气泡的
+     overflow-wrap 兜底，否则一个长词会把整条时间轴撑宽、出现横向滚动条。 */
+  overflow-wrap: anywhere;
   min-height: 0;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
