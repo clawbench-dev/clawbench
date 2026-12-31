@@ -35,8 +35,9 @@ func selfImproveMaxInputTokens(configured, modelWindow int) int {
 // override when one is configured, else the built-in agent's default).
 //
 // 0 means UNKNOWN, and unknown deliberately stays unknown: no automatic
-// compaction, no guessed default. The window comes only from a value the user
-// configured, the endpoint's own report, or the catalog entry for its provider.
+// compaction, no guessed default. The window comes from a value the user
+// configured, the endpoint's own report, the catalog entry for its provider,
+// or the catalog consensus across providers — and nothing beyond that.
 func selfImproveModelWindow(modelOverride string) int {
 	agent := model.GetAgent(builtintask.BuiltinAgentID)
 	if strings.TrimSpace(modelOverride) == "" && agent != nil {

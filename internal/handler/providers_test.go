@@ -1842,6 +1842,36 @@ func TestProvidersAPI_ModelListPricesCuratedWithoutEndpoint(t *testing.T) {
 	assert.Equal(t, 3.0, body.Prices["glm-5.2"].Input)
 }
 
+// The picker shows the catalog default window as the context-window placeholder
+// for a model the user did not configure and the endpoint did not report — so the
+// default value the lookup will actually use is discoverable on screen.
+func TestProvidersAPI_ModelListCarriesCatalogWindows(t *testing.T) {
+	setupProvidersHandlerTest(t)
+	model.ReplaceCatalog(&model.Catalog{
+		Providers: map[string]model.CatalogProvider{
+			"a": {ID: "a", Models: []model.CatalogModel{{ID: "glm-5.2", Context: 200000}}},
+			"b": {ID: "b", Models: []model.CatalogModel{{ID: "glm-5.2", Context: 200000}}},
+			"c": {ID: "c", Models: []model.CatalogModel{{ID: "glm-5.2", Context: 128000}}},
+		},
+	})
+	t.Cleanup(func() { model.ReplaceCatalog(nil) })
+
+	_, err := service.CreateProvider(model.Provider{
+		Name: "NoEndpoint", Protocol: model.ProviderProtocolOpenAI, Models: []string{"glm-5.2", "unknown-id"},
+	})
+	require.NoError(t, err)
+
+	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodGet, "/api/providers/1/models", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var body struct {
+		CatalogWindows map[string]int `json:"catalogWindows"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, map[string]int{"glm-5.2": 200000}, body.CatalogWindows,
+		"the most common published window is the default; an unknown id stays absent")
+}
+
 // opencode addresses a model as "<provider>/<model>". A provider's curated list
 // stores bare ids (that is what the endpoint serves), so the picker entries must
 // be namespaced — offering the bare id lets the user pick something opencode

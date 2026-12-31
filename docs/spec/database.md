@@ -1116,8 +1116,8 @@ UNIQUE：`(type, key_id)`
 | base_url | TEXT | NOT NULL | `''` | 端点；空表示只注入密钥 |
 | api_key | TEXT | NOT NULL | `''` | 凭据，永不回显 |
 | auth_mode | TEXT | NOT NULL | `auto` | `auto` / `x-api-key` / `bearer` |
-| context_windows | TEXT | NOT NULL | `'{}'` | 用户为每个模型自己填的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高：本列 > 端点上报（`model_windows`）> models.dev 该提供商条目 > 未知（＝不自动压缩） |
-| model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：`context_windows` > 本列 > models.dev 目录按该提供商查得 > 未知（不自动压缩，也不再跨提供商取最小值） |
+| context_windows | TEXT | NOT NULL | `'{}'` | 用户为每个模型自己填的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高：本列 > 端点上报（`model_windows`）> models.dev 该提供商条目 > models.dev 全目录该模型 id 众数（默认值，并列取较小）> 未知（＝不自动压缩） |
+| model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：`context_windows` > 本列 > models.dev 目录按该提供商查得 > 全目录该模型 id 众数（默认值）> 未知（不自动压缩，也不再跨提供商取最小值） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
