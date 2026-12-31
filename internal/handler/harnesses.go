@@ -58,6 +58,13 @@ type harnessJSON struct {
 	// ToolBudgets is the per-turn tool budget set for the built-in backend
 	// (rounds / tool calls / sub-agents / concurrency / command timeout).
 	ToolBudgets model.ToolBudgets `json:"toolBudgets"`
+	// BasePrompt is the harness's override for the built-in agent's base
+	// prompt; empty means the built-in default.
+	BasePrompt string `json:"basePrompt"`
+	// BasePromptDefault is the built-in default base prompt, sent so the
+	// settings page can show it (placeholder) and the "restore default" button
+	// makes sense. Only set on a builtin harness.
+	BasePromptDefault string `json:"basePromptDefault,omitempty"`
 }
 
 // harnessesResponse is the GET /api/harnesses payload.
@@ -154,6 +161,10 @@ func harnessToJSON(h *model.Harness) harnessJSON {
 		LoginCmd:        model.BackendLoginCmd(h.Vendor),
 		SupportsQRLogin: model.BackendSupportsQRLogin(h.Vendor),
 		ToolBudgets:     h.ToolBudgets,
+		BasePrompt:      h.BasePrompt,
+	}
+	if spec != nil && spec.Builtin {
+		j.BasePromptDefault = model.BuildBuiltinPrompt()
 	}
 	if spec != nil {
 		j.InstallCmd = platform.WithManagedNpmPrefix(spec.InstallCmd)
@@ -262,12 +273,13 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	var req struct {
 		ID          string             `json:"id"`
 		Name        *string            `json:"name"`
 		AcpCmd      *string            `json:"acp_command"`
 		ToolBudgets *model.ToolBudgets `json:"tool_budgets"`
+		BasePrompt  *string            `json:"base_prompt"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -333,6 +345,21 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 			return
 		}
 	}
+	// The base prompt override is for the built-in harness's engine only;
+	// accepting it on another vendor would store a value nothing ever reads.
+	if req.BasePrompt != nil {
+		spec := model.FindSpecByBackend(existing.Vendor)
+		if spec == nil || !spec.Builtin {
+			unlock()
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+	}
+	if req.BasePrompt != nil && len(*req.BasePrompt) > maxHarnessBasePromptBytes {
+		unlock()
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidSystemPrompt")
+		return
+	}
 
 	commandChanged := req.AcpCmd != nil && strings.TrimSpace(*req.AcpCmd) != existing.AcpCommand
 
@@ -345,6 +372,9 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		}
 		if req.ToolBudgets != nil {
 			h.ToolBudgets = req.ToolBudgets.Normalized()
+		}
+		if req.BasePrompt != nil {
+			h.BasePrompt = *req.BasePrompt
 		}
 	})
 	if updated == nil {
@@ -624,3 +654,7 @@ func refreshProbeAgentFor(h *model.Harness) *model.Agent {
 // maxAcpCommandBytes mirrors agentstore.MaxAcpCommandBytes for the harness
 // handlers (the value reaches exec after being split on whitespace).
 const maxAcpCommandBytes = 4096
+
+// maxHarnessBasePromptBytes caps the base prompt override, same limit the
+// per-agent custom_system_prompt uses (32 KiB).
+const maxHarnessBasePromptBytes = 32 * 1024

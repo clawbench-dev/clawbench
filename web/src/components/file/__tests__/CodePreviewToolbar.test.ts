@@ -40,6 +40,119 @@ describe('CodePreviewToolbar tool buttons', () => {
     expect(row.findAll('.action-label, .copy-btn-label').length).toBe(0)
   })
 
+  it('keeps the encoding picker out of the tool row (it lives in file details)', async () => {
+    const wrapper = mountToolbar()
+    await nextTick()
+    // The tool row is icon buttons only; encoding is a low-frequency setting
+    // and moved to the file details drawer.
+    expect(wrapper.find('.file-encoding-select').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'FileEncodingSelect' }).exists()).toBe(false)
+  })
+
+  it('folds into the "more" menu instead of scrolling sideways', async () => {
+    const wrapper = mountToolbar()
+    await nextTick()
+    // The row is menu mode: overflow folds into the more menu, not a scroll row.
+    expect(wrapper.find('.code-preview-meta').classes()).not.toContain('ab--scroll')
+    // No permanent menu entries are enabled in this fixture, so the trigger is
+    // not forced — it only appears when something can fold or a permanent
+    // entry exists.
+    expect(wrapper.find('[data-ab-more]').exists()).toBe(false)
+  })
+
+  it('keeps the "more" trigger for permanent menu entries', async () => {
+    const wrapper = mount(CodePreviewToolbar, {
+      props: {
+        metaText: '120 lines',
+        showTextTools: true,
+        isRenderedView: false,
+        showFileHistory: true,
+        showExportHtml: true,
+        showOpenAsText: true,
+        showSetAsBackground: true,
+        onRowPointerDown: () => {},
+      },
+      global: { plugins: [i18n] },
+    })
+    await nextTick()
+    expect(wrapper.find('[data-ab-more]').exists()).toBe(true)
+  })
+
+  it('promotes the file actions: download / favorite / share / mail / details', async () => {
+    const wrapper = mount(CodePreviewToolbar, {
+      props: {
+        metaText: '120 lines',
+        showTextTools: true,
+        isRenderedView: false,
+        isFavorited: false,
+        mailEnabled: true,
+        shareAllowed: true,
+        isShared: false,
+        onRowPointerDown: () => {},
+      },
+      global: { plugins: [i18n] },
+    })
+    await nextTick()
+    const titles = wrapper.findAll('.code-preview-meta .code-preview-btn')
+      .map(b => b.attributes('title') || b.attributes('aria-label') || '')
+    expect(titles).toContain('Download')
+    expect(titles).toContain('Send by email')
+    expect(titles).toContain('Share link')
+    expect(titles).toContain('Details')
+    expect(titles.some(t => /favorite/i.test(t))).toBe(true)
+
+    const byTitle = (t: string) => wrapper.findAll('.code-preview-meta .code-preview-btn')
+      .find(b => (b.attributes('title') || b.attributes('aria-label') || '') === t)!
+    await byTitle('Download').trigger('click')
+    await byTitle('Send by email').trigger('click')
+    await byTitle('Share link').trigger('click')
+    await byTitle('Details').trigger('click')
+    await wrapper.findAll('.code-preview-meta .code-preview-btn')
+      .find(b => /favorite/i.test(b.attributes('title') || ''))!.trigger('click')
+    expect(wrapper.emitted('download')).toBeTruthy()
+    expect(wrapper.emitted('send-by-mail')).toBeTruthy()
+    expect(wrapper.emitted('share-link')).toBeTruthy()
+    expect(wrapper.emitted('details')).toBeTruthy()
+    expect(wrapper.emitted('toggle-favorite')).toBeTruthy()
+  })
+
+  it('hides the gated file actions when their feature switch is off', async () => {
+    const wrapper = mount(CodePreviewToolbar, {
+      props: {
+        metaText: '120 lines',
+        showTextTools: true,
+        isRenderedView: false,
+        mailEnabled: false,
+        shareAllowed: false,
+        onRowPointerDown: () => {},
+      },
+      global: { plugins: [i18n] },
+    })
+    await nextTick()
+    const titles = wrapper.findAll('.code-preview-meta .code-preview-btn')
+      .map(b => b.attributes('title') || b.attributes('aria-label') || '')
+    expect(titles).not.toContain('Send by email')
+    expect(titles).not.toContain('Share link')
+  })
+
+  it('marks the favorite button active when the target is bookmarked', async () => {
+    const wrapper = mount(CodePreviewToolbar, {
+      props: {
+        metaText: '120 lines',
+        showTextTools: true,
+        isRenderedView: false,
+        isFavorited: true,
+        onRowPointerDown: () => {},
+      },
+      global: { plugins: [i18n] },
+    })
+    await nextTick()
+    const fav = wrapper.findAll('.code-preview-meta .code-preview-btn')
+      .find(b => /favorite/i.test(b.attributes('title') || ''))!
+    expect(fav.classes()).toContain('active')
+    expect(fav.attributes('aria-pressed')).toBe('true')
+  })
+
   it('names every tool through a tooltip', async () => {
     // The icon is all there is, so every tool needs a title — that is what the
     // user reads on hover AND what ActionBar copies into the "more" menu. A

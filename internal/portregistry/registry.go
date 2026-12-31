@@ -22,16 +22,45 @@ import (
 	"clawbench/internal/proxy"
 )
 
+// portActivity tracks live usage of a mapping so idle AUTO mappings can be
+// reclaimed. Conns counts open forwarded connections right now; lastUsed is the
+// last moment one opened or closed. An auto mapping is idle only when BOTH
+// halves say so (no open connection AND nothing happened for the idle window) —
+// a dev server page holding one long WebSocket stays in use forever, and a
+// connection that just closed still buys the full window.
+type portActivity struct {
+	conns    int
+	lastUsed time.Time
+}
+
+// autoIdleTimeout is how long an auto-created mapping must sit idle (no open
+// connection and no new one) before it is reclaimed. Manual mappings are never
+// reclaimed.
+const autoIdleTimeout = 30 * time.Minute
+
+// localhostName is the loopback host name users put in a target; the server
+// dials it as bridgeBindHost (the literal loopback address) so DNS or an
+// IPv6-only resolve can never pick a different interface.
+const localhostName = "localhost"
+
 // ProxyRegistry manages forwarded ports: registration, health checks, and auto-detection.
 type Registry struct {
 	mu            sync.RWMutex
 	ports         map[int]*model.ForwardedPort // key = localPort (auto-assigned, unique)
+	activity      map[int]*portActivity        // key = localPort; usage for idle reclamation
 	proxies       map[int]*proxy.ReverseProxy  // key = localPort, active HTTP reverse proxies for non-localhost targets
 	allowedPorts  string                       // Port ranges, e.g. "1024-65535" or "3000,5173,8080"
 	selfPort      int                          // ClawBench's own port, excluded from detection
 	reservedPorts map[int]bool                 // Ports reverse mappings must never bind (main port, SSH port)
 	bridge        *bridgeManager               // server-bound listeners of bridge mappings (own lock — see bridge.go)
 	cancel        context.CancelFunc
+	// idleTimeout is the auto-mapping idle window. A field (not the constant
+	// directly) so tests can shrink it instead of waiting 30 minutes.
+	idleTimeout time.Duration
+	// onPortsReclaimed, when set, is told which local ports were just reclaimed
+	// so connected clients can drop their local listeners and refresh. Wired in
+	// main.go to a WS broadcast; nil in tests and in registries built directly.
+	onPortsReclaimed func(localPorts []int)
 	// removeAttachHook unregisters the device-attach callback this registry
 	// installed in NewProxyRegistry; Stop calls it so a torn-down registry
 	// stops receiving attach events (and tests creating many registries do not
@@ -248,7 +277,7 @@ func (r *Registry) portTaken(port int) bool {
 // portBindable probes whether a loopback port can be bound right now. Used only
 // for reverse mappings, where the server (not the client) does the listening.
 func portBindable(port int) bool {
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	ln, err := net.Listen("tcp", net.JoinHostPort(bridgeBindHost, strconv.Itoa(port)))
 	if err != nil {
 		return false
 	}
@@ -259,7 +288,7 @@ func portBindable(port int) bool {
 // hostDisplayName returns a human-readable host name for error messages.
 func hostDisplayName(host string) string {
 	if host == "" {
-		return "localhost"
+		return localhostName
 	}
 	return host
 }
@@ -275,12 +304,14 @@ func NewProxyRegistry(selfPort int) *Registry {
 	allowedPorts := "1024-65535" // default: non-privileged ports only (ISS-186 — was empty=allow-all)
 	r := &Registry{
 		ports:         make(map[int]*model.ForwardedPort),
+		activity:      make(map[int]*portActivity),
 		proxies:       make(map[int]*proxy.ReverseProxy),
 		allowedPorts:  allowedPorts,
 		selfPort:      selfPort,
 		reservedPorts: make(map[int]bool),
 		bridge:        newBridgeManager(),
 		services:      make(map[string]string),
+		idleTimeout:   autoIdleTimeout,
 		cancel:        cancel,
 	}
 
@@ -326,6 +357,7 @@ func (r *Registry) SetAllowedPorts(allowedPorts string) {
 			r.stopReverseProxy(lp)
 			r.stopBridgeLocked(lp)
 			delete(r.ports, lp)
+			delete(r.activity, lp)
 			r.deletePortFromDB(lp)
 		}
 	}
@@ -395,6 +427,10 @@ type MappingInput struct {
 	// port for a reverse mapping, the client-side listening port for a
 	// forward one). 0 = auto-allocate. Ignored on update (the key is fixed).
 	LocalPort int
+	// Source is "manual" (default; stays until deleted) or "auto" (created on
+	// the user's behalf; reclaimed once idle). Only ever moves UP the ladder:
+	// a manual registration takes over an auto entry, never the reverse.
+	Source string
 }
 
 // entryBridge reports whether a mapping input targets a registered bridge device.
@@ -409,6 +445,7 @@ func normalizeMappingInput(in MappingInput) (MappingInput, error) {
 	in.Protocol = model.NormalizeProtocol(in.Protocol)
 	in.Direction = model.NormalizeDirection(in.Direction)
 	in.TargetKind = model.NormalizeTargetKind(in.TargetKind)
+	in.Source = model.NormalizePortSource(in.Source)
 	in.DeviceID = strings.TrimSpace(in.DeviceID)
 	if in.LocalPort < 0 || in.LocalPort > 65535 {
 		return in, fmt.Errorf("invalid local port number: %d", in.LocalPort)
@@ -478,6 +515,11 @@ func mappingMatches(p *model.ForwardedPort, in MappingInput) bool {
 
 // RegisterPort adds a local-target port mapping to the registry. It is a thin
 // wrapper over RegisterMapping (targetKind = local, no bridge device).
+//
+// The mapping is registered as MANUAL: this is the call every user-initiated
+// path uses (the panel's add button, its quick-add, an edit). Callers creating
+// a mapping on the user's behalf must pass Source: model.PortSourceAuto so it
+// can be reclaimed once idle.
 func (r *Registry) RegisterPort(port int, host string, name string, protocol string, direction string) (int, error) {
 	return r.RegisterMapping(MappingInput{
 		Port:      port,
@@ -503,11 +545,10 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 //
 // Idempotent per (direction, targetKind, deviceID, port, host, serial key): an
 // already registered mapping is returned as-is; its name and protocol are NOT
-// updated.
-//
-// Every mapping is user-created (there is no automatic creation): it stays
-// until the user deletes it.
-func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+// updated. A manual registration takes over an existing auto entry (the user
+// now wants it for good); an automatic one never downgrades a manual mapping.
+// Re-registering an auto mapping refreshes its idle clock.
+func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
 	in, err := normalizeMappingInput(in)
 	if err != nil {
 		return 0, err
@@ -536,6 +577,17 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 			// A bridge listener that failed to bind earlier gets another chance
 			// here; when it is already up this is a no-op.
 			r.startBridgeLocked(p.LocalPort, p)
+			if in.Source == model.PortSourceManual && p.IsAuto() {
+				p.Source = model.PortSourceManual
+				// Write the WHOLE row, not just the column: an UPDATE would
+				// silently match 0 rows if the original insert was skipped
+				// (registered while the DB was not ready yet), and the mapping
+				// would come back as auto after a restart — reclaimable even
+				// though the user just took it over.
+				r.savePortToDBWithEnabled(p, p.Enabled)
+				slog.Info("auto port mapping taken over as manual", slog.Int("local_port", p.LocalPort))
+			}
+			r.touchLocked(p.LocalPort)
 			return p.LocalPort, nil
 		}
 	}
@@ -584,6 +636,7 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 		TargetKind: in.TargetKind,
 		DeviceID:   in.DeviceID,
 		Serial:     in.Serial,
+		Source:     in.Source,
 		// A reverse mapping is only live once its server-side port is bound
 		// (by the client's SSH session, or by the server for a bridge target),
 		// so it starts inactive and is driven by SetReverseBound. Forward
@@ -593,6 +646,7 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 		Enabled: true,
 	}
 	r.ports[listenPort] = entry
+	r.activity[listenPort] = &portActivity{lastUsed: time.Now()}
 
 	// A bridge mapping whose far end is a device: the server listens (reverse)
 	// or asks the device to listen (forward).
@@ -631,6 +685,7 @@ func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocy
 		slog.String("direction", in.Direction),
 		slog.String("target_kind", in.TargetKind),
 		slog.String("device_id", in.DeviceID),
+		slog.String("source", in.Source),
 	)
 
 	return listenPort, nil
@@ -718,10 +773,14 @@ func (r *Registry) UpdateMapping(localPort int, in MappingInput) error { //nolin
 		TargetKind: in.TargetKind,
 		DeviceID:   in.DeviceID,
 		Serial:     in.Serial,
-		Active:     in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
-		Enabled:    true,
+		// Editing a mapping in the panel is the user taking it over: an auto
+		// entry stops being reclaimable once they have changed it.
+		Source:  model.PortSourceManual,
+		Active:  in.Direction == model.DirectionForward && !entryBridge(in) && checkPortActive(in.Port, in.Host),
+		Enabled: true,
 	}
 	r.ports[newLocalPort] = updated
+	r.moveActivityLocked(localPort, newLocalPort)
 
 	// Restart the bridge listener against the updated target.
 	r.startBridgeLocked(newLocalPort, updated)
@@ -801,6 +860,7 @@ func (r *Registry) RebindPort(localPort, newLocalPort int) error {
 	moved.LocalPort = newLocalPort
 	delete(r.ports, localPort)
 	r.ports[newLocalPort] = &moved
+	r.moveActivityLocked(localPort, newLocalPort)
 
 	// The server-side Host-rewriting proxy is bound to the OLD port; move it.
 	if IsNonLocalhostTarget(entry.Host) {
@@ -919,6 +979,7 @@ func (r *Registry) UnregisterPort(localPort int) error {
 	}
 	p := r.ports[localPort]
 	delete(r.ports, localPort)
+	delete(r.activity, localPort)
 
 	// The probe cache is keyed by target address, so an entry left behind here
 	// would keep reporting the removed mapping's service if the same address is
@@ -1097,6 +1158,194 @@ func (r *Registry) DetectListeningPorts() []localports.DetectedPort {
 	return localports.Detect(r.selfPort)
 }
 
+// touchLocked stamps an entry's last-used time. Caller must hold r.mu.
+func (r *Registry) touchLocked(localPort int) {
+	a := r.activity[localPort]
+	if a == nil {
+		a = &portActivity{}
+		r.activity[localPort] = a
+	}
+	a.lastUsed = time.Now()
+}
+
+// moveActivityLocked carries usage across a re-key (update / rebind), so a
+// renumbered mapping does not lose its idle clock. Caller must hold r.mu.
+func (r *Registry) moveActivityLocked(from, to int) {
+	if from == to {
+		return
+	}
+	if a, ok := r.activity[from]; ok {
+		r.activity[to] = a
+		delete(r.activity, from)
+		return
+	}
+	r.touchLocked(to)
+}
+
+// targetHostKey normalizes a target host so a forwarded connection matches the
+// registry entry it belongs to. Loopback has many spellings ("", "localhost",
+// "127.0.0.1", "::1", "[::1]", "127.1.2.3") and both tunnel paths dial the
+// server's own loopback for an entry whose host is empty, so they must all
+// collapse to one key — otherwise a real auto mapping (host "") would never
+// match a connection that arrives as 127.0.0.1, its usage would go unrecorded,
+// and it would be reclaimed while in use.
+//
+// The collapse is deliberately generous: two entries that differ only in
+// loopback spelling (legal — registration dedupes on the exact host string)
+// both get the connection counted. That over-keeps them alive, which is the
+// safe direction for a reaper.
+func targetHostKey(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(h, ".")
+	h = strings.Trim(h, "[]")
+	if h == "" || h == localhostName {
+		return bridgeBindHost
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return bridgeBindHost
+	}
+	return h
+}
+
+// BeginForwardConnection records that a forwarded connection to host:port just
+// opened, and returns a func that records its end. It is the only source of
+// usage data the idle reaper has, so both tunnel transports call it: the SSH
+// direct-tcpip handler and the h2 stream handler.
+//
+// The returned func is idempotent (defer it right after calling) and safe on a
+// registry with no matching entry — a client may forward a port that was never
+// registered here (a manual `ssh -L`), which simply has no idle clock to move.
+//
+// The closure holds the *portActivity it incremented, NOT the local port it was
+// keyed by. A re-key (RebindPort / UpdatePort) moves that same struct to a new
+// key while the connection is still open; a port-keyed closure would then find
+// nothing on close and leave conns > 0 forever, making an auto mapping that was
+// rebound mid-connection permanently unreapable.
+func (r *Registry) BeginForwardConnection(host string, port int) func() {
+	if r == nil {
+		return func() {}
+	}
+	key := targetHostKey(host)
+	now := time.Now()
+
+	r.mu.Lock()
+	var matched []*portActivity
+	for lp, p := range r.ports {
+		if p.Port != port || p.IsReverse() || targetHostKey(p.Host) != key {
+			continue
+		}
+		a := r.activity[lp]
+		if a == nil {
+			a = &portActivity{}
+			r.activity[lp] = a
+		}
+		a.conns++
+		a.lastUsed = now
+		matched = append(matched, a)
+	}
+	r.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			for _, a := range matched {
+				if a.conns > 0 {
+					a.conns--
+				}
+				a.lastUsed = time.Now()
+			}
+			r.mu.Unlock()
+		})
+	}
+}
+
+// SetPortsReclaimedHook installs the callback invoked after auto mappings are
+// reclaimed, so connected clients can drop their local listeners and refresh.
+func (r *Registry) SetPortsReclaimedHook(fn func(localPorts []int)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onPortsReclaimed = fn
+}
+
+// SetIdleTimeoutForTest shrinks the auto-mapping idle window (test helper).
+func (r *Registry) SetIdleTimeoutForTest(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.idleTimeout = d
+}
+
+// ReapIdleAutoPorts removes auto-created mappings that have been idle past the
+// idle window, and returns the local ports it removed. Idle means BOTH halves
+// agree: no forwarded connection is open right now AND the last one opened or
+// closed longer ago than the window.
+//
+// The clock starts at registration and is refreshed by every registration of
+// the same mapping, by every connection opened, and by every connection closed.
+// Manual mappings are never touched.
+//
+// A reverse mapping is skipped: only the panel can create one, and its
+// server-side listener is owned by the client's tunnel session, not by us.
+//
+// Auto mappings are always loopback targets in practice — the auto paths pass
+// an empty host. A non-loopback auto mapping would not be accounted for on
+// Android, which dials the server-side Host-rewriting reverse proxy instead of
+// the target host, so its connections would never reach BeginForwardConnection.
+func (r *Registry) ReapIdleAutoPorts(now time.Time) []int {
+	r.mu.Lock()
+	var reap []int
+	for lp, p := range r.ports {
+		// Only local-target forward mappings are auto-created (and they are the
+		// only ones whose connections reach BeginForwardConnection). A reverse
+		// mapping is owned by the client's tunnel session; a bridge mapping's
+		// streams never pass through BeginForwardConnection, so its clock would
+		// never advance and an in-use mapping would be reaped.
+		if !p.IsAuto() || p.IsReverse() || p.IsBridge() {
+			continue
+		}
+		a := r.activity[lp]
+		if a != nil && a.conns > 0 {
+			continue
+		}
+		last := time.Time{}
+		if a != nil {
+			last = a.lastUsed
+		}
+		if !last.IsZero() && now.Sub(last) < r.idleTimeout {
+			continue
+		}
+		reap = append(reap, lp)
+	}
+	if len(reap) == 0 {
+		r.mu.Unlock()
+		return nil
+	}
+
+	for _, lp := range reap {
+		p := r.ports[lp]
+		delete(r.ports, lp)
+		delete(r.activity, lp)
+		r.forgetService(probeAddr(p))
+		r.stopReverseProxy(lp)
+		r.stopBridgeLocked(lp)
+		r.stopBridgeForwardLocked(lp, p)
+		r.deletePortFromDB(lp)
+		slog.Info(
+			"idle auto port mapping reclaimed",
+			slog.Int("local_port", lp),
+			slog.Int("target_port", p.Port),
+			slog.String("host", p.Host),
+		)
+	}
+	hook := r.onPortsReclaimed
+	r.mu.Unlock()
+
+	if hook != nil {
+		hook(reap)
+	}
+	return reap
+}
+
 // healthCheckLoop periodically checks if registered ports are still listening.
 func (r *Registry) healthCheckLoop(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
@@ -1109,6 +1358,7 @@ func (r *Registry) healthCheckLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			r.checkAllPorts()
+			r.ReapIdleAutoPorts(time.Now())
 		case <-ctx.Done():
 			return
 		}
@@ -1219,10 +1469,10 @@ func SetPortDialForTest(fn portDialFunc) func() {
 func checkPortActive(port int, host string) bool {
 	targetHost := host
 	if targetHost == "" {
-		targetHost = "127.0.0.1"
+		targetHost = bridgeBindHost
 	}
 	timeout := 2 * time.Second
-	if targetHost != "127.0.0.1" && targetHost != "localhost" {
+	if targetHost != bridgeBindHost && targetHost != localhostName {
 		timeout = 5 * time.Second
 	}
 	addr := net.JoinHostPort(targetHost, strconv.Itoa(port))
@@ -1276,7 +1526,7 @@ func (r *Registry) loadPortsFromDB() {
 		return
 	}
 
-	rows, err := store.ReadDB().Query("SELECT local_port, port, host, name, protocol, enabled, direction, target_kind, device_id, serial_spec FROM forwarded_ports")
+	rows, err := store.ReadDB().Query("SELECT local_port, port, host, name, protocol, enabled, direction, target_kind, device_id, serial_spec, source FROM forwarded_ports")
 	if err != nil {
 		slog.Warn("failed to load persisted ports from DB", slog.String("err", err.Error()))
 		return
@@ -1285,15 +1535,16 @@ func (r *Registry) loadPortsFromDB() {
 
 	for rows.Next() {
 		var localPort, port int
-		var host, name, protocol, direction, targetKind, deviceID, serialSpec string
+		var host, name, protocol, direction, targetKind, deviceID, serialSpec, source string
 		enabled := true
-		if err := rows.Scan(&localPort, &port, &host, &name, &protocol, &enabled, &direction, &targetKind, &deviceID, &serialSpec); err != nil {
+		if err := rows.Scan(&localPort, &port, &host, &name, &protocol, &enabled, &direction, &targetKind, &deviceID, &serialSpec, &source); err != nil {
 			slog.Warn("failed to scan persisted port", slog.String("err", err.Error()))
 			continue
 		}
 		direction = model.NormalizeDirection(direction)
 		protocol = model.NormalizeProtocol(protocol)
 		targetKind = model.NormalizeTargetKind(targetKind)
+		source = model.NormalizePortSource(source)
 		// allowed_ports only bounds the port the SERVER listens on: the
 		// server-side bind port of a reverse mapping. A forward mapping listens
 		// on the client, and a target port is dialed (never listened on), so
@@ -1320,9 +1571,16 @@ func (r *Registry) loadPortsFromDB() {
 			TargetKind: targetKind,
 			DeviceID:   deviceID,
 			Serial:     serial,
+			Source:     source,
 			Active:     false, // will be updated by health check (forward) or SetReverseBound (reverse)
 			Enabled:    enabled,
 		}
+		// A restored mapping starts with a full idle window, not an empty clock:
+		// usage lives in memory only, so a restart would otherwise look like
+		// "idle since forever" and the first reaper round would wipe every auto
+		// mapping the user was still using. (A zero lastUsed already reads as
+		// idle — see ReapIdleAutoPorts — so stamping now is what grants the grace.)
+		r.activity[localPort] = &portActivity{lastUsed: time.Now()}
 		// For non-localhost local targets, start an HTTP reverse proxy to
 		// rewrite the Host header. Reverse mappings never run one — their
 		// target is on the client — and bridge/serial mappings have no
@@ -1393,9 +1651,9 @@ func (r *Registry) savePortToDBWithEnabled(p *model.ForwardedPort, enabled bool)
 		return
 	}
 	_, err := store.WriteExec(
-		"INSERT OR REPLACE INTO forwarded_ports (local_port, port, host, name, protocol, direction, enabled, target_kind, device_id, serial_spec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT OR REPLACE INTO forwarded_ports (local_port, port, host, name, protocol, direction, enabled, target_kind, device_id, serial_spec, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		p.LocalPort, p.Port, p.Host, p.Name, p.Protocol, model.NormalizeDirection(p.Direction), enabled,
-		model.NormalizeTargetKind(p.TargetKind), p.DeviceID, encodeSerialSpec(p.Serial),
+		model.NormalizeTargetKind(p.TargetKind), p.DeviceID, encodeSerialSpec(p.Serial), model.NormalizePortSource(p.Source),
 	)
 	if err != nil {
 		slog.Error("failed to persist port to DB", slog.Int("local_port", p.LocalPort), slog.String("err", err.Error()))
@@ -1429,7 +1687,7 @@ func (r *Registry) deletePortFromDB(localPort int) {
 // IsNonLocalhostTarget returns true if the target host is not localhost/127.0.0.1.
 // Non-localhost targets need an HTTP reverse proxy to rewrite the Host header.
 func IsNonLocalhostTarget(host string) bool {
-	return host != "" && host != "localhost" && host != "127.0.0.1" && host != "::1"
+	return host != "" && host != localhostName && host != bridgeBindHost && host != "::1"
 }
 
 // startReverseProxy creates and starts an HTTP reverse proxy for a non-localhost target.
@@ -1438,7 +1696,7 @@ func IsNonLocalhostTarget(host string) bool {
 func (r *Registry) startReverseProxy(localPort int, targetPort int, host string) error {
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(targetPort))
 	protocol := r.proxySchemeFor(targetAddr)
-	rp, err := proxy.NewReverseProxy("127.0.0.1", localPort, targetAddr, protocol)
+	rp, err := proxy.NewReverseProxy(bridgeBindHost, localPort, targetAddr, protocol)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)
 	}

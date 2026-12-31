@@ -1,0 +1,2 @@
+Plain ASCII text only.
+Line 2: no non-ASCII characters at all.

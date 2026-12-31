@@ -153,10 +153,13 @@ watch(() => props.currentSessionId, async (id) => {
 </script>
 
 <style scoped>
+/* 上下内边距为 0：滚动容器 `.session-list-pane` 的几何归 SessionList，
+   本项目列表（.session-rows）也是零内边距；这里曾多写一个
+   `padding: var(--space-2) 0 var(--space-6)`，全局视图最后一行底下就多出一条
+   空白带，和本项目视图不一致。 */
 .global-session-list {
   display: flex;
   flex-direction: column;
-  padding: var(--space-2) 0 var(--space-6);
 }
 .global-session-empty {
   display: flex;
@@ -192,5 +195,10 @@ watch(() => props.currentSessionId, async (id) => {
   font-size: var(--font-size-xs);
   color: var(--text-muted, #8a93a3);
 }
-.global-session-skeleton { padding: var(--space-2) calc(12 * var(--dp)); }
+.global-session-skeleton {
+  padding: var(--space-2) 0;
+  /* 真实行（.session-item）左内边距 --space-6（12dp）；之前骨架外层又加了
+     12dp 再叠骨架自带 8dp，比真实行多缩进 8dp。 */
+  --panel-skeleton-inset: calc(12 * var(--dp));
+}
 </style>

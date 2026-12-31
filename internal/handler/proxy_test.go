@@ -1026,3 +1026,47 @@ func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
 		}
 	}
 }
+
+// The POST body's source is passed through to the registry: "auto" creates an
+// auto mapping (reclaimable when idle), anything else is manual.
+func TestRegisterPort_SourcePassedThrough(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":   5173,
+		"name":   "浏览器页签",
+		"source": "auto",
+	})
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+
+	var got *model.ForwardedPort
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		if p.Port == 5173 {
+			cp := p
+			got = &cp
+		}
+	}
+	require.NotNil(t, got)
+	assert.Equal(t, model.PortSourceAuto, got.Source)
+	assert.True(t, got.IsAuto())
+}
+
+func TestRegisterPort_UnknownSourceIsManual(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":   8080,
+		"source": "whatever",
+	})
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		if p.Port == 8080 {
+			assert.Equal(t, model.PortSourceManual, p.Source)
+		}
+	}
+}

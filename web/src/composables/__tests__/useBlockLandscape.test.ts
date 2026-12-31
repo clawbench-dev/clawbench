@@ -212,4 +212,9 @@ describe('shouldRotateBlockLandscape', () => {
     // A merely narrow mouse+keyboard window must keep the table upright.
     expect(shouldRotateBlockLandscape({ isTouchPrimary: false, width: 400, height: 900 })).toBe(false)
   })
+
+  it('never rotates an html preview, even on a touch device held in portrait', () => {
+    expect(shouldRotateBlockLandscape({ isTouchPrimary: true, width: 390, height: 844, isHtmlPreview: true })).toBe(false)
+    expect(shouldRotateBlockLandscape({ isTouchPrimary: true, width: 844, height: 390, isHtmlPreview: true })).toBe(false)
+  })
 })

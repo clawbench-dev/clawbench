@@ -61,7 +61,7 @@
 - `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe` / `scan` / `stream_*`（TCP 拨号与串口），不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - 自签名 HTTPS：`fingerprint --server https://…` 打印服务端叶证书 SHA-256（与设置页「证书指纹（SHA-256）」一致），用户核对后 `pair --fingerprint <hex>` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符报错并停止，不静默信任。
 - 平台表（`internal/handler/connection_connector.go` 的 `connectorPlatforms`）是闭合集合：`linux-amd64` / `linux-arm64` / `windows-amd64` / `darwin-amd64` / `darwin-arm64`，对应磁盘上的产物名 `clawbench-bridge-<platform>[.exe]`；**下载给用户的文件名统一是 `clawbench-bridge`（Windows 为 `clawbench-bridge.exe`）**，与配对命令 `./clawbench-bridge` 对得上，下载完不用改名就能直接执行。
-- 下载：`GET /bridge/` 是公开的独立 HTML 下载/配对说明页（模板 `internal/handler/assets/bridge_download.html`，暗色风格与官网落地页一致）；`GET /api/connections/bridge/release` 优先列本地实际存在的构建（查找 `{data-dir}/bridge/` 或服务端可执行文件同目录，带 `url` 与 SHA256）；本地缺失的平台在服务端版本能对上一个 Release tag 时回退缩到该 tag 的 GitHub Release 资产（`clawbench-dev/clawbench` 的 `clawbench-bridge-<platform>-<tag>[.exe]`，`source=github`，`url` 首选国内镜像前缀、海外直连，`urls` 为全部候选）；开发构建（无 tag）且本地没有则该平台不出现；`GET /api/connections/bridge/download?platform=<枚举之一>` 只发固定文件（表外平台或缺失文件 404，不拼路径）。`build.sh` 交叉编译五个平台（`CGO_ENABLED=0`）。`release.yml` 的 `build-bridges` job 同样交叉编译五个平台：五个服务端 zip（及 Docker 镜像）把五个桥接器放在服务端同目录，另发布带版本号的原始资产 `clawbench-bridge-<platform>-<tag>[.exe]`；落地页页脚「桥接器」一行小字用 `data-asset`/`data-ext` 指向这些资产（不占下载卡片区）。
+- 下载：`GET /bridge/` 是公开的独立 HTML 下载/配对说明页（模板 `internal/handler/assets/bridge_download.html`，暗色风格与官网落地页一致）；`GET /api/connections/bridge/release` 优先列本地实际存在的构建（查找 `{data-dir}/bridge/` 或服务端可执行文件同目录，带 `url` 与 SHA256）；本地缺失的平台在服务端版本能对上一个 Release tag 时回退缩到该 tag 的 GitHub Release 资产（`clawbench-dev/clawbench` 的 `clawbench-bridge-<platform>-<tag>[.exe]`，`source=github`，`url` 首选国内镜像前缀、海外直连，`urls` 为全部候选）；开发构建（无 tag）且本地没有则该平台不出现；`GET /api/connections/bridge/download?platform=<枚举之一>` 只发固定文件（表外平台或缺失文件 404，不拼路径）。`build.sh` 交叉编译五个平台（`CGO_ENABLED=0`）。`release.yml` 的 `build-bridges` job 同样交叉编译五个平台，但**桥接器独立发布**：只发布带版本号的原始资产 `clawbench-bridge-<platform>-<tag>[.exe]`，五个服务端 zip 与 Docker 镜像里**不放桥接器**（服务端包只有服务端二进制；下载页拿不到本地文件时回退到这些 Release 资产）。落地页页脚「桥接器」一行小字用 `data-asset`/`data-ext` 指向这些资产（不占下载卡片区）。
 
 ## 原生客户端接入
 
@@ -83,6 +83,6 @@
 ## 已知未做（不要当成已有）
 
 1. 桥接器映射走服务端直推（设备通道），不做半关闭；流没有半关闭语义，一端结束即整条关闭。
-2. 本地手动部署（`build.sh` 产物或源码运行）的下载页能否下载，取决于部署时是否把五个平台构建放到 `{data-dir}/bridge/` 或服务端同目录；下载页如实显示缺失。官方 Release 的五个服务端 zip 已自带全部五个桥接器（`release.yml` 的 `build-bridges` job），并另外发布带版本号的 `clawbench-bridge-<platform>-<tag>[.exe]` 原始可执行文件给落地页页脚的桥接器链接。
+2. 本地手动部署（`build.sh` 产物或源码运行）的下载页能否下载，取决于部署时是否把五个平台构建放到 `{data-dir}/bridge/` 或服务端同目录；下载页如实显示缺失。官方 Release 的服务端 zip 不带桥接器（只含服务端二进制），桥接器由 `release.yml` 的 `build-bridges` job 独立发布为带版本号的 `clawbench-bridge-<platform>-<tag>[.exe]` 原始资产，下载页在本地没有构建时回退到这些资产，落地页页脚也链接它们。
 3. 安卓有离线编译 + JVM 单测；鸿蒙只有 Node 静态守卫，未在真机验证。
 4. 没有跨设备的批量扫描；批量登记映射只在前端单次扫描结果里逐条预填。

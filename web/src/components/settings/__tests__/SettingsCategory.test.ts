@@ -1044,6 +1044,21 @@ describe('SettingsCategory', () => {
       anchors.forEach(a => a.remove())
     })
 
+    it('shows the full project homepage address and copies it on click', async () => {
+      mockCopyText.mockClear()
+      const wrapper = mountCategory('about')
+      const row = wrapper.find('[data-settings-key="openProjectHomepage"]')
+      expect(row.exists(), 'the homepage row must render').toBe(true)
+      expect(row.text()).toContain('https://clawbench.pages.dev')
+      const copy = row.find('.settings-item__copy-btn')
+      expect(copy.exists(), 'the homepage row must carry a copy button').toBe(true)
+
+      await copy.trigger('click')
+      expect(mockCopyText).toHaveBeenCalledTimes(1)
+      expect(mockCopyText.mock.calls[0][0]).toBe('https://clawbench.pages.dev')
+      expect(document.body.querySelectorAll('a[href="https://clawbench.pages.dev"]').length).toBe(0)
+    })
+
     it('opens the GitHub repository (not the homepage) on click', async () => {
       const wrapper = mountCategory('about')
       const vm = wrapper.vm as any
@@ -1055,6 +1070,24 @@ describe('SettingsCategory', () => {
       expect(hrefs).toContain('https://github.com/xulongzhe/clawbench')
       expect(hrefs).not.toContain('https://clawbench.pages.dev')
       anchors.forEach(a => a.remove())
+    })
+
+    it('shows the full GitHub repository address and copies it on click', async () => {
+      mockCopyText.mockClear()
+      const wrapper = mountCategory('about')
+      const row = wrapper.find('[data-settings-key="openProjectGithub"]')
+      expect(row.exists(), 'the GitHub row must render').toBe(true)
+      // The full address is visible on the row itself, not only in the click
+      // destination: that is what lets users read, select, or copy it.
+      expect(row.text()).toContain('https://github.com/xulongzhe/clawbench')
+      const copy = row.find('.settings-item__copy-btn')
+      expect(copy.exists(), 'the GitHub row must carry a copy button').toBe(true)
+
+      await copy.trigger('click')
+      expect(mockCopyText).toHaveBeenCalledTimes(1)
+      expect(mockCopyText.mock.calls[0][0]).toBe('https://github.com/xulongzhe/clawbench')
+      // Copying must not also fire the row's open-in-browser action.
+      expect(document.body.querySelectorAll('a[href^="https://github.com"]').length).toBe(0)
     })
 
     it('opens the issue template chooser for feedback, not the bare issue list', async () => {

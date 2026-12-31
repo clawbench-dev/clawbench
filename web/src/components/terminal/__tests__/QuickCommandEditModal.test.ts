@@ -41,8 +41,16 @@ const i18n = createI18n({
         commandSaved: '已保存',
         saveFailed: '保存失败',
         autoExecuteWarning: '已有自动执行命令',
+        commandScopeLabel: '归属',
+        commandScopeProjectHint: '项目级：只有当前项目能看到。点一下改成全局级',
+        commandScopeGlobalHint: '全局级：所有项目都能看到。点一下改回项目级',
       },
-      common: { cancel: '取消', save: '保存' },
+      common: {
+        cancel: '取消', save: '保存',
+        scopeProject: '项目级', scopeGlobal: '全局级',
+        scopeProjectHint: '项目级：只有当前项目能看到和使用',
+        scopeGlobalHint: '全局级：所有项目都能看到和使用',
+      },
     },
   },
 })
@@ -137,12 +145,13 @@ describe('QuickCommandEditModal', () => {
       expect(textarea!.getAttribute('rows')).toBe('4')
     })
 
-    it('renders hidden, auto_execute and project_only checkboxes', async () => {
+    it('renders hidden and auto_execute checkboxes plus the scope pill', async () => {
       mountModal()
       await nextTick()
 
       const checkboxes = $$('input[type="checkbox"]')
-      expect(checkboxes).toHaveLength(3)
+      expect(checkboxes).toHaveLength(2)
+      expect($('[data-role="quick-command-scope-toggle"]')).toBeTruthy()
     })
 
     it('does not show auto-execute warning when no existing auto-exec command', async () => {
@@ -229,12 +238,17 @@ describe('QuickCommandEditModal', () => {
       expect(mockUpdateCommand).toHaveBeenCalledWith(3, expect.objectContaining({ command: 'ls -la' }))
     })
 
-    it('sends project_only when checkbox is checked', async () => {
+    it('sends project_only when scope pill is switched to project', async () => {
       mockAddCommand.mockResolvedValue(true)
       mountModal()
       await nextTick()
 
-      setFormValues({ label: 'grep', command: 'grep -r "test" .', project_only: true })
+      const badge = $('[data-role="quick-command-scope-toggle"]') as HTMLElement
+      expect(badge.textContent).toContain('全局级')
+      badge.click()
+      await nextTick()
+      expect(badge.textContent).toContain('项目级')
+      setFormValues({ label: 'grep', command: 'grep -r "test" .' })
       await saveCommand()
 
       expect(mockAddCommand).toHaveBeenCalledWith(

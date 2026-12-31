@@ -70,6 +70,16 @@ type Harness struct {
 	// (fs.read / fs.write / exec) and the work-dir fence stay on the agent —
 	// those are that expert's safety boundary (see model.ToolPolicy).
 	ToolBudgets ToolBudgets `json:"toolBudgets"`
+
+	// BasePrompt is the harness's override for the built-in agent's base prompt
+	// (builtinRulesTemplate). Empty means the built-in default is used; a
+	// non-empty value REPLACES it for every agent running on this harness.
+	//
+	// It lives on the harness because the base prompt describes what this AI
+	// runtime is — the same reason the tool budgets do. Only the built-in
+	// harness's engine actually reads it (external CLIs bring their own prompt),
+	// so the settings page only offers the field on a builtinBackend harness.
+	BasePrompt string `json:"basePrompt"`
 }
 
 // harnesses are the in-memory harness set. Read through the accessors below;
@@ -294,7 +304,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 		       acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 		       acp_delete_session_probed, acp_delete_session_confirmed,
 		       acp_fork_session_probed, acp_fork_session_confirmed,
-		       tool_budgets
+		       tool_budgets, base_prompt
 		FROM harnesses ORDER BY id
 	`)
 	if err != nil {
@@ -305,7 +315,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 	var list []*Harness
 	for rows.Next() {
 		h := &Harness{}
-		var modelsJSON, levelsJSON, budgetsJSON string
+		var modelsJSON, levelsJSON, budgetsJSON, basePrompt string
 		var detected, autoDetected, initialized int
 		if err := rows.Scan(&h.ID, &h.Vendor, &h.Name, &h.AcpCommand,
 			&detected,
@@ -314,11 +324,12 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 			&h.ACPAvailableModels, &initialized, &h.ACPConfigOptions, &h.ACPExtraOptions,
 			&h.ACPMCPHTTP, &h.ACPMCPSession, &h.ACPLoadSession, &h.ACPListSessions,
 			&h.ACPDeleteProbed, &h.ACPDeleteConfirmed, &h.ACPForkProbed, &h.ACPForkConfirmed,
-			&budgetsJSON); err != nil {
+			&budgetsJSON, &basePrompt); err != nil {
 			slog.Warn("scan harness row failed", "error", err)
 			continue
 		}
 		h.ToolBudgets = DecodeToolBudgets(budgetsJSON)
+		h.BasePrompt = basePrompt
 		h.Detected = detected == 1
 		h.ModelsAutoDetected = autoDetected == 1
 		h.ACPInitialized = initialized == 1
@@ -387,8 +398,8 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
 			acp_fork_session_probed, acp_fork_session_confirmed,
-			tool_budgets)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			tool_budgets, base_prompt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			vendor = excluded.vendor,
 			name = excluded.name,
@@ -413,6 +424,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_fork_session_probed = excluded.acp_fork_session_probed,
 			acp_fork_session_confirmed = excluded.acp_fork_session_confirmed,
 			tool_budgets = excluded.tool_budgets,
+			base_prompt = excluded.base_prompt,
 			updated_at = CURRENT_TIMESTAMP`,
 		h.ID, h.Vendor, h.Name, h.AcpCommand, detected,
 		string(modelsJSON), autoDetected, string(levelsJSON),
@@ -421,7 +433,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 		h.ACPConfigOptions, orJSON(h.ACPExtraOptions, "{}"),
 		h.ACPMCPHTTP, h.ACPMCPSession, h.ACPLoadSession, h.ACPListSessions,
 		h.ACPDeleteProbed, h.ACPDeleteConfirmed, h.ACPForkProbed, h.ACPForkConfirmed,
-		budgetsJSON)
+		budgetsJSON, h.BasePrompt)
 	return err
 }
 

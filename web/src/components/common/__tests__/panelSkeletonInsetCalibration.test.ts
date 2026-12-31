@@ -288,6 +288,38 @@ const SURFACES: Surface[] = [
     row: '.mc-cluster-item',
   },
   {
+    name: 'global session list',
+    file: 'src/components/session/GlobalSessionList.vue',
+    skeleton: '.global-session-skeleton',
+    rowFile: 'src/components/session/SessionRow.vue',
+    row: '.session-item',
+  },
+  {
+    name: 'file picker',
+    file: 'src/components/file/FilePicker.vue',
+    skeleton: '.fp-list > .panel-skeleton',
+    row: '.fp-row',
+  },
+  {
+    name: 'forge lists',
+    file: 'css/components.css',
+    skeleton: '.forge-loading--skeleton',
+    rowFile: 'css/components.css',
+    row: '.forge-row',
+  },
+  {
+    name: 'directory share',
+    file: 'src/share/DirShareView.vue',
+    skeleton: '.dir-skeleton',
+    row: '.dir-row',
+  },
+  {
+    name: 'kb documents',
+    file: 'src/components/kb/KnowledgePanel.vue',
+    skeleton: '.kb-docs-skeleton',
+    row: '.kb-doc',
+  },
+  {
     name: 'meeting records',
     file: 'src/components/live/MeetingList.vue',
     skeleton: '.meeting-list-skeleton',

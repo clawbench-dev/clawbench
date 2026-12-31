@@ -39,7 +39,8 @@
     { "id": "menu-tabs", "name": "菜单：标签切换器入口", "desktop": "data-action=\"menu-tabs\"", "android": "android:id=\"@+id/miSwitcher\"" },
     { "id": "menu-find", "name": "菜单：页内查找", "desktop": "data-action=\"menu-find\"", "android": "android:id=\"@+id/miFind\"" },
     { "id": "menu-clear-data", "name": "菜单：清除浏览数据", "desktop": "data-action=\"menu-clear-data\"", "android": "android:id=\"@+id/miClear\"" },
-    { "id": "copy-link", "name": "复制当前页链接", "desktop": "data-action=\"menu-copy-link\"", "android": "android:id=\"@+id/btnOverlayCopy\"" }
+    { "id": "copy-link", "name": "复制当前页链接", "desktop": "data-action=\"menu-copy-link\"", "android": "android:id=\"@+id/btnOverlayCopy\"" },
+    { "id": "loopback-offer", "name": "本机地址提示横幅（要不要建端口映射）", "desktop": "data-role=\"browser-loopback-offer\"", "android": "android:id=\"@+id/loopbackOfferBanner\"" }
   ],
   "desktopOnly": [
     { "id": "find-shortcut", "name": "Ctrl+F 打开页内查找", "anchor": "onPanelKeydown", "reason": "桌面有键盘；安卓从菜单里的「页内查找」进（两端都有该功能）" },

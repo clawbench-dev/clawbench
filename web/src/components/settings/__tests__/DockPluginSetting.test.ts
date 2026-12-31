@@ -589,13 +589,15 @@ vi.mock('@/composables/useHostApps', async (importOriginal) => {
   // `app:<id>` vocabulary the dock uses.
   const actual = await importOriginal<typeof import('@/composables/useHostApps')>()
   const list = ref<Array<Record<string, unknown>>>([])
+  const brokenList = ref<Array<Record<string, unknown>>>([])
   const hidden = ref<Record<string, boolean>>({})
   return {
     ...actual,
-    __hostApps: { list, hidden },
+    __hostApps: { list, brokenList, hidden },
     loadHostApps: vi.fn(async () => {}),
     useHostApps: () => ({
       apps: list,
+      broken: brokenList,
       isHidden: (id: string) => hidden.value[id] === true,
       setHidden: (id: string, value: boolean) => {
         hidden.value = { ...hidden.value, [id]: value }
@@ -609,6 +611,7 @@ describe('DockPluginSetting — installed apps', () => {
     const mod = (await import('@/composables/useHostApps')) as unknown as {
       __hostApps: {
         list: { value: Array<Record<string, unknown>> }
+        brokenList: { value: Array<Record<string, unknown>> }
         hidden: { value: Record<string, boolean> }
       }
     }
@@ -616,8 +619,9 @@ describe('DockPluginSetting — installed apps', () => {
   }
 
   beforeEach(async () => {
-    const { list, hidden } = await hostAppsMock()
+    const { list, brokenList, hidden } = await hostAppsMock()
     list.value = []
+    brokenList.value = []
     hidden.value = {}
   })
 
@@ -648,12 +652,43 @@ describe('DockPluginSetting — installed apps', () => {
     expect(hidden.value).toEqual({ 'todo-app': true })
   })
 
-  it('opens the app center from an app row', async () => {
+  it('opens the app\'s own detail page from an app row, like a plugin opens its own settings', async () => {
     const { list } = await hostAppsMock()
     list.value = [{ id: 'todo-app', name: '待办', kind: 'frontend', runtime: { appId: 'todo-app', state: 'stopped' } }]
 
     const wrapper = mountSetting()
     await wrapper.find('[data-dock-plugin="app:todo-app"] .icon-btn').trigger('click')
-    expect(wrapper.emitted('navigate')).toEqual([['appcenter']])
+    expect(wrapper.emitted('navigate')).toEqual([['appcenter:todo-app']])
+  })
+
+  it('prints why an app cannot be opened, the same way an unavailable feature does', async () => {
+    const { brokenList } = await hostAppsMock()
+    brokenList.value = [{
+      id: 'oops',
+      name: '坏应用',
+      kind: 'hosted',
+      runtime: { appId: 'oops', state: 'failed', lastError: 'health check failed' },
+      capabilities: [],
+    }]
+
+    const wrapper = mountSetting()
+    const reason = wrapper.find('[data-dock-plugin="app:oops"] .plugin-row__reason')
+    expect(reason.exists()).toBe(true)
+    expect(reason.text()).toContain('health check failed')
+  })
+
+  it('is found by settings search and survives the search filter', async () => {
+    const { list } = await hostAppsMock()
+    list.value = [{ id: 'todo-app', name: '待办清单', description: '自己写的待办应用', kind: 'frontend', runtime: { appId: 'todo-app', state: 'stopped' } }]
+
+    const wrapper = mount(DockPluginSetting, {
+      props: { searchKeys: ['app:todo-app'] },
+      global: {
+        plugins: [i18n],
+        stubs: { SettingsCard: { template: '<section><slot /></section>' } },
+      },
+    })
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(1)
+    expect(wrapper.find('[data-dock-plugin="app:todo-app"]').exists()).toBe(true)
   })
 })

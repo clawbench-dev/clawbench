@@ -35,11 +35,11 @@ func TestSessionSortAliasesForward(t *testing.T) {
 	_, _, ok := sessionListCursorPredicate(SessionSortSpec{Mode: SessionSortRecent}, true)
 	assert.False(t, ok)
 
-	pinned, empty := true, false
+	pinned := true
 	spec := SessionSortSpec{
-		Mode: SessionSortRecent, EmptyLast: true,
+		Mode: SessionSortRecent, HideEmpty: true,
 		Cursor: "2025-01-01 00:00:00", CursorID: "s1",
-		CursorPinned: &pinned, CursorEmpty: &empty,
+		CursorPinned: &pinned,
 	}
 	cond, args, ok := sessionListCursorPredicate(spec, true)
 	assert.True(t, ok)

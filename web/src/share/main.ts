@@ -73,9 +73,11 @@ import { LongPressDirective } from '../directives/longPress'
 import { TipDirective } from '../directives/tip'
 import { configureMarkedRenderer } from '../utils/markedConfig'
 import { installLocalMediaFallback } from '../utils/localMediaFallback'
+import { installWebviewBoldCompensation } from '../utils/webviewBoldCompensation'
 import { installMediaFullscreenGuard } from '../utils/mediaFullscreenGuard'
 import { installInlineZoom } from '../utils/inlineZoom'
 import { installSvgMediaAutoFit } from '../utils/svgMediaFit'
+import { installHtmlPreviewHeightListener } from '../utils/htmlPreviewBlock'
 import { installExternalLinkClick } from '../utils/externalLinkClick'
 // Follow theme switches made from the share topbar: updates the reactive theme
 // ref (iframe-hosted viewers read it through provide/inject) and re-renders
@@ -94,12 +96,15 @@ configureMarkedRenderer()
 // 404. Show the same labelled placeholder the main app uses instead of a
 // silent broken image (issue #501).
 installLocalMediaFallback()
+// Android WebView 的加粗补偿（同 main.ts；分享页在 App 里打开时也要）。
+installWebviewBoldCompensation()
 
 // The share SPA renders the same VideoPreview, so a fullscreen video whose file
 // disappears would otherwise leave the page unclickable (see the guard's docs).
 installMediaFullscreenGuard()
 installInlineZoom()
 installSvgMediaAutoFit()
+installHtmlPreviewHeightListener()
 
 // External links are rendered as <span class="md-external-link"> by the shared
 // markdown renderer, so this SPA needs the tap handler too — otherwise a URL in

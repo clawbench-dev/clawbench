@@ -632,10 +632,15 @@ const localDefaults: Record<string, LocalValue> = {
   //   'all'     — every project's sessions, rows carry a project tag.
   // A per-device display preference, remembered across openings.
   sessionSearchScope: 'project',
-  // Push sessions with no messages to the bottom of the list (footer's sort
-  // menu). On by default: a freshly created placeholder must not sit above
-  // conversations the user actually had.
-  sessionSortEmptyLast: true,
+  // Hide sessions with no messages from the list (footer's sort menu).
+  // Off by default: a freshly created session is still shown until it has
+  // content, and hiding is an explicit choice.
+  sessionHideEmpty: false,
+  // Global list only: group sessions by project (this project first, the
+  // others by most recent activity) before applying the chosen sort inside
+  // each group. Sent as `group_by_project=1`; on by default, untick to get the
+  // flat cross-project list back.
+  sessionGroupByProject: true,
   terminalFontSize: 12,
   // Copy-on-select is ON by default, matching mainstream terminals (GNOME
   // Terminal / Windows Terminal / Termius). Only the PC floating-copy-bar

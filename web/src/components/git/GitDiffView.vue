@@ -115,6 +115,8 @@ function onDiffClick(event: MouseEvent) {
   align-items: stretch;
   justify-content: flex-start;
   min-width: 0;
+  /* 对齐真实 diff：hunk 卡片离边 --space-2、表头文字再缩 --space-4。 */
+  --panel-skeleton-inset: calc(12 * var(--dp));
 }
 
 .git-diff-empty {

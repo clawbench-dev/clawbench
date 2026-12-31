@@ -134,6 +134,11 @@ vi.mock('@/composables/useForgeUnread', async () => {
   }
 })
 
+const mockCopyText = vi.hoisted(() => vi.fn((_text: string, onSuccess?: () => void) => onSuccess?.()))
+vi.mock('@/utils/clipboard', () => ({
+  copyText: (text: string, onSuccess?: () => void, onError?: () => void) => mockCopyText(text, onSuccess, onError),
+}))
+
 const mockOpenComposer = vi.fn()
 vi.mock('@/composables/useQuoteQuestion', () => ({
   useQuoteQuestion: () => ({ openComposer: mockOpenComposer }),
@@ -160,6 +165,7 @@ function makeI18n() {
     locale: 'en',
     messages: {
       en: {
+        common: { copy: 'Copy', copied: 'Copied' },
         nav: { refresh: 'Refresh', forgeGithub: 'Forge', forgeGitlab: 'Forge', forgeGitea: 'Forge' },
         file: { header: { quoteInChat: 'Quote in chat' } },
         forge: {
@@ -772,6 +778,20 @@ describe('ForgePanelContent', () => {
     expect(link!.getAttribute('target')).toBe('_blank')
     // reverse tabnabbing guard — the opened page must not get window.opener.
     expect(link!.getAttribute('rel')).toContain('noopener')
+
+    // The full address is shown in the menu, not only hidden in the link title,
+    // and a copy button copies it without closing the menu (so the check is
+    // visible). Copying must not trigger the menu's own close-on-click.
+    const urlRow = document.body.querySelector('.forge-repo-url-row')
+    expect(urlRow?.querySelector('.forge-repo-url-text')?.textContent).toBe('http://git.internal.corp:8080/acme/widgets')
+    const copyBtn = urlRow?.querySelector('.forge-repo-copy-btn') as HTMLElement | null
+    expect(copyBtn, 'the repository address row must carry a copy button').not.toBeNull()
+    mockCopyText.mockClear()
+    copyBtn!.click()
+    await nextTick()
+    expect(mockCopyText).toHaveBeenCalledTimes(1)
+    expect(mockCopyText.mock.calls[0][0]).toBe('http://git.internal.corp:8080/acme/widgets')
+    expect(document.body.querySelector('.forge-repo-menu-item[href]'), 'menu stays open after copying').not.toBeNull()
 
     wrapper.unmount()
     document.body.querySelectorAll('.popup-menu').forEach(el => el.remove())

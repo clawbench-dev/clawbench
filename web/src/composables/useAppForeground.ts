@@ -28,6 +28,31 @@ export interface AppResumeInfo {
 }
 
 const resumeListeners: Array<(info: AppResumeInfo) => void> = []
+const pauseListeners: Array<() => void> = []
+
+/**
+ * Subscribe to app-background events. Fires on the reliable Android native
+ * pause hook as well as a Page Visibility hide, so a consumer that must flush
+ * state before the page can be frozen/reloaded (e.g. the chat reading position)
+ * gets one call on either platform. Returns an unsubscribe function.
+ */
+export function onAppPause(cb: () => void): () => void {
+  pauseListeners.push(cb)
+  return () => {
+    const idx = pauseListeners.indexOf(cb)
+    if (idx !== -1) pauseListeners.splice(idx, 1)
+  }
+}
+
+function firePause(): void {
+  for (const cb of pauseListeners) {
+    try {
+      cb()
+    } catch {
+      // A listener error must never break the foreground signal chain.
+    }
+  }
+}
 
 /**
  * Subscribe to app-resume events. The callback fires every time the app enters
@@ -79,15 +104,18 @@ let hiddenSinceLastResume = false
 
 function setForeground(fg: boolean) {
   if (!fg) hiddenSinceLastResume = true
-  if (appInForeground.value === fg) {
+  if (appInForeground.value !== fg) {
+    appLog.i('AppForeground', `setAppForeground(${fg}) — ${appInForeground.value} → ${fg}`)
+    appInForeground.value = fg
+  } else {
     // Logged even when nothing changes: "the signal arrived but was a no-op" is
     // exactly what a lost-background-signal report looks like from inside, and
     // it is indistinguishable from "the signal never arrived" without this.
     appLog.i('AppForeground', `setAppForeground(${fg}) — no change (already ${fg})`)
-    return
   }
-  appLog.i('AppForeground', `setAppForeground(${fg}) — ${appInForeground.value} → ${fg}`)
-  appInForeground.value = fg
+  // Always notify on a background signal, even when the state is already
+  // false (Android may deliver visibilitychange then the native pause hook).
+  if (!fg) firePause()
 }
 
 /** The page went to the background. Recorded even when the foreground state is

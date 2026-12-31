@@ -20,6 +20,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/agentcore"
 	"clawbench/internal/ai"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
@@ -1181,7 +1182,7 @@ const overviewSessionsQuery = `SELECT s.id, s.title, s.backend, s.agent_id, s.ag
 // pagedSessionsQueryBase is the prefix of GetSessionsPaged' query, up to (not
 // including) the backend/tag/cursor filters and ORDER BY/LIMIT. Package-level
 // for the same reason as sessionsQueryBase.
-const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, ` + sessionEmptyExpr + ` AS is_empty,
+const pagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, s.project_id, ` + sessionEmptyExpr + ` AS is_empty,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
 		LEFT JOIN projects p ON p.id = s.project_id
@@ -1229,7 +1230,11 @@ func GetSessions(projectPath, backend string, spec ...SessionSortSpec) ([]model.
 		query += " AND s.backend = ?"
 		args = append(args, backend)
 	}
-	query += " ORDER BY " + sessionListOrderBy(effectiveSortSpec(spec), true)
+	spec0 := effectiveSortSpec(spec)
+	if spec0.HideEmpty {
+		query += sessionHideEmptyFilter
+	}
+	query += " ORDER BY " + sessionListOrderBy(spec0, true)
 
 	rows, err := store.ReadDB().Query(query, args...)
 	if err != nil {
@@ -1364,6 +1369,9 @@ func GetSessionsPaged(projectPath, backend string, limit int, cursor string, cur
 
 	if len(spec) > 0 {
 		s := spec[0]
+		if s.HideEmpty {
+			query += sessionHideEmptyFilter
+		}
 		s.Cursor = cursor
 		s.CursorID = cursorID
 		s.CursorPinned = cursorPinned
@@ -1430,7 +1438,7 @@ func queryPagedSessions(query string, args []interface{}, limit int) ([]model.Ch
 		var lastRead sql.NullTime
 		var sourceSessionID sql.NullString
 		var isEmpty int
-		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &isEmpty, &s.UnreadCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.Backend, &s.AgentID, &s.AgentSource, &s.Model, &s.SessionType, &sourceSessionID, &s.Pinned, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt, &lastRead, &s.ProjectPath, &s.AgentTakeoverFrom, &s.ProjectID, &isEmpty, &s.UnreadCount); err != nil {
 			return nil, false, err
 		}
 		s.IsEmpty = isEmpty != 0
@@ -1457,7 +1465,7 @@ func queryPagedSessions(query string, args []interface{}, limit int) ([]model.Ch
 // path so the global list can label each row. Ordering is pinned first, then
 // the same timestamp column the per-project list uses (created_at by default,
 // updated_at when chat.session_sort_recent is on), then id as a stable tiebreak.
-const globalPagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, ` + sessionEmptyExpr + ` AS is_empty,
+const globalPagedSessionsQueryBase = `SELECT s.id, s.title, s.backend, s.agent_id, s.agent_source, s.model, s.session_type, s.source_session_id, s.pinned, s.sort_order, s.created_at, s.updated_at, s.last_read_at, COALESCE(p.path, ''), s.agent_takeover_from, s.project_id, ` + sessionEmptyExpr + ` AS is_empty,
 		` + unreadCountSubquery + `
 		FROM chat_sessions s
 		LEFT JOIN projects p ON p.id = s.project_id
@@ -1473,9 +1481,60 @@ const globalTagFilterSQL = ` AND EXISTS (
 			  AND t.name = ? COLLATE NOCASE
 			  AND (t.scope = 'global' OR t.project_id = s.project_id))`
 
+// ErrIncompleteCursor is returned when a grouped global-list page is requested
+// with a cursor that lacks a sort key (the project id). Falling back to the
+// timestamp-only predicate would walk a different order and silently skip rows.
+var ErrIncompleteCursor = errors.New("incomplete session list cursor")
+
+// GlobalProjectOrder computes the grouped global list's FROZEN project
+// ranking for one paging session: the caller's project first (when known),
+// then the remaining projects by their most recent session activity
+// (MAX(updated_at) of their visible, non-archived sessions), newest first,
+// project id descending as the tiebreak. The first page computes it and the
+// client echoes it back with the cursor, so scrolling is not disturbed by a
+// message sent in the meantime.
+func GlobalProjectOrder(currentProjectID int64) ([]int64, error) {
+	rows, err := store.ReadDB().Query(`
+		SELECT s.project_id
+		  FROM chat_sessions s
+		 WHERE s.archived = 0
+		   AND s.session_type IN (` + store.VisibleSessionTypeInClause + `)
+		 GROUP BY s.project_id
+		 ORDER BY MAX(s.updated_at) DESC, s.project_id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	order := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		order = append(order, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if currentProjectID != 0 {
+		// Lift the caller's project to the front, keeping the rest in place.
+		lifted := make([]int64, 0, len(order)+1)
+		lifted = append(lifted, currentProjectID)
+		for _, id := range order {
+			if id != currentProjectID {
+				lifted = append(lifted, id)
+			}
+		}
+		order = lifted
+	}
+	return order, nil
+}
+
 // GetGlobalSessionsPaged returns one page of every project's sessions, pinned
 // first then most recent (per sessionOrderColumn), with a keyset cursor on
-// (pinned, timestamp, id). limit <= 0 returns an empty page (callers must page).
+// (pinned, timestamp, id). When spec.ProjectOrder is non-empty the list is
+// grouped by project in that frozen order and each group keeps the same
+// order. limit <= 0 returns an empty page (callers must page).
 func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPinned *bool, spec ...SessionSortSpec) ([]model.ChatSession, bool, error) {
 	if limit <= 0 {
 		return []model.ChatSession{}, false, nil
@@ -1484,6 +1543,9 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 	args := []interface{}{}
 	if len(spec) > 0 {
 		s := spec[0]
+		if s.HideEmpty {
+			query += sessionHideEmptyFilter
+		}
 		s.Cursor = cursor
 		s.CursorID = cursorID
 		s.CursorPinned = cursorPinned
@@ -1495,6 +1557,11 @@ func GetGlobalSessionsPaged(limit int, cursor string, cursorID string, cursorPin
 			if pred, predArgs, ok := sessionListCursorPredicate(s, false); ok {
 				query += " AND " + pred
 				args = append(args, predArgs...)
+			} else if len(s.ProjectOrder) > 0 {
+				// Grouped list with an incomplete cursor: the timestamp-only
+				// fallback would walk a different order and silently skip rows,
+				// so refuse instead of degrading.
+				return nil, false, fmt.Errorf("%w: grouped cursor needs cursor_project_id", ErrIncompleteCursor)
 			} else {
 				orderCol := "s." + SessionCursorColumn(s)
 				query += " AND (" + orderCol + " < ? OR (" + orderCol + " = ? AND s.id < ?))"
@@ -2400,6 +2467,7 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
+	agentcore.ForgetDeferredSession(sessionID)
 	return nil
 }
 
@@ -2491,6 +2559,7 @@ func DeleteSession(projectPath, sessionID string) error {
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
 	}
+	agentcore.ForgetDeferredSession(sessionID)
 	return nil
 }
 
@@ -4120,6 +4189,13 @@ func HardDeleteSession(sessionID string) error {
 	// leave every member row behind forever, orphaned and invisible (decision
 	// #48). Cascade them in the SAME transaction as the group row, before it is
 	// deleted (the group_id link points at the row being removed).
+	// The member rows are also the session ids their turns record deferred
+	// tools under (group_member_turn passes the member row id as the
+	// ClawbenchSessionID), so collect them for the in-memory cleanup below.
+	memberIDs, err := queryStringColumnTx(context.Background(), tx, "SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	if err != nil {
+		return fmt.Errorf("collect group member sessions: %w", err)
+	}
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
 	// A group's undelivered private notes belong to the group; without this
 	// they would linger forever (the table has no FK to chat_sessions).
@@ -4136,6 +4212,10 @@ func HardDeleteSession(sessionID string) error {
 	unlocked = true
 	if WorkflowRunCancelHook != nil {
 		WorkflowRunCancelHook(sessionID)
+	}
+	agentcore.ForgetDeferredSession(sessionID)
+	for _, id := range memberIDs {
+		agentcore.ForgetDeferredSession(id)
 	}
 	return nil
 }

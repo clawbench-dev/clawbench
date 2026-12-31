@@ -18,6 +18,11 @@ const i18n = createI18n({
           harnessSectionAgents: '在用它的专家',
           harnessToolBudgetsSection: '工具预算',
           harnessCompactionSection: '上下文压缩',
+          harnessBasePromptSection: '基础提示词',
+          harnessBasePromptDesc: 'desc',
+          harnessBasePromptHint: 'hint',
+          harnessBasePromptReset: '恢复默认',
+          harnessSaveSuccess: '已保存',
           toolPolicyMaxRounds: '每轮最多往返次数',
           toolPolicyMaxRoundsDesc: 'desc',
           toolPolicyMaxToolCalls: '每轮最多工具调用',
@@ -367,6 +372,37 @@ describe('HarnessDetailPage', () => {
     expect(mockPatchHarness).toHaveBeenCalledWith('builtin', {
       toolBudgets: { maxRounds: 30, bashTimeoutSec: 3600 },
     })
+  })
+
+  // 基础提示词：只有内置框架有这段写死的基础提示词，留空 = 用内置默认。
+  it('shows the base prompt only on the built-in harness', () => {
+    expect(mountPage('builtin').find('[data-role="harness-base-prompt-input"]').exists()).toBe(true)
+    expect(mountPage('claude').find('[data-role="harness-base-prompt-input"]').exists()).toBe(false)
+  })
+
+  it('saves the edited base prompt back to the harness', async () => {
+    mockPatchHarness.mockClear()
+    mockPatchHarness.mockResolvedValue({})
+    const wrapper = mountPage('builtin')
+    const input = wrapper.find('[data-role="harness-base-prompt-input"]')
+    await input.setValue('自定义基础提示词')
+    await wrapper.find('[data-action="harness-base-prompt-save"]').trigger('click')
+    await flushPromises()
+    expect(mockPatchHarness).toHaveBeenCalledWith('builtin', { basePrompt: '自定义基础提示词' })
+  })
+
+  it('clears the base prompt override to restore the built-in default', async () => {
+    mockPatchHarness.mockClear()
+    mockPatchHarness.mockResolvedValue({})
+    mockHarnesses.value[2].basePrompt = '我的覆盖'
+    try {
+      const wrapper = mountPage('builtin')
+      await wrapper.find('[data-action="harness-base-prompt-reset"]').trigger('click')
+      await flushPromises()
+      expect(mockPatchHarness).toHaveBeenCalledWith('builtin', { basePrompt: '' })
+    } finally {
+      delete mockHarnesses.value[2].basePrompt
+    }
   })
 
   // 开关关着时两个数值行置灰（disableUnless）。

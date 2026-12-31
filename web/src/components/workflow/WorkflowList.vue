@@ -106,11 +106,11 @@
 
           <div class="workflow-card-facts">
             <span class="wf-fact">
-              <Square :size="11" />
+              <Square :size="12" />
               {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
             </span>
             <span v-if="wf.edgeCount" class="wf-fact">
-              <GitBranch :size="11" />
+              <GitBranch :size="12" />
               {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
             </span>
             <span
@@ -616,7 +616,7 @@ defineExpose({ reload: load })
 .workflow-card-name {
   flex: 1;
   min-width: 0;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
   overflow: hidden;
@@ -641,7 +641,7 @@ defineExpose({ reload: load })
 /* 描述最多两行：卡片高度靠它拉开层次，但不能被长描述撑开。 */
 .workflow-card-desc {
   margin: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-secondary);
   display: -webkit-box;
@@ -660,7 +660,7 @@ defineExpose({ reload: load })
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 
@@ -682,7 +682,7 @@ defineExpose({ reload: load })
 }
 
 .workflow-card-time {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   white-space: nowrap;
 }

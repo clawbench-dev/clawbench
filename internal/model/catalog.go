@@ -368,9 +368,13 @@ const DefaultOutputTokenBudget = 16384
 // decision: the cross-provider minimum is the number of some OTHER provider
 // that happens to publish the same model id (a single third-party 750000 entry
 // shrank a 1M endpoint's budget), so ModelTokenWindowForProvider — user value >
-// endpoint report > this provider's own catalog entry > unknown — is the entry
-// point for those. The id must be the model's own name; scoped forms go through
-// ModelTokenWindowForProvider as well.
+// endpoint report > this provider's own catalog entry > catalog consensus >
+// unknown — is the entry point for those. The id must be the model's own name;
+// scoped forms go through ModelTokenWindowForProvider as well.
+//
+// It survives only as the conservative ceiling clampOutputToWindow applies to
+// an output budget, where a smaller number is always safe; the compaction
+// window can legitimately be larger (the consensus), so the two can differ.
 func ModelContextWindow(modelID string) int {
 	cat := CatalogSnapshot()
 	if cat == nil || modelID == "" {
@@ -436,6 +440,67 @@ func CatalogContextWindowForProvider(presetID, baseURL, modelID string) int {
 	return window
 }
 
+// CatalogConsensusContextWindow returns the context window (in tokens) most
+// providers in the catalog publish for modelID, or 0 when no provider publishes
+// one.
+//
+// This is the LAST fallback for an endpoint the catalog cannot name (a
+// self-hosted gateway under no catalog provider): the same model id is resold
+// by many providers, and the value most of them agree on is the best guess
+// available. The mode — not the minimum — is used on purpose: one third-party
+// entry publishing 750000 for a 1M model used to shrink a healthy session's
+// budget (ModelContextWindow's cross-provider minimum). Ties go to the SMALLER
+// window, which compacts a bit early rather than asking an endpoint for more
+// than it can hold.
+func CatalogConsensusContextWindow(modelID string) int {
+	cat := CatalogSnapshot()
+	if cat == nil || modelID == "" {
+		return 0
+	}
+	bare := bareModelID(cat, modelID)
+	counts := map[int]int{}
+	for _, p := range cat.Providers {
+		if n := providerContextWindow(p, bare); n > 0 {
+			counts[n]++
+		}
+	}
+	best, bestCount := 0, 0
+	for n, c := range counts {
+		if c > bestCount || (c == bestCount && n < best) {
+			best, bestCount = n, c
+		}
+	}
+	return best
+}
+
+// CatalogWindowsForProvider resolves the catalog default window for a list of
+// model ids at one provider row, keyed by id. It follows the SAME chain as
+// ModelTokenWindowForProvider's catalog levels: the entry for THIS provider
+// row first, then the consensus across every provider. That is what the model
+// picker shows as its placeholder, so the number on screen is the number a
+// turn would actually use. Ids with no answer are absent from the map.
+func CatalogWindowsForProvider(p *Provider, ids []string) map[string]int {
+	out := map[string]int{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		w := 0
+		if p != nil {
+			w = CatalogContextWindowForProvider(p.PresetID, p.BaseURL, id)
+		}
+		if w <= 0 {
+			w = CatalogConsensusContextWindow(id)
+		}
+		if w > 0 {
+			out[id] = w
+		}
+	}
+	return out
+}
+
 // providerContextWindow reads one model's published context window out of one
 // catalog provider.
 func providerContextWindow(p CatalogProvider, modelID string) int {
@@ -454,14 +519,18 @@ func providerContextWindow(p CatalogProvider, modelID string) int {
 //     (Provider.ContextWindows),
 //  2. what the endpoint itself reported for it when its model list was probed
 //     (Provider.ModelWindows),
-//  3. what the models.dev catalog publishes for THIS provider row.
+//  3. what the models.dev catalog publishes for THIS provider row,
+//  4. the window most catalog providers publish for the same model id
+//     (CatalogConsensusContextWindow) — the default for a self-hosted endpoint
+//     the catalog cannot name.
 //
 // 0 means unknown, and unknown means NO automatic compaction (the
 // conversation grows until the endpoint refuses it, and only the overflow
-// recovery path folds then). There is deliberately no cross-provider guess: a
-// minimum over every provider that happens to publish the same model id let a
-// single third-party 750000 entry shrink a 1M-window endpoint's budget and
-// compact a healthy session over and over. Unknown stays unknown.
+// recovery path folds then). There is deliberately no cross-provider minimum:
+// a minimum over every provider that happens to publish the same model id let
+// a single third-party 750000 entry shrink a 1M-window endpoint's budget and
+// compact a healthy session over and over. A consensus is used instead, and
+// the user's own configured value always outranks it.
 //
 // id may carry a picker scope ("p2:<model>"); when it does, that provider wins
 // over the row passed in, since the scope is the user's explicit pick.
@@ -485,7 +554,7 @@ func ModelTokenWindowForProvider(id string, p *Provider) int {
 	if w := CatalogContextWindowForProvider(p.PresetID, p.BaseURL, id); w > 0 {
 		return w
 	}
-	return 0
+	return CatalogConsensusContextWindow(id)
 }
 
 // ModelTokenWindowForAgent resolves the window for a model id the way a turn

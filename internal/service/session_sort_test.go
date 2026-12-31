@@ -74,12 +74,12 @@ func TestSessionSort_ManualUsesDragOrder(t *testing.T) {
 	assert.Equal(t, []string{b, c, a}, idsOf(manual))
 }
 
-// TestSessionSort_EmptyLastSinksPlaceholder covers the core requirement: a
-// freshly created session with no messages sinks below every conversation that
-// has content, and returns to its normal place once the first message lands.
-func TestSessionSort_EmptyLastSinksPlaceholder(t *testing.T) {
+// TestSessionSort_HideEmptyDropsPlaceholder covers the core requirement: a
+// freshly created session with no messages is dropped from the list, and
+// reappears once the first message lands.
+func TestSessionSort_HideEmptyDropsPlaceholder(t *testing.T) {
 	setupDB(t)
-	projectPath := "/test/sort-empty"
+	projectPath := "/test/sort-hide-empty"
 
 	old := helperCreateSession(t, projectPath, "claude", "Old")
 	addUserMessage(t, projectPath, old)
@@ -89,33 +89,36 @@ func TestSessionSort_EmptyLastSinksPlaceholder(t *testing.T) {
 	placeholder := helperCreateSession(t, projectPath, "claude", "NewSession")
 	setSessionTimes(t, placeholder, "2025-06-01 00:00:00", "2025-06-01 00:00:00")
 
-	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, EmptyLast: true}
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, HideEmpty: true}
 	got, err := service.GetSessions(projectPath, "", spec)
 	require.NoError(t, err)
-	assert.Equal(t, []string{old, placeholder}, idsOf(got), "empty session must sink to the bottom")
-	assert.True(t, got[1].IsEmpty, "the placeholder must be flagged empty")
+	assert.Equal(t, []string{old}, idsOf(got), "empty session must be hidden")
 
 	// The same rule in created mode and in manual mode.
 	for _, mode := range []string{service.SessionSortCreated, service.SessionSortManual} {
-		got, err = service.GetSessions(projectPath, "", service.SessionSortSpec{Mode: mode, EmptyLast: true})
+		got, err = service.GetSessions(projectPath, "", service.SessionSortSpec{Mode: mode, HideEmpty: true})
 		require.NoError(t, err)
-		assert.Equal(t, []string{old, placeholder}, idsOf(got), "mode %s: empty session must sink", mode)
+		assert.Equal(t, []string{old}, idsOf(got), "mode %s: empty session must be hidden", mode)
 	}
 
-	// A first message makes it a real conversation again: it leads by activity.
+	// Without the switch the placeholder is still listed (no ordering change).
+	got, err = service.GetSessions(projectPath, "", service.SessionSortSpec{Mode: service.SessionSortRecent})
+	require.NoError(t, err)
+	assert.Equal(t, []string{placeholder, old}, idsOf(got), "empty session stays listed when not hiding")
+
+	// A first message makes it a real conversation again: it shows up again.
 	addUserMessage(t, projectPath, placeholder)
 	setSessionTimes(t, placeholder, "2025-06-01 00:00:00", "2025-07-01 00:00:00")
 	got, err = service.GetSessions(projectPath, "", spec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{placeholder, old}, idsOf(got), "a session with a message is no longer empty")
-	assert.False(t, got[0].IsEmpty)
 }
 
-// TestSessionSort_EmptyLastPinnedStaysOnTop: pinned rows are a fixed block —
-// the empty rule sorts within a pinned group, never above it.
-func TestSessionSort_EmptyLastPinnedStaysOnTop(t *testing.T) {
+// TestSessionSort_HideEmptyDropsPinnedPlaceholder: pinned rows are a fixed
+// block, but hiding an empty session applies to them too.
+func TestSessionSort_HideEmptyDropsPinnedPlaceholder(t *testing.T) {
 	setupDB(t)
-	projectPath := "/test/sort-empty-pinned"
+	projectPath := "/test/sort-hide-empty-pinned"
 
 	filled := helperCreateSession(t, projectPath, "claude", "Filled")
 	addUserMessage(t, projectPath, filled)
@@ -125,16 +128,17 @@ func TestSessionSort_EmptyLastPinnedStaysOnTop(t *testing.T) {
 	require.NoError(t, service.UpdateSessionPinned(placeholder, true))
 
 	got, err := service.GetSessions(projectPath, "",
-		service.SessionSortSpec{Mode: service.SessionSortRecent, EmptyLast: true})
+		service.SessionSortSpec{Mode: service.SessionSortRecent, HideEmpty: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{placeholder, filled}, idsOf(got), "a pinned empty session stays in the pinned block")
+	assert.Equal(t, []string{filled}, idsOf(got), "a pinned empty session is hidden as well")
 }
 
-// TestSessionSortPaged_EmptyLastCursorWalksAllRows: the keyset cursor must
-// carry the empty flag, or page 2 would repeat the empty rows of page 1.
-func TestSessionSortPaged_EmptyLastCursorWalksAllRows(t *testing.T) {
+// TestSessionSortPaged_HideEmptyCursorWalksAllRows: with empties dropped the
+// cursor is the plain (pinned, timestamp, id) key and every filled row is
+// returned exactly once.
+func TestSessionSortPaged_HideEmptyCursorWalksAllRows(t *testing.T) {
 	setupDB(t)
-	projectPath := "/test/sort-empty-paged"
+	projectPath := "/test/sort-hide-empty-paged"
 
 	filled := make([]string, 0, 3)
 	for i := range 3 {
@@ -143,21 +147,18 @@ func TestSessionSortPaged_EmptyLastCursorWalksAllRows(t *testing.T) {
 		setSessionTimes(t, id, fmt.Sprintf("2025-01-%02d 00:00:00", i+1), fmt.Sprintf("2025-02-%02d 00:00:00", i+1))
 		filled = append(filled, id)
 	}
-	empties := make([]string, 0, 2)
 	for i := range 2 {
 		id := helperCreateSession(t, projectPath, "claude", fmt.Sprintf("E%d", i))
 		setSessionTimes(t, id, fmt.Sprintf("2025-03-%02d 00:00:00", i+1), fmt.Sprintf("2025-03-%02d 00:00:00", i+1))
-		empties = append(empties, id)
 	}
 
-	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, EmptyLast: true}
 	seen := []string{}
 	var cursor, cursorID string
 	var cursorPinned *bool
-	var cursorEmpty *bool
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, HideEmpty: true}
 	for range 5 {
 		spec.Cursor, spec.CursorID = cursor, cursorID
-		spec.CursorPinned, spec.CursorEmpty = cursorPinned, cursorEmpty
+		spec.CursorPinned = cursorPinned
 		rows, hasMore, err := service.GetSessionsPaged(projectPath, "", 2, cursor, cursorID, nil, cursorPinned, "", spec)
 		require.NoError(t, err)
 		for _, r := range rows {
@@ -170,17 +171,16 @@ func TestSessionSortPaged_EmptyLastCursorWalksAllRows(t *testing.T) {
 		cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
 		cursorID = last.ID
 		p := last.Pinned
-		e := last.IsEmpty
-		cursorPinned, cursorEmpty = &p, &e
+		cursorPinned = &p
 	}
 
-	// Newest filled first, then the empties (newest first among themselves).
-	want := []string{filled[2], filled[1], filled[0], empties[1], empties[0]}
-	assert.Equal(t, want, seen, "paging with the empty-aware cursor must cover every row exactly once, empty last")
+	// Newest filled first; the two empty rows never appear.
+	want := []string{filled[2], filled[1], filled[0]}
+	assert.Equal(t, want, seen, "paging must cover every filled row exactly once and no empty row")
 }
 
 // TestSessionSortPaged_ManualCursorWalksAllRows covers manual mode's full
-// keyset (pinned, empty, sort_order, updated_at, id) across pages.
+// keyset (pinned, sort_order, updated_at, id) across pages.
 func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 	setupDB(t)
 	projectPath := "/test/sort-manual-paged"
@@ -197,13 +197,13 @@ func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 
 	seen := []string{}
 	var cursor, cursorID string
-	var cursorPinned, cursorEmpty *bool
+	var cursorPinned *bool
 	var cursorSortOrder *int
 	for range 6 {
 		spec := service.SessionSortSpec{
-			Mode: service.SessionSortManual, EmptyLast: true,
+			Mode:   service.SessionSortManual,
 			Cursor: cursor, CursorID: cursorID,
-			CursorPinned: cursorPinned, CursorEmpty: cursorEmpty, CursorSortOrder: cursorSortOrder,
+			CursorPinned: cursorPinned, CursorSortOrder: cursorSortOrder,
 		}
 		rows, hasMore, err := service.GetSessionsPaged(projectPath, "", 2, cursor, cursorID, cursorSortOrder, cursorPinned, "", spec)
 		require.NoError(t, err)
@@ -216,16 +216,16 @@ func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 		last := rows[len(rows)-1]
 		cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
 		cursorID = last.ID
-		p, e, so := last.Pinned, last.IsEmpty, last.SortOrder
-		cursorPinned, cursorEmpty, cursorSortOrder = &p, &e, &so
+		p, so := last.Pinned, last.SortOrder
+		cursorPinned, cursorSortOrder = &p, &so
 	}
 	assert.Equal(t, []string{ids[4], ids[2], ids[0], ids[3], ids[1]}, seen)
 }
 
-// TestSessionSortGlobal_EmptyLast covers the global list: the empty rule
-// applies there too, and manual mode falls back to recent activity (there is
+// TestSessionSortGlobal_HideEmpty covers the global list: empty sessions are
+// dropped there too, and manual mode falls back to recent activity (there is
 // no cross-project drag order).
-func TestSessionSortGlobal_EmptyLast(t *testing.T) {
+func TestSessionSortGlobal_HideEmpty(t *testing.T) {
 	setupDB(t)
 	projA, projB := "/test/global-sort-a", "/test/global-sort-b"
 
@@ -235,8 +235,161 @@ func TestSessionSortGlobal_EmptyLast(t *testing.T) {
 	placeholder := helperCreateSession(t, projB, "claude", "Placeholder")
 	setSessionTimes(t, placeholder, "2025-06-01 00:00:00", "2025-06-01 00:00:00")
 
-	spec := service.SessionSortSpec{Mode: service.SessionSortManual, EmptyLast: true}
+	spec := service.SessionSortSpec{Mode: service.SessionSortManual, HideEmpty: true}
 	rows, _, err := service.GetGlobalSessionsPaged(10, "", "", nil, spec)
 	require.NoError(t, err)
-	assert.Equal(t, []string{filled, placeholder}, idsOf(rows))
+	assert.Equal(t, []string{filled}, idsOf(rows))
+}
+
+// TestSessionSortGlobal_GroupByProject covers the grouped global list: the
+// caller's project leads, the other projects follow by most recent activity,
+// and inside each group the chosen sort still applies (pinned first, then the
+// mode's timestamp).
+func TestSessionSortGlobal_GroupByProject(t *testing.T) {
+	setupDB(t)
+	cur, old, mid := "/test/group-cur", "/test/group-old", "/test/group-mid"
+	curID, err := service.ProjectIDForPath(cur)
+	require.NoError(t, err)
+
+	// Current project: two rows, newer first.
+	c1 := helperCreateSession(t, cur, "claude", "C1")
+	c2 := helperCreateSession(t, cur, "claude", "C2")
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	setSessionTimes(t, c2, "2025-01-02 00:00:00", "2025-01-02 00:00:00")
+	// Mid project: its newest activity beats the old project's.
+	m1 := helperCreateSession(t, mid, "claude", "M1")
+	setSessionTimes(t, m1, "2025-05-01 00:00:00", "2025-05-01 00:00:00")
+	// Old project: one pinned row and one normal row.
+	o1 := helperCreateSession(t, old, "claude", "O1")
+	o2 := helperCreateSession(t, old, "claude", "O2")
+	setSessionTimes(t, o1, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, o2, "2025-03-01 00:00:00", "2025-03-01 00:00:00")
+	require.NoError(t, service.UpdateSessionPinned(o1, true))
+
+	order, err := service.GlobalProjectOrder(curID)
+	require.NoError(t, err)
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: order}
+	rows, _, err := service.GetGlobalSessionsPaged(10, "", "", nil, spec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{c2, c1, m1, o1, o2}, idsOf(rows),
+		"current project first, then other projects by activity, pinned first inside a group")
+
+	// Paging walks the same order exactly once.
+	seen := []string{}
+	var cursor, cursorID string
+	var cursorPinned *bool
+	var cursorProjectID *int64
+	for range 5 {
+		s := spec
+		s.Cursor, s.CursorID = cursor, cursorID
+		s.CursorPinned = cursorPinned
+		s.CursorProjectID = cursorProjectID
+		page, hasMore, err := service.GetGlobalSessionsPaged(2, cursor, cursorID, cursorPinned, s)
+		require.NoError(t, err)
+		for _, r := range page {
+			seen = append(seen, r.ID)
+		}
+		if !hasMore {
+			break
+		}
+		last := page[len(page)-1]
+		cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
+		cursorID = last.ID
+		p := last.Pinned
+		cursorPinned = &p
+		pid := last.ProjectID
+		cursorProjectID = &pid
+	}
+	assert.Equal(t, []string{c2, c1, m1, o1, o2}, seen, "grouped cursor covers every row exactly once")
+}
+
+// TestSessionSortGlobal_GroupedPagingSurvivesActivityChange is the regression
+// guard for the frozen project order: a message sent to the current project
+// while the user is on page 1 must NOT drop the rest of another project's
+// rows from the following pages (the first version compared against a live
+// MAX(updated_at) and lost whole groups).
+func TestSessionSortGlobal_GroupedPagingSurvivesActivityChange(t *testing.T) {
+	setupDB(t)
+	cur, other := "/test/frozen-cur", "/test/frozen-other"
+	curID, err := service.ProjectIDForPath(cur)
+	require.NoError(t, err)
+
+	c1 := helperCreateSession(t, cur, "claude", "C1")
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	o1 := helperCreateSession(t, other, "claude", "O1")
+	o2 := helperCreateSession(t, other, "claude", "O2")
+	o3 := helperCreateSession(t, other, "claude", "O3")
+	setSessionTimes(t, o1, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, o2, "2025-02-02 00:00:00", "2025-02-02 00:00:00")
+	setSessionTimes(t, o3, "2025-02-03 00:00:00", "2025-02-03 00:00:00")
+
+	order, err := service.GlobalProjectOrder(curID)
+	require.NoError(t, err)
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: order}
+
+	page1, hasMore, err := service.GetGlobalSessionsPaged(2, "", "", nil, spec)
+	require.NoError(t, err)
+	require.True(t, hasMore)
+	assert.Equal(t, []string{c1, o3}, idsOf(page1))
+
+	// The user chats in the current project while scrolling: its activity
+	// jumps past every other project. With a frozen order nothing changes.
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-09-01 00:00:00")
+
+	last := page1[len(page1)-1]
+	pid := last.ProjectID
+	pinned := last.Pinned
+	next := spec
+	next.Cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
+	next.CursorID = last.ID
+	next.CursorPinned = &pinned
+	next.CursorProjectID = &pid
+	page2, hasMore, err := service.GetGlobalSessionsPaged(10, next.Cursor, next.CursorID, next.CursorPinned, next)
+	require.NoError(t, err)
+	assert.False(t, hasMore)
+	assert.Equal(t, []string{o2, o1}, idsOf(page2), "the rest of the other project must still be reachable")
+}
+
+// TestSessionSortGlobal_GroupedCursorIncompleteRefused: a grouped page with a
+// cursor that lacks the project id must be refused, not silently walked in the
+// timestamp-only order (which skips rows).
+func TestSessionSortGlobal_GroupedCursorIncompleteRefused(t *testing.T) {
+	setupDB(t)
+	proj := "/test/grouped-cursor-refused"
+	id := helperCreateSession(t, proj, "claude", "S1")
+	setSessionTimes(t, id, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: []int64{1}}
+	pinned := false
+	_, _, err := service.GetGlobalSessionsPaged(2, "2025-01-01 00:00:00", id, &pinned, spec)
+	require.ErrorIs(t, err, service.ErrIncompleteCursor)
+}
+
+// TestGlobalProjectOrder covers the frozen ranking itself: the caller's
+// project first, the rest by newest activity, and unknown projects excluded.
+func TestGlobalProjectOrder(t *testing.T) {
+	setupDB(t)
+	a, b, c := "/test/order-a", "/test/order-b", "/test/order-c"
+	aID, err := service.ProjectIDForPath(a)
+	require.NoError(t, err)
+	bID, err := service.ProjectIDForPath(b)
+	require.NoError(t, err)
+	cID, err := service.ProjectIDForPath(c)
+	require.NoError(t, err)
+
+	// a is the current project but has the oldest activity.
+	sa := helperCreateSession(t, a, "claude", "A")
+	sb := helperCreateSession(t, b, "claude", "B")
+	sc := helperCreateSession(t, c, "claude", "C")
+	setSessionTimes(t, sa, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	setSessionTimes(t, sb, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, sc, "2025-03-01 00:00:00", "2025-03-01 00:00:00")
+
+	order, err := service.GlobalProjectOrder(aID)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{aID, cID, bID}, order)
+
+	// Without a current project the order is pure recency.
+	order, err = service.GlobalProjectOrder(0)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{cID, bID, aID}, order)
 }

@@ -973,6 +973,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			name TEXT NOT NULL DEFAULT '',
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
+			source TEXT NOT NULL DEFAULT 'manual',
 			target_kind TEXT NOT NULL DEFAULT 'local',
 			device_id TEXT NOT NULL DEFAULT '',
 			serial_spec TEXT NOT NULL DEFAULT '',
@@ -2694,6 +2695,16 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: harnesses.base_prompt — the built-in agent's base prompt became
+	// editable per harness (see model.Harness.BasePrompt). '' means the default.
+	var hasHarnessBasePrompt int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('harnesses') WHERE name='base_prompt'").Scan(&hasHarnessBasePrompt)
+	if hasHarnessBasePrompt == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE harnesses ADD COLUMN base_prompt TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add base_prompt column to harnesses: %w", err)
+		}
+	}
+
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
 	var hasAgentSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source'").Scan(&hasAgentSource)
@@ -4119,6 +4130,10 @@ func ensureForwardedPortMappingColumns() error {
 		{"local_port", "ALTER TABLE forwarded_ports ADD COLUMN local_port INTEGER", "UPDATE forwarded_ports SET local_port = port WHERE local_port IS NULL"},
 		{"enabled", "ALTER TABLE forwarded_ports ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", ""},
 		{"direction", "ALTER TABLE forwarded_ports ADD COLUMN direction TEXT NOT NULL DEFAULT 'forward'", ""},
+		// source (manual / auto): idle auto-created mappings get reclaimed. Existing
+		// rows are user-created mappings, so they default to manual — the side
+		// that is never reclaimed.
+		{"source", "ALTER TABLE forwarded_ports ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'", ""},
 		{"target_kind", "ALTER TABLE forwarded_ports ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local'", ""},
 		{"device_id", "ALTER TABLE forwarded_ports ADD COLUMN device_id TEXT NOT NULL DEFAULT ''", ""},
 		{"serial_spec", "ALTER TABLE forwarded_ports ADD COLUMN serial_spec TEXT NOT NULL DEFAULT ''", ""},

@@ -30,6 +30,8 @@ vi.mock('@/composables/useGlobalEvents', () => ({
 const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
+import { localConfig } from '@/composables/useSettingsConfig'
+
 import {
   useCrossProjectSessions,
   refresh,
@@ -338,5 +340,58 @@ describe('useCrossProjectSessions', () => {
       expect(out.length).toBeLessThanOrEqual(32)
       expect(out).toContain('…')
     })
+  })
+})
+
+describe('useCrossProjectSessions · group by project', () => {
+  const setGroupByProject = (on: boolean) => {
+    ;(localConfig as Record<string, unknown>).sessionGroupByProject = on
+  }
+
+  beforeEach(() => {
+    resetCrossProjectSessionsForTest()
+    vi.clearAllMocks()
+    mockFetch.mockReset()
+    mockStore.state.projectRoot = '/proj/a'
+    mockStore.state.homeDir = '/home/u'
+    mockStore.state.sessionListVersion = 0
+    setGroupByProject(true)
+  })
+
+  it('sends group_by_project=1 and echoes the frozen project ranking with the cursor', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({
+        sessions: [session('a1', '/proj/a')],
+        hasMore: true,
+        nextCursor: '2026-03-01T00:00:00Z',
+        nextCursorId: 'a1',
+        nextCursorPinned: 0,
+        nextCursorSortOrder: 0,
+        nextCursorProjectId: 7,
+        nextCursorProjectOrder: '7,3',
+      }),
+    })
+    await refresh()
+    expect(String(mockFetch.mock.calls[0][0])).toContain('group_by_project=1')
+
+    mockFetch.mockResolvedValueOnce(pagePayload([session('b1', '/proj/b')], false))
+    await loadMore()
+    const url = String(mockFetch.mock.calls[1][0])
+    expect(url).toContain('cursor_project_id=7')
+    expect(url).toContain('cursor_project_order=7%2C3')
+  })
+
+  it('omits group_by_project when the toggle is off, and refetches when it flips', async () => {
+    setGroupByProject(false)
+    mockFetch.mockResolvedValue(pagePayload([]))
+    await refresh()
+    expect(String(mockFetch.mock.calls[0][0])).not.toContain('group_by_project')
+
+    const before = mockFetch.mock.calls.length
+    setGroupByProject(true)
+    await nextTick()
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(before)
+    expect(String(mockFetch.mock.calls.at(-1)![0])).toContain('group_by_project=1')
   })
 })

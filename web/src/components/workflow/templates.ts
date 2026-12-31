@@ -7,7 +7,6 @@ import type { Component } from 'vue'
 import { FilePlus2, GitFork, SquarePen } from 'lucide-vue-next'
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from './api'
 import { SELF_CHECK_TEMPLATE, defaultAgentIdForNewNode } from './graphAdapter'
-import { autoLayoutVertical } from './autoLayout'
 
 export type TemplateId = 'blank' | 'makerReviewer' | 'parallelReview'
 
@@ -84,7 +83,13 @@ const REVIEW_PROMPT = `只挑问题，不要重写。逐条列出：问题是什
 
 ${SELF_CHECK_TEMPLATE}`
 
-/** 按模板生成一张新图（坐标按竖向排版算，见 autoLayout.ts）。 */
+/**
+ * 按模板生成一张新图。
+ *
+ * 坐标一律留 0：新建流程时服务端看到「所有节点都没给坐标」会按竖向排版
+ * 填好（internal/plugin/workflow/layout.go 的 applyAutoLayoutIfBlank），
+ * 排版算法只有服务端一份，前端不再自己算。
+ */
 export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
   let nodes: WorkflowNode[]
   let edges: WorkflowEdge[]
@@ -129,14 +134,6 @@ export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
       nodes = [agentNode(a, '澄清', 0, 0, CLARIFY_PROMPT, true)]
       edges = []
       break
-    }
-  }
-  const pos = autoLayoutVertical(nodes, edges)
-  for (const n of nodes) {
-    const p = pos[n.id]
-    if (p) {
-      n.x = p.x
-      n.y = p.y
     }
   }
   return { version: 1, nodes, edges }

@@ -1722,8 +1722,8 @@ describe('SessionList', () => {
     await flushPromises()
 
     const firstCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    // The footer's sort preference rides along: default recent + empty_last=1.
-    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
+    // The footer's sort preference rides along: default recent, hide-empty off.
+    expect(String(firstCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent')
     expect(wrapper.vm.sessions.length).toBe(1)
     expect(wrapper.vm.hasMore).toBe(true)
 
@@ -1758,7 +1758,7 @@ describe('SessionList', () => {
     expect(listCall).toBeTruthy()
     // Exact URL: a bare `&tag=bug` glued onto the path (`/api/ai/sessions&tag=bug`)
     // is a 404 that cleared the list. `toContain('tag=bug')` alone let that slip.
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=bug')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&tag=bug')
   })
 
   it('encodes the tag name in the filter query string', async () => {
@@ -1772,7 +1772,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1&tag=a%26b+c')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&tag=a%26b+c')
   })
 
   it('omits the query string entirely when no tag filter is active', async () => {
@@ -1791,7 +1791,7 @@ describe('SessionList', () => {
     await flushPromises()
 
     const listCall = mockFetch.mock.calls.find((c: unknown[]) => String(c[0]).includes('/api/ai/sessions'))
-    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent&empty_last=1')
+    expect(String(listCall![0])).toBe('/api/ai/sessions?limit=30&sort=recent')
   })
 
   it('addSessionLocally prepends session', async () => {
@@ -1802,6 +1802,21 @@ describe('SessionList', () => {
     wrapper.vm.addSessionLocally({ id: 's9', title: 'S9', createdAt: '2025-01-09', updatedAt: '2025-01-09', agentId: 'agent-1', backend: 'cli' })
     await nextTick()
     expect(wrapper.vm.sessions[0].id).toBe('s9')
+  })
+
+  it('does not add a brand-new session locally while empty sessions are hidden', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+    const wrapper = await mountList()
+    await wrapper.vm.loadSessions()
+    await flushPromises()
+    localConfig.sessionHideEmpty = true
+    try {
+      wrapper.vm.addSessionLocally({ id: 's9', title: 'S9', createdAt: '2025-01-09', updatedAt: '2025-01-09', agentId: 'agent-1', backend: 'cli' })
+      await nextTick()
+      expect(wrapper.vm.sessions.some((x: any) => x.id === 's9')).toBe(false)
+    } finally {
+      localConfig.sessionHideEmpty = false
+    }
   })
 
   it('handles fetch error gracefully', async () => {
@@ -3336,7 +3351,7 @@ describe('SessionList move-to-project refresh', () => {
     const menus = document.body.querySelectorAll('.context-menu.visible')
     const menu = menus[menus.length - 1]
     const item = menu?.querySelector('[data-menu-item="move-project"]') as HTMLElement | null
-    expect(item, 'the menu should offer "移动到工作区"').toBeTruthy()
+    expect(item, 'the menu should offer "移动到项目"').toBeTruthy()
     item!.click()
     await flushPromises()
   }

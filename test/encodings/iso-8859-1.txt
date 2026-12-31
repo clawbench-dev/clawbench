@@ -1,0 +1,4 @@
+Ceci est un texte de démonstration pour tester la détection d'encodage du visualiseur de fichiers.
+
+Premier paragraphe : le français contient des accents é, è, ê, à, ç, ù et des caractères accentués.
+Deuxième paragraphe : si la détection automatique se trompe, choisissez l'encodage dans la barre d'outils.

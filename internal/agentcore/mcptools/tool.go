@@ -25,6 +25,7 @@ import (
 
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/mcp"
+	"clawbench/internal/model"
 )
 
 const (
@@ -36,7 +37,11 @@ const (
 	// maxSnippetRunes bounds the one-line entry in the system prompt's tool
 	// list, which lists every tool.
 	maxSnippetRunes = 80
-	// maxTools bounds how many MCP tools are attached in one turn.
+	// maxTools bounds how many MCP tools from external servers are attached in
+	// one turn. The built-in clawbench server does not count against it: its
+	// tools are all platform-provided and already individually switchable in
+	// settings, so capping them only made the tail of the list (by name) vanish
+	// for the model.
 	maxTools = 100
 )
 
@@ -70,21 +75,27 @@ func FromBundle(b *mcp.Bundle) []Server {
 // replaced with a note: sending an image to a text-only model produces a 400
 // the user cannot diagnose.
 //
-// Tools are taken round-robin across servers. Filling server by server would
-// let one large server consume the whole cap, leaving the servers after it with
-// no tools at all — the user would see a configured server that silently does
-// nothing. Round-robin guarantees every server gets a share, and the note names
-// the ones that were cut off.
+// Tools are taken round-robin across external servers. Filling server by
+// server would let one large server consume the whole cap, leaving the servers
+// after it with no tools at all — the user would see a configured server that
+// silently does nothing. Round-robin guarantees every server gets a share, and
+// the note names the ones that were cut off. Tools of the built-in clawbench
+// server are always attached in full and do not use a slot.
 func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 	type source struct {
-		server Server
-		defs   []mcp.ToolDef
+		server  Server
+		defs    []mcp.ToolDef
+		builtin bool
 	}
 	sources := make([]source, 0, len(servers))
 	for _, srv := range servers {
 		defs := srv.Tools()
 		if len(defs) > 0 {
-			sources = append(sources, source{server: srv, defs: defs})
+			sources = append(sources, source{
+				server:  srv,
+				defs:    defs,
+				builtin: srv.ServerName() == model.BuiltinMCPServerName,
+			})
 		}
 	}
 
@@ -92,11 +103,16 @@ func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 		out  []tools.Tool
 		used = make(map[string]bool)
 		took = make([]int, len(sources))
+		// capped counts tools taken from external servers only.
+		capped int
 	)
-	for len(out) < maxTools {
+	for {
 		progressed := false
 		for i := range sources {
 			if took[i] >= len(sources[i].defs) {
+				continue
+			}
+			if !sources[i].builtin && capped >= maxTools {
 				continue
 			}
 			def := sources[i].defs[took[i]]
@@ -109,10 +125,10 @@ func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 				name:   name,
 				vision: supportsVision,
 			})
-			progressed = true
-			if len(out) >= maxTools {
-				break
+			if !sources[i].builtin {
+				capped++
 			}
+			progressed = true
 		}
 		if !progressed {
 			break
@@ -130,7 +146,7 @@ func Build(servers []Server, supportsVision bool) ([]tools.Tool, []string) {
 	}
 	sort.Strings(truncated)
 	return out, []string{fmt.Sprintf(
-		"only the first %d MCP tools are available; these servers have more: %s. "+
+		"only the first %d MCP tools from external servers are available; these servers have more: %s. "+
 			"narrow the agent's MCP selection to expose the rest.",
 		maxTools, strings.Join(truncated, ", "),
 	)}
@@ -158,6 +174,12 @@ func (t *tool) Snippet() string {
 // (these tools reach outside the working directory) is stated once in the
 // prompt's rules section, not repeated per tool.
 func (t *tool) Guidelines() []string { return nil }
+
+// Deferred marks every MCP tool as declared on demand: the prompt lists it by
+// name and snippet, and tool_search loads the full parameter schema when the
+// model asks for it. Declarations ride every model call, so 100+ tools would
+// otherwise spend thousands of tokens per request on their schemas alone.
+func (t *tool) Deferred() bool { return true }
 
 func (t *tool) Spec() tools.Spec {
 	return tools.Spec{

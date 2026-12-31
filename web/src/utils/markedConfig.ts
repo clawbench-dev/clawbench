@@ -216,6 +216,13 @@ export function configureMarkedRenderer(): void {
                 if (lang === 'mermaid') {
                     return '<pre class="mermaid"' + attr + '>' + escapeHtml(code) + '</pre>'
                 }
+                if (lang === 'html-preview') {
+                    // A lightweight HTML snippet the model wrote for the user to
+                    // browse: kept as raw source here and swapped for a sandboxed
+                    // iframe after DOMPurify (which would strip <iframe>) — see
+                    // annotateHtmlPreviewBlocksIn.
+                    return '<pre class="html-preview-block"' + attr + '><code class="language-html-preview">' + escapeHtml(code) + '</code></pre>'
+                }
                 const highlighted = highlightCode(code, lang || '')
                 const langClass = lang ? ' class="language-' + lang + '"' : ''
                 return '<pre' + attr + '><code' + langClass + '>' + highlighted + '</code></pre>'

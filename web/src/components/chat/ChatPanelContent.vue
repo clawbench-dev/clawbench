@@ -83,10 +83,7 @@
 
     <!-- Session swipe indicator — floats above the message area -->
     <Transition name="session-indicator">
-      <div v-if="swipeSession.indicatorText.value" class="session-switch-indicator" :class="swipeSession.indicatorDirection.value">
-        <div class="session-indicator-row">
-          <span class="session-indicator-text">{{ swipeSession.indicatorText.value }}</span>
-        </div>
+      <div v-if="swipeSession.indicatorText.value && showPositionIndicator" class="session-switch-indicator" :class="swipeSession.indicatorDirection.value">
         <div v-if="showPositionIndicator" class="session-indicator-position">
           <div v-if="swipeSession.sessionTotal.value <= 15" class="session-dots">
             <span v-for="i in swipeSession.sessionTotal.value" :key="i"
@@ -2829,7 +2826,7 @@ const capsuleSliderStyle = computed(() => {
   const total = swipeSession.sessionTotal.value
   const idx = swipeSession.sessionIndex.value
   if (total <= 1 || idx < 0) return {}
-  const trackWidth = 80
+  const trackWidth = 100
   const sliderWidth = Math.max(6, trackWidth / total)
   const maxOffset = trackWidth - sliderWidth
   const left = total > 1 ? (idx / (total - 1)) * maxOffset : 0
@@ -4744,6 +4741,7 @@ defineExpose({
   top: calc(48 * var(--dp));
   left: 0;
   right: 0;
+  width: fit-content;
   justify-content: center;
   z-index: 10;
   max-width: calc(260 * var(--dp));
@@ -4752,45 +4750,31 @@ defineExpose({
   box-shadow: var(--shadow-md);
 }
 
-.session-indicator-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.session-indicator-text {
-  max-width: calc(220 * var(--dp));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-
 /* Position indicator — row 2 */
 .session-indicator-position {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 
 /* Dots bar (<=15 sessions) */
 .session-dots {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: calc(6 * var(--dp));
 }
 
 .session-dot {
-  width: calc(4 * var(--dp));
-  height: calc(4 * var(--dp));
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
   border-radius: 50%;
   background: var(--text-hint);
   transition: all var(--duration-base) ease-out;
 }
 
 .session-dot.active {
-  width: calc(6 * var(--dp));
-  height: calc(6 * var(--dp));
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
   background: var(--accent-color);
 }
 
@@ -4801,8 +4785,8 @@ defineExpose({
 }
 
 .session-capsule-track {
-  width: calc(80 * var(--dp));
-  height: calc(3 * var(--dp));
+  width: calc(100 * var(--dp));
+  height: calc(5 * var(--dp));
   border-radius: var(--radius-xs);
   background: var(--text-hint);
   position: relative;
@@ -4811,7 +4795,7 @@ defineExpose({
 .session-capsule-slider {
   position: absolute;
   top: 0;
-  height: calc(3 * var(--dp));
+  height: calc(5 * var(--dp));
   border-radius: var(--radius-xs);
   background: var(--accent-color);
   transition: left var(--duration-slow) ease-out;
@@ -4819,7 +4803,7 @@ defineExpose({
 
 /* Numeric label */
 .session-position-count {
-  font-size: var(--font-size-2xs);
+  font-size: var(--font-size-xs);
   color: var(--text-hint);
   white-space: nowrap;
   min-width: calc(24 * var(--dp));

@@ -13,6 +13,8 @@ import { reactive } from 'vue'
 export interface CardLiveState {
   state: string
   answers?: Array<{ id: string; selected: string[]; custom?: string }>
+  /** The session that pushed the update; used to drop a session's entries on rewind. */
+  sessionId?: string
 }
 
 const live = reactive(new Map<string, CardLiveState>())
@@ -32,7 +34,20 @@ export function applyCardUpdate(data: unknown): void {
   const answers = Array.isArray(payload.answers)
     ? (payload.answers as CardLiveState['answers'])
     : undefined
-  live.set(cardId, { state, answers })
+  const sessionId = typeof payload.session_id === 'string' ? payload.session_id : ''
+  live.set(cardId, { state, answers, sessionId })
+}
+
+/**
+ * Drop every live entry of one session. A rewind deletes the card's
+ * settlement server-side; without this the card would stay read-only until
+ * the page is reloaded, because the live entry outranks the block's state.
+ */
+export function clearSessionCardLiveStates(sessionId: string): void {
+  if (!sessionId) return
+  for (const [cardId, s] of live) {
+    if (s.sessionId === sessionId) live.delete(cardId)
+  }
 }
 
 /** Drop every live entry (tests / logout). */

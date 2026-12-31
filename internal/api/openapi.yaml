@@ -4004,11 +4004,11 @@ paths:
           schema:
             type: string
             enum: [recent, created, manual]
-        - name: empty_last
+        - name: hide_empty
           in: query
           description: |
-            `1` = 把「空会话」（`chat_history` 里一条消息都没有的新建会话）压到列表最后，
-            与 `sort` 无关；发过第一条消息后自动回到正常位置。省略或 `0` = 不启用。
+            `1` = 不列出「空会话」（`chat_history` 里一条消息都没有的新建会话），与 `sort` 无关；
+            发过第一条消息后自动重新出现。省略或 `0` = 不过滤。只影响列出与否，不改变排序。
           schema:
             type: string
             enum: ["0", "1"]
@@ -4030,8 +4030,8 @@ paths:
           in: query
           description: |
             游标；上一页最后一行的 `sortOrder`（`manual` 排序必须携带）。
-            排序为 `pinned DESC[, 空会话标记 ASC], sort_order ASC, <时间> DESC, id DESC`，
-            游标必须携带全部排序键（`cursor_pinned`、`cursor_empty`、`cursor_sort_order`），
+            排序为 `pinned DESC, sort_order ASC, <时间> DESC, id DESC`，
+            游标必须携带全部排序键（`cursor_pinned`、`cursor_sort_order`），
             否则同一 (pinned, sort_order) 的行会在每一页重复返回。
             省略时退回仅按时间戳 + `id` 比较的行为（不感知置顶与手动顺序）。
           schema:
@@ -4041,14 +4041,6 @@ paths:
           description: |
             游标；上一页最后一行的 `pinned`（`1`/`0`）。置顶会话是固定在最前的区块，
             游标必须携带它才能正确翻页。省略时退回仅按时间戳 + `id` 比较的行为。
-          schema:
-            type: integer
-            enum: [0, 1]
-        - name: cursor_empty
-          in: query
-          description: |
-            游标；上一页最后一行是否空会话（`1`/`0`，取响应里的 `nextCursorEmpty`）。
-            仅 `empty_last=1` 时需要。
           schema:
             type: integer
             enum: [0, 1]
@@ -4200,8 +4192,12 @@ paths:
         跨所有项目返回未归档的可见会话，按「置顶优先，其余按最近活跃或创建时间
         倒序（跟随 chat.session_sort_recent）」全局混排，每行带 projectPath 供前端
         显示项目标签。使用 (pinned, 时间, id) 键集游标分页，响应带 nextCursor /
-        nextCursorId / nextCursorPinned 供下一页请求原样回传。不依赖项目 cookie
-        （只用它解析专家显示名），与 Android 悬浮窗使用的活跃概览接口互不影响。
+        nextCursorId / nextCursorPinned 供下一页请求原样回传。
+        `group_by_project=1` 时改为按项目分组：项目顺序在**第一页冻结**（当前项目最前，
+        其余项目按最近活跃时间倒序，活跃时间 = 该项目未归档可见会话的 MAX(updated_at)），
+        随游标原样带回 `nextCursorProjectOrder`，后续页沿用同一顺序（翻页中途发消息
+        不会打乱分组）；组内仍是置顶优先 + 所选排序。项目 cookie 不做过滤，只用它解析
+        专家显示名与（分组时）确定「当前项目」。与 Android 悬浮窗使用的活跃概览接口互不影响。
       operationId: sessionsGlobal
       parameters:
         - name: limit
@@ -4219,10 +4215,21 @@ paths:
           schema:
             type: string
             enum: [recent, created, manual]
-        - name: empty_last
+        - name: hide_empty
           in: query
           required: false
-          description: "`1` = 空会话（没有任何消息）压到列表最后；与 `sort` 无关。"
+          description: "`1` = 不列出空会话（没有任何消息）；与 `sort` 无关，只影响列出与否。"
+          schema:
+            type: string
+            enum: ["0", "1"]
+        - name: group_by_project
+          in: query
+          required: false
+          description: |
+            `1` = 按项目分组：第一页按「当前项目（项目 cookie）最前，其余项目按最近活跃时间
+            倒序」冻结项目顺序，组内再按 `sort` 指定的方式排（置顶仍最前）。翻页游标必须
+            带上响应给的 `cursor_project_id` 与 `cursor_project_order`（缺任一则 400）。
+            省略或 `0` = 全局混排。
           schema:
             type: string
             enum: ["0", "1"]
@@ -4252,16 +4259,25 @@ paths:
           description: 上一页最后一条是否置顶，1 或 0（取响应里的 nextCursorPinned）。
           schema:
             type: string
-        - name: cursor_empty
+        - name: cursor_project_id
           in: query
           required: false
-          description: 上一页最后一条是否空会话，1 或 0（取响应里的 nextCursorEmpty）。
+          description: 仅 `group_by_project=1`：上一页最后一条的所属项目 id（取响应里的 nextCursorProjectId）。
+          schema:
+            type: integer
+        - name: cursor_project_order
+          in: query
+          required: false
+          description: |
+            仅 `group_by_project=1`：上一页响应里的 `nextCursorProjectOrder`（逗号分隔的项目 id
+            冻结顺序），原样回传即可。
           schema:
             type: string
       responses:
         "200":
           description: |
-            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorEmpty?}`，
+            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorSortOrder?}`，
+            `group_by_project=1` 时另带 `nextCursorProjectId` / `nextCursorProjectOrder`；
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:
@@ -4447,13 +4463,13 @@ paths:
       description: |
         模式 / 思考深度 / 模型的变更即时写库，无需发消息。会话由 `session_id` 查询参数（或会话 Cookie）决定。
 
-        **移动到另一个工作区**（`projectPath`，issue #685）：把已有会话重新绑定到
+        **移动到另一个项目**（`projectPath`，issue #685）：把已有会话重新绑定到
         另一个**已注册且目录仍存在**的项目，历史保留。会话行、它的消息行（历史
         查询同时按 project_id 和 session_id 过滤，只改会话会让历史读不出来）与
         用量账本的归属一起改到新项目；`sort_order` 重置为新项目列表的顶部。
         标签**不跟过去**：标签属于某个项目，旧项目的标签在新项目里没有定义（项目内
         标签会被摘掉；全局标签与项目无关，保留）。
-        前端落点是会话行 ⋮ 菜单里的「移动到工作区」。
+        前端落点是会话行 ⋮ 菜单里的「移动到项目」。
 
         **单聊**（`session_type='chat'`）整条搬走。**群聊**（`session_type='group'`）
         连同全部成员行一起搬（含禁用与已移除的成员——时间线里的历史发言人指向它们）。
@@ -6512,6 +6528,15 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: encoding
+          in: query
+          description: |
+            文本编码。省略或 `auto` 表示由服务端探测（BOM → 合法 UTF-8 → 自动识别 → GB18030 兜底）；
+            也可指定 UTF-8 / GBK / GB18030 / Big5 / UTF-16LE / UTF-16BE / Shift_JIS / EUC-KR / EUC-JP /
+            ISO-8859-1 等。不认识的编码名一律 400 `InvalidEncoding`（与文件类型无关）。
+            响应里的 `encoding` 是本次实际使用的编码。
+          schema:
+            type: string
       responses:
         "200":
           description: |
@@ -6559,6 +6584,9 @@ paths:
                   windowTruncated:
                     type: boolean
                     description: 是否因窗口字节上限被截断（如存在超长行）。
+                  encoding:
+                    type: string
+                    description: 本次内容解码所用的规范编码名（如 `UTF-8`、`GBK`）；二进制响应不带。
         "400":
           $ref: "#/components/responses/Error"
         "403":
@@ -6657,6 +6685,13 @@ paths:
                   type: string
                 content:
                   type: string
+                encoding:
+                  type: string
+                  description: |
+                    content 是 UTF-8 文本，写入前按此编码编码回字节（用于在编辑器里保存
+                    非 UTF-8 文件时保持原编码）。省略或 `UTF-8` 直接写 UTF-8。
+                    不认识的编码 400 `InvalidEncoding`；文本含该编码无法表示的字符
+                    400 `EncodingEncodeFailed`（文件不会被改动）。
       responses:
         "200":
           description: 结果
@@ -6761,6 +6796,29 @@ paths:
           description: 结果
 
   /api/file/archive:
+    get:
+      tags: [Files]
+      summary: 打包为 zip（GET 形式，供浏览器拖出下载）
+      operationId: fileArchiveGet
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 要打包的路径（项目相对或绝对），可重复传多个
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "200":
+          description: zip 字节
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
     post:
       tags: [Files]
       summary: 打包为 zip
@@ -6859,6 +6917,11 @@ paths:
           description: 为 1 时强制以附件下载
           schema:
             type: string
+        - name: encoding
+          in: query
+          description: 文本编码（省略或 `auto` 自动探测），同 `GET /api/fs/file`；不认识的编码 400 `InvalidEncoding`
+          schema:
+            type: string
       responses:
         "200":
           description: 条目文本预览（JSON）或原始字节
@@ -6881,6 +6944,9 @@ paths:
                     type: boolean
                   truncated:
                     type: boolean
+                  encoding:
+                    type: string
+                    description: 本次内容解码所用的规范编码名（二进制响应不带）
             application/octet-stream:
               schema:
                 type: string
@@ -10326,10 +10392,13 @@ paths:
       description: |
         返回该提供商可用的模型。始终以端点实测为准（必要时补 `/v1`），失败再用权威目录兜底
         （`source: "live" | "catalog"`）；同时返回用户已保存的清单 `curated`。
-        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?}`。
+        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?}`。
+        `catalogWindows: {id: tokens}` 是模型目录（models.dev）给该模型 id 的默认上下文窗口：先取该提供商自己的
+        目录条目，没有则取全目录各提供商对同一模型 id 最常见的值（并列取较小），作为用户没手填、端点也没上报时的
+        默认值（前端拿它当输入框的 placeholder 提示，与压缩实际用的值同一条链）；用户手填的 `contextWindows` 始终优先。
         端点若在模型列表里自己声明了上下文窗口（OpenRouter 的 `context_length`、Gemini 的 `inputTokenLimit`、
         vLLM 的 `max_model_len`），这里同时返回 `modelWindows: {id: tokens}` 并记到提供商行上——它描述的是
-        正在调用的那个端点，比 models.dev 目录里同 id 取最小值的做法更可信，压缩与上下文进度条优先用它。
+        正在调用的那个端点，比 models.dev 目录条目更可信，压缩与上下文进度条优先用它。
         `prices` 是每个模型每百万 token 的美元单价（输入/输出），由权威目录快照在响应时计算、不落库；
         只包含能可靠匹配到的 id，取不到价格的模型不会出现在该 map 里（前端据此不显示标签）。
         `approx: true` 表示价格来自多个第三方渠道的共识而非模型厂商自己的报价。
@@ -10500,7 +10569,9 @@ paths:
         每项含 `id/vendor/name/acpCommand?/detected`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`）、
         工具预算 `toolBudgets`（内置后端的每轮轮数/工具调用/子任务/并发/命令超时，
-        同一框架下所有专家共用），以及按请求算出来的 `agentCount`、
+        同一框架下所有专家共用）、内置智能体基础提示词的覆盖 `basePrompt`（空串 = 用
+        内置默认；仅内置框架）与内置默认全文 `basePromptDefault?`（仅内置框架，设置页
+        拿它做占位提示），以及按请求算出来的 `agentCount`、
         `defaultAgentId?`（跑在它上面的第一个智能体）、`installCmd?`、
         `canRefreshModels`、`modelSources`、`backendHasSpec`、`builtinBackend`、
         `loginHint?`、`loginCmd?`、`supportsQrLogin?`。
@@ -10546,10 +10617,14 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?, tool_budgets?}`。有注册表规格的厂
+        body `{id, name?, acp_command?, tool_budgets?, base_prompt?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
+
+        `base_prompt` 是内置智能体的基础提示词覆盖（写死那段），留空字符串 = 用内置默认；
+        只接受内置（`builtin`）厂商的框架，其他厂商传它返回 400。改动立即对该框架下所有
+        专家生效（运行时重算它们的系统提示词）。
 
         `tool_budgets` 是内置后端的每轮工具预算（`maxRounds` / `maxToolCalls` /
         `maxSubagents` / `maxParallelSubagents` / `bashTimeoutSec`，0＝不限，负数返回
@@ -10588,11 +10663,14 @@ paths:
                       type: integer
                     bashTimeoutSec:
                       type: integer
+                base_prompt:
+                  type: string
+                  description: 内置智能体基础提示词的覆盖（空字符串 = 用内置默认；只接受内置厂商的框架）
       responses:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空或预算为负
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）、名称为空、预算为负，或给非内置框架传 `base_prompt`
         "404":
           description: 智能体运行框架不存在
         "409":
@@ -13389,6 +13467,9 @@ paths:
         - `active`：正向表示服务端探测目标可连；反向表示服务端是否已绑定 `127.0.0.1:{localPort}`
           （桥接器映射由服务端自己的监听器驱动，本机反向映射由隧道认领驱动）。
         - `enabled`：用户可控的启停。
+        - `source`：`manual`（用户创建，常驻直到删除）或 `auto`（自动补建：聊天里点
+          localhost 链接、内置浏览器本机地址横幅点「建立映射」；空闲 30 分钟后由服务端
+          回收并广播 `port_mapping_reclaimed` 事件）。
 
       responses:
         "200":
@@ -13398,8 +13479,12 @@ paths:
       summary: 新增端口映射
       operationId: proxyPortsCreate
       description: |
-        请求体：`{port, host, name, protocol, direction, targetKind?, deviceId?, serial?, localPort?}`。
+        请求体：`{port, host, name, protocol, direction, targetKind?, deviceId?, serial?, localPort?, source?}`。
         - `direction`：`forward`（默认）或 `reverse`；非法值按 `forward` 处理。
+        - `source`：`manual`（默认）或 `auto`；非法值按 `manual` 处理。`auto` 表示由客户端
+          替用户自动补建的映射（聊天里点 localhost 链接、内置浏览器本机地址横幅点「建立
+          映射」），空闲 30 分钟且没有活动连接时由服务端回收；`manual` 常驻，只能由用户
+          删除。手动注册同一条会把已有的 auto 条目升为 manual。
         - `localPort`（可选，>0）：指定监听端口，只对新注册生效；被占用（或对反向映射越出
           `allowed_ports`、命中保留端口、无法绑定）时直接报错而不是自动改分配。留空则自动分配。
         - `protocol`：`tcp`（默认）/ `serial`；旧的 `http` / `https` / `ssh` 及任何未知值
@@ -13428,6 +13513,8 @@ paths:
         请求体：`{localPort, port, host, name, protocol, direction, targetKind?, deviceId?, serial?}`。
         `localPort` 是不可变键；正向映射在目标端口变化时可能重新分配 `localPort`，
         反向映射的 `localPort`（服务器绑定端口）保持不变。桥接器映射的监听器会按新目标重启。
+        `source` 不在更新范围内：任何一次更新（改端口、名字、主机都算）都会把该条映射升为
+        `manual`（常驻，不再被空闲回收）——用户编辑过它，就是想要它留下来。
         桥接器设备的能力位要求同新增（不满足 400 `ConnectionDeviceLacksCapability` /
         404 `ConnectionDeviceNotFound`）。
       responses:
@@ -16255,6 +16342,20 @@ paths:
       responses:
         "200":
           description: 运行已创建（runId + sessionId）
+  /api/workflows/{id}/layout:
+    post:
+      tags: [Workflows]
+      summary: 自动排版（只算坐标，不落库）
+      operationId: workflowsLayout
+      description: |
+        画布「自动重排」用：请求体带当前图（可以是还没保存的修改），按竖向排版
+        返回每个节点的坐标（id → {x, y}）。只算坐标、不改结构、不写库。
+        新建/保存时若所有节点坐标都是 0，服务端也会用同一套算法自动排好。
+      responses:
+        "200":
+          description: 坐标表（positions）
+        "400":
+          description: 缺少图
   /api/workflows/{id}/generate-name:
     post:
       tags: [Workflows]

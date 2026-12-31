@@ -30,6 +30,7 @@ import {
   clearBaseline,
 } from '@/composables/useFileChangeBaseline.ts'
 import { getFileType } from '@/utils/fileType.ts'
+import { getPreferredEncoding } from '@/utils/fileEncoding'
 import { useFileEditor } from '@/composables/useFileEditor.ts'
 import { useDialog } from '@/composables/useDialog.ts'
 import { overlayScopeTargetForTab } from '@/composables/overlayScope'
@@ -182,7 +183,12 @@ function restoreScrollPosition(scrollTop: number): void {
 
 async function prefetchFileContent(path: string): Promise<string | null> {
     try {
-        const resp = await fetch(`/api/fs/file/${encodeURIComponent(path)}`)
+        // Same per-file encoding pick the store's selectFile uses, so the
+        // pre-fetched text decodes identically and the diff stays meaningful.
+        const encoding = getPreferredEncoding(path)
+        const url = `/api/fs/file/${encodeURIComponent(path)}` +
+            (encoding && encoding !== 'auto' ? `?encoding=${encodeURIComponent(encoding)}` : '')
+        const resp = await fetch(url)
         if (!resp.ok) return null
         const data = await resp.json()
         // Don't try to diff binary or too-large files

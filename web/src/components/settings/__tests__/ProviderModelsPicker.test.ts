@@ -41,6 +41,11 @@ const i18n = createI18n({
           providerModelTestOk: '{model} · {ms} 毫秒',
           providerModelTestFail: '{model}：{reason}',
           providerTestFailed: '连接失败',
+          providerModelContextWindow: '上下文窗口',
+          providerModelContextWindowHint: '提示',
+          providerModelContextWindowReported: '端点上报：{value}',
+          providerModelContextWindowCatalog: '模型目录其他提供商最常见值：{value}',
+          providerModelContextWindowPlaceholder: 'token，如 128000',
         },
       },
     },
@@ -292,6 +297,36 @@ describe('ProviderModelsPicker', () => {
     const input = wrapper.find('[data-model-window]')
     expect((input.element as HTMLInputElement).value).toBe('')
     expect(input.attributes('placeholder')).toBe('1000000')
+  })
+
+  it('shows the catalog consensus as the placeholder when neither configured nor reported', async () => {
+    mockGet.mockResolvedValue({
+      models: ['m-a'],
+      catalogWindows: { 'm-a': 200000 },
+      source: 'live',
+    })
+    const wrapper = mountPicker({ selected: ['m-a'], contextWindows: {} })
+    await flushPromises()
+
+    const input = wrapper.find('[data-model-window]')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(input.attributes('placeholder')).toBe('200000')
+    expect(input.attributes('title')).toContain('模型目录其他提供商最常见值：200000')
+  })
+
+  it('prefers the endpoint-reported window over the catalog consensus in the placeholder', async () => {
+    mockGet.mockResolvedValue({
+      models: ['m-a'],
+      modelWindows: { 'm-a': 1000000 },
+      catalogWindows: { 'm-a': 200000 },
+      source: 'live',
+    })
+    const wrapper = mountPicker({ selected: ['m-a'], contextWindows: {} })
+    await flushPromises()
+
+    const input = wrapper.find('[data-model-window]')
+    expect(input.attributes('placeholder')).toBe('1000000')
+    expect(input.attributes('title')).toContain('端点上报：1000000')
   })
 
   it('hides the probe when the form has nothing to probe with (create mode)', async () => {

@@ -297,6 +297,7 @@ import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { isUserScrolling, shouldPin, isUserAwayFromBottom, shouldLoadOlderHistory, shouldShowStreamPill, SCROLL_STOP_MS, NEAR_BOTTOM_PX, RESUME_FOLLOW_PX, STREAM_PILL_FAREWELL_MS } from '@/utils/scrollState'
 import { saveChatScrollPosition, clearChatScrollPosition, getChatScrollPosition, hasChatScrollPosition } from '@/utils/chatScrollMemory'
 import { runningSessions } from '@/composables/useSessionIdentity'
+import { onAppPause } from '@/composables/useAppForeground'
 import { flashElement } from '@/utils/domFlash'
 import { useHostApps } from '@/composables/useHostApps'
 import { resolveAgentWelcome } from '@/utils/appWelcome'
@@ -770,6 +771,7 @@ function maybeLoadOlder() {
 const isAtBottom = ref(true)
 
 let scrollStopTimer = null
+let removeAppPauseListener = null
 
 // ── Follow latch ──
 // Whether the user has deliberately scrolled away from the bottom. While set,
@@ -1125,7 +1127,16 @@ function releaseMouseDrag() {
 }
 
 function onDocumentVisibilityChange() {
-  if (document.visibilityState === 'hidden') releaseMouseDrag()
+  if (document.visibilityState === 'hidden') {
+    releaseMouseDrag()
+    // Persist the reading position before the WebView may be frozen/reloaded
+    // (issue #877). No-op when the user is at the bottom.
+    saveCurrentPosition(props.currentSessionId)
+  }
+}
+
+function onPageHide() {
+  saveCurrentPosition(props.currentSessionId)
 }
 
 function onScrollTouchEnd() {
@@ -1155,6 +1166,13 @@ function onScrollStopped() {
     isAtBottom.value = true
     userLeftBottom = false
     restoreHold = false
+  }
+  // Flush the reading position once a gesture settles so an abrupt WebView
+  // teardown while backgrounded still has a persisted anchor (issue #877).
+  // Skip the write when at the bottom with nothing remembered yet.
+  const sid = props.currentSessionId
+  if (sid && (isUserAwayFromBottom(dist) || hasChatScrollPosition(sid))) {
+    saveCurrentPosition(sid)
   }
 }
 
@@ -1253,7 +1271,32 @@ onMounted(() => {
   document.addEventListener('mouseup', onDocumentMouseUp)
   // …and the release paths mouseup cannot see (another window / hidden tab).
   window.addEventListener('blur', releaseMouseDrag)
+  window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+  removeAppPauseListener = onAppPause(() => {
+    saveCurrentPosition(props.currentSessionId)
+  })
+  // A persisted position from before a page reload / WebView recreation (#877)
+  // must be armed here too: the session-id watcher only fires when the id
+  // CHANGES, and on reload the id may already be set when the list mounts.
+  const initialSid = props.currentSessionId
+  if (initialSid && hasChatScrollPosition(initialSid)) {
+    if (props.messages?.length) {
+      // The list mounted with history already present (no empty→full transition
+      // for the messages watcher to catch) — consume the restore here.
+      const entry = getChatScrollPosition(initialSid)
+      if (entry) {
+        if (isRestoreStale(entry)) {
+          clearChatScrollPosition(initialSid)
+          scrollToBottom(true)
+        } else {
+          nextTick(() => requestAnimationFrame(() => applyRestore(initialSid, entry)))
+        }
+      }
+    } else {
+      pendingRestoreSessionId = initialSid
+    }
+  }
   observeContentGrowth()
   observeScrollbarLane()
   // The navigation rail renders the conversation index permanently, so it has
@@ -1269,7 +1312,10 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleCtrlArrowMsgJump)
   document.removeEventListener('mouseup', onDocumentMouseUp)
   window.removeEventListener('blur', releaseMouseDrag)
+  window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  removeAppPauseListener?.()
+  removeAppPauseListener = null
   contentResizeObserver?.disconnect()
   contentResizeObserver = null
   scrollbarLaneObserver?.disconnect()

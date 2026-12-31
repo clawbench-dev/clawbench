@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -88,6 +89,11 @@ func ServeFileWrite(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
+		// Encoding is the charset the file was opened with (the `encoding`
+		// the read returned). Content is UTF-8 text; it is encoded back to
+		// this charset on the way out so editing a GBK file does not silently
+		// turn it into UTF-8. Empty = UTF-8.
+		Encoding string `json:"encoding"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -102,6 +108,16 @@ func ServeFileWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	data, encErr := filex.EncodeText(req.Content, req.Encoding)
+	if encErr != nil {
+		if errors.Is(encErr, filex.ErrUnsupportedEncoding) {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidEncoding")
+		} else {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "EncodingEncodeFailed")
+		}
+		return
+	}
+
 	// Atomic write: write to temp file then rename to prevent corruption on crash
 	dir := filepath.Dir(absPath)
 	tmpFile, err := os.CreateTemp(dir, ".clawbench-write-*")
@@ -110,7 +126,7 @@ func ServeFileWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmpPath := tmpFile.Name()
-	if _, err := tmpFile.WriteString(req.Content); err != nil {
+	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
 		_ = os.Remove(tmpPath)
 		model.WriteError(w, model.Internal(fmt.Errorf("cannot write file")))

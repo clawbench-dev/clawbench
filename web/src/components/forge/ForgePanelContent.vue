@@ -125,7 +125,14 @@
           </ActionBar>
         </div>
 
-        <PopupMenu v-model:show="repoMenuOpen" :target-element="repoBadgeRef" :menu-items-count="3">
+        <PopupMenu v-model:show="repoMenuOpen" :target-element="repoBadgeRef" :menu-items-count="repoWebUrl ? 4 : 3" :max-width="320">
+          <!-- The full address is shown here rather than only in the link's
+               tooltip: the menu is where users look for the repo URL to share
+               or clone from, and the copy button saves selecting it by hand. -->
+          <div v-if="repoWebUrl" class="forge-repo-url-row" @click.stop>
+            <span class="forge-repo-url-text">{{ repoWebUrl }}</span>
+            <CopyButton :text="repoWebUrl" class="forge-repo-copy-btn" />
+          </div>
           <button class="forge-repo-menu-item" @click="openRebindDialog">
             <Github :size="14" />
             <span>{{ t('forge.bind.change') }}</span>
@@ -471,6 +478,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import '@/assets/form-controls.css'
 import PopupMenu from '@/components/common/PopupMenu.vue'
+import CopyButton from '@/components/common/CopyButton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ForgeDetail from '@/components/forge/ForgeDetail.vue'
 import ForgePipelineDetail from '@/components/forge/ForgePipelineDetail.vue'
@@ -1228,6 +1236,37 @@ function formatTime(iso: string): string {
 }
 .forge-repo-menu-item.danger {
   color: var(--color-red);
+}
+/* Full repository address at the top of the badge menu. Not a menu item: it
+   does not close the menu, so the copy check stays visible. */
+.forge-repo-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-snug);
+}
+.forge-repo-url-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.forge-repo-copy-btn {
+  flex-shrink: 0;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: calc(6 * var(--dp));
+  color: var(--text-muted);
+}
+@media (hover: hover) {
+  .forge-repo-copy-btn:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
 }
 /* Header buttons take their size, radius, colour and hover from the shared
    ActionBar rules (size="header"); only what is genuinely theirs lives here. */

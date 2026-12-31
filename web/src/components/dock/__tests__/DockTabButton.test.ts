@@ -58,6 +58,21 @@ vi.mock('@/composables/dockPluginRuntime', async () => {
   }
 })
 
+// 托管应用条目（`app:<id>`）与插件页签共用同一个按钮：图标来自应用清单、
+// 坏了要在按钮上标出来。mock 一份应用清单，让 resolveDockEntry 走真实分支。
+const hostApps = vi.hoisted(() => ({
+  apps: [{ value: [] as Array<Record<string, unknown>> }],
+  broken: [{ value: [] as Array<Record<string, unknown>> }],
+}))
+
+vi.mock('@/composables/useHostApps', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useHostApps')>()
+  return {
+    ...actual,
+    useHostApps: () => ({ apps: hostApps.apps[0], broken: hostApps.broken[0] }),
+  }
+})
+
 import { __counts as counts } from '@/composables/dockPluginRuntime'
 
 const i18n = createI18n({
@@ -84,6 +99,8 @@ beforeEach(() => {
   counts.tasks.value = 0
   counts.live.value = 0
   counts.mail.value = 0
+  hostApps.apps[0].value = []
+  hostApps.broken[0].value = []
 })
 
 describe('DockTabButton', () => {
@@ -169,6 +186,42 @@ describe('DockTabButton', () => {
     expect(row.text()).toContain('Mail')
     // A popup row always shows its count: the menu itself is the surface.
     expect(wrapper.find('.dock-overflow-count').text()).toBe('4')
+  })
+
+  it('draws a hosted app entry with its own icon and name (same button, same shape)', () => {
+    hostApps.apps[0].value = [{
+      id: 'todo-app',
+      name: '待办清单',
+      kind: 'frontend',
+      icon: 'data:image/svg+xml;base64,AAAA',
+      runtime: { appId: 'todo-app', state: 'stopped' },
+      capabilities: [],
+    }]
+    const wrapper = mountButton({ tab: 'app:todo-app' })
+    expect(wrapper.find('img.dock-app-icon').attributes('src')).toBe('data:image/svg+xml;base64,AAAA')
+    expect(wrapper.find('.dock-btn').attributes('aria-label')).toBe('待办清单')
+    expect(wrapper.find('.app-badge-bad').exists()).toBe(false)
+  })
+
+  it('marks a broken app on the button and puts the reason in the label', () => {
+    hostApps.broken[0].value = [{
+      id: 'oops',
+      name: '坏应用',
+      kind: '',
+      runtime: { appId: 'oops', state: 'stopped' },
+      capabilities: [],
+      broken: 'kind "" is invalid',
+    }]
+    const wrapper = mountButton({ tab: 'app:oops' })
+    const mark = wrapper.find('.dock-badge.app-badge-bad')
+    expect(mark.exists()).toBe(true)
+    expect(mark.attributes('title')).toBe('kind "" is invalid')
+    expect(wrapper.find('.dock-btn').attributes('aria-label')).toContain('kind "" is invalid')
+
+    // 溢出菜单里是文字行，标记是感叹号而不是圆点。
+    const popup = mountButton({ tab: 'app:oops', variant: 'popup' })
+    expect(popup.find('.app-badge-bad-text').text()).toBe('!')
+    expect(popup.find('.dock-overflow-item').text()).toContain('坏应用')
   })
 
   it('emits click once, from the real button', async () => {

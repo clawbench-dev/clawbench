@@ -194,6 +194,28 @@ export async function startHostApp(id: string): Promise<HostAppOpResult> {
   return await postRuntime(`/api/apps/${encodeURIComponent(id)}/start`)
 }
 
+/**
+ * 点开/点击应用页签时确认它真的在跑：先问服务端要一份最新运行态（前端清单
+ * 不会自动刷新，闲置回收停掉应用后这里可能还写着 running），没在跑就拉起。
+ *
+ * 启动是幂等的：已经在跑时服务端直接返回当前运行态。
+ */
+export async function ensureHostAppRunning(id: string): Promise<HostAppOpResult> {
+  const app = apps.value.find((a) => a.id === id)
+  if (!app || app.kind !== 'hosted') return { runtime: null, error: null }
+  try {
+    const fresh = await apiGet<HostAppRuntime>(`/api/apps/${encodeURIComponent(id)}/status`)
+    applyRuntime(fresh)
+    if (fresh.state === 'running' || fresh.state === 'starting') {
+      return { runtime: fresh, error: null }
+    }
+  } catch (err) {
+    // 查不到状态时继续走启动，让启动接口给出真正的原因。
+    appLog.w(TAG, `GET /api/apps/${id}/status failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return await startHostApp(id)
+}
+
 /** 显式停止一个带后台的应用。 */
 export async function stopHostApp(id: string): Promise<HostAppOpResult> {
   return await postRuntime(`/api/apps/${encodeURIComponent(id)}/stop`)

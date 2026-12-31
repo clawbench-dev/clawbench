@@ -262,4 +262,24 @@ describe('ProxyPortItem', () => {
     await w.find('[data-action="proxy-item-reconnect"]').trigger('click')
     expect(w.emitted('reconnect')![0]).toEqual([5173])
   })
+
+  describe('source badge', () => {
+    it('marks an auto-created mapping so a later disappearance is not a mystery', () => {
+      const wrapper = mountItem({ source: 'auto' })
+      const badge = wrapper.find('.port-source')
+      expect(badge.exists()).toBe(true)
+      expect(badge.text()).toBe('自动')
+      expect(badge.attributes('title')).toContain('30 分钟')
+    })
+
+    it('does not badge a manual mapping', () => {
+      const wrapper = mountItem({ source: 'manual' })
+      expect(wrapper.find('.port-source').exists()).toBe(false)
+    })
+
+    it('treats an absent source as manual', () => {
+      const wrapper = mountItem({})
+      expect(wrapper.find('.port-source').exists()).toBe(false)
+    })
+  })
 })

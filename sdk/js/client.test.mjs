@@ -387,3 +387,25 @@ test('openWorkflow 没有流程 id 时不惊动宿主', () => {
   api.openWorkflow(undefined)
   assert.equal(got.length, 0)
 })
+test('转发层回 409 app is not running 时通知宿主，照旧抛错', async () => {
+  const notified = []
+  const { api } = setup({
+    host: { notRunning: () => notified.push(true) },
+    respond: () => Response.json({ error: 'app is not running' }, { status: 409 }),
+  })
+  await assert.rejects(api.request('GET', 'api/todos'), (err) => {
+    assert.equal(err.status, 409)
+    return true
+  })
+  assert.equal(notified.length, 1)
+})
+
+test('其它 409 不触发 notRunning', async () => {
+  const notified = []
+  const { api } = setup({
+    host: { notRunning: () => notified.push(true) },
+    respond: () => Response.json({ error: 'todo already exists' }, { status: 409 }),
+  })
+  await assert.rejects(api.request('POST', 'api/todos'))
+  assert.equal(notified.length, 0)
+})

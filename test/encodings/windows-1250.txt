@@ -1,0 +1,4 @@
+Toto je ukázkovı text pro testování detekce kódování v náhledu souborù.
+
+První odstavec: èeština obsahuje háèky a èárky — pøíliš luouèkı kùò úpìl ïábelské ódy.
+Druhı odstavec: pokud automatická detekce sele, vyberte kódování ruènì na panelu nástrojù.

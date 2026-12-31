@@ -447,3 +447,36 @@ func TestDeleteProjectData_SkillConfigWriteFailureIsNotFatal(t *testing.T) {
 
 	require.NoError(t, DeleteProjectData(id), "a config write failure must not fail the delete")
 }
+
+func TestQueryStringColumnTx_ErrorBranches(t *testing.T) {
+	setupProjectDeleteDB(t)
+
+	t.Run("query error is reported", func(t *testing.T) {
+		tx, err := store.WriteBegin()
+		require.NoError(t, err)
+		defer store.WriteUnlock()
+		defer func() { _ = tx.Rollback() }()
+		_, err = queryStringColumnTx(t.Context(), tx, "SELECT no_such_column FROM chat_sessions")
+		assert.Error(t, err)
+	})
+
+	t.Run("scan error is reported", func(t *testing.T) {
+		tx, err := store.WriteBegin()
+		require.NoError(t, err)
+		defer store.WriteUnlock()
+		defer func() { _ = tx.Rollback() }()
+		// NULL cannot scan into a string, so the scan error path fires.
+		_, err = queryStringColumnTx(t.Context(), tx, "SELECT NULL")
+		assert.Error(t, err)
+	})
+
+	t.Run("values are returned in order", func(t *testing.T) {
+		tx, err := store.WriteBegin()
+		require.NoError(t, err)
+		defer store.WriteUnlock()
+		defer func() { _ = tx.Rollback() }()
+		got, err := queryStringColumnTx(t.Context(), tx, "SELECT 'a' UNION ALL SELECT 'b'")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, got)
+	})
+}

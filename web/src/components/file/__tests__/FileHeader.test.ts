@@ -315,6 +315,14 @@ describe('FileHeader', () => {
     expect(getMenuOpen(wrapper)).toBe(false)
   })
 
+  it('has no encoding picker in the header (it lives in file details)', () => {
+    const wrapper = mountHeader({
+      file: { name: 'main.ts', path: '/tmp/main.ts', content: 'code', encoding: 'GBK' },
+    })
+    expect(wrapper.findComponent({ name: 'FileEncodingSelect' }).exists()).toBe(false)
+    expect(wrapper.find('.file-header-encoding').exists()).toBe(false)
+  })
+
   it('renders header actions with file-header-btn class', () => {
     const wrapper = mountHeader()
     const btns = wrapper.findAll('.file-header-btn')

@@ -244,7 +244,7 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 // timestamp comes from the column the requested sort orders by, and the
 // trailing flags carry every other sort key so the next page neither duplicates
 // nor skips a row.
-func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, empty int, sortOrder int) {
+func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cursor string, id string, pinned int, sortOrder int) {
 	t := last.UpdatedAt
 	if service.SessionCursorColumn(spec) == "created_at" {
 		t = last.CreatedAt
@@ -252,11 +252,8 @@ func sessionPageCursor(last model.ChatSession, spec service.SessionSortSpec) (cu
 	if last.Pinned {
 		pinned = 1
 	}
-	if last.IsEmpty {
-		empty = 1
-	}
 	sortOrder = last.SortOrder
-	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, empty, sortOrder
+	return t.Format("2006-01-02T15:04:05Z"), last.ID, pinned, sortOrder
 }
 
 // sessionPageParams is the shared limit/cursor/sort parsing for both the
@@ -268,7 +265,7 @@ type sessionPageParams struct {
 	cursorID        string
 	cursorPinned    *bool
 	cursorSortOrder *int
-	cursorEmpty     *bool
+	cursorProjectID *int64
 	sort            service.SessionSortSpec
 }
 
@@ -293,9 +290,10 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 			p.cursorSortOrder = &v
 		}
 	}
-	if raw := r.URL.Query().Get("cursor_empty"); raw != "" {
-		v := raw == "1" || strings.EqualFold(raw, "true")
-		p.cursorEmpty = &v
+	if raw := r.URL.Query().Get("cursor_project_id"); raw != "" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			p.cursorProjectID = &v
+		}
 	}
 	// sort=recent|created|manual; omitted falls back to the server's
 	// chat.session_sort_recent switch so older clients keep their behavior.
@@ -309,7 +307,7 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 	}
 	p.sort = service.SessionSortSpec{
 		Mode:      service.NormalizeSessionSortMode(sortMode),
-		EmptyLast: r.URL.Query().Get("empty_last") == "1",
+		HideEmpty: r.URL.Query().Get("hide_empty") == "1",
 	}
 	if p.cursor != "" {
 		// Frontend sends ISO 8601; SQLite stores "YYYY-MM-DD HH:MM:SS".
@@ -331,21 +329,58 @@ func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSessio
 		resp["totalCount"] = *totalCount
 	}
 	if len(sessions) > 0 {
-		cur, id, pinned, empty, sortOrder := sessionPageCursor(sessions[len(sessions)-1], spec)
+		last := sessions[len(sessions)-1]
+		cur, id, pinned, sortOrder := sessionPageCursor(last, spec)
 		resp["nextCursor"] = cur
 		resp["nextCursorId"] = id
 		resp["nextCursorPinned"] = pinned
-		resp["nextCursorEmpty"] = empty
 		resp["nextCursorSortOrder"] = sortOrder
+		if len(spec.ProjectOrder) > 0 {
+			// Grouped list cursor: the frozen project ranking + the last row's
+			// project id. The client echoes both back; the next page reuses the
+			// ranking verbatim, so a message sent mid-scroll cannot reshuffle
+			// the groups or skip one.
+			resp["nextCursorProjectId"] = last.ProjectID
+			resp["nextCursorProjectOrder"] = strings.Join(int64sToStrings(spec.ProjectOrder), ",")
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// int64sToStrings renders the frozen project ranking for the cursor string.
+func int64sToStrings(ids []int64) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, strconv.FormatInt(id, 10))
+	}
+	return out
+}
+
+// parseProjectOrder decodes the comma-separated frozen project ranking the
+// grouped global list hands back in its cursor ("3,1,7"). Anything unparsable
+// is ignored (the caller then recomputes the ranking).
+func parseProjectOrder(raw string) []int64 {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	order := make([]int64, 0, len(parts))
+	for _, part := range parts {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil {
+			return nil
+		}
+		order = append(order, id)
+	}
+	return order
+}
+
 // ServeGlobalSessions handles GET /api/ai/sessions/global: a paginated list of
 // every project's visible non-archived sessions, ordered by the requested sort
-// (pinned first, then activity / creation; empty sessions sink when asked).
-// Spans projects, so the caller's project cookie is only used to resolve agent
-// identity, never as a filter.
+// (pinned first, then activity / creation; empty sessions are dropped when
+// asked). Spans projects, so the caller's project cookie is never a filter —
+// it only resolves agent identity and, with group_by_project=1, lifts the
+// caller's project to the front of the grouped list.
 func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -356,13 +391,40 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	spec.Cursor = params.cursor
 	spec.CursorID = params.cursorID
 	spec.CursorPinned = params.cursorPinned
+	spec.CursorProjectID = params.cursorProjectID
 	spec.TagName = strings.TrimSpace(r.URL.Query().Get("tag"))
+	callerProject := middleware.GetProjectFromCookie(r)
+	if r.URL.Query().Get("group_by_project") == "1" {
+		// group_by_project=1: the frozen project ranking comes from the cursor
+		// when present (same paging session), otherwise it is computed once
+		// for this first page: caller's project first, then the rest by their
+		// most recent activity.
+		if order := parseProjectOrder(r.URL.Query().Get("cursor_project_order")); len(order) > 0 {
+			spec.ProjectOrder = order
+		} else {
+			var currentID int64
+			if callerProject != "" {
+				if id, ok, err := service.ProjectIDByPath(callerProject); err == nil && ok {
+					currentID = id
+				}
+			}
+			order, err := service.GlobalProjectOrder(currentID)
+			if err != nil {
+				model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
+				return
+			}
+			spec.ProjectOrder = order
+		}
+	}
 	sessions, hasMore, err := service.GetGlobalSessionsPaged(params.limit, params.cursor, params.cursorID, params.cursorPinned, spec)
 	if err != nil {
+		if errors.Is(err, service.ErrIncompleteCursor) {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to load global sessions")))
 		return
 	}
-	callerProject := middleware.GetProjectFromCookie(r)
 	decorateSessionRows(sessions, callerProject)
 	attachWorkflowAgents(sessions, callerProject)
 	writeSessionPageResponse(w, sessions, hasMore, nil, spec)
@@ -396,7 +458,6 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		spec.CursorID = params.cursorID
 		spec.CursorPinned = params.cursorPinned
 		spec.CursorSortOrder = params.cursorSortOrder
-		spec.CursorEmpty = params.cursorEmpty
 
 		if limit > 0 {
 			sessions, hasMore, err = service.GetSessionsPaged(projectPath, "", limit, cursor, cursorID, cursorSortOrder, cursorPinned, tagName, spec)

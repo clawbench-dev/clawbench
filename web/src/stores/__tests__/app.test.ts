@@ -473,6 +473,99 @@ describe('selectFile not-found handling', () => {
   })
 })
 
+describe('selectFile text encoding', () => {
+  beforeEach(() => {
+    store.state.currentFile = null
+    store.state.projectRoot = '/tmp/project'
+    localStorage.clear()
+  })
+
+  it('sends the remembered encoding for a relative path', async () => {
+    const { setPreferredEncoding } = await import('@/utils/fileEncoding')
+    setPreferredEncoding('src/a.txt', 'GBK')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: '你好', name: 'a.txt', path: 'src/a.txt', encoding: 'GBK' }),
+    })
+    await store.selectFile('src/a.txt')
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    expect(url).toBe('/api/fs/file/src%2Fa.txt?encoding=GBK')
+    expect(store.state.currentFile?.encoding).toBe('GBK')
+    expect(store.state.currentFile?.requestedEncoding).toBe('GBK')
+  })
+
+  it('joins encoding with & on the absolute-path form (no double ?)', async () => {
+    const { setPreferredEncoding } = await import('@/utils/fileEncoding')
+    setPreferredEncoding('/etc/hosts', 'GBK')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: 'hi', name: 'hosts', path: '/etc/hosts', encoding: 'GBK' }),
+    })
+    await store.selectFile('/etc/hosts')
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    expect(url).toBe('/api/fs/file?target=%2Fetc%2Fhosts&encoding=GBK')
+    expect(url).not.toContain('?encoding=')
+  })
+
+  it('joins forceText and encoding on the absolute-path form', async () => {
+    const { setPreferredEncoding } = await import('@/utils/fileEncoding')
+    setPreferredEncoding('/tmp/a.bin', 'GBK')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: 'hi', name: 'a.bin', path: '/tmp/a.bin', isBinary: true, encoding: 'GBK' }),
+    })
+    await store.selectFile('/tmp/a.bin', false, false, true, true)
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    expect(url).toBe('/api/fs/file?target=%2Ftmp%2Fa.bin&forceText=1&encoding=GBK')
+  })
+
+  it('remembers that the file was opened via Open as text', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: 'hi', name: 'a.bin', path: 'a.bin', isBinary: true, encoding: 'UTF-8' }),
+    })
+    await store.selectFile('a.bin', false, false, true, true)
+    expect(store.state.currentFile?.forcedText).toBe(true)
+    expect(store.state.currentFile?.isBinary).toBe(false)
+  })
+
+  it('omits the encoding param when nothing was remembered', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: 'hi', name: 'a.txt', path: 'a.txt', encoding: 'UTF-8' }),
+    })
+    await store.selectFile('a.txt')
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
+    expect(url).toBe('/api/fs/file/a.txt')
+  })
+})
+
+describe('renameFile carries the remembered encoding', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    store.state.projectRoot = '/tmp/project'
+  })
+
+  it('moves the pick to the new path (root and nested)', async () => {
+    const { getPreferredEncoding, setPreferredEncoding } = await import('@/utils/fileEncoding')
+    vi.mocked(apiPost).mockResolvedValue({ ok: true } as never)
+    setPreferredEncoding('src/a.txt', 'GBK')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: 'x', name: 'b.txt', path: 'src/b.txt' }),
+    })
+    await store.renameFile('src/a.txt', 'b.txt')
+    expect(getPreferredEncoding('src/a.txt')).toBe('auto')
+    expect(getPreferredEncoding('src/b.txt')).toBe('GBK')
+
+    // Root-level file: dirName('/a.txt') is '/', which used to produce '//b.txt'
+    setPreferredEncoding('/a.txt', 'Big5')
+    await store.renameFile('/a.txt', 'b.txt')
+    expect(getPreferredEncoding('/b.txt')).toBe('Big5')
+    expect(getPreferredEncoding('//b.txt')).toBe('auto')
+  })
+})
+
 describe('selectFile excalidraw detection', () => {
   beforeEach(() => {
     store.state.currentFile = null

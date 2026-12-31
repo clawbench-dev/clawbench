@@ -3,10 +3,15 @@
  *
  * Two independent knobs live in the footer's sort menu:
  *   - `sessionSortMode`: 'recent' (last activity) | 'created' | 'manual' (drag order)
- *   - `sessionSortEmptyLast`: push sessions with no messages to the bottom
+ *   - `sessionHideEmpty`: drop sessions with no messages from the list
+ * plus a global-list-only `sessionGroupByProject`: split the list into project
+ * groups (this project first, the rest by most recent activity) and keep the
+ * chosen sort inside each group.
  *
- * Both are sent to the server as `sort=` / `empty_last=` so the project list
- * and the global list share one ordering (and pagination stays correct).
+ * The first two are sent to the server as `sort=` / `hide_empty=` so the
+ * project list and the global list share one ordering (and pagination stays
+ * correct). `group_by_project=1` is appended by the global list alone
+ * (useCrossProjectSessions) — the project list is already a single project.
  */
 import { computed } from 'vue'
 import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
@@ -21,29 +26,39 @@ export function currentSessionSortMode(): SessionSortMode {
   return (SESSION_SORT_MODES as string[]).includes(v) ? (v as SessionSortMode) : 'recent'
 }
 
-export function emptyLastEnabled(): boolean {
-  return localConfig.sessionSortEmptyLast !== false
+export function hideEmptyEnabled(): boolean {
+  return localConfig.sessionHideEmpty === true
+}
+
+export function groupByProjectEnabled(): boolean {
+  return localConfig.sessionGroupByProject === true
 }
 
 export function setSessionSortMode(mode: SessionSortMode): void {
   setLocalConfig('sessionSortMode', mode)
 }
 
-export function setEmptyLast(enabled: boolean): void {
-  setLocalConfig('sessionSortEmptyLast', enabled)
+export function setHideEmpty(enabled: boolean): void {
+  setLocalConfig('sessionHideEmpty', enabled)
+}
+
+export function setGroupByProject(enabled: boolean): void {
+  setLocalConfig('sessionGroupByProject', enabled)
 }
 
 /** Reactive sort spec for components and fetch builders. */
 export function useSessionSort() {
   const mode = computed<SessionSortMode>(() => currentSessionSortMode())
-  const emptyLast = computed(() => emptyLastEnabled())
+  const hideEmpty = computed(() => hideEmptyEnabled())
+  const groupByProject = computed(() => groupByProjectEnabled())
   return {
     mode,
-    emptyLast,
+    hideEmpty,
+    groupByProject,
     /** Query params for the list endpoints. */
     params: computed(() => ({
       sort: mode.value,
-      ...(emptyLast.value ? { empty_last: '1' } : {}),
+      ...(hideEmpty.value ? { hide_empty: '1' } : {}),
     })),
   }
 }

@@ -9,6 +9,8 @@ import { getDefaultBlockWrap } from '@/utils/blockWrapPref.ts'
 import { extractTableData } from '@/utils/tableData'
 import { maximizeIconSvg } from '@/utils/blockHeaderIcons'
 import { copyElementAsImage } from '@/utils/blockImageCopy.ts'
+import { saveBlob } from '@/utils/download.ts'
+import { htmlPreviewSource, captureHtmlPreviewAsImage } from '@/utils/htmlPreviewBlock.ts'
 
 // ── SVG icons (inline, same pattern as FILE_OPEN_ICON_SVG) ──────────────────
 // The copy/check glyphs are shared with every other hand-built copy button and
@@ -72,6 +74,12 @@ export function annotateCodeBlockHeadersIn(doc: Document): void {
     for (const pre of pres) {
         // Skip mermaid blocks
         if (pre.classList.contains('mermaid')) continue
+        // Skip inline html-preview blocks: while streaming they stay raw source
+        // (rendered as an iframe once the turn settles) — wrapping them in the
+        // code-block shell would flash a code-block header first. Deliberate
+        // trade-off: mid-stream the raw <pre> has no header, which differs from
+        // the settled look but avoids a header flicker on every chunk.
+        if (pre.classList.contains('html-preview-block')) continue
         // Skip if already wrapped (idempotent guard)
         if (pre.parentElement?.classList.contains('code-block-wrapper')) continue
 
@@ -185,6 +193,10 @@ export function annotateCodeBlockHeadersIn(doc: Document): void {
  * @returns true if the click was handled (caller should return early)
  */
 export function handleCodeBlockClick(event: MouseEvent): boolean {
+    // The inline html-preview figure's header is a separate shell with its own
+    // data-actions; try it first so its shared .block-copy-menu-item items are
+    // not swallowed as "not in a code block".
+    if (handleHtmlPreviewClick(event)) return true
     const target = event.target as HTMLElement
     const btn = target.closest<HTMLElement>('.code-block-copy-btn, .code-block-wrap-btn, .code-block-landscape-btn, .block-copy-menu-item')
     if (!btn) return false
@@ -250,6 +262,79 @@ function closeBlockCopyMenuFromItem(item: HTMLElement): void {
     if (!menu) return
     const trigger = menu.previousElementSibling as HTMLElement | null
     setTableMenuOpen(trigger, menu, false)
+}
+
+// ── Inline HTML preview block header ─────────────────────────────────────────
+
+/**
+ * Handle the `html-preview` figure's header buttons via event delegation.
+ * Same contract as handleCodeBlockClick: call from any container click handler.
+ *
+ *  - data-action="open-copy-menu" → toggle the copy dropdown
+ *  - data-action="html-preview-copy-code" → copy the HTML source
+ *  - data-action="html-preview-copy-image" → copy the rendered block as an image
+ *  - data-action="html-preview-download" → save the HTML as a .html file
+ *  - data-action="html-preview-landscape" → open the fullscreen overlay
+ */
+export function handleHtmlPreviewClick(event: MouseEvent): boolean {
+    const target = event.target as HTMLElement
+    const btn = target.closest<HTMLElement>(
+        '.html-preview-copy-btn, .html-preview-landscape-btn, .block-copy-menu-item',
+    )
+    if (!btn) return false
+    if (btn.classList.contains('block-copy-menu-item') && !btn.closest('.html-preview-figure')) return false
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    const figure = btn.closest('.html-preview-figure')
+    if (!figure) return true
+
+    const action = btn.getAttribute('data-action')
+
+    if (action === 'open-copy-menu') {
+        closeAllBlockCopyMenus(btn)
+        const menu = btn.nextElementSibling as HTMLElement | null
+        const isOpen = menu && menu.classList.contains('is-open')
+        setTableMenuOpen(btn, menu, !isOpen)
+        if (!isOpen && menu) positionBlockCopyMenu(btn, menu)
+        return true
+    }
+
+    if (action === 'html-preview-copy-code') {
+        const html = htmlPreviewSource(figure)
+        closeAllBlockCopyMenus()
+        const trigger = figure.querySelector<HTMLElement>('.html-preview-copy-btn')
+        if (trigger) copyWithFlash(trigger, html)
+        closeBlockCopyMenuFromItem(btn)
+        return true
+    }
+
+    if (action === 'html-preview-copy-image') {
+        closeAllBlockCopyMenus()
+        closeBlockCopyMenuFromItem(btn)
+        // An iframe does not paint inside an SVG foreignObject, so the snapshot
+        // re-renders the snippet in a hidden same-origin frame at the same size
+        // and captures that DOM instead (see captureHtmlPreviewAsImage). No
+        // footer: the image must be exactly the preview the user sees.
+        void captureHtmlPreviewAsImage(figure, (el) => copyElementAsImage(el, 'code', { footer: false }))
+        return true
+    }
+
+    if (action === 'html-preview-download') {
+        closeAllBlockCopyMenus()
+        saveBlob(new Blob([htmlPreviewSource(figure)], { type: 'text/html;charset=utf-8' }), 'preview.html')
+        closeBlockCopyMenuFromItem(btn)
+        return true
+    }
+
+    if (action === 'html-preview-landscape') {
+        closeAllBlockCopyMenus()
+        openBlockLandscape(figure, btn)
+        return true
+    }
+
+    return true
 }
 
 // ── Table block header (same pattern as code block header) ──────────────────

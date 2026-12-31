@@ -137,8 +137,11 @@ import {
   saveChatScrollPosition,
   hasChatScrollPosition,
   getChatScrollPosition,
+  clearChatScrollPosition,
   _resetChatScrollMemory,
+  _reloadChatScrollMemory,
 } from '@/utils/chatScrollMemory'
+import { useAppForeground } from '@/composables/useAppForeground'
 import { runningSessions } from '@/composables/useSessionIdentity'
 import { NEAR_BOTTOM_PX } from '@/utils/scrollState'
 
@@ -1006,5 +1009,143 @@ describe('ChatMessageList — prepend does not fight a programmatic scroll', () 
     // Deliberate: this is cleanup, not an assertion — there is no condition to
     // observe (the flag is module-private), so the fixed wait stays.
     await new Promise((r) => setTimeout(r, SCROLL_STOP_MS + 100))
+  })
+})
+
+describe('ChatMessageList — reading position survives a WebView reload (issue #877)', () => {
+  it('restores a persisted mid-history position after a simulated page reload', async () => {
+    // Android can recreate/reload the WebView when the app returns from the
+    // background. The old in-memory map died with the document, dropping the
+    // reader at the newest message. A localStorage-backed entry must arm the
+    // restore on mount (the session id is already set, so no id-change watcher
+    // fires) and land back on the saved offset.
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    _reloadChatScrollMemory()
+
+    const wrapper = mountList({ currentSessionId: 's2', messages: [] })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(300)
+    wrapper.unmount()
+  })
+
+  it('flushes the position on pagehide so a reload can restore it', async () => {
+    const wrapper = mountList({ messages: msgs(1) })
+    fakeGeometry(containerOf(wrapper), { scrollHeight: 2000, clientHeight: 500, scrollTop: 700 })
+
+    window.dispatchEvent(new Event('pagehide'))
+
+    expect(getChatScrollPosition('s1')?.scrollTop).toBe(700)
+    // It must be in storage too, not only in the in-memory cache.
+    _reloadChatScrollMemory()
+    expect(getChatScrollPosition('s1')?.scrollTop).toBe(700)
+    wrapper.unmount()
+  })
+
+  it('flushes the position on the native app-background hook', async () => {
+    // On Android the Page Visibility API is unreliable; MainActivity calls the
+    // native foreground hook before pausing the WebView.
+    useAppForeground()
+    const w = window as unknown as { __setAppForeground?: (fg: boolean) => void }
+    w.__setAppForeground?.(true)
+
+    const wrapper = mountList({ messages: msgs(1) })
+    fakeGeometry(containerOf(wrapper), { scrollHeight: 2000, clientHeight: 500, scrollTop: 650 })
+
+    w.__setAppForeground?.(false)
+
+    expect(getChatScrollPosition('s1')?.scrollTop).toBe(650)
+    _reloadChatScrollMemory()
+    expect(getChatScrollPosition('s1')?.scrollTop).toBe(650)
+    wrapper.unmount()
+    w.__setAppForeground?.(true)
+  })
+
+  it('flushes the position once a user scroll settles', async () => {
+    const wrapper = mountList({ messages: msgs(1, 2, 3) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 800 })
+    // A real user gesture (mousedown sets the input flag handleScroll reads).
+    await wrapper.get('.chat-messages').trigger('mousedown')
+    el.dispatchEvent(new Event('scroll'))
+
+    await new Promise((r) => setTimeout(r, SCROLL_STOP_MS + 80))
+
+    expect(getChatScrollPosition('s1')?.scrollTop).toBe(800)
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    wrapper.unmount()
+  })
+
+  it('restores when the list mounts with history already present', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    _reloadChatScrollMemory()
+
+    const wrapper = mountList({ currentSessionId: 's2', messages: msgs(1, 2) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(300)
+    wrapper.unmount()
+  })
+
+  it('lands at the bottom and clears storage when the session is running after reload', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    _reloadChatScrollMemory()
+
+    const wrapper = mountList({ currentSessionId: 's2', messages: [], generating: true })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+    await wrapper.setProps({ messages: msgs(1, 2) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(2000)
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    _reloadChatScrollMemory()
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('lands at the bottom and clears storage when new messages arrived during the reload', async () => {
+    saveChatScrollPosition('s2', {
+      scrollTop: 300, anchorKey: '', anchorOffset: 0, ratio: 0.2, tailId: '2',
+    })
+    _reloadChatScrollMemory()
+
+    const wrapper = mountList({ currentSessionId: 's2', messages: [] })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+    await wrapper.setProps({ messages: msgs(1, 2, 3) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(2000)
+    expect(hasChatScrollPosition('s2')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('stops saving on app pause after unmount', async () => {
+    useAppForeground()
+    const w = window as unknown as { __setAppForeground?: (fg: boolean) => void }
+    w.__setAppForeground?.(true)
+
+    const wrapper = mountList({ messages: msgs(1) })
+    fakeGeometry(containerOf(wrapper), { scrollHeight: 2000, clientHeight: 500, scrollTop: 700 })
+    wrapper.unmount()
+    // Forget the unmount save so only a leaked pause listener could write now.
+    clearChatScrollPosition('s1')
+
+    w.__setAppForeground?.(false)
+    expect(hasChatScrollPosition('s1')).toBe(false)
+    w.__setAppForeground?.(true)
   })
 })

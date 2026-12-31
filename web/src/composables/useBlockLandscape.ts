@@ -83,11 +83,15 @@ export function openBlockLandscape(wrapper: Element, trigger: HTMLElement | null
     return true
   }
 
-  if (!wrapper.querySelector('table, pre')) return false
+  if (!wrapper.querySelector('table, pre, iframe.html-preview-frame')) return false
+  // An html-preview figure's iframe is cloned too and becomes a fresh document
+  // with its own contentWindow. Inside the overlay the preview fills the
+  // available height by CSS (`height: auto !important`), so its inline reported
+  // height no longer decides the size there (see css/code-block-header.css).
 
-  const isCode = wrapper.classList.contains('code-block-wrapper')
+  const isCode = wrapper.classList.contains('code-block-wrapper') || wrapper.classList.contains('html-preview-figure')
   const clone = wrapper.cloneNode(true) as HTMLElement
-  const landscapeBtn = clone.querySelector('.table-block-landscape-btn, .code-block-landscape-btn')
+  const landscapeBtn = clone.querySelector('.table-block-landscape-btn, .code-block-landscape-btn, .html-preview-landscape-btn')
   if (landscapeBtn) {
     const closeLabel = gt(isCode ? 'codeBlock.landscapeClose' : 'tableBlock.landscapeClose')
     landscapeBtn.setAttribute('data-action', 'landscape-close')
@@ -115,11 +119,17 @@ export function closeBlockLandscape(): void {
  * button is hidden at that size anyway. `pointer: coarse` is the discriminator
  * (see usePlatformDetect): a touch laptop reporting a fine pointer keeps its
  * upright block.
+ *
+ * An inline HTML preview never rotates: it follows the device's current
+ * orientation (portrait stays portrait, landscape stays landscape). Unlike a
+ * table or a code block, the snippet was designed for the frame it is shown in.
  */
 export function shouldRotateBlockLandscape(input: {
   isTouchPrimary: boolean
   width: number
   height: number
+  isHtmlPreview?: boolean
 }): boolean {
+  if (input.isHtmlPreview) return false
   return input.isTouchPrimary && input.height > input.width
 }

@@ -291,6 +291,27 @@
     margin: auto;
 }
 
+/* The html-preview figure fills the overlay: the snippet is a whole page, so
+   "maximize" means it gets the full screen — the frame fills the available
+   height and the snippet's own document scrolls inside it. Its inline height
+   (reported by the snippet's own postMessage reporter) is overridden here.
+   Two extra selectors on purpose: `.markdown-body > :first-child { margin-top: 0 }`
+   (content.css) is equally specific and loaded later. */
+.block-landscape-scroll.markdown-body > .html-preview-figure {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.block-landscape-scroll.markdown-body > .html-preview-figure > .html-preview-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto !important;
+}
+
 /* The paperclip attaches the markdown FILE to chat. The clone has no file
    identity (no `data-file-path` ancestor), so it would be an inert button. */
 .block-landscape .table-block-header .table-block-attach-btn {

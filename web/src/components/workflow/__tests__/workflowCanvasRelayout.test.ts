@@ -1,6 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { LAYOUT_LAYER_GAP, LAYOUT_ORIGIN_Y } from '@/components/workflow/autoLayout'
 
 /**
  * 画布头部的「自动重排」按钮（jsdom 挂载真组件）：
@@ -11,9 +10,10 @@ import { LAYOUT_LAYER_GAP, LAYOUT_ORIGIN_Y } from '@/components/workflow/autoLay
  * 不依赖真实画布。
  */
 
-const { fitView, getWorkflow } = vi.hoisted(() => ({
+const { fitView, getWorkflow, layoutWorkflow } = vi.hoisted(() => ({
   fitView: vi.fn(),
   getWorkflow: vi.fn(),
+  layoutWorkflow: vi.fn(),
 }))
 
 vi.mock('@vue-flow/core', () => ({
@@ -51,6 +51,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
   return {
     ...actual,
     getWorkflow,
+    layoutWorkflow,
     checkWorkflow: vi.fn().mockResolvedValue([]),
     saveWorkflow: vi.fn().mockResolvedValue(undefined),
   }
@@ -100,6 +101,9 @@ describe('workflow canvas auto relayout', () => {
     fitView.mockClear()
     getWorkflow.mockReset()
     getWorkflow.mockResolvedValue(detail())
+    layoutWorkflow.mockReset()
+    // 服务端排版（internal/plugin/workflow/layout.go）的返回值：入口在上、下游在下。
+    layoutWorkflow.mockResolvedValue({ a: { x: 60, y: 40 }, b: { x: 60, y: 180 } })
   })
 
   it('offers a header button for it, disabled while the graph is read-only', async () => {
@@ -118,9 +122,10 @@ describe('workflow canvas auto relayout', () => {
     const nodes = (w.vm as unknown as { nodes: Array<{ id: string; position: { x: number; y: number } }> }).nodes
     const a = nodes.find((n) => n.id === 'a')!
     const b = nodes.find((n) => n.id === 'b')!
-    // 竖向排版：入口在上、下游在下（原来是同一行、左右相隔很远）。
-    expect(a.position.y).toBe(LAYOUT_ORIGIN_Y)
-    expect(b.position.y).toBe(LAYOUT_ORIGIN_Y + LAYOUT_LAYER_GAP)
+    // 排版由服务端算（前端只发当前图、把坐标摆上去）：竖向，入口在上、下游在下。
+    expect(layoutWorkflow).toHaveBeenCalledTimes(1)
+    expect(a.position).toEqual({ x: 60, y: 40 })
+    expect(b.position).toEqual({ x: 60, y: 180 })
     // 只动坐标，不改结构：两条边还在。
     expect(w.find('.stub-vueflow').exists()).toBe(true)
     // 算未保存修改：脏点出现。
