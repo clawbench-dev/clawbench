@@ -2508,6 +2508,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// context_windows: the context windows the USER configured per model
 		// (JSON object id → tokens); outranks the endpoint report and catalog.
 		{"context_windows", "ALTER TABLE providers ADD COLUMN context_windows TEXT NOT NULL DEFAULT '{}'"},
+		// vision_overrides: the USER's per-model "can this model read images"
+		// answers (JSON object id → bool); outranks the models.dev catalog.
+		{"vision_overrides", "ALTER TABLE providers ADD COLUMN vision_overrides TEXT NOT NULL DEFAULT '{}'"},
 	} {
 		var has int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('providers') WHERE name=?", col.name).Scan(&has)

@@ -160,17 +160,18 @@ func resolveVisionTarget() (visionTarget, error) {
 		configured = true
 		protocol := summarize.ResolveFormat(baseURL, format)
 		modelID := cfg.SummaryModel()
-		if modelID != "" && model.ModelSupportsVision(protocol, modelID) {
+		helperProvider := cfg.SummaryProvider()
+		if modelID != "" && model.ModelSupportsVisionForProvider(helperProvider, protocol, modelID) {
 			target := visionTarget{
 				protocol: protocol,
 				baseURL:  baseURL,
 				apiKey:   key,
 				modelID:  modelID,
 			}
-			if p := cfg.SummaryProvider(); p != nil {
-				target.authMode = p.AuthMode
-				target.presetID = p.PresetID
-				target.wireAPI = p.WireAPI
+			if helperProvider != nil {
+				target.authMode = helperProvider.AuthMode
+				target.presetID = helperProvider.PresetID
+				target.wireAPI = helperProvider.WireAPI
 			}
 			return target, nil
 		}
@@ -186,7 +187,7 @@ func resolveVisionTarget() (visionTarget, error) {
 			continue
 		}
 		for _, id := range visionModelCandidates(p) {
-			if model.ModelSupportsVision(protocol, id) {
+			if model.ModelSupportsVisionForProvider(p, protocol, id) {
 				return visionTarget{
 					protocol: protocol,
 					wireAPI:  p.WireAPI,

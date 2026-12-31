@@ -60,6 +60,24 @@
             :data-model-window="id"
             @input="onWindowInput(id, $event)"
           />
+          <!-- Per-model image support. The catalog's answer is the default;
+               a click stores an explicit answer on the provider row, which is
+               the only way to teach the app about a model the catalog does
+               not know (or to recover in a network that cannot download the
+               catalog at all). -->
+          <button
+            v-if="isSelected(id)"
+            type="button"
+            class="models-vision"
+            :class="{ 'models-vision--on': visionValue(id) }"
+            :aria-pressed="visionValue(id)"
+            :title="visionTitle(id)"
+            :aria-label="t('settings.items.providerModelVision')"
+            :data-model-vision="id"
+            @click="toggleVision(id)"
+          >
+            {{ t('settings.items.providerModelVision') }}
+          </button>
           <!-- The default model lives on the row it belongs to (a separate
                <select> duplicated the whole list one screen below it). A star
                is one tap and self-explanatory; disabled until picked. -->
@@ -137,6 +155,9 @@ const props = defineProps<{
   defaultModel: string
   /** Context windows the USER configured per model id (id → tokens). */
   contextWindows?: Record<string, number>
+  /** The USER's per-model image-support answers (id → true/false). Absent =
+   *  fall back to the catalog. */
+  visionOverrides?: Record<string, boolean>
   /** Values currently typed in the form, so a probe tests what is on screen
    *  (a key or endpoint that is not saved yet can still be verified). `null`
    *  disables the per-model probe (create mode has no id to probe with). */
@@ -147,6 +168,7 @@ const emit = defineEmits<{
   'update:selected': [value: string[]]
   'update:defaultModel': [value: string]
   'update:contextWindows': [value: Record<string, number>]
+  'update:visionOverrides': [value: Record<string, boolean>]
 }>()
 
 const { t } = useI18n()
@@ -168,6 +190,9 @@ const catalogWindows = ref<Record<string, number>>({})
 /** Per-million-token prices keyed by model id (issue #643). Ids the catalog does
  *  not know are absent, and their row shows no tag. */
 const prices = ref<Record<string, ModelPrice>>({})
+/** What the catalog says about each id's image support — the checkbox default
+ *  when the user configured nothing. Unknown ids are absent. */
+const catalogVision = ref<Record<string, boolean>>({})
 
 /** Bumped on every load. The dialog stays mounted while hidden, so a probe
  *  started for the previous provider can land after the next open and
@@ -216,6 +241,7 @@ async function load() {
       prices?: Record<string, ModelPrice>
       modelWindows?: Record<string, number>
       catalogWindows?: Record<string, number>
+      catalogVision?: Record<string, boolean>
       source?: 'live' | 'catalog'
       error?: string
     }>(`/api/providers/${props.providerId}/models`)
@@ -224,6 +250,7 @@ async function load() {
     prices.value = data.prices ?? {}
     reportedWindows.value = data.modelWindows ?? {}
     catalogWindows.value = data.catalogWindows ?? {}
+    catalogVision.value = data.catalogVision ?? {}
     source.value = data.source ?? ''
     loadError.value = clipError(data.error ?? '')
   } catch (err) {
@@ -233,6 +260,7 @@ async function load() {
     prices.value = {}
     reportedWindows.value = {}
     catalogWindows.value = {}
+    catalogVision.value = {}
     source.value = ''
     loadError.value = clipError(err instanceof Error ? err.message : String(err))
   } finally {
@@ -350,6 +378,33 @@ function onWindowInput(id: string, event: Event) {
   if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) delete next[id]
   else next[id] = n
   emit('update:contextWindows', next)
+}
+
+/** Whether this model reads images: the user's explicit answer, else the
+ *  catalog's (false when the catalog does not know the id — the same fail
+ *  closed default the turn path uses). */
+function visionValue(id: string): boolean {
+  const override = props.visionOverrides?.[id]
+  if (override !== undefined) return override
+  return catalogVision.value[id] === true
+}
+
+function visionTitle(id: string): string {
+  const hint = t('settings.items.providerModelVisionHint')
+  const override = props.visionOverrides?.[id]
+  if (override !== undefined) return `${hint}\n${t('settings.items.providerModelVisionManual')}`
+  const known = catalogVision.value[id]
+  if (known === true) return `${hint}\n${t('settings.items.providerModelVisionCatalogYes')}`
+  if (known === false) return `${hint}\n${t('settings.items.providerModelVisionCatalogNo')}`
+  return `${hint}\n${t('settings.items.providerModelVisionCatalogUnknown')}`
+}
+
+/** A click stores the opposite of what the checkbox currently shows as an
+ *  explicit answer on the provider row. */
+function toggleVision(id: string) {
+  const next: Record<string, boolean> = { ...(props.visionOverrides ?? {}) }
+  next[id] = !visionValue(id)
+  emit('update:visionOverrides', next)
 }
 
 function addCustom() {
@@ -565,6 +620,26 @@ watch(
   font-variant-numeric: tabular-nums;
   text-align: right;
   min-width: 0;
+}
+.models-vision {
+  flex-shrink: 0;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.models-vision--on {
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+.models-vision:hover {
+  color: var(--text-primary);
 }
 .models-window:focus {
   outline: none;

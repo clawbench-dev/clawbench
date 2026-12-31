@@ -10239,7 +10239,7 @@ paths:
       summary: 列出模型提供商
       description: |
         返回 `{providers:[...]}`。每项含 `id/name/protocol/kind/baseUrl/authMode/
-        wireApi/presetId/models/defaultModel/contextWindows/hasKey/agentCount/agents`（`agents` 为引用
+        wireApi/presetId/models/defaultModel/contextWindows/visionOverrides/hasKey/agentCount/agents`（`agents` 为引用
         该提供商的专家名称）。**列表不返回 API Key**，只给出 `hasKey`；
         明文密钥只在 `GET /api/providers/{id}?reveal=1` 返回。
       operationId: providersList
@@ -10250,9 +10250,11 @@ paths:
       tags: [Providers]
       summary: 新建模型提供商
       description: |
-        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel, contextWindows}`。
+        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel, contextWindows, visionOverrides}`。
         `contextWindows` 是「用户为每个模型填的上下文窗口」`{模型id: token数}`（可选）：它优先于端点上报值
         与 models.dev 目录；三者都没有就是**未知**——不做自动压缩，也不猜默认值（对齐 pi：unknown stays unknown）。
+        `visionOverrides` 是「用户为每个模型指定的看图能力」`{模型id: true|false}`（可选）：优先于 models.dev
+        目录的判定；目录认不出的模型、或内网下载不到目录时，只能靠它告诉内置智能体哪些模型能读图。
         `protocol` 为 `anthropic` / `openai` / `gemini`；`kind` 为 `custom`（默认，
         用户自己配的服务）或 `official`（后端厂商自己的 Token，名字形如
         `<后端名> 官方 Token`，地址固定）；`authMode` 为
@@ -10321,7 +10323,7 @@ paths:
       summary: 单个模型提供商
       description: |
         返回 `{id,name,protocol,kind,baseUrl,authMode,wireApi,presetId,models,
-        defaultModel,contextWindows,hasKey,agentCount,agents}`。
+        defaultModel,contextWindows,visionOverrides,hasKey,agentCount,agents}`。
         加 `reveal=1` 时额外返回 `apiKey`（明文）。这是编辑弹窗「查看密钥」的
         唯一来源：鉴权后仍需显式索取，列表与任何写操作的回显都不带密钥。
       operationId: providersGet
@@ -10344,7 +10346,7 @@ paths:
       summary: 更新模型提供商
       description: |
         部分更新：`name` / `protocol` / `kind` / `baseUrl` / `apiKey` / `authMode` / `wireApi` /
-        `presetId` / `models` / `defaultModel`。
+        `presetId` / `models` / `defaultModel` / `contextWindows` / `visionOverrides`。
         `apiKey` 省略或为空表示保持不变，`clearApiKey=true` 显式清除。
         改 `protocol` 时若已绑定的专家不支持新协议，返回 `409`
         `ProviderProtocolConflict`（`detail.Agents` 列出这些专家）。
@@ -10399,7 +10401,9 @@ paths:
       description: |
         返回该提供商可用的模型。始终以端点实测为准（必要时补 `/v1`），失败再用权威目录兜底
         （`source: "live" | "catalog"`）；同时返回用户已保存的清单 `curated`。
-        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?}`。
+        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?, catalogVision?}`。
+        `catalogVision: {id: true|false}` 是模型目录对每个 id 的看图能力判定（目录不认识该 id 时不出现在 map 里），
+        作为设置页模型行「支持看图」开关的默认值；用户手填的 `visionOverrides` 始终优先。
         `catalogWindows: {id: tokens}` 是模型目录（models.dev）给该模型 id 的默认上下文窗口：先取该提供商自己的
         目录条目，没有则取全目录各提供商对同一模型 id 最常见的值（并列取较小），作为用户没手填、端点也没上报时的
         默认值（前端拿它当输入框的 placeholder 提示，与压缩实际用的值同一条链）；用户手填的 `contextWindows` 始终优先。

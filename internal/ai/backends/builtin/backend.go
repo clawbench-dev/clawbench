@@ -975,8 +975,9 @@ func buildClient(agent *model.Agent, modelOverride, sessionID string) (llm.Clien
 		APIKey:   provider.APIKey,
 		AuthMode: provider.AuthMode,
 		Model:    modelID,
-		// Vision support comes from the model catalog when it knows the id.
-		SupportsVision: model.ModelSupportsVision(provider.Protocol, modelID),
+		// Vision support: the user's per-model override on this provider row,
+		// else the model catalog when it knows the id.
+		SupportsVision: model.ModelSupportsVisionForProvider(provider, provider.Protocol, modelID),
 		PresetID:       provider.PresetID,
 		SessionID:      sessionID,
 	})

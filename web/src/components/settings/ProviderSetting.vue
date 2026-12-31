@@ -473,6 +473,7 @@ async function saveDraft(value: ProviderFormValue) {
       models: value.models,
       defaultModel: value.defaultModel,
       contextWindows: value.contextWindows,
+      visionOverrides: value.visionOverrides,
     })
     // The verdict belonged to the configuration that was just replaced; a green
     // "connection OK" left over an edited endpoint is worse than no verdict.

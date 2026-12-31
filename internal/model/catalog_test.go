@@ -555,16 +555,17 @@ func TestRefreshCatalogIfStale_MissingSnapshotRefreshes(t *testing.T) {
 	}
 }
 
-// A first run has no snapshot at all: that is "unavailable until a refresh
-// succeeds", not an error the caller has to handle.
+// A first run has no snapshot at all: that is not an error the caller has to
+// handle. The embedded catalog (when present) fills in; without it the catalog
+// stays unavailable until a refresh succeeds.
 func TestLoadCatalogFromDisk_MissingFileIsNotAnError(t *testing.T) {
 	catalogTestEnv(t)
 
 	if err := LoadCatalogFromDisk(); err != nil {
 		t.Fatalf("a missing snapshot must not be an error: %v", err)
 	}
-	if CatalogSnapshot() != nil {
-		t.Fatal("a missing snapshot must not install one")
+	if got, want := CatalogSnapshot(), BuiltinCatalog(); got != want {
+		t.Fatalf("a missing snapshot must fall back to the embedded catalog, got %p want %p", got, want)
 	}
 }
 
@@ -639,5 +640,63 @@ func TestCatalogOutputLimitForModel(t *testing.T) {
 	}})
 	if got := CatalogOutputLimitForModel("shared"); got != 8000 {
 		t.Fatalf("shared = %d, want the smallest published limit 8000", got)
+	}
+}
+
+// The user's per-model answer outranks the catalog on the turn path: it is the
+// only way to teach the app about a model the catalog does not know, and the
+// only way to recover in a network that cannot download the catalog.
+func TestModelSupportsVisionForProvider_UserOverrideWins(t *testing.T) {
+	cat, err := parseCatalog([]byte(catalogFixture))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	ReplaceCatalog(cat)
+	t.Cleanup(func() { ReplaceCatalog(nil) })
+
+	p := &Provider{ID: 1, Protocol: ProviderProtocolAnthropic,
+		VisionOverrides: map[string]bool{"claude-b": true, "claude-a": false}}
+
+	if !ModelSupportsVisionForProvider(p, ProviderProtocolAnthropic, "claude-b") {
+		t.Fatal("an override turning a text-only model into a vision model must win")
+	}
+	if ModelSupportsVisionForProvider(p, ProviderProtocolAnthropic, "claude-a") {
+		t.Fatal("an override turning a vision model text-only must win")
+	}
+	// No override for that id: the catalog decides, exactly as before.
+	plain := &Provider{ID: 2, Protocol: ProviderProtocolAnthropic}
+	if !ModelSupportsVisionForProvider(plain, ProviderProtocolAnthropic, "claude-a") {
+		t.Fatal("without an override the catalog must decide")
+	}
+	// A nil provider falls straight through to the catalog.
+	if !ModelSupportsVisionForProvider(nil, ProviderProtocolAnthropic, "claude-a") {
+		t.Fatal("a nil provider must fall through to the catalog")
+	}
+	// A "models/" prefixed id resolves to the same override key.
+	if v, ok := p.VisionOverride("models/claude-a"); !ok || v {
+		t.Fatalf("prefixed lookup = (%v, %v)", v, ok)
+	}
+}
+
+// CatalogVisionForIDs is the picker's default: known ids map to the catalog's
+// answer, unknown ids are absent (the UI renders an unchecked box either way,
+// and absence means "unknown", not "known text-only").
+func TestCatalogVisionForIDs(t *testing.T) {
+	cat, err := parseCatalog([]byte(catalogFixture))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	ReplaceCatalog(cat)
+	t.Cleanup(func() { ReplaceCatalog(nil) })
+
+	got := CatalogVisionForIDs(ProviderProtocolAnthropic, []string{"claude-a", "claude-b", "claude-z"})
+	if got["claude-a"] != true {
+		t.Fatalf("claude-a = %v", got["claude-a"])
+	}
+	if v, ok := got["claude-b"]; !ok || v {
+		t.Fatalf("claude-b = (%v, %v), want known false", v, ok)
+	}
+	if _, ok := got["claude-z"]; ok {
+		t.Fatal("an unknown id must be absent")
 	}
 }

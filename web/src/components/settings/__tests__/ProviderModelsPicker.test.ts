@@ -46,6 +46,12 @@ const i18n = createI18n({
           providerModelContextWindowReported: '端点上报：{value}',
           providerModelContextWindowCatalog: '模型目录其他提供商最常见值：{value}',
           providerModelContextWindowPlaceholder: 'token，如 128000',
+          providerModelVision: '支持看图',
+          providerModelVisionHint: '提示',
+          providerModelVisionManual: '当前：手动指定',
+          providerModelVisionCatalogYes: '当前：模型目录判定支持',
+          providerModelVisionCatalogNo: '当前：模型目录判定不支持',
+          providerModelVisionCatalogUnknown: '当前：模型目录不认识这个模型，按不支持处理',
         },
       },
     },
@@ -266,6 +272,51 @@ describe('ProviderModelsPicker', () => {
     expect(wrapper.find('.models-result').exists()).toBe(false)
     // And the panel is not left believing a probe is still running.
     expect(wrapper.find('[data-model-test="m-a"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows a vision toggle on selected rows, defaulting to the catalog and emitting overrides', async () => {
+    mockGet.mockResolvedValue({
+      models: ['m-a', 'm-b'],
+      catalogVision: { 'm-a': true, 'm-b': false },
+      source: 'live',
+    })
+    const wrapper = mountPicker({ selected: ['m-a', 'm-b'] })
+    await flushPromises()
+
+    const buttons = wrapper.findAll('[data-model-vision]')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].classes()).toContain('models-vision--on')
+    expect(buttons[1].classes()).not.toContain('models-vision--on')
+
+    // Clicking stores the opposite of what is shown as an explicit override.
+    await buttons[0].trigger('click')
+    expect(wrapper.emitted('update:visionOverrides')?.[0]).toEqual([{ 'm-a': false }])
+    await buttons[1].trigger('click')
+    expect(wrapper.emitted('update:visionOverrides')?.[1]).toEqual([{ 'm-b': true }])
+  })
+
+  it('lets a manual override outrank the catalog default on the vision toggle', async () => {
+    mockGet.mockResolvedValue({
+      models: ['m-a'],
+      catalogVision: { 'm-a': false },
+      source: 'live',
+    })
+    const wrapper = mountPicker({ selected: ['m-a'], visionOverrides: { 'm-a': true } })
+    await flushPromises()
+
+    const button = wrapper.find('[data-model-vision]')
+    expect(button.classes()).toContain('models-vision--on')
+    expect(button.attributes('title')).toContain('当前：手动指定')
+  })
+
+  it('treats a model the catalog does not know as vision-less by default', async () => {
+    mockGet.mockResolvedValue({ models: ['unknown'], catalogVision: {}, source: 'live' })
+    const wrapper = mountPicker({ selected: ['unknown'] })
+    await flushPromises()
+
+    const button = wrapper.find('[data-model-vision]')
+    expect(button.classes()).not.toContain('models-vision--on')
+    expect(button.attributes('title')).toContain('模型目录不认识这个模型')
   })
 
   it('shows a context-window input on selected rows and emits the edited map', async () => {

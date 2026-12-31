@@ -261,10 +261,12 @@
       :selected="draft.models"
       :default-model="draft.defaultModel"
       :context-windows="draft.contextWindows"
+      :vision-overrides="draft.visionOverrides"
       :probe="modelsProbe"
       @update:selected="onModelsSelected"
       @update:default-model="draft.defaultModel = $event"
       @update:context-windows="draft.contextWindows = $event"
+      @update:vision-overrides="draft.visionOverrides = $event"
     />
 
     <template #footer>
@@ -345,6 +347,8 @@ export interface ProviderRow {
   defaultModel?: string
   /** Per-model context windows the user configured (id → tokens). */
   contextWindows?: Record<string, number>
+  /** The user's per-model image-support answers (id → true/false). */
+  visionOverrides?: Record<string, boolean>
   hasKey: boolean
   agentCount: number
   /** Names of the agents bound to this provider (list endpoint fills it). */
@@ -364,6 +368,7 @@ export interface ProviderFormValue {
   models: string[]
   defaultModel: string
   contextWindows: Record<string, number>
+  visionOverrides: Record<string, boolean>
 }
 
 const props = defineProps<{
@@ -435,6 +440,7 @@ const draft = reactive({
   models: [] as string[],
   defaultModel: '',
   contextWindows: {} as Record<string, number>,
+  visionOverrides: {} as Record<string, boolean>,
 })
 
 const canSave = computed(() => draft.name.trim() !== '')
@@ -572,6 +578,7 @@ function resetFromProvider() {
   draft.models = [...(p?.models ?? [])]
   draft.defaultModel = p?.defaultModel ?? ''
   draft.contextWindows = { ...(p?.contextWindows ?? {}) }
+  draft.visionOverrides = { ...(p?.visionOverrides ?? {}) }
 }
 
 /** Reveal / re-hide the key. An edit with a stored key fetches it on first
@@ -683,10 +690,14 @@ watch(
   () => draft.models,
   (ids) => {
     const stale = Object.keys(draft.contextWindows).filter((id) => !ids.includes(id))
-    if (stale.length === 0) return
+    const staleVision = Object.keys(draft.visionOverrides).filter((id) => !ids.includes(id))
+    if (stale.length === 0 && staleVision.length === 0) return
     const next = { ...draft.contextWindows }
     for (const id of stale) delete next[id]
     draft.contextWindows = next
+    const nextVision = { ...draft.visionOverrides }
+    for (const id of staleVision) delete nextVision[id]
+    draft.visionOverrides = nextVision
   },
 )
 
@@ -707,6 +718,7 @@ function submit() {
     models: [...draft.models],
     defaultModel: draft.defaultModel,
     contextWindows: { ...draft.contextWindows },
+    visionOverrides: { ...draft.visionOverrides },
   })
 }
 

@@ -480,6 +480,7 @@ CREATE TABLE IF NOT EXISTS providers (
 	kind TEXT NOT NULL DEFAULT 'custom',
 	model_windows TEXT NOT NULL DEFAULT '{}',
 	context_windows TEXT NOT NULL DEFAULT '{}',
+	vision_overrides TEXT NOT NULL DEFAULT '{}',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
