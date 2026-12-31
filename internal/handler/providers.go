@@ -1013,6 +1013,7 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 	if p.BaseURL == "" {
 		// Nothing to probe, but the saved ids are still listed by the picker.
 		result["prices"] = model.PricesForIDs(curated)
+		result["catalogWindows"] = model.CatalogWindowsForProvider(p, curated)
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
@@ -1056,6 +1057,12 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 	// here — there are no display names — and ids the catalog does not know are
 	// absent from the map, which the row renders as no tag.
 	result["prices"] = model.PricesForIDs(append(append([]string{}, models...), curated...))
+	// Catalog default windows for the same ids: this provider's own catalog
+	// entry when it has one, else the consensus across every provider
+	// publishing the id. The picker shows them as the placeholder when the user
+	// configured nothing and the endpoint reported nothing — the same chain
+	// ModelTokenWindowForProvider uses for this endpoint.
+	result["catalogWindows"] = model.CatalogWindowsForProvider(p, append(append([]string{}, models...), curated...))
 	if probeErr != nil && len(models) == 0 {
 		result[watchMsgError] = probeErr.Error()
 	}

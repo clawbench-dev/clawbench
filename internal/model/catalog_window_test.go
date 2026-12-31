@@ -184,6 +184,50 @@ func TestOutputTokenBudgetForProvider(t *testing.T) {
 		OutputTokenBudgetForProvider(&Provider{PresetID: "tiny", BaseURL: "https://tiny.example/v1"}, "m"))
 }
 
+// TestCatalogConsensusContextWindow pins the last-resort fallback: for an
+// endpoint the catalog cannot name, the value MOST catalog providers publish
+// for the same model id is the default. The mode (not the minimum) is the
+// guess, and a tie goes to the smaller window.
+func TestCatalogConsensusContextWindow(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "a", Models: []CatalogModel{{ID: "m", Context: 200000}}},
+		{ID: "b", Models: []CatalogModel{{ID: "m", Context: 200000}}},
+		{ID: "c", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+		{ID: "d", Models: []CatalogModel{{ID: "tie", Context: 200000}}},
+		{ID: "e", Models: []CatalogModel{{ID: "tie", Context: 128000}}},
+		{ID: "f", Models: []CatalogModel{{ID: "none"}}},
+	})
+	require.Equal(t, 200000, CatalogConsensusContextWindow("m"),
+		"the window most providers publish wins, not the smallest")
+	require.Equal(t, 128000, CatalogConsensusContextWindow("tie"),
+		"a tie goes to the smaller window")
+	require.Zero(t, CatalogConsensusContextWindow("none"),
+		"no published window is unknown, not tiny")
+	require.Zero(t, CatalogConsensusContextWindow("never-heard-of"))
+	require.Zero(t, CatalogConsensusContextWindow(""))
+
+	require.Equal(t, map[string]int{"m": 200000},
+		CatalogWindowsForProvider(nil, []string{"m", "m", "none", "never-heard-of"}),
+		"duplicates and unknown ids are handled")
+
+	// A provider row the catalog names takes ITS entry over the consensus —
+	// the same value a turn would use, not a different number on screen.
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "wide", Models: []CatalogModel{{ID: "m", Context: 1000000}}},
+		{ID: "narrow", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+		{ID: "narrow2", Models: []CatalogModel{{ID: "m", Context: 128000}}},
+	})
+	require.Equal(t, map[string]int{"m": 1000000},
+		CatalogWindowsForProvider(&Provider{PresetID: "wide"}, []string{"m"}),
+		"the provider's own catalog entry outranks the consensus")
+	require.Equal(t, map[string]int{"m": 128000},
+		CatalogWindowsForProvider(&Provider{BaseURL: "http://127.0.0.1:8321/v1"}, []string{"m"}),
+		"an unnamed endpoint gets the consensus")
+
+	ReplaceCatalog(nil)
+	require.Zero(t, CatalogConsensusContextWindow("m"))
+}
+
 // TestCatalogContextWindowForProvider pins the fix for a 1M-window session that
 // compacted against 750000 and compacted over and over.
 //
@@ -249,8 +293,8 @@ func TestModelTokenWindowForProvider_ScopedPickWins(t *testing.T) {
 
 // TestModelTokenWindowForProvider_ConfiguredWins pins the precedence chain:
 // what the USER configured for a model > what the endpoint itself reported >
-// the catalog entry for THIS provider > unknown (0, no compaction). There is
-// deliberately no cross-provider fallback.
+// the catalog entry for THIS provider > the catalog consensus across providers
+// (a default) > unknown (0, no compaction).
 func TestModelTokenWindowForProvider_ConfiguredWins(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
 		{ID: "p1", Models: []CatalogModel{{ID: "m", Context: 128000}}},
@@ -278,9 +322,11 @@ func TestModelTokenWindowForProvider_ConfiguredWins(t *testing.T) {
 	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 3, PresetID: "p1"}),
 		"no configured or reported value falls back to this provider's catalog entry")
 
-	// A row the snapshot cannot name is UNKNOWN — never another provider's number.
-	require.Zero(t, ModelTokenWindowForProvider("m", &Provider{ID: 4, BaseURL: "http://127.0.0.1:8321/v1"}),
-		"an endpoint with no catalog entry and no report is unknown, not the smallest published window")
+	// A row the snapshot cannot name falls back to the catalog consensus — a
+	// DEFAULT, not another provider's minimum — and only an id no provider
+	// publishes stays UNKNOWN.
+	require.Equal(t, 128000, ModelTokenWindowForProvider("m", &Provider{ID: 4, BaseURL: "http://127.0.0.1:8321/v1"}),
+		"an unnamed endpoint takes the catalog consensus as its default window")
 	require.Zero(t, ModelTokenWindowForProvider("unknown-windowless", &Provider{ID: 5}))
 }
 
@@ -345,14 +391,16 @@ func TestModelTokenWindowForAgent_ResolvesThroughTheAgentBinding(t *testing.T) {
 	require.Zero(t, ModelTokenWindowForAgent(nil, "never-heard-of"))
 }
 
-// TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed pins the rule
-// the whole lookup exists for: a self-hosted endpoint that reports no window,
-// sits under no catalog provider, and has no user-configured value is UNKNOWN.
+// TestModelTokenWindowForProvider_FallsBackToCatalogConsensus pins the
+// last-resort rule: a self-hosted endpoint the catalog cannot name falls back to
+// the window MOST providers publish for the same model id (a default the user
+// can still override), and only a model no provider publishes stays UNKNOWN
+// (0, no compaction).
 //
-// It must NOT borrow another provider's number (a single third-party 750000
-// entry for the same model id used to shrink a 1M endpoint's budget on p1 and
-// compact a healthy session over and over). Unknown = no compaction.
-func TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed(t *testing.T) {
+// The cross-provider MINIMUM is what this must not do: a single third-party
+// 750000 entry for the same model id used to shrink a 1M endpoint's budget on
+// p1 and compact a healthy session over and over.
+func TestModelTokenWindowForProvider_FallsBackToCatalogConsensus(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
 		{
 			ID: "opencode", BaseURL: "https://opencode.ai/zen/go",
@@ -362,15 +410,21 @@ func TestModelTokenWindowForProvider_UnknownIsZeroAndNothingIsGuessed(t *testing
 			ID: "regolo-ai", BaseURL: "https://api.regolo.ai/v1",
 			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 750000}},
 		},
+		{
+			ID: "third", BaseURL: "https://third.example/v1",
+			Models: []CatalogModel{{ID: "deepseek-v4.1-flash", Context: 1000000}},
+		},
 	})
 	custom := &Provider{ID: 1, Name: "本地模型网关", BaseURL: "http://127.0.0.1:8321/v1"}
 
-	require.Zero(t, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom),
-		"a custom endpoint is unknown, not the smallest number in the catalog")
-	require.Zero(t, ModelTokenWindowForProvider("p1:deepseek-v4.1-flash", custom))
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom),
+		"a custom endpoint takes the catalog consensus, not the smallest number")
+	require.Equal(t, 1000000, ModelTokenWindowForProvider("p1:deepseek-v4.1-flash", custom))
 
-	// Filling in the window makes it known — the way out for a gateway that
-	// reports nothing and is in no catalog.
+	// A model no provider publishes is still UNKNOWN.
+	require.Zero(t, ModelTokenWindowForProvider("never-heard-of", custom))
+
+	// A window the user fills in outranks the consensus.
 	custom.ContextWindows = map[string]int{"deepseek-v4.1-flash": 256000}
 	require.Equal(t, 256000, ModelTokenWindowForProvider("deepseek-v4.1-flash", custom))
 

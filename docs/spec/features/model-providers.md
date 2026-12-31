@@ -176,9 +176,9 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 ## 模型上下文窗口
 
-内置智能体的自动压缩预算按**所选模型的上下文窗口**计算。取值顺序（对齐 pi）：**用户为该模型手填（`providers.context_windows`）→ 端点 `/models` 自报（`providers.model_windows`）→ models.dev 该提供商条目 → 未知**。**未知即不自动压缩、不猜默认值**，历史也不再按本地预算截断，直到服务商报超长为止。`ModelTokenWindowForProvider` 按**所选提供商**查（不再跨提供商取最小值——某家第三方把模型标成 750k 会让 1M 窗口的会话在 75% 处反复压缩），端点上报值按 `models/` 前缀归一、单条怪值宽松解码不拖垮整个模型列表、超过 16M 视为未上报。
+内置智能体的自动压缩预算按**所选模型的上下文窗口**计算。取值顺序（对齐 pi）：**用户为该模型手填（`providers.context_windows`）→ 端点 `/models` 自报（`providers.model_windows`）→ models.dev 该提供商条目 → models.dev 全目录里该模型 id 的众数（默认值，`CatalogConsensusContextWindow`，并列取较小）→ 未知**。最后一级是给 models.dev 认不出的自建/第三方端点兜底的：用户手填的值仍优先，随时可覆盖；**仍未知才不自动压缩、不猜默认值**，历史也不再按本地预算截断，直到服务商报超长为止。`ModelTokenWindowForProvider` 按**所选提供商**查（不再跨提供商取最小值——某家第三方把模型标成 750k 会让 1M 窗口的会话在 75% 处反复压缩），端点上报值按 `models/` 前缀归一、单条怪值宽松解码不拖垮整个模型列表、超过 16M 视为未上报。
 
-设置页模型选择器里每个已选模型旁有「上下文窗口」输入框（端点上报值作 placeholder）；表单与 PUT/POST 透传 `contextWindows`，值未变不重写、不触发重载。
+设置页模型选择器里每个已选模型旁有「上下文窗口」输入框（端点上报值作 placeholder，没有则显示目录众数并悬停说明来源）；表单与 PUT/POST 透传 `contextWindows`，值未变不重写、不触发重载。`GET /api/providers/{id}/models` 返回 `catalogWindows`（`id → tokens`，该提供商目录条目优先、否则取目录众数，与压缩实际取值同一条链）供 placeholder 用。
 
 ## 提供商自带模型清单
 

@@ -230,7 +230,8 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 
 // contextWindowFor is the context window a task runs with: the caller's
 // explicit override when set, otherwise the window the serving provider
-// publishes for the model (the cross-provider minimum only as a fallback).
+// publishes for the model (the catalog consensus across providers only as the
+// last fallback).
 func contextWindowFor(override int, modelID string, provider *model.Provider) int {
 	if override > 0 {
 		return override

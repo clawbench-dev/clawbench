@@ -10339,10 +10339,13 @@ paths:
       description: |
         返回该提供商可用的模型。始终以端点实测为准（必要时补 `/v1`），失败再用权威目录兜底
         （`source: "live" | "catalog"`）；同时返回用户已保存的清单 `curated`。
-        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?}`。
+        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?}`。
+        `catalogWindows: {id: tokens}` 是模型目录（models.dev）给该模型 id 的默认上下文窗口：先取该提供商自己的
+        目录条目，没有则取全目录各提供商对同一模型 id 最常见的值（并列取较小），作为用户没手填、端点也没上报时的
+        默认值（前端拿它当输入框的 placeholder 提示，与压缩实际用的值同一条链）；用户手填的 `contextWindows` 始终优先。
         端点若在模型列表里自己声明了上下文窗口（OpenRouter 的 `context_length`、Gemini 的 `inputTokenLimit`、
         vLLM 的 `max_model_len`），这里同时返回 `modelWindows: {id: tokens}` 并记到提供商行上——它描述的是
-        正在调用的那个端点，比 models.dev 目录里同 id 取最小值的做法更可信，压缩与上下文进度条优先用它。
+        正在调用的那个端点，比 models.dev 目录条目更可信，压缩与上下文进度条优先用它。
         `prices` 是每个模型每百万 token 的美元单价（输入/输出），由权威目录快照在响应时计算、不落库；
         只包含能可靠匹配到的 id，取不到价格的模型不会出现在该 map 里（前端据此不显示标签）。
         `approx: true` 表示价格来自多个第三方渠道的共识而非模型厂商自己的报价。
