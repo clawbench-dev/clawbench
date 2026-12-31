@@ -880,9 +880,13 @@ defineExpose({ refresh })
    z-index child would paint on top of the node's own background instead. */
 .msg-rail-line {
   position: absolute;
-  left: 50%;
+  /* 居中用 margin auto（布局阶段会被吸附到整像素），别用 left:50% +
+     translateX(-50%)：transform 不参与像素吸附，2dp 缩放出小数时会摊到
+     4 个像素列上，整条轴线看起来比节点粗一圈、也更糊。 */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   width: calc(2 * var(--dp));
-  transform: translateX(-50%);
   /* Stronger than the index drawer's 26%: here the line is drawn over the
      CARD's surfaces (including the lit row's accent tint), where 26% washes out
      to invisible and the axis reads as broken. The node still punches it, so
