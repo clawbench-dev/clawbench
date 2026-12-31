@@ -297,7 +297,7 @@ describe('WorkflowRunPanel', () => {
       skippedNodes: 0,
       round: 0,
       nodes: [
-        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'paused', error: '还没写出交接卡' },
+        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
         { id: 'e2', nodeId: 'n2', nodeName: '乙', iteration: 0, execSeq: 1, status: 'paused', error: '超时' },
         { id: 'e3', nodeId: 'n3', nodeName: '丙', iteration: 1, execSeq: 0, status: 'succeeded' },
       ],
@@ -316,7 +316,7 @@ describe('WorkflowRunPanel', () => {
       id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 1,
       totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
       nodes: [
-        { id: 'exec-1', nodeId: 'n1', nodeName: '起草', iteration: 0, execSeq: 0, status: 'paused', error: '还没写出交接卡' },
+        { id: 'exec-1', nodeId: 'n1', nodeName: '起草', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
       ],
     })
     const wrapper = mountPanel({ enabled: true })

@@ -818,7 +818,7 @@ describe('SessionList', () => {
         nodes: [
           { id: 'e0', nodeId: 'n0', nodeName: '已完成步骤', status: 'succeeded', agentId: 'agent-1' },
           { id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' },
-          { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'paused', error: '还没写出交接卡', agentId: 'agent-2' },
+          { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'paused', error: 'no_handoff', agentId: 'agent-2' },
           { id: 'e3', nodeId: 'n3', nodeName: '没开始', status: 'pending', agentId: 'agent-1' },
         ],
       })
@@ -836,10 +836,17 @@ describe('SessionList', () => {
       // 已结束和未开始的节点不挂出来。
       expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('已完成步骤')
       expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('没开始')
-      // 状态文字：已暂停（带原因）/ 运行中。
+      // 状态文字：已暂停 / 运行中。暂停原因不写在行里（会撑长行），放悬停提示。
       expect(rows[0].classes()).toContain('is-waiting')
-      expect(rows[0].text()).toContain('还没写出交接卡')
+      expect(rows[0].text()).toContain('workflow.status.paused')
+      expect(rows[0].text()).not.toContain('workflow.pauseReason.no_handoff')
+      expect(rows[0].attributes('title')).toContain('workflow.pauseReason.no_handoff')
+      // 已暂停用暂停图标（不是转动的环）；运行中仍是转动的环。
+      expect(rows[0].find('.session-wf-child-pause').exists()).toBe(true)
+      expect(rows[0].find('.session-wf-child-ring').exists()).toBe(false)
       expect(rows[1].classes()).toContain('is-running')
+      expect(rows[1].find('.session-wf-child-ring').exists()).toBe(true)
+      expect(rows[1].find('.session-wf-child-pause').exists()).toBe(false)
       // 下面已经有子行状态了：上面那行整体状态不重复写。
       expect(wrapper.find('[data-session-id="w1"] .session-wf-dot').exists()).toBe(false)
       expect(wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists()).toBe(false)

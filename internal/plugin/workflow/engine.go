@@ -294,7 +294,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		if err != nil {
 			// 连节点记录都写不进去：这一步落「已暂停」并写原因。
 			slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
-			e.pauseNodeNow(n, iter, nil, "写节点记录失败："+err.Error())
+			e.pauseNodeNow(n, iter, nil, withDetail(reasonRecordFailed, err.Error()))
 			return
 		}
 	}
@@ -302,7 +302,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 	prompt, perr := e.nodePromptFor(run, n, state, d)
 	if perr != nil {
 		// 变量引用不存在：落「已暂停」并写原因，不静默替换。
-		e.pauseNodeNow(n, iter, row, perr.Error())
+		e.pauseNodeNow(n, iter, row, withDetail(reasonPromptVar, perr.Error()))
 		return
 	}
 	// 人工补充是「喂给这一次启动」的一次性输入：拼进提示词后就没有了，下一次
@@ -530,7 +530,11 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 	// 走了的边：计数、判定留痕、激活下游。
 	for _, edge := range taken {
 		if err := e.takeEdge(run, state, n, edge); err != nil {
-			return true, runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: err.Error()}
+			reason := err.Error()
+			if ge, ok := err.(*GraphError); ok && ge.Reason != "" {
+				reason = ge.Reason
+			}
+			return true, runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: reason}
 		}
 	}
 	return false, runResult{}
@@ -569,7 +573,7 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 		if state.EdgeCounts[edge.ID] > edge.MaxLoops {
 			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, edge.MaxLoops)
 			e.sys(run, msg)
-			return &GraphError{Status: 0, Msg: msg, Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
+			return &GraphError{Status: 0, Msg: msg, Reason: withDetail(reasonLoopLimit, edge.ID), Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
 		}
 	}
 
@@ -861,7 +865,7 @@ func (e *engine) stuckOnPending(state *runState) (runStatus RunStatus, msg strin
 	if res, end := e.tryEnd(state); end {
 		return res.status, res.errMsg
 	}
-	return RunPaused, "调度卡住：没有任何节点可以推进"
+	return RunPaused, reasonStuck
 }
 
 // buildPrompt 解析变量，得到节点的输入提示词。
@@ -1092,7 +1096,7 @@ func (e *engine) persistProgress(run *Run, state *runState) {
 	settleActive(state, nowT)
 	if e.terminal == nil && run.Status == RunRunning && runTimedOut(state, nowT) {
 		// 只在调度仍在跑时判：等待态由 scheduleWaitTimeout 管。
-		e.terminal = &runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: "运行超时"}
+		e.terminal = &runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: reasonRunTimeout}
 	}
 
 	// 快照账本：写库只读 run.State，之后调度继续改的仍是 engine 持有的那份

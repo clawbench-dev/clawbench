@@ -60,6 +60,8 @@
               v-if="workflowTone || wfStatusText || wfRoundText"
               class="session-item-workflow-meta"
               :data-tone="workflowTone"
+              v-tip
+              :title="wfMetaTip"
             >
               <template v-if="wfStatusText">
                 <span class="session-wf-dot"></span>
@@ -143,6 +145,8 @@
         class="session-wf-child"
         :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'paused' }"
         :data-node-id="node.nodeId"
+        v-tip
+        :title="nodeStatusTip(node)"
         @click.stop="openWorkflowNode(node)"
       >
         <span class="session-wf-child-avatar">
@@ -150,9 +154,10 @@
         </span>
         <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
         <span class="session-wf-child-status">
+          <Pause v-if="node.status === 'paused'" class="session-wf-child-pause" :size="11" aria-hidden="true" />
           <span
+            v-else
             class="li-spinner session-wf-child-ring"
-            :class="{ 'is-waiting': node.status === 'paused' }"
             aria-hidden="true"
           ></span>
           {{ nodeStatusText(node) }}
@@ -167,7 +172,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ChevronDown, Split, Users, Crown, AtSign, ShieldAlert, MoreVertical, Network, Folder,
+  ChevronDown, Split, Users, Crown, AtSign, ShieldAlert, MoreVertical, Network, Folder, Pause,
 } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import AvatarStack from '@/components/common/AvatarStack.vue'
@@ -179,6 +184,7 @@ import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 import { activeWorkflowNodes, isWorkflowSessionType, workflowRowRunState, workflowRowStatusText } from '@/utils/workflowRow'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 
 const vRunningSweep = RunningSweepDirective
 
@@ -238,17 +244,30 @@ const wfStatusText = computed(() => {
   return workflowRowStatusText(wfRun.value, t)
 })
 
-/** 节点子行文案：「已暂停 · 原因」/「执行中」。 */
+/**
+ * 节点子行文案：「已暂停」/「运行中」。具体原因不写在行里（会把行撑长），
+ * 放悬停提示（见 nodeStatusTip）。
+ */
 function nodeStatusText(node) {
-  const base = t(`workflow.status.${runStatusKey(node.status)}`)
-  if (node.status === 'paused' && node.error) return `${base} · ${node.error}`
-  return base
+  return t(`workflow.status.${runStatusKey(node.status)}`)
+}
+
+/** 节点子行的悬停提示：阶段名 + 状态，已暂停时带原因（按当前语言翻译）。 */
+function nodeStatusTip(node) {
+  const parts = [node.nodeName || node.nodeId, nodeStatusText(node)]
+  if (node.status === 'paused') {
+    const reason = pauseReasonText(node.error, t).text
+    if (reason) parts.push(reason)
+  }
+  return parts.join(' · ')
 }
 const wfRoundText = computed(() => {
   if (!wfRun.value || !(wfRun.value.round > 0)) return ''
   return t('workflow.run.round', { n: wfRun.value.round + 1 })
 })
 const wfMetaVisible = computed(() => wfShowsStatus.value || wfRun.value?.round > 0)
+/** 行状态文字的悬停详情（含被省略号截掉的完整内容）。 */
+const wfMetaTip = computed(() => [wfStatusText.value, wfRoundText.value].filter(Boolean).join(' · '))
 const workflowTone = computed(() => (wfRun.value && wfMetaVisible.value ? runStatusTone(wfRun.value.status) : ''))
 
 const agentName = computed(() => props.session?.agentName || getAgentName(props.session?.agentId) || '')
@@ -519,14 +538,19 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
 }
-.session-item-workflow-meta[data-tone='running'],
+.session-item-workflow-meta[data-tone='running'] {
+  color: var(--accent-color, #4a90d9);
+}
 .session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-orange, #d9730d);
 }
 .session-item-workflow-meta[data-tone='ok'] {
   color: var(--color-success, #16a34a);
@@ -598,19 +622,23 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   color: var(--text-muted, #999);
   white-space: nowrap;
 }
-.session-wf-child.is-running .session-wf-child-status,
-.session-wf-child.is-waiting .session-wf-child-status {
-  color: var(--color-warning, #e08a00);
+/* 两种状态用不同颜色（与列表行底边的口径一致）：运行中 = 主题强调色（跟底部
+   彗星同色），已暂停 = 等你处理的橙色（跟底边琥珀呼吸条同色）。 */
+.session-wf-child.is-running .session-wf-child-status {
+  color: var(--accent-color, #4a90d9);
 }
-/* 子行的状态指示器用全局环形（.li-spinner，见 css/components.css）：运行中 =
-   转动的环，等你回答 = 停住的琥珀整环。 */
+.session-wf-child.is-waiting .session-wf-child-status {
+  color: var(--color-orange, #d9730d);
+}
+/* 子行的状态指示器：运行中 = 转动的环（.li-spinner，见 css/components.css），
+   已暂停 = 暂停图标（两条竖杠）；颜色跟各自的状态文字走。 */
 .session-wf-child-ring {
   --li-size: calc(12 * var(--dp));
-  --li-color: var(--color-warning, #e08a00);
+  --li-color: var(--accent-color, #4a90d9);
 }
-.session-wf-child-ring.is-waiting {
-  animation: none;
-  border-color: var(--color-warning, #e08a00);
+.session-wf-child-pause {
+  flex: none;
+  color: currentColor;
 }
 .session-item-project {
   display: inline-flex;

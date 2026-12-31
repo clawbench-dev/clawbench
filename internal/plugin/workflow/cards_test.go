@@ -452,7 +452,7 @@ func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 
 	gotCron, _ := getRun("cron1")
 	require.Equal(t, RunCancelled, gotCron.Status)
-	require.Contains(t, gotCron.Error, "等待超时")
+	require.Equal(t, reasonWaitTimeout, gotCron.Error)
 
 	gotManual, _ := getRun("manual1")
 	require.Equal(t, RunRunning, gotManual.Status, "非等待态不受超时影响")

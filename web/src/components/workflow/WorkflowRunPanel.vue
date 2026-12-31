@@ -119,6 +119,7 @@ import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
 import WorkflowModeChip from './WorkflowModeChip.vue'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
 import {
@@ -287,7 +288,8 @@ const waitingHint = computed(() => {
     if (paused.length > 0) {
       const parts = paused.map((n) => {
         const name = n.nodeName || n.nodeId
-        return n.error ? `${name}：${n.error}` : name
+        const reason = pauseReasonText(n.error, t).text
+        return reason ? `${name}：${reason}` : name
       })
       const list = parts.join(t('workflow.run.pausedNodeReasonSep'))
       return t('workflow.run.pausedNodesOverview', { list })
@@ -302,7 +304,8 @@ const waitingHint = computed(() => {
     if (paused.length > 0) {
       const parts = paused.map((n) => {
         const name = n.nodeName || n.nodeId
-        return n.error ? `${name}：${n.error}` : name
+        const reason = pauseReasonText(n.error, t).text
+        return reason ? `${name}：${reason}` : name
       })
       return t('workflow.run.pausedNodesOverview', { list: parts.join(t('workflow.run.pausedNodeReasonSep')) })
     }

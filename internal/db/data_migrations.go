@@ -81,6 +81,9 @@ var dataMigrations = []namedDataMigration{
 	// dropRetiredColumns 删掉，这里只改状态值、不再读那三列。洗完之后严格解码才能
 	// 打开老图（严格解码：图里残留任何已删除的旧键都会报错）。
 	{migWorkflowGraphCleanup, MigrateWorkflowGraphCleanup},
+	// 工作流暂停原因从中文句子改成原因代码（界面按当前语言翻译）。
+	// 只归一几条固定文案，其余老句子原样留着（界面认不出就照旧显示原文）。
+	{migWorkflowPauseReason, MigrateWorkflowPauseReasonCodes},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

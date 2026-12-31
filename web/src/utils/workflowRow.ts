@@ -1,3 +1,5 @@
+import { pauseReasonText } from '@/utils/workflowPauseReason'
+
 /**
  * 工作流运行会话行（列表里的 run 行）的展示口径。
  *
@@ -68,7 +70,8 @@ export function workflowRowStatusText(
   const base = t(`workflow.status.${run.status === 'paused' ? 'paused' : run.status === 'running' ? 'running' : run.status}`)
   if (paused.length === 0) return base
   const first = paused[0]
-  const reason = first.error ? `（${first.error}）` : ''
+  const reasonText = pauseReasonText(first.error, t).text
+  const reason = reasonText ? `（${reasonText}）` : ''
   const head = t('workflow.run.pausedCount', { n: paused.length })
   if (run.status === 'running') {
     return `${t('workflow.status.running')} · ${head}${paused.length === 1 ? reason : ''}`

@@ -380,7 +380,7 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunPaused, res.status)
-	require.Contains(t, res.errMsg, "循环上限")
+	require.Contains(t, res.errMsg, reasonLoopLimit)
 	// a, b, a, b … 直到超限。
 	require.GreaterOrEqual(t, len(exec.called()), 4)
 }
@@ -409,6 +409,7 @@ func TestEngine_BackEdgeMaxLoopsAppliesToClosingEdgeOnly(t *testing.T) {
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunPaused, res.status)
 	require.Contains(t, res.errMsg, "eca", "超限的是收口边 eca（MaxLoops=10），不是前进边")
+	require.Equal(t, withDetail(reasonLoopLimit, "eca"), res.errMsg)
 	require.NotContains(t, res.errMsg, "eab")
 	// 收口边被走了 11 次才撞上 MaxLoops=10（第 11 次超过上限）。
 	require.Equal(t, 11, run.State.EdgeCounts["eca"])

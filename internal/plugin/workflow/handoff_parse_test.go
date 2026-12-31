@@ -90,7 +90,7 @@ func TestHandoff_InteractiveInvalidCardPausesWithReason(t *testing.T) {
 	})
 	require.Equal(t, NodePaused, out.Status)
 	require.Contains(t, out.Error, reasonHandoffParse)
-	require.Contains(t, out.Error, "不是合法的 JSON")
+	require.Contains(t, out.Error, handoffParseBadAttr)
 	require.Contains(t, out.Output, "cb-card", "原始输出保留用于诊断")
 }
 
@@ -123,7 +123,7 @@ func TestHandoff_UnattendedInvalidCardNudgesWithReasonAndPauses(t *testing.T) {
 	})
 	require.Equal(t, NodePaused, out.Status)
 	require.Contains(t, out.Error, reasonHandoffParse)
-	require.Contains(t, out.Error, "不是合法的 JSON")
+	require.Contains(t, out.Error, handoffParseBadAttr)
 	require.Len(t, nodeUserMsgs, maxHandoffNudges)
 	require.Contains(t, nodeUserMsgs[0], "格式不对")
 	require.Contains(t, nodeUserMsgs[0], "不是合法的 JSON")

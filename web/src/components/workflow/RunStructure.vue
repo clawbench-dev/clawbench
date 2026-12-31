@@ -3,7 +3,7 @@
     <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
       <div v-if="run.error" class="wf-structure-error">
         <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
-        <span>{{ run.error }}</span>
+        <span>{{ pauseReasonText(run.error, t).text }}</span>
       </div>
 
       <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
@@ -158,7 +158,7 @@
                   v-if="row.error"
                   class="wf-structure-row-error"
                   :class="{ 'is-collapsed': isCollapsed(row) }"
-                >{{ row.error }}</div>
+                >{{ pauseReasonText(row.error, t).text }}</div>
               </div>
               <button
                 v-if="isFoldable(row)"
@@ -262,6 +262,7 @@ import {
   MessageSquareText,
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
 import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
@@ -936,13 +937,17 @@ function toggleOutput(key: string) {
   justify-content: center;
 }
 
-/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。 */
+/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。
+   居中用 margin auto 而不是 left:50% + translateX(-50%)：布局阶段的居中会被
+   吸附到整像素，跟旁边 flex 居中的 .wf-timeline-line 粗细一致；transform 不
+   参与像素吸附，缩放后（2dp 算出小数）会摊到 4 个像素列上，看起来更粗更糊。 */
 .wf-timeline-gap-line {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   width: calc(2 * var(--dp));
   background: var(--border-strong, #999);
 }

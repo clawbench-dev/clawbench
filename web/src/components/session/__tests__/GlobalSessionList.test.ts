@@ -212,7 +212,7 @@ describe('GlobalSessionList', () => {
           round: 1,
           nodes: [
             { id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' },
-            { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'paused', error: '还没写出交接卡', agentId: 'agent-2' },
+            { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'paused', error: 'no_handoff', agentId: 'agent-2' },
           ],
         },
       })],
@@ -224,7 +224,9 @@ describe('GlobalSessionList', () => {
     // 已暂停的排在执行中的前面。
     expect(nodes.map(n => n.find('.session-wf-child-name').text())).toEqual(['起草', '评审'])
     expect(nodes[0].classes()).toContain('is-waiting')
-    expect(nodes[0].text()).toContain('还没写出交接卡')
+    expect(nodes[0].text()).toContain('workflow.status.paused')
+    expect(nodes[0].text()).not.toContain('workflow.pauseReason.no_handoff')
+    expect(nodes[0].attributes('title')).toContain('workflow.pauseReason.no_handoff')
     expect(nodes[1].classes()).toContain('is-running')
     // 有子行时行上只留轮次，不再重复写整体状态。
     const meta = rowEl.find('.session-item-workflow-meta')

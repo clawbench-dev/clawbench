@@ -366,6 +366,8 @@ type GraphError struct {
 	Status int
 	Msg    string
 	Issues []Issue
+	// Reason 是写进运行 / 节点 error 列的原因代码（空则用 Msg）。
+	Reason string
 }
 
 func (e *GraphError) Error() string {

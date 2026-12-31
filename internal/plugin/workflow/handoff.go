@@ -158,9 +158,40 @@ func handoffRepairNudgeText(reason string) string {
 }
 
 // handoffParseFailure 是一条回复里「写了交接卡但解析不了」的失败原因。
+//
+// Code 是机器可读的细节代码（写进节点 error 列，界面按语言翻译）；
+// Reason 是中文短句（喂给催卡提示词）。
 type handoffParseFailure struct {
+	Code   string
 	Reason string
 }
+
+// handoffParseDetailText 把交接卡解析失败的细节代码翻成中文短句。
+// 认不出的（老数据里的中文细节）原样返回。
+func handoffParseDetailText(code string) string {
+	switch code {
+	case handoffParseMissingAttr:
+		return "缺少 handoff 内容（handoff 为空或缺失）"
+	case handoffParseBadAttr:
+		return "不是合法的 JSON 或字段不符合交接卡格式"
+	case handoffParseBadFormat:
+		return "交接卡格式不合法"
+	case handoffParseNestedFence:
+		return "交接卡被包在普通代码块里，无法识别为 cb-card 块"
+	case handoffParseRawJSON:
+		return "交接卡没有放在 cb-card 围栏块里"
+	default:
+		return code
+	}
+}
+
+const (
+	handoffParseMissingAttr = "missing_attribute"
+	handoffParseBadAttr     = "bad_attribute"
+	handoffParseBadFormat   = "bad_format"
+	handoffParseNestedFence = "nested_fence"
+	handoffParseRawJSON     = "raw_json"
+)
 
 // handoffFromMessage 从一条节点会话消息里找交接卡（从后往前，取最新一张）。
 func handoffFromMessage(sessionID string, msgID int64) *handoffInfo {
@@ -209,13 +240,14 @@ func handoffParseFailureFromBlocks(blocks []model.ContentBlock) *handoffParseFai
 			// 明确是 handoff 卡写坏了；或 JSON 坏到读不出 card 字段、但原文看得出想写 handoff。
 			// 别的卡片（如写坏的 ask 卡）即使正文提到 handoff，也不算交接卡解析失败。
 			if m.Tag == cardkit.TagHandoff || (m.Tag == "" && looksLikeHandoffCardText(m.Raw)) {
-				return &handoffParseFailure{Reason: handoffCardReasonText(m.Reason)}
+				code := handoffCardReasonCode(m.Reason)
+				return &handoffParseFailure{Code: code, Reason: handoffParseDetailText(code)}
 			}
 		}
 		// 已经被 cardkit 认出来的 cb-card 围栏（哪怕是别的卡片写坏了）不再按字面文本判。
 		if len(matches) == 0 {
-			if reason := literalHandoffCardReason(b.Text); reason != "" {
-				return &handoffParseFailure{Reason: reason}
+			if code := literalHandoffCardReason(b.Text); code != "" {
+				return &handoffParseFailure{Code: code, Reason: handoffParseDetailText(code)}
 			}
 		}
 	}
@@ -235,7 +267,7 @@ func compactLower(s string) string {
 }
 
 // literalHandoffCardReason 检查没有变成 card 块的交接卡文本：被包在普通 Markdown
-// 代码块里（双层围栏）或直接以 JSON 文本输出。没有返回空串。
+// 代码块里（双层围栏）或直接以 JSON 文本输出。返回细节代码，没有返回空串。
 func literalHandoffCardReason(text string) string {
 	// 双层围栏：某一行以 ```cb-card / ~~~cb-card 开头，后面的内容里确实是
 	// card=handoff 的 JSON（不是正文里随口提到 cb-card 和交接）。
@@ -247,24 +279,24 @@ func literalHandoffCardReason(text string) string {
 		rest := text[strings.Index(text, line)+len(line):]
 		compact := compactLower(rest)
 		if strings.Contains(compact, `"card"`) && strings.Contains(compact, `"handoff"`) {
-			return "交接卡被包在普通代码块里，无法识别为 cb-card 块"
+			return handoffParseNestedFence
 		}
 	}
 	if strings.Contains(compactLower(text), `"card":"handoff"`) {
-		return "交接卡没有放在 cb-card 围栏块里"
+		return handoffParseRawJSON
 	}
 	return ""
 }
 
-// handoffCardReasonText 把 cardkit 的拒绝码翻成给人看的原因。
-func handoffCardReasonText(reason string) string {
+// handoffCardReasonCode 把 cardkit 的拒绝码翻成细节代码。
+func handoffCardReasonCode(reason string) string {
 	switch reason {
 	case cardkit.ReasonMissingAttr:
-		return "缺少 handoff 内容（handoff 为空或缺失）"
+		return handoffParseMissingAttr
 	case cardkit.ReasonBadAttribute:
-		return "不是合法的 JSON 或字段不符合交接卡格式"
+		return handoffParseBadAttr
 	default:
-		return "交接卡格式不合法"
+		return handoffParseBadFormat
 	}
 }
 

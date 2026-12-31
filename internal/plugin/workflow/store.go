@@ -941,7 +941,7 @@ func allNodeSessions(runID string) ([]string, error) {
 // 只动 running：已经 paused 的节点保持原样（它停下的原因不能丢）。
 func markRunningNodesPaused(runID, reason string) {
 	if reason == "" {
-		reason = "已取消"
+		reason = reasonCancelled
 	}
 	res, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'paused', error = ?, finished_at = ? WHERE run_id = ? AND status = 'running'`,

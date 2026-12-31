@@ -429,7 +429,7 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 			run.State.NodeStatuses[id] = NodePaused
 		}
 		closeOpenNodes(&run.State)
-		markRunningNodesPaused(run.ID, "已取消")
+		markRunningNodesPaused(run.ID, reasonCancelled)
 	}
 
 	e.persistProgress(run, &run.State)
@@ -443,9 +443,10 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 		// 已暂停不是终态：等你处理 / 等你继续，不结束、不发 done。
 		reason := res.errMsg
 		if reason == "" {
-			reason = "已暂停，等你处理"
+			e.streamRunEnd(run, "运行已暂停 · 已暂停，等你处理")
+		} else {
+			e.streamRunEnd(run, "运行已暂停 · "+pauseReasonMessage(reason))
 		}
-		e.streamRunEnd(run, "运行已暂停 · "+reason)
 		finishPausedRun(run, res.waitReason)
 		return
 	}
@@ -520,7 +521,7 @@ func CancelRun(runID string) error {
 			return setErr
 		}
 		if ok {
-			markRunningNodesPaused(run.ID, "已取消")
+			markRunningNodesPaused(run.ID, reasonCancelled)
 			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -550,7 +551,7 @@ func CancelRun(runID string) error {
 		return err
 	}
 	if ok {
-		markRunningNodesPaused(run.ID, "已取消")
+		markRunningNodesPaused(run.ID, reasonCancelled)
 		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -906,17 +907,17 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 //   - "nudge"：没写卡 / 卡写坏 / 走向没命中 / 等你回答 / 等你确认 → 发催卡提示。
 const resumeReasonNudge = "nudge"
 
-// resumeReasonForPause 按暂停原因（节点 error 列）选续跑提示词，并返回要带进
-// 提示词的细节（交接卡格式不对的具体原因）。
+// resumeReasonForPause 按暂停原因（节点 error 列的代码）选续跑提示词，并返回
+// 要带进提示词的细节（交接卡格式不对的具体原因，中文短句）。
 func resumeReasonForPause(errMsg string) (reason, detail string) {
-	switch {
-	case strings.HasPrefix(errMsg, reasonHandoffParse):
-		return resumeReasonNudge, strings.TrimSpace(strings.TrimPrefix(errMsg, reasonHandoffParse+"："))
-	case errMsg == reasonNoHandoff || errMsg == reasonNoEdge || errMsg == reasonAsked ||
-		errMsg == reasonHandoffConfirm || strings.HasPrefix(errMsg, reasonNoAgent):
+	code, rawDetail := splitReason(errMsg)
+	switch code {
+	case reasonHandoffParse:
+		return resumeReasonNudge, handoffParseDetailText(rawDetail)
+	case reasonNoHandoff, reasonNoEdge, reasonAsked, reasonHandoffConfirm, reasonNoAgent:
 		return resumeReasonNudge, ""
 	default:
-		// 被打断的那几类（已暂停（你点的）/ 超时 / 进程异常退出 / 服务重启打断）
+		// 被打断的那几类（stopped_by_user / timeout / process_exit / restart）
 		// 以及其它未知原因：发续跑短提示词。
 		return "restart", ""
 	}
@@ -1190,7 +1191,7 @@ func submitHandoffPaused(run *Run, nodeID string, n Node, content string, routes
 			if reason == "" {
 				reason = "已暂停，等你处理"
 			}
-			e.streamRunEnd(run, "运行已暂停 · "+reason)
+			e.streamRunEnd(run, "运行已暂停 · "+pauseReasonMessage(reason))
 			finishPausedRun(run, res.waitReason)
 			return ""
 		default:
@@ -1314,7 +1315,7 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {
-		return errRunError(noAgentReason(row.AgentID), nodeID)
+		return errRunError("专家不存在："+row.AgentID, nodeID)
 	}
 	nodeSess := row.SessionID
 	timeoutSec := DefaultTimeoutSec
@@ -1331,8 +1332,8 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 
 	// 催卡提示：上一轮是「格式不对」时带上具体原因。
 	nudge := handoffNudgeText()
-	if strings.HasPrefix(row.Error, reasonHandoffParse) {
-		detail := strings.TrimSpace(strings.TrimPrefix(row.Error, reasonHandoffParse+"："))
+	if code, rawDetail := splitReason(row.Error); code == reasonHandoffParse {
+		detail := handoffParseDetailText(rawDetail)
 		if detail == "" {
 			detail = "上一条回复没有交出可用的交接卡"
 		}
@@ -1373,7 +1374,7 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	case res.CancelReason != "":
 		failReason = reasonStoppedByUser
 	case res.Err != "":
-		failReason = res.Err
+		failReason = reasonFromTurnErr(res.Err)
 	case !res.ReceivedTerminal || res.AbnormalReason != "":
 		failReason = reasonProcessExit
 	}
@@ -1388,7 +1389,7 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 				return nil
 			}
 		case pf != nil:
-			failReason = handoffParseReason(pf.Reason)
+			failReason = handoffParseReason(pf.Code)
 		default:
 			failReason = reasonNoHandoff
 		}

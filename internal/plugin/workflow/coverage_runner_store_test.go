@@ -34,7 +34,7 @@ func TestRunner_AgentNode(t *testing.T) {
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流",
 	})
 	require.Equal(t, NodePaused, out.Status)
-	require.Contains(t, out.Error, "专家不存在")
+	require.Contains(t, out.Error, reasonNoAgent)
 
 	// 专家存在但后端创建失败：整条 agent 路径走通到失败结果。
 	out = e.runAgentNode(context.Background(), nodeStart{
@@ -56,7 +56,7 @@ func TestRunner_AgentNodeCreateSessionFailure(t *testing.T) {
 		ProjectPath: t.TempDir(), WorkflowName: "流",
 	})
 	require.Equal(t, NodePaused, out.Status)
-	require.Contains(t, out.Error, "创建节点会话失败")
+	require.Contains(t, out.Error, reasonSessionCreate)
 }
 
 func TestRunner_AssistantOutputAndMessages(t *testing.T) {

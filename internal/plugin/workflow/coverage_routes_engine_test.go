@@ -359,7 +359,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	job := <-e2.jobs
 	require.True(t, job.finished)
 	require.Equal(t, NodePaused, job.out.Status)
-	require.Contains(t, job.out.Error, "写节点记录失败")
+	require.Contains(t, job.out.Error, reasonRecordFailed)
 
 	// 变量引用不存在的节点：节点直接失败。
 	useFixtureDB(t)

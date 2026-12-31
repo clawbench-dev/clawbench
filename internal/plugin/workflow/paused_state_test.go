@@ -310,8 +310,8 @@ func TestResumeReasonForPause(t *testing.T) {
 		{reasonNoEdge, resumeReasonNudge, ""},
 		{reasonAsked, resumeReasonNudge, ""},
 		{reasonHandoffConfirm, resumeReasonNudge, ""},
-		{reasonNoAgent + "：x（改图或补专家）", resumeReasonNudge, ""},
-		{handoffParseReason("缺少 handoff 内容"), resumeReasonNudge, "缺少 handoff 内容"},
+		{noAgentReason("x"), resumeReasonNudge, ""},
+		{handoffParseReason(handoffParseMissingAttr), resumeReasonNudge, "缺少 handoff 内容（handoff 为空或缺失）"},
 		{"", "restart", ""},
 	} {
 		reason, detail := resumeReasonForPause(tc.errMsg)

@@ -155,6 +155,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { ArrowLeft, ChevronDown, Info } from 'lucide-vue-next'
 import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
 import { runStatusKey, startHandoff, type NodeStatus, type WorkflowRun } from './api'
@@ -241,7 +242,7 @@ function loopText(l: StageLoop): string {
 
 const hint = computed(() => {
   if (viewedStatus.value === 'paused') {
-    const err = (viewedExec.value?.error ?? '').replace(/\s+/g, ' ').trim()
+    const err = pauseReasonText(viewedExec.value?.error, t).text.replace(/\s+/g, ' ').trim()
     return err || t('workflow.run.stageWaitingHint')
   }
   if (currentNowId.value && currentNowId.value !== props.viewed.nodeId) {
@@ -728,6 +729,11 @@ button.wf-stage-chip:hover {
   background: var(--bg-primary);
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+/* 模式 chip 跟左边那行「第 N / M 阶段」等高，别一高一矮。 */
+.wf-stage-mbar :deep(.wf-run-mode-chip) {
+  height: calc(28 * var(--dp));
 }
 
 .wf-stage-mprogress {

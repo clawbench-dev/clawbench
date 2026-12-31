@@ -444,13 +444,13 @@ describe('RunStructure paused row', () => {
   it('shows the pause reason inline and a "go handle" button that opens the node chat', async () => {
     const run = runWith('paused') as any
     run.nodes[0].status = 'paused'
-    run.nodes[0].error = '还没写出交接卡'
+    run.nodes[0].error = 'no_handoff'
     const wrapper = mount(RunStructure, { props: { run } })
     const btn = wrapper.find('[data-action="workflow-go-handle"]')
     expect(btn.exists()).toBe(true)
     expect(btn.text()).toContain('workflow.run.goHandle')
     // 原因不折叠（短文本）。
-    expect(wrapper.find('.wf-structure-row-error').text()).toContain('还没写出交接卡')
+    expect(wrapper.find('.wf-structure-row-error').text()).toContain('no_handoff')
     expect(wrapper.find('.wf-fold-bar').exists()).toBe(false)
     await btn.trigger('click')
     expect(wrapper.emitted('open-node')).toBeTruthy()
@@ -459,7 +459,7 @@ describe('RunStructure paused row', () => {
   it('has no "regenerate handoff card" button any more', () => {
     const run = runWith('paused') as any
     run.nodes[0].status = 'paused'
-    run.nodes[0].error = '交接卡格式不对：不是合法的 JSON'
+    run.nodes[0].error = 'handoff_parse:bad_attribute'
     expect(mount(RunStructure, { props: { run } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
   })
 })

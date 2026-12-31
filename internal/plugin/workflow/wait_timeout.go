@@ -65,8 +65,9 @@ func onWaitTimeout(runID string) {
 	fin := now()
 	// 账本里还停在 running / paused 的节点要一起收尾（已暂停不是终态，留着它
 	// 这条运行永远不是终态）。
+	errCode := reasonWaitTimeout
 	ok, err := setRunStatusIf(runID, []RunStatus{RunPaused}, status,
-		runUpdate{Error: &msg, FinishedAt: &fin, State: stateWithOpenNodesPaused(&run.State)})
+		runUpdate{Error: &errCode, FinishedAt: &fin, State: stateWithOpenNodesPaused(&run.State)})
 	if err != nil {
 		slog.Warn("workflow: wait timeout settle failed", "run", runID, "err", err)
 		return
@@ -75,11 +76,11 @@ func onWaitTimeout(runID string) {
 		// 期间状态已经变了（用户继续了 / 被取消了）：不做收尾。
 		return
 	}
-	markRunningNodesPaused(runID, "等待超时，无人应答")
+	markRunningNodesPaused(runID, reasonWaitTimeout)
 	emitSystem(runProjectPath(run), run.SessionID, msg)
 	emitRunDone(run.SessionID)
 	run.Status = status
-	run.Error = msg
-	settleTaskHook(run, runResult{status: status, errMsg: msg})
+	run.Error = errCode
+	settleTaskHook(run, runResult{status: status, errMsg: errCode})
 	slog.Info("workflow: scheduled run timed out while waiting", "run", runID)
 }

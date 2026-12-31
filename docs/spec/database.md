@@ -280,7 +280,7 @@ UNIQUE：`(message_id)`
 | skipped_nodes | INTEGER | NOT NULL | `0` | 其中跳过的节点数 |
 | current_node | TEXT | NOT NULL | `''` | 当前执行/等待的节点名 |
 | round | INTEGER | NOT NULL | `0` | 循环轮次 |
-| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因，**存原因代码**（`timeout` / `no_handoff` / `handoff_parse:bad_attribute`…，常量在 `internal/plugin/workflow/runner.go` 的 `reason*`），界面按当前语言翻译（`web/src/utils/workflowPauseReason.ts`）；带细节的是「代码:细节」 |
 | started_at | DATETIME | | CURRENT_TIMESTAMP | |
 | finished_at | TEXT | NOT NULL | `''` | 终态时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
@@ -307,7 +307,7 @@ UNIQUE：`(message_id)`
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
 | output | TEXT | NOT NULL | `''` | 节点产出 = **交接卡里的交接内容**（下游 `{{prev}}` / `{{step:id}}` 取它） |
-| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因，**存原因代码**（`timeout` / `no_handoff` / `handoff_parse:bad_attribute`…，常量在 `internal/plugin/workflow/runner.go` 的 `reason*`），界面按当前语言翻译（`web/src/utils/workflowPauseReason.ts`）；带细节的是「代码:细节」 |
 | started_at | DATETIME | NOT NULL | `''` | |
 | finished_at | DATETIME | NOT NULL | `''` | |
 
