@@ -531,9 +531,6 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
 .session-item-workflow-meta[data-tone='ok'] {
   color: var(--color-success, #16a34a);
 }
-.session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #dc2626);
-}
 .session-wf-dot {
   width: 6px;
   height: 6px;

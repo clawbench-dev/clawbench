@@ -562,7 +562,7 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 	state.Verdicts[edge.ID] = true
 	state.EdgeCounts[edge.ID]++
 
-	// 回边（收口环的那条边）：超过 maxLoops → 运行失败。上限只认回边：环里的
+	// 回边（收口环的那条边）：超过 maxLoops → 运行落 paused（等你处理）。上限只认回边：环里的
 	// 前行边也计在 EdgeCounts 里，但用户配在回边上的循环上限不该被前行边的
 	// 默认 3 次抢先撞上。
 	if e.idx.isBackEdge(edge) {

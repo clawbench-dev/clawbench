@@ -5,7 +5,7 @@ import { sortMessages, type ChatMessage } from '@/utils/chatStreamUtils'
  * 工作流运行里「一次节点执行」的一条记录（`workflow_run_nodes` 一行）。
  *
  * **一次执行就是一条会话**：只有「回答提问后续跑」「服务重启后继续」沿用同一条
- * 会话，首次、循环回边、自动失败重试都新开一条。所以点进节点的某一
+ * 会话，首次、循环回边都新开一条。所以点进节点的某一
  * 次执行，看到的就是它自己的对话，不会和别的轮次混在一起。
  */
 export interface NodeExecution {

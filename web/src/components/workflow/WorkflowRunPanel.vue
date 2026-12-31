@@ -401,10 +401,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   background: var(--color-success, #2f9e44);
 }
 
-.wf-run-statusbar[data-tone='bad'] .wf-run-dot {
-  background: var(--color-danger, #d33);
-}
-
 @keyframes wf-pulse {
   50% {
     opacity: 0.35;
@@ -429,10 +425,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-statusbar[data-tone='ok'] .wf-run-status-text {
   color: var(--color-success, #2f9e44);
-}
-
-.wf-run-statusbar[data-tone='bad'] .wf-run-status-text {
-  color: var(--color-danger, #d33);
 }
 
 .wf-run-meta {

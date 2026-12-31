@@ -57,6 +57,3 @@
     color: var(--color-success, #2f9e44);
 }
 
-.wf-status-icon[data-tone='bad'] {
-    color: var(--color-danger, #d33);
-}

@@ -279,8 +279,8 @@ type RunResult struct {
 	Empty bool
 	// Asked is true when this turn emitted a question card (the model used the
 	// ask-question tag and the interactive conversion produced a card). The
-	// workflow engine uses it to move the node into waiting_input instead of
-	// treating the turn as a normal completion.
+	// workflow engine uses it to move the node into paused (等你回答) instead
+	// of treating the turn as a normal completion.
 	Asked bool
 	// ReceivedTerminal is true if a "done" or "error" event was received from
 	// the backend. False indicates the channel closed without a terminal event,
@@ -1140,7 +1140,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 
 	// Ask detection (interactive mode only): a turn that produced an
 	// answerable ask card is waiting for the user's answer. The workflow engine
-	// maps it to waiting_input instead of treating the turn as a completion.
+	// maps it to paused (等你回答) instead of treating the turn as a completion.
 	// A card written by a sub-agent is not the main answer asking the user.
 	if e.cfg.Mode == ModeInteractive {
 		for i := range blocks {

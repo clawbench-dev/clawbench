@@ -682,9 +682,6 @@ button.wf-stage-chip:hover {
 .wf-stage-head[data-tone='ok'] .wf-stage-state {
   color: var(--color-success, #2f9e44);
 }
-.wf-stage-head[data-tone='bad'] .wf-stage-state {
-  color: var(--color-danger, #d33);
-}
 .wf-stage-pulse {
   width: calc(6 * var(--dp));
   height: calc(6 * var(--dp));
@@ -733,10 +730,6 @@ button.wf-stage-chip:hover {
 }
 .wf-stage-hint[data-tone='waiting'] {
   color: var(--color-warning, #e08a00);
-  font-weight: var(--font-weight-medium);
-}
-.wf-stage-hint[data-tone='bad'] {
-  color: var(--color-danger, #d33);
   font-weight: var(--font-weight-medium);
 }
 .wf-stage-hint[data-tone='accent'] {

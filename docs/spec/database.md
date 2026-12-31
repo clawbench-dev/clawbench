@@ -276,7 +276,7 @@ UNIQUE：`(message_id)`
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
 | session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
 | total_nodes | INTEGER | NOT NULL | `0` | 进度分母（快照节点数） |
-| done_nodes | INTEGER | NOT NULL | `0` | 进度分子（成功 + 跳过 + 失败，只增不减） |
+| done_nodes | INTEGER | NOT NULL | `0` | 进度分子（成功 + 跳过，只增不减） |
 | skipped_nodes | INTEGER | NOT NULL | `0` | 其中跳过的节点数 |
 | current_node | TEXT | NOT NULL | `''` | 当前执行/等待的节点名 |
 | round | INTEGER | NOT NULL | `0` | 循环轮次 |

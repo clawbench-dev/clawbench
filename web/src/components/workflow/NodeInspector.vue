@@ -660,10 +660,6 @@ function onAgentChange(v: unknown) {
   color: var(--color-success, #2f9e44);
 }
 
-.wf-inspector-run[data-tone='bad'] {
-  color: var(--color-danger, #d33);
-}
-
 /* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
 .wf-grid-2 {
   display: grid;

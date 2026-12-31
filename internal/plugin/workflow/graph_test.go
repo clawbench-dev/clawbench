@@ -3,6 +3,8 @@ package workflow
 import (
 	"testing"
 
+	"clawbench/internal/db"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -338,6 +340,39 @@ func TestParseGraph_RejectsLegacyWhenKey(t *testing.T) {
 	require.Error(t, err)
 	_, err = parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","clarify":true}],"edges":[]}`))
 	require.Error(t, err)
+}
+
+// 启动迁移（internal/db/workflow_graph_cleanup_migrate.go 的 CleanupWorkflowGraphJSON，
+// 键清单见那里的 retiredWorkflowNodeKeys / 边的 when）洗过的老图必须能通过严格解码：
+// 正向证明「迁移漏键 → 工作流列表 500」这条风险被堵住。两处的键清单要保持一致。
+func TestParseGraph_AcceptsCleanedLegacyGraph(t *testing.T) {
+	legacy := `{"version":1,"nodes":[
+		{"id":"n1","type":"agent","name":"起草","x":1,"y":2,"agentId":"claude","prompt":"写",
+		 "scriptLanguage":"python","script":"x=1","clarify":true,"confirm":true,"confirmBeforeNext":true,
+		 "maxRetries":3,"retryDelaySec":5,"timeoutSec":60},
+		{"id":"n2","type":"agent","name":"定稿","x":1,"y":4,"agentId":"claude","prompt":"改"}
+	],"edges":[
+		{"id":"e1","from":"n1","to":"n2","when":"failure","condition":{"type":"none"},"label":"改"},
+		{"id":"e2","from":"n1","to":"n2","when":"always","condition":{"type":"none"},"default":true}
+	]}`
+
+	// 迁移前：严格解码拒绝。
+	_, err := parseGraph([]byte(legacy))
+	require.Error(t, err)
+
+	cleaned, changed := db.CleanupWorkflowGraphJSON([]byte(legacy))
+	require.True(t, changed)
+	require.NotNil(t, cleaned)
+
+	g, err := parseGraph(cleaned)
+	require.NoError(t, err, "迁移洗过的图必须能严格解码")
+	require.Len(t, g.Nodes, 2)
+	assert.Equal(t, "写", g.Nodes[0].Prompt)
+	assert.Equal(t, 60, g.Nodes[0].TimeoutSec)
+	assert.Equal(t, "改", g.Nodes[1].Prompt)
+	require.Len(t, g.Edges, 2)
+	assert.Equal(t, "改", g.Edges[0].Label)
+	assert.True(t, g.Edges[1].Default)
 }
 
 // 有带条件提示词的出边却没有默认边的节点：检查里给一条「只是提醒」的 hint，

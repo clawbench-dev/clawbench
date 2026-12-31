@@ -193,10 +193,6 @@ function avatarOf(id: string) {
   color: var(--color-success, #2f9e44);
 }
 
-.wf-node-status[data-tone='bad'] {
-  color: var(--color-danger, #d33);
-}
-
 .wf-node-badge {
   flex: none;
 }

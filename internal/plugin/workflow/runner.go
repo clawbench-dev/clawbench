@@ -117,7 +117,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 
 	// 一次执行 = 一条节点会话：只有「回答提问后续跑」「服务重启后继续」这两种
 	// 同一次执行的延续才沿用上一条（st.NodeSessionID 由 decideLaunch 给出）；
-	// 首次、循环回边、自动失败重试都是全新的一次执行，新开一条会话、
+	// 首次、循环回边都是全新的一次执行，新开一条会话、
 	// 重新喂完整任务书。所以每轮循环的上下文互不相干。
 	nodeSess := st.NodeSessionID
 	created := false

@@ -159,7 +159,7 @@ test.describe('Workflow P1 — scheduled task', () => {  test('a workflow task s
         const body = (await resp.json()) as { runs?: Array<{ status: string; trigger: string }> }
         return body.runs?.[0]?.status ?? ''
       }, { timeout: 40000 })
-      .toMatch(/succeeded|failed/)
+      .toMatch(/succeeded|paused/)
 
     // The run is a normal session row, tagged as a workflow.
     await page.goto('/')
