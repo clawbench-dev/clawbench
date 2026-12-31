@@ -2983,7 +2983,7 @@ func HasActiveWorkflowRun(taskID int64) bool {
 	var n int
 	err := store.ReadDB().QueryRow(
 		`SELECT COUNT(*) FROM workflow_runs
-		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input')`,
+		 WHERE trigger_ref = ? AND status IN ('pending','running','paused')`,
 		fmt.Sprintf("%d", taskID),
 	).Scan(&n)
 	if err != nil {
