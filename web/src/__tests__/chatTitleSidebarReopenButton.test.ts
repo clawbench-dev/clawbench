@@ -133,14 +133,17 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-footer')
   })
 
-  it('puts the run-level commands in the shared header command group (both views)', () => {
+  it('puts the run-level commands in the shared header command group (overview only)', () => {
     const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
     expect(header).toContain('data-role="workflow-run-commands"')
-    for (const action of ['workflow-run-pause', 'workflow-run-resume', 'workflow-run-cancel', 'workflow-start-handoff']) {
-      expect(header, action).toContain(`data-action="${action}"`)
+    // 整条运行的命令只在概览视图给；节点视图只留本步的「现在交接」。
+    for (const action of ['workflow-run-pause', 'workflow-run-resume', 'workflow-run-cancel']) {
+      expect(header, action).toMatch(new RegExp(`v-if="isOverview && show\\w+"\\s+type="button"\\s+class="fbtn fbtn-\\w+"\\s+data-action="${action}"`))
     }
-    // 概览视图的头部同样有状态行（原来 WorkflowRunPanel 的那条吸顶状态条挪进头部）。
+    expect(header).toContain('data-action="workflow-start-handoff"')
+    // 概览视图的头部有状态行（原来 WorkflowRunPanel 的那条吸顶状态条挪进头部）；节点视图没有。
     expect(header).toContain('data-role="workflow-statusbar"')
+    expect(header).toMatch(/v-if="isOverview"\s+class="wf-stage-status"/)
     expect(header).toContain('wf-run-breakdown')
     // 概览视图没有返回按钮：返回圆钮只在节点视图（`v-if="!isOverview"`）渲染。
     expect(header).toMatch(/v-if="!isOverview"\s+type="button"\s+class="wf-stage-back"/)

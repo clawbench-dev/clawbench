@@ -88,7 +88,8 @@
         </button>
       </div>
 
-      <!-- 整条运行的命令：两种视图都在这一组里（轻 → 重）。 -->
+      <!-- 命令：节点视图只有「现在交接」（本步的事）；整条运行的
+           继续 / 暂停 / 取消运行只在概览视图给（轻 → 重）。 -->
       <div v-if="hasCommands" class="wf-stage-commands" data-role="workflow-run-commands">
         <button
           v-if="canStartHandoff"
@@ -101,7 +102,7 @@
           @click="onStartHandoff"
         >{{ nodeActionBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
         <button
-          v-if="showResume"
+          v-if="isOverview && showResume"
           type="button"
           class="fbtn fbtn-primary"
           data-action="workflow-run-resume"
@@ -109,7 +110,7 @@
           @click="doResume"
         >{{ t('workflow.run.resume') }}</button>
         <button
-          v-if="showPause"
+          v-if="isOverview && showPause"
           type="button"
           class="fbtn fbtn-warn"
           data-action="workflow-run-pause"
@@ -117,7 +118,7 @@
           @click="doPause"
         >{{ t('workflow.run.pause') }}</button>
         <button
-          v-if="showCancel"
+          v-if="isOverview && showCancel"
           type="button"
           class="fbtn fbtn-danger"
           data-action="workflow-run-cancel"
@@ -127,19 +128,17 @@
       </div>
     </div>
 
-    <!-- 第二行：整条运行的状态（两种视图都有）。 -->
+    <!-- 第二行：整条运行的状态（只有概览视图有——节点视图只讲这一步）。 -->
     <div
+      v-if="isOverview"
       class="wf-stage-status"
-      :class="{ 'is-indented': !isOverview }"
       data-role="workflow-statusbar"
       :data-tone="runStatusTone(run.status)"
     >
       <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
       <span class="wf-run-status-text">{{ statusLabel }}</span>
       <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
-      <span v-if="run.currentNode" class="wf-run-meta">· {{ run.currentNode }}</span>
       <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
-      <span v-if="(run.pausedCount ?? 0) > 0" class="wf-run-meta wf-run-paused-count" data-role="workflow-run-paused-count">· {{ t('workflow.run.pausedCount', { n: run.pausedCount }) }}</span>
     </div>
 
     <div v-if="sheetOpen" class="wf-stage-sheet" data-role="workflow-stage-sheet">
@@ -186,8 +185,10 @@
  *
  *  - 第一行：返回圆钮（只有节点视图有；概览视图没有「返回」可点，直接不渲染）
  *    + 横向阶段条（一列 = 一个阶段，同列并排的就是并行跑的节点）
- *    + 整条运行的命令组（现在交接 / 继续 / 暂停 / 取消运行）。
- *  - 第二行：整条运行的状态（状态点 + 状态 + 轮次 + 当前节点 + 进度明细）。
+ *    + 命令组：节点视图只有「现在交接」（本步的事）；整条运行的
+ *    继续 / 暂停 / 取消运行只在概览视图给。
+ *  - 第二行（只有概览视图）：整条运行的状态（状态点 + 状态 + 轮次 + 进度明细）。
+ *    节点视图只讲这一步，不显示整条运行的账。
  *  - 最后一行：提示横幅（暂停原因 / 正在看别的节点 / 待开始提示），有才出现。
  *
  * 高亮哪一格：节点视图 = 正在看的那一步；概览视图 = 引擎现在停的那一步
@@ -365,7 +366,7 @@ const hint = computed(() => {
   if (isOverview.value) return overviewHint.value
   if (viewedStatus.value === 'paused') {
     const err = pauseReasonText(viewedExec.value?.error, t).text.replace(/\s+/g, ' ').trim()
-    return err || t('workflow.run.stageWaitingHint')
+    return err ? t('workflow.run.stageStoppedHint', { reason: err }) : t('workflow.run.stageWaitingHint')
   }
   if (currentNowId.value && currentNowId.value !== viewedNode.value.nodeId) {
     return t('workflow.run.stageViewingOther', { node: currentNowName.value })
@@ -384,7 +385,7 @@ const showResume = computed(() => props.run.status === 'paused')
 const showCancel = computed(() => !isTerminalStatus(props.run.status))
 /** 节点视图、正在看的那一步已暂停且运行没在跑：给「现在交接」。 */
 const canStartHandoff = computed(
-  () => viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
+  () => !isOverview.value && viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
 )
 const hasCommands = computed(
   () => showPause.value || showResume.value || showCancel.value || canStartHandoff.value,
@@ -760,11 +761,6 @@ button.wf-stage-chip:hover {
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
   min-width: 0;
-}
-
-/* 节点视图里返回圆钮 + 间距之后才是阶段条，状态行跟着缩进对齐。 */
-.wf-stage-status.is-indented {
-  padding-left: calc(34 * var(--dp));
 }
 
 .wf-run-dot {

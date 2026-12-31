@@ -364,25 +364,26 @@ func validateEdgeConditions(idx *graphIndex) []Issue {
 // graphHints 返回「只是提醒、不拦人」的检查项（Issue.Kind = IssueKindHint）。
 //
 // 只由 GET /api/workflows/{id}/check 返回：不进 validateGraph（保存不拦）、
-// 不进 checkGraphConfig（运行不拦）。目前只有一条：有带条件提示词的出边却没有
-// 默认边的节点——模型没命中走向时流程会停下来等你（paused）。
+// 不进 checkGraphConfig（运行不拦）。目前只有一条：有带条件提示词的出边、却
+// 没有任何兜底边（默认边 / 无条件边）的节点——模型一个走向都没命中时，这一步
+// 会停下来等你（无人值守下会先自动催它重选，催到上限仍没命中才停）。
 func graphHints(g Graph) []Issue {
 	idx := newNodeIndex(g)
 	var issues []Issue
 	for _, src := range idx.nodeID {
-		hasPrompt, hasDefault := false, false
+		hasPrompt, hasFallback := false, false
 		for _, e := range idx.out[src] {
 			if e.Condition.Type == ConditionPrompt {
 				hasPrompt = true
 			}
-			if e.Default {
-				hasDefault = true
+			if e.Default || e.Condition.Type == ConditionNone || e.Condition.Type == "" {
+				hasFallback = true
 			}
 		}
-		if hasPrompt && !hasDefault {
+		if hasPrompt && !hasFallback {
 			issues = append(issues, Issue{
 				NodeID:  src,
-				Message: fmt.Sprintf("节点「%s」有条件边但没有默认边：模型没命中任何走向时流程会停下来等你", nodeDisplayName(idx, src)),
+				Message: fmt.Sprintf("节点「%s」有条件边但没有默认边：模型没命中任何走向时流程会停下来等你（建议加一条默认边兜底）", nodeDisplayName(idx, src)),
 				Kind:    IssueKindHint,
 			})
 		}

@@ -324,7 +324,12 @@ function isBackEdge(e: WorkflowEdge): boolean {
   return computeIsBackEdge(g, e)
 }
 
-const issueCount = computed(() => issues.value.length)
+/**
+ * 只算「会拦运行」的问题（structure / config）。hint 只是提醒，不算进去：
+ * 有 hint 时「运行」仍可点，检查面板里单独用提醒样式列出。
+ */
+const blockingIssues = computed(() => issues.value.filter((it) => (it.kind || 'structure') !== 'hint'))
+const issueCount = computed(() => blockingIssues.value.length)
 
 /** Agent ids the current graph uses (dedupe, node order) — the header stack. */
 const graphAgentIds = computed(() => {
@@ -336,12 +341,12 @@ const graphAgentIds = computed(() => {
 })
 
 const canRun = computed(() => {
-  if (issues.value.length === 0) return true
+  if (blockingIssues.value.length === 0) return true
   // Structure errors block a run outright; configuration gaps do too (spec 8.7).
   return false
 })
 /** Only a blocked run gets a title; a healthy one shows none (an "0 issue(s)" hint is noise). */
-const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.canvas.fixFirst', { n: issues.value.length })))
+const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.canvas.fixFirst', { n: blockingIssues.value.length })))
 
 /** 把图里的流程级配置搬到画布状态（加载 / 撤销 / 快照页共用一处）。 */
 function applyGraphSettings(g: WorkflowGraph | undefined) {

@@ -16,7 +16,7 @@ export interface WorkflowRunNodeBrief {
   nodeName: string
   status: string
   agentId: string
-  /** 节点暂停的原因（已暂停（你点的）/ 还没写出交接卡 / 超时…）。 */
+  /** 节点暂停的原因（用户手动暂停/ 未写出交接卡 / 超时…）。 */
   error?: string
   sessionId?: string
 }

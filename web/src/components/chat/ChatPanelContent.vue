@@ -3731,7 +3731,7 @@ function onComposerSend(text) {
 function handleComposerCancel() {
   const node = nodeViewActive.value ? workflowNode.value : null
   if (node?.sessionId) {
-    // 单节点暂停：中断这条节点会话当前轮，引擎把它记成「已暂停（你点的）」；
+    // 单节点暂停：中断这条节点会话当前轮，引擎把它记成「用户手动暂停」；
     // 别的节点 / 分支不受影响（整条运行暂停走状态条上的「暂停」）。
     const run = workflowRun.value
     if (run) {

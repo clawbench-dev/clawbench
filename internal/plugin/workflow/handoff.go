@@ -40,8 +40,13 @@ type routePrompt struct {
 }
 
 // routeSpec 是注入给模型的条件边素材：条件提示词（每条出边一条）。
+//
+// fallback 表示这个节点有一条兜底出边（默认边，或无条件边）——有兜底时模型
+// 一个条件都不命中也能走下去；没有兜底时 routes 必须至少写一条，否则这一步
+// 会落「已暂停 · 交出的走向未命中任何连线」。
 type routeSpec struct {
-	prompts []routePrompt
+	prompts  []routePrompt
+	fallback bool
 }
 
 // routeLabels 收集节点出边上的全部条件边（按出边顺序）。
@@ -54,6 +59,9 @@ func (e *engine) routeLabels(nodeID string) routeSpec {
 func routeLabelsFor(idx *graphIndex, nodeID string) routeSpec {
 	var spec routeSpec
 	for _, edge := range idx.out[nodeID] {
+		if edge.Default || edge.Condition.Type != ConditionPrompt {
+			spec.fallback = true
+		}
 		if edge.Condition.Type != ConditionPrompt {
 			continue
 		}
@@ -98,9 +106,16 @@ func hasRouteTable(text string) bool {
 }
 
 // routeTable 是条件边 id → 白话条件的对照表（教模型把命中的边 id 写进 routes）。
+//
+// 没有兜底边（没有默认边 / 无条件边）时不能说「都不满足就不写」：那样模型
+// 空着写，这一步必落「走向未命中」的暂停。必须明说至少挑一条最接近的。
 func routeTable(spec routeSpec) string {
 	var b strings.Builder
-	b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；都不满足就不写）：")
+	if spec.fallback {
+		b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；都不满足就不写）：")
+	} else {
+		b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；本节点没有默认边，routes 不能空着——必须至少挑一条最接近的写上）：")
+	}
 	for _, p := range spec.prompts {
 		b.WriteString("\n- " + p.edgeID + "：" + p.condition)
 	}
@@ -114,8 +129,12 @@ func routeTable(spec routeSpec) string {
 // 到的就只有梗概。要交接时正文尽量简短（只是给人看的旁白）；想跟用户聊天、
 // 澄清时不用写卡，把话写在正文里让用户看懂就行。
 func handoffInstruction(spec routeSpec) string {
+	routeHint := "可多个；都不满足时可以不写"
+	if !spec.fallback && len(spec.prompts) > 0 {
+		routeHint = "可多个；本节点没有默认边，至少要写一条最接近的"
+	}
 	var b strings.Builder
-	b.WriteString("完成这一步后，在回复末尾写一张 handoff 交接卡（cb-card 块）：handoff 是交给下一步的内容（Markdown），routes 是命中的出边 id（可多个；没有就省略）。")
+	b.WriteString("完成这一步后，在回复末尾写一张 handoff 交接卡（cb-card 块）：handoff 是交给下一步的内容（Markdown），routes 是命中的出边 id（" + routeHint + "）。")
 	b.WriteString("\n- 下一步唯一能看到的，就是这张卡里 handoff 写的内容（以及写进 routes 的走向）——它看不到你的回复正文。凡是要交给下一步的东西（成品、原文、数据、清单），必须**完整**写进 handoff，不要只写摘要、大纲或「详见上文」。")
 	b.WriteString("\n- 要交接时，正文尽量简短（正文只是给人看的旁白）；想跟用户聊天、提问或澄清时不用写交接卡，把话写在正文里让用户看懂就行，用户会直接回复你。")
 	if ex := handoffExample(); ex != "" {
@@ -142,6 +161,20 @@ func handoffNudgeText() string {
 		"注意下一步只能看到 handoff 里的内容、看不到你的回复正文，要交给它的东西必须完整写进 handoff。"
 	if ex := handoffExample(); ex != "" {
 		text += "\n" + ex
+	}
+	return text
+}
+
+// handoffRouteNudgeText 是无人值守下交出了交接卡、但 routes 一条都没命中
+// （节点又没有默认边）时催它重新选一条走向的那句。
+func handoffRouteNudgeText(spec routeSpec) string {
+	text := "你交出的交接卡里 routes 没有命中本节点的任何出边（本节点没有默认边，走向不能空着）：请重新输出一张 handoff 交接卡，把最接近的一条（或多条）出边 id 写进 routes。" +
+		"只基于已有结果改这张卡，不要重复执行已经做过的步骤。"
+	if ex := handoffExample(); ex != "" {
+		text += "\n" + ex
+	}
+	if len(spec.prompts) > 0 {
+		text += "\n\n" + routeTable(spec)
 	}
 	return text
 }

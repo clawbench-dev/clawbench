@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流运行：顶部信息瘦身（概览讲整条运行，节点只讲这一步）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --bg-hover: #f1f2f5;
+    --border: #e4e6eb;
+    --border-strong: #c9cdd4;
+    --text: #1f2329;
+    --text-muted: #8a9099;
+    --accent: #458588;
+    --accent-soft: rgba(69, 133, 136, 0.12);
+    --ok: #2f9e44;
+    --ok-soft: rgba(47, 158, 68, 0.1);
+    --warn: #e08a00;
+    --warn-soft: rgba(224, 138, 0, 0.12);
+    --danger: #d33;
+    --danger-soft: rgba(221, 51, 51, 0.1);
+    --radius: 10px;
+    font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d2021;
+      --bg-soft: #282828;
+      --bg-hover: #32302f;
+      --border: #3c3836;
+      --border-strong: #504945;
+      --text: #ebdbb2;
+      --text-muted: #a89984;
+      --accent: #83a598;
+      --accent-soft: rgba(131, 165, 152, 0.18);
+      --ok: #b8bb26;
+      --ok-soft: rgba(184, 187, 38, 0.14);
+      --warn: #fabd2f;
+      --warn-soft: rgba(250, 189, 47, 0.16);
+      --danger: #fb4934;
+      --danger-soft: rgba(251, 73, 52, 0.16);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 56px;
+    background: var(--bg-soft); color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+  .board {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; margin-bottom: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .board-title {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
+  }
+  .board-title b { font-size: 14px; }
+  .board-title span { color: var(--text-muted); font-size: 12.5px; }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 500; border-radius: 999px;
+    padding: 1px 8px; background: var(--bg-soft); color: var(--text-muted); border: 1px solid var(--border);
+  }
+  .tag.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+  .tag.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+  .tag.accent { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  /* ── 头部通用 ── */
+  .head { display: flex; flex-direction: column; gap: 8px; padding: 10px 18px 12px; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .head-nav { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .back-btn {
+    flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text-muted); display: grid; place-items: center; font-size: 12px; cursor: pointer;
+  }
+  .stepper { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  .stepper::-webkit-scrollbar { display: none; }
+  .col { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 2px; }
+  .col + .col::before { content: ''; width: 14px; height: 1px; margin-right: 2px; background: var(--border-strong); flex: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid transparent; background: transparent; color: var(--text-muted);
+    font-size: 12.5px; white-space: nowrap; cursor: pointer;
+  }
+  .chip:hover { background: var(--bg-hover); }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+  .chip[data-status="succeeded"] { color: var(--text); }
+  .chip[data-status="succeeded"] .dot { background: var(--ok); }
+  .chip[data-status="running"], .chip[data-status="paused"] {
+    color: var(--warn); font-weight: 500; background: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  }
+  .chip[data-status="running"] .dot, .chip[data-status="paused"] .dot { background: var(--warn); }
+  .chip[data-status="pending"] { opacity: .55; }
+  .chip[data-status="pending"] .dot { background: transparent; border: 1px solid var(--border-strong); }
+  .chip.is-viewed { outline: 1.5px solid var(--accent); }
+  .chip .round {
+    font-size: 10.5px; font-weight: normal; padding: 0 6px; line-height: 14px;
+    border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-muted);
+  }
+  .loop { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; padding: 0 8px; flex: none; }
+  .loop .arr { color: var(--accent); }
+
+  .head-actions { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 24px; padding: 0 12px;
+    border-radius: 12px; border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+    background: var(--bg-soft); color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .fbtn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .fbtn.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .fbtn.danger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+  .fbtn.ghost { border-color: var(--border-strong); background: var(--bg); color: var(--text-muted); }
+
+  /* 第二行：运行状态 */
+  .head-status {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+    font-size: 12px; color: var(--text-muted); min-width: 0;
+  }
+  .head-status .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .head-status .st { font-weight: 500; color: var(--text); }
+  .head-status[data-tone="running"] .sdot { background: var(--warn); }
+  .head-status[data-tone="running"] .st { color: var(--warn); }
+  .head-status[data-tone="waiting"] .sdot { background: var(--warn); }
+  .head-status[data-tone="waiting"] .st { color: var(--warn); }
+  .head-status[data-tone="ok"] .sdot { background: var(--ok); }
+  .head-status[data-tone="ok"] .st { color: var(--ok); }
+
+  .head-hint {
+    display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 6px;
+    background: var(--bg-soft); color: var(--text-muted); font-size: 12px; line-height: 1.5;
+  }
+  .head-hint.waiting { background: var(--warn-soft); color: var(--text); }
+  .head-hint .ico { flex: none; margin-top: 1px; }
+  .head-hint.waiting .ico { color: var(--warn); }
+  .head-hint .txt { flex: 1; min-width: 0; }
+
+  /* ── 窄栏（手机） ── */
+  .narrow { max-width: 420px; margin: 0 auto; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .mbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; }
+  .mprog {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 12.5px;
+  }
+  .mprog .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
+  .mprog .lbl { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .mprog .sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--warn); font-weight: 500; }
+  .mbar-actions { display: inline-flex; gap: 6px; flex: none; }
+  .mstatus { padding: 6px 12px 0; font-size: 11.5px; color: var(--text-muted); display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .mstatus .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .mstatus .st { color: var(--text); font-weight: 500; }
+  .mhint { margin: 8px 12px 0; }
+  .body { padding: 12px 12px 0; font-size: 12.5px; color: var(--text-muted); }
+  .composer { border-top: 1px solid var(--border); margin-top: 12px; padding: 10px 12px; }
+  .composer .box {
+    display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong);
+    border-radius: 12px; padding: 6px 8px 6px 12px; color: var(--text-muted); font-size: 12.5px;
+  }
+  .composer .send { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 13px; }
+
+  /* ── 对照 ── */
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 14px 16px 18px; }
+  .compare h4 { margin: 0 0 8px; font-size: 12.5px; color: var(--text-muted); font-weight: 500; }
+  @media (max-width: 760px) { .compare { grid-template-columns: 1fr; } }
+
+  .classify { padding: 0 16px 16px; }
+  .classify table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .classify th, .classify td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .classify th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+  .classify td:first-child { white-space: nowrap; }
+  .strike { text-decoration: line-through; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>工作流运行：顶部信息瘦身</h1>
+  <p class="sub">示意原型 · 一句话规则：<b>概览讲「整条运行」，节点页只讲「这一步」</b>。整条运行的进度明细、轮次、状态词只在概览出现；节点页头部只剩「我在哪 · 这一步什么状态 · 这一步能做什么」。</p>
+
+  <!-- ── 1. 节点页 · 窄屏（截图那个状态）：改前 / 改后 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>① 节点页 · 窄屏（正在看「同步清理」，这一步已暂停）</b>
+      <span>改前头部占 5 层、内容还没开始就到屏幕三分之一；改后只剩 2 层（原因文案也统一成书面语）</span>
+      <span class="tag warn">节点页</span>
+    </div>
+    <div class="compare">
+      <div>
+        <h4>改前（现在）</h4>
+        <div class="narrow">
+          <div class="mbar">
+            <button class="back-btn">←</button>
+            <button class="mprog"><span class="dot"></span><span class="lbl">第 5 / 8 阶段</span><span class="sub">同步清理 · 并行 2 个</span><span style="color:var(--text-muted)">▾</span></button>
+          </div>
+          <div class="mbar" style="padding-top:8px"><button class="fbtn ghost">现在交接</button></div>
+          <div class="mstatus"><span class="sdot"></span><span class="st">已暂停</span><span>· 第 2 轮</span><span>· 同步清理</span></div>
+          <div class="mstatus" style="padding-top:2px"><span>· 成功 5</span><span>· 跳过 0</span><span>· 已暂停 1</span><span>· 待执行 3</span><span>· 1 个已暂停</span></div>
+          <div class="mhint head-hint waiting"><span class="ico">ⓘ</span><span class="txt">已暂停（你点的）</span></div>
+          <div class="body">（这一步的对话在这里）</div>
+          <div class="composer"><div class="box"><span>和这一步的专家说点什么…</span><span class="send">↑</span></div></div>
+        </div>
+      </div>
+      <div>
+        <h4>改后</h4>
+        <div class="narrow">
+          <div class="mbar">
+            <button class="back-btn">←</button>
+            <button class="mprog"><span class="dot"></span><span class="lbl">第 5 / 8 阶段</span><span class="sub">同步清理</span><span style="color:var(--text-muted)">▾</span></button>
+            <div class="mbar-actions">
+              <button class="fbtn ghost">现在交接</button>
+            </div>
+          </div>
+          <div class="mhint head-hint waiting"><span class="ico">ⓘ</span><span class="txt">这一步已暂停：用户手动暂停。在下方输入框回复，或点「现在交接」</span></div>
+          <div class="body">（这一步的对话在这里）</div>
+          <div class="composer"><div class="box"><span>和这一步的专家说点什么…</span><span class="send">↑</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 2. 节点页 · 宽屏 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>② 节点页 · 宽屏（同上状态）</b>
+      <span>阶段条 + 本步状态在格子上；只有本步的「现在交接」一颗，整条运行的命令不放</span>
+      <span class="tag accent">节点页</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <button class="back-btn" title="返回全景">←</button>
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>改写</span></div>
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>同步清理</span></div>
+          <div class="col"><span class="chip is-viewed" data-status="paused"><span class="dot"></span>同步清理</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>发布</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn ghost">现在交接</button>
+        </div>
+      </div>
+      <div class="head-hint waiting">
+        <span class="ico">ⓘ</span>
+        <span class="txt">这一步已暂停：用户手动暂停。在下方输入框回复，或点「现在交接」</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 3. 概览页 · 运行中 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>③ 概览页 · 运行中</b>
+      <span>整条运行的状态 + 进度明细只在这里；命令仍是一排按钮</span>
+      <span class="tag">概览页</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip is-viewed" data-status="running"><span class="dot"></span>改写</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>发布</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn warn">暂停</button>
+          <button class="fbtn danger">取消运行</button>
+        </div>
+      </div>
+      <div class="head-status" data-tone="running">
+        <span class="sdot"></span><span class="st">运行中</span>
+        <span>· 第 2 轮</span>
+        <span>· 成功 2 · 跳过 0 · 已暂停 0 · 待执行 1</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 4. 概览页 · 已暂停 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>④ 概览页 · 已暂停（等你处理）</b>
+      <span>提示横幅不再复述状态词，只说「哪一步 · 为什么 · 怎么办」</span>
+      <span class="tag warn">概览页</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip is-viewed" data-status="paused"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>改写</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn primary">继续</button>
+          <button class="fbtn danger">取消运行</button>
+        </div>
+      </div>
+      <div class="head-status" data-tone="waiting">
+        <span class="sdot"></span><span class="st">已暂停</span>
+        <span>· 第 1 轮</span>
+        <span>· 成功 1 · 跳过 0 · 已暂停 1 · 待执行 1</span>
+      </div>
+      <div class="head-hint waiting">
+        <span class="ico">ⓘ</span>
+        <span class="txt">需要处理：评审：超时。点阶段条那一格进去处理，或点「继续」</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 5. 信息归属表 ── -->
+  <section class="board">
+    <div class="board-title"><b>⑤ 每条信息归谁</b><span>「节点页不要的」不是删掉，是挪回概览</span></div>
+    <div class="classify">
+      <table>
+        <thead><tr><th>信息</th><th>概览页</th><th>节点页</th><th>理由</th></tr></thead>
+        <tbody>
+          <tr><td>阶段条</td><td>完整横条</td><td>窄屏收成一颗胶囊 / 宽屏横条</td><td>两边都要用来跳步</td></tr>
+          <tr><td>整条运行的状态词 + 状态点</td><td>✓</td><td class="strike">不要</td><td>节点页有本步状态就够；整条运行的状态在概览</td></tr>
+          <tr><td>第 N 轮</td><td>✓</td><td class="strike">不要</td><td>轮次是整条运行/环路的属性，格子上已有「第 N 轮」</td></tr>
+          <tr><td>当前节点名</td><td class="strike">不要</td><td class="strike">不要</td><td>阶段条高亮的就是它 / 节点页标题就是它</td></tr>
+          <tr><td>进度明细 成功·跳过·已暂停·待执行</td><td>✓</td><td class="strike">不要</td><td>概览才看整条运行的账</td></tr>
+          <tr><td>「N 个已暂停」</td><td class="strike">不要</td><td class="strike">不要</td><td>和明细里的「已暂停 N」重复</td></tr>
+          <tr><td>本步状态（已暂停/执行中）</td><td>—</td><td>阶段条那一格上</td><td>格子本身就是状态（橙色 + 呼吸）</td></tr>
+          <tr><td>提示横幅</td><td>暂停原因 + 去哪处理</td><td>本步暂停原因 + 回复或交接</td><td>只说「下一步怎么办」</td></tr>
+          <tr><td>现在交接</td><td>—</td><td>✓ 一颗</td><td>只对本步有效</td></tr>
+          <tr><td>继续 / 暂停 / 取消运行</td><td>✓ 一排按钮</td><td>不放</td><td>整条运行的命令只在概览下；节点页只有本步的「现在交接」（本步的终止仍在输入框停止钮）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

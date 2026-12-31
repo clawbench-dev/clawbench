@@ -169,6 +169,46 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/取消运行）。
+  it('keeps the node view to this step only: no run status line, no run-level commands', () => {
+    const w = mountHeader(makeRun())
+    expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    // 这一步暂停了才有「现在交接」，那是本步的事。
+    const paused = mountHeader(
+      makeRun({ status: 'paused' }),
+      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
+    )
+    expect(paused.find('[data-action="workflow-start-handoff"]').exists()).toBe(true)
+    expect(paused.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    paused.unmount()
+    w.unmount()
+  })
+
+  // 概览视图的状态行只留状态 + 轮次 + 进度明细：「当前节点」和「N 个已暂停」都不再重复。
+  it('drops the duplicated current node and paused count from the overview status line', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: { run: makeRun({ status: 'paused', pausedCount: 2, currentNode: '评审·论据' }), viewed: null },
+    })
+    const bar = w.find('[data-role="workflow-statusbar"]')
+    expect(bar.exists()).toBe(true)
+    expect(bar.text()).not.toContain('评审·论据')
+    expect(w.find('[data-role="workflow-run-paused-count"]').exists()).toBe(false)
+    expect(w.find('.wf-run-breakdown').exists()).toBe(true)
+    w.unmount()
+  })
+
+  // 节点视图已暂停且有原因：横幅写「这一步已暂停：原因。在下方输入框回复，或点「现在交接」」。
+  it('puts the pause reason into the node-view banner', () => {
+    const run = makeRun({ status: 'paused' })
+    run.nodes![2].error = 'stopped_by_user'
+    const w = mountHeader(run, { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(w.find('[data-role="workflow-stage-hint"]').text())
+      .toBe('workflow.run.stageStoppedHint:{"reason":"workflow.pauseReason.stopped_by_user:{}"}')
+    w.unmount()
+  })
 
   // ── 概览视图（viewed 为空）：同一个头部，概览页没有返回按钮 ──
   it('renders the overview header without a back button and highlights the node the engine is on', () => {

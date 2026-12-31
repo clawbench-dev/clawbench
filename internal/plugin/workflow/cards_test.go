@@ -2,10 +2,13 @@ package workflow
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/cardkit"
 	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
@@ -768,3 +771,176 @@ func TestSubmitHandoff_NoEdgeMatchPausesWithReason(t *testing.T) {
 	require.Equal(t, reasonNoEdge, row.Error)
 	require.NotEqual(t, NodeSucceeded, run.State.NodeStatuses["b"], "下游不启动")
 }
+
+// 没有默认边的节点：出边对照表不能说「都不满足就不写」——那会让模型空着写，
+// 这一步必落「走向未命中」的暂停。必须明说 routes 不能空着。
+func TestRouteTable_TellsModelToPickOneWhenNoFallback(t *testing.T) {
+	withDefault := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}, fallback: true}
+	require.Contains(t, routeTable(withDefault), "都不满足就不写")
+
+	noFallback := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}}
+	require.NotContains(t, routeTable(noFallback), "都不满足就不写")
+	require.Contains(t, routeTable(noFallback), "没有默认边")
+	require.Contains(t, routeTable(noFallback), "不能空着")
+
+	// 交接卡说明里的 routes 那句也跟着变。
+	require.Contains(t, handoffInstruction(noFallback), "至少要写一条最接近的")
+	require.Contains(t, handoffInstruction(withDefault), "都不满足时可以不写")
+	require.NotContains(t, handoffInstruction(routeSpec{}), "至少要写一条")
+}
+
+// routeLabelsFor 要认得「有兜底边」：默认边或无条件边都算。
+func TestRouteLabels_MarksFallbackEdge(t *testing.T) {
+	noFallback := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
+	noFallback.Edges = []Edge{{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}}}
+	require.False(t, routeLabelsFor(newNodeIndex(noFallback.normalized()), "a").fallback)
+
+	withDefault := noFallback
+	withDefault.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "ed", From: "a", To: "b", Default: true},
+	}
+	require.True(t, routeLabelsFor(newNodeIndex(withDefault.normalized()), "a").fallback)
+
+	withPlain := noFallback
+	withPlain.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e2", From: "a", To: "b"},
+	}
+	require.True(t, routeLabelsFor(newNodeIndex(withPlain.normalized()), "a").fallback)
+}
+
+// routeMissNudgeBackend：第一次交出一张没写 routes 的交接卡（走向一条都没命中），
+// 第二次才写对；用来验证无人值守下的「走向未命中 → 自动催它重选」。
+// 计数放在包级：注册表每次取后端都是新实例，实例字段记不住轮次。
+var routeMissNudgeCalls int32
+
+type routeMissNudgeBackend struct{}
+
+func (b *routeMissNudgeBackend) Name() string { return routeMissNudgeBackendName }
+
+func (b *routeMissNudgeBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	n := atomic.AddInt32(&routeMissNudgeCalls, 1)
+	reply := "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\"}}\n```"
+	if n > 1 {
+		reply = "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\",\"routes\":[\"e_pass\"]}}\n```"
+	}
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: reply}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+const routeMissNudgeBackendName = "wf-route-miss-nudge-backend"
+
+var registerRouteMissNudgeBackend = sync.OnceFunc(func() {
+	ai.RegisterBackend(routeMissNudgeBackendName, func() ai.AIBackend { return &routeMissNudgeBackend{} })
+})
+
+// 无人值守下交出了交接卡、但 routes 一条都没命中（又没有默认边）：不直接落
+// 「走向未命中」的暂停，而是在同一节点会话里催它重选一条，选出后正常往下走。
+func TestHandoff_UnattendedRouteMissNudgesAndRetries(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerRouteMissNudgeBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-rm", Name: "走向没命中", Backend: routeMissNudgeBackendName})
+	project := newProjectDir(t)
+
+	oldNodeUser := streamHooks.nodeUser
+	var nodeUserMsgs []string
+	streamHooks.nodeUser = func(_, _, _, text string) int64 {
+		nodeUserMsgs = append(nodeUserMsgs, text)
+		return 0
+	}
+	t.Cleanup(func() { streamHooks.nodeUser = oldNodeUser })
+
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("a"), node("b"), node("c")},
+		Edges: []Edge{
+			{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
+		},
+	}.normalized()
+	g.Nodes[0].AgentID = "ag-rm"
+	g.Nodes[0].Prompt = "做一步"
+	run := &Run{ID: "r_rm_nudge", WorkflowID: "wf", WorkflowName: "走向催选", Snapshot: g, Status: RunRunning, SessionID: "sess_rm_nudge"}
+	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_rm_nudge")
+
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: g.Nodes[0], TimeoutSec: 60,
+		ProjectPath: project, RunSessionID: "sess_rm_nudge", WorkflowName: "走向催选", Unattended: true,
+	})
+	require.Equal(t, NodeSucceeded, out.Status)
+	require.NotNil(t, out.Handoff)
+	require.Equal(t, []string{"e_pass"}, out.Handoff.Routes)
+	require.Len(t, nodeUserMsgs, 1, "催它重选一次")
+	require.Contains(t, nodeUserMsgs[0], "routes 没有命中本节点的任何出边")
+	require.Contains(t, nodeUserMsgs[0], "e_pass：通过时")
+	require.Contains(t, nodeUserMsgs[0], "e_fix：需要修改时")
+}
+
+// 走向一直没命中、催到上限：交回最后那张卡（引擎按「走向未命中」落暂停），
+// 会话里留一条系统说明，不无限催下去。
+func TestHandoff_UnattendedRouteMissGivesUpAtCap(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerNoRouteHandoffBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-nr", Name: "走向总没命中", Backend: noRouteHandoffBackendName})
+	project := newProjectDir(t)
+
+	oldNodeUser := streamHooks.nodeUser
+	var nudgeCount int
+	streamHooks.nodeUser = func(_, _, _, _ string) int64 {
+		nudgeCount++
+		return 0
+	}
+	t.Cleanup(func() { streamHooks.nodeUser = oldNodeUser })
+
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("a"), node("b"), node("c")},
+		Edges: []Edge{
+			{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
+		},
+	}.normalized()
+	g.Nodes[0].AgentID = "ag-nr"
+	g.Nodes[0].Prompt = "做一步"
+	run := &Run{ID: "r_nr_cap", WorkflowID: "wf", WorkflowName: "走向催到上限", Snapshot: g, Status: RunRunning, SessionID: "sess_nr_cap"}
+	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_nr_cap")
+
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: g.Nodes[0], TimeoutSec: 60,
+		ProjectPath: project, RunSessionID: "sess_nr_cap", WorkflowName: "走向催到上限", Unattended: true,
+	})
+	require.Equal(t, NodeSucceeded, out.Status, "交回最后那张卡，由引擎按走向未命中落暂停")
+	require.NotNil(t, out.Handoff)
+	require.Equal(t, maxHandoffNudges, nudgeCount)
+}
+
+// noRouteHandoffBackend 是「永远交出一张不写 routes 的交接卡」的假后端。
+type noRouteHandoffBackend struct{}
+
+func (b *noRouteHandoffBackend) Name() string { return noRouteHandoffBackendName }
+
+func (b *noRouteHandoffBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\"}}\n```"}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+const noRouteHandoffBackendName = "wf-no-route-handoff-backend"
+
+var registerNoRouteHandoffBackend = sync.OnceFunc(func() {
+	ai.RegisterBackend(noRouteHandoffBackendName, func() ai.AIBackend { return &noRouteHandoffBackend{} })
+})

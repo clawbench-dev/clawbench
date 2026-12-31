@@ -314,8 +314,9 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     const hint = wrapper.find('[data-role="workflow-stage-hint"]')
     expect(hint.exists()).toBe(true)
-    expect(hint.text()).toContain('已暂停 · 等你处理：起草：还没写出交接卡')
-    expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(true)
+    expect(hint.text()).toContain('需要处理：起草：未写出交接卡')
+    // 「N 个已暂停」跟明细里的「已暂停 N」重复，状态行不再单列。
+    expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -336,7 +337,7 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
     const hint = wrapper.find('[data-role="workflow-stage-hint"]')
-    expect(hint.text()).not.toContain('等你处理')
+    expect(hint.text()).not.toContain('需要处理')
     expect(wrapper.vm.waitingAnswerTarget()).toBeNull()
     wrapper.unmount()
   })

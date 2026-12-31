@@ -27,16 +27,18 @@ describe('workflow pause reason', () => {
   it('translates reason codes in the current language', () => {
     expect(pauseReasonText('timeout', tzh).text).toBe('超时')
     expect(pauseReasonText('timeout', ten).text).toBe('Timed out')
-    expect(pauseReasonText('no_handoff', tzh).text).toBe('还没写出交接卡')
-    expect(pauseReasonText('no_handoff', ten).text).toBe('No handoff card written yet')
+    expect(pauseReasonText('no_handoff', tzh).text).toBe('未写出交接卡')
+    expect(pauseReasonText('no_handoff', ten).text).toBe('No handoff card written')
+    expect(pauseReasonText('stopped_by_user', tzh).text).toBe('用户手动暂停')
+    expect(pauseReasonText('stopped_by_user', ten).text).toBe('Paused manually by the user')
   })
 
   it('renders the detail of a code with a colon', () => {
     expect(pauseReasonText('handoff_parse:bad_attribute', tzh).text)
-      .toBe('交接卡格式不对：不是合法的 JSON 或字段不符合交接卡格式')
+      .toBe('交接卡格式错误：不是合法 JSON 或字段不符合交接卡格式')
     expect(pauseReasonText('handoff_parse:bad_attribute', ten).text)
       .toContain('not valid JSON')
-    expect(pauseReasonText('no_agent:ag-1', tzh).text).toBe('专家不存在：ag-1（改图或补专家）')
+    expect(pauseReasonText('no_agent:ag-1', tzh).text).toBe('专家不存在：ag-1（请修改流程或补充专家）')
     expect(pauseReasonText('loop_limit:eca', tzh).text).toBe('超过循环上限：eca')
   })
 

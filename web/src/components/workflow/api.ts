@@ -109,7 +109,7 @@ export interface RunNode {
   messageId: number
   inputPrompt: string
   output: string
-  /** 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…）。 */
+  /** 节点暂停时的原因（用户手动暂停/ 超时 / 未写出交接卡 / 交接卡格式错误：…）。 */
   error: string
   startedAt: string
   finishedAt: string
@@ -475,7 +475,7 @@ export async function answerQuestion(runId: string, nodeId: string, answer: stri
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
 }
 
-/** 单节点暂停（节点视图的终止按钮）：中断这条节点会话当前轮，记成「已暂停（你点的）」。 */
+/** 单节点暂停（节点视图的终止按钮）：中断这条节点会话当前轮，记成「用户手动暂停」。 */
 export async function stopNode(runId: string, nodeId: string, execId = ''): Promise<void> {
   await apiPost(
     `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/stop`,
