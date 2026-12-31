@@ -766,11 +766,18 @@ func TestService_HelperFunctions(t *testing.T) {
 	require.NoError(t, err)
 	run := &Run{ID: "r_finish", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, ProjectID: projectID, SessionID: "sess_fin"}
 	require.NoError(t, insertRun(run))
-	finishPausedRun(run, WaitReasonNode)
+	finishPausedRun(run, WaitReasonNode, reasonNoHandoff)
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, RunPaused, got.Status)
 	require.Equal(t, WaitReasonNode, got.WaitReason)
+	require.Equal(t, reasonNoHandoff, got.Error, "暂停原因写进 error 列（界面横幅就显示当前原因）")
+
+	// 再停一次、这次没原因：error 列要清掉，不能留着上一次那句。
+	finishPausedRun(run, WaitReasonManual, "")
+	got, err = getRun(run.ID)
+	require.NoError(t, err)
+	require.Equal(t, "", got.Error, "每次落暂停按这次的原因重写，空就清掉")
 
 	// runProjectPath：有路径用路径，空路径按 project_id 反查。
 	require.Equal(t, "/x", runProjectPath(&Run{ProjectPath: "/x"}))

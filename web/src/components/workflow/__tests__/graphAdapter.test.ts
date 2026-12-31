@@ -70,9 +70,31 @@ describe('revision: condition prompt, auto approve, node overrides', () => {
     expect(edge.condition).toEqual({ type: 'prompt', prompt: '检查后发现需要修改时走这条' })
   })
 
-  it('saves the workflow-level autoApprove flag into the graph', () => {
-    const graph = flowToGraph([], [], true)
+  it('saves the workflow-level settings (autoApprove and the four flow limits) into the graph', () => {
+    const graph = flowToGraph([], [], {
+      autoApprove: true, runTimeoutMin: 240, concurrency: 5, defaultTimeoutSec: 900, defaultMaxLoops: 7,
+    })
     expect(graph.autoApprove).toBe(true)
+    expect(graph.runTimeoutMin).toBe(240)
+    expect(graph.concurrency).toBe(5)
+    expect(graph.defaultTimeoutSec).toBe(900)
+    expect(graph.defaultMaxLoops).toBe(7)
+  })
+
+  it('leaves blank flow settings out of the saved graph (follow the global defaults)', () => {
+    const graph = flowToGraph([], [], {})
+    expect(graph.autoApprove).toBeUndefined()
+    expect(graph.runTimeoutMin).toBeUndefined()
+    expect(graph.concurrency).toBeUndefined()
+    expect(graph.defaultTimeoutSec).toBeUndefined()
+    expect(graph.defaultMaxLoops).toBeUndefined()
+  })
+
+  it('new nodes and edges follow the flow defaults until a value is filled in', () => {
+    setAgents([{ id: 'a1', name: 'A1' }], 'a1')
+    expect(createNode().timeoutSec).toBe(0)
+    expect(normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤' }).timeoutSec).toBe(0)
+    expect(normalizeEdgeData({ id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } }).maxLoops).toBe(0)
   })
 
   it('carries per-node thinking effort and mode overrides', () => {

@@ -168,6 +168,46 @@ func TestPause_KeepsPausedNodesAndResumeOnlyPaused(t *testing.T) {
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 }
 
+// 运行级 error 只表示「现在为什么停着」：继续 / 暂停时清掉，暂停收尾按这次的原因
+// 重写，不能把上一次的旧话留在结构视图的红色横幅上（旧状态模型写下的「失败且没有
+// 可走的失败分支」就曾一直挂着，压住真正的暂停原因）。
+func TestResumeAndPause_ClearStaleRunError(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	stale := "「本地预检」失败且没有可走的失败分支：已取消; 「本地预检」没有命中任何出边"
+	run := &Run{
+		ID: "r_stale_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
+		ProjectID: projectID, SessionID: "sess_stale", TotalNodes: 1, Unattended: true, Error: stale,
+	}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
+	run.State.Rounds = map[string]int{"a": 0}
+	run.State.ensure()
+	require.NoError(t, insertRun(run))
+
+	_, err = ResumeRun(run.ID)
+	require.NoError(t, err)
+	done := waitRunSettled(t, run.ID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	require.Empty(t, done.Error, "继续时清掉上一次的旧原因")
+
+	// 整条运行暂停（还没起调度）：error 也清空，原因由 wait_reason / 节点行说。
+	pend := &Run{
+		ID: "r_pause_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPending,
+		ProjectID: projectID, SessionID: "sess_pe", TotalNodes: 1, Error: stale,
+	}
+	require.NoError(t, insertRun(pend))
+	require.NoError(t, PauseRun(pend.ID))
+	got, err := getRun(pend.ID)
+	require.NoError(t, err)
+	require.Equal(t, WaitReasonManual, got.WaitReason)
+	require.Empty(t, got.Error, "暂停时清掉上一次的旧原因")
+}
+
 // 单节点继续（卡坏那类）：原因「交接卡格式不对：<原因>」→ 发带原因的催卡提示，
 // 原因走 ResumeDetail 而不是人工补充。
 func TestService_ResumeNode_HandoffParseDetail(t *testing.T) {

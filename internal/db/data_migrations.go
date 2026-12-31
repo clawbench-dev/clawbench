@@ -84,6 +84,10 @@ var dataMigrations = []namedDataMigration{
 	// 工作流暂停原因从中文句子改成原因代码（界面按当前语言翻译）。
 	// 只归一几条固定文案，其余老句子原样留着（界面认不出就照旧显示原文）。
 	{migWorkflowPauseReason, MigrateWorkflowPauseReasonCodes},
+	// 清掉旧状态模型（有失败、有失败分支）残留的运行 / 节点错误文案：那些句子
+	// 新模型里不会再产生，但一直挂在 error 列上，界面把它当「当前暂停原因」画成
+	// 红色横幅。排在 migWorkflowPauseReason 之后（先归一再清残留）。
+	{migWorkflowStaleRunError, MigrateWorkflowStaleRunErrors},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

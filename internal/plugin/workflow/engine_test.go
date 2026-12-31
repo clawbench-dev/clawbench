@@ -84,7 +84,7 @@ func TestStore_WorkflowCRUD(t *testing.T) {
 	require.NotNil(t, got)
 	require.Equal(t, "评审", got.Name)
 	require.Len(t, got.Graph.Nodes, 3)
-	require.Equal(t, DefaultTimeoutSec, got.Graph.Nodes[0].TimeoutSec, "图从库里读回时缺省值仍在")
+	require.Equal(t, 0, got.Graph.Nodes[0].TimeoutSec, "节点没填超时就是 0（跟随流程默认），不把默认值烤进图")
 
 	list, err := listWorkflows(7)
 	require.NoError(t, err)

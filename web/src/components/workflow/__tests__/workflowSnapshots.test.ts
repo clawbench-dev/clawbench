@@ -156,7 +156,9 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     expect(canvas).toMatch(/if \(snapshotMode\.value\) \{[\s\S]*?getRun\(props\.snapshotRunId/)
     // 头部在快照页里不出「保存 / 运行 / 检查 / 改名 / 作用域 / 快照面板」
     expect(canvas).toMatch(/v-if="!snapshotMode"\s+type="button"[\s\S]*?data-action="workflow-save"/)
-    expect(canvas).toContain("v-if=\"!appOwned && !snapshotMode\"\n            type=\"button\"\n            class=\"header-btn\"")
+    expect(canvas).toContain('v-if="!appOwned && !snapshotMode"')
+    // 流程设置齿轮在快照页里也不出现（:disabled 由 locked 挡，按钮本身 v-if="!snapshotMode"）
+    expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,300}?data-action="workflow-flow-settings"/)
     // 快照列表按钮本身也只在编辑页出现（快照页里不显示）
     expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,200}?data-action="workflow-snapshots"/)
     // 快照页返回不走未保存守卫

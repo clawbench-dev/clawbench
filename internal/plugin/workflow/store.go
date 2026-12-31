@@ -602,7 +602,7 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 		args = append(args, id)
 	}
 	res, err := writeExec(
-		`UPDATE workflow_runs SET status = 'paused', wait_reason = ?, updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
+		`UPDATE workflow_runs SET status = 'paused', wait_reason = ?, error = '', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
 		args...,
 	)
 	if err != nil {

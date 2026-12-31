@@ -177,7 +177,16 @@
       <div class="wf-grid-2">
         <div class="wf-field">
           <label class="wf-label">{{ t('workflow.node.timeoutSec') }}</label>
-          <input v-model.number="node.timeoutSec" type="number" class="form-input wf-input" min="60" max="7200" :disabled="readonly" />
+          <input
+            :value="timeoutValue"
+            type="number"
+            class="form-input wf-input"
+            min="60"
+            max="7200"
+            :placeholder="timeoutPlaceholder"
+            :disabled="readonly"
+            @input="onTimeoutInput(($event.target as HTMLInputElement).value)"
+          />
         </div>
       </div>
     </template>
@@ -281,11 +290,22 @@ const props = defineProps<{
   prevNodes: Array<{ id: string; name: string }>
   readonly: boolean
   runStatus?: string
+  /** 流程默认单步超时（秒）；节点留空时用它。0 = 未配，按 1800。 */
+  defaultTimeoutSec?: number
 }>()
 
 defineEmits<{ delete: [] }>()
 
 const { t } = useI18n()
+
+// 单步超时：空 = 跟随流程默认（画布头部齿轮里的「默认单步超时」），
+// 填了才写进节点自己的 timeoutSec。
+const timeoutValue = computed(() => (props.node.timeoutSec && props.node.timeoutSec > 0 ? props.node.timeoutSec : ''))
+const timeoutPlaceholder = computed(() => String(props.defaultTimeoutSec || 1800))
+function onTimeoutInput(v: string) {
+  const n = Number(v)
+  props.node.timeoutSec = v.trim() === '' || !Number.isFinite(n) || n <= 0 ? 0 : Math.round(n)
+}
 const {
   selectableAgents,
   getAgentModels,

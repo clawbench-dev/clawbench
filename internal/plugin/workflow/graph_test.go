@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"clawbench/internal/db"
 
@@ -284,9 +286,96 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 func TestParseGraph_AppliesDefaults(t *testing.T) {
 	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
 	require.NoError(t, err)
-	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
+	// 节点超时与边循环上限不补默认值：0 = 跟随流程默认（effectiveTimeoutSec /
+	// effectiveMaxLoops 运行时才按流程默认 → 1800 / 3 算）。
+	assert.Equal(t, 0, g.Nodes[0].TimeoutSec)
 	assert.Equal(t, ConditionNone, g.Edges[0].Condition.Type)
-	assert.Equal(t, DefaultMaxLoops, g.Edges[0].MaxLoops)
+	assert.Equal(t, 0, g.Edges[0].MaxLoops)
+	assert.Equal(t, DefaultTimeoutSec, g.effectiveTimeoutSec(g.Nodes[0]))
+	assert.Equal(t, DefaultMaxLoops, g.effectiveMaxLoops(g.Edges[0]))
+}
+
+// 流程级默认值：节点 / 边没填时用它；填了用自己的。
+func TestGraph_EffectiveFlowDefaults(t *testing.T) {
+	g := Graph{DefaultTimeoutSec: 900, DefaultMaxLoops: 7}
+	n := Node{ID: "a", Type: NodeTypeAgent, Name: "a"}
+	e := Edge{ID: "e1", From: "a", To: "a"}
+	assert.Equal(t, 900, g.effectiveTimeoutSec(n), "节点没填用流程默认")
+	assert.Equal(t, 7, g.effectiveMaxLoops(e), "边没填用流程默认")
+	n.TimeoutSec = 300
+	e.MaxLoops = 2
+	assert.Equal(t, 300, g.effectiveTimeoutSec(n), "节点填了用节点的")
+	assert.Equal(t, 2, g.effectiveMaxLoops(e), "边填了用边的")
+}
+
+// 流程级配置要能随图 JSON 存下来（parseGraph 严格解码不拒这四个键），
+// 也要校验取值范围。
+func TestParseGraph_FlowSettings(t *testing.T) {
+	raw := `{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[],` +
+		`"autoApprove":true,"runTimeoutMin":240,"concurrency":5,"defaultTimeoutSec":900,"defaultMaxLoops":7}`
+	g, err := parseGraph([]byte(raw))
+	require.NoError(t, err)
+	assert.True(t, g.AutoApprove)
+	assert.Equal(t, 240, g.RunTimeoutMin)
+	assert.Equal(t, 5, g.Concurrency)
+	assert.Equal(t, 900, g.DefaultTimeoutSec)
+	assert.Equal(t, 7, g.DefaultMaxLoops)
+	// normalized 往返不丢这四个字段。
+	rt := g.normalized()
+	assert.Equal(t, g, rt)
+
+	bad := Graph{Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{},
+		RunTimeoutMin: 1, Concurrency: 99, DefaultTimeoutSec: 10, DefaultMaxLoops: 50}
+	msgs := ""
+	for _, is := range validateGraphLimits(bad) {
+		msgs += is.Message + "|"
+	}
+	assert.Contains(t, msgs, "单次运行总时长")
+	assert.Contains(t, msgs, "同时执行的步骤数")
+	assert.Contains(t, msgs, "默认单步超时")
+	assert.Contains(t, msgs, "默认循环上限")
+	assert.Empty(t, validateGraphLimits(Graph{Version: 1, Nodes: []Node{node("a")}}), "全 0 = 跟随全局，合法")
+}
+
+// 流程级并发上限要盖过全局设置（留空时才用全局）。
+func TestEffectiveConcurrency(t *testing.T) {
+	restore := SetSettingsForTest(Settings{Concurrency: 3})
+	defer restore()
+	assert.Equal(t, 3, effectiveConcurrency(Graph{}))
+	assert.Equal(t, 5, effectiveConcurrency(Graph{Concurrency: 5}))
+}
+
+// 流程级运行总时长上限要盖过全局设置。
+func TestRunTimedOut_FlowRunTimeout(t *testing.T) {
+	now := fixedClock(t)
+	restore := SetSettingsForTest(Settings{Concurrency: 1, RunTimeout: 2 * time.Hour})
+	defer restore()
+	state := &RunState{}
+	state.ensure()
+	state.ActiveStartedAt = now.Format(time.RFC3339)
+	state.ActiveSec = 30 * 60 // 已跑 30 分钟
+	assert.False(t, runTimedOut(state, *now, &Graph{}), "全局 2 小时：没超")
+	assert.True(t, runTimedOut(state, *now, &Graph{RunTimeoutMin: 20}), "流程级 20 分钟：超了")
+	assert.False(t, runTimedOut(state, *now, &Graph{RunTimeoutMin: 60}), "流程级 60 分钟：没超")
+}
+
+// 流程级默认循环上限：回边没填 maxLoops 时按流程默认算。
+func TestEngine_FlowDefaultMaxLoops(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: Graph{
+		Version: 1, DefaultMaxLoops: 2,
+		Nodes: []Node{node("s"), node("a"), node("b")},
+		Edges: []Edge{edge("es", "s", "a"), edge("e1", "a", "b"), {ID: "e_back", From: "b", To: "a"}},
+	}, Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	e := newFakeEngine(t, run, &fakeExec{results: map[string]nodeOutcome{
+		"a": handoffOutcome("a"), "b": handoffOutcome("b"),
+	}})
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, withDetail(reasonLoopLimit, "e_back"), res.errMsg)
+	// 回边没填 maxLoops 时按流程默认 2 次算：第 3 次走它才超限。
+	require.Equal(t, 3, run.State.EdgeCounts["e_back"])
 }
 
 // ---------------------------------------------------------------------------

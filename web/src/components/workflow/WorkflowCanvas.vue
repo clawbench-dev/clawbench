@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
+import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -45,6 +45,7 @@ import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
+import FlowSettingsPanel from './FlowSettingsPanel.vue'
 import IssuePanel from './IssuePanel.vue'
 import { registerBackHandler } from '@/composables/useBackHandler'
 import WorkflowSnapshotPanel from './WorkflowSnapshotPanel.vue'
@@ -164,6 +165,13 @@ const saving = ref(false)
 const dirty = ref(false)
 /** 工作流级「自动同意审批」开关。 */
 const autoApprove = ref(false)
+/** 流程级配置（齿轮打开右侧面板）：运行时长 / 并发 / 默认超时 / 默认循环上限。 */
+const runTimeoutMin = ref(0)
+const flowConcurrency = ref(0)
+const flowDefaultTimeoutSec = ref(0)
+const flowDefaultMaxLoops = ref(0)
+/** 右侧面板正在显示「流程设置」（而不是节点 / 连线）。 */
+const showFlowSettings = ref(false)
 /** 作用域：project（项目，默认）或 global（所有项目可见）。 */
 const scope = ref<WorkflowScope>('project')
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
@@ -233,10 +241,28 @@ const inspectorPinned = ref(false)
 /** 小地图默认收起：按钮在右下角缩放控件那一列的最下面，点一下展开、再点收起。 */
 const showMinimap = ref(false)
 const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
-const showInspector = computed(() => hasSelection.value || inspectorPinned.value)
+const showInspector = computed(() => hasSelection.value || inspectorPinned.value || showFlowSettings.value)
 function closeInspector() {
   inspectorPinned.value = false
+  showFlowSettings.value = false
   clearSelection()
+}
+
+/** 流程设置面板就地改的那个对象（保存时进 currentGraph）。 */
+const flowSettings = computed(() => ({
+  autoApprove: autoApprove.value,
+  runTimeoutMin: runTimeoutMin.value,
+  concurrency: flowConcurrency.value,
+  defaultTimeoutSec: flowDefaultTimeoutSec.value,
+  defaultMaxLoops: flowDefaultMaxLoops.value,
+}))
+function toggleFlowSettings() {
+  if (locked.value) return
+  showFlowSettings.value = !showFlowSettings.value
+  if (showFlowSettings.value) {
+    selectedNodeId.value = null
+    selectedEdgeId.value = null
+  }
 }
 // 连线 data 对象不在 Vue 的深度追踪里（Vue Flow 内部持有），靠这个计数让
 // currentGraph 重新取一次值、让未保存提示亮起来。
@@ -266,14 +292,14 @@ const selectedEdge = computed((): WorkflowEdge | null => {
   if (!d.condition) d.condition = { type: 'none', prompt: '' }
   if (d.default === undefined) d.default = false
   if (d.label === undefined) d.label = ''
-  if (d.maxLoops === undefined) d.maxLoops = 3
+  if (d.maxLoops === undefined) d.maxLoops = 0
   return d
 })
 
 /** The plain graph the server sees (see flowToGraphFromRefs for the cast). */
 const currentGraph = computed((): WorkflowGraph => {
   void edgeEditTick.value
-  return flowToGraphFromRefs(nodes, edges, autoApprove.value)
+  return flowToGraphFromRefs(nodes, edges, flowSettings.value)
 })
 
 
@@ -318,6 +344,15 @@ const canRun = computed(() => {
 /** Only a blocked run gets a title; a healthy one shows none (an "0 issue(s)" hint is noise). */
 const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.canvas.fixFirst', { n: issues.value.length })))
 
+/** 把图里的流程级配置搬到画布状态（加载 / 撤销 / 快照页共用一处）。 */
+function applyGraphSettings(g: WorkflowGraph | undefined) {
+  autoApprove.value = !!g?.autoApprove
+  runTimeoutMin.value = g?.runTimeoutMin || 0
+  flowConcurrency.value = g?.concurrency || 0
+  flowDefaultTimeoutSec.value = g?.defaultTimeoutSec || 0
+  flowDefaultMaxLoops.value = g?.defaultMaxLoops || 0
+}
+
 // ── Load ──
 async function load() {
   loading.value = true
@@ -335,7 +370,7 @@ async function load() {
       graph = run.graph ?? { version: 1, nodes: [], edges: [] }
       name.value = run.workflowName || t('workflow.snapshot.title')
       snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
-      autoApprove.value = !!graph.autoApprove
+      applyGraphSettings(graph)
       appOwned.value = false
       // 只认打开这次快照的那条运行的状态（同一张快照被多条运行用过，不混用）。
       runStatuses = run.nodeStatuses
@@ -344,7 +379,7 @@ async function load() {
       name.value = detail.name
       description.value = detail.description
       graph = detail.graph
-      autoApprove.value = !!detail.graph?.autoApprove
+      applyGraphSettings(detail.graph)
       scope.value = detail.scope === 'global' ? 'global' : 'project'
       appOwned.value = !!detail.sourceApp
     }
@@ -462,7 +497,7 @@ function applySnapshot(snapshot: string) {
   name.value = parsed.name
   description.value = parsed.description
   scope.value = parsed.scope === 'global' ? 'global' : 'project'
-  autoApprove.value = !!parsed.graph.autoApprove
+  applyGraphSettings(parsed.graph)
   const flow = graphToFlow(parsed.graph)
   nodes.value = flow.nodes
   edges.value = flow.edges
@@ -500,13 +535,6 @@ function toggleScope() {
   if (locked.value) return
   scope.value = scope.value === 'global' ? 'project' : 'global'
   toast.show(t(scope.value === 'global' ? 'workflow.canvas.scopeGlobalOn' : 'workflow.canvas.scopeProjectOn'))
-}
-
-function toggleAutoApprove() {
-  if (locked.value) return
-  autoApprove.value = !autoApprove.value
-  // 图标开关只剩图标一条线索，点完报一次新状态（设计规范：开关类按钮必须报 toast）。
-  toast.show(t(autoApprove.value ? 'workflow.canvas.autoApproveOn' : 'workflow.canvas.autoApproveOff'))
 }
 
 function addNode() {
@@ -558,16 +586,19 @@ function onConnect(conn: Connection) {
 function onNodeClick(payload: { node: Node<FlowNodeData> }) {
   selectedNodeId.value = payload.node.id
   selectedEdgeId.value = null
+  showFlowSettings.value = false
 }
 
 function onEdgeClick(payload: { edge: Edge }) {
   selectedEdgeId.value = payload.edge.id
   selectedNodeId.value = null
+  showFlowSettings.value = false
 }
 
 function clearSelection() {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+  showFlowSettings.value = false
   // 点空白处收起：手动拉出的空面板也一并收回去。
   inspectorPinned.value = false
 }
@@ -1047,20 +1078,18 @@ defineExpose({ requestBack, confirmLeave })
             <History :size="14" />
           </button>
           <button
-            v-if="!appOwned && !snapshotMode"
+            v-if="!snapshotMode"
             type="button"
             class="header-btn"
-            :class="{ active: autoApprove }"
-            data-role="workflow-auto-approve"
+            :class="{ active: showFlowSettings }"
+            data-action="workflow-flow-settings"
             :disabled="locked"
-            :aria-pressed="autoApprove"
-            :title="t('workflow.canvas.autoApprove')"
-            :data-tip="t('workflow.canvas.autoApproveHint')"
-            :aria-label="t('workflow.canvas.autoApprove')"
-            @click="toggleAutoApprove"
+            :aria-pressed="showFlowSettings"
+            :title="t('workflow.settings.title')"
+            :aria-label="t('workflow.settings.title')"
+            @click="toggleFlowSettings"
           >
-            <ShieldCheck v-if="autoApprove" :size="14" />
-            <ShieldOff v-else :size="14" />
+            <Settings :size="14" />
           </button>
           <template v-if="!appOwned && !snapshotMode">
             <button
@@ -1200,7 +1229,7 @@ defineExpose({ requestBack, confirmLeave })
       <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中才以覆盖层出现，
            否则会把画布挤成 0 宽。 -->
       <div
-        v-if="wide.isWideScreen.value ? showInspector : hasSelection"
+        v-if="wide.isWideScreen.value ? showInspector : (hasSelection || showFlowSettings)"
         class="wf-inspector-slot"
         :class="{ 'is-overlay': !wide.isWideScreen.value }"
         :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
@@ -1213,13 +1242,21 @@ defineExpose({ requestBack, confirmLeave })
         >
           <X :size="15" />
         </button>
+        <FlowSettingsPanel
+          v-if="showFlowSettings"
+          :settings="flowSettings"
+          :readonly="locked"
+          @change="markDirty"
+          @close="showFlowSettings = false"
+        />
         <EdgeInspector
-          v-if="selectedEdge"
+          v-else-if="selectedEdge"
           :edge="selectedEdge"
           :from-name="nodeName(selectedEdge.from)"
           :to-name="nodeName(selectedEdge.to)"
           :is-back-edge="isBackEdge(selectedEdge)"
           :readonly="locked"
+          :default-max-loops="flowDefaultMaxLoops"
           @delete="deleteSelected"
           @change="onEdgeChanged"
         />
@@ -1229,6 +1266,7 @@ defineExpose({ requestBack, confirmLeave })
           :prev-nodes="prevNodes"
           :readonly="locked"
           :run-status="selectedNodeData.runStatus"
+          :default-timeout-sec="flowDefaultTimeoutSec"
           @delete="deleteSelected"
         />
         <div v-else class="wf-inspector-empty">

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/store"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,16 +55,16 @@ func TestRunTimedOut(t *testing.T) {
 	state.ensure()
 	state.ActiveStartedAt = now.Format(time.RFC3339)
 	settleActive(state, *now)
-	require.False(t, runTimedOut(state, *now))
+	require.False(t, runTimedOut(state, *now, nil))
 
 	// 等 5 小时也不超时。
 	enterWait(state, *now)
-	require.False(t, runTimedOut(state, now.Add(5*time.Hour)))
+	require.False(t, runTimedOut(state, now.Add(5*time.Hour), nil))
 
 	// 恢复后累计满 2 小时 → 超时。
 	leaveWait(state, now.Add(5*time.Hour))
-	require.False(t, runTimedOut(state, now.Add(5*time.Hour+119*time.Minute)))
-	require.True(t, runTimedOut(state, now.Add(5*time.Hour+120*time.Minute)))
+	require.False(t, runTimedOut(state, now.Add(5*time.Hour+119*time.Minute), nil))
+	require.True(t, runTimedOut(state, now.Add(5*time.Hour+120*time.Minute), nil))
 }
 
 func TestEngine_RunTimeoutFailsRun(t *testing.T) {
@@ -97,6 +99,36 @@ func TestEngine_RunTimeoutNotTriggeredBelowLimit(t *testing.T) {
 	e := newFakeEngine(t, run, &fakeExec{results: map[string]nodeOutcome{}})
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunSucceeded, res.status)
+}
+
+// 用户主动点「继续」时累计计时清零：一次超时之后再点继续，要重新给满总时长上限。
+// 不清零的话，继续后第一个节点一跑完就被超时按回暂停（「跑完一步又停」）。
+func TestResumeRun_ResetsActiveClock(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	now := fixedClock(t)
+	restore := SetSettingsForTest(Settings{Concurrency: 1, RunTimeout: 90 * time.Minute})
+	defer restore()
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	run := &Run{
+		ID: "r_resume_clock", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunPaused,
+		ProjectID: projectID, SessionID: "sess_rc", TotalNodes: 2, Unattended: true,
+	}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
+	run.State.ActiveSec = 90 * 60 // 已经用满（上一次就是这样被超时暂停的）
+	run.State.ActiveStartedAt = now.Format(time.RFC3339)
+	run.State.ensure()
+	require.NoError(t, insertRun(run))
+
+	_, err = ResumeRun(run.ID)
+	require.NoError(t, err)
+	done := waitRunSettled(t, run.ID)
+	require.Equal(t, RunSucceeded, done.Status, "继续后要把剩下的节点跑完，不该再被超时按回暂停")
+	require.Equal(t, 0, done.State.ActiveSec, "继续时累计计时清零（之后这一小段不足 1 秒）")
 }
 
 func TestSettings_DefaultsAndConfig(t *testing.T) {

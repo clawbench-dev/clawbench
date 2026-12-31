@@ -48,20 +48,13 @@ describe('workflow canvas header', () => {
     expect(header).not.toMatch(/class="wf-btn"/)
   })
 
-  it('names the auto-approve switch with a different glyph per state and reports it', () => {
-    expect(canvasSfc).toMatch(/<ShieldCheck v-if="autoApprove" :size="14" \/>/)
-    expect(canvasSfc).toMatch(/<ShieldOff v-else :size="14" \/>/)
-    expect(canvasSfc).toMatch(/autoApprove\.value \? 'workflow\.canvas\.autoApproveOn' : 'workflow\.canvas\.autoApproveOff'/)
-  })
-
-  it('keeps the auto-approve menu row short and puts the long hint in the tooltip', () => {
-    // 「更多」菜单的行文案取自 title：title 必须是短名，长说明只能走 data-tip（v-tip 的气泡）。
-    const btn = canvasSfc.slice(
-      canvasSfc.indexOf('data-role="workflow-auto-approve"'),
-      canvasSfc.indexOf('data-role="workflow-auto-approve"') + 600,
-    )
-    expect(btn).toMatch(/:title="t\('workflow\.canvas\.autoApprove'\)"/)
-    expect(btn).toMatch(/:data-tip="t\('workflow\.canvas\.autoApproveHint'\)"/)
+  it('opens the flow settings panel from a gear button in the header', () => {
+    // 流程级配置（自动同意审批 / 运行时长 / 并发 / 默认超时 / 默认循环上限）收进
+    // 右侧面板，头部只留一个齿轮按钮；自动同意审批不再单独占一个头部按钮。
+    expect(canvasSfc).toContain('data-action="workflow-flow-settings"')
+    expect(canvasSfc).toMatch(/data-action="workflow-flow-settings"[\s\S]{0,400}?:title="t\('workflow\.settings\.title'\)"/)
+    expect(canvasSfc).not.toContain('data-role="workflow-auto-approve"')
+    expect(canvasSfc).toContain('<FlowSettingsPanel')
   })
 
   it('sizes the name area to its content with a floor instead of a fixed basis', () => {

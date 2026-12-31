@@ -44,7 +44,16 @@
 
     <div v-if="isBackEdge" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.maxLoops') }} <FieldHelp :text="t('workflow.edge.maxLoopsHint')" /></label>
-      <input v-model.number="edge.maxLoops" type="number" class="form-input wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
+      <input
+        :value="maxLoopsValue"
+        type="number"
+        class="form-input wf-input"
+        min="1"
+        max="20"
+        :placeholder="maxLoopsPlaceholder"
+        :disabled="readonly"
+        @input="onMaxLoopsInput(($event.target as HTMLInputElement).value)"
+      />
     </div>
     <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
@@ -71,6 +80,8 @@ const props = defineProps<{
   /** 目标在上游 ⇒ 回边，才显示循环上限。 */
   isBackEdge: boolean
   readonly: boolean
+  /** 流程默认循环上限（次）；边留空时用它。0 = 未配，按 3。 */
+  defaultMaxLoops?: number
 }>()
 
 const emit = defineEmits<{ delete: []; change: [] }>()
@@ -78,6 +89,16 @@ const emit = defineEmits<{ delete: []; change: [] }>()
 const { t } = useI18n()
 
 const edge = computed(() => props.edge)
+
+// 循环上限：空 = 跟随流程默认（画布头部齿轮里的「默认循环上限」），
+// 填了才写进这条边自己的 maxLoops。
+const maxLoopsValue = computed(() => (props.edge.maxLoops && props.edge.maxLoops > 0 ? props.edge.maxLoops : ''))
+const maxLoopsPlaceholder = computed(() => String(props.defaultMaxLoops || 3))
+function onMaxLoopsInput(v: string) {
+  const n = Number(v)
+  props.edge.maxLoops = v.trim() === '' || !Number.isFinite(n) || n <= 0 ? 0 : Math.round(n)
+  emit('change')
+}
 
 /** 文本框留空 = 无条件；填了文字 = 条件提示词。 */
 function onConditionPromptInput(v: string) {

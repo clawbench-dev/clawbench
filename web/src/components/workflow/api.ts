@@ -32,6 +32,7 @@ export interface WorkflowNode {
   /** 节点级「交接前问我」开关（缺省 = 关）。开着：交互式下 AI 写出交接卡后停下来等你点「提交到下一步」；无人值守不问。 */
   confirmBeforeHandoff?: boolean
   // ── 通用 ──
+  /** 本步骤的单步超时（秒）。缺省 = 跟随流程默认（WorkflowGraph.defaultTimeoutSec → 1800）。 */
   timeoutSec?: number
 }
 
@@ -48,6 +49,7 @@ export interface WorkflowEdge {
   condition: WorkflowCondition
   default?: boolean
   label?: string
+  /** 回边的循环上限（次）。缺省 = 跟随流程默认（WorkflowGraph.defaultMaxLoops → 3）。 */
   maxLoops?: number
 }
 
@@ -55,8 +57,25 @@ export interface WorkflowGraph {
   version: number
   /** 工作流级「自动同意审批」开关。 */
   autoApprove?: boolean
+  /** 流程级单次运行总时长上限（分钟）。缺省 = 用全局设置。 */
+  runTimeoutMin?: number
+  /** 流程级同时执行的步骤数上限。缺省 = 用全局设置。 */
+  concurrency?: number
+  /** 流程级默认单步超时（秒）。节点没填时用；缺省 = 1800。 */
+  defaultTimeoutSec?: number
+  /** 流程级默认循环上限（次）。回边没填时用；缺省 = 3。 */
+  defaultMaxLoops?: number
   nodes: WorkflowNode[]
   edges: WorkflowEdge[]
+}
+
+/** 流程级配置（画布头部齿轮 → 右侧面板）。0/空 = 跟随全局设置。 */
+export interface WorkflowGraphSettings {
+  autoApprove?: boolean
+  runTimeoutMin?: number
+  concurrency?: number
+  defaultTimeoutSec?: number
+  defaultMaxLoops?: number
 }
 
 // ───────────────────────────── 运行 ─────────────────────────────

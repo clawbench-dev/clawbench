@@ -48,6 +48,16 @@ type Graph struct {
 	// AutoApprove 是工作流级「自动同意审批」开关：开着的流程里，所有节点
 	// 智能体的权限申请都自动通过，避免无人值守时卡在审批上。
 	AutoApprove bool `json:"autoApprove,omitempty"`
+
+	// 流程级配置（画布头部齿轮 → 右侧面板）。0 / 缺省 = 用全局设置（设置 → 工作流）。
+	// RunTimeoutMin 是这条流程单次运行的总时长上限（分钟，只算非等待时间）。
+	RunTimeoutMin int `json:"runTimeoutMin,omitempty"`
+	// Concurrency 是这条流程同时执行的节点数上限。
+	Concurrency int `json:"concurrency,omitempty"`
+	// DefaultTimeoutSec 是节点没填单步超时时的默认值（秒）。
+	DefaultTimeoutSec int `json:"defaultTimeoutSec,omitempty"`
+	// DefaultMaxLoops 是回边没填循环上限时的默认值（次）。
+	DefaultMaxLoops int `json:"defaultMaxLoops,omitempty"`
 }
 
 // Node 是一个步骤。
@@ -74,8 +84,33 @@ type Node struct {
 	// 「提交到下一步」；关着：卡片自动算已提交、直接往下走。无人值守时不问（最高约束）。
 	ConfirmBeforeHandoff *bool `json:"confirmBeforeHandoff,omitempty"`
 
-	// 通用执行参数。0 表示「用默认值」，见 normalize。
+	// 通用执行参数。0 表示「跟随流程默认」（Graph.DefaultTimeoutSec → 1800），
+	// 见 effectiveTimeoutSec。
 	TimeoutSec int `json:"timeoutSec,omitempty"`
+}
+
+// effectiveTimeoutSec 返回这个节点的单步超时（秒）：节点填了用节点的，没填用
+// 流程默认（Graph.DefaultTimeoutSec），再没填用全局默认 1800。
+func (g Graph) effectiveTimeoutSec(n Node) int {
+	if n.TimeoutSec > 0 {
+		return n.TimeoutSec
+	}
+	if g.DefaultTimeoutSec > 0 {
+		return g.DefaultTimeoutSec
+	}
+	return DefaultTimeoutSec
+}
+
+// effectiveMaxLoops 返回这条边的循环上限：边填了用边的，没填用流程默认
+// （Graph.DefaultMaxLoops），再没填用全局默认 3。
+func (g Graph) effectiveMaxLoops(e Edge) int {
+	if e.MaxLoops > 0 {
+		return e.MaxLoops
+	}
+	if g.DefaultMaxLoops > 0 {
+		return g.DefaultMaxLoops
+	}
+	return DefaultMaxLoops
 }
 
 // nodeAllowsQuestion 报告节点级「允许提问」是否打开（缺省 = 开）。
@@ -120,25 +155,27 @@ const (
 	MaxNodesPerGraph   = 50
 	MaxEdgesPerGraph   = 100
 	DefaultConcurrency = 3
+
+	// 流程级配置的取值范围（与 web/src/plugins/workflow/settings.ts 的全局设置一致）。
+	MinRunTimeoutMin = 5
+	MaxRunTimeoutMin = 1440
+	MinConcurrency   = 1
+	MaxConcurrency   = 10
 )
 
 // normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
+//
+// TimeoutSec 不补：0 = 跟随流程默认（Graph.DefaultTimeoutSec → 1800），运行时
+// 才按当时的流程默认算（见 effectiveTimeoutSec），保存时不把默认值烤进节点。
 func (n Node) normalize() Node {
-	if n.TimeoutSec == 0 {
-		n.TimeoutSec = DefaultTimeoutSec
-	}
 	return n
 }
 
 // normalize 把缺省值补齐，返回补齐后的边副本。
-// MaxLoops 的「0 → 3」只在**回边**上由调用方决定；普通边不参与循环计数，
-// 这里统一补齐也无害（没有回边时计数永远不会到上限）。
+// MaxLoops 同样不补：0 = 跟随流程默认（Graph.DefaultMaxLoops → 3）。
 func (e Edge) normalize() Edge {
 	if e.Condition.Type == "" {
 		e.Condition.Type = ConditionNone
-	}
-	if e.MaxLoops == 0 {
-		e.MaxLoops = DefaultMaxLoops
 	}
 	return e
 }
@@ -155,13 +192,29 @@ func parseGraph(raw []byte) (Graph, error) {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return Graph{}, fmt.Errorf("invalid graph json: %w", err)
 	}
-	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges", "autoApprove"); err != nil {
+	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges", "autoApprove",
+		"runTimeoutMin", "concurrency", "defaultTimeoutSec", "defaultMaxLoops"); err != nil {
 		return Graph{}, err
 	}
 	var g Graph
 	if v, ok := top["version"]; ok {
 		if err := json.Unmarshal(v, &g.Version); err != nil {
 			return Graph{}, fmt.Errorf("invalid graph json: version: %w", err)
+		}
+	}
+	for _, f := range []struct {
+		key string
+		dst *int
+	}{
+		{"runTimeoutMin", &g.RunTimeoutMin},
+		{"concurrency", &g.Concurrency},
+		{"defaultTimeoutSec", &g.DefaultTimeoutSec},
+		{"defaultMaxLoops", &g.DefaultMaxLoops},
+	} {
+		if v, ok := top[f.key]; ok {
+			if err := json.Unmarshal(v, f.dst); err != nil {
+				return Graph{}, fmt.Errorf("invalid graph json: %s: %w", f.key, err)
+			}
 		}
 	}
 	if v, ok := top["autoApprove"]; ok {
@@ -259,7 +312,12 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 
 // normalized 返回补齐缺省值后的图副本。
 func (g Graph) normalized() Graph {
-	out := Graph{Version: g.Version, AutoApprove: g.AutoApprove, Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges))}
+	out := Graph{
+		Version: g.Version, AutoApprove: g.AutoApprove,
+		RunTimeoutMin: g.RunTimeoutMin, Concurrency: g.Concurrency,
+		DefaultTimeoutSec: g.DefaultTimeoutSec, DefaultMaxLoops: g.DefaultMaxLoops,
+		Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges)),
+	}
 	for i, n := range g.Nodes {
 		out.Nodes[i] = n.normalize()
 	}

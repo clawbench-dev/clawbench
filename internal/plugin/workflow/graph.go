@@ -161,6 +161,7 @@ func validateGraph(g Graph) []Issue {
 	}
 
 	validateGraphSize(g, add)
+	issues = append(issues, validateGraphLimits(g)...)
 	if len(g.Nodes) == 0 {
 		return issues
 	}
@@ -297,6 +298,27 @@ func validateNode(n Node) []Issue {
 	return issues
 }
 
+// validateGraphLimits 校验流程级的四个可配上限（0 = 跟随全局设置，不校验）。
+func validateGraphLimits(g Graph) []Issue {
+	var issues []Issue
+	add := func(format string, args ...any) {
+		issues = append(issues, Issue{Message: fmt.Sprintf(format, args...)})
+	}
+	if g.RunTimeoutMin != 0 && (g.RunTimeoutMin < MinRunTimeoutMin || g.RunTimeoutMin > MaxRunTimeoutMin) {
+		add("单次运行总时长必须在 %d–%d 分钟之间", MinRunTimeoutMin, MaxRunTimeoutMin)
+	}
+	if g.Concurrency != 0 && (g.Concurrency < MinConcurrency || g.Concurrency > MaxConcurrency) {
+		add("同时执行的步骤数必须在 %d–%d 之间", MinConcurrency, MaxConcurrency)
+	}
+	if g.DefaultTimeoutSec != 0 && (g.DefaultTimeoutSec < MinTimeoutSec || g.DefaultTimeoutSec > MaxTimeoutSec) {
+		add("默认单步超时必须在 %d–%d 秒之间", MinTimeoutSec, MaxTimeoutSec)
+	}
+	if g.DefaultMaxLoops != 0 && (g.DefaultMaxLoops < MinMaxLoops || g.DefaultMaxLoops > MaxMaxLoops) {
+		add("默认循环上限必须在 %d–%d 次之间", MinMaxLoops, MaxMaxLoops)
+	}
+	return issues
+}
+
 // validateEdgeShape 校验单条边的字段。
 func validateEdgeShape(e Edge) []Issue {
 	var issues []Issue
@@ -312,7 +334,7 @@ func validateEdgeShape(e Edge) []Issue {
 	default:
 		add("未知的条件类型：%q", e.Condition.Type)
 	}
-	if e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops {
+	if e.MaxLoops != 0 && (e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops) {
 		add("循环上限必须在 %d–%d 之间", MinMaxLoops, MaxMaxLoops)
 	}
 	return issues

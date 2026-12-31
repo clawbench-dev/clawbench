@@ -59,6 +59,21 @@ type nodeStart struct {
 	Unattended bool
 	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
 	AutoApprove bool
+	// TimeoutSec 是这一轮的单步超时（秒）：节点填了用节点的，没填用流程默认
+	// （Graph.DefaultTimeoutSec），再没填 1800。
+	TimeoutSec int
+}
+
+// effectiveNodeTimeoutSec 取这一轮的单步超时：引擎算好的 st.TimeoutSec 优先，
+// 测试直接构造 nodeStart（没填 TimeoutSec）时退回节点自己的值，再没填 1800。
+func effectiveNodeTimeoutSec(st nodeStart) int {
+	if st.TimeoutSec > 0 {
+		return st.TimeoutSec
+	}
+	if st.Node.TimeoutSec > 0 {
+		return st.Node.TimeoutSec
+	}
+	return DefaultTimeoutSec
 }
 
 // nodeOutcome 是一次节点执行的结局。
@@ -246,7 +261,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 	// 先领执行权、再把会话 id 写进节点行：反过来的话，那一小段里用户点
 	// 「终止」（StopNode 按行上的 session_id 调 CancelSession）会命中一条
 	// 还没有 runner 的会话，CancelSession 静默返回、这一轮照跑到底。
-	turnCtx, cancel := context.WithTimeout(ctx, time.Duration(st.Node.TimeoutSec)*time.Second)
+	turnCtx, cancel := context.WithTimeout(ctx, time.Duration(effectiveNodeTimeoutSec(st))*time.Second)
 	defer cancel()
 
 	claimed, created := service.TryClaimSessionRun(nodeSess)

@@ -68,7 +68,7 @@ func newEngine(run *Run, projectPath, runSessionID string) *engine {
 		runSessionID: runSessionID,
 		idx:          idx,
 		nodeByID:     make(map[string]Node, len(run.Snapshot.Nodes)),
-		concurrency:  settings().Concurrency,
+		concurrency:  effectiveConcurrency(run.Snapshot),
 		running:      map[string]*RunNode{},
 		jobs:         make(chan nodeJob),
 	}
@@ -78,6 +78,15 @@ func newEngine(run *Run, projectPath, runSessionID string) *engine {
 	e.execute = e.runAgentNode
 	e.unattended = func() bool { return currentRunUnattended(run) }
 	return e
+}
+
+// effectiveConcurrency 返回这条流程同时执行的节点数上限：流程级填了用流程的，
+// 没填用全局设置（设置 → 工作流 → 同时执行的步骤数）。
+func effectiveConcurrency(g Graph) int {
+	if g.Concurrency > 0 {
+		return g.Concurrency
+	}
+	return settings().Concurrency
 }
 
 // unattendedNow 返回这次运行此刻是不是无人值守（运行中切换立即生效）。
@@ -351,6 +360,8 @@ func (e *engine) newNodeStart(run *Run, n Node, row *RunNode, iter int, prompt s
 		AskAllowed:  !unattended && nodeAllowsQuestion(n),
 		Unattended:  unattended,
 		AutoApprove: run.Snapshot.AutoApprove || unattended,
+		// 单步超时：节点填了用节点的，没填用流程默认（再没填 1800）。
+		TimeoutSec: e.idx.graph.effectiveTimeoutSec(n),
 	}
 }
 
@@ -570,8 +581,9 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 	// 前行边也计在 EdgeCounts 里，但用户配在回边上的循环上限不该被前行边的
 	// 默认 3 次抢先撞上。
 	if e.idx.isBackEdge(edge) {
-		if state.EdgeCounts[edge.ID] > edge.MaxLoops {
-			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, edge.MaxLoops)
+		limit := e.idx.graph.effectiveMaxLoops(*edge)
+		if state.EdgeCounts[edge.ID] > limit {
+			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, limit)
 			e.sys(run, msg)
 			return &GraphError{Status: 0, Msg: msg, Reason: withDetail(reasonLoopLimit, edge.ID), Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
 		}
@@ -1094,7 +1106,7 @@ func (e *engine) persistProgress(run *Run, state *runState) {
 	// 结算非等待时长并判定总时长上限（规格 9.7）。等待中不累加。
 	nowT := clockNow()
 	settleActive(state, nowT)
-	if e.terminal == nil && run.Status == RunRunning && runTimedOut(state, nowT) {
+	if e.terminal == nil && run.Status == RunRunning && runTimedOut(state, nowT, &run.Snapshot) {
 		// 只在调度仍在跑时判：等待态由 scheduleWaitTimeout 管。
 		e.terminal = &runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: reasonRunTimeout}
 	}
@@ -1162,10 +1174,7 @@ func hasOutbound(idx *graphIndex, nodeID string) bool {
 // finishEngineRun 落库终态并广播一次 done（整条运行只发一次）。
 func finishEngineRun(run *Run, res runResult) {
 	status := res.status
-	up := runUpdate{Status: &status, State: &run.State}
-	if res.errMsg != "" {
-		up.Error = &res.errMsg
-	}
+	up := runUpdate{Status: &status, State: &run.State, Error: &res.errMsg}
 	if status.IsTerminal() {
 		fin := now()
 		up.FinishedAt = &fin
