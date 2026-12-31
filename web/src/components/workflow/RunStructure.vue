@@ -62,7 +62,7 @@
              这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
              顺序就是当时发生的顺序，不按图的结构折回去。
              左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
-             是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
+             是怎么走过来的（通过 / 已暂停 / 循环回边），轴的那一段跟标签同色。
              展开 / 收起只看卡片底部那条「展开 / 收起」；进该次执行的会话走右上角那个图标按钮。 -->
         <div
           v-for="row in rows"
@@ -324,7 +324,7 @@ const runsPerNode = computed(() => {
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
  * 排好序，这里再用 orderExecutions 兜一次底），不按节点分组、不按图的结构
- * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环），
+ * 折回去。每行还带「上一步 → 这一步」的链路（通过 / 已暂停 / 循环回边），
  * 在左侧时间轴上显示出来。
  *
  * 还没开始过的节点（图里有、一条记录都没有）不在这里列——详情列表只列实际
@@ -829,10 +829,6 @@ function toggleOutput(key: string) {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-status-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
 .wf-status-dot[data-tone='muted'] {
   background: var(--border-strong, #999);
 }
@@ -955,17 +951,8 @@ function toggleOutput(key: string) {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-gap-line[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
 .wf-timeline-gap-line[data-tone='warning'] {
   background: var(--color-warning, #e08a00);
-}
-
-/* 从节点重跑：强调色（蓝），跟「通过 / 失败 / 循环」区分开。 */
-.wf-timeline-gap-line[data-tone='accent'] {
-  background: var(--accent-color, #2563eb);
 }
 
 /* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
@@ -984,14 +971,6 @@ function toggleOutput(key: string) {
 
 .wf-timeline-gap-dot[data-tone='ok'] {
   border-color: var(--color-success, #2f9e44);
-}
-
-.wf-timeline-gap-dot[data-tone='bad'] {
-  border-color: var(--color-danger, #d33);
-}
-
-.wf-timeline-gap-dot[data-tone='accent'] {
-  border-color: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-gap-dot[data-tone='warning'] {
@@ -1026,14 +1005,6 @@ function toggleOutput(key: string) {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-line[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
-.wf-timeline-line[data-tone='accent'] {
-  background: var(--accent-color, #2563eb);
-}
-
 .wf-timeline-line[data-tone='warning'] {
   background: var(--color-warning, #e08a00);
 }
@@ -1058,10 +1029,6 @@ function toggleOutput(key: string) {
 
 .wf-timeline-dot[data-tone='ok'] {
   background: var(--color-success, #2f9e44);
-}
-
-.wf-timeline-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
 }
 
 .wf-timeline-dot[data-tone='muted'] {
@@ -1096,19 +1063,9 @@ function toggleOutput(key: string) {
   color: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-link[data-tone='bad'] .wf-timeline-link-tag {
-  border-color: var(--color-danger, #d33);
-  color: var(--color-danger, #d33);
-}
-
 .wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
-}
-
-.wf-timeline-link[data-tone='accent'] .wf-timeline-link-tag {
-  border-color: var(--accent-color, #2563eb);
-  color: var(--accent-color, #2563eb);
 }
 
 .wf-structure-row {

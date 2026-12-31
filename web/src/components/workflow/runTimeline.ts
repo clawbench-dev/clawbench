@@ -1,6 +1,6 @@
 /**
  * 运行总览的时间轴：只按**真实执行发生的先后**排，再算出相邻两次执行之间
- * 走的是哪条链路（成功 / 失败 / 打回 / 循环）。
+ * 走的是哪条链路（通过 / 已暂停 / 循环回边）。
  *
  * 这里不按图的结构排，也不按节点分组：同一节点循环跑几遍就出现几次，位置
  * 永远是当时发生的位置。图只用来给「相邻两步」查那条连线叫什么、是不是回边。
@@ -8,7 +8,7 @@
 import type { NodeStatus, RunNode, WorkflowGraph } from './api'
 
 export type TimelineLinkKind = 'edge' | 'loop' | 'next'
-export type TimelineLinkTone = 'ok' | 'bad' | 'warning' | 'accent' | 'muted'
+export type TimelineLinkTone = 'ok' | 'warning' | 'muted'
 
 export interface TimelineLink {
   kind: TimelineLinkKind

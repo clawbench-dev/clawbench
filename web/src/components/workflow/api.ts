@@ -100,7 +100,7 @@ export interface WorkflowProgress {
   total: number
   done: number
   skipped: number
-  failed: number
+  paused: number
   pending: number
 }
 
@@ -531,7 +531,7 @@ export function computeProgress(run: WorkflowRun): WorkflowProgress {
     const paused = run.counts.paused ?? 0
     const pending = (run.counts.pending ?? 0) + (run.counts.running ?? 0)
     // 分子 = 成功 + 跳过（已暂停不是终态，不计入进度分子）。
-    return { total, done: succeeded + skipped, skipped, failed: 0, pending: pending + paused }
+    return { total, done: succeeded + skipped, skipped, paused, pending }
   }
   const latest = new Map<string, RunNode>()
   for (const n of run.nodes ?? []) {
@@ -543,15 +543,17 @@ export function computeProgress(run: WorkflowRun): WorkflowProgress {
   }
   let succeeded = 0
   let skipped = 0
+  let paused = 0
   for (const n of latest.values()) {
     if (n.status === 'succeeded') succeeded++
     else if (n.status === 'skipped') skipped++
+    else if (n.status === 'paused') paused++
   }
   return {
     total: total || latest.size,
     done: succeeded + skipped,
     skipped,
-    failed: 0,
-    pending: Math.max(0, (total || latest.size) - succeeded - skipped),
+    paused,
+    pending: Math.max(0, (total || latest.size) - succeeded - skipped - paused),
   }
 }

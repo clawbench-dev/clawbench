@@ -79,7 +79,7 @@ var dataMigrations = []namedDataMigration{
 	// 删 rerun / rerunWave / rerunNote / askCounts。**必须排在 dropRetiredColumns
 	// 之前**：workflow_run_nodes 的 failure_kind / attempt / origin 三列由它后面的
 	// dropRetiredColumns 删掉，这里只改状态值、不再读那三列。洗完之后严格解码才能
-	// 打开老图（edgeKeys 已不含 when、retiredNodeKeys 已删）。
+	// 打开老图（严格解码：图里残留任何已删除的旧键都会报错）。
 	{migWorkflowGraphCleanup, MigrateWorkflowGraphCleanup},
 }
 

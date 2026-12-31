@@ -220,8 +220,8 @@ const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
 
 /** 运行已暂停（有节点等你处理）：宿主据此决定是否放出输入框。 */
-const waitingInput = computed(() => run.value?.status === 'paused')
-watch(waitingInput, (v) => emit('waiting-change', v), { immediate: true })
+const pausedRun = computed(() => run.value?.status === 'paused')
+watch(pausedRun, (v) => emit('waiting-change', v), { immediate: true })
 
 // ── 状态位：交互式 / 无人值守（只管这一次运行，在状态条右端） ──
 const unattended = computed(() => run.value?.unattended === true)
@@ -311,19 +311,19 @@ const waitingHint = computed(() => {
 })
 
 const status = computed(() => run.value?.status ?? 'pending')
-const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
+const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, paused: 0, pending: 0 }))
 const isWaiting = computed(() => run.value?.status === 'paused' || (run.value?.pausedCount ?? 0) > 0)
 
-/** 状态栏里的进度明细：成功/跳过/失败/待执行，只在这一处显示。 */
+/** 状态栏里的进度明细：成功/跳过/已暂停/待执行，只在这一处显示。 */
 const breakdownText = computed(() =>
   t('workflow.run.breakdown', {
     ok: okCount.value,
     skipped: progress.value.skipped,
-    failed: progress.value.failed,
+    paused: progress.value.paused,
     pending: progress.value.pending,
   }),
 )
-const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
+const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped))
 
 const statusLabel = computed(() => {
   if (!run.value) return resolveError.value ? t('workflow.run.loadFailed') : t('workflow.run.loading')

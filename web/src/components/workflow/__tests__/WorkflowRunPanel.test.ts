@@ -8,9 +8,27 @@ import WorkflowRunPanel from '@/components/workflow/WorkflowRunPanel.vue'
  * （群聊 e2e 的「发一条消息没有气泡」就是这么红的）。
  */
 // 只替换 useI18n；createI18n 等仍用真实实现——@/i18n 模块初始化要用它。
+// 带参数的 t 按 zh 原文插值：缺了某个参数时字面量 `{paused}` 会原样留在渲染文本里，
+// 这样断言能抓到「占位符与传参对不上」（只返回 key 的假 t 抓不到）。
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  const { default: zh } = await import('@/i18n/locales/zh')
+  const lookup = (key: string): string | undefined => {
+    let cur: unknown = zh
+    for (const part of key.split('.')) {
+      if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
+        cur = (cur as Record<string, unknown>)[part]
+      } else return undefined
+    }
+    return typeof cur === 'string' ? cur : undefined
+  }
+  const t = (key: string, params?: Record<string, unknown>) => {
+    if (!params) return key
+    const raw = lookup(key)
+    if (!raw) return key
+    return raw.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m))
+  }
+  return { ...actual, useI18n: () => ({ t }) }
 })
 
 const { mockGetRunBySession, mockGetRun, mockSetRunUnattended } = vi.hoisted(() => ({
@@ -167,7 +185,7 @@ describe('WorkflowRunPanel', () => {
       nodes: [
         { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
       ],
-      counts: { succeeded: 1, skipped: 0, failed: 0, pending: 0 },
+      counts: { succeeded: 1, skipped: 0, paused: 0, pending: 0 },
     })
     const wrapper = mountPanel({
       enabled: true,
@@ -182,7 +200,7 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次，只读；整条运行级的
+  // 状态、进度、轮次、成功/跳过/已暂停/待执行明细只在顶部吸顶条说一次，只读；整条运行级的
   // 操作都在概览页底部 Footer 上（WorkflowRunPanel）。
   it('keeps the progress breakdown in the sticky status bar only', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
@@ -190,12 +208,12 @@ describe('WorkflowRunPanel', () => {
       id: 'run-1',
       sessionId: 's1',
       status: 'succeeded',
-      totalNodes: 4,
+      totalNodes: 5,
       doneNodes: 4,
       skippedNodes: 1,
       round: 2,
       nodes: [],
-      counts: { succeeded: 3, skipped: 1, failed: 0, pending: 0 },
+      counts: { succeeded: 3, skipped: 1, paused: 1, pending: 0 },
     })
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
@@ -203,6 +221,14 @@ describe('WorkflowRunPanel', () => {
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
     expect(wrapper.findAll('.wf-run-breakdown').length).toBe(1)
+    // 进度明细的占位符必须都被填上（缺 paused 参数会原样渲染 `{paused}`）。
+    const breakdown = bar.find('.wf-run-breakdown').text()
+    expect(breakdown).toContain('成功 3')
+    expect(breakdown).toContain('跳过 1')
+    expect(breakdown).toContain('已暂停 1')
+    expect(breakdown).toContain('待执行 0')
+    expect(breakdown).not.toContain('{paused}')
+    expect(breakdown).not.toContain('{ok}')
     // 有环路的图里「n/m 步」的分母（固定节点数）会和实际执行步数对不上，
     // 所以状态条不再显示这个计数，只看按节点分类的明细。
     expect(bar.text()).not.toContain('workflow.run.steps')
@@ -298,7 +324,7 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     const hint = wrapper.find('[data-role="workflow-run-hint"]')
     expect(hint.exists()).toBe(true)
-    expect(hint.text()).toContain('workflow.run.pausedNodesOverview')
+    expect(hint.text()).toContain('已暂停 · 等你处理：起草：还没写出交接卡')
     expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(true)
     wrapper.unmount()
   })
