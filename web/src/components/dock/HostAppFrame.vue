@@ -298,6 +298,13 @@ let autoStarted = false
  * 重新允许下一次自动救援）。
  */
 let recoverAttempted = false
+/**
+ * 上一次自动救援的时间。与 `recoverAttempted` 一起构成"同一波故障只救一次"：
+ * 短时间内又收到 `app is not running` 说明救不活，直接给重试入口；隔了很久
+ * 再次发生（例如又闲置回收了一次）算新的一波，允许再自动救一次。
+ */
+let lastNotRunningAt = 0
+const RECOVER_COOLDOWN_MS = 30_000
 /** 正在因为 `app is not running` 自动拉起应用并重新加载页面。 */
 const recovering = ref(false)
 
@@ -365,11 +372,13 @@ async function onStart(): Promise<void> {
 async function onNotRunning(): Promise<void> {
   if (props.app.kind !== 'hosted') return
   if (busy.value || recovering.value) return
-  if (recoverAttempted) {
+  const now = Date.now()
+  if (recoverAttempted && now - lastNotRunningAt < RECOVER_COOLDOWN_MS) {
     mountError.value = t('hostApps.notRunning')
     return
   }
   recoverAttempted = true
+  lastNotRunningAt = now
   await recoverByStart()
 }
 
