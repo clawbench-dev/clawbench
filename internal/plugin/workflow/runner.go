@@ -157,12 +157,11 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 			}
 		}
 	}
-	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
-		slog.Warn("workflow: record node session failed", "node_row", st.RunNodeID, "err", uerr)
-	}
-
 	// 节点会话必须能被取消：没有登记执行，CancelSession 是空操作
 	// （session_runtime.go：没有 runner 就没有可中断的执行）。
+	// 先领执行权、再把会话 id 写进节点行：反过来的话，那一小段里用户点
+	// 「终止」（StopNode 按行上的 session_id 调 CancelSession）会命中一条
+	// 还没有 runner 的会话，CancelSession 静默返回、这一轮照跑到底。
 	turnCtx, cancel := context.WithTimeout(ctx, time.Duration(st.Node.TimeoutSec)*time.Second)
 	defer cancel()
 
@@ -173,6 +172,16 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 		return nodeOutcome{Status: NodePaused, Error: "节点会话正忙，拒绝并发执行"}
 	}
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
+	// CancelSession 取消的是「认领出来的那个 ctx」（runner.cancel）；这一轮真正
+	// 跑的 turnCtx 挂在引擎 ctx 上。不把两者接起来的话，在「认领之后、RunTurn
+	// 登记这一轮的取消句柄之前」点终止，取消会落空、这一轮照跑到底（用户看到
+	// 点了终止没反应，测试里表现为 run 迟迟不落 paused）。
+	stopOnClaim := context.AfterFunc(claimed, cancel)
+	defer stopOnClaim()
+
+	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
+		slog.Warn("workflow: record node session failed", "node_row", st.RunNodeID, "err", uerr)
+	}
 
 	mode := service.ModeScheduled
 	if st.Interactive {

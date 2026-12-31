@@ -9,6 +9,7 @@
 package workflow
 
 import (
+	"clawbench/internal/model"
 	"clawbench/internal/plugin/config"
 	"clawbench/internal/plugins"
 )
@@ -32,5 +33,10 @@ func Register() {
 		APIPrefixes:  []string{"/api/workflows", "/api/workflow-runs"},
 		MountRoutes:  MountWorkflowRoutes,
 		ConfigFields: config.Fields("workflow"),
+		// 服务启动时把上一个进程留下的 running 运行 / 节点标 paused（wait_reason =
+		// restart）——不调的话重启后它们永远停在 running，既不会自己续跑，界面也
+		// 给不出「继续」按钮。走插件的 Start 钩子（main 在注册路由之后调），这是
+		// 服务启动时唯一会执行工作流代码的地方。
+		Start: func(model.Config) { PrepareStartup() },
 	})
 }
