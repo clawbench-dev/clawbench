@@ -48,7 +48,7 @@
         <span
           v-else
           class="settings-item__slider-value"
-          :class="{ 'settings-item__slider-value--editable': !disabled }"
+          :class="{ 'settings-item__slider-value--editable': !disabled, 'settings-item__slider-value--preview': scalePointer !== null }"
           :title="disabled ? '' : t('settings.items.sliderValueHint')"
           @click.stop="startSliderEdit"
         >{{ sliderDisplayValue }}</span>
@@ -64,8 +64,14 @@
           :min="min"
           :max="max"
           :step="step"
-          :value="modelValue"
+          :value="settingKey === 'uiScale' ? (liveSliderValue ?? modelValue) : modelValue"
           :disabled="disabled"
+          :aria-label="label"
+          :aria-valuetext="sliderDisplayValue"
+          @pointerdown="startScaleDrag"
+          @pointerup="endScaleDrag"
+          @pointercancel="endScaleDrag"
+          @lostpointercapture="endScaleDrag"
           @input="onSliderInput"
           @click.stop
         />
@@ -734,7 +740,7 @@ function themeBaseIconFor(opt: { label: string; value: unknown }) {
   return isDarkTheme(themeId) ? Moon : Sun
 }
 
-// Slider debounce: only emit final value after 300ms of inactivity
+// Other sliders and keyboard changes keep the inactivity debounce.
 let sliderDebounceTimer: ReturnType<typeof setTimeout> | null = null
 const SLIDER_DEBOUNCE_MS = 300
 
@@ -747,12 +753,36 @@ const SLIDER_DEBOUNCE_MS = 300
  */
 const liveSliderValue = ref<number | null>(null)
 
-onUnmounted(() => {
+function clearSliderDebounce() {
   if (sliderDebounceTimer) {
     clearTimeout(sliderDebounceTimer)
     sliderDebounceTimer = null
   }
-})
+}
+onUnmounted(clearSliderDebounce)
+
+// UI scale resizes the track itself. Even a long pause must not move it
+// underneath the pointer. Capture also covers release outside the track.
+const scalePointer = ref<number | null>(null)
+
+function startScaleDrag(e: PointerEvent) {
+  if (props.settingKey !== 'uiScale' || props.disabled || e.button !== 0 || scalePointer.value !== null) return
+  const slider = e.currentTarget as HTMLInputElement
+  slider.setPointerCapture?.(e.pointerId)
+  clearSliderDebounce()
+  scalePointer.value = e.pointerId
+}
+
+function endScaleDrag(e: PointerEvent) {
+  if (e.pointerId !== scalePointer.value) return
+  scalePointer.value = null
+  const value = liveSliderValue.value
+  if (e.type === 'pointerup' && !props.disabled && value !== null && value !== props.modelValue) {
+    emit('update:modelValue', value)
+  } else {
+    liveSliderValue.value = null
+  }
+}
 
 // Whatever the parent does with the value — accept it or hand back a different
 // one — the preview is over and the label follows the value in effect again.
@@ -760,7 +790,7 @@ onUnmounted(() => {
 // visible: the echoes of a real parent are often the same number, and a value
 // that never changes would otherwise leave a stale preview on screen forever.
 watch(() => props.modelValue, () => {
-  liveSliderValue.value = null
+  if (scalePointer.value === null) liveSliderValue.value = null
 })
 
 // Close editor when parent forces close (another editor opened)
@@ -828,8 +858,8 @@ function onSwitchChange(checked: boolean) {
 function onSliderInput(e: Event) {
   const value = Number((e.target as HTMLInputElement).value)
   liveSliderValue.value = value
-  // Debounce: cancel previous timer, only emit after user stops dragging
-  if (sliderDebounceTimer) clearTimeout(sliderDebounceTimer)
+  if (scalePointer.value !== null) return
+  clearSliderDebounce()
   sliderDebounceTimer = setTimeout(() => {
     emit('update:modelValue', value)
     sliderDebounceTimer = null
@@ -913,10 +943,7 @@ function commitSliderInput() {
   value = Number(value.toFixed(stepDecimals(props.step)))
   // A drag may still be waiting on its debounce; that emit would overwrite the
   // typed value a moment later, so the typed value wins and the drag is dropped.
-  if (sliderDebounceTimer) {
-    clearTimeout(sliderDebounceTimer)
-    sliderDebounceTimer = null
-  }
+  clearSliderDebounce()
   if (value === props.modelValue) {
     // Already in effect: just end the preview so the readout matches it.
     liveSliderValue.value = null
@@ -929,10 +956,7 @@ function commitSliderInput() {
 }
 
 function resetSlider() {
-  if (sliderDebounceTimer) {
-    clearTimeout(sliderDebounceTimer)
-    sliderDebounceTimer = null
-  }
+  clearSliderDebounce()
   // Reset is the value now in effect. Show it immediately (falling back to
   // modelValue would flash the old value when the parent does not echo) and
   // wait for the parent to confirm it like any other change.

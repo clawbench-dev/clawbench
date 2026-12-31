@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -545,6 +545,81 @@ describe('SettingsItem', () => {
     }
 
     const labelOf = (wrapper: any) => wrapper.find('.settings-item__slider-value').text()
+
+    describe('UI scale preview', () => {
+      const scale = { settingKey: 'uiScale', min: 0.5, max: 2, step: 0.01, displayFormat: 'percent' }
+      beforeEach(() => { vi.useFakeTimers() })
+      afterEach(() => { vi.useRealTimers() })
+
+      function pointer(el: Element, type: string, pointerId = 7) {
+        el.dispatchEvent(new PointerEvent(type, { pointerId, bubbles: true }))
+        return nextTick()
+      }
+
+      it('keeps the thumb and readout live across pauses, then applies only the release value', async () => {
+        const { wrapper, read } = mountWithParent(1, scale)
+        const slider = wrapper.get<HTMLInputElement>('input[type=range]')
+        const item = wrapper.getComponent(SettingsItem)
+
+        await pointer(slider.element, 'pointerdown')
+        await slider.setValue(1.1)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(read()).toBe(1)
+        expect(labelOf(wrapper)).toBe('110%')
+        expect(slider.element.valueAsNumber).toBe(1.1)
+
+        await slider.setValue(1.2)
+        await pointer(slider.element, 'pointerup', 8)
+        expect(item.emitted('update:modelValue')).toBeUndefined()
+        await pointer(slider.element, 'pointerup')
+        expect(read()).toBe(1.2)
+        await slider.trigger('change')
+        await pointer(slider.element, 'lostpointercapture')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(item.emitted('update:modelValue')).toEqual([[1.2]])
+        expect(labelOf(wrapper)).toBe('120%')
+      })
+
+      it.each(['pointercancel', 'lostpointercapture'])('restores the applied scale on %s', async (event) => {
+        const { wrapper, read } = mountWithParent(1.2, scale)
+        const slider = wrapper.get<HTMLInputElement>('input[type=range]')
+        await pointer(slider.element, 'pointerdown')
+        await slider.setValue(0.9)
+        expect(labelOf(wrapper)).toBe('90%')
+        await pointer(slider.element, event)
+        await pointer(slider.element, 'pointerup')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(labelOf(wrapper)).toBe('120%')
+        expect(slider.element.valueAsNumber).toBe(1.2)
+        expect(read()).toBe(1.2)
+        expect(wrapper.getComponent(SettingsItem).emitted('update:modelValue')).toBeUndefined()
+      })
+
+      it('keeps keyboard input debounced and takes over a pending change when a drag starts', async () => {
+        const { wrapper, read } = mountWithParent(1, scale)
+        const slider = wrapper.get('input[type=range]')
+        await slider.setValue(1.01)
+        expect(read()).toBe(1)
+        await vi.advanceTimersByTimeAsync(350)
+        expect(read()).toBe(1.01)
+        await slider.setValue(1.02)
+        await pointer(slider.element, 'pointerdown')
+        await vi.advanceTimersByTimeAsync(350)
+        expect(read()).toBe(1.01)
+        await slider.setValue(1.01)
+        await pointer(slider.element, 'pointerup')
+        expect(wrapper.getComponent(SettingsItem).emitted('update:modelValue')).toEqual([[1.01]])
+      })
+
+      it('still debounces other sliders during a pointer drag', async () => {
+        const { wrapper, read } = mountWithParent(1, { ...scale, settingKey: 'ttsSpeed' })
+        const slider = wrapper.get('input[type=range]')
+        await pointer(slider.element, 'pointerdown')
+        await slider.setValue(1.25)
+        await vi.advanceTimersByTimeAsync(350)
+        expect(read()).toBe(1.25)
+      })
+    })
 
     it('keeps the dragged value through the parent echo, then follows it again', async () => {
       vi.useFakeTimers()
