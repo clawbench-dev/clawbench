@@ -129,7 +129,8 @@
             v-else
             :setting-key="item.key"
             :label="getItemLabel(item)"
-            :description="item.descriptionKey ? t(item.descriptionKey) : ''"
+            :description="item.key === 'openProjectGithub' ? PROJECT_GITHUB_URL : (item.descriptionKey ? t(item.descriptionKey) : '')"
+            :copy-value="item.key === 'openProjectGithub' ? PROJECT_GITHUB_URL : ''"
             :type="plainFieldType(item)"
             :model-value="getItemValue(item)"
             :disabled="getItemDisabled(item)"
