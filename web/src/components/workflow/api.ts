@@ -345,6 +345,19 @@ export async function duplicateWorkflow(id: string, name: string): Promise<Workf
   return createWorkflow({ name, description: src.description, graph: src.graph, scope: 'project' })
 }
 
+/**
+ * 「自动重排」：把当前图（可以含未保存的修改）发给服务端算竖向坐标，
+ * 返回 id → 坐标。只算坐标、不落库——排版算法只有服务端一份
+ * （internal/plugin/workflow/layout.go）。
+ */
+export async function layoutWorkflow(id: string, graph: WorkflowGraph): Promise<Record<string, { x: number; y: number }>> {
+  const data = await apiPost<{ positions?: Record<string, { x: number; y: number }> }>(
+    `/api/workflows/${encodeURIComponent(id)}/layout`,
+    { graph },
+  )
+  return data?.positions ?? {}
+}
+
 /** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */
 export async function checkWorkflow(id: string): Promise<CheckIssue[]> {
   const data = await apiGet(`/api/workflows/${encodeURIComponent(id)}/check`)

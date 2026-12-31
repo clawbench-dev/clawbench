@@ -37,6 +37,12 @@ export interface LoopGeometry {
    * 按序号把通道往外错开，每条回边各占一道。
    */
   laneIndex?: number
+  /**
+   * 回边竖向通道必须绕过去的其他节点的最右边界（源/目标纵向区间内的节点）。
+   * 不传 = 不避让。分支图里右边那一列还有节点时，只按源/目标的右边界定通道
+   * 位置会把竖段压在那些节点上。
+   */
+  avoidRight?: number
 }
 
 /** 竖向通道离节点右边缘的横向间隙。 */
@@ -137,7 +143,7 @@ export function loopPath(g: LoopGeometry): LoopPath {
   // 下方通道在源节点底边之下，上方通道在目标顶边之上，保证横段不穿过节点。
   const dropY = Math.max(g.sourceBottom, g.sourceY) + LOOP_LANE_GAP * (1 + lane)
   const topY = Math.min(g.targetTop, g.targetY) - LOOP_LANE_GAP * (1 + lane)
-  const laneX = Math.max(g.sourceRight, g.targetRight) + LOOP_MARGIN + lane * LOOP_LANE_GAP
+  const laneX = Math.max(g.sourceRight, g.targetRight, g.avoidRight ?? 0) + LOOP_MARGIN + lane * LOOP_LANE_GAP
   const path = roundedPolyline([
     { x: g.sourceX, y: g.sourceY },
     { x: g.sourceX, y: dropY },

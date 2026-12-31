@@ -90,6 +90,24 @@ describe('loop edge routing', () => {
     expect(b.labelY).not.toBe(a.labelY)
   })
 
+  it('pushes the vertical lane past a sibling node that sits to the right', () => {
+    // 分支图：源/目标的右边还有别的节点（avoidRight），竖段要绕到它外面。
+    const avoidRight = 600
+    const { path } = loopPath({
+      sourceX: nodeA.x + nodeA.w / 2,
+      sourceY: nodeA.y + nodeA.h,
+      sourceBottom: nodeA.y + nodeA.h,
+      sourceRight: nodeA.x + nodeA.w,
+      targetX: nodeB.x + nodeB.w / 2,
+      targetY: nodeB.y,
+      targetTop: nodeB.y,
+      targetRight: nodeB.x + nodeB.w,
+      avoidRight,
+    })
+    const xs = numbersInPath(path).filter((_, i) => i % 2 === 0)
+    expect(xs).toContain(avoidRight + LOOP_MARGIN)
+  })
+
   it('rounds corners so the loop reads as a curve, not a hard rectangle', () => {
     const d = roundedPolyline([
       { x: 0, y: 0 },
