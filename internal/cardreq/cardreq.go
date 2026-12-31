@@ -60,10 +60,19 @@ type Outcome struct {
 
 // PendingCard is the read-only view of one registered card.
 type PendingCard struct {
+	// SessionID is the timeline session the card belongs to — the one the user
+	// is looking at (a workflow node's card lands on the run session, a group
+	// member's on the group). Resolved through TimelineSession at Open time.
 	SessionID string
-	CardID    string
-	Tag       string
-	Title     string
+	// SourceSessionID is the session the producer passed to Open before that
+	// mapping (a workflow node row, a group member row). The registry keys and
+	// every lookup use SessionID; this is only for callers that must know which
+	// hidden row opened the card (the notification emitter names the workflow
+	// node so a click lands on that node's view).
+	SourceSessionID string
+	CardID          string
+	Tag             string
+	Title           string
 	// Detail is the one-line description shown under Title (a confirm card's
 	// "what exactly"), carried here so notifications do not have to dig it out
 	// of Data.
@@ -134,7 +143,42 @@ type entry struct {
 var (
 	ownerLookupMu sync.RWMutex
 	ownerLookup   func(sessionID string) string
+
+	timelineMu      sync.RWMutex
+	timelineResolve func(sessionID string) string
 )
+
+// SetTimelineSessionResolver installs the mapping from a hidden
+// connection-binding row (a group member, a workflow NODE row) to the timeline
+// session the user actually looks at. Installed once at startup by the service
+// layer; nil means identity (tests, single chats).
+//
+// Every card a turn opens is shown in the session the user sees, so producers
+// resolve the card's session through TimelineSession before registering it:
+// a card left on a hidden row is invisible in the conversation the user is
+// watching and unanswerable (the dialog only pops in the session that opened
+// it), and the card_pending notification would deep-link to a session the
+// session list does not even show.
+func SetTimelineSessionResolver(fn func(sessionID string) string) {
+	timelineMu.Lock()
+	timelineResolve = fn
+	timelineMu.Unlock()
+}
+
+// TimelineSession maps sessionID to the user-visible timeline session (the
+// identity when no resolver is installed).
+func TimelineSession(sessionID string) string {
+	timelineMu.RLock()
+	fn := timelineResolve
+	timelineMu.RUnlock()
+	if fn == nil {
+		return sessionID
+	}
+	if mapped := fn(sessionID); mapped != "" {
+		return mapped
+	}
+	return sessionID
+}
 
 // SetOwnerLookup installs the query that tells the registry which turn (if any)
 // is running on a session right now: the returned string is an opaque owner
@@ -229,17 +273,31 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 	if cardID == "" {
 		cardID = newCardID()
 	}
-	k := key(req.SessionID, cardID)
+	// The card is shown on the timeline session the user actually sees: a
+	// producer may pass a hidden connection-binding row (a workflow node row,
+	// a group member row) and must not leak it into the registry, because the
+	// dialog only pops in the session it was opened in and the card_pending
+	// notification deep-links to it. An ACP permission card already passes the
+	// mapped session and carries the connection's own row on OwnerSessionID;
+	// that row is the source, and the mapping of an already-mapped session is
+	// the identity.
+	sourceSession := req.OwnerSessionID
+	if sourceSession == "" {
+		sourceSession = req.SessionID
+	}
+	timelineSession := TimelineSession(req.SessionID)
+	k := key(timelineSession, cardID)
 	e := &entry{
 		card: PendingCard{
-			SessionID: req.SessionID,
-			CardID:    cardID,
-			Tag:       req.Tag,
-			Title:     req.Title,
-			Detail:    req.Detail,
-			Data:      req.Data,
-			Channel:   req.Channel,
-			ExpiresAt: req.ExpiresAt,
+			SessionID:       timelineSession,
+			SourceSessionID: sourceSession,
+			CardID:          cardID,
+			Tag:             req.Tag,
+			Title:           req.Title,
+			Detail:          req.Detail,
+			Data:            req.Data,
+			Channel:         req.Channel,
+			ExpiresAt:       req.ExpiresAt,
 		},
 		out: make(chan Outcome, 1),
 	}
@@ -340,7 +398,7 @@ func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 // no longer pending (settled, expired, cancelled, or never opened) returns
 // ErrUnknownCard.
 func (r *Registry) Settle(sessionID, cardID string, answers []model.CardAnswer) error {
-	if !r.settleKey(key(sessionID, cardID), StateSettled, answers) {
+	if !r.settleKey(key(TimelineSession(sessionID), cardID), StateSettled, answers) {
 		return ErrUnknownCard
 	}
 	return nil
@@ -349,7 +407,7 @@ func (r *Registry) Settle(sessionID, cardID string, answers []model.CardAnswer) 
 // Cancel closes one pending card as cancelled (the turn that owned it ended, or
 // the caller gave up). It reports whether this call claimed the card.
 func (r *Registry) Cancel(sessionID, cardID string) bool {
-	return r.settleKey(key(sessionID, cardID), StateCancelled, nil)
+	return r.settleKey(key(TimelineSession(sessionID), cardID), StateCancelled, nil)
 }
 
 // CancelByOwner closes every pending card opened by the given turn owner
@@ -406,7 +464,7 @@ func (r *Registry) Close() {
 func (r *Registry) Pending(sessionID, cardID string) (PendingCard, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e, ok := r.entries[key(sessionID, cardID)]
+	e, ok := r.entries[key(TimelineSession(sessionID), cardID)]
 	if !ok || e.claimed {
 		return PendingCard{}, false
 	}
@@ -424,7 +482,7 @@ func (r *Registry) Pending(sessionID, cardID string) (PendingCard, bool) {
 func (r *Registry) ClosedState(sessionID, cardID string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e, ok := r.entries[key(sessionID, cardID)]
+	e, ok := r.entries[key(TimelineSession(sessionID), cardID)]
 	if !ok || !e.claimed {
 		return "", false
 	}
@@ -439,6 +497,7 @@ func (r *Registry) ClosedState(sessionID, cardID string) (string, bool) {
 // card waiting now", which made the shown card jump around and could hide the
 // one that had been waiting longest.
 func (r *Registry) PendingBySession(sessionID string) []PendingCard {
+	sessionID = TimelineSession(sessionID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entries := make([]*entry, 0)
@@ -487,7 +546,7 @@ func (r *Registry) Count() int {
 // Test-only: the real backstop (2 minutes for a confirmation, 30 for a form
 // question) is not something a test can wait for.
 func (r *Registry) ExpireForTest(sessionID, cardID string) bool {
-	return r.settleKey(key(sessionID, cardID), StateExpired, nil)
+	return r.settleKey(key(TimelineSession(sessionID), cardID), StateExpired, nil)
 }
 
 // SetEventHandlersForTest replaces the state-transition handlers and returns a

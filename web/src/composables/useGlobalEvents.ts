@@ -50,6 +50,16 @@ export interface ServerEvent {
         card_id?: string
         card_title?: string
         card_detail?: string
+        // The workflow node a waiting card belongs to (card_pending only): the
+        // card is registered on the run session, this names the node so a
+        // notification click opens that node's view.
+        workflow_node?: {
+            run_session_id?: string
+            node_id?: string
+            node_name?: string
+            exec_id?: string
+            session_id?: string
+        }
         project_path?: string
         // chat_stream events (e.g. user_message) carry a ChatStreamData body:
         // { session_id, event_type, payload }. These are optional and loose —
@@ -1055,10 +1065,22 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
         const sessionId = data.session_id
         const projectPath = data.project_path
         messageId = data.message_id
+        // A waiting card raised by a workflow node names that node: the click
+        // lands on the node's view instead of the run overview.
+        const wn = data.workflow_node
+        const workflowNode = wn && wn.run_session_id && wn.node_id
+            ? {
+                runSessionId: wn.run_session_id,
+                nodeId: wn.node_id,
+                nodeName: wn.node_name || '',
+                execId: wn.exec_id || '',
+                sessionId: wn.session_id || '',
+            }
+            : undefined
         if (sessionId) {
             onClick = () => {
                 window.dispatchEvent(new CustomEvent('clawbench-open-session', {
-                    detail: { sessionId, projectPath },
+                    detail: { sessionId, projectPath, workflowNode },
                 }))
             }
         }

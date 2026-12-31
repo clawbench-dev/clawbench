@@ -2048,7 +2048,7 @@ function switchTab(tab: string, force = false) {
  * strings (Android reads them via getStringExtra; the popover's
  * CompletionItem types taskId as string).
  */
-interface OpenSessionDetail { sessionId?: string; projectPath?: string; messageId?: number; fromNotificationCenter?: boolean }
+interface OpenSessionDetail { sessionId?: string; projectPath?: string; messageId?: number; fromNotificationCenter?: boolean; workflowNode?: { runSessionId?: string; nodeId?: string; nodeName?: string; execId?: string; sessionId?: string } }
 interface OpenTaskDetail { taskId?: string; executionId?: string; projectPath?: string; fromNotificationCenter?: boolean }
 
 /**
@@ -2130,12 +2130,24 @@ function handleOpenSession(e: Event) {
     appLog.w(TAG, 'clawbench-open-session: no sessionId in detail, ignoring')
     return
   }
-  const { sessionId, projectPath, messageId } = detail
+  const { sessionId, projectPath, messageId, workflowNode } = detail
   // Park the message target BEFORE switching: the chat panel consumes it once
   // the target session's messages are on screen (it may still have to load, and
   // may live in another project). Same mechanism the quote jump uses, so the
   // scroll + highlight behave identically.
   if (messageId) setPendingMessageNavigation(sessionId, messageId)
+  // A workflow node's waiting card: the session is the run session, and the
+  // click must land on that node's view. Park the node request BEFORE the
+  // switch for the same reason as the message target — the chat panel consumes
+  // it once the run detail for this session has arrived.
+  if (workflowNode?.nodeId) {
+    requestOpenWorkflowNode({
+      sessionId: workflowNode.runSessionId || sessionId,
+      nodeId: workflowNode.nodeId,
+      name: workflowNode.nodeName || workflowNode.nodeId,
+      execId: workflowNode.execId || '',
+    })
+  }
   const crossProject = !!projectPath && projectPath !== store.state.projectRoot
   if (!crossProject) recordNotificationOrigin(detail)
   if (crossProject) {
@@ -3079,6 +3091,10 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
     } else {
         const meta = SESSION_STATUS_META[status]
         if (!meta) return
+        // A waiting card raised by a workflow node names that node: the click
+        // must open the node's view (otherwise the run overview loads with no
+        // node header). Only present on card_pending of a workflow node.
+        const wn = data.workflow_node
         completionPopover.push({
             groupKey: `session:${sessionId}`,
             kind: 'session',
@@ -3088,6 +3104,15 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
             title: data.session_title || gt('chat.popover.untitledSession'),
             body,
             sessionId,
+            workflowNode: wn && wn.run_session_id && wn.node_id
+                ? {
+                    runSessionId: wn.run_session_id,
+                    nodeId: wn.node_id,
+                    nodeName: wn.node_name || '',
+                    execId: wn.exec_id || '',
+                    sessionId: wn.session_id || '',
+                }
+                : undefined,
             agentId: data.agent_id || '',
             projectPath,
             projectName,

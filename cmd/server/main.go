@@ -1390,6 +1390,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 成员行上（映射成群会话），工作流节点的连接挂在隐藏的节点会话行上（映射成
 	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
 	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
+	// 同一套映射也交给卡片登记表：MCP 确认卡与凭证卡的会话 id 来自 MCP 请求头，
+	// 那是隐藏的节点会话行；不映射的话卡会登记在用户看不见的会话上（弹层不弹、
+	// 通知点进去是空会话）。
+	cardreq.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn

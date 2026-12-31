@@ -187,10 +187,37 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, cardIn
 		if len(cardInfo) > 2 {
 			data.CardDetail = cardInfo[2]
 		}
+		// cardInfo[3] is the session that opened the card before the timeline
+		// mapping (a workflow NODE row): when it names a node, the click has to
+		// land on that node's view rather than the run overview.
+		if len(cardInfo) > 3 && cardInfo[3] != "" {
+			data.WorkflowNode = workflowNodeRefForSession(cardInfo[3])
+		}
 	}
 
 	data.ProjectPath = store.GetSessionProjectPath(sessionID)
 	return data
+}
+
+// workflowNodeRefForSession builds the click target for a card that opened on a
+// hidden workflow node row: the run session the card is shown on plus that node
+// and execution. Returns nil for anything that is not a node session.
+func workflowNodeRefForSession(nodeSessionID string) *ws.WorkflowNodeRef {
+	if nodeSessionID == "" {
+		return nil
+	}
+	targets := WorkflowNodeTargets([]string{nodeSessionID})
+	t, ok := targets[nodeSessionID]
+	if !ok || t.RunSessionID == "" || t.NodeID == "" {
+		return nil
+	}
+	return &ws.WorkflowNodeRef{
+		RunSessionID: t.RunSessionID,
+		NodeID:       t.NodeID,
+		NodeName:     t.NodeName,
+		ExecID:       t.ExecID,
+		SessionID:    nodeSessionID,
+	}
 }
 
 // pushSessionEvent sends the DingTalk/Feishu push for a session event. Pass the

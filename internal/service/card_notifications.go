@@ -20,8 +20,17 @@ func EmitCardPending(card cardreq.PendingCard) {
 	if card.SessionID == "" || card.CardID == "" {
 		return
 	}
+	// card.SessionID is already the timeline session (cardreq.Open maps a
+	// hidden connection-binding row through TimelineSession). The source row
+	// rides along as the 4th value so the event can name the workflow node the
+	// card waits on — a click then lands on that node's view. Empty for an
+	// ordinary chat (no hidden row to resolve).
+	source := ""
+	if card.SourceSessionID != card.SessionID {
+		source = card.SourceSessionID
+	}
 	EmitSessionEvent(ResolveGroupTimelineID(card.SessionID), ws.StatusCardPending, false,
-		card.CardID, card.Title, card.Detail)
+		card.CardID, card.Title, card.Detail, source)
 }
 
 // EmitCardResolved announces that a card is no longer waiting (answered,
