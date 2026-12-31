@@ -205,15 +205,9 @@ func deleteProjectRows(id int64) ([]string, error) {
 	// Collect the session ids first: their deferred-tool records live in
 	// process memory and have to be dropped after the commit (same as
 	// DeleteSession does for a single session).
-	var sessionIDs []string
-	if rows, qErr := tx.QueryContext(ctx, "SELECT id FROM chat_sessions WHERE project_id = ?", id); qErr == nil {
-		for rows.Next() {
-			var sid string
-			if rows.Scan(&sid) == nil {
-				sessionIDs = append(sessionIDs, sid)
-			}
-		}
-		_ = rows.Close()
+	sessionIDs, err := queryStringColumnTx(ctx, tx, "SELECT id FROM chat_sessions WHERE project_id = ?", id)
+	if err != nil {
+		return nil, fmt.Errorf("collect project sessions: %w", err)
 	}
 
 	// The project's own sessions, then the registry row.
@@ -240,6 +234,29 @@ func deleteProjectRows(id int64) ([]string, error) {
 		agentcore.ForgetDeferredSession(sid)
 	}
 	return deletedAgents, nil
+}
+
+// queryStringColumnTx runs a single-column string query inside tx and returns
+// the column values. The rows are always closed and their iteration error is
+// checked; a query, scan or iteration error is reported to the caller.
+func queryStringColumnTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // historyPredicate matches a chat_history row that belongs to the project.

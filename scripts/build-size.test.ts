@@ -320,6 +320,16 @@ describe('Build output verification (Issue #328)', () => {
             //     locales) plus entry-chunk source. Budget raised to measured
             //     + the same ~40KB headroom.
             //
+            //   - 2026-12-31 re-measured at 4,882,350 (+239,079 over the 12-27
+            //     number): the local main backlog since then (file encoding
+            //     picker + file details drawer, browser loopback banner,
+            //     workflow canvas layout, session list grouping/sorting,
+            //     html-preview and markdown element colours). Preload set
+            //     unchanged (same 9 files), no new dependency; growth is the
+            //     eagerly bundled i18n pair (file encoding + loopback strings
+            //     in both locales) plus entry-chunk source. Budget raised to
+            //     measured + the same ~40KB headroom.
+            //
             // The headroom stays ~40KB on purpose (r1 review): raising this
             // number to whatever the build happens to weigh turns the test into
             // a rubber stamp. If it trips, re-measure and say in the commit
@@ -328,7 +338,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_840_000
+            const firstScreenThreshold = 4_925_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)

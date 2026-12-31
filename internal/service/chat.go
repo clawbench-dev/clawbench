@@ -4192,15 +4192,9 @@ func HardDeleteSession(sessionID string) error {
 	// The member rows are also the session ids their turns record deferred
 	// tools under (group_member_turn passes the member row id as the
 	// ClawbenchSessionID), so collect them for the in-memory cleanup below.
-	var memberIDs []string
-	if rows, qErr := tx.Query("SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType); qErr == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				memberIDs = append(memberIDs, id)
-			}
-		}
-		_ = rows.Close()
+	memberIDs, err := queryStringColumnTx(context.Background(), tx, "SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	if err != nil {
+		return fmt.Errorf("collect group member sessions: %w", err)
 	}
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
 	// A group's undelivered private notes belong to the group; without this

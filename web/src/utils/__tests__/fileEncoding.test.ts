@@ -86,6 +86,9 @@ describe('encoding option table mirrors the backend', () => {
     const goSrc = readFileSync(resolve(__dirname, '../../../../internal/filex/encoding.go'), 'utf8')
     const names = new Set<string>()
     for (const m of goSrc.matchAll(/\{name:\s*"([^"]+)"/g)) names.add(m[1])
+    // The UTF labels are declared as constants (EncodingUTF8 = "UTF-8") and
+    // referenced from the table by name, so collect those spellings too.
+    for (const m of goSrc.matchAll(/\bEncoding\w+\s*=\s*"([^"]+)"/g)) names.add(m[1])
     expect(names.size).toBeGreaterThan(10)
     for (const opt of ENCODING_OPTIONS) {
       if (opt.value === ENCODING_AUTO) continue

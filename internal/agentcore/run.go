@@ -691,7 +691,7 @@ func (r *runner) toolCallsExhausted() bool {
 	return limit > 0 && r.spec.Budget.ToolCalls() >= limit
 }
 
-func (r *runner) run(ctx context.Context) { //nolint:gocyclo // 一轮对话的主循环：事件分发与收尾是一条流程
+func (r *runner) run(ctx context.Context) { //nolint:gocyclo,gocognit // 一轮对话的主循环：事件分发与收尾是一条流程
 	if r.spec.Client == nil {
 		r.fail(fmt.Errorf("no model endpoint is configured for this agent"))
 		return
@@ -1410,11 +1410,17 @@ func (r *runner) buildTools() {
 	for _, t := range r.toolList {
 		r.toolIndex[t.Name()] = t
 	}
-	// Deferred tools (MCP tools) are listed by name only until tool_search
-	// loads their declaration. tool_search itself is declared in full — it is
-	// the one tool the model must always be able to see. Loaded tools are
-	// remembered for the whole conversation when the caller passed a
-	// DeferredMemory, so the model searches once per conversation, not per turn.
+	r.registerDeferredTools()
+	r.refreshToolSpecsTokens()
+}
+
+// registerDeferredTools wires up deferred (on-demand) tool declarations:
+// MCP tools are listed by name only until tool_search loads their declaration.
+// tool_search itself is declared in full — it is the one tool the model must
+// always be able to see. Loaded tools are remembered for the whole
+// conversation when the caller passed a DeferredMemory, so the model searches
+// once per conversation, not per turn.
+func (r *runner) registerDeferredTools() {
 	r.loadedDeferred = make(map[string]bool)
 	if r.spec.DeferredMemory != nil && r.spec.ClawbenchSessionID != "" {
 		for _, name := range r.spec.DeferredMemory.LoadedDeferred(r.spec.ClawbenchSessionID) {
@@ -1425,7 +1431,6 @@ func (r *runner) buildTools() {
 		r.toolList = append(r.toolList, &toolSearchTool{r: r})
 		r.toolIndex[toolSearchName] = r.toolList[len(r.toolList)-1]
 	}
-	r.refreshToolSpecsTokens()
 }
 
 // hasDeferredTools reports whether any tool opts into deferred declaration.

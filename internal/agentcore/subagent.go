@@ -109,14 +109,14 @@ func (t *taskTool) Spec() tools.Spec {
 			"Independent tasks can be delegated in the SAME reply as several task calls and then run at the same time; " +
 			"send one task on its own when it depends on the previous report.",
 		Parameters: map[string]any{
-			"type": "object",
+			schemaTypeKey: schemaObject,
 			"properties": map[string]any{
 				taskArgDescription: map[string]any{
-					"type":        "string",
+					schemaTypeKey: schemaStringVal,
 					"description": "A short (3-6 word) label for the task, shown on the card.",
 				},
 				taskArgPrompt: map[string]any{
-					"type":        "string",
+					schemaTypeKey: schemaStringVal,
 					"description": "The complete brief: background, scope, and the expected output.",
 				},
 			},
