@@ -129,8 +129,8 @@
             v-else
             :setting-key="item.key"
             :label="getItemLabel(item)"
-            :description="item.key === 'openProjectGithub' ? PROJECT_GITHUB_URL : (item.descriptionKey ? t(item.descriptionKey) : '')"
-            :copy-value="item.key === 'openProjectGithub' ? PROJECT_GITHUB_URL : ''"
+            :description="projectLinkUrl(item.key) || (item.descriptionKey ? t(item.descriptionKey) : '')"
+            :copy-value="projectLinkUrl(item.key)"
             :type="plainFieldType(item)"
             :model-value="getItemValue(item)"
             :disabled="getItemDisabled(item)"
@@ -1063,6 +1063,19 @@ async function handleUpdate(item: ItemSpec, value: unknown) {
   } catch {
     toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   }
+}
+
+/**
+ * Project identity links render their full address as the row's description
+ * and expose a copy button. The rows still open the URL when clicked; the copy
+ * button is what lets users share or clone without opening the browser.
+ */
+const PROJECT_LINK_URLS: Record<string, string> = {
+  openProjectHomepage: PROJECT_HOMEPAGE_URL,
+  openProjectGithub: PROJECT_GITHUB_URL,
+}
+function projectLinkUrl(key: string): string {
+  return PROJECT_LINK_URLS[key] ?? ''
 }
 
 function handleClick(item: ItemSpec) {
