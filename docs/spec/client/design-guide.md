@@ -879,6 +879,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 |---|---|
 | `components/common/__tests__/designTokens.css.test.ts` | token 设计值、主题块完整性、未定义 token 引用、窗口控件对比度配方 |
 | `utils/__tests__/mdElementColors.test.ts` | Markdown 元素分色（助手气泡与 `.markdown-body` 的标题/行内代码/引用竖线/列表圆点/表头/分隔线/删除线/斜体各一色）：颜色取自每套主题自己的 `--code-syntax-*`、36 套主题 × 5 底色对比度 ≥4.5、排除深度思考区与标注芯片、数据表表头在 `table.css` 同用 `--md-th`、无开关 |
+| `utils/__tests__/webviewBoldCompensation.test.ts` | Android WebView 的 600/700 字重加粗补偿：计算字重 ≥600 的元素各自标 `data-wv-bold`、`[data-webview-mode]` 下 `base.css` 描 0.12px currentColor 并把加粗元素里普通字重的后代重置回 0、无该属性时不标也不描、动态新增节点补标、属性撤掉时清标 |
 | `__tests__/fontDrivenScaling.test.ts` | 根字号是唯一缩放入口（`--dp` 唯一声明、html 不得用 `--font-size-*`）、全仓无 `zoom`、Electron 不再走 `setZoomFactor`、token 都走 `--dp`、发丝线不被缩放、lucide 属性选择器齐备、宽屏断点用有效宽度且监听缩放事件、**全仓 `<style>`（含 `src/assets/*.css`）无裸 `font-size: Npx` / `letter-spacing: Npx`**、`designToCss` 唯一实现且被各阈值比较点消费 |
 | `components/common/__tests__/countBadge.css.test.ts` | 角标几何全局唯一、scoped 未重加圆角 |
 | `components/common/__tests__/dataTableBorders.css.test.ts` | 表格边框只在 `css/table.css` 声明（其余四文件不得再写 `border-collapse` / `--table-border`）；简单表 `collapse` + 1px 网格、数据表每条边只画一次（右+下，首列补左、表头补上）、合计行不叠线、冻结列不额外叠分隔线 |

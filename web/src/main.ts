@@ -29,6 +29,7 @@ import { registerPwaServiceWorker } from './utils/pwaServiceWorker.ts'
 import { createSingleTabGuard } from './composables/useSingleTab.ts'
 import SingleTabBlocked from './components/common/SingleTabBlocked.vue'
 import { installLocalMediaFallback } from './utils/localMediaFallback.ts'
+import { installWebviewBoldCompensation } from './utils/webviewBoldCompensation.ts'
 import { installMediaFullscreenGuard } from './utils/mediaFullscreenGuard.ts'
 import { installInlineZoom } from './utils/inlineZoom.ts'
 import { installSvgMediaAutoFit } from './utils/svgMediaFit.ts'
@@ -79,6 +80,11 @@ installAuthRedirectInterceptor()
 // /api/fs/* with no existence check, so a missing file previously left an
 // unexplained gap (issue #501). Document-level capture listener, installed once.
 installLocalMediaFallback()
+
+// Android WebView 的 600/700 字重看起来比浏览器细：给所有计算字重 ≥600 的元素标上
+// data-wv-bold，css/base.css 在 [data-webview-mode] 下描一圈极细的 currentColor。
+// 没有该属性（web / 桌面 / 鸿蒙）时什么都不做。
+installWebviewBoldCompensation()
 
 // A media element that fails to load while it holds HTML5 fullscreen would be
 // hidden but stay the fullscreen element, leaving the top-layer <html>
