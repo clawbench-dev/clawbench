@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
@@ -1299,4 +1300,137 @@ func TestServeThinkingDetail_ArchivedSessionReadable(t *testing.T) {
 	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/ai/chat/thinking?think_id=th_arc01&message_id="+fmt.Sprintf("%d", msgID), nil), env.ProjectDir)
 	w := callHandler(ServeThinkingDetail, req)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+func TestServeSessions_AttachesWorkflowRunState(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	wfID, err := service.CreateSession(env.ProjectDir, "claude", "Workflow", "", "", "default", "workflow")
+	require.NoError(t, err)
+	plainID, err := service.CreateSession(env.ProjectDir, "claude", "Plain", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	pid, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+
+	_, err = store.WriteExec(dbschema.WorkflowRunsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunNodesDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id, round) VALUES (?, ?, ?, ?, 'paused', ?, ?)`,
+		"run-1", "wf-1", pid, `{"nodes":[]}`, wfID, 1,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, agent_id, session_id, started_at) VALUES
+		 ('e0', 'run-1', 'n0', 'done', 'succeeded', 'claude', 'ns0', '2025-01-01 00:00:00'),
+		 ('e1', 'run-1', 'n1', '评审', 'running', 'claude', 'ns1', '2025-01-01 00:00:01'),
+		 ('e2', 'run-1', 'n2', '起草', 'paused', 'codebuddy', 'ns2', '2025-01-01 00:00:02')`,
+	)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions?limit=50", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessions, req)
+	assertOK(t, w)
+
+	var page struct {
+		Sessions []struct {
+			ID          string `json:"id"`
+			WorkflowRun *struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+				Round  int    `json:"round"`
+				Nodes  []struct {
+					ID        string `json:"id"`
+					NodeID    string `json:"nodeId"`
+					NodeName  string `json:"nodeName"`
+					Status    string `json:"status"`
+					AgentID   string `json:"agentId"`
+					SessionID string `json:"sessionId"`
+				} `json:"nodes"`
+			} `json:"workflowRun"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	byID := map[string]int{}
+	for i, s := range page.Sessions {
+		byID[s.ID] = i
+	}
+	require.Contains(t, byID, wfID)
+	require.Contains(t, byID, plainID)
+	run := page.Sessions[byID[wfID]].WorkflowRun
+	require.NotNil(t, run, "the project list must carry the run state on the row")
+	assert.Equal(t, "run-1", run.ID)
+	assert.Equal(t, "paused", run.Status)
+	assert.Equal(t, 1, run.Round)
+	require.Len(t, run.Nodes, 2, "only the running / paused nodes are embedded")
+	assert.Equal(t, "评审", run.Nodes[0].NodeName)
+	assert.Equal(t, "running", run.Nodes[0].Status)
+	assert.Equal(t, "ns1", run.Nodes[0].SessionID)
+	assert.Equal(t, "起草", run.Nodes[1].NodeName)
+	assert.Equal(t, "paused", run.Nodes[1].Status)
+	assert.Nil(t, page.Sessions[byID[plainID]].WorkflowRun, "non-workflow rows carry no run state")
+}
+
+func TestServeGlobalSessions_AttachesWorkflowRunStateAcrossProjects(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// The run lives in ANOTHER project than the caller's cookie: the global list
+	// must still carry its state (the caller cannot fetch that project's run
+	// endpoints at all).
+	otherDir := t.TempDir()
+	_, err := store.ProjectIDForPath(otherDir)
+	require.NoError(t, err)
+	wfID, err := service.CreateSession(otherDir, "claude", "Workflow", "", "", "default", "workflow")
+	require.NoError(t, err)
+	pid, err := store.ProjectIDForPath(otherDir)
+	require.NoError(t, err)
+
+	_, err = store.WriteExec(dbschema.WorkflowRunsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunNodesDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id, round) VALUES (?, ?, ?, ?, 'running', ?, 0)`,
+		"run-x", "wf-x", pid, `{"nodes":[]}`, wfID,
+	)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, agent_id, session_id) VALUES ('ex', 'run-x', 'nx', '执行', 'running', 'claude', 'nsx')`,
+	)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=50", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+
+	var page struct {
+		Sessions []struct {
+			ID          string `json:"id"`
+			WorkflowRun *struct {
+				Status string `json:"status"`
+				Nodes  []struct {
+					NodeName string `json:"nodeName"`
+					Status   string `json:"status"`
+				} `json:"nodes"`
+			} `json:"workflowRun"`
+		} `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	var got bool
+	for _, s := range page.Sessions {
+		if s.ID != wfID {
+			continue
+		}
+		got = true
+		require.NotNil(t, s.WorkflowRun)
+		assert.Equal(t, "running", s.WorkflowRun.Status)
+		require.Len(t, s.WorkflowRun.Nodes, 1)
+		assert.Equal(t, "执行", s.WorkflowRun.Nodes[0].NodeName)
+	}
+	assert.True(t, got, "the other project's workflow session must be listed")
 }

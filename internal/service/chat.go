@@ -1647,6 +1647,80 @@ func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
 	return out
 }
 
+// GetWorkflowRunBriefsForSessions returns, for each workflow run session, the
+// state of its latest run: status, round, and the nodes currently running or
+// waiting for the user. Used by the session list endpoints (project list and
+// global list alike) so a run row renders its state from the row itself.
+// Non-workflow / unknown sessions are absent from the map.
+func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.WorkflowRunBrief {
+	out := map[string]*model.WorkflowRunBrief{}
+	if len(sessionIDs) == 0 {
+		return out
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",")
+	args := make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		args[i] = id
+	}
+	// Latest run per session: ORDER BY started_at ASC, so the last row seen
+	// for a session wins. A session normally has exactly one run.
+	rows, err := store.ReadDB().Query(
+		"SELECT id, session_id, workflow_id, status, round FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
+		args...,
+	)
+	if err != nil {
+		return out
+	}
+	runIDs := make([]string, 0, len(sessionIDs))
+	for rows.Next() {
+		var id, sid, wfID, status string
+		var round int
+		if err := rows.Scan(&id, &sid, &wfID, &status, &round); err != nil {
+			continue
+		}
+		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Round: round}
+		runIDs = append(runIDs, id)
+	}
+	_ = rows.Err()
+	rows.Close()
+	if len(runIDs) == 0 {
+		return out
+	}
+
+	nodePH := strings.TrimSuffix(strings.Repeat("?,", len(runIDs)), ",")
+	nodeArgs := make([]any, 0, len(runIDs))
+	for _, id := range runIDs {
+		nodeArgs = append(nodeArgs, id)
+	}
+	nodeRows, err := store.ReadDB().Query(
+		"SELECT id, run_id, node_id, node_name, status, agent_id, error, session_id FROM workflow_run_nodes WHERE run_id IN ("+nodePH+") AND status IN ('running','paused') ORDER BY started_at ASC, rowid ASC, iteration ASC, exec_seq ASC, node_id ASC",
+		nodeArgs...,
+	)
+	if err != nil {
+		return out
+	}
+	defer nodeRows.Close()
+	byRunID := map[string]*model.WorkflowRunBrief{}
+	for _, b := range out {
+		byRunID[b.ID] = b
+	}
+	for nodeRows.Next() {
+		var n model.WorkflowRunNodeBrief
+		var runID string
+		if err := nodeRows.Scan(&n.ID, &runID, &n.NodeID, &n.NodeName, &n.Status, &n.AgentID, &n.Error, &n.SessionID); err != nil {
+			continue
+		}
+		if b := byRunID[runID]; b != nil {
+			b.Nodes = append(b.Nodes, n)
+			if n.Status == "paused" {
+				b.PausedCount++
+			}
+		}
+	}
+	_ = nodeRows.Err()
+	return out
+}
+
 // FilterSessionsByTag narrows an in-memory session slice to those carrying a
 // tag of the given name visible in projectPath. Only used by the unpaginated
 // path (limit <= 0); the paged path pushes the same predicate into SQL.

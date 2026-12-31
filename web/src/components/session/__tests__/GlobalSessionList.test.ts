@@ -196,6 +196,74 @@ describe('GlobalSessionList', () => {
     wrapper.unmount()
   })
 
+  it('shows the workflow run state from the row itself (same as the project list)', () => {
+    // 全局列表以前只认 running/runningSessionIds，工作流运行会话两样都不占，
+    // 所以行永远是静止的。现在运行状态由会话列表接口带在行上（workflowRun），
+    // 两个列表共用 SessionRow 的同一处渲染。
+    const wrapper = mountList({
+      sessions: [row({
+        id: 'w1',
+        title: 'Flow run',
+        sessionType: 'workflow',
+        workflowRun: {
+          id: 'r1',
+          workflowId: 'wf1',
+          status: 'running',
+          round: 1,
+          nodes: [
+            { id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' },
+            { id: 'e2', nodeId: 'n2', nodeName: '起草', status: 'paused', error: '还没写出交接卡', agentId: 'agent-2' },
+          ],
+        },
+      })],
+    })
+    const rowEl = wrapper.find('[data-session-id="w1"]')
+    expect(rowEl.classes()).toContain('running')
+    expect(rowEl.find('.session-running-band').exists()).toBe(true)
+    const nodes = rowEl.findAll('.session-wf-child')
+    // 已暂停的排在执行中的前面。
+    expect(nodes.map(n => n.find('.session-wf-child-name').text())).toEqual(['起草', '评审'])
+    expect(nodes[0].classes()).toContain('is-waiting')
+    expect(nodes[0].text()).toContain('还没写出交接卡')
+    expect(nodes[1].classes()).toContain('is-running')
+    // 有子行时行上只留轮次，不再重复写整体状态。
+    const meta = rowEl.find('.session-item-workflow-meta')
+    expect(meta.exists()).toBe(true)
+    expect(meta.text()).toContain('workflow.run.round')
+    expect(meta.text()).not.toContain('workflow.status.running')
+    wrapper.unmount()
+  })
+
+  it('turns the edge into the amber bar while the run waits for an answer', () => {
+    const wrapper = mountList({
+      sessions: [row({
+        id: 'w1',
+        sessionType: 'workflow',
+        workflowRun: { id: 'r1', workflowId: 'wf1', status: 'paused', round: 0 },
+      })],
+    })
+    const rowEl = wrapper.find('[data-session-id="w1"]')
+    expect(rowEl.classes()).toContain('running')
+    expect(rowEl.find('.session-running-line').classes()).toContain('is-blocked')
+    expect(rowEl.find('.session-item-workflow-meta').text()).toContain('workflow.status.paused')
+    wrapper.unmount()
+  })
+
+  it('leaves a finished run row still (no comet, status text shown)', () => {
+    const wrapper = mountList({
+      sessions: [row({
+        id: 'w1',
+        sessionType: 'workflow',
+        workflowRun: { id: 'r1', workflowId: 'wf1', status: 'succeeded', round: 0 },
+      })],
+    })
+    const rowEl = wrapper.find('[data-session-id="w1"]')
+    expect(rowEl.classes()).not.toContain('running')
+    expect(rowEl.find('.session-running-line').exists()).toBe(false)
+    expect(rowEl.find('.session-item-workflow-meta').text()).toContain('workflow.status.succeeded')
+    wrapper.unmount()
+  })
+
   it('supports keyboard navigation with an independent list nav', async () => {
     const wrapper = mountList({
       sessions: [

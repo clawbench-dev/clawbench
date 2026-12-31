@@ -28,7 +28,7 @@
         :session="session"
         :active="session.id === currentSessionId"
         :running="isRunning(session)"
-        :blocked="!!session.pendingCard"
+        :blocked="isBlocked(session)"
         :status="sessionStatus(session)"
         :show-project-tag="true"
         :project-label="projectLabel(session)"
@@ -58,6 +58,7 @@ import { useListKeys } from '@/composables/useListKeys'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useSessionRowActions } from '@/composables/useSessionRowActions'
 import { projectTagStyle } from '@/utils/projectTag'
+import { sessionRowRunning, sessionRowBlocked } from '@/utils/workflowRow'
 
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
@@ -76,7 +77,11 @@ const listRef = ref(null)
 const sentinelRef = ref(null)
 
 function isRunning(session) {
-  return session.running || props.runningSessionIds.has(session.id)
+  return sessionRowRunning(session, props.runningSessionIds)
+}
+
+function isBlocked(session) {
+  return sessionRowBlocked(session)
 }
 
 function sessionStatus(session) {

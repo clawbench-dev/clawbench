@@ -2850,6 +2850,23 @@ const removeDataChangedHandler = onEvent((event, data) => {
     bumpDataRevision('project', appId ? appDataScope(appId) : '')
 })
 
+// 工作流运行/节点状态变了（后端在每次状态落库后广播 workflow_run_update，见
+// internal/plugin/workflow/notify.go）。会话列表接口自己带着运行状态（行上的
+// workflowRun），所以这里只要让列表重拉一次——本项目列表与全局列表共用同一个
+// sessionListVersion，两条列表都会刷新，不再由各自去查运行详情。
+//
+// 一次节点状态跃迁会连发 3–5 条广播（写回节点 → 结束节点 → 进度 → 运行），
+// 所以防抖合成一次。
+let workflowRunUpdateTimer: ReturnType<typeof setTimeout> | null = null
+const removeWorkflowRunUpdateHandler = onEvent((event) => {
+    if (event !== 'workflow_run_update') return
+    if (workflowRunUpdateTimer) clearTimeout(workflowRunUpdateTimer)
+    workflowRunUpdateTimer = setTimeout(() => {
+        workflowRunUpdateTimer = null
+        store.state.sessionListVersion++
+    }, 300)
+})
+
 // 原生页签的用法示例：任务页跟着"项目可能变了"刷新，只在它开着的时候取数。
 // 其它页签需要同样的行为时，照抄这一句即可（总面对内部插件和内嵌应用是同一个）。
 useDataRefresh(['project'], () => {
@@ -3106,6 +3123,10 @@ const handleReconnect = () => {
     store.loadFiles(store.state.currentDir, false, 0, true)
     store.loadGitBranch()
     loadSessionsOnce()
+    // 工作流运行状态的提示事件（workflow_run_update）不落库、不重放，断线期间
+    // 漏掉的要靠这一次全量重拉补齐——列表接口自己带运行状态（行上的
+    // workflowRun），bump 版本号即可让两条列表都重拉。
+    store.state.sessionListVersion++
     loadTasks()
     loadTerminalStatus()
     if (store.state.currentFile?.path) {
@@ -6046,6 +6067,8 @@ onUnmounted(() => {
     stopLanScanListener?.()
     stopLanScanListener = null
     removeDataChangedHandler()
+    removeWorkflowRunUpdateHandler()
+    if (workflowRunUpdateTimer) { clearTimeout(workflowRunUpdateTimer); workflowRunUpdateTimer = null }
     removeCardUpdateHandler()
     removeCompletionHandler()
     completionPopover.reset()

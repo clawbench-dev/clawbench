@@ -78,51 +78,13 @@
               :child-count="row.childCount"
               :collapsed="isForkCollapsed(row.session.id)"
               :show-project-tag="false"
-              :workflow-stack-members="workflowStackMembers(row.session.id)"
-              :workflow-tone="workflowRowTone(row.session.id)"
-              :workflow-status-text="workflowRowStatusText(row.session.id)"
-              :workflow-round-text="workflowRowRoundText(row.session.id)"
               @dragover="onRowDropOver($event, row.session.id)"
               @dragleave="onRowDragLeave(row.session.id)"
               @drop="onRowDrop($event, row.session.id)"
               @select="selectSession(row.session.id, row.session.backend)"
               @menu="showMenuFromButton"
               @toggle-fork="toggleForkCollapsed"
-            >
-              <template #after>
-                <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
-                     （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
-                     跑几个就列几行。点一行直接进那个节点那一次执行的会话页。 -->
-                <div
-                  v-if="activeWorkflowNodes[row.session.id]?.length"
-                  class="session-wf-nodes"
-                  data-role="workflow-active-nodes"
-                >
-                  <button
-                    v-for="node in activeWorkflowNodes[row.session.id]"
-                    :key="node.id"
-                    type="button"
-                    class="session-wf-child"
-                    :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'waiting_input' }"
-                    :data-node-id="node.nodeId"
-                    @click.stop="openWorkflowNodeFromList(row.session, node)"
-                  >
-                    <span class="session-wf-child-avatar">
-                      <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
-                    </span>
-                    <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
-                    <span class="session-wf-child-status">
-                      <span
-                        class="li-spinner session-wf-child-ring"
-                        :class="{ 'is-waiting': node.status === 'waiting_input' }"
-                        aria-hidden="true"
-                      ></span>
-                      {{ t(`workflow.status.${runStatusKey(node.status)}`) }}
-                    </span>
-                  </button>
-                </div>
-              </template>
-            </SessionRow>
+            />
           </template>
         </VueDraggable>
       </template>
@@ -160,10 +122,6 @@ import { VueDraggable } from 'vue-draggable-plus'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SessionRow from '@/components/session/SessionRow.vue'
 import SessionRowMenu from '@/components/session/SessionRowMenu.vue'
-import AgentIcon from '@/components/common/AgentIcon.vue'
-import { getRun, getRunBySession, isActiveRun, listWorkflows, runStatusKey, runStatusTone } from '@/components/workflow/api'
-import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
-import { useAgents } from '@/composables/useAgents'
 import { useSessionShare } from '@/composables/useSessionShare'
 import { useSessionRowActions } from '@/composables/useSessionRowActions'
 import { useListNav } from '@/composables/useListNav'
@@ -185,6 +143,7 @@ import { apiPut } from '@/utils/api.ts'
 import { coalescedJson } from '@/utils/inflightGet.ts'
 import { buildSessionForkTree } from '@/utils/sessionForkTree.ts'
 import { rowStatus } from '@/utils/sessionRowStatus'
+import { sessionRowRunning, sessionRowBlocked } from '@/utils/workflowRow'
 import GlobalSessionList from '@/components/session/GlobalSessionList.vue'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
@@ -223,7 +182,6 @@ const emit = defineEmits(['select'])
 const DRAG_FALLBACK_TOLERANCE = 12
 
 const { t } = useI18n()
-const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 const { setSharedSessionIds, resetSessionShareState } = useSessionShare()
 const toast = useToast()
 // 分享 switches (功能编排). Off revokes every conversation link, so the
@@ -379,13 +337,6 @@ function deliverQuoteToSession(payload, sessionId) {
 // the whole group, and a group can never be split by a drag.
 const sessions = ref([])
 
-// Workflow run rows (declared after `sessions`: refreshWorkflowRows reads it).
-const workflowRows = ref({})
-// workflowId → the agent ids its graph uses (from the workflow summaries), so a
-// run row can show the same stacked-agent preview a group row does.
-const workflowAgents = ref({})
-let workflowFetchSeq = 0
-let workflowRefreshTimer = null
 // anchorId → its group members (shallowest generation first), and every session
 // by id (members included). Both are rebuilt from the server response; the
 // `byId` map is what the row menu resolves against, since a group member is not
@@ -448,197 +399,19 @@ function expandGroupOf(sessionId) {
  * hidden — that keeps the draggable index arithmetic and the keyboard nav
  * index working on exactly the set of visible rows.
  */
-// ── Workflow run rows ──
-// A run IS a session (`session_type = 'workflow'`); its progress lives on the
-// run, not the session, so the row asks the workflow API for it. Kept per-session
-// and refreshed on the same debounced reload as the session list (runs only
-// change while the list is being refreshed anyway).
-//
-// `onlySessionIds` 给了就只重拉这几条会话的运行（`workflow_run_update` 事件里
-// 带的就是它那条会话），否则全量补拉（列表重建 / 重连 / 版本号 bump）。
-async function refreshWorkflowRows(onlySessionIds) {
-  const seq = ++workflowFetchSeq
-  const only = onlySessionIds && onlySessionIds.length > 0 ? new Set(onlySessionIds) : null
-  const ids = sessions.value
-    .filter((s) => (s.sessionType === 'workflow' || s.sessionType === 'workflow_cron') && (!only || only.has(s.id)))
-    .map((s) => s.id)
-  // A run that finished (or vanished) must not keep a stale progress chip.
-  const next = {}
-  for (const id of ids) {
-    if (workflowRows.value[id]) next[id] = workflowRows.value[id]
-  }
-  if (only) {
-    // 只重拉一条会话：其余会话的行原样留着（否则一次事件就把整张表清空）。
-    for (const [id, row] of Object.entries(workflowRows.value)) {
-      if (!(id in next)) next[id] = row
-    }
-  }
-  workflowRows.value = next
-  if (ids.length === 0) {
-    // 推进了 seq：之前还在飞的刷新回来看到 seq 不匹配，不会把旧数据写回来。
-    if (!only) workflowAgents.value = {}
-    return
-  }
-  const [results, summaries] = await Promise.all([
-    Promise.all(ids.map((id) => getRunBySession(id).catch(() => null))),
-    listWorkflows().catch(() => []),
-  ])
-  // A newer refresh started while this one was in flight: its result wins.
-  if (seq !== workflowFetchSeq) return
-  const merged = only ? { ...workflowRows.value } : {}
-  results.forEach((run, i) => {
-    if (!run) {
-      // 只重拉一条时 merged 是从旧表拷来的：那条运行没了/查不到就得把旧行
-      // 清掉，否则列表里会留着一个永远不会更新的进度芯片。
-      if (only) delete merged[ids[i]]
-      return
-    }
-    // 列表接口返回的运行摘要**不带节点记录**（nodes 只有详情接口才有）。直接
-    // 换上它会让行下面的子行整段消失、等详情回来再长出来（刷一次闪一下）。
-    // 所以摘要没带 nodes 时先沿用上一轮已知的节点记录，等详情到了再整体替换。
-    // 但运行已经结束时不能沿用：那会把最后一次「运行中」的节点留成永远的子行。
-    const prev = workflowRows.value[ids[i]]
-    merged[ids[i]] = Array.isArray(run.nodes)
-      ? run
-      : { ...run, nodes: isActiveRun(run.status) ? (prev?.nodes || []) : [] }
-  })
-  workflowRows.value = merged
-  // 还在跑的运行：再拉一次详情，拿到节点记录，供行下面的「正在执行的节点」用。
-  const activeIds = Object.keys(merged)
-    .filter((id) => (!only || only.has(id)) && isActiveRun(merged[id].status))
-  if (activeIds.length > 0) {
-    const details = await Promise.all(activeIds.map((id) => getRun(merged[id].id).catch(() => null)))
-    if (seq !== workflowFetchSeq) return
-    const withNodes = { ...merged }
-    details.forEach((detail, i) => {
-      if (detail && Array.isArray(detail.nodes)) withNodes[activeIds[i]] = detail
-    })
-    workflowRows.value = withNodes
-  }
-  const agentsByWorkflow = {}
-  for (const s of summaries) {
-    if (s.agents?.length) agentsByWorkflow[s.id] = s.agents
-  }
-  workflowAgents.value = agentsByWorkflow
-}
-
-/** 待刷新的会话 id：一次状态跃迁可能连发几条事件，防抖后合成一次。 */
-let pendingWorkflowSessionIds = new Set()
-/** 防抖窗口里是否攒到过「全量补拉」请求（重连 / 列表重建 / 版本号 bump）。 */
-let pendingWorkflowFull = false
-
-/**
- * 运行状态事件触发的防抖重拉。
- *
- * 给了 `sessionId` 就只重拉那一条会话的运行（事件载荷 `notify.go:34-39` 里带
- * 着它）；不给（重连 / 列表重建 / 版本号 bump）则全量补拉。期间攒了多条不同
- * 会话的 id 就一起拉；只要攒到过「全量」就整轮退回全量。
- */
-function scheduleWorkflowRefresh(sessionId) {
-  if (typeof sessionId === 'string' && sessionId) pendingWorkflowSessionIds.add(sessionId)
-  else pendingWorkflowFull = true
-  if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
-  workflowRefreshTimer = setTimeout(() => {
-    workflowRefreshTimer = null
-    const only = pendingWorkflowFull ? undefined : [...pendingWorkflowSessionIds]
-    pendingWorkflowFull = false
-    pendingWorkflowSessionIds = new Set()
-    void refreshWorkflowRows(only)
-  }, 300)
-}
-
-/** WS 重连：断线期间漏掉的状态事件靠这一次全量重拉补齐。 */
-function onWorkflowReconnect() {
-  scheduleWorkflowRefresh()
-}
-
-/** Stack preview for a workflow run row: the agents the flow's graph uses. */
-function workflowStackMembers(sessionId) {
-  const run = workflowRows.value[sessionId]
-  const agentIds = run ? workflowAgents.value[run.workflowId] || [] : []
-  return agentIds.map((agentId) => ({
-    id: agentId,
-    agentId,
-    name: getAgentName(agentId),
-    backend: getAgentBackend(agentId),
-    avatar: getAgentAvatar(agentId),
-  }))
-}
-
-function workflowRowTone(id) {
-  const wf = workflowRows.value[id]
-  if (!wf || !workflowRowMetaVisible(id)) return ''
-  return runStatusTone(wf.status)
-}
-function workflowRowStatusText(id) {
-  const wf = workflowRows.value[id]
-  if (!wf || !workflowRowMetaVisible(id) || !workflowRowShowsStatus(id)) return ''
-  return workflowStatusLabel(id)
-}
-function workflowRowRoundText(id) {
-  const wf = workflowRows.value[id]
-  if (!wf || !workflowRowMetaVisible(id) || !(wf.round > 0)) return ''
-  return t('workflow.run.round', { n: wf.round + 1 })
-}
-
-function workflowStatusLabel(sessionId) {
-  const run = workflowRows.value[sessionId]
-  if (!run) return ''
-  return t(`workflow.status.${runStatusKey(run.status)}`)
-}
-
-/**
- * 整体状态文字要不要显示：下面有节点子行时不重复写「运行中」（子行自己
- * 写了），只留轮次；没有子行时（待开始 / 暂停 / 已完成 / 失败 / 取消 / 中断）
- * 整体状态是唯一能说明这条运行怎么了的信息，照常显示。
- */
-function workflowRowShowsStatus(sessionId) {
-  return !activeWorkflowNodes.value[sessionId]?.length
-}
-
-/** 行上的状态/轮次信息有没有东西可显示（隐藏状态又没轮次时整个不渲染）。 */
-function workflowRowMetaVisible(sessionId) {
-  const run = workflowRows.value[sessionId]
-  if (!run) return false
-  return workflowRowShowsStatus(sessionId) || run.round > 0
-}
-
-/** 工作流运行行下面挂的「正在执行」节点：只认 running / waiting_input。
- *  按会话 id 预计算一次（模板 v-if 与 v-for 都读它，不每次渲染各 filter 一遍）。 */
-const activeWorkflowNodes = computed(() => {
-  const out = {}
-  for (const [sessionId, run] of Object.entries(workflowRows.value)) {
-    out[sessionId] = (run?.nodes || []).filter((n) => n.status === 'running' || n.status === 'waiting_input')
-  }
-  return out
-})
-
-/** 点工作流运行行下面的节点子行：切到那条运行会话并直接进这个节点的会话页。 */
-function openWorkflowNodeFromList(session, node) {
-  requestOpenWorkflowNode({
-    sessionId: session.id,
-    nodeId: node.nodeId,
-    name: node.nodeName || node.nodeId,
-    execId: node.id || '',
-  })
-  emit('select', session.id, session.backend)
-}
-
 const visibleRows = computed(() => {
   void runningSessionsVersion.value
   const out = []
   for (const top of sessions.value) {
     const members = membersByAnchor.value.get(top.id)
     const isAnchor = !!members && members.length > 0
-    const wfState = workflowRowRunState(top.id)
-    const running = props.runningSessionIds.has(top.id) || wfState.running
     out.push({
       session: top,
       depth: 0,
       childCount: isAnchor ? members.length : 0,
       isAnchor,
-      running,
-      blocked: blockedRow(top, wfState.waiting),
+      running: sessionRowRunning(top, props.runningSessionIds),
+      blocked: sessionRowBlocked(top),
       status: rowStatus(top, props.runningSessionIds.has(top.id)),
     })
     if (!isAnchor || isForkCollapsed(top.id)) continue
@@ -650,35 +423,14 @@ const visibleRows = computed(() => {
         // siblings of the rows around them, so the last member is not the last
         // child of its type.
         isLastInGroup: i === members.length - 1,
-        running: props.runningSessionIds.has(member.session.id),
-        blocked: blockedRow(member.session, false),
+        running: sessionRowRunning(member.session, props.runningSessionIds),
+        blocked: sessionRowBlocked(member.session),
         status: rowStatus(member.session),
       })
     })
   }
   return out
 })
-
-/**
- * 工作流运行会话行的运行态，取自 run 本身（见 refreshWorkflowRows）。
- *
- * 运行会话这一行没有自己的回合——回合都记在它底下那些隐藏的节点会话上，
- * 所以 runningSessionIds 里永远没有它。列表行要靠 run 的状态自己给出：
- *   - running      → 扫光（正在推进）
- *   - waiting_input → 扫光位换成琥珀呼吸条（在等你回答，没在推进）
- * 其余（待开始 / 暂停 / 终态）一律按静止处理。
- */
-function workflowRowRunState(sessionId) {
-  const status = workflowRows.value[sessionId]?.status
-  if (status === 'running') return { running: true, waiting: false }
-  if (status === 'waiting_input') return { running: true, waiting: true }
-  return { running: false, waiting: false }
-}
-
-/** 行底部那条「不推进」的琥珀条：等审批（普通会话）或等回答（工作流运行）。 */
-function blockedRow(session, wfWaiting) {
-  return !!session?.pendingCard || wfWaiting
-}
 
 /** Row modifiers, derived from the row plus the live running set. */
 function rowClasses(row) {
@@ -823,7 +575,7 @@ function selectGlobalSession(sessionId, backend, projectPath) {
 
 const rowActions = useSessionRowActions({
   getSessions: () => Array.from(sessionsById.value.values()),
-  isRunning: (s) => !!(s.running || props.runningSessionIds.has(s.id)),
+  isRunning: (s) => sessionRowRunning(s, props.runningSessionIds),
   onSelectMoved: (sessionId, backend, targetPath) => emit('select', sessionId, backend, targetPath),
   getCurrentSessionId: () => props.currentSessionId,
 })
@@ -1016,36 +768,6 @@ watch(
 
 watch(visibleRows, () => listNav.reset())
 
-// Workflow progress chips: refresh whenever the session list is (re)built, so a
-// run's status and step count travel with the row instead of needing a timer.
-// The list's own lifecycle (WS running/completed, periodic reload) is the only
-// signal we need; a run cannot advance while its session is not being refreshed.
-watch(
-  () => sessions.value.map((s) => s.id + ':' + s.sessionType).join(','),
-  () => {
-    if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
-    workflowRefreshTimer = setTimeout(() => {
-      workflowRefreshTimer = null
-      void refreshWorkflowRows()
-    }, 300)
-  },
-  { immediate: true },
-)
-
-// 运行推进不会改变会话列表的 id/type，但会改变这一行的进度与状态（运行面板在
-// 每次状态跃迁时 bump 这个版本号）。只看 id/type 会让行永远停在「Running 0/2」，
-// 哪怕状态条已经是 Completed。这里按同一个防抖再拉一次进度。
-watch(
-  () => store.state.sessionListVersion,
-  () => {
-    if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
-    workflowRefreshTimer = setTimeout(() => {
-      workflowRefreshTimer = null
-      void refreshWorkflowRows()
-    }, 300)
-  },
-)
-
 // Reset the project-scoped state whenever the current project changes: the
 // session we just opened belongs to the (new) current project, and a tag filter
 // or a share badge carried across the switch would describe the old one.
@@ -1212,23 +934,14 @@ onMounted(() => {
   // Real-time: keep the list in sync with session lifecycle events (running,
   // completed, cancelled, permission, title updates). Debounced so a stream
   // of events (e.g. running→completed) triggers one refresh.
+  // 工作流运行状态的变化不走这里：列表接口自己带着运行状态，App.vue 收到
+  // workflow_run_update 时 bump sessionListVersion，这个 watcher 会重拉列表。
   const { onEvent } = useGlobalEvents()
-  removeEventHandler = onEvent((event, data) => {
+  removeEventHandler = onEvent((event) => {
     if (event === 'session_update') scheduleReload()
-    // 工作流运行/节点状态变了（后端广播的轻量提示）：只重拉那条会话对应的运行。
-    // 载荷带 run_id / session_id（internal/plugin/workflow/notify.go），别对当前
-    // 列表里每条工作流会话都发一次请求。
-    if (event === 'workflow_run_update') {
-      const sessionId = data && typeof data === 'object' ? data.session_id : undefined
-      scheduleWorkflowRefresh(typeof sessionId === 'string' ? sessionId : undefined)
-    }
   })
-  // WS 断线期间漏掉的事件靠重连补一次（事件不落库、不重放）。
-  window.addEventListener('clawbench-reconnect', onWorkflowReconnect)
 })
 onUnmounted(() => {
-  if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
-  window.removeEventListener('clawbench-reconnect', onWorkflowReconnect)
   window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
   removeEventHandler?.()
   removeEventHandler = null
@@ -1745,84 +1458,6 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* 工作流运行行下面的「正在执行的节点」子行（只在有节点在跑 / 等你回答时出现）。
-   作为 .session-row 的第二层挂在行内，不新增排序项——拖拽索引仍与
-   visibleRows 一一对应。 */
-.session-wf-nodes {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  /* 缩进写在 padding 里（不是 margin）：外框要正好贴着行宽。 */
-  padding: 0 var(--space-4) var(--space-3) calc(var(--space-5) + var(--space-6) + var(--space-4));
-  border-left: 2px solid var(--border-color, #dee2e6);
-  box-sizing: border-box;
-}
-
-.session-wf-child {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  border-radius: var(--radius-xs);
-}
-
-@media (hover: hover) {
-  .session-wf-child:hover {
-    background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  }
-}
-
-.session-wf-child-avatar {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.session-wf-child-name {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-primary, #1a1a1a);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.session-wf-child-status {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
-  white-space: nowrap;
-}
-
-.session-wf-child.is-running .session-wf-child-status,
-.session-wf-child.is-waiting .session-wf-child-status {
-  color: var(--color-warning, #e08a00);
-}
-
-/* 子行的状态指示器用全局环形（.li-spinner，见 css/components.css）：运行中 =
-   转动的环，等你回答 = 停住的琥珀整环。 */
-.session-wf-child-ring {
-  --li-size: calc(12 * var(--dp));
-  --li-color: var(--color-warning, #e08a00);
-}
-
-.session-wf-child-ring.is-waiting {
-  animation: none;
-  border-color: var(--color-warning, #e08a00);
-}
-
 /* Quote drag hovering this row: it is a drop target that will park the card in
    THIS session's draft. Drawn with an inset shadow rather than a border or an
    outline so the row's box does not change size mid-drag (which would make the
@@ -1881,24 +1516,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-
-/* Run status line: dot + text, coloured by the run's state. Kept on its own
-   line under the time so a long "4/5 步 · 第 2 轮 · 1 步跳过" never squeezes the
-   title or the agent chips. */
-.session-item-workflow-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* 状态与轮次同时显示时两者之间的分隔点。 */
-.session-wf-meta-sep {
-  margin: 0 2px;
-}
 
 /* ── Pinned marker ──
    Pinned sessions are no longer split into their own section; the only marker

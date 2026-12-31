@@ -427,6 +427,7 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	decorateSessionRows(sessions, callerProject)
 	attachWorkflowAgents(sessions, callerProject)
+	attachWorkflowRuns(sessions)
 	writeSessionPageResponse(w, sessions, hasMore, nil, spec)
 }
 
@@ -474,6 +475,7 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		}
 		decorateSessionRows(sessions, projectPath)
 		attachWorkflowAgents(sessions, projectPath)
+		attachWorkflowRuns(sessions)
 		totalCount, _ := service.GetSessionCount(projectPath)
 		writeSessionPageResponse(w, sessions, hasMore, &totalCount, spec)
 
@@ -1942,6 +1944,29 @@ func agentModelName(models []model.AgentModel, id string) string {
 		}
 	}
 	return ""
+}
+
+// attachWorkflowRuns fills WorkflowRun for workflow run sessions so the row
+// itself carries the run state (running / waiting / round / active nodes).
+// Shared by the project list and the global list — the global list cannot call
+// a run endpoint for another project's session (those are scoped to the
+// caller's project), so the state must come with the row.
+func attachWorkflowRuns(sessions []model.ChatSession) {
+	ids := make([]string, 0)
+	for i := range sessions {
+		if sessions[i].SessionType == "workflow" || sessions[i].SessionType == "workflow_cron" {
+			ids = append(ids, sessions[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	briefs := service.GetWorkflowRunBriefsForSessions(ids)
+	for i := range sessions {
+		if b := briefs[sessions[i].ID]; b != nil {
+			sessions[i].WorkflowRun = b
+		}
+	}
 }
 
 // attachWorkflowAgents fills WorkflowAgents for workflow run sessions so the

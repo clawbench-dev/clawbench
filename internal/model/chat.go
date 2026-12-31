@@ -280,10 +280,43 @@ type ChatSession struct {
 	// server-side for the global session list (which does not have that
 	// project's workflow endpoints available).
 	WorkflowAgents []GroupMemberPreview `json:"workflowAgents,omitempty"`
+	// WorkflowRun is the latest run state of a workflow run session (status,
+	// round, and the nodes currently running / waiting for the user). Filled by
+	// the session list endpoints for both the project list and the global list,
+	// so every list renders the same run state from the row itself instead of
+	// fetching each run one by one (and the global list can show runs of other
+	// projects, whose run endpoints are scoped to the caller's project).
+	WorkflowRun *WorkflowRunBrief `json:"workflowRun,omitempty"`
 	// IsEmpty is true when the session has no chat_history rows at all (a
 	// freshly created placeholder). Derived at read time, never stored; the
 	// list drops empty sessions when the caller asks for it (hide_empty).
 	IsEmpty bool `json:"isEmpty,omitempty"`
+}
+
+// WorkflowRunBrief is the lightweight run state embedded on a workflow run
+// session row by the session list endpoints. Nodes holds only the ones that are
+// running or waiting for the user — exactly what the row renders as child rows.
+type WorkflowRunBrief struct {
+	ID         string `json:"id"`
+	WorkflowID string `json:"workflowId"`
+	Status     string `json:"status"`
+	Round      int    `json:"round"`
+	// PausedCount 是停在「已暂停、等你处理」的节点数（运行并行时仍是 running）。
+	PausedCount int                    `json:"pausedCount,omitempty"`
+	Nodes       []WorkflowRunNodeBrief `json:"nodes,omitempty"`
+}
+
+// WorkflowRunNodeBrief is one active node of a run, as the session row shows it.
+type WorkflowRunNodeBrief struct {
+	ID       string `json:"id"`
+	NodeID   string `json:"nodeId"`
+	NodeName string `json:"nodeName"`
+	Status   string `json:"status"`
+	AgentID  string `json:"agentId"`
+	// Error 是节点暂停的原因（已暂停（你点的）/ 还没写出交接卡 / 超时…），
+	// 会话列表的节点子行直接显示它，不在前端各拼一份文案。
+	Error     string `json:"error,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // GroupMemberPreview is the wire shape of one active group member in a session
