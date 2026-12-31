@@ -1057,6 +1057,24 @@ describe('SettingsCategory', () => {
       anchors.forEach(a => a.remove())
     })
 
+    it('shows the full GitHub repository address and copies it on click', async () => {
+      mockCopyText.mockClear()
+      const wrapper = mountCategory('about')
+      const row = wrapper.find('[data-settings-key="openProjectGithub"]')
+      expect(row.exists(), 'the GitHub row must render').toBe(true)
+      // The full address is visible on the row itself, not only in the click
+      // destination: that is what lets users read, select, or copy it.
+      expect(row.text()).toContain('https://github.com/xulongzhe/clawbench')
+      const copy = row.find('.settings-item__copy-btn')
+      expect(copy.exists(), 'the GitHub row must carry a copy button').toBe(true)
+
+      await copy.trigger('click')
+      expect(mockCopyText).toHaveBeenCalledTimes(1)
+      expect(mockCopyText.mock.calls[0][0]).toBe('https://github.com/xulongzhe/clawbench')
+      // Copying must not also fire the row's open-in-browser action.
+      expect(document.body.querySelectorAll('a[href^="https://github.com"]').length).toBe(0)
+    })
+
     it('opens the issue template chooser for feedback, not the bare issue list', async () => {
       // The repository ships bug/feature/question issue templates; the chooser
       // page is what lets a reporter pick one. Pointing at /issues would drop
