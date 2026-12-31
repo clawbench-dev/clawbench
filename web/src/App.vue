@@ -1030,6 +1030,7 @@ import DockTabButton from './components/dock/DockTabButton.vue'
 import { resolveDockEntry } from './composables/dockEntries'
 import HostAppFrame from './components/dock/HostAppFrame.vue'
 import {
+  ensureHostAppRunning,
   hostAppIdFromTabId,
   hostAppTabId,
   isHostAppHidden,
@@ -1993,6 +1994,9 @@ function switchTab(tab: string, force = false) {
   // 坏应用也算"在清单里"：它有自己的面板（显示坏在哪），点进去才有东西可看。
   const hostAppId = hostAppIdFromTabId(tab)
   if (hostAppId && !dockHostAppEntries.value.some((a) => a.id === hostAppId)) return
+  // 点开应用页签时先核对真实运行态：闲置回收可能在后台把它停掉了，而清单还是
+  // 旧的 running。没在跑就顺手拉起，免得点进去只看到 409。
+  if (hostAppId) void ensureHostAppRunning(hostAppId)
   // Opening the Issues & PRs tab does NOT clear its unread badge. Read state is
   // per item now: opening a row clears that row, and the "mark all read" button
   // clears the rest. Clearing on tab open is what made the badge number
@@ -4615,7 +4619,11 @@ function toggleWideOverflowMenu() {
 function handleWideOverflowSelect(tab: string) {
   wideOverflowMenuOpen.value = false
   // Already on this tab: the menu was the whole point of the click.
-  if (leftTab.value === tab) return
+  if (leftTab.value === tab) {
+    const activeAppId = hostAppIdFromTabId(tab)
+    if (activeAppId) void ensureHostAppRunning(activeAppId)
+    return
+  }
   // Same activation as the inline buttons (collapse/expand aware). Apps and
   // plugin tabs share one path — `handleWideDockTabClick` → `activateDockTab`
   // → `switchTab`, which accepts both ids.
@@ -4825,6 +4833,9 @@ function handleWideDockTabClick(tab: string) {
   // activateDockTab as the bottom dock, so guards, plugin click hooks and
   // runtime apps behave identically in both layouts.
   if (tab === leftTab.value) {
+    // 点当前应用页签（收起/展开）也算一次打开：顺手确认它还在跑。
+    const activeAppId = hostAppIdFromTabId(tab)
+    if (activeAppId) void ensureHostAppRunning(activeAppId)
     const collapsing = !leftCollapsed.value
     setLeftCollapsed(collapsing)
     // When collapsing, the visible pane is chat — route focus there so its
@@ -5202,6 +5213,8 @@ function handleOverflowSelect(tab: string) {
   if (activeTab.value === tab) {
     // Already on this tab, just close the menu
     overflowMenuOpen.value = false
+    const activeAppId = hostAppIdFromTabId(tab)
+    if (activeAppId) void ensureHostAppRunning(activeAppId)
     return
   }
   overflowMenuOpen.value = false
