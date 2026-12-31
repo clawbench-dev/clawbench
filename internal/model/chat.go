@@ -247,6 +247,7 @@ type ChatSession struct {
 	SortOrder       int        `json:"sortOrder,omitempty"`   // manual drag order within the unpinned block; lower first (issue #492)
 	PendingCard     bool       `json:"pendingCard,omitempty"` // an answerable card (confirm / ask / secret) waiting for the user
 	LastReadAt      *time.Time `json:"-"`
+	ProjectID       int64      `json:"-"`                     // owning project id (server-side only, e.g. grouped list cursor)
 	ProjectPath     string     `json:"projectPath,omitempty"` // project this session belongs to (overview grouping)
 	// AgentName / AgentAvatar are the display identity of AgentID, resolved by
 	// the list/overview endpoints from the global agent registry and never

@@ -4192,8 +4192,12 @@ paths:
         跨所有项目返回未归档的可见会话，按「置顶优先，其余按最近活跃或创建时间
         倒序（跟随 chat.session_sort_recent）」全局混排，每行带 projectPath 供前端
         显示项目标签。使用 (pinned, 时间, id) 键集游标分页，响应带 nextCursor /
-        nextCursorId / nextCursorPinned 供下一页请求原样回传。不依赖项目 cookie
-        （只用它解析专家显示名），与 Android 悬浮窗使用的活跃概览接口互不影响。
+        nextCursorId / nextCursorPinned 供下一页请求原样回传。
+        `group_by_project=1` 时改为按项目分组：项目顺序在**第一页冻结**（当前项目最前，
+        其余项目按最近活跃时间倒序，活跃时间 = 该项目未归档可见会话的 MAX(updated_at)），
+        随游标原样带回 `nextCursorProjectOrder`，后续页沿用同一顺序（翻页中途发消息
+        不会打乱分组）；组内仍是置顶优先 + 所选排序。项目 cookie 不做过滤，只用它解析
+        专家显示名与（分组时）确定「当前项目」。与 Android 悬浮窗使用的活跃概览接口互不影响。
       operationId: sessionsGlobal
       parameters:
         - name: limit
@@ -4215,6 +4219,17 @@ paths:
           in: query
           required: false
           description: "`1` = 不列出空会话（没有任何消息）；与 `sort` 无关，只影响列出与否。"
+          schema:
+            type: string
+            enum: ["0", "1"]
+        - name: group_by_project
+          in: query
+          required: false
+          description: |
+            `1` = 按项目分组：第一页按「当前项目（项目 cookie）最前，其余项目按最近活跃时间
+            倒序」冻结项目顺序，组内再按 `sort` 指定的方式排（置顶仍最前）。翻页游标必须
+            带上响应给的 `cursor_project_id` 与 `cursor_project_order`（缺任一则 400）。
+            省略或 `0` = 全局混排。
           schema:
             type: string
             enum: ["0", "1"]
@@ -4244,10 +4259,25 @@ paths:
           description: 上一页最后一条是否置顶，1 或 0（取响应里的 nextCursorPinned）。
           schema:
             type: string
+        - name: cursor_project_id
+          in: query
+          required: false
+          description: 仅 `group_by_project=1`：上一页最后一条的所属项目 id（取响应里的 nextCursorProjectId）。
+          schema:
+            type: integer
+        - name: cursor_project_order
+          in: query
+          required: false
+          description: |
+            仅 `group_by_project=1`：上一页响应里的 `nextCursorProjectOrder`（逗号分隔的项目 id
+            冻结顺序），原样回传即可。
+          schema:
+            type: string
       responses:
         "200":
           description: |
-            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?}`，
+            `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorSortOrder?}`，
+            `group_by_project=1` 时另带 `nextCursorProjectId` / `nextCursorProjectOrder`；
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:

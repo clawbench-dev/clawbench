@@ -2021,6 +2021,7 @@ export default {
     sortManual: '手动排序',
     sortManualDesc: '拖动调整',
     sortHideEmpty: '隐藏空会话',
+    sortGroupByProject: '按项目分组',
     globalScopeToGlobal: '查看全局活跃会话',
     globalScopeToProject: '回到本项目会话',
     globalEmpty: '暂无会话',

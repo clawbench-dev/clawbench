@@ -201,7 +201,7 @@ func TestSessionSortPaged_ManualCursorWalksAllRows(t *testing.T) {
 	var cursorSortOrder *int
 	for range 6 {
 		spec := service.SessionSortSpec{
-			Mode: service.SessionSortManual,
+			Mode:   service.SessionSortManual,
 			Cursor: cursor, CursorID: cursorID,
 			CursorPinned: cursorPinned, CursorSortOrder: cursorSortOrder,
 		}
@@ -239,4 +239,157 @@ func TestSessionSortGlobal_HideEmpty(t *testing.T) {
 	rows, _, err := service.GetGlobalSessionsPaged(10, "", "", nil, spec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{filled}, idsOf(rows))
+}
+
+// TestSessionSortGlobal_GroupByProject covers the grouped global list: the
+// caller's project leads, the other projects follow by most recent activity,
+// and inside each group the chosen sort still applies (pinned first, then the
+// mode's timestamp).
+func TestSessionSortGlobal_GroupByProject(t *testing.T) {
+	setupDB(t)
+	cur, old, mid := "/test/group-cur", "/test/group-old", "/test/group-mid"
+	curID, err := service.ProjectIDForPath(cur)
+	require.NoError(t, err)
+
+	// Current project: two rows, newer first.
+	c1 := helperCreateSession(t, cur, "claude", "C1")
+	c2 := helperCreateSession(t, cur, "claude", "C2")
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	setSessionTimes(t, c2, "2025-01-02 00:00:00", "2025-01-02 00:00:00")
+	// Mid project: its newest activity beats the old project's.
+	m1 := helperCreateSession(t, mid, "claude", "M1")
+	setSessionTimes(t, m1, "2025-05-01 00:00:00", "2025-05-01 00:00:00")
+	// Old project: one pinned row and one normal row.
+	o1 := helperCreateSession(t, old, "claude", "O1")
+	o2 := helperCreateSession(t, old, "claude", "O2")
+	setSessionTimes(t, o1, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, o2, "2025-03-01 00:00:00", "2025-03-01 00:00:00")
+	require.NoError(t, service.UpdateSessionPinned(o1, true))
+
+	order, err := service.GlobalProjectOrder(curID)
+	require.NoError(t, err)
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: order}
+	rows, _, err := service.GetGlobalSessionsPaged(10, "", "", nil, spec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{c2, c1, m1, o1, o2}, idsOf(rows),
+		"current project first, then other projects by activity, pinned first inside a group")
+
+	// Paging walks the same order exactly once.
+	seen := []string{}
+	var cursor, cursorID string
+	var cursorPinned *bool
+	var cursorProjectID *int64
+	for range 5 {
+		s := spec
+		s.Cursor, s.CursorID = cursor, cursorID
+		s.CursorPinned = cursorPinned
+		s.CursorProjectID = cursorProjectID
+		page, hasMore, err := service.GetGlobalSessionsPaged(2, cursor, cursorID, cursorPinned, s)
+		require.NoError(t, err)
+		for _, r := range page {
+			seen = append(seen, r.ID)
+		}
+		if !hasMore {
+			break
+		}
+		last := page[len(page)-1]
+		cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
+		cursorID = last.ID
+		p := last.Pinned
+		cursorPinned = &p
+		pid := last.ProjectID
+		cursorProjectID = &pid
+	}
+	assert.Equal(t, []string{c2, c1, m1, o1, o2}, seen, "grouped cursor covers every row exactly once")
+}
+
+// TestSessionSortGlobal_GroupedPagingSurvivesActivityChange is the regression
+// guard for the frozen project order: a message sent to the current project
+// while the user is on page 1 must NOT drop the rest of another project's
+// rows from the following pages (the first version compared against a live
+// MAX(updated_at) and lost whole groups).
+func TestSessionSortGlobal_GroupedPagingSurvivesActivityChange(t *testing.T) {
+	setupDB(t)
+	cur, other := "/test/frozen-cur", "/test/frozen-other"
+	curID, err := service.ProjectIDForPath(cur)
+	require.NoError(t, err)
+
+	c1 := helperCreateSession(t, cur, "claude", "C1")
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	o1 := helperCreateSession(t, other, "claude", "O1")
+	o2 := helperCreateSession(t, other, "claude", "O2")
+	o3 := helperCreateSession(t, other, "claude", "O3")
+	setSessionTimes(t, o1, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, o2, "2025-02-02 00:00:00", "2025-02-02 00:00:00")
+	setSessionTimes(t, o3, "2025-02-03 00:00:00", "2025-02-03 00:00:00")
+
+	order, err := service.GlobalProjectOrder(curID)
+	require.NoError(t, err)
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: order}
+
+	page1, hasMore, err := service.GetGlobalSessionsPaged(2, "", "", nil, spec)
+	require.NoError(t, err)
+	require.True(t, hasMore)
+	assert.Equal(t, []string{c1, o3}, idsOf(page1))
+
+	// The user chats in the current project while scrolling: its activity
+	// jumps past every other project. With a frozen order nothing changes.
+	setSessionTimes(t, c1, "2025-01-01 00:00:00", "2025-09-01 00:00:00")
+
+	last := page1[len(page1)-1]
+	pid := last.ProjectID
+	pinned := last.Pinned
+	next := spec
+	next.Cursor = last.UpdatedAt.Format("2006-01-02 15:04:05")
+	next.CursorID = last.ID
+	next.CursorPinned = &pinned
+	next.CursorProjectID = &pid
+	page2, hasMore, err := service.GetGlobalSessionsPaged(10, next.Cursor, next.CursorID, next.CursorPinned, next)
+	require.NoError(t, err)
+	assert.False(t, hasMore)
+	assert.Equal(t, []string{o2, o1}, idsOf(page2), "the rest of the other project must still be reachable")
+}
+
+// TestSessionSortGlobal_GroupedCursorIncompleteRefused: a grouped page with a
+// cursor that lacks the project id must be refused, not silently walked in the
+// timestamp-only order (which skips rows).
+func TestSessionSortGlobal_GroupedCursorIncompleteRefused(t *testing.T) {
+	setupDB(t)
+	proj := "/test/grouped-cursor-refused"
+	id := helperCreateSession(t, proj, "claude", "S1")
+	setSessionTimes(t, id, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, ProjectOrder: []int64{1}}
+	pinned := false
+	_, _, err := service.GetGlobalSessionsPaged(2, "2025-01-01 00:00:00", id, &pinned, spec)
+	require.ErrorIs(t, err, service.ErrIncompleteCursor)
+}
+
+// TestGlobalProjectOrder covers the frozen ranking itself: the caller's
+// project first, the rest by newest activity, and unknown projects excluded.
+func TestGlobalProjectOrder(t *testing.T) {
+	setupDB(t)
+	a, b, c := "/test/order-a", "/test/order-b", "/test/order-c"
+	aID, err := service.ProjectIDForPath(a)
+	require.NoError(t, err)
+	bID, err := service.ProjectIDForPath(b)
+	require.NoError(t, err)
+	cID, err := service.ProjectIDForPath(c)
+	require.NoError(t, err)
+
+	// a is the current project but has the oldest activity.
+	sa := helperCreateSession(t, a, "claude", "A")
+	sb := helperCreateSession(t, b, "claude", "B")
+	sc := helperCreateSession(t, c, "claude", "C")
+	setSessionTimes(t, sa, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+	setSessionTimes(t, sb, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	setSessionTimes(t, sc, "2025-03-01 00:00:00", "2025-03-01 00:00:00")
+
+	order, err := service.GlobalProjectOrder(aID)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{aID, cID, bID}, order)
+
+	// Without a current project the order is pure recency.
+	order, err = service.GlobalProjectOrder(0)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{cID, bID, aID}, order)
 }

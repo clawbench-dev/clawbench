@@ -2,7 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +86,118 @@ func TestServeSessions_SortParams(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &gpage))
 	require.Len(t, gpage.Sessions, 1)
 	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honors hide_empty too")
+}
+
+// TestServeGlobalSessions_GroupByProject covers the group_by_project=1 flag:
+// the caller's project (cookie) leads, other projects follow, and the response
+// cursor carries the frozen project order so the next page continues it.
+func TestServeGlobalSessions_GroupByProject(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	otherID, err := service.CreateSession(otherDir, "claude", "Other", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	localID, err := service.CreateSession(env.ProjectDir, "claude", "Local", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-06-01 00:00:00' WHERE id = ?", otherID)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-01-01 00:00:00' WHERE id = ?", localID)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=1&group_by_project=1", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeGlobalSessions, req)
+	assertOK(t, w)
+	var page struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+		HasMore              bool   `json:"hasMore"`
+		NextCursor           string `json:"nextCursor"`
+		NextCursorID         string `json:"nextCursorId"`
+		NextCursorProjectID  int64  `json:"nextCursorProjectId"`
+		NextCursorProjectOrd string `json:"nextCursorProjectOrder"`
+		NextCursorPin        int    `json:"nextCursorPinned"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, localID, page.Sessions[0].ID, "the caller's project leads even with older activity")
+	assert.True(t, page.HasMore)
+	assert.NotZero(t, page.NextCursorProjectID)
+	parts := strings.Split(page.NextCursorProjectOrd, ",")
+	require.Len(t, parts, 2, "the cursor carries the frozen project ranking")
+	assert.Equal(t, strconv.FormatInt(page.NextCursorProjectID, 10), parts[0], "the caller's project ranks first")
+	order := page.NextCursorProjectOrd
+	req2 := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=1&group_by_project=1&cursor="+url.QueryEscape(page.NextCursor)+
+		"&cursor_id="+url.QueryEscape(page.NextCursorID)+
+		"&cursor_pinned="+strconv.Itoa(page.NextCursorPin)+
+		"&cursor_project_id="+strconv.FormatInt(page.NextCursorProjectID, 10)+
+		"&cursor_project_order="+url.QueryEscape(order), nil)
+	req2 = withProjectCookie(req2, env.ProjectDir)
+	w2 := callHandler(ServeGlobalSessions, req2)
+	assertOK(t, w2)
+	var page2 struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+		HasMore bool `json:"hasMore"`
+	}
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &page2))
+	require.Len(t, page2.Sessions, 1)
+	assert.Equal(t, otherID, page2.Sessions[0].ID, "the next page moves on to the other project")
+	assert.False(t, page2.HasMore)
+}
+
+// TestServeGlobalSessions_GroupedPagingNotAffectedByNewMessage: chatting in
+// the current project between pages must not drop the rest of the list.
+func TestServeGlobalSessions_GroupedPagingNotAffectedByNewMessage(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	otherDir := t.TempDir()
+	otherA, err := service.CreateSession(otherDir, "claude", "Other A", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	otherB, err := service.CreateSession(otherDir, "claude", "Other B", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	localID, err := service.CreateSession(env.ProjectDir, "claude", "Local", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-06-01 00:00:00' WHERE id = ?", otherA)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-05-01 00:00:00' WHERE id = ?", otherB)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-01-01 00:00:00' WHERE id = ?", localID)
+	require.NoError(t, err)
+
+	get := func(q string) (ids []string, raw map[string]any) {
+		req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?"+q, nil)
+		req = withProjectCookie(req, env.ProjectDir)
+		w := callHandler(ServeGlobalSessions, req)
+		assertOK(t, w)
+		var page struct {
+			Sessions []struct {
+				ID string `json:"id"`
+			} `json:"sessions"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+		for _, s := range page.Sessions {
+			ids = append(ids, s.ID)
+		}
+		return ids, raw
+	}
+
+	ids, raw := get("limit=2&group_by_project=1&sort=recent")
+	require.Equal(t, []string{localID, otherA}, ids)
+	// A message in the current project bumps its activity past everything.
+	_, err = store.WriteExec("UPDATE chat_sessions SET updated_at = '2025-09-01 00:00:00' WHERE id = ?", localID)
+	require.NoError(t, err)
+
+	order := fmt.Sprint(raw["nextCursorProjectOrder"])
+	ids2, _ := get("limit=2&group_by_project=1&sort=recent&cursor=" + url.QueryEscape(fmt.Sprint(raw["nextCursor"])) +
+		"&cursor_id=" + url.QueryEscape(fmt.Sprint(raw["nextCursorId"])) +
+		"&cursor_pinned=0" +
+		"&cursor_project_id=" + fmt.Sprint(raw["nextCursorProjectId"]) +
+		"&cursor_project_order=" + url.QueryEscape(order))
+	assert.Equal(t, []string{otherB}, ids2, "the remaining row must still be reachable")
 }
