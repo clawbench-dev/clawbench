@@ -946,7 +946,8 @@ func appendNoAskNote(prompt string, run *Run, n Node) string {
 //
 // 三种都是「同一次执行的延续」：用户回答了提问、用户看了交接内容后接着聊
 // （不点交接卡）、暂停 / 服务重启后点了继续。任务书已经在模型那边的上下文里，
-// 所以只给一句开头。
+// 所以只给一句开头。没写卡 / 卡坏 / 走向没命中这类暂停原因走 "nudge"，发的是
+// 催卡提示（handoffNudgeText / handoffRepairNudgeText），不走这里。
 func resumeOpening(reason string) string {
 	switch reason {
 	case "answer":
@@ -963,7 +964,21 @@ func resumeOpening(reason string) string {
 // 模型的后端会话（external_session_id）还在，任务书已经在它的上下文里，
 // 这里只发：一句开头 + 人工补充 + 交接卡说明。交接卡说明必须照旧追加——
 // 不追加的话模型下一轮不再写交接卡，这一步就交不出去。
-func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
+//
+// reason = "nudge" 时（暂停原因是没写卡 / 卡坏 / 走向没命中 / 等你回答 / 等你确认）
+// 发的是催卡提示，与「启动交接」同一份；detail 非空（交接卡格式不对的原因）时带
+// 上它，用「重新输出一张合法卡」那版。
+func (e *engine) buildResumePrompt(run *Run, n Node, reason, detail string) string {
+	if reason == resumeReasonNudge {
+		prompt := handoffNudgeText()
+		if strings.TrimSpace(detail) != "" {
+			prompt = handoffRepairNudgeText(detail)
+		}
+		if spec := e.routeLabels(n.ID); len(spec.prompts) > 0 {
+			prompt += "\n\n" + routeTable(spec)
+		}
+		return appendNoAskNote(prompt, e.modeRun(run), n)
+	}
 	prompt := resumeOpening(reason)
 	if manual := strings.TrimSpace(run.State.Manual[n.ID]); manual != "" {
 		prompt += "\n\n人工补充：\n" + clipText(manual, maxManualChars)
@@ -981,8 +996,10 @@ func (e *engine) buildResumePrompt(run *Run, n Node, reason string) string {
 type launchDecision struct {
 	// sessionID 这次要接回的节点会话（空 = 新开一条）。
 	sessionID string
-	// resumeReason 空 = 发完整任务书；"answer" / "chat" / "restart" = 发短提示词。
+	// resumeReason 空 = 发完整任务书；"answer" / "chat" / "restart" / "nudge" = 发短提示词。
 	resumeReason string
+	// resumeDetail 随 resumeReason 带的一句补充（交接卡格式不对的具体原因）。
+	resumeDetail string
 	// row 是续跑时复用的那条节点记录（nil = 新开一条）。
 	row *RunNode
 }
@@ -993,7 +1010,9 @@ type launchDecision struct {
 // （会话被清理、或它的后端会话 id 已经没了 → 续不上）时退回完整任务书。
 func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 	reason := state.Resume[nodeID]
+	detail := state.ResumeDetail[nodeID]
 	delete(state.Resume, nodeID)
+	delete(state.ResumeDetail, nodeID)
 	if reason == "" {
 		return launchDecision{}
 	}
@@ -1005,7 +1024,7 @@ func (e *engine) decideLaunch(state *runState, nodeID string) launchDecision {
 		// 后端会话已经没了：模型手里没有任务书，必须重发完整版。
 		return launchDecision{}
 	}
-	return launchDecision{sessionID: row.SessionID, resumeReason: reason, row: row}
+	return launchDecision{sessionID: row.SessionID, resumeReason: reason, resumeDetail: detail, row: row}
 }
 
 // builtinSessionCanResume 报告内置专家（进程内）的节点会话能否接着聊。
@@ -1021,7 +1040,7 @@ func builtinSessionCanResume(sessionID string) bool {
 // 其余（新的一次执行）重拼完整任务书。
 func (e *engine) nodePromptFor(run *Run, n Node, state *runState, d launchDecision) (string, error) {
 	if d.resumeReason != "" {
-		return e.buildResumePrompt(run, n, d.resumeReason), nil
+		return e.buildResumePrompt(run, n, d.resumeReason, d.resumeDetail), nil
 	}
 	return e.buildNodePrompt(run, n, state)
 }
@@ -1129,17 +1148,6 @@ func (e *engine) currentNodeName(state *runState) string {
 		}
 	}
 	return ""
-}
-
-// pausedCount 返回账本里 paused 节点的个数（运行详情投影用）。
-func (e *engine) pausedCount(state *runState) int {
-	n := 0
-	for _, id := range e.idx.nodeID {
-		if state.NodeStatuses[id] == NodePaused {
-			n++
-		}
-	}
-	return n
 }
 
 // hasOutbound 报告节点是否有出边。

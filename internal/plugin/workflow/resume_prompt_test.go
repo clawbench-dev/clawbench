@@ -181,7 +181,7 @@ func TestResumePrompt_KeepsRouteLabels(t *testing.T) {
 	e.mu.Unlock()
 
 	run.State.ensure()
-	prompt := e.buildResumePrompt(run, e.nodeByID["a"], "answer")
+	prompt := e.buildResumePrompt(run, e.nodeByID["a"], "answer", "")
 	require.Contains(t, prompt, `"card":"handoff"`, "续跑也要给交接卡说明")
 	require.Contains(t, prompt, "通过时")
 }

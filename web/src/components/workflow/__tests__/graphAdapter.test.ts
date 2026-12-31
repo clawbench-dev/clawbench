@@ -149,7 +149,7 @@ describe('runStatus is a snapshot-only paint mark, never part of the saved graph
           id: 'a',
           type: 'workflowNode',
           position: { x: 0, y: 0 },
-          data: { id: 'a', type: 'agent', name: '步骤', agentId: 'ag', prompt: 'p', runStatus: 'waiting_input' },
+          data: { id: 'a', type: 'agent', name: '步骤', agentId: 'ag', prompt: 'p', runStatus: 'paused' },
         },
       ] as never,
       [],

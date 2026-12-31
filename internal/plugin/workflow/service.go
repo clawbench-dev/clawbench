@@ -923,12 +923,14 @@ func resumeReasonForPause(errMsg string) (reason, detail string) {
 }
 
 // markResumeForPauseReason 按暂停原因给节点打上续跑标记（顺带把解析细节放进
-// 人工补充，一次性消费）。
+// ResumeDetail，启动时随原因一起消费——不能塞进 Manual，那会被拼成「人工补充」）。
 func markResumeForPauseReason(run *Run, nodeID, errMsg string) {
 	reason, detail := resumeReasonForPause(errMsg)
+	run.State.ensure()
 	if detail != "" {
-		run.State.ensure()
-		run.State.Manual[nodeID] = detail
+		run.State.ResumeDetail[nodeID] = detail
+	} else {
+		delete(run.State.ResumeDetail, nodeID)
 	}
 	markResume(run, nodeID, reason)
 }
@@ -1296,6 +1298,9 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	}
 	if run.Status.IsTerminal() {
 		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
+	}
+	if engineRegistryHas(run.ID) || run.Status == RunRunning {
+		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再启动交接"}
 	}
 	row, err := findNodeExecRow(runID, nodeID, execID)
 	if err != nil {

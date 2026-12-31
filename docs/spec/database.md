@@ -481,7 +481,7 @@ UNIQUE：`(message_id)`
 | question | TEXT | NOT NULL | — | 问题 |
 | answer | TEXT | NOT NULL | `''` | 回答 |
 | model | TEXT | NOT NULL | `''` | 使用的模型 |
-| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_btw_questions_session(session_id, anchor_message_id, id)`
@@ -495,7 +495,7 @@ UNIQUE：`(message_id)`
 | proposed | INTEGER | NOT NULL | `0` | 这一趟为这个会话提出几条（记忆 + 技能） |
 | last_message_id | INTEGER | NOT NULL | `0` | 喂给模型的最高 chat_history id；之后有新消息还能再被挑中 |
 | ok | INTEGER | NOT NULL | `1` | `0` 表示这一趟失败，下次重试 |
-| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
 | improved_at | DATETIME | | CURRENT_TIMESTAMP | 整理时间 |
 
 索引：`idx_self_improve_sessions_at(improved_at)`
@@ -1433,7 +1433,7 @@ CREATE VIRTUAL TABLE rag_vec USING vec0(
 | size_bytes | INTEGER | NOT NULL | `0` | 副本大小 |
 | content_hash | TEXT | NOT NULL | `''` | SHA-256，用于库内去重 |
 | status | TEXT | NOT NULL | `'pending'` | pending / extracting / ready / failed |
-| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
 | warning | TEXT | NOT NULL | `''` | 截断等非致命提示 |
 | chunk_count | INTEGER | NOT NULL | `0` | 片段数 |
 | fts_ready | INTEGER | NOT NULL | `0` | 关键词索引就绪 |

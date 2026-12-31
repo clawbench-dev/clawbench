@@ -92,7 +92,8 @@ func rawObjectList(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 //   - workflows.graph_json 与 workflow_runs.snapshot_json：节点删退休键、边删 when；
 //   - workflow_runs.status / workflow_run_nodes.status：waiting_input / failed /
 //     interrupted 一律改成 paused；
-//   - workflow_runs.state_json：删 rerun / rerunWave / rerunNote / askCounts。
+//   - workflow_runs.state_json：删 rerun / rerunWave / rerunNote / askCounts；
+//     账本 nodeStatuses 里的旧状态值同样归一成 paused。
 //
 // 幂等：洗过之后没有可改的行。解析不了的行跳过并告警（不硬失败，免得整库起不来）。
 func MigrateWorkflowGraphCleanup() bool {
@@ -188,6 +189,26 @@ func cleanupWorkflowStateJSON() bool {
 			if _, has := m[k]; has {
 				delete(m, k)
 				changed = true
+			}
+		}
+		// 账本 nodeStatuses 里的旧状态值同样归一 paused（否则 tryEnd 的 default
+		// 分支会把它当未结算、pausedCount 与前端 nodeStatuses 拿到未知值）。
+		if nsRaw, has := m["nodeStatuses"]; has {
+			var ns map[string]string
+			if jerr := json.Unmarshal(nsRaw, &ns); jerr == nil && ns != nil {
+				nsChanged := false
+				for k, v := range ns {
+					if v == "waiting_input" || v == "failed" || v == "interrupted" {
+						ns[k] = "paused"
+						nsChanged = true
+					}
+				}
+				if nsChanged {
+					if b, merr := json.Marshal(ns); merr == nil {
+						m["nodeStatuses"] = b
+						changed = true
+					}
+				}
 			}
 		}
 		if !changed {

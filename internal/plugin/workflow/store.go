@@ -150,8 +150,12 @@ type RunState struct {
 	//   "answer"  —— 用户回答了提问 / 接着聊
 	//   "chat"    —— 在会话里接着聊
 	//   "restart" —— 暂停 / 服务重启后点「继续」
+	//   "nudge"   —— 暂停原因是「没写卡 / 卡坏 / 走向没命中…」，点「继续」发催卡提示
 	// 启动时消费掉（delete），之后照常走完整任务书。
 	Resume map[string]string `json:"resume,omitempty"`
+	// ResumeDetail 是续跑时随原因带的一句补充（目前只有「交接卡格式不对：<原因>」
+	// 里的 <原因>，喂给 handoffRepairNudgeText），与 Resume 配对、启动时一起消费。
+	ResumeDetail map[string]string `json:"resumeDetail,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -175,6 +179,9 @@ func (s *RunState) ensure() {
 	}
 	if s.Resume == nil {
 		s.Resume = map[string]string{}
+	}
+	if s.ResumeDetail == nil {
+		s.ResumeDetail = map[string]string{}
 	}
 }
 

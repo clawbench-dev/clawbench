@@ -56,7 +56,7 @@ func TestMigrateWorkflowGraphCleanup(t *testing.T) {
 		{"id":"e1","from":"n1","to":"n2","when":"failure","condition":{"type":"none"},"label":"改"},
 		{"id":"e2","from":"n1","to":"n2","when":"always","condition":{"type":"none"},"default":true}
 	]}`
-	legacyState := `{"edgeCounts":{"e1":1},"rerun":{"n2":true},"rerunWave":{"n1":true,"n2":true},"rerunNote":"x","askCounts":{"n1":2},"manual":{"n1":"hi"}}`
+	legacyState := `{"edgeCounts":{"e1":1},"rerun":{"n2":true},"rerunWave":{"n1":true,"n2":true},"rerunNote":"x","askCounts":{"n1":2},"manual":{"n1":"hi"},"nodeStatuses":{"n1":"waiting_input","n2":"failed","n3":"interrupted","n4":"succeeded"}}`
 
 	_, err = store.WriteExec(`INSERT INTO workflows (id, graph_json) VALUES ('wf1', ?)`, legacyGraph)
 	require.NoError(t, err)
@@ -157,6 +157,10 @@ func TestMigrateWorkflowGraphCleanup(t *testing.T) {
 	}
 	require.Equal(t, map[string]any{"e1": float64(1)}, state["edgeCounts"], "其它账本不动")
 	require.Equal(t, map[string]any{"n1": "hi"}, state["manual"])
+	// 账本 nodeStatuses 的旧状态值也归一 paused，已成功的原样留着。
+	require.Equal(t, map[string]any{
+		"n1": "paused", "n2": "paused", "n3": "paused", "n4": "succeeded",
+	}, state["nodeStatuses"])
 
 	// 幂等：再跑一次什么都不变。
 	var beforeGraph, beforeState string

@@ -168,6 +168,81 @@ func TestPause_KeepsPausedNodesAndResumeOnlyPaused(t *testing.T) {
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 }
 
+// 单节点继续（卡坏那类）：原因「交接卡格式不对：<原因>」→ 发带原因的催卡提示，
+// 原因走 ResumeDetail 而不是人工补充。
+func TestService_ResumeNode_HandoffParseDetail(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	g := agentGraph("a")
+	run := &Run{
+		ID: "r_resume_parse", WorkflowID: "wf", WorkflowName: "单节点继续卡坏", Snapshot: g, Status: RunPaused,
+		ProjectID: projectID, SessionID: "sess_rp", TotalNodes: 1, Unattended: true,
+	}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
+	run.State.Rounds = map[string]int{"a": 0}
+	run.State.ensure()
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Status: NodePaused, Error: handoffParseReason("缺少 handoff 内容"), SessionID: "node_rp", StartedAt: now(), FinishedAt: now(),
+	}))
+	_, err = writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', 'ext-node_rp')`,
+		"node_rp", fakeAIBackendName,
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, ResumeNode(run.ID, "a", ""))
+	done := waitRunSettled(t, run.ID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	row, err := latestRunNode(run.ID, "a", 0)
+	require.NoError(t, err)
+	require.Contains(t, row.InputPrompt, "你上一条回复里的交接卡格式不对（缺少 handoff 内容）", "带原因的催卡提示")
+	require.NotContains(t, row.InputPrompt, "人工补充：")
+}
+
+// 单节点继续（被打断那类）：原因「超时」→ 续跑短提示词，不是催卡提示。
+func TestService_ResumeNode_RestartOpening(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	g := agentGraph("a")
+	run := &Run{
+		ID: "r_resume_timeout", WorkflowID: "wf", WorkflowName: "单节点继续超时", Snapshot: g, Status: RunPaused,
+		ProjectID: projectID, SessionID: "sess_rt", TotalNodes: 1, Unattended: true,
+	}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
+	run.State.Rounds = map[string]int{"a": 0}
+	run.State.ensure()
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Status: NodePaused, Error: reasonTimeout, SessionID: "node_rt", StartedAt: now(), FinishedAt: now(),
+	}))
+	_, err = writeExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', 'ext-node_rt')`,
+		"node_rt", fakeAIBackendName,
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, ResumeNode(run.ID, "a", ""))
+	done := waitRunSettled(t, run.ID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+	row, err := latestRunNode(run.ID, "a", 0)
+	require.NoError(t, err)
+	require.Contains(t, row.InputPrompt, "请从刚才中断的位置继续执行")
+	require.NotContains(t, row.InputPrompt, "你还没有交出交接卡")
+}
+
 // 单节点暂停：StopNode 中断这条节点会话当前轮；节点落 paused、原因「已暂停
 // （你点的）」。
 func TestService_StopNodePausesWithReason(t *testing.T) {
@@ -282,7 +357,11 @@ func TestService_ResumeNode_ByReason(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeSucceeded, row.Status)
 	require.Equal(t, "node_a", row.SessionID, "跑在原会话上")
-	require.Contains(t, row.InputPrompt, "交接卡", "催卡提示")
+	// 按真实开头句断言：没写卡 → 催卡提示（handoffNudgeText 的开头），不是
+	// 「请从刚才中断的位置继续执行」，也不是「人工补充」。
+	require.Contains(t, row.InputPrompt, "你还没有交出交接卡", "催卡提示")
+	require.NotContains(t, row.InputPrompt, "请从刚才中断的位置继续执行", "不是续跑短提示词")
+	require.NotContains(t, row.InputPrompt, "人工补充：", "解析细节不该塞进人工补充")
 
 	// 不在暂停状态的节点：ResumeNode 拒绝。
 	require.Error(t, ResumeNode(run.ID, "a", ""))
@@ -355,6 +434,18 @@ func TestService_StartHandoff(t *testing.T) {
 	require.NoError(t, updateRun(run2.ID, runUpdate{State: &run.State}))
 	require.NoError(t, writeExecNodeStatus(run2.ID, "a", NodeSucceeded))
 	require.Error(t, StartHandoff(run2.ID, "a", ""))
+
+	// 运行还在跑（并行别的分支）：与 ResumeNode 一样 409 拦掉，不能冲掉暂停原因。
+	running := RunRunning
+	require.NoError(t, updateRun(run2.ID, runUpdate{State: &run.State, Status: &running}))
+	require.NoError(t, writeExecNodeStatus(run2.ID, "a", NodePaused))
+	err = StartHandoff(run2.ID, "a", "")
+	var ge *GraphError
+	require.ErrorAs(t, err, &ge)
+	require.Equal(t, 409, ge.Status)
+	row, err = latestRunNode(run2.ID, "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, reasonNoHandoff, row.Error, "暂停原因不能被冲掉")
 }
 
 // 路由：nodes/{nodeId}/stop|resume|handoff 三条存在，handoff-retry 已删（404）。

@@ -125,7 +125,7 @@ describe('buildRunStages', () => {
       run({
         nodes: [
           exec({ nodeId: 'n1', status: 'succeeded' }),
-          exec({ nodeId: 'n2', status: 'failed' }),
+          exec({ nodeId: 'n2', status: 'paused' }),
           exec({ nodeId: 'n2', iteration: 1, status: 'running' }),
         ],
       }),
@@ -197,5 +197,5 @@ describe('latestExecOf', () => {
 })
 
 // 类型守卫：这里用到的状态都落在 NodeStatus 里（编译期，不需运行）。
-const _statuses: NodeStatus[] = ['pending', 'running', 'waiting_input', 'succeeded', 'failed', 'skipped']
+const _statuses: NodeStatus[] = ['pending', 'running', 'paused', 'succeeded', 'skipped']
 void _statuses

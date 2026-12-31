@@ -21,7 +21,7 @@ description: 用内置 MCP 工具新建/修改工作流（流程）时的做法�
 ## 字段约束（写错就 400）
 - **不要传 `version`**：工具入参的 schema 里没有这个字段，写了直接报 `unexpected additional properties ["version"]`，工具自己会补。
 - 节点：`id`（唯一）、`type`（`agent`）、`name`。**节点只有专家一种**（原来的 script 节点整个删了，传 `type: "script"` 会被拒绝）。
-  - 节点字段：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`allowQuestion`（布尔，缺省 `true`，只在交互式运行下生效）、`confirmBeforeHandoff`（布尔，缺省 `false`：交互式下这个节点写出交接卡后先停下来等用户点「提交到下一步」）、`timeoutSec`(60–7200)。`allowQuestion` 开着：交互式运行下这个节点提问就停下来等你回答；关着：它不许提问（提示词要求按最合理假设继续）。**无人值守是最高约束**，一开就压过这个开关（节点开不开都不问）。旧的 `confirm{enabled}` 与上一版的 `confirmBeforeNext` 都已废弃（旧键解码时忽略）；缺省关，只有打开的节点才会在交互式下停下来等用户点交接卡。
+  - 节点字段：`agentId` 必填、`prompt` 必填。可选 `model`、`thinkingEffort`、`modeId`、`allowQuestion`（布尔，缺省 `true`，只在交互式运行下生效）、`confirmBeforeHandoff`（布尔，缺省 `false`：交互式下这个节点写出交接卡后先停下来等用户点「提交到下一步」）、`timeoutSec`(60–7200)。`allowQuestion` 开着：交互式运行下这个节点提问就停下来等你回答；关着：它不许提问（提示词要求按最合理假设继续）。**无人值守是最高约束**，一开就压过这个开关（节点开不开都不问）。旧的 `confirm{enabled}`、`confirmBeforeNext`、`maxRetries`、`retryDelaySec`、`when` 等已删键**不能传**：严格解码遇到未知键直接 400（老数据由启动迁移一次洗净，不保留解码忽略）；缺省关，只有打开的节点才会在交互式下停下来等用户点交接卡。
 - 边：`id`（唯一）、`from`、`to`、`condition{type,prompt}`、`default`、`label`、`maxLoops`(1–20)。边没有「什么时候走」（`when`）字段：节点只有已完成 / 已暂停两种结局，没有失败分支。
 - 提示词变量：`{{input}}` `{{prev}}` `{{step:节点id}}` `{{now}}` `{{round}}` `{{trigger}}` `{{project.path}}`。
 

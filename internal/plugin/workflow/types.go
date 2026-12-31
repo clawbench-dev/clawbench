@@ -192,10 +192,10 @@ var nodeKeys = []string{
 	"timeoutSec",
 }
 
-// 老图里删掉过的节点键（scriptLanguage / script / clarify / confirm /
-// confirmBeforeNext）与重试字段（maxRetries / retryDelaySec）、边的 when 都不在
-// 这里放行：升级时由启动迁移 MigrateWorkflowGraphCleanup 一次洗净，严格解码
-// 遇到残留的旧键直接报错（= 迁移没跑）。
+// 老图里删掉过的节点键（脚本节点字段、更早的 clarify / confirm 系列）与已删的
+// 重试配置、边的走向字段都不在这里放行：升级时由启动迁移
+// MigrateWorkflowGraphCleanup 一次洗净，严格解码遇到残留的旧键直接报错
+// （= 迁移没跑）。
 var edgeKeys = []string{"id", "from", "to", "condition", "default", "label", "maxLoops"}
 
 var conditionKeys = []string{"type", "prompt"}
