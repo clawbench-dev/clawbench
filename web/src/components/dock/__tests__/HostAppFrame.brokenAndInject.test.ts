@@ -3,11 +3,13 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
 const startMock = vi.fn()
+const loadMock = vi.fn(async () => {})
 vi.mock('@/composables/useHostApps', () => ({
   hostAppURL: (app: { id: string; kind: string }) => app.kind === 'frontend' ? `/api/apps/${app.id}/ui/` : `/api/apps/${app.id}/`,
   isHostAppOpenable: (app: { kind: string; runtime: { state: string } }) =>
     app.kind === 'frontend' || app.runtime.state === 'running',
   startHostApp: (...a: unknown[]) => startMock(...a),
+  loadHostApps: (...a: unknown[]) => loadMock(...a),
 }))
 
 import HostAppFrame from '../HostAppFrame.vue'
@@ -54,7 +56,17 @@ beforeEach(() => {
   // 页面现在由平台发、组件用 fetch 取回再注入。测试里给一个固定页面，
   // 让"取页面"这一步不成为噪音。
   vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>app</p>', { status: 200 })))
+  startMock.mockReset()
+  loadMock.mockClear()
 })
+
+/** 取当前挂载的应用页面那份 window 替身里的宿主接口。 */
+function hostBridge(id = 'demo'): Record<string, (...args: unknown[]) => unknown> {
+  const scopes = (window as unknown as {
+    __clawbenchScopes?: Record<string, { window: Record<string, unknown> }>
+  }).__clawbenchScopes
+  return (scopes?.[id]?.window?.__clawbenchHostApp ?? {}) as Record<string, (...args: unknown[]) => unknown>
+}
 
 describe('HostAppFrame 坏应用', () => {
   it('显示坏在哪，而不是渲染一个打不开的 iframe', () => {
@@ -791,6 +803,108 @@ describe('HostAppFrame 脚本重复执行', () => {
     expect(text).toContain('const window = __cbScope.window;')
     expect(text).toContain('const document = __cbScope.document;')
     expect(text).toContain('export const a = 1')
+    wrapper.unmount()
+  })
+})
+
+describe('HostAppFrame 被闲置回收后的恢复', () => {
+  it('收到 app is not running 时自动拉起一次并重新挂载页面', async () => {
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'running' }, error: null })
+    const fetchMock = vi.fn(async () => new Response('<p>app</p>', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'running' } })
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    hostBridge().notRunning?.()
+    await flush()
+
+    expect(startMock).toHaveBeenCalledTimes(1)
+    expect(startMock).toHaveBeenCalledWith('demo')
+    // 拉起后换 key 重新挂载：页面从头取数，不再停在失败的那次请求上。
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('runtime-changed')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('第二次还是 app is not running 就不再自动拉起，给出失败页和重试入口', async () => {
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'running' }, error: null })
+    const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'running' } })
+    await flush()
+
+    hostBridge().notRunning?.()
+    await flush()
+    expect(startMock).toHaveBeenCalledTimes(1)
+
+    // 重新挂载后替身换了新的，取新的宿主接口再触发一次。
+    hostBridge().notRunning?.()
+    await flush()
+    expect(startMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    const retry = wrapper.find('.empty-state .fbtn')
+    expect(retry.exists()).toBe(true)
+
+    // 用户点重试：重新允许自动救援并拉起应用。
+    await retry.trigger('click')
+    await flush()
+    expect(startMock).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('启动失败时把原因摆在失败页上，不自己循环重试', async () => {
+    startMock.mockResolvedValue({
+      runtime: { appId: 'demo', state: 'failed', lastError: 'port busy' },
+      error: null,
+    })
+    const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'running' } })
+    await flush()
+
+    hostBridge().notRunning?.()
+    await flush()
+
+    expect(startMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('port busy')
+    expect(wrapper.find('.empty-state .fbtn').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('切回页签时重拉清单，让回收后的 stopped 状态能被看见', async () => {
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'running' }, error: null })
+    const wrapper = mount(HostAppFrame, {
+      props: {
+        app: {
+          id: 'demo', name: 'Demo', kind: 'hosted',
+          runtime: { appId: 'demo', state: 'running' },
+          capabilities: [],
+        } as never,
+        active: false,
+      },
+      global: { plugins: [i18n] },
+    })
+    await flush()
+    expect(loadMock).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ active: true })
+    await flush()
+
+    expect(loadMock).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('清单刷新后运行态变成 stopped 时自动拉起', async () => {
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'running' }, error: null })
+    const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'running' } })
+    await flush()
+    expect(startMock).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ app: {
+      id: 'demo', name: 'Demo', kind: 'hosted',
+      runtime: { appId: 'demo', state: 'stopped' },
+      capabilities: [],
+    } })
+    await flush()
+
+    expect(startMock).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

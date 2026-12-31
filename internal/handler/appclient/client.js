@@ -160,7 +160,15 @@
       function (res) {
         if (timer) clearTimeout(timer)
         return readBody(res).then(function (read) {
-          if (!res.ok) throw toError(res.status, read.text, read.parsed)
+          if (!res.ok) {
+            // 应用进程被后台闲置回收后，转发层会回 409 "app is not running"。
+            // 告诉宿主一声，由它决定是否自动拉起并重新加载页面；这里照旧
+            // 抛错，应用的调用链不该因为宿主重试而挂起。
+            if (res.status === 409 && read.parsed && read.parsed.error === 'app is not running') {
+              notifyHost('notRunning')
+            }
+            throw toError(res.status, read.text, read.parsed)
+          }
           return read.parsed !== undefined ? read.parsed : read.text
         })
       },

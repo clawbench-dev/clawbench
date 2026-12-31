@@ -166,7 +166,7 @@
           <WarningBanner :title="t('hostApps.loadFailed')" :text="mountError" />
         </template>
         <template #action>
-          <button class="fbtn" @click="reloadFromError">{{ t('hostApps.retry') }}</button>
+          <button class="fbtn" @click="retryFromError">{{ t('hostApps.retry') }}</button>
         </template>
       </EmptyState>
 
@@ -194,7 +194,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Boxes } from 'lucide-vue-next'
 import type { HostApp } from '@/composables/useHostApps'
-import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
+import { hostAppURL, isHostAppOpenable, loadHostApps, startHostApp } from '@/composables/useHostApps'
 import { scopeAppCss } from '@/utils/styleScope'
 import { createAppScope, wrapAppScript, type AppScope } from '@/utils/appScope'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -290,6 +290,16 @@ let scope: AppScope | null = null
  * 新的一次打开）。不做自动重试——起不来的应用会变成不停地起、不停地弹同一个错。
  */
 let autoStarted = false
+/**
+ * 这一次打开里是否已经因为收到 `app is not running` 自动重试过一次。
+ *
+ * 一次打开只自动救一次：救完页面又收到同样的错，说明应用起不来或者又被停了，
+ * 再自己起就会变成不停重启的死循环。此时把原因摆出来，让用户点重试（重试会
+ * 重新允许下一次自动救援）。
+ */
+let recoverAttempted = false
+/** 正在因为 `app is not running` 自动拉起应用并重新加载页面。 */
+const recovering = ref(false)
 
 const src = computed(() => hostAppURL(props.app))
 /** 应用样式的作用域：容器自己。见 utils/styleScope.ts。 */
@@ -302,7 +312,7 @@ const needsStart = computed(() => props.app.kind === 'hosted' && !isHostAppOpena
  * 两种都要显示"正在启动"，不能因为本地没在等就画一个"没有在运行 + 启动按钮"——
  * 用户点下去只会得到一句"它已经在起了"。
  */
-const starting = computed(() => busy.value || props.app.runtime.state === 'starting')
+const starting = computed(() => busy.value || recovering.value || props.app.runtime.state === 'starting')
 
 /** 这一次启动失败的原因：本次请求带回来的，或服务端记着的。 */
 const failureReason = computed(() => startError.value || props.app.runtime.lastError || '')
@@ -315,12 +325,13 @@ const failureReason = computed(() => startError.value || props.app.runtime.lastE
  */
 const waitLabel = computed(() => {
   if (needsStart.value) return starting.value ? t('hostApps.starting') : ''
+  if (recovering.value) return t('hostApps.starting')
   return frameReady.value ? '' : t('common.loading')
 })
 
 /** 打开即起：只在页签是当前页、应用确实没在跑、这一次还没试过的时候动手。 */
 async function maybeAutoStart(): Promise<void> {
-  if (autoStarted || busy.value || !props.active || !needsStart.value) return
+  if (autoStarted || busy.value || recovering.value || recoverAttempted || !props.active || !needsStart.value) return
   autoStarted = true
   await onStart()
 }
@@ -342,6 +353,46 @@ async function onStart(): Promise<void> {
     if (runtime) emit('runtime-changed')
   } finally {
     busy.value = false
+  }
+}
+
+/**
+ * 应用页面里的请求收到了转发层的 409 `app is not running`。
+ *
+ * 这是"前端清单以为它在跑、后台其实已经被闲置回收"的那条路。第一次自动拉起
+ * 并重新加载页面；第二次还发生就停手，换成带重试按钮的失败页，避免死循环。
+ */
+async function onNotRunning(): Promise<void> {
+  if (props.app.kind !== 'hosted') return
+  if (busy.value || recovering.value) return
+  if (recoverAttempted) {
+    mountError.value = t('hostApps.notRunning')
+    return
+  }
+  recoverAttempted = true
+  await recoverByStart()
+}
+
+/** 自动拉起一次应用，成功后重新挂载页面，让应用从头取数。 */
+async function recoverByStart(): Promise<void> {
+  if (busy.value || recovering.value) return
+  recovering.value = true
+  startError.value = null
+  mountError.value = ''
+  runtimeError.value = ''
+  try {
+    const { runtime, error } = await startHostApp(props.app.id)
+    if (runtime?.state === 'running') {
+      emit('runtime-changed')
+      reloadKey.value++
+      return
+    }
+    const reason = error || runtime?.lastError || t('hostApps.notRunning')
+    startError.value = reason
+    mountError.value = reason
+    if (runtime) emit('runtime-changed')
+  } finally {
+    recovering.value = false
   }
 }
 
@@ -454,6 +505,8 @@ watch(
 function buildHostBridge(appId: string): Record<string, unknown> {
   return {
     dataChanged: () => onAppDataChanged(),
+    // SDK 收到转发层 409 `app is not running` 时调这里。
+    notRunning: () => { void onNotRunning() },
     injectChat: (payload: { text?: string; files?: unknown }) => {
       const text = typeof payload?.text === 'string' ? payload.text : ''
       const files = normalizeInjectFiles(payload?.files)
@@ -557,7 +610,9 @@ function onWindowError(ev: ErrorEvent): void {
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
   window.addEventListener('error', onWindowError)
-  // 冷启动恢复出来的页签、以及第一次点开：都在这里起。
+  // 冷启动恢复出来的页签、以及第一次点开：先刷新运行态（清单可能还是回收前
+  // 的 running），再按真实状态决定要不要起。
+  if (props.active && props.app.kind === 'hosted') void loadHostApps()
   void maybeAutoStart()
 })
 
@@ -806,9 +861,29 @@ watch(
   (nowActive) => {
     if (!nowActive) {
       autoStarted = false
+      recoverAttempted = false
       return
     }
+    // 切回应用时重拉清单：闲置回收停掉应用后前端那份状态是旧的。
+    if (props.app.kind === 'hosted') void loadHostApps()
     if (needsStart.value) void maybeAutoStart()
+  },
+)
+
+// 清单刷新后运行态可能从 running 变成 stopped（闲置回收）：这时才轮到自动拉起。
+watch(needsStart, (needs) => {
+  if (needs && props.active) void maybeAutoStart()
+})
+
+// 运行态变成 running（例如点页签时 App.vue 已经帮它拉起）：错误页该收起，
+// 页面重新挂载一次，而不是把用户留在"打不开"上。
+watch(
+  () => props.app.runtime.state,
+  (state) => {
+    if (state !== 'running' || !props.active || !mountError.value) return
+    mountError.value = ''
+    runtimeError.value = ''
+    reloadKey.value++
   },
 )
 
@@ -843,10 +918,18 @@ watch(reloadKey, () => {
   frameReady.value = false
 })
 
-/** 挂载失败后点"重试"：换 key 走一次完整重建，顺带清掉上次的注入。 */
-function reloadFromError(): void {
+/**
+ * 失败页上点"重试"：清掉错误并重新挂载页面。带后台的应用先确认/拉起它，
+ * 否则重挂一次页面还是只会撞上同一个 409。
+ */
+async function retryFromError(): Promise<void> {
   mountError.value = ''
   runtimeError.value = ''
+  recoverAttempted = false
+  if (props.app.kind === 'hosted') {
+    await recoverByStart()
+    return
+  }
   reloadKey.value++
 }
 
