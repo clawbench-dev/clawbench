@@ -80,6 +80,26 @@
   padding: 0;
 }
 
+/* Ghost variant: the same 24dp pill, but transparent with a thin border and
+   secondary text — a light "view / switch" control that must sit next to the
+   solid command pills without reading as one of them (workflow run footer:
+   view snapshot + interactive/unattended mode chip). */
+.fbtn-ghost {
+  border-radius: 999px;
+  border-color: var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: normal;
+  gap: 4px;
+  padding: 0 var(--space-3);
+}
+.fbtn-ghost:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
 /* Primary: solid accent pill. The border is a darker shade of the accent so
    the solid button still shows a visible outline against the panel. */
 .fbtn-primary {

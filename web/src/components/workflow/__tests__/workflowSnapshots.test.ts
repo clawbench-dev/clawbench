@@ -107,19 +107,18 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   const app = readWebFile('src/App.vue')
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
-  it('the timeline tool row carries the "view snapshot" entry (RunStructure no longer draws the overview graph)', () => {
+  it('the bottom command bar carries the "view snapshot" entry (the timeline tool row is gone)', () => {
     expect(structure).not.toContain('RunGraph')
-    expect(structure).toContain('data-action="workflow-view-snapshot"')
-    expect(structure).toContain("emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })")
-    // 底部命令栏只管命令：不再有查看快照。
+    // 时间轴顶部的工具行整个删掉，查看快照搬到面板底部的命令栏。
+    expect(structure).not.toContain('workflow-view-snapshot')
     const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    expect(footer).not.toContain('workflow-view-snapshot')
+    expect(footer).toContain('data-action="workflow-view-snapshot"')
+    expect(footer).toContain("emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })")
   })
 
-  it('the run snapshot entry is forwarded from the timeline through the run panel and chat to App', () => {
+  it('the run snapshot entry is forwarded from the footer through chat to App', () => {
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).toContain('@open-snapshot="(p) => emit(\'open-snapshot\', p)"')
-    expect(panel).toContain("'open-snapshot': [payload: { runId: string; workflowId: string }]")
+    expect(panel).not.toContain('open-snapshot')
     expect(chat).toContain('@open-snapshot="onOpenSnapshot"')
     expect(chat).toContain("emit('open-snapshot', payload)")
     expect(app).toContain('@open-snapshot="onOpenWorkflowSnapshot"')

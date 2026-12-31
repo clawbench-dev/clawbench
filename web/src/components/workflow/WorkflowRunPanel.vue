@@ -9,23 +9,13 @@
       :viewed="nodeChat"
       @close-node="$emit('close-node')"
       @open-node="onOpenNode"
-    >
-      <template #mode-chip>
-        <WorkflowModeChip
-          v-if="!readOnly"
-          :unattended="unattended"
-          :disabled="modeBusy || !canToggleMode"
-          :title="modeTitle"
-          @toggle="toggleUnattended"
-        />
-      </template>
-    </WorkflowStageHeader>
+    />
 
     <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
-         概览页：只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+
-         最右端的模式 chip（交互式 / 无人值守，状态位）。查看快照在时间轴顶部，
-         命令和会话列表入口（概览页没有输入栏）在底部 WorkflowRunFooter，待开始
-         的输入在时间轴顶部的卡片里。节点会话由上面的 WorkflowStageHeader 接管。 -->
+         概览页：只有只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）。
+         查看快照、交互式 / 无人值守（运行级）、命令与会话列表入口都在底部
+         WorkflowRunFooter；待开始的输入在时间轴顶部的卡片里。
+         节点会话由上面的 WorkflowStageHeader 接管。 -->
     <div
       v-if="enabled && !(nodeChat && run)"
       class="wf-run-statusbar"
@@ -53,15 +43,6 @@
         <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
         <!-- 已暂停的说明：等你处理谁、为什么。 -->
         <span v-if="waitingHint" class="wf-run-meta wf-run-hint" data-role="workflow-run-hint">{{ waitingHint }}</span>
-        <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
-             同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
-        <WorkflowModeChip
-          v-if="run && !readOnly"
-          :unattended="unattended"
-          :disabled="modeBusy || !canToggleMode"
-          :title="modeTitle"
-          @toggle="toggleUnattended"
-        />
       </template>
     </div>
 
@@ -78,7 +59,6 @@
         class="wf-run-structure"
         :run="run"
         @open-node="onOpenNode"
-        @open-snapshot="(p) => emit('open-snapshot', p)"
       />
       <div v-else-if="overviewLoading" class="wf-run-loading">
         <PanelSkeleton variant="list" :leading="false" :rows="4" :meta="true" :label="t('workflow.run.loading')" />
@@ -101,8 +81,8 @@
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
  * 本组件负责：
- *  - 吸顶状态条：只读的运行信息 + 模式 chip（交互式 / 无人值守）
- *  - 结构视图（RunStructure，静默轮询；查看快照在它顶部）
+ *  - 吸顶状态条：只读的运行信息
+ *  - 结构视图（RunStructure，静默轮询）
  *  - 待开始时的初始输入卡片（WorkflowRunStartCard）
  *
  * 底部命令栏是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
@@ -118,7 +98,6 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
-import WorkflowModeChip from './WorkflowModeChip.vue'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
@@ -128,7 +107,6 @@ import {
   getRunBySession,
   runStatusKey,
   runStatusTone,
-  setRunUnattended,
   type RunNode,
   type WorkflowRun,
 } from './api'
@@ -156,10 +134,9 @@ const props = defineProps<{
     sessionId?: string
   } | null
   /**
-   * 只读壳（归档的工作流运行会话）：不画任何可写控件——模式 chip（会 POST
-   * unattended）、待开始的输入卡片（会 POST start）、底部命令栏（由宿主
-   * WorkflowRunFooter 自己按这个 prop 隐藏）。只读信息（状态条、结构视图、
-   * 消息）照常渲染。
+   * 只读壳（归档的工作流运行会话）：不画任何可写控件——待开始的输入卡片
+   * （会 POST start）、底部命令栏（由宿主 WorkflowRunFooter 自己按这个 prop
+   * 隐藏）。只读信息（状态条、结构视图、消息）照常渲染。
    */
   readOnly?: boolean
 }>()
@@ -176,8 +153,6 @@ const emit = defineEmits<{
   'refresh-history': []
   'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
-  /** 查看这次运行冻结的工作流快照（只读画布页）。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
   'close-node': []
   'run-change': [run: WorkflowRun | null]
 }>()
@@ -225,32 +200,6 @@ const overviewLoading = computed(() => !run.value && (resolving.value || loading
 /** 运行已暂停（有节点等你处理）：宿主据此决定是否放出输入框。 */
 const pausedRun = computed(() => run.value?.status === 'paused')
 watch(pausedRun, (v) => emit('waiting-change', v), { immediate: true })
-
-// ── 状态位：交互式 / 无人值守（只管这一次运行，在状态条右端） ──
-const unattended = computed(() => run.value?.unattended === true)
-/** 已结束的运行不能再切模式。 */
-const canToggleMode = computed(() => !!run.value && !isTerminalStatus(run.value.status))
-const modeBusy = ref(false)
-const modeTitle = computed(() => {
-  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
-  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
-})
-function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded' || s === 'cancelled'
-}
-async function toggleUnattended() {
-  const r = run.value
-  if (!r || modeBusy.value || !canToggleMode.value) return
-  modeBusy.value = true
-  try {
-    await setRunUnattended(r.id, !unattended.value)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'toggle unattended failed', err)
-  } finally {
-    modeBusy.value = false
-  }
-}
 
 // 把 run 详情里的节点记录交给发言人缓存：运行会话里所有消息的 speaker 都是
 // 节点会话 id，只有这张表能把它们翻成节点名 + 智能体（见 speakers.ts）。

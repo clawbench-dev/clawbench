@@ -8,10 +8,11 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockPauseRun, mockResumeRun, mockCancelRun } = vi.hoisted(() => ({
+const { mockPauseRun, mockResumeRun, mockCancelRun, mockSetRunUnattended } = vi.hoisted(() => ({
   mockPauseRun: vi.fn(),
   mockResumeRun: vi.fn(),
   mockCancelRun: vi.fn(),
+  mockSetRunUnattended: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
@@ -20,6 +21,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     pauseRun: mockPauseRun,
     resumeRun: mockResumeRun,
     cancelRun: mockCancelRun,
+    setRunUnattended: mockSetRunUnattended,
   }
 })
 
@@ -46,6 +48,7 @@ describe('WorkflowRunFooter (command bar)', () => {
     mockPauseRun.mockResolvedValue(undefined)
     mockResumeRun.mockResolvedValue(undefined)
     mockCancelRun.mockResolvedValue(undefined)
+    mockSetRunUnattended.mockResolvedValue(undefined)
   })
 
   it('renders nothing once a node session is open (the node view has its own composer)', () => {
@@ -119,15 +122,49 @@ describe('WorkflowRunFooter (command bar)', () => {
     active.unmount()
   })
 
-  // 底栏只放命令：查看快照在时间轴顶部、交互式/无人值守在状态条、待开始的
-  // 输入在时间轴顶部卡片，都不在这里。
-  it('only carries run commands — snapshot / mode / start live elsewhere', () => {
+  // 左侧一组：会话列表 + 查看快照 + 交互式/无人值守（描边轻按钮），
+  // 待开始的输入仍在时间轴顶部卡片，不在底栏。
+  it('carries the snapshot entry and the mode chip on the left, never the start button', async () => {
     for (const status of ['pending', 'running', 'paused', 'succeeded', 'cancelled']) {
       const src = mountFooter({ run: { ...runningRun, status } })
-      expect(src.find('[data-action="workflow-view-snapshot"]').exists(), status).toBe(false)
-      expect(src.find('[data-action="workflow-unattended"]').exists(), status).toBe(false)
+      const snap = src.find('[data-action="workflow-view-snapshot"]')
+      expect(snap.exists(), status).toBe(true)
+      expect(snap.classes()).toContain('fbtn-ghost')
+      expect(src.find('[data-action="workflow-unattended"]').exists(), status).toBe(true)
       expect(src.find('[data-action="workflow-run-start"]').exists(), status).toBe(false)
       src.unmount()
+    }
+  })
+
+  it('emits open-snapshot with the run and workflow ids', async () => {
+    const wrapper = mountFooter({ run: runningRun })
+    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
+    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'run-1', workflowId: 'wf-1' }]])
+    wrapper.unmount()
+  })
+
+  it('hides the snapshot button when the run has no frozen graph', () => {
+    const wrapper = mountFooter({ run: { ...runningRun, graph: undefined } })
+    expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('toggles the run-level unattended mode and asks the host to refresh', async () => {
+    const wrapper = mountFooter({ run: runningRun })
+    const chip = wrapper.find('[data-action="workflow-unattended"]')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    await chip.trigger('click')
+    await flushPromises()
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', true)
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('disables the mode chip once the run is finished', () => {
+    for (const status of ['succeeded', 'cancelled']) {
+      const wrapper = mountFooter({ run: { ...runningRun, status } })
+      expect(wrapper.find('[data-action="workflow-unattended"]').attributes('disabled'), status).toBeDefined()
+      wrapper.unmount()
     }
   })
 

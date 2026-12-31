@@ -62,24 +62,11 @@ describe('RunStructure progress', () => {
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
   })
 
-  // 查看快照看的是内容，放在时间轴顶部一行工具行（不占底部命令栏）。
-  it('puts the "view snapshot" entry in a tool row above the timeline', () => {
+  // 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），时间轴顶部不再有它。
+  it('no longer renders a "view snapshot" tool row above the timeline', () => {
     const wrapper = mountStructure('running')
-    const btn = wrapper.find('[data-action="workflow-view-snapshot"]')
-    expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('workflow.run.viewSnapshot')
-    expect(wrapper.find('.wf-structure-tools').exists()).toBe(true)
-    expect(wrapper.find('.wf-structure-tools .wf-structure-tool-btn').exists()).toBe(true)
-    // 工具行在时间轴列表前面
-    const tools = wrapper.find('.wf-structure-tools').element
-    const list = wrapper.find('.wf-structure-list').element
-    expect(tools.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('emits open-snapshot with the run and workflow ids', async () => {
-    const wrapper = mountStructure('running')
-    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
-    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'r1', workflowId: 'wf' }]])
+    expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-tools').exists()).toBe(false)
   })
 })
 

@@ -6,19 +6,8 @@
         <span>{{ pauseReasonText(run.error, t).text }}</span>
       </div>
 
-      <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
-           同一个语境，所以放在时间轴顶部这一行，不占底部命令栏。 -->
-      <div v-if="run.graph" class="wf-structure-tools">
-        <button
-          type="button"
-          class="wf-structure-tool-btn"
-          data-action="workflow-view-snapshot"
-          @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
-        >
-          <Eye :size="12" />
-          {{ t('workflow.run.viewSnapshot') }}
-        </button>
-      </div>
+      <!-- 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），
+           时间轴顶部不再单独放一行工具行。 -->
 
       <div class="wf-structure-list">
         <!-- 用户输入：用户这次运行时自己输入的那段话，单独一张卡片排在时间轴最前面。
@@ -258,7 +247,6 @@ import {
   ChevronsDown,
   ChevronsUp,
   CircleMinus,
-  Eye,
   MessageSquareText,
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
@@ -285,8 +273,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 进某一次执行的会话（execId 空 = 老数据没有执行记录，退回按节点进）。 */
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
-  /** 打开这次运行冻结的工作流快照（只读画布页）。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
@@ -751,32 +737,7 @@ function toggleOutput(key: string) {
   transform: translateY(calc(10 * var(--dp))) scale(0.9);
 }
 
-/* 时间轴顶部一行工具行：查看快照。轻量小按钮，不抢时间轴的视觉。 */
-.wf-structure-tools {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-structure-tool-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  flex: none;
-}
-
-.wf-structure-tool-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--text-muted);
-}
+/* 时间轴顶部工具行已删除（查看快照搬到面板底部命令栏）。 */
 
 .wf-go-handle-btn {
   display: inline-flex;

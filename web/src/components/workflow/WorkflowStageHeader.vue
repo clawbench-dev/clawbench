@@ -52,7 +52,6 @@
         </div>
       </div>
 
-      <slot name="mode-chip" />
     </div>
 
     <!-- 手机 / 窄栏：收成一行「第 N / M 阶段 · 节点名」，点开竖着看整条流程 -->
@@ -87,7 +86,6 @@
         <span class="wf-stage-msub">{{ compactSub }}</span>
         <ChevronDown :size="12" class="wf-stage-chev" :class="{ 'is-open': sheetOpen }" />
       </button>
-      <slot name="mode-chip" />
     </div>
 
     <div v-if="sheetOpen" class="wf-stage-sheet" data-role="workflow-stage-sheet">
@@ -739,10 +737,6 @@ button.wf-stage-chip:hover {
 }
 
 /* 模式 chip 跟左边那行「第 N / M 阶段」等高，别一高一矮。 */
-.wf-stage-mbar :deep(.wf-run-mode-chip) {
-  height: calc(28 * var(--dp));
-}
-
 .wf-stage-mprogress {
   flex: 1;
   min-width: 0;

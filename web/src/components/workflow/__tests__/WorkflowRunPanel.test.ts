@@ -89,8 +89,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态位：交互式 / 无人值守的 chip 在状态条最右端（不是动作按钮）。
-  it('shows the interactive / unattended mode chip on the status bar and toggles it', async () => {
+  // 模式 chip 已搬到面板底部的命令栏（WorkflowRunFooter），面板自己不再挂它。
+  it('no longer renders the mode chip (it lives in the bottom command bar)', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -106,35 +106,7 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const chip = wrapper.find('[data-action="workflow-unattended"]')
-    expect(chip.exists()).toBe(true)
-    expect(chip.text()).toBe('workflow.run.interactive')
-    expect(chip.attributes('aria-pressed')).toBe('false')
-    await chip.trigger('click')
-    await flushPromises()
-    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', true)
-    wrapper.unmount()
-  })
-
-  it('disables the mode chip once the run is finished', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'succeeded',
-      unattended: false,
-      totalNodes: 1,
-      doneNodes: 1,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-    const chip = wrapper.find('[data-action="workflow-unattended"]')
-    expect(chip.exists()).toBe(true)
-    expect(chip.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
