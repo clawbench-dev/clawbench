@@ -167,3 +167,60 @@ func TestBoolToInt(t *testing.T) {
 	assert.Equal(t, 1, sessionsort.BoolToInt(true))
 	assert.Equal(t, 0, sessionsort.BoolToInt(false))
 }
+
+func TestSessionListOrderBy_GroupByProject(t *testing.T) {
+	// Grouped global list: the frozen project ranking leads, then the plain
+	// (pinned, timestamp, id) order inside each group.
+	got := sessionsort.SessionListOrderBy(
+		sessionsort.SessionSortSpec{Mode: sessionsort.SessionSortRecent, ProjectOrder: []int64{7, 3}}, false)
+	assert.Equal(t,
+		sessionsort.ProjectRankExpr([]int64{7, 3})+" ASC, s.pinned DESC, s.updated_at DESC, s.id DESC",
+		got)
+	// No frozen order = the flat list, unchanged.
+	assert.Equal(t,
+		"s.pinned DESC, s.updated_at DESC, s.id DESC",
+		sessionsort.SessionListOrderBy(sessionsort.SessionSortSpec{Mode: sessionsort.SessionSortRecent}, false))
+	// The project list (withManualOrder) ignores the ranking.
+	assert.Equal(t,
+		"s.pinned DESC, s.updated_at DESC, s.id DESC",
+		sessionsort.SessionListOrderBy(
+			sessionsort.SessionSortSpec{Mode: sessionsort.SessionSortRecent, ProjectOrder: []int64{7}}, true))
+}
+
+func TestProjectRankExprAndCursorValueAgree(t *testing.T) {
+	// The SQL rank expression and the Go cursor value must order projects the
+	// same way, or the keyset predicate lands on the wrong boundary.
+	order := []int64{7, 30, 2}
+	assert.Equal(t,
+		"(CASE WHEN s.project_id = 7 THEN 0 WHEN s.project_id = 30 THEN 1 WHEN s.project_id = 2 THEN 2 ELSE 2147483647 END)",
+		sessionsort.ProjectRankExpr(order))
+	pinned := false
+	base := sessionsort.SessionSortSpec{
+		Mode:         sessionsort.SessionSortRecent,
+		ProjectOrder: order,
+		Cursor:       "2025-01-01 00:00:00",
+		CursorID:     "sess-1",
+		CursorPinned: &pinned,
+	}
+	for pid, want := range map[int64]int{7: 0, 30: 1, 2: 2, 99: 2147483647} {
+		p := pid
+		spec := base
+		spec.CursorProjectID = &p
+		_, args, ok := sessionsort.SessionListCursorPredicate(spec, false)
+		require.True(t, ok)
+		assert.Equal(t, want, args[0], "rank of project %d", pid)
+	}
+}
+
+func TestSessionListCursorPredicate_GroupByProjectNeedsProjectID(t *testing.T) {
+	pinned := false
+	spec := sessionsort.SessionSortSpec{
+		Mode:         sessionsort.SessionSortRecent,
+		ProjectOrder: []int64{7},
+		Cursor:       "2025-01-01 00:00:00",
+		CursorID:     "sess-1",
+		CursorPinned: &pinned,
+	}
+	_, _, ok := sessionsort.SessionListCursorPredicate(spec, false)
+	assert.False(t, ok, "grouped cursor without the project id must be refused")
+}

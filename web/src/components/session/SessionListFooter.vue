@@ -89,7 +89,7 @@
     <PopupMenu
       :show="menuOpen"
       :target-element="sortBtnRef"
-      :menu-items-count="4"
+      :menu-items-count="modelValue === 'global' ? 5 : 4"
       :max-width="220"
       :scrollbar-lane="false"
       anchor="right"
@@ -116,6 +116,21 @@
         </button>
         <div class="session-sort-menu-divider" />
         <button
+          v-if="modelValue === 'global'"
+          type="button"
+          class="session-sort-menu-item"
+          :class="{ active: sort.groupByProject.value }"
+          role="menuitemcheckbox"
+          :aria-checked="sort.groupByProject.value"
+          data-sort-mode="group-by-project"
+          @click.stop="toggleGroupByProject"
+        >
+          <span class="session-sort-menu-check" aria-hidden="true">
+            <Check v-if="sort.groupByProject.value" :size="14" />
+          </span>
+          <span class="session-sort-menu-text">{{ t('session.sortGroupByProject') }}</span>
+        </button>
+        <button
           type="button"
           class="session-sort-menu-item"
           :class="{ active: sort.hideEmpty.value }"
@@ -140,7 +155,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowUpDown, Check, ChevronDown, Filter } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionScopeSwitch from '@/components/session/SessionScopeSwitch.vue'
-import { useSessionSort, setSessionSortMode, setHideEmpty } from '@/composables/useSessionSort'
+import { useSessionSort, setSessionSortMode, setHideEmpty, setGroupByProject } from '@/composables/useSessionSort'
 import { tagFilterTags, projectTagFilter, globalTagFilter } from '@/composables/useSessionTagFilter'
 import { tagAccent, readableTextOn } from '@/utils/tagColor'
 
@@ -211,6 +226,10 @@ function chooseMode(mode) {
 
 function toggleHideEmpty() {
   setHideEmpty(!sort.hideEmpty.value)
+}
+
+function toggleGroupByProject() {
+  setGroupByProject(!sort.groupByProject.value)
 }
 </script>
 

@@ -1998,6 +1998,7 @@ export default {
     sortManual: 'Manual order',
     sortManualDesc: 'Drag to arrange',
     sortHideEmpty: 'Hide empty sessions',
+    sortGroupByProject: 'Group by project',
     globalScopeToGlobal: 'Show all active sessions',
     globalScopeToProject: 'Back to this project’s sessions',
     globalEmpty: 'No sessions yet',

@@ -112,12 +112,15 @@ const activeTag = globalTagFilter
 const pager = usePagedSessionList<CrossProjectSession>({
   fetchPage: async (cursor) => {
     const params = new URLSearchParams({ limit: String(GLOBAL_PAGE_SIZE), ...sort.params.value })
+    if (sort.groupByProject.value) params.set('group_by_project', '1')
     if (activeTag.value) params.set('tag', activeTag.value)
     if (cursor) {
       params.set('cursor', cursor.cursor)
       params.set('cursor_id', cursor.cursorId)
       if (cursor.cursorPinned !== null) params.set('cursor_pinned', String(cursor.cursorPinned))
       if (cursor.cursorSortOrder !== null) params.set('cursor_sort_order', String(cursor.cursorSortOrder))
+      if (cursor.cursorProjectId != null) params.set('cursor_project_id', String(cursor.cursorProjectId))
+      if (cursor.cursorProjectOrder) params.set('cursor_project_order', cursor.cursorProjectOrder)
     }
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), OVERVIEW_TIMEOUT_MS)
@@ -138,6 +141,8 @@ const pager = usePagedSessionList<CrossProjectSession>({
       nextCursorId: String(data.nextCursorId ?? ''),
       nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
       nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
+      nextCursorProjectId: typeof data.nextCursorProjectId === 'number' ? data.nextCursorProjectId : null,
+      nextCursorProjectOrder: typeof data.nextCursorProjectOrder === 'string' ? data.nextCursorProjectOrder : '',
     }
   },
   keyOf: s => `${s.projectPath}\0${s.id}`,
@@ -168,7 +173,7 @@ export function scheduleRefresh(): void {
 }
 
 watch(
-  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.hideEmpty.value, () => activeTag.value],
+  [() => store.state.sessionListVersion, () => store.state.projectRoot, () => sort.mode.value, () => sort.hideEmpty.value, () => sort.groupByProject.value, () => activeTag.value],
   () => { refresh() },
 )
 

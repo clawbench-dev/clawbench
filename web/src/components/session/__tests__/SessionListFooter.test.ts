@@ -7,7 +7,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 const setLocalConfigMock = vi.hoisted(() => vi.fn())
-const localConfig = vi.hoisted(() => ({ sessionSortMode: 'recent', sessionHideEmpty: false }))
+const localConfig = vi.hoisted(() => ({ sessionSortMode: 'recent', sessionHideEmpty: false, sessionGroupByProject: true }))
 vi.mock('@/composables/useSettingsConfig', () => ({
   localConfig,
   setLocalConfig: setLocalConfigMock,
@@ -25,6 +25,7 @@ describe('SessionListFooter', () => {
     vi.clearAllMocks()
     localConfig.sessionSortMode = 'recent'
     localConfig.sessionHideEmpty = false
+    localConfig.sessionGroupByProject = true
     resetSessionTagFilterForTest()
     document.body.innerHTML = ''
   })
@@ -46,13 +47,26 @@ describe('SessionListFooter', () => {
   })
 
   it('opens the sort menu and lists the three modes plus the hide-empty toggle', async () => {
-    const wrapper = mountFooter()
+    const wrapper = mountFooter({ modelValue: 'project' })
     await wrapper.find('[data-role="session-sort-btn"]').trigger('click')
     await nextTick()
     const items = document.querySelectorAll('[data-sort-mode]')
     expect(items.length).toBe(4)
     expect(document.querySelector('[data-sort-mode="recent"]')?.getAttribute('aria-checked')).toBe('true')
     expect(document.querySelector('[data-sort-mode="hide-empty"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(document.querySelector('[data-sort-mode="group-by-project"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('offers the group-by-project toggle only in the global view', async () => {
+    const wrapper = mountFooter({ modelValue: 'global' })
+    await wrapper.find('[data-role="session-sort-btn"]').trigger('click')
+    await nextTick()
+    const toggle = document.querySelector('[data-sort-mode="group-by-project"]') as HTMLElement
+    expect(toggle).not.toBeNull()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    toggle.click()
+    expect(setLocalConfigMock).toHaveBeenCalledWith('sessionGroupByProject', false)
     wrapper.unmount()
   })
 

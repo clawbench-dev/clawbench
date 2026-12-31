@@ -1,6 +1,7 @@
 package sessionsort
 
 import (
+	"strconv"
 	"strings"
 
 	"clawbench/internal/model"
@@ -40,6 +41,14 @@ type SessionSortSpec struct {
 	// that name visible in the caller's scope (project list: the project's own
 	// or a global tag; global list: the session's own project's or global).
 	TagName string
+	// ProjectOrder (global list only, non-empty = grouped) is the FROZEN
+	// project ranking of the paging session: the caller's project first, then
+	// the other projects by their most recent session activity. The caller
+	// computes it once for the first page (service.GlobalProjectOrder) and
+	// echoes it back with the cursor, so a message sent while the user scrolls
+	// cannot reshuffle the groups or skip a whole group. Inside each group the
+	// usual (pinned, mode) order applies. Empty = the flat global list.
+	ProjectOrder []int64
 	// Keyset cursor of the last row of the previous page. A nil cursor key makes
 	// the predicate incomplete and the caller falls back to the legacy
 	// timestamp-only predicate.
@@ -47,6 +56,9 @@ type SessionSortSpec struct {
 	CursorID        string
 	CursorPinned    *bool
 	CursorSortOrder *int
+	// CursorProjectID is the cursor row's project id (grouped list only); its
+	// rank is looked up in ProjectOrder.
+	CursorProjectID *int64
 }
 
 // NormalizeSessionSortMode maps an unknown / empty mode to recent.
@@ -71,18 +83,72 @@ const SessionEmptyExpr = "(NOT EXISTS (SELECT 1 FROM chat_history eh WHERE eh.se
 // set: the complement of SessionEmptyExpr (sessions with at least one message).
 const SessionHideEmptyFilter = " AND NOT " + SessionEmptyExpr
 
+// maxProjectRank is the rank of a row whose project is not in the frozen
+// order (a project that appeared mid-paging): it sorts after every listed one.
+const maxProjectRank = 2147483647
+
+// sortKeyKind identifies a key so the cursor predicate never has to match on
+// SQL text.
+type sortKeyKind int
+
+const (
+	keyPinned sortKeyKind = iota
+	keySortOrder
+	keyTimestamp
+	keyID
+	keyProjectRank
+)
+
 // sortKey is one column of the list's ORDER BY, with its cursor value.
 type sortKey struct {
+	kind sortKeyKind
 	expr string
 	desc bool
 	val  any
+}
+
+// ProjectRankExpr renders the SQL expression giving a row its 0-based position
+// in the frozen project order (maxProjectRank when its project is not listed).
+// An explicit CASE per project rather than a string search: ids like 1 and 13
+// would otherwise match each other's delimiter in a concatenated list.
+func ProjectRankExpr(order []int64) string {
+	var b strings.Builder
+	b.WriteString("(CASE")
+	for i, id := range order {
+		b.WriteString(" WHEN s.project_id = ")
+		b.WriteString(strconv.FormatInt(id, 10))
+		b.WriteString(" THEN ")
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteString(" ELSE ")
+	b.WriteString(strconv.Itoa(maxProjectRank))
+	b.WriteString(" END)")
+	return b.String()
+}
+
+// projectRankOf returns the SAME value ProjectRankExpr yields for that project
+// (0-based index in the frozen order, maxProjectRank when absent), so the
+// cursor predicate and the ORDER BY key compare equal values.
+func projectRankOf(order []int64, projectID int64) int {
+	for i, id := range order {
+		if id == projectID {
+			return i
+		}
+	}
+	return maxProjectRank
 }
 
 // SessionOrderKeys builds the ORDER BY key sequence. withManualOrder is false
 // for the global list, which has no per-project drag order (manual falls back
 // to recent activity there).
 func SessionOrderKeys(spec SessionSortSpec, withManualOrder bool) []sortKey {
-	keys := []sortKey{{expr: "s.pinned", desc: true}}
+	var keys []sortKey
+	// Grouped global list: the frozen project ranking leads, then the plain
+	// (pinned, mode) order applies inside each project group.
+	if !withManualOrder && len(spec.ProjectOrder) > 0 {
+		keys = append(keys, sortKey{kind: keyProjectRank, expr: ProjectRankExpr(spec.ProjectOrder), desc: false})
+	}
+	keys = append(keys, sortKey{kind: keyPinned, expr: "s.pinned", desc: true})
 	mode := spec.Mode
 	if mode != SessionSortLegacy {
 		mode = NormalizeSessionSortMode(mode)
@@ -90,19 +156,19 @@ func SessionOrderKeys(spec SessionSortSpec, withManualOrder bool) []sortKey {
 	switch mode {
 	case SessionSortManual, SessionSortLegacy:
 		if withManualOrder {
-			keys = append(keys, sortKey{expr: "s.sort_order", desc: false})
+			keys = append(keys, sortKey{kind: keySortOrder, expr: "s.sort_order", desc: false})
 		}
 		if mode == SessionSortLegacy {
-			keys = append(keys, sortKey{expr: OrderColumn(), desc: true})
+			keys = append(keys, sortKey{kind: keyTimestamp, expr: OrderColumn(), desc: true})
 		} else {
-			keys = append(keys, sortKey{expr: colSessionUpdatedAt, desc: true})
+			keys = append(keys, sortKey{kind: keyTimestamp, expr: colSessionUpdatedAt, desc: true})
 		}
 	case SessionSortCreated:
-		keys = append(keys, sortKey{expr: colSessionCreatedAt, desc: true})
+		keys = append(keys, sortKey{kind: keyTimestamp, expr: colSessionCreatedAt, desc: true})
 	default:
-		keys = append(keys, sortKey{expr: colSessionUpdatedAt, desc: true})
+		keys = append(keys, sortKey{kind: keyTimestamp, expr: colSessionUpdatedAt, desc: true})
 	}
-	keys = append(keys, sortKey{expr: "s.id", desc: true})
+	keys = append(keys, sortKey{kind: keyID, expr: "s.id", desc: true})
 	return keys
 }
 
@@ -128,23 +194,28 @@ func SessionListOrderBy(spec SessionSortSpec, withManualOrder bool) string {
 func SessionListCursorPredicate(spec SessionSortSpec, withManualOrder bool) (string, []any, bool) {
 	keys := SessionOrderKeys(spec, withManualOrder)
 	for i := range keys {
-		switch keys[i].expr {
-		case "s.pinned":
+		switch keys[i].kind {
+		case keyProjectRank:
+			if spec.CursorProjectID == nil {
+				return "", nil, false
+			}
+			keys[i].val = projectRankOf(spec.ProjectOrder, *spec.CursorProjectID)
+		case keyPinned:
 			if spec.CursorPinned == nil {
 				return "", nil, false
 			}
 			keys[i].val = BoolToInt(*spec.CursorPinned)
-		case "s.sort_order":
+		case keySortOrder:
 			if spec.CursorSortOrder == nil {
 				return "", nil, false
 			}
 			keys[i].val = *spec.CursorSortOrder
-		case colSessionCreatedAt, colSessionUpdatedAt:
+		case keyTimestamp:
 			if spec.Cursor == "" {
 				return "", nil, false
 			}
 			keys[i].val = spec.Cursor
-		case "s.id":
+		case keyID:
 			if spec.CursorID == "" {
 				return "", nil, false
 			}
