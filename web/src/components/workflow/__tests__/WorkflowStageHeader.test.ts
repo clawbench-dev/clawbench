@@ -8,13 +8,6 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key) }) }
 })
 
-vi.mock('@/composables/useAgents', () => ({
-  useAgents: () => ({
-    getAgent: (id: string) => (id ? { id, name: `名-${id}` } : undefined),
-    getAgentName: (id: string) => `名-${id}`,
-  }),
-}))
-
 const graph: WorkflowGraph = {
   version: 1,
   nodes: [
@@ -76,14 +69,29 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 当前节点那一行：状态 + 节点名 + 第几阶段 + 并行数 + 正在看的那个高亮。
-  it('shows the viewed step status, stage index and parallel count', () => {
+  // 状态并进阶段条：下面那行状态不再单起一行，正在跑的那一格整格呼吸 + 状态圆点。
+  it('shows the viewed step status on the stage strip, without a separate status line', () => {
     const w = mountHeader(makeRun())
-    expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeRunning')
-    expect(w.find('[data-role="workflow-stage-name"]').text()).toBe('评审·论据')
-    expect(w.text()).toContain('workflow.run.stageCompact:{"n":2,"total":3}')
-    expect(w.text()).toContain('workflow.run.stageParallelShort:{"n":2}')
+    expect(w.find('.wf-stage-line').exists()).toBe(false)
+    expect(w.find('.wf-stage-name').exists()).toBe(false)
+    expect(w.find('.wf-stage-meta').exists()).toBe(false)
+    // 状态圆点只剩窄栏胶囊里那一颗，不再单独起一行。
+    expect(w.findAll('[data-role="workflow-stage-badge"]')).toHaveLength(1)
+    expect(w.find('.wf-stage-mprogress [data-role="workflow-stage-badge"]').attributes('data-status')).toBe('running')
     expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('running')
+    expect(w.text()).toContain('workflow.run.stageParallelShort:{"n":2}')
+    w.unmount()
+  })
+
+  // 窄栏收成一行：状态圆点长在胶囊按钮上，文字仍只写「第 N / M 阶段 · 节点名」。
+  it('puts the status dot into the narrow bar pill', () => {
+    const w = mountHeader(makeRun())
+    const pill = w.find('[data-action="workflow-stage-toggle"]')
+    expect(pill.find('.wf-stage-mdot').attributes('data-status')).toBe('running')
+    expect(pill.attributes('data-status')).toBe('running')
+    expect(pill.find('.wf-stage-mlabel').text()).toBe('workflow.run.stageCompact:{"n":2,"total":3}')
+    expect(pill.find('.wf-stage-msub').text()).toBe('评审·论据 · workflow.run.stageParallelShort:{"n":2}')
     w.unmount()
   })
 
@@ -107,10 +115,11 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 已暂停：徽章 + 提示行（原因是节点 error，没有就退回固定提示）。
+  // 已暂停：提示行照旧（原因是节点 error，没有就退回固定提示），窄栏圆点变橙。
   it('surfaces the paused state on the viewed step', () => {
     const w = mountHeader(makeRun(), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
-    expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeWaiting')
+    expect(w.find('[data-role="workflow-stage-badge"]').attributes('data-status')).toBe('paused')
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('paused')
     expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.stageWaitingHint')
     w.unmount()
   })

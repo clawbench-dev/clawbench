@@ -1,5 +1,5 @@
 <template>
-  <div class="wf-stage-head" :data-tone="tone">
+  <div class="wf-stage-head">
     <!-- 桌面：返回 + 横向阶段条（一列 = 一个阶段）+ 模式 chip -->
     <div class="wf-stage-nav">
       <button
@@ -72,9 +72,17 @@
         type="button"
         class="wf-stage-mprogress"
         data-action="workflow-stage-toggle"
+        :data-status="viewedStatus"
         :aria-expanded="sheetOpen"
+        :title="badgeText"
         @click="sheetOpen = !sheetOpen"
       >
+        <span
+          class="wf-stage-mdot"
+          data-role="workflow-stage-badge"
+          :data-status="viewedStatus"
+          :aria-label="badgeText"
+        ></span>
         <span class="wf-stage-mlabel">{{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}</span>
         <span class="wf-stage-msub">{{ compactSub }}</span>
         <ChevronDown :size="12" class="wf-stage-chev" :class="{ 'is-open': sheetOpen }" />
@@ -109,26 +117,6 @@
           <span class="wf-stage-loop-arrow" aria-hidden="true">↻</span>{{ loopText(l) }}
         </span>
       </div>
-    </div>
-
-    <!-- 当前节点那一行：没有框、没有底色，就是一行字；状态靠圆点 + 状态字的颜色。 -->
-    <div class="wf-stage-line">
-      <span class="wf-stage-state" data-role="workflow-stage-badge">
-        <span class="wf-stage-pulse" aria-hidden="true"></span>
-        {{ badgeText }}
-      </span>
-      <span class="wf-stage-name" data-role="workflow-stage-name">{{ viewed.name }}</span>
-      <span class="wf-stage-sep" aria-hidden="true">·</span>
-      <span class="wf-stage-index">
-        {{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}
-      </span>
-      <template v-if="parallelCount > 1">
-        <span class="wf-stage-sep" aria-hidden="true">·</span>
-        <span class="wf-stage-parallel">
-          {{ t('workflow.run.stageParallelShort', { n: parallelCount }) }}
-        </span>
-      </template>
-      <span v-if="metaText" class="wf-stage-meta">{{ metaText }}</span>
     </div>
 
     <div v-if="hint || canStartHandoff || canResumeNode" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">
@@ -171,8 +159,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, ChevronDown } from 'lucide-vue-next'
-import { useAgents } from '@/composables/useAgents'
-import { formatDuration } from '@/utils/format'
 import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
 import { resumeNode, runStatusKey, startHandoff, type NodeStatus, type WorkflowRun } from './api'
 import { useToast } from '@/composables/useToast'
@@ -190,7 +176,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { getAgent, getAgentName } = useAgents()
 const toast = useToast()
 const TAG = 'WorkflowStageHeader'
 const nodeActionBusy = ref(false)
@@ -228,19 +213,6 @@ const currentNowName = computed(() => {
   return currentNowId.value
 })
 
-const tone = computed(() => {
-  switch (viewedStatus.value) {
-    case 'running':
-      return 'running'
-    case 'paused':
-      return 'waiting'
-    case 'succeeded':
-      return 'ok'
-    default:
-      return 'idle'
-  }
-})
-
 const badgeText = computed(() => {
   switch (viewedStatus.value) {
     case 'running':
@@ -256,20 +228,6 @@ const badgeText = computed(() => {
     default:
       return t(`workflow.status.${runStatusKey(viewedStatus.value)}`)
   }
-})
-
-const metaText = computed(() => {
-  const parts: string[] = []
-  const exec = viewedExec.value
-  if (exec?.startedAt) {
-    const end = exec.finishedAt ? new Date(exec.finishedAt).getTime() : Date.now()
-    const ms = end - new Date(exec.startedAt).getTime()
-    if (ms > 0) parts.push(formatDuration(ms))
-  }
-  const agentId = exec?.agentId
-  if (agentId) parts.push(getAgent(agentId) ? getAgentName(agentId) : agentId)
-  if (exec && exec.iteration > 0) parts.push(t('workflow.run.round', { n: exec.iteration + 1 }))
-  return parts.join(' · ')
 })
 
 const compactSub = computed(() => {
@@ -657,70 +615,31 @@ button.wf-stage-chip:hover {
   }
 }
 
-/* ── 当前节点那一行：无框无底色，状态靠圆点 + 状态字颜色 ── */
-.wf-stage-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  /* 与阶段条起头对齐（返回按钮 24 + nav gap 10）。 */
-  padding-left: calc(34 * var(--dp));
-}
-
-.wf-stage-state {
+/* ── 窄栏那一行里的状态圆点：状态直接长在胶囊按钮上，下面不再单起一行 ──
+   与宽屏阶段条同口径：正在跑橙色并整格呼吸（只闪 6px 圆点一眼看不出在跑），
+   等你回答橙色常亮，完成绿色，没轮到空心灰点。 */
+.wf-stage-mdot {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-muted);
-}
-.wf-stage-head[data-tone='running'] .wf-stage-state {
-  color: var(--color-warning, #e08a00);
-}
-.wf-stage-head[data-tone='ok'] .wf-stage-state {
-  color: var(--color-success, #2f9e44);
-}
-.wf-stage-pulse {
   width: calc(6 * var(--dp));
   height: calc(6 * var(--dp));
   border-radius: 50%;
-  background: currentColor;
+  background: var(--border-strong, #999);
+  box-sizing: border-box;
 }
-.wf-stage-head[data-tone='running'] .wf-stage-pulse {
+.wf-stage-mdot[data-status='running'],
+.wf-stage-mdot[data-status='paused'] {
+  background: var(--color-warning, #e08a00);
+}
+.wf-stage-mdot[data-status='running'] {
   animation: wf-stage-pulse 1.2s ease-in-out infinite;
 }
-
-.wf-stage-name {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
+.wf-stage-mdot[data-status='succeeded'] {
+  background: var(--color-success, #2f9e44);
 }
-
-.wf-stage-sep {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--border-strong, #999);
-}
-
-.wf-stage-index,
-.wf-stage-parallel {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.wf-stage-meta {
-  margin-left: auto;
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
+.wf-stage-mdot[data-status='pending'],
+.wf-stage-mdot[data-status='skipped'] {
+  background: transparent;
+  border: 1px solid var(--border-strong, #999);
 }
 
 .wf-stage-hint {
@@ -787,17 +706,8 @@ button.wf-stage-chip:hover {
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
   }
-  .wf-stage-line,
   .wf-stage-hint {
     padding-left: 0;
-  }
-  .wf-stage-meta {
-    margin-left: 0;
-  }
-  /* 窄栏那一行已经写着「第 N / M 阶段」，当前节点那一行不再重复一遍。 */
-  .wf-stage-line .wf-stage-sep,
-  .wf-stage-index {
-    display: none;
   }
 }
 
@@ -845,6 +755,20 @@ button.wf-stage-chip:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 当前节点名跟着状态上色（与宽屏阶段条同口径），不能一直灰着：
+   正在跑 / 等你回答是橙色，已完成是正常字色，还没轮到才淡。 */
+.wf-stage-mprogress[data-status='running'] .wf-stage-msub,
+.wf-stage-mprogress[data-status='paused'] .wf-stage-msub {
+  color: var(--color-warning, #e08a00);
+  font-weight: var(--font-weight-medium);
+}
+.wf-stage-mprogress[data-status='succeeded'] .wf-stage-msub {
+  color: var(--text-primary);
+}
+.wf-stage-mprogress[data-status='pending'] .wf-stage-msub,
+.wf-stage-mprogress[data-status='skipped'] .wf-stage-msub {
+  opacity: 0.55;
 }
 .wf-stage-chev {
   flex: none;
