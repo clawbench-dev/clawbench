@@ -153,7 +153,7 @@ func TestRoutes_WorkflowCRUD(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, insertRun(&Run{
 		ID: "r_old", WorkflowID: created.ID, ProjectID: projectID,
-		Snapshot: workflowGraph(), Status: RunFailed, TotalNodes: 3, StartedAt: "2026-01-01 10:00:00",
+		Snapshot: workflowGraph(), Status: RunPaused, TotalNodes: 3, StartedAt: "2026-01-01 10:00:00",
 	}))
 	require.NoError(t, insertRun(&Run{
 		ID: "r_new", WorkflowID: created.ID, ProjectID: projectID,
@@ -438,7 +438,7 @@ func TestRoutes_WorkflowSnapshotsGroupedByContent(t *testing.T) {
 	// 同一张图跑两次（一次失败一次成功）→ 列表里只算一个快照，下面挂两条运行。
 	g1 := workflowGraph()
 	for _, run := range []*Run{
-		{ID: "r1", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g1, Status: RunFailed, SessionID: "s1", Trigger: TriggerManual, StartedAt: "2026-01-01 10:00:00"},
+		{ID: "r1", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g1, Status: RunPaused, SessionID: "s1", Trigger: TriggerManual, StartedAt: "2026-01-01 10:00:00"},
 		{ID: "r2", WorkflowID: created.ID, ProjectID: projectID, Snapshot: g1, Status: RunSucceeded, SessionID: "s2", Trigger: TriggerCron, StartedAt: "2026-01-02 10:00:00"},
 	} {
 		require.NoError(t, insertRun(run))

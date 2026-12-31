@@ -54,9 +54,9 @@ function makeRun(over: Partial<WorkflowRun> = {}): WorkflowRun {
     nodes: [
       { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-n1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:00:05Z' },
       { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审·论据', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'running', sessionId: 's-n2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
-      { id: 'x3', runId: 'r1', nodeId: 'n3', nodeName: '评审·文风', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'waiting_input', sessionId: 's-n3', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
+      { id: 'x3', runId: 'r1', nodeId: 'n3', nodeName: '评审·文风', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'paused', sessionId: 's-n3', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
     ],
-    nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'waiting_input', n4: 'pending' },
+    nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'paused', n4: 'pending' },
     ...over,
   }
 }
@@ -107,8 +107,8 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 等你回答：徽章 + 提示行。
-  it('surfaces the waiting-for-answer state on the viewed step', () => {
+  // 已暂停：徽章 + 提示行（原因是节点 error，没有就退回固定提示）。
+  it('surfaces the paused state on the viewed step', () => {
     const w = mountHeader(makeRun(), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
     expect(w.find('[data-role="workflow-stage-badge"]').text()).toBe('workflow.run.stageBadgeWaiting')
     expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.stageWaitingHint')

@@ -79,7 +79,7 @@ func TestEngine_RunTimeoutFailsRun(t *testing.T) {
 
 	e := newFakeEngine(t, run, &fakeExec{results: map[string]nodeOutcome{}})
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
+	require.Equal(t, RunPaused, res.status)
 	require.Contains(t, res.errMsg, "运行超时")
 }
 

@@ -17,11 +17,12 @@ import (
 	"clawbench/internal/store"
 )
 
-// service.go 是本插件的全局入口：创建运行、取消、继续、重试、回答、确认。
+// service.go 是本插件的全局入口：创建运行、取消、暂停、继续、节点暂停 / 继续
+// / 启动交接、回答。
 //
 // 运行态只有一份（三张表），这里只持有「正在跑的调度协程」的内存句柄——
-// 用来取消与避免同一运行被调度两次；重启后内存句柄为空，运行按 interrupted
-// 处理，等人工继续（规格 9.6）。
+// 用来取消与避免同一运行被调度两次；重启后内存句柄为空，运行按 paused 处理，
+// 等人工继续（规格 9.6）。
 
 // engineRegistry 持有正在跑的调度协程。
 var engineRegistry = struct {
@@ -90,18 +91,18 @@ func currentRunUnattended(run *Run) bool {
 // startupOnce 让发布恢复只跑一次。
 var startupOnce sync.Once
 
-// PrepareStartup 在服务启动时调用：把 running 的运行标 interrupted。
+// PrepareStartup 在服务启动时调用：把 running 的运行标 paused（wait_reason = restart）。
 //
-// 规格 9.6：进程重启时 running 的运行标 interrupted，不自动续跑。启动恢复
+// 规格 9.6：进程重启时 running 的运行与节点都标 paused，不自动续跑。启动恢复
 // 只扫 chat / group，workflow / workflow_node 天然被跳过。
 func PrepareStartup() {
 	startupOnce.Do(func() {
-		n, err := markRunningRunsInterrupted()
+		n, err := markRunningRunsPaused()
 		if err != nil {
-			slog.Warn("workflow: mark interrupted runs failed", "err", err)
+			slog.Warn("workflow: mark paused runs failed", "err", err)
 		}
 		if n > 0 {
-			slog.Info("workflow: marked runs interrupted after restart", "count", n)
+			slog.Info("workflow: marked runs paused after restart", "count", n)
 		}
 	})
 }
@@ -298,7 +299,7 @@ func startRun(run *Run, alreadyRunning bool) {
 	// paused 抢成 running（那条路还要重置未完成节点），再由这里接手。
 	running := RunRunning
 	if !alreadyRunning {
-		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunRunning}, running, runUpdate{})
+		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning}, running, runUpdate{})
 		if err != nil {
 			slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
 		} else if !ok {
@@ -399,56 +400,53 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 	if ctx.Err() != nil {
 		if latest, _ := getRun(run.ID); latest != nil && latest.Status == RunPaused {
 			paused = true
-			res = runResult{status: RunPaused}
+			res = runResult{status: RunPaused, waitReason: WaitReasonManual}
 		} else if !res.status.IsTerminal() {
 			res = runResult{status: RunCancelled}
 		}
 	}
 	if paused {
-		// 在跑节点回到 pending，等「继续」时重新执行；被取消的旧结果不写失败。
+		// 正在跑的节点落「已暂停」并写原因（已暂停的节点不动：原因不能丢）。
 		for _, id := range e.abortedNodes {
-			run.State.NodeStatuses[id] = NodePending
+			run.State.NodeStatuses[id] = NodePaused
 		}
 		for id, st := range run.State.NodeStatuses {
-			if st == NodeRunning || st == NodeWaitingInput {
-				run.State.NodeStatuses[id] = NodePending
+			if st == NodeRunning {
+				run.State.NodeStatuses[id] = NodePaused
 			}
 		}
-		resetRunningNodesPending(run.ID)
+		markRunningNodesPaused(run.ID, reasonStoppedByUser)
 		run.Status = RunPaused
 		e.persistProgress(run, &run.State)
 		e.streamRunEnd(run, "运行已暂停")
+		stopWaitTimeout(run.ID)
+		finishPausedRun(run, res.waitReason)
 		return
 	}
 	if ctx.Err() != nil {
-		// 取消：被中止的在跑节点按失败落账（与原先逐节点写回的结果一致）。
+		// 取消：被中止的节点与还没收尾的节点统一落 paused（原因「已取消」）。
 		for _, id := range e.abortedNodes {
-			run.State.NodeStatuses[id] = NodeFailed
+			run.State.NodeStatuses[id] = NodePaused
 		}
-		// 账本里还留着 waiting_input 的节点也要收尾（见 failOpenNodesInState）。
-		failOpenNodesInState(&run.State)
-		markRunningNodesFailed(run.ID, reasonCancelled)
+		closeOpenNodes(&run.State)
+		markRunningNodesPaused(run.ID, "已取消")
 	}
 
 	e.persistProgress(run, &run.State)
 	switch res.status {
 	case RunCancelled:
 		e.streamRunEnd(run, "运行已取消")
-	case RunFailed:
-		msg := res.errMsg
-		if msg == "" {
-			msg = "运行失败"
-		}
-		e.streamRunEnd(run, "运行失败 · "+msg)
-		res.errMsg = msg
 	case RunSucceeded:
 		e.streamRunEnd(run, fmt.Sprintf("运行完成 · %d 个节点执行 · %d 步跳过",
 			run.DoneNodes-run.SkippedNodes, run.SkippedNodes))
-	case RunWaitingInput:
-		// 等待态不结束；状态由 AnswerQuestion / SubmitHandoff 推进。
-		reason := "等你回答"
-		e.streamRunEnd(run, reason+" · "+run.CurrentNode)
-		finishWaitingRun(run, res.status, reason)
+	case RunPaused:
+		// 已暂停不是终态：等你处理 / 等你继续，不结束、不发 done。
+		reason := res.errMsg
+		if reason == "" {
+			reason = "已暂停，等你处理"
+		}
+		e.streamRunEnd(run, "运行已暂停 · "+reason)
+		finishPausedRun(run, res.waitReason)
 		return
 	}
 	stopWaitTimeout(run.ID)
@@ -456,14 +454,21 @@ func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many indepe
 	notifyTaskSettled(run, res)
 }
 
-// finishWaitingRun 把运行落成等待态（不算终态、不发 done）。
-func finishWaitingRun(run *Run, status RunStatus, reason string) {
-	up := runUpdate{Status: &status, WaitReason: &reason, State: &run.State}
+// finishPausedRun 把运行落成暂停态（不算终态、不发 done）。
+//
+// waitReason 是暂停来源：manual（用户点了暂停）/ restart（服务重启打断）/
+// node（某个节点停住等你处理）。
+func finishPausedRun(run *Run, waitReason string) {
+	if waitReason == "" {
+		waitReason = WaitReasonNode
+	}
+	status := RunPaused
+	up := runUpdate{Status: &status, WaitReason: &waitReason, State: &run.State}
 	if err := updateRun(run.ID, up); err != nil {
-		slog.Warn("workflow: mark waiting failed", "run", run.ID, "err", err)
+		slog.Warn("workflow: mark paused failed", "run", run.ID, "err", err)
 	}
 	run.Status = status
-	run.WaitReason = reason
+	run.WaitReason = waitReason
 	scheduleWaitTimeout(run)
 }
 
@@ -473,7 +478,7 @@ func notifyTaskSettled(run *Run, res runResult) {
 		return
 	}
 	status := "completed"
-	if res.status == RunFailed {
+	if res.status == RunCancelled {
 		status = "failed"
 	}
 	service.SettleWorkflowTaskRun(run.ID, status, res.errMsg)
@@ -503,22 +508,19 @@ func CancelRun(runID string) error {
 	if run.Status.IsTerminal() {
 		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
-	if run.Status == RunWaitingInput || run.Status == RunPaused {
-		// 等待/暂停态没有调度协程：直接落 cancelled 并发一次 done；同时取消可能
+	if run.Status == RunPaused {
+		// 暂停态没有调度协程：直接落 cancelled 并发一次 done；同时取消可能
 		// 正在进行的节点追问。
 		for _, sid := range mustAllNodeSessions(run.ID) {
 			service.CancelSession(sid)
 		}
-		// 账本里还没收尾的节点一并标 failed：不然账本仍留着 waiting_input，
-		// SubmitHandoff 的 waitingNodeID 认它为「运行停在别的节点」，之后在这条
-		// 运行的任何节点会话点交接卡都会被永久拒绝。
-		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunInterrupted, RunPending, RunPaused}, RunCancelled,
-			runUpdate{State: stateWithOpenNodesFailed(&run.State)})
+		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunPaused, RunPending}, RunCancelled,
+			runUpdate{State: stateWithOpenNodesPaused(&run.State)})
 		if setErr != nil {
 			return setErr
 		}
 		if ok {
-			markRunningNodesFailed(run.ID, reasonCancelled)
+			markRunningNodesPaused(run.ID, "已取消")
 			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -542,13 +544,13 @@ func CancelRun(runID string) error {
 	for _, n := range mustNodesWithSession(run.ID) {
 		service.CancelSession(n.SessionID)
 	}
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted, RunPaused}, RunCancelled,
-		runUpdate{State: stateWithOpenNodesFailed(&run.State)})
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunPaused}, RunCancelled,
+		runUpdate{State: stateWithOpenNodesPaused(&run.State)})
 	if err != nil {
 		return err
 	}
 	if ok {
-		markRunningNodesFailed(run.ID, reasonCancelled)
+		markRunningNodesPaused(run.ID, "已取消")
 		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
@@ -556,9 +558,9 @@ func CancelRun(runID string) error {
 	return nil
 }
 
-// stateWithOpenNodesFailed 返回一份「还没收尾的节点标成 failed」的账本副本
+// stateWithOpenNodesPaused 返回一份「还没收尾的节点标成 paused」的账本副本
 // （nil 输入返回 nil；不改调用方手里那份）。
-func stateWithOpenNodesFailed(state *RunState) *RunState {
+func stateWithOpenNodesPaused(state *RunState) *RunState {
 	if state == nil {
 		return nil
 	}
@@ -570,7 +572,7 @@ func stateWithOpenNodesFailed(state *RunState) *RunState {
 		}
 		cp.NodeStatuses = statuses
 	}
-	if !failOpenNodesInState(&cp) {
+	if !closeOpenNodes(&cp) {
 		return state
 	}
 	return &cp
@@ -633,7 +635,8 @@ func SetRunUnattended(runID string, on bool) error {
 	return nil
 }
 
-// PauseRun 暂停一次运行：停调度、取消在跑节点会话，节点回 pending，可再继续。
+// PauseRun 暂停一次运行（整条运行暂停）：停调度、取消在跑节点会话，正在跑的
+// 节点落「已暂停 · 你点的」，已经 paused 的节点原样不动（原因不能丢）。
 func PauseRun(runID string) error {
 	run, err := getRun(runID)
 	if err != nil {
@@ -652,23 +655,20 @@ func PauseRun(runID string) error {
 		}
 		return nil
 	}
-	// 等待态 / 还没起调度：直接改状态即可（等待态保留等待节点，继续时回到等待）。
+	// 还没起调度 / 没有调度协程：直接改状态与 wait_reason，节点状态不变。
 	if run.Status != RunRunning {
-		if run.Status == RunWaitingInput {
-			stopWaitTimeout(run.ID)
-		}
-		var ok bool
-		ok, err = setRunStatusIf(run.ID, []RunStatus{RunPending, RunWaitingInput, RunInterrupted}, RunPaused, runUpdate{})
-		if err != nil {
-			return err
+		ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPending}, RunPaused, runUpdate{WaitReason: strPtr(WaitReasonManual)})
+		if serr != nil {
+			return serr
 		}
 		if ok {
 			emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
 		}
 		return nil
 	}
-	// 先落 paused，再取消调度：executeRun 据此把结局判成暂停而不是取消。
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunPaused, runUpdate{})
+	// 先落 paused（wait_reason = manual），再取消调度：executeRun 据此把结局
+	// 判成暂停而不是取消。
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunPaused, runUpdate{WaitReason: strPtr(WaitReasonManual)})
 	if err != nil {
 		return err
 	}
@@ -686,8 +686,8 @@ func PauseRun(runID string) error {
 		<-h.done
 		return nil
 	}
-	// 没有调度协程（例如刚重启）：直接复位在跑节点。
-	resetRunningNodesPending(run.ID)
+	// 没有调度协程（例如刚重启）：只把 running 的节点落 paused（原因保留）。
+	markRunningNodesPaused(run.ID, reasonStoppedByUser)
 	emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
 	return nil
 }
@@ -709,8 +709,8 @@ func cancelRunsForWorkflow(workflowID string) {
 // cancelRunsForSession 取消某条运行会话对应的未结束运行（会话归档/删除时调用）。
 //
 // 会话看不到之后，它对应的运行再也收不到回答，也点不到取消；不结束它就会
-// 永远停在 waiting_input 之类的非终态，画布「有未结束运行就只读」的判断
-// 永远成立，那个流程从此编不了。
+// 永远停在 paused 之类的非终态，画布「有未结束运行就只读」的判断永远成立，
+// 那个流程从此编不了。
 func cancelRunsForSession(sessionID string) {
 	if sessionID == "" {
 		return
@@ -761,6 +761,10 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry, execID
 	}
 	if row == nil || row.SessionID == "" {
 		return errRunError("该节点还没有可对话的会话", nodeID)
+	}
+	// 已完成的步骤会话锁住：要改只能重新运行（新的运行、新的会话）。
+	if row.Status == NodeSucceeded {
+		return errRunError("这一步已经交接，要改请重新运行", nodeID)
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {
@@ -826,10 +830,11 @@ func ChatWithNode(runID, nodeID, message string, files []model.FileEntry, execID
 	return nil
 }
 
-// ResumeRun 继续一次中断/等待中的运行（规格 9.6）。
+// ResumeRun 继续一次暂停中的运行（规格 9.6）。
 //
-// 只重跑还没有结论的节点（pending / interrupted / running）；已成功的复用产出；
-// 边计数与返工计数保留。
+// 把 paused 的节点按各自的原因选提示词（被打断的那几类发续跑短提示词；没写卡 /
+// 卡写坏 / 走向没命中发催卡提示），其余还没结论的节点回 pending；已成功 / 已跳过
+// 的复用产出，边计数保留。
 func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	run, err := getRun(runID)
 	if err != nil {
@@ -841,40 +846,25 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 	if run.Status.IsTerminal() {
 		return nil, &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
-	// 从等待态暂停的运行：继续时回到原来的等待态，而不是把等待节点当跳过。
-	if run.Status == RunPaused {
-		waitingInput := false
-		for _, id := range newNodeIndex(run.Snapshot).nodeID {
-			if run.State.NodeStatuses[id] == NodeWaitingInput {
-				waitingInput = true
-			}
-		}
-		if waitingInput {
-			target := RunWaitingInput
-			reason := "等你回答"
-			if _, err := setRunStatusIf(run.ID, []RunStatus{RunPaused}, target, runUpdate{WaitReason: &reason, State: &run.State}); err != nil {
-				return nil, err
-			}
-			run.Status = target
-			run.WaitReason = reason
-			emitSystem(runProjectPath(run), run.SessionID, "运行已继续")
-			scheduleWaitTimeout(run)
-			return run, nil
-		}
-	}
-	// 把没跑完的节点回 pending（已成功 / 已跳过 / 已失败 / 正等用户回答的保留）。
-	// 这些节点续原会话，走短提示词。
-	//
-	// 判据是「还没有结论、也不在等人」：pending、重启中断的 interrupted、账本里
-	// 还写着 running（节点执行到一半进程被重启）以及空值都算。以前按白名单列举，
-	// 漏了 NodeRunning —— 重启后点「继续」时账本里节点仍是 running，就绪判定
-	// （只认 pending）找不到任何就绪节点，整条运行会被判成「调度卡住：没有任何
-	// 节点可以推进」。
+	// 把没跑完的节点回 pending（已成功 / 已跳过的保留）。paused 的节点按它的
+	// 暂停原因选续跑提示词；其余（pending、账本里还写着 running、空值）走续跑短提示词。
 	var reset []string
 	for _, id := range newNodeIndex(run.Snapshot).nodeID {
 		switch run.State.NodeStatuses[id] {
-		case NodeSucceeded, NodeSkipped, NodeFailed, NodeWaitingInput:
-			// 已有结论（或正等用户回答）：不动它。
+		case NodeSucceeded, NodeSkipped:
+			// 已有结论：不动它。
+		case NodePaused:
+			row, rerr := latestRunNode(run.ID, id, run.State.Rounds[id])
+			if rerr != nil {
+				slog.Warn("workflow: read paused node failed", "run", run.ID, "node", id, "err", rerr)
+			}
+			errMsg := ""
+			if row != nil {
+				errMsg = row.Error
+			}
+			markResumeForPauseReason(run, id, errMsg)
+			reset = append(reset, id)
+			run.State.NodeStatuses[id] = NodePending
 		default:
 			reset = append(reset, id)
 			run.State.NodeStatuses[id] = NodePending
@@ -897,23 +887,50 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 	// 暂停态先自己抢成 running 再交给 startRun：StartRun 的源状态闸门不再收
 	// RunPaused（「暂停中不该被普通启动拉起」），继续走的是这里这条显式路径。
 	// 状态与账本一次写掉：整批恢复只有一条 workflow_run_update。
-	if run.Status == RunPaused {
-		ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning, runUpdate{State: &run.State})
-		if serr != nil {
-			return nil, serr
-		}
-		if !ok {
-			return nil, &GraphError{Status: 409, Msg: "run status changed"}
-		}
-		run.Status = RunRunning
-		startRun(run, true)
-		return run, nil
+	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning, runUpdate{State: &run.State, WaitReason: strPtr("")})
+	if serr != nil {
+		return nil, serr
 	}
-	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
-		return nil, err
+	if !ok {
+		return nil, &GraphError{Status: 409, Msg: "run status changed"}
 	}
-	StartRun(run)
+	run.Status = RunRunning
+	run.WaitReason = ""
+	stopWaitTimeout(run.ID)
+	startRun(run, true)
 	return run, nil
+}
+
+// 续跑短提示词的两类（RunState.Resume 的值）：
+//   - "restart"：被打断（用户叫停 / 超时 / 进程退出 / 服务重启）→ 发续跑短提示词；
+//   - "nudge"：没写卡 / 卡写坏 / 走向没命中 / 等你回答 / 等你确认 → 发催卡提示。
+const resumeReasonNudge = "nudge"
+
+// resumeReasonForPause 按暂停原因（节点 error 列）选续跑提示词，并返回要带进
+// 提示词的细节（交接卡格式不对的具体原因）。
+func resumeReasonForPause(errMsg string) (reason, detail string) {
+	switch {
+	case strings.HasPrefix(errMsg, reasonHandoffParse):
+		return resumeReasonNudge, strings.TrimSpace(strings.TrimPrefix(errMsg, reasonHandoffParse+"："))
+	case errMsg == reasonNoHandoff || errMsg == reasonNoEdge || errMsg == reasonAsked ||
+		errMsg == reasonHandoffConfirm || strings.HasPrefix(errMsg, reasonNoAgent):
+		return resumeReasonNudge, ""
+	default:
+		// 被打断的那几类（已暂停（你点的）/ 超时 / 进程异常退出 / 服务重启打断）
+		// 以及其它未知原因：发续跑短提示词。
+		return "restart", ""
+	}
+}
+
+// markResumeForPauseReason 按暂停原因给节点打上续跑标记（顺带把解析细节放进
+// 人工补充，一次性消费）。
+func markResumeForPauseReason(run *Run, nodeID, errMsg string) {
+	reason, detail := resumeReasonForPause(errMsg)
+	if detail != "" {
+		run.State.ensure()
+		run.State.Manual[nodeID] = detail
+	}
+	markResume(run, nodeID, reason)
 }
 
 // AnswerQuestion 回答节点的提问（规格 9.5），也是「不点交接卡、在会话里接着聊」
@@ -927,10 +944,10 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	if run == nil {
 		return nil, errNotFound
 	}
-	if run.Status != RunWaitingInput {
+	if run.Status != RunPaused {
 		return nil, &GraphError{Status: 409, Msg: "run is not waiting for an answer"}
 	}
-	if run.State.NodeStatuses[nodeID] != NodeWaitingInput {
+	if run.State.NodeStatuses[nodeID] != NodePaused {
 		return nil, errRunError("node is not waiting for an answer", nodeID)
 	}
 	if strings.TrimSpace(answer) == "" {
@@ -953,160 +970,39 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	markResume(run, nodeID, reason)
 	run.State.NodeStatuses[nodeID] = NodePending
 	run.State.ensure()
-	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
-		return nil, err
-	}
-	StartRun(run)
-	return run, nil
-}
-
-// RetryHandoff 重新生成一张交接卡：只在交互式运行因「交接卡解析失败」失败时用。
-//
-// 复用失败那一步的节点会话，发一条短提示让模型只基于已有结果补交合法交接卡
-// （不重跑任务、不重复工具步骤）。新的一轮执行记一条新记录；成功后按正常出边
-// 往下走，仍失败就保持失败状态并显示新的原因。
-func RetryHandoff(runID, nodeID, execID string) (*Run, error) { //nolint:gocyclo,gocognit // 一串校验 + 条件抢运行，拆开会打断先后顺序
-	run, err := getRun(runID)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil {
-		return nil, errNotFound
-	}
-	if engineRegistryHas(run.ID) || run.Status == RunRunning {
-		return nil, &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再重试"}
-	}
-	if run.Status != RunFailed {
-		return nil, &GraphError{Status: 409, Msg: "只有失败的运行才能重新生成交接卡"}
-	}
-	if run.Unattended {
-		return nil, &GraphError{Status: 409, Msg: "无人值守运行会自动重试交接卡，不支持手动重新生成"}
-	}
-	var row *RunNode
-	if strings.TrimSpace(execID) != "" {
-		row, err = nodeWithSessionByExec(runID, nodeID, strings.TrimSpace(execID))
-	} else {
-		row, err = latestNodeWithSession(runID, nodeID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if row == nil || row.SessionID == "" {
-		return nil, errRunError("该节点还没有可用的会话，无法重新生成交接卡", nodeID)
-	}
-	if latest, lerr := latestNodeWithSession(runID, nodeID); lerr == nil && latest != nil && latest.ID != row.ID {
-		return nil, errRunError("只能对最新一次失败重新生成交接卡", nodeID)
-	}
-	if !nodeSessionAlive(row.SessionID) ||
-		(store.GetExternalSessionID(row.SessionID) == "" && !builtinSessionCanResume(row.SessionID)) {
-		// 会话不可续时引擎会退回完整任务书重跑整步，可能重复有副作用的工具步骤；
-		// 这里直接拒绝，让用户重新运行这一步。
-		return nil, errRunError("节点会话已不可续，无法只补交交接卡，请重新运行这一步", nodeID)
-	}
-	if row.Status != NodeFailed || row.FailureKind != FailureKindHandoffParse {
-		return nil, errRunError("这一步不是交接卡解析失败，不能重新生成交接卡", nodeID)
-	}
-	n := nodeByID(run.Snapshot, nodeID)
-	if n == nil {
-		return nil, errNotFound
-	}
-	run.State.ensure()
-	if run.State.NodeStatuses[nodeID] != NodeFailed {
-		return nil, errRunError("这一步已经不在失败状态，请刷新后再试", nodeID)
-	}
-
-	handoffMu.Lock()
-	defer handoffMu.Unlock()
-
-	// 失败原因写进短提示词（去掉统一前缀，只留具体原因）。
-	detail := strings.TrimPrefix(row.Error, "交接卡解析失败：")
-	if strings.TrimSpace(detail) == "" {
-		detail = "上一条回复没有交出可用的交接卡"
-	}
-	state := &run.State
-	state.NodeStatuses[nodeID] = NodePending
-	idx := newNodeIndex(run.Snapshot)
-	for _, edge := range idx.out[nodeID] {
-		delete(state.Verdicts, edge.ID)
-	}
-	// 覆盖写入：Manual 之前可能留着用户回答 / 上游变化说明，不能当成解析原因。
-	state.Manual[nodeID] = detail
-	markResume(run, nodeID, resumeReasonHandoffRepair)
-
-	// 下游若已经跑过（成功 / 失败）或被跳过，这一步重新交出交接卡后要让它们
-	// 重新执行一遍，拿到新的上游产出；清掉它们的出边判定，并标进这一波重跑。
-	state.RerunWave = map[string]bool{nodeID: true}
-	seen := map[string]bool{}
-	frontier := make([]string, 0, len(idx.out[nodeID]))
-	for _, edge := range idx.out[nodeID] {
-		if !idx.isCycleEdge(edge) {
-			frontier = append(frontier, edge.To)
-		}
-	}
-	for len(frontier) > 0 {
-		id := frontier[0]
-		frontier = frontier[1:]
-		if seen[id] || id == nodeID {
-			continue
-		}
-		seen[id] = true
-		state.RerunWave[id] = true
-		state.NodeStatuses[id] = NodePending
-		for _, edge := range idx.out[id] {
-			delete(state.Verdicts, edge.ID)
-		}
-		state.Rerun[id] = true
-		delete(state.Resume, id)
-		delete(state.Manual, id)
-		for _, edge := range idx.out[id] {
-			if !idx.isCycleEdge(edge) {
-				frontier = append(frontier, edge.To)
-			}
-		}
-	}
-
-	// 运行从失败拉回运行中（状态条件更新当闸门）：抢不到说明状态已被别人改走。
-	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunFailed}, RunRunning,
-		runUpdate{Error: strPtr(""), FinishedAt: strPtr(""), WaitReason: strPtr(""), State: state})
+	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning,
+		runUpdate{State: &run.State, WaitReason: strPtr("")})
 	if serr != nil {
-		slog.Warn("workflow: revive run for handoff retry failed", "run", run.ID, "err", serr)
-		return nil, &GraphError{Status: 500, Msg: "重新生成交接卡失败，请重试"}
+		return nil, serr
 	}
 	if !ok {
-		return nil, &GraphError{Status: 409, Msg: "运行状态变了，请刷新后再试"}
+		return nil, &GraphError{Status: 409, Msg: "run status changed"}
 	}
 	run.Status = RunRunning
-	run.Error = ""
-	run.FinishedAt = ""
 	run.WaitReason = ""
 	stopWaitTimeout(run.ID)
-	resumeClock(run)
-	emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("重新生成「%s」的交接卡", n.Name))
-	StartRun(run)
+	startRun(run, true)
 	return run, nil
 }
 
 // SubmitHandoff 处理交接卡上的「提交到下一步」。
 //
-// 两种情形：
-//   - 这条运行正停在这一步（节点与运行都是 waiting_input）→ 这一步成功，产出 = 卡里
-//     的交接内容、走向 = 卡里的 routes，按出边往下走（原有行为）；
-//   - 没停在这一步（这一步早已成功，运行已往下走 / 跑完 / 失败）→ **从这一步重跑**：
-//     这一步记成新的一轮（旧记录原样保留），被新走向走通的下游全部回成待执行、
-//     轮次 +1，重跑沿用它们各自原来的会话（发一句「上游的交接内容变了」的短提示词）。
-//     运行状态拉回运行中（已跑完的也复活），跑完再落终态。
+// 只有「运行停在这一步（运行与节点都是 paused）」时能提交：这一步成功，产出 =
+// 卡里的交接内容、走向 = 卡里的 routes，按出边往下走，运行继续跑到完成或下一个
+// 暂停点。运行还在跑 / 已结束、这一步不在暂停状态一律拒绝（没有「重跑」：要重来
+// 就新建一次运行）。
 //
 // 旧交接卡仍可点（用户口径）：同一条节点会话里的任意一张 handoff 卡都能提交，
 // 点哪张取哪张；先提交的那张生效。
 //
-// 顺序是**先抢运行、再结算卡片**：抢不到（别人先提交、运行还在跑、正停在别的
-// 节点）就回拒绝原因、卡片保持可点；抢到之后结算与账本改完，任何一步失败都
-// 不会再留下「卡已提交、运行没动」的半成品（见 handoffMu）。
+// 顺序是**先抢运行、再结算卡片**：抢不到（别人先提交、运行还在跑）就回拒绝原因、
+// 卡片保持可点；抢到之后结算与账本改完，任何一步失败都不会再留下「卡已提交、运行
+// 没动」的半成品（见 handoffMu）。
 //
 // 返回空串表示接受；非空串是拒绝原因（给用户看，调用方回 409 且不落结算行）。
-func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串顺序拒绝理由 + 两条提交分支，拆开会打断先抢后结算的顺序
+func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串顺序拒绝理由，拆开会打断先抢后结算的顺序
 	// 串行化：同一个进程里两次提交（两个标签页 / 双击 / 两个节点会话）不能同时
-	// 读同一份 run.State 再各自写回去——后写的会把先写的那次重跑重置覆盖掉。
+	// 读同一份 run.State 再各自写回去。
 	handoffMu.Lock()
 	defer handoffMu.Unlock()
 
@@ -1141,48 +1037,17 @@ func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串
 	if engineRegistryHas(run.ID) || run.Status == RunRunning {
 		return "运行还在跑，等它跑完再提交"
 	}
-	// 运行里有节点停在「等你回答」：只有那一步自己的卡能提交；停在别的节点、
-	// 或暂停/中断时留下的等待节点，都等它跑完再说，别把两条线搅在一起。
-	if waitingNode := waitingNodeID(run); waitingNode != "" && (waitingNode != loc.nodeID || run.Status != RunWaitingInput) {
-		return "运行正停在别的节点，等它跑完再提交"
+	if run.Status != RunPaused {
+		return "这次运行已经结束，要改请重新运行"
 	}
-	if run.Status == RunPaused {
-		return "运行已暂停，先点「继续」再提交"
+	if run.State.NodeStatuses[loc.nodeID] != NodePaused {
+		return "这一步不在暂停状态，不能提交交接卡"
 	}
-
-	waiting := run.Status == RunWaitingInput && run.State.NodeStatuses[loc.nodeID] == NodeWaitingInput
-	if waiting {
-		return submitHandoffWhileWaiting(run, loc.nodeID, *n, content, routes, sessionID, cardID)
-	}
-	// 从这一步重跑：先判清楚走向（一条都没命中就拒绝，别把运行拉到一半又失败）。
-	taken, gerr := evaluateEdges(idx, loc.nodeID, edgeSignal{
-		success: true,
-		routes:  filterHandoffRoutes(routeLabelsFor(idx, loc.nodeID), routes),
-	})
-	if gerr != nil {
-		return gerr.Msg
-	}
-	// 走通的边里有回边且已经到上限：这一步重跑会立刻把运行判失败，拒绝更稳。
-	for _, edge := range taken {
-		if idx.isBackEdge(edge) && run.State.EdgeCounts[edge.ID] >= edge.MaxLoops {
-			return fmt.Sprintf("这条线（%s）的循环次数已到上限，改不了走向了", edgeLabel(edge))
-		}
-	}
-	return submitHandoffRerun(run, loc.nodeID, *n, content, taken, sessionID, cardID)
+	return submitHandoffPaused(run, loc.nodeID, *n, content, routes, sessionID, cardID)
 }
 
 // handoffMu 串行化 SubmitHandoff（先抢运行、再结算卡片的那一段）。
 var handoffMu sync.Mutex
-
-// waitingNodeID 返回运行里停在「等你回答」的节点 id（没有就空串）。
-func waitingNodeID(run *Run) string {
-	for _, id := range newNodeIndex(run.Snapshot).nodeID {
-		if run.State.NodeStatuses[id] == NodeWaitingInput {
-			return id
-		}
-	}
-	return ""
-}
 
 // edgeLabel 是一条边给人看的名字：边上写的 label，没有就用边 id。
 func edgeLabel(edge *Edge) string {
@@ -1233,7 +1098,7 @@ func findRunNodeForSession(sessionID string) (sessionLoc, bool) {
 }
 
 // settleSubmittedCard 把用户点的这张交接卡记成已提交并广播。调用方必须已经
-// 抢到运行（waiting_input→running 的 setRunStatusIf 成功，或 rerun 的串行化闸门）。
+// 抢到运行（paused→running 的 setRunStatusIf 成功）。
 func settleSubmittedCard(sessionID, cardID string) {
 	answers := []model.CardAnswer{{ID: handoffSubmitAnswer, Selected: []string{handoffSubmitAnswer}}}
 	if _, err := cardsettle.SettleCardAnswer(sessionID, cardID, cardkit.TagHandoff, "交接", answers, "settled"); err != nil {
@@ -1243,12 +1108,12 @@ func settleSubmittedCard(sessionID, cardID string) {
 	cardsettle.BroadcastCardUpdate(sessionID, cardID, cardkit.TagHandoff, "交接", "settled", answers)
 }
 
-// submitHandoffWhileWaiting 是「运行正停在这一步」的提交：这一步成功、判定出边。
+// submitHandoffPaused 是「运行正停在这一步」的提交：这一步成功、判定出边。
 //
-// 先写者闸门是 setRunStatusIf(waiting_input → running)：抢到的那一次才继续。
-func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string { //nolint:gocyclo // 先写者闸门 + 逐条出边判定 + 落库广播，是一条线性流程
-	// 先写者闸门：把运行从 waiting_input 抢成 running 的那一个才继续。
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput}, RunRunning, runUpdate{WaitReason: strPtr("")})
+// 先写者闸门是 setRunStatusIf(paused → running)：抢到的那一次才继续。
+func submitHandoffPaused(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string { //nolint:gocyclo // 先写者闸门 + 逐条出边判定 + 落库广播，是一条线性流程
+	// 先写者闸门：把运行从 paused 抢成 running 的那一个才继续。
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning, runUpdate{WaitReason: strPtr("")})
 	if err != nil {
 		slog.Warn("workflow: claim handoff failed", "run", run.ID, "err", err)
 		return "提交失败，请重试"
@@ -1275,7 +1140,7 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 	if latest, rerr := latestRunNode(run.ID, nodeID, state.Rounds[nodeID]); rerr == nil && latest != nil {
 		row = latest
 		if _, werr := writeExec(
-			`UPDATE workflow_run_nodes SET status = 'succeeded', output = ?, error = '', finished_at = ? WHERE id = ? AND exec_seq = ? AND status = 'waiting_input'`,
+			`UPDATE workflow_run_nodes SET status = 'succeeded', output = ?, error = '', finished_at = ? WHERE id = ? AND exec_seq = ? AND status = 'paused'`,
 			content, now(), row.ID, row.ExecSeq,
 		); werr != nil {
 			slog.Warn("workflow: mark node handed off failed", "node_row", row.ID, "err", werr)
@@ -1286,18 +1151,15 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 
 	out := nodeOutcome{Status: NodeSucceeded, Output: content, Routes: filterHandoffRoutes(e.routeLabels(nodeID), routes)}
 
-	// 判定出边（有出边时）或直接判结束（终点节点）；没命中任何出边时 takeEdges
-	// 内部把节点改判失败，之后再看整条运行是否该结束。
+	// 判定出边（有出边时）；没命中任何出边时 takeEdges 把节点落回 paused 并写原因。
 	end, res := false, runResult{}
 	if hasOutbound(idx, nodeID) {
 		end, res = e.takeEdges(run, state, n, row, out)
 	}
 	// 之后与调度循环的空转一拍同口径：没有就绪节点时才做级联跳过 → 判结束 →
-	// 报卡住（上游失败后剩下 pending 的节点永远就绪不了）。**就绪判定不能省**：
-	// stuckOnPending 会把所有 pending 节点无条件标成 skipped，漏了它的话，交接卡
-	// 提交后下游一步都不会跑、运行直接判成功——卡片上的「下一步」也因此永远没有
-	// 会话可点。有就绪节点时直接落库后交给 StartRun，跳过/收尾由调度自己按
-	// stepIdle 的顺序做。
+	// 报卡住（成环等异常）。**就绪判定不能省**：漏了它的话，交接卡提交后下游
+	// 一步都不会跑、运行直接判成功——卡片上的「下一步」也因此永远没有会话可点。
+	// 有就绪节点时直接落库后交给 StartRun，跳过/收尾由调度自己按 stepIdle 的顺序做。
 	if !end && len(e.pickReady(e.view(state), state)) == 0 {
 		for e.markSkippable(state) {
 			if r, done := e.tryEnd(state); done {
@@ -1315,20 +1177,22 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 		}
 	}
 	if end {
-		// 终态（循环超限 / 没有命中出边且没有别的分支完成等）：直接落库并广播
-		// （与 executeRun 的收尾一致：先写一行系统小结，再落终态）。
+		// 终态 / 暂停：直接落库并广播（与 executeRun 的收尾一致）。
 		e.persistProgress(run, state)
 		switch res.status {
-		case RunFailed:
-			msg := res.errMsg
-			if msg == "" {
-				msg = "运行失败"
-			}
-			e.streamRunEnd(run, "运行失败 · "+msg)
-			res.errMsg = msg
 		case RunSucceeded:
 			e.streamRunEnd(run, fmt.Sprintf("运行完成 · %d 个节点执行 · %d 步跳过",
 				run.DoneNodes-run.SkippedNodes, run.SkippedNodes))
+		case RunPaused:
+			reason := res.errMsg
+			if reason == "" {
+				reason = "已暂停，等你处理"
+			}
+			e.streamRunEnd(run, "运行已暂停 · "+reason)
+			finishPausedRun(run, res.waitReason)
+			return ""
+		default:
+			e.streamRunEnd(run, "运行已取消")
 		}
 		stopWaitTimeout(run.ID)
 		finishEngineRun(run, res)
@@ -1340,153 +1204,207 @@ func submitHandoffWhileWaiting(run *Run, nodeID string, n Node, content string, 
 	return ""
 }
 
-// submitHandoffRerun 是「从这一步重跑」的提交（运行已不在等这一步）。
-//
-// 调用方已持有 handoffMu（同进程内串行）并确认运行不在跑、不在别的节点等待；
-// 这里先把运行改回 running 当作闸门，抢不到（状态已被别人改走）就拒绝，抢到才
-// 结算卡片、写节点行与账本。
-func submitHandoffRerun(run *Run, nodeID string, n Node, content string, taken []*Edge, sessionID, cardID string) string { //nolint:gocyclo // 重跑一串副作用（重置、结算、落账、广播），拆开看不出先后顺序
-	// 运行状态拉回运行中（已跑完 / 失败 / 取消的也能复活）。源状态把 running
-	// 排除在外：同时有别人启动了调度，这次就抢不到。
-	ok, err := setRunStatusIf(run.ID,
-		[]RunStatus{RunSucceeded, RunFailed, RunCancelled, RunInterrupted},
-		RunRunning, runUpdate{Error: strPtr(""), FinishedAt: strPtr(""), WaitReason: strPtr("")})
+// StopNode 单节点暂停：中断这条节点会话当前那一轮，引擎把这次收尾记成「已暂停
+// （你点的）」。别的节点 / 分支不受影响。
+func StopNode(runID, nodeID, execID string) error {
+	run, err := getRun(runID)
 	if err != nil {
-		slog.Warn("workflow: revive run for rerun failed", "run", run.ID, "err", err)
-		return "提交失败，请重试"
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	row, err := findNodeExecRow(runID, nodeID, execID)
+	if err != nil {
+		return err
+	}
+	if row == nil || row.SessionID == "" {
+		return errRunError("该节点还没有可暂停的会话", nodeID)
+	}
+	if row.Status != NodeRunning {
+		return errRunError("这一步没有在执行中，不用暂停", nodeID)
+	}
+	service.CancelSession(row.SessionID)
+	return nil
+}
+
+// ResumeNode 单节点继续：按该节点暂停的原因选续跑短提示词或催卡提示，跑在原来
+// 那条会话上（同一运行、同一步）。
+//
+// 运行已经在跑（别的分支还在执行）时不做：引擎手里有一份内存账本，这里改库会
+// 被它覆盖。
+func ResumeNode(runID, nodeID, execID string) error {
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
+	}
+	if engineRegistryHas(run.ID) || run.Status == RunRunning {
+		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再继续"}
+	}
+	row, err := findNodeExecRow(runID, nodeID, execID)
+	if err != nil {
+		return err
+	}
+	if row == nil || row.SessionID == "" {
+		return errRunError("该节点还没有可继续的会话", nodeID)
+	}
+	if row.Status != NodePaused {
+		return errRunError("这一步不在暂停状态，不能继续", nodeID)
+	}
+	if run.State.NodeStatuses[nodeID] != NodePaused {
+		return errRunError("这一步不在暂停状态，请刷新后再试", nodeID)
+	}
+	idx := newNodeIndex(run.Snapshot)
+	if _, ok := idx.byID[nodeID]; !ok {
+		return errNotFound
+	}
+	run.State.ensure()
+	markResumeForPauseReason(run, nodeID, row.Error)
+	run.State.NodeStatuses[nodeID] = NodePending
+	ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunRunning,
+		runUpdate{State: &run.State, WaitReason: strPtr("")})
+	if serr != nil {
+		return serr
 	}
 	if !ok {
-		return "运行状态变了，请刷新后再试"
+		return &GraphError{Status: 409, Msg: "run status changed"}
 	}
 	run.Status = RunRunning
-	run.Error = ""
-	run.FinishedAt = ""
 	run.WaitReason = ""
 	stopWaitTimeout(run.ID)
-	resumeClock(run)
-	settleSubmittedCard(sessionID, cardID)
+	emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("继续「%s」", nodeByName(run.Snapshot, nodeID)))
+	startRun(run, true)
+	return nil
+}
 
-	state := &run.State
-	state.ensure()
-	idx := newNodeIndex(run.Snapshot)
-	e := newEngine(run, runProjectPath(run), run.SessionID)
-	e.mu.Lock()
-	e.state = state
-	e.mu.Unlock()
+// StartHandoff 「启动交接」：在这条节点会话里固定发一句催卡提示跑一轮。
+// 出卡 → 走提交（等价于点交接卡上的「提交到下一步」）；没出卡 → 留在已暂停并
+// 写原因（还没写出交接卡 / 交接卡格式不对：…），可以再点。
+func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一串校验 + 跑一轮 + 按结果分流
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
+	}
+	row, err := findNodeExecRow(runID, nodeID, execID)
+	if err != nil {
+		return err
+	}
+	if row == nil || row.SessionID == "" {
+		return errRunError("该节点还没有可用的会话，无法启动交接", nodeID)
+	}
+	if row.Status != NodePaused {
+		return errRunError("这一步不在暂停状态，不能启动交接", nodeID)
+	}
+	backend := backendForAgent(row.AgentID)
+	if backend == "" {
+		return errRunError(noAgentReason(row.AgentID), nodeID)
+	}
+	nodeSess := row.SessionID
+	timeoutSec := DefaultTimeoutSec
+	if n := nodeByID(run.Snapshot, nodeID); n != nil && n.TimeoutSec > 0 {
+		timeoutSec = n.TimeoutSec
+	}
+	claimed, created := service.TryClaimSessionRun(nodeSess)
+	if !created {
+		return errRunError("节点会话正忙，请稍后再试", nodeID)
+	}
+	defer service.FinishClaimedSessionRun(claimed, nodeSess)
+	ctx, cancel := context.WithTimeout(claimed, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
 
-	// 这一步记成新的一轮：旧记录原样保留，新插入一条（轮次 +1，产出 = 新交接内容，
-	// origin = "rerun" 让时间线认出这是重跑的起点）。
-	newIter := state.Rounds[nodeID] + 1
-	state.Rounds[nodeID] = newIter
-	state.NodeStatuses[nodeID] = NodeSucceeded
-	row := &RunNode{
-		RunID:      run.ID,
-		NodeID:     nodeID,
-		NodeName:   n.Name,
-		NodeType:   string(n.Type),
-		AgentID:    n.AgentID,
-		Model:      n.Model,
-		Iteration:  newIter,
-		Status:     NodeSucceeded,
-		Output:     content,
-		StartedAt:  now(),
-		FinishedAt: now(),
-		Origin:     nodeOriginRerun,
+	// 催卡提示：上一轮是「格式不对」时带上具体原因。
+	nudge := handoffNudgeText()
+	if strings.HasPrefix(row.Error, reasonHandoffParse) {
+		detail := strings.TrimSpace(strings.TrimPrefix(row.Error, reasonHandoffParse+"："))
+		if detail == "" {
+			detail = "上一条回复没有交出可用的交接卡"
+		}
+		nudge = handoffRepairNudgeText(detail)
 	}
-	if prev, perr := latestNodeWithSession(run.ID, nodeID); perr == nil && prev != nil {
-		row.SessionID = prev.SessionID
-		row.Attempt = prev.Attempt
-		// MessageID 留 0：新一轮的交接内容来自用户刚点的这张卡，不是上一轮那条
-		// 助手消息（AnswerQuestion 靠 MessageID 认「这一步交出过交接卡」）。
+	fileDir := service.ResolveFileDir(runProjectPath(run))
+	modelID, effort, modeID := row.Model, "", ""
+	if n := nodeByID(run.Snapshot, nodeID); n != nil {
+		modelID, effort, modeID = nodeTurnConfig(nodeSess, *n)
 	}
-	if err := insertRunNode(row); err != nil {
-		// 已经结算了卡片、也把运行拉回了 running：这一步失败只能把运行落回失败，
-		// 别留一条没人驱动的僵尸 running（否则只能手动取消）。
-		slog.Warn("workflow: insert rerun node row failed", "run", run.ID, "node", nodeID, "err", err)
-		res := runResult{status: RunFailed, errMsg: "从这一步重跑失败：写节点记录失败"}
-		finishEngineRun(run, res)
-		notifyTaskSettled(run, res)
-		return ""
+	promptMsgID := emitNodeUser(runProjectPath(run), run.SessionID, nodeSess, nudge)
+	var opts []service.ChatRequestOption
+	if promptMsgID > 0 {
+		opts = append(opts, service.WithCurrentMessageID(promptMsgID))
 	}
-	e.countNode(state, nodeID)
-	e.sys(run, fmt.Sprintf("从「%s」重新往下跑", n.Name))
+	req := service.BuildChatRequest(nudge, nodeSess, runProjectPath(run), backend, row.AgentID, modelID, effort, modeID, fileDir, false, opts...)
+	service.ApplyNodeResumeOverrides(&req, nodeSess, row.AgentID)
+	res := service.RunTurn(service.TurnSpec{
+		Ctx:                    ctx,
+		Mode:                   service.ModeInteractive,
+		ProjectPath:            runProjectPath(run),
+		BackendName:            backend,
+		SessionID:              nodeSess,
+		AgentID:                row.AgentID,
+		TimelineSessionID:      run.SessionID,
+		PersistSessionID:       nodeSess,
+		SpeakerID:              nodeSess,
+		SuppressRecommendation: true,
+		DrainOnFinalize:        true,
+		ChatReq:                req,
+		FileDir:                fileDir,
+	})
+	emitNodeFinalize(run.SessionID, res.MsgID)
 
-	// 走通的边：这一步上一轮的出边判定先全清掉（没走到的不能留着 true），再记
-	// 这一次走通的（回边按循环机制处理；超限已在调用方拦下）。
-	for _, edge := range idx.out[nodeID] {
-		delete(state.Verdicts, edge.ID)
+	// 按这一轮的结局写节点原因（都是 paused，只是原因不同）。
+	failReason := ""
+	switch {
+	case res.CancelReason != "":
+		failReason = reasonStoppedByUser
+	case res.Err != "":
+		failReason = res.Err
+	case !res.ReceivedTerminal || res.AbnormalReason != "":
+		failReason = reasonProcessExit
 	}
-	for _, edge := range taken {
-		if err := e.takeEdge(run, state, n, edge); err != nil {
-			slog.Warn("workflow: rerun take edge failed", "run", run.ID, "edge", edge.ID, "err", err)
-		}
-	}
-	// 走通的前行边的下游（递归到终点）全部回成待执行、轮次 +1；沿用原来的会话。
-	seen := map[string]bool{}
-	var frontier []string
-	for _, edge := range taken {
-		// 环里的边不往下游展开（走一圈回来的是上游，不是「被重跑的下游」）。
-		if !idx.isCycleEdge(edge) {
-			frontier = append(frontier, edge.To)
-		}
-	}
-	var downstream []string
-	for len(frontier) > 0 {
-		id := frontier[0]
-		frontier = frontier[1:]
-		if seen[id] || id == nodeID {
-			continue
-		}
-		seen[id] = true
-		downstream = append(downstream, id)
-		for _, edge := range idx.out[id] {
-			if idx.isCycleEdge(edge) {
-				continue
+	if failReason == "" {
+		h, pf := handoffFromMessageDetailed(nodeSess, res.MsgID)
+		switch {
+		case h != nil:
+			// 出卡了：走与「提交到下一步」同一条路（节点成功、判出边、往下走）。
+			if reason := SubmitHandoff(nodeSess, h.CardID); reason != "" {
+				failReason = reason
+			} else {
+				return nil
 			}
-			frontier = append(frontier, edge.To)
+		case pf != nil:
+			failReason = handoffParseReason(pf.Reason)
+		default:
+			failReason = reasonNoHandoff
 		}
 	}
-	// 这一波重跑涉及的全部节点：起点 + 被重置的下游。Rerun 节点的就绪判定只看
-	// 来自这一波的入边（见 rerunReady）。
-	state.RerunWave = map[string]bool{nodeID: true}
-	for _, id := range downstream {
-		state.RerunWave[id] = true
-		state.Rounds[id]++
-		state.NodeStatuses[id] = NodePending
-		// 这一轮重新判：它的出边判定清掉。
-		for _, edge := range idx.out[id] {
-			delete(state.Verdicts, edge.ID)
-		}
-		// 轮次 > 0 时引擎只等回边，重跑走的是前行边：打上重跑标记。
-		state.Rerun[id] = true
-		// 下游沿用原来的会话：短提示词「上游的交接内容变了」。
-		appendManual(run, id, rerunNote(n.Name, content))
-		markResume(run, id, "rerun")
+	if _, werr := writeExec(
+		`UPDATE workflow_run_nodes SET error = ? WHERE id = ? AND exec_seq = ?`,
+		failReason, row.ID, row.ExecSeq,
+	); werr != nil {
+		slog.Warn("workflow: update node pause reason failed", "node_row", row.ID, "err", werr)
 	}
-
-	if err := updateRun(run.ID, runUpdate{State: state}); err != nil {
-		slog.Warn("workflow: persist rerun state failed", "run", run.ID, "err", err)
-		res := runResult{status: RunFailed, errMsg: "从这一步重跑失败：保存运行状态失败"}
-		finishEngineRun(run, res)
-		notifyTaskSettled(run, res)
-		return ""
-	}
-	e.persistProgress(run, state)
-	StartRun(run)
-	return ""
+	return nil
 }
 
-// nodeOriginRerun 是 workflow_run_nodes.origin 的取值：用户点交接卡「从节点
-// 重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点）。
-const nodeOriginRerun = "rerun"
-
-// rerunNote 是重跑下游时附进它短提示词的「上游变了」说明。
-func rerunNote(upstreamName, content string) string {
-	return fmt.Sprintf("上游「%s」的交接内容（最新）：\n%s", upstreamName, clipText(content, maxRerunNoteChars))
+// findNodeExecRow 定位节点的一次执行记录：execID 非空按它，否则取该节点最新一次
+// 带会话的记录。
+func findNodeExecRow(runID, nodeID, execID string) (*RunNode, error) {
+	if strings.TrimSpace(execID) != "" {
+		return nodeWithSessionByExec(runID, nodeID, strings.TrimSpace(execID))
+	}
+	return latestNodeWithSession(runID, nodeID)
 }
-
-// maxRerunNoteChars 是重跑说明里上游交接内容的字数上限。
-const maxRerunNoteChars = 4000
 
 // nodeByName 返回节点名（缺省用 id）。
 func nodeByName(g Graph, nodeID string) string {

@@ -850,7 +850,6 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     agent_id     TEXT NOT NULL DEFAULT '',
     model        TEXT NOT NULL DEFAULT '',
     iteration    INTEGER NOT NULL DEFAULT 0,
-    attempt      INTEGER NOT NULL DEFAULT 0,
     exec_seq     INTEGER NOT NULL DEFAULT 0,
     status       TEXT NOT NULL,
     session_id   TEXT NOT NULL DEFAULT '',
@@ -858,10 +857,8 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     input_prompt TEXT NOT NULL DEFAULT '',
     output       TEXT NOT NULL DEFAULT '',
     error        TEXT NOT NULL DEFAULT '',
-    failure_kind TEXT NOT NULL DEFAULT '',
     started_at   DATETIME NOT NULL DEFAULT '',
-    finished_at  DATETIME NOT NULL DEFAULT '',
-    origin       TEXT NOT NULL DEFAULT ''
+    finished_at  DATETIME NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_run ON workflow_run_nodes(run_id, node_id, iteration);
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(session_id);

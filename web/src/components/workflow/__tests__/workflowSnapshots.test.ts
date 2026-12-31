@@ -41,7 +41,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     lastUsedAt: '2026-01-02T10:00:00Z',
     runs: [
       { id: 'r2', status: 'succeeded', trigger: 'manual', sessionId: 's2', startedAt: '2026-01-02T10:00:00Z', finishedAt: '' },
-      { id: 'r1', status: 'failed', trigger: 'cron', sessionId: 's1', startedAt: '2026-01-01T10:00:00Z', finishedAt: '' },
+      { id: 'r1', status: 'paused', trigger: 'cron', sessionId: 's1', startedAt: '2026-01-01T10:00:00Z', finishedAt: '' },
     ],
     ...overrides,
   }
@@ -219,6 +219,6 @@ describe('snapshot page paints the state of the run that was opened (source cont
 
   it('the snapshot canvas node uses the shared waiting motion class', () => {
     expect(node).toContain(`'wf-waiting-surface': isWaiting`)
-    expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'waiting_input'\)/)
+    expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'paused'\)/)
   })
 })

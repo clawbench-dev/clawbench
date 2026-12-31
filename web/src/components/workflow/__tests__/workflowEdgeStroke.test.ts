@@ -82,8 +82,8 @@ describe('WorkflowEdge stroke colours use real theme tokens', () => {
     expect(strokeOf()).toBe('var(--border-strong, #999)')
   })
 
-  it('keeps the dashed line for a failure edge', () => {
-    mountEdge({ data: { id: 'e1', from: 'a', to: 'b', when: 'failure' } })
+  it('keeps the dashed line for a back edge (self loop)', () => {
+    mountEdge({ source: 'a', target: 'a', data: { id: 'e1', from: 'a', to: 'a' } })
     const style = baseEdgeProps.mock.calls[baseEdgeProps.mock.calls.length - 1][0].style
     expect(style.strokeDasharray).toBe('5 4')
   })

@@ -269,9 +269,8 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown field")
 
-	// 边上的拼写错误（把 when 的两个字母对调）也必须被拒绝——与 Go 字段名
-	// 大小写无关。这个键是故意拼错的，所以关掉拼写检查。
-	misspelled := `{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","` + "we" + "hn" + `":"success"}]}`
+	// 边上的拼写错误（把 label 拼错）也必须被拒绝——与 Go 字段名大小写无关。
+	misspelled := `{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","` + "lab" + "le" + `":"x"}]}`
 	_, err = parseGraph([]byte(misspelled))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown field")
@@ -284,8 +283,6 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
 	require.NoError(t, err)
 	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
-	assert.Equal(t, DefaultRetryDelaySec, g.Nodes[0].RetryDelaySec)
-	assert.Equal(t, WhenSuccess, g.Edges[0].When)
 	assert.Equal(t, ConditionNone, g.Edges[0].Condition.Type)
 	assert.Equal(t, DefaultMaxLoops, g.Edges[0].MaxLoops)
 }
@@ -295,16 +292,16 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestEvaluateEdges_TableDriven(t *testing.T) {
-	// 源 a 有三条出边：成功→b、失败→c、默认→d。
+	// 源 a 有三条出边：无条件→b、条件 x→d、默认→b。
 	build := func(edges []Edge) *graphIndex {
 		g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 		g.Edges = edges
 		return newNodeIndex(g.normalized())
 	}
 	idx := build([]Edge{
-		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
-		{ID: "fail", From: "a", To: "c", When: WhenFailure},
-		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
+		{ID: "ok", From: "a", To: "b"},
+		{ID: "fail", From: "a", To: "c"},
+		{ID: "routeX", From: "a", To: "d", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "def", From: "a", To: "b", Default: true},
 	})
 
@@ -314,9 +311,8 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 		want []string
 		gerr bool
 	}{
-		{name: "成功走成功边", sig: edgeSignal{success: true}, want: []string{"ok"}},
-		{name: "失败走失败边", sig: edgeSignal{success: false}, want: []string{"fail"}},
-		{name: "成功且命中 routeX 边走两条", sig: edgeSignal{success: true, routes: []string{"routeX"}}, want: []string{"ok", "routeX"}},
+		{name: "无条件边走", sig: edgeSignal{}, want: []string{"ok", "fail"}},
+		{name: "命中 routeX 边一起走", sig: edgeSignal{routes: []string{"routeX"}}, want: []string{"ok", "fail", "routeX"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -331,19 +327,53 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 	}
 }
 
+// 老图里的 when 字段已删除：严格解码遇到残留的 when 必须报错（说明迁移没跑）。
+func TestParseGraph_RejectsLegacyWhenKey(t *testing.T) {
+	_, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","when":"failure"}]}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field")
+
+	// 老节点键（maxRetries / retryDelaySec / script / clarify）同样不再放行。
+	_, err = parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","maxRetries":2}],"edges":[]}`))
+	require.Error(t, err)
+	_, err = parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","clarify":true}],"edges":[]}`))
+	require.Error(t, err)
+}
+
+// 有带条件提示词的出边却没有默认边的节点：检查里给一条「只是提醒」的 hint，
+// 不进 validateGraph（保存不拦）。
+func TestGraphHints_PromptEdgesWithoutDefault(t *testing.T) {
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
+	g.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+	}
+	g = g.normalized()
+	require.Empty(t, validateGraph(g), "只是提醒，保存不拦")
+	hints := graphHints(g)
+	require.Len(t, hints, 1)
+	assert.Equal(t, IssueKindHint, hints[0].Kind)
+	assert.Equal(t, "a", hints[0].NodeID)
+	assert.Contains(t, hints[0].Message, "没有默认边")
+
+	// 有默认边时不提醒。
+	g.Edges[1].Default = true
+	require.Empty(t, graphHints(g.normalized()))
+}
+
 func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
+		{ID: "x", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "d", From: "a", To: "b", Default: true},
 	}
 	idx := newNodeIndex(g.normalized())
 
-	got, _ := evaluateEdges(idx, "a", edgeSignal{success: true})
+	got, _ := evaluateEdges(idx, "a", edgeSignal{})
 	require.Len(t, got, 1)
 	assert.Equal(t, "d", got[0].ID, "no route hit -> default only")
 
-	got, _ = evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"x"}})
+	got, _ = evaluateEdges(idx, "a", edgeSignal{routes: []string{"x"}})
 	require.Len(t, got, 1)
 	assert.Equal(t, "x", got[0].ID, "route hit -> default not taken")
 }
@@ -351,11 +381,11 @@ func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
-		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
+		{ID: "x", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
+		{ID: "y", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
 	}
 	idx := newNodeIndex(g.normalized())
-	_, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"other"}})
+	_, gerr := evaluateEdges(idx, "a", edgeSignal{routes: []string{"other"}})
 	require.NotNil(t, gerr)
 	assert.Contains(t, gerr.Msg, "带条件提示词的出边：x, y")
 	assert.Equal(t, "a", gerr.Issues[0].NodeID)
@@ -398,7 +428,7 @@ func TestReadiness_TableDriven(t *testing.T) {
 		},
 		{
 			name:     "全部没走 → skipped",
-			view:     map[string]nodeView{"a": {status: NodeFailed}, "c": {status: NodeSucceeded}},
+			view:     map[string]nodeView{"a": {status: NodePaused}, "c": {status: NodeSucceeded}},
 			verdicts: map[string]edgeVerdict{"ea": {taken: false}, "ec": {taken: false}},
 			wantSkip: true,
 		},

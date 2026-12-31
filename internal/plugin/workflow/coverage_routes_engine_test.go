@@ -130,7 +130,7 @@ func TestRoutes_RunActions(t *testing.T) {
 	require.NotEmpty(t, started.RunID)
 	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	done := waitRunSettled(t, started.RunID)
-	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
 
 	// 切成无人值守 → 接着把这一步提交出去就跑完了。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/unattended", project, map[string]any{"enabled": true}))
@@ -142,10 +142,10 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 停在等待态的运行切无人值守：状态仍是等待（切模式不改已在等的这一步）。
 	waitRun := &Run{
-		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunWaitingInput,
+		ID: "r_route_unattended", WorkflowID: "wf_run", Snapshot: agentGraph("a", "b"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "s_route_unattended", TotalNodes: 2,
 	}
-	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	waitRun.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(waitRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+waitRun.ID+"/unattended", project, map[string]any{"enabled": true}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -218,10 +218,10 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 回答问题 → 继续跑完。
 	answerRun := &Run{
-		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1, Unattended: true,
 	}
-	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(answerRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+answerRun.ID+"/answer", project, map[string]any{"nodeId": "a", "answer": "好了"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -230,10 +230,10 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 取消运行（终态不能再取消，前面已断言）。
 	abortRun := &Run{
-		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: handoffGraph(), Status: RunWaitingInput,
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: handoffGraph(), Status: RunPaused,
 		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
 	}
-	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(abortRun))
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/cancel", project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -358,7 +358,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	e2.launch(context.Background(), failRun, &failRun.State, "a")
 	job := <-e2.jobs
 	require.True(t, job.finished)
-	require.Equal(t, NodeFailed, job.out.Status)
+	require.Equal(t, NodePaused, job.out.Status)
 	require.Contains(t, job.out.Error, "写节点记录失败")
 
 	// 变量引用不存在的节点：节点直接失败。
@@ -374,7 +374,7 @@ func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
 	e3.launch(context.Background(), run2, &run2.State, "a")
 	job = <-e3.jobs
 	require.True(t, job.finished)
-	require.Equal(t, NodeFailed, job.out.Status)
+	require.Equal(t, NodePaused, job.out.Status)
 	require.Contains(t, job.out.Error, "ghost")
 	require.Empty(t, exec2.called(), "提示词变量解析失败时不应执行节点")
 }
@@ -391,14 +391,14 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	job := nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
 	require.False(t, e.writeBack(run, state, job))
 
-	// aborted：记下被中止节点并标失败。
+	// aborted：记下被中止节点并落 paused。
 	e.jobs = make(chan nodeJob, 2)
 	e.running = map[string]*RunNode{"a": {ID: "x"}}
 	e.aborted = true
 	e.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
 	e.drainRunning(run, state)
 	require.Equal(t, []string{"a"}, e.abortedNodes)
-	require.Equal(t, NodeFailed, state.NodeStatuses["a"])
+	require.Equal(t, NodePaused, state.NodeStatuses["a"])
 
 	// 非 aborted 且 finished：走 finishNode。
 	run2 := &Run{ID: "r_drain2", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
@@ -438,10 +438,10 @@ func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
 	state4.ensure()
 	e4.jobs = make(chan nodeJob, 1)
 	e4.running = map[string]*RunNode{"a": {ID: "q"}}
-	e4.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e4.jobs <- nodeJob{n: node("a"), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded, Handoff: &handoffInfo{Content: "ok"}}}
 	e4.drainRunning(run4, state4)
 	require.NotNil(t, e4.terminal)
-	require.Equal(t, RunFailed, e4.terminal.status)
+	require.Equal(t, RunPaused, e4.terminal.status)
 }
 
 func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
@@ -452,15 +452,15 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	state := &run.State
 	state.ensure()
 
-	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
-	require.Equal(t, RunWaitingInput, e.stopResult(state).status)
+	state.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
+	require.Equal(t, RunPaused, e.stopResult(state).status)
 	e.terminal = &runResult{status: RunSucceeded}
 	state.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
 	require.Equal(t, RunSucceeded, e.stopResult(state).status)
 	e.terminal = nil
 	require.Equal(t, RunSucceeded, e.stopResult(state).status)
 	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodePending}
-	require.Equal(t, RunFailed, e.stopResult(state).status)
+	require.Equal(t, RunPaused, e.stopResult(state).status)
 
 	// stuckOnPending：把剩余 pending 标 skipped 后再判结束。
 	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodePending}
@@ -469,72 +469,61 @@ func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
 	require.Equal(t, "", msg)
 	require.Equal(t, NodeSkipped, state.NodeStatuses["a"])
 
-	// tryEnd：未结束 → false；失败节点带详情；失败分支走通算成功。
+	// tryEnd：未结束 → false；有 paused 节点 → RunPaused；全部结束 → RunSucceeded。
 	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodeSucceeded}
 	_, end := e.tryEnd(state)
 	require.False(t, end)
 
-	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, Status: NodeFailed, Error: "具体错误",
-	}))
-	state.NodeStatuses = map[string]NodeStatus{"a": NodeFailed, "b": NodeSucceeded}
+	state.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodeSucceeded}
 	res, end := e.tryEnd(state)
 	require.True(t, end)
-	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "具体错误")
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
 
-	state.Verdicts["ea"] = true // 失败节点出边是 success 边：不算恢复
-	_, end = e.tryEnd(state)
+	state.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSkipped}
+	res, end = e.tryEnd(state)
 	require.True(t, end)
+	require.Equal(t, RunSucceeded, res.status)
 
-	// 没有错误详情时给兜底文案。
+	// 没有 paused、也没有就绪：pending 节点标跳过，整体按成功结束。
 	useFixtureDB(t)
 	run2 := &Run{ID: "r_end2", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
 	require.NoError(t, insertRun(run2))
 	e2 := newFakeEngine(t, run2, &fakeExec{})
 	s2 := &run2.State
 	s2.ensure()
-	s2.NodeStatuses = map[string]NodeStatus{"a": NodeFailed}
-	res, end = e2.tryEnd(s2)
-	require.True(t, end)
-	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "没有可走的失败分支")
-	require.Equal(t, "", e2.nodeFailureDetail(s2, "a"))
-
-	// nodeAsked 只看执行结局：模型提了问就停（交互模式才会识别成 Asked）。
-	n := Node{ID: "a"}
-	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}))
-	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
-	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
+	s2.NodeStatuses = map[string]NodeStatus{"a": NodePending}
+	status2, msg2 := e2.stuckOnPending(s2)
+	require.Equal(t, RunSucceeded, status2)
+	require.Equal(t, "", msg2)
 
 	// finishEngineRun 终态写 finished_at；非终态不写。
 	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(finRun))
-	finishEngineRun(finRun, runResult{status: RunFailed, errMsg: "失败"})
+	finishEngineRun(finRun, runResult{status: RunCancelled, errMsg: "取消"})
 	got, _ := getRun(finRun.ID)
-	require.Equal(t, RunFailed, got.Status)
-	require.Equal(t, "失败", got.Error)
+	require.Equal(t, RunCancelled, got.Status)
+	require.Equal(t, "取消", got.Error)
 	require.NotEmpty(t, got.FinishedAt)
 
 	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning}
 	require.NoError(t, insertRun(waitRun))
-	finishEngineRun(waitRun, runResult{status: RunWaitingInput})
+	finishEngineRun(waitRun, runResult{status: RunPaused})
 	got, _ = getRun(waitRun.ID)
-	require.Equal(t, RunWaitingInput, got.Status)
-	require.Empty(t, got.FinishedAt)
+	require.Equal(t, RunPaused, got.Status)
+	require.Empty(t, got.FinishedAt, "已暂停不是终态，不写 finished_at")
 }
 
 func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 	useFixtureDB(t)
 	run := &Run{ID: "r_row", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
 	require.NoError(t, insertRun(run))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 2, Attempt: 1, Status: NodeFailed}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 2, Status: NodePaused}))
 	run.State.ensure()
 	e := newEngine(run, "/tmp", "sess")
 	row, err := e.startNodeRow(node("a"), 0, &run.State)
 	require.NoError(t, err)
 	require.Equal(t, 3, row.ExecSeq)
-	require.Equal(t, 1, row.Attempt)
 	require.Equal(t, NodeRunning, run.State.NodeStatuses["a"])
 
 	// chat_sessions 不存在时 touchSession 只告警。
@@ -572,7 +561,7 @@ func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "写一份周报"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done := waitRunSettled(t, created.RunID)
-	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
 	require.Equal(t, "写一份周报", done.Input)
 
 	// 已经开始过的运行再 start → 409。
@@ -589,7 +578,7 @@ func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+second.RunID+"/start", project, map[string]any{}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done = waitRunSettled(t, second.RunID)
-	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
+	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
 	require.Empty(t, done.Input)
 }
 

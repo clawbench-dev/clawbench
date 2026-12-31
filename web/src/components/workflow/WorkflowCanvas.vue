@@ -264,7 +264,6 @@ const selectedEdge = computed((): WorkflowEdge | null => {
   d.from = e.source
   d.to = e.target
   if (!d.condition) d.condition = { type: 'none', prompt: '' }
-  if (d.when === undefined) d.when = 'success'
   if (d.default === undefined) d.default = false
   if (d.label === undefined) d.label = ''
   if (d.maxLoops === undefined) d.maxLoops = 3

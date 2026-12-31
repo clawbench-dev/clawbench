@@ -48,9 +48,10 @@
           <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
           <span v-if="run.currentNode" class="wf-run-meta">· {{ run.currentNode }}</span>
           <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
+          <span v-if="(run.pausedCount ?? 0) > 0" class="wf-run-meta wf-run-paused-count" data-role="workflow-run-paused-count">· {{ t('workflow.run.pausedCount', { n: run.pausedCount }) }}</span>
         </template>
         <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
-        <!-- 等待 / 暂停 / 中断的说明：卡在哪一步、要怎么办。 -->
+        <!-- 已暂停的说明：等你处理谁、为什么。 -->
         <span v-if="waitingHint" class="wf-run-meta wf-run-hint" data-role="workflow-run-hint">{{ waitingHint }}</span>
         <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
              同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
@@ -78,7 +79,6 @@
         :run="run"
         @open-node="onOpenNode"
         @open-snapshot="(p) => emit('open-snapshot', p)"
-        @retry-handoff="onRetryHandoff"
       />
       <div v-else-if="overviewLoading" class="wf-run-loading">
         <PanelSkeleton variant="list" :leading="false" :rows="4" :meta="true" :label="t('workflow.run.loading')" />
@@ -113,7 +113,6 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
-import { useToast } from '@/composables/useToast'
 import { store } from '@/stores/app'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
@@ -125,7 +124,6 @@ import { useRunPolling } from './useRunPolling'
 import {
   computeProgress,
   getRunBySession,
-  retryHandoff,
   runStatusKey,
   runStatusTone,
   setRunUnattended,
@@ -182,7 +180,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const toast = useToast()
 const TAG = 'WorkflowRunPanel'
 
 const runId = ref<string | null>(null)
@@ -222,8 +219,8 @@ const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 /** 概览页首屏：运行详情还没到（查 id 或拉详情）时显示骨架屏，不显示一行文字。 */
 const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
 
-/** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
-const waitingInput = computed(() => run.value?.status === 'waiting_input')
+/** 运行已暂停（有节点等你处理）：宿主据此决定是否放出输入框。 */
+const waitingInput = computed(() => run.value?.status === 'paused')
 watch(waitingInput, (v) => emit('waiting-change', v), { immediate: true })
 
 // ── 状态位：交互式 / 无人值守（只管这一次运行，在状态条右端） ──
@@ -236,7 +233,7 @@ const modeTitle = computed(() => {
   return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
 })
 function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded' || s === 'failed' || s === 'cancelled'
+  return s === 'succeeded' || s === 'cancelled'
 }
 async function toggleUnattended() {
   const r = run.value
@@ -267,9 +264,11 @@ watch(
 // 变化时重拉（WS 生命周期事件走的就是这条路），工作流的进度变化没有对应的
 // WS 事件，这里补一个同式的信号，不另起一套事件通道。
 watch(
-  () => run.value?.status,
-  (status, prev) => {
-    if (status === prev) return
+  () => [run.value?.status, run.value?.pausedCount ?? 0] as const,
+  ([status], prev) => {
+    // 运行一直是 running、只有节点状态在变时 pausedCount 会变：也要 bump，
+    // 否则会话列表行看不到「1 个已暂停」。
+    if (prev && status === prev[0] && (run.value?.pausedCount ?? 0) === prev[1]) return
     store.state.sessionListVersion++
     // running / pending 不重放：那一小段还在实时流里，重拉会把正在输出的气泡
     // 换成快照。等待态与终态才需要（第一次拿到就已经是等待态也要，这正是
@@ -283,23 +282,37 @@ watch(
 const waitingHint = computed(() => {
   const r = run.value
   if (!r) return ''
-  if (r.status === 'waiting_input') {
-    if (props.nodeChat) {
-      return r.currentNode ? t('workflow.run.waitingInputAt', { node: r.currentNode }) : t('workflow.run.waitingInput')
+  if (r.status === 'paused') {
+    const paused = (r.nodes ?? []).filter((n) => n.status === 'paused')
+    if (paused.length > 0) {
+      const parts = paused.map((n) => {
+        const name = n.nodeName || n.nodeId
+        return n.error ? `${name}：${n.error}` : name
+      })
+      const list = parts.join(t('workflow.run.pausedNodeReasonSep'))
+      return t('workflow.run.pausedNodesOverview', { list })
     }
-    return r.currentNode
-      ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
-      : t('workflow.run.waitingInputOverviewNoNode')
+    if (r.waitReason === 'manual') return t('workflow.run.pausedHint')
+    if (r.waitReason === 'restart') return t('workflow.run.restartHint')
+    return t('workflow.run.pausedHint')
   }
   if (r.status === 'pending') return t('workflow.run.pendingHint')
-  if (r.status === 'paused') return t('workflow.run.pausedHint')
-  if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
+  if ((r.pausedCount ?? 0) > 0) {
+    const paused = (r.nodes ?? []).filter((n) => n.status === 'paused')
+    if (paused.length > 0) {
+      const parts = paused.map((n) => {
+        const name = n.nodeName || n.nodeId
+        return n.error ? `${name}：${n.error}` : name
+      })
+      return t('workflow.run.pausedNodesOverview', { list: parts.join(t('workflow.run.pausedNodeReasonSep')) })
+    }
+  }
   return ''
 })
 
 const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
-const isWaiting = computed(() => run.value?.status === 'waiting_input')
+const isWaiting = computed(() => run.value?.status === 'paused' || (run.value?.pausedCount ?? 0) > 0)
 
 /** 状态栏里的进度明细：成功/跳过/失败/待执行，只在这一处显示。 */
 const breakdownText = computed(() =>
@@ -321,37 +334,19 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
   emit('open-node', payload)
 }
 
-/** 交接卡解析失败后重新生成交接卡：调接口让引擎复用节点会话补交，再刷新详情。 */
-const retryingHandoff = ref(false)
-async function onRetryHandoff(payload: { nodeId: string; execId: string }) {
-  const r = run.value
-  if (!r || retryingHandoff.value) return
-  retryingHandoff.value = true
-  try {
-    await retryHandoff(r.id, payload.nodeId, payload.execId)
-    await reload(true)
-    toast.show(t('workflow.run.retryHandoffStarted'))
-  } catch (err) {
-    appLog.w(TAG, 'retry handoff failed', err)
-    toast.show(t('workflow.run.retryHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
-  } finally {
-    retryingHandoff.value = false
-  }
-}
-
 /**
  * 提问卡片的答案要喂回"正在等回答的那个节点"：组件只知道自己的 run，
  * 对外给出 { runId, nodeId } 即可。不在等待时返回 null（宿主就会走普通发送）。
  *
- * 并行分支同时停在提问上时有多条 waiting_input 记录：取**最新的一条**
+ * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
  * （iteration / execSeq 最大），与 ChatPanelContent 的 `workflowWaitingRow`
  * 同一口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
  */
 function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
   const r = run.value
-  if (!r || r.status !== 'waiting_input') return null
+  if (!r || r.status !== 'paused') return null
   const waiting = (r.nodes ?? [])
-    .filter((n) => n.status === 'waiting_input')
+    .filter((n) => n.status === 'paused')
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
   if (!waiting) return null
   return { runId: r.id, nodeId: waiting.nodeId }

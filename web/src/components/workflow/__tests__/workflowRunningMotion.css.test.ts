@@ -51,14 +51,14 @@ describe('workflow running motion', () => {
     expect(css).toMatch(/\.wf-waiting-surface\s*\{[\s\S]*?animation:\s*wf-waiting-breathe/)
     expect(css).toMatch(/@keyframes wf-waiting-breathe/)
     expect(structureSfc).toContain(`'wf-waiting-surface': isWaiting(row.status)`)
-    expect(structureSfc).toMatch(/function isWaiting\([\s\S]*?waiting_input/)
+    expect(structureSfc).toMatch(/function isWaiting\([\s\S]*?paused/)
   })
 
   it('breathes the waiting node on the read-only snapshot canvas too', () => {
     // 只读快照页现在也会把「打开的那条运行」的节点状态挂到节点上，画布节点
     // 复用同一套等待动效（同一个类，不另写动画）。
     expect(nodeSfc).toContain(`'wf-waiting-surface': isWaiting`)
-    expect(nodeSfc).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'waiting_input'/)
+    expect(nodeSfc).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'paused'/)
   })
 
   it('does not opt out its own animation in either component', () => {
@@ -77,5 +77,24 @@ describe('workflow running motion', () => {
     // 同时钉住动画还在——只断言「没有 opt-out」在动画被整个删掉时也会过。
     expect(decls).toMatch(/animation:\s*wf-running-glow/)
     expect(decls).toMatch(/animation:\s*wf-running-sheen/)
+  })
+})
+
+describe('workflow stage header running chip motion', () => {
+  // 阶段条上「正在跑」的那一格必须整格呼吸（底色 + 边框一起动），只闪 6px
+  // 小圆点的话一眼扫过去和「已完成」分不出来。同样不 opt-out 减少动画。
+  const stageSfc = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+
+  it('breathes the whole running chip', () => {
+    expect(stageSfc).toMatch(/\.wf-stage-chip\[data-status='running'\]\s*\{[\s\S]*?animation:\s*wf-stage-breathe/)
+    expect(stageSfc).toMatch(/@keyframes wf-stage-breathe/)
+  })
+
+  it('has NO prefers-reduced-motion opt-out on the stage chip', () => {
+    // 只看 <style> 块：脚本里那个 prefersReducedMotion() 是滚动行为用的，无关。
+    const style = stageSfc.match(/<style[^>]*>([\s\S]*)<\/style>/)?.[1] ?? ''
+    const decls = style.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(decls).not.toMatch(/prefers-reduced-motion/)
+    expect(decls).toMatch(/animation:\s*wf-stage-breathe/)
   })
 })

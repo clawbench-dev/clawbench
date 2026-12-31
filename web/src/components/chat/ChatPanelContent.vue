@@ -302,7 +302,7 @@
       :groupCruise="props.groupCruise"
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
-      :placeholderOverride="isWorkflowSession ? workflowInputPlaceholder : ''"
+      :placeholderOverride="isWorkflowSession ? (workflowNodeLocked ? t('workflow.run.lockedAfterHandoff') : workflowInputPlaceholder) : ''"
       @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
@@ -569,7 +569,7 @@ import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workf
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
-import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { answerQuestion, chatWithNode, stopNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { usePanelBack } from '@/composables/useBackHandler'
 
@@ -884,8 +884,17 @@ watch(
 // dismiss-on-switch handler would mark the NEW agent's failure as dismissed
 // before it could ever be shown.)
 
+/** 节点视图里「这一步已经交接」：会话锁住，要改只能重新运行。 */
+const workflowNodeLocked = computed(() => {
+  const node = nodeViewActive.value ? workflowNode.value : null
+  if (!node) return false
+  const execs = nodeExecutions(workflowRun.value, node.nodeId)
+  const hit = node.execId ? execs.find((e) => e.execId === node.execId) : execs[execs.length - 1]
+  return hit?.status === 'succeeded'
+})
+
 /** What ChatInputBar binds: either reason locks the box. */
-const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)
+const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || workflowNodeLocked.value)
 
 /** A group-chat session (multiple agents). Derived from the session's stored
  *  TYPE, not the member roster: useGroupMembers clears the roster on any fetch
@@ -1231,9 +1240,9 @@ watch(
  */
 const workflowWaitingRow = computed(() => {
   const run = workflowRun.value
-  if (!run || run.status !== 'waiting_input') return null
+  if (!run || run.status !== 'paused') return null
   return (run.nodes ?? [])
-    .filter((n) => n.status === 'waiting_input')
+    .filter((n) => n.status === 'paused')
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
 })
 
@@ -3709,10 +3718,15 @@ function onComposerSend(text) {
  * 别的节点、也不影响整条运行；普通会话照旧取消当前会话。
  */
 function handleComposerCancel() {
-  const nodeSid = nodeViewActive.value ? workflowNode.value?.sessionId : ''
-  if (nodeSid) {
-    void apiPost(`/api/ai/chat/cancel?session_id=${encodeURIComponent(nodeSid)}`, {})
-      .catch((err) => appLog.w(TAG, 'cancel node session failed', err))
+  const node = nodeViewActive.value ? workflowNode.value : null
+  if (node?.sessionId) {
+    // 单节点暂停：中断这条节点会话当前轮，引擎把它记成「已暂停（你点的）」；
+    // 别的节点 / 分支不受影响（整条运行暂停走状态条上的「暂停」）。
+    const run = workflowRun.value
+    if (run) {
+      void stopNode(run.id, node.nodeId, node.execId || '')
+        .catch((err) => appLog.w(TAG, 'stop node failed', err))
+    }
     return
   }
   stream.cancelStream()
@@ -3747,7 +3761,7 @@ async function sendWorkflowAnswer(text) {
   const waiting = currentWorkflowAnswerTarget()
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
   // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
-  if (run?.status === 'waiting_input' && waiting && viewingWorkflowWaitingNode.value) {
+  if (run?.status === 'paused' && waiting && viewingWorkflowWaitingNode.value) {
     // answer 接口只收文字：带附件时提示用户，别把附件静默丢掉。
     if (allFiles.length > 0) {
       toast.show(t('workflow.run.answerNoAttachments'), { icon: 'warning', type: 'info' })
@@ -3780,7 +3794,7 @@ async function sendWorkflowAnswer(text) {
         latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration, execId: n.id })
       }
     }
-    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input'].includes(n.status))
+    targetNode = [...latest.values()].find((n) => ['running', 'paused'].includes(n.status))
       ?? [...latest.values()][0]
       ?? null
   }

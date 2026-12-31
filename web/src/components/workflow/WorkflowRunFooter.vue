@@ -85,7 +85,7 @@ const { t } = useI18n()
 const TAG = 'WorkflowRunFooter'
 
 function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded' || s === 'failed' || s === 'cancelled'
+  return s === 'succeeded' || s === 'cancelled'
 }
 
 const ctlBusy = ref(false)
@@ -94,11 +94,11 @@ const ctlBusy = ref(false)
 const showPause = computed(() => {
   const s = props.run?.status
   // 待开始（等用户填初始输入）时没有可暂停的调度。
-  return s === 'running' || s === 'waiting_input' || s === 'interrupted'
+  return s === 'running'
 })
 const showResume = computed(() => {
   const s = props.run?.status
-  return s === 'paused' || s === 'interrupted'
+  return s === 'paused'
 })
 const showCancel = computed(() => !!props.run && !isTerminalStatus(props.run.status))
 

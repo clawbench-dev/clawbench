@@ -1,0 +1,215 @@
+package db
+
+import (
+	"encoding/json"
+	"log/slog"
+	"strings"
+
+	"clawbench/internal/store"
+)
+
+// migWorkflowGraphCleanup is the ledger name of the workflow state-model cleanup.
+const migWorkflowGraphCleanup = "migWorkflowGraphCleanup"
+
+// retiredWorkflowNodeKeys 是旧状态模型留在 graph_json / snapshot_json 节点上的键：
+// 已删除的脚本节点字段、更早的 clarify / confirm / confirmBeforeNext，以及从没实现
+// 过的重试配置。新模型里这些键既不解码也不保存，严格解码遇到它们会直接报错，
+// 所以升级时一次洗净。
+var retiredWorkflowNodeKeys = []string{
+	"scriptLanguage", "script", "clarify", "confirm", "confirmBeforeNext",
+	"maxRetries", "retryDelaySec",
+}
+
+// retiredWorkflowStateKeys 是 state_json 账本里随旧模型删掉的键。
+var retiredWorkflowStateKeys = []string{"rerun", "rerunWave", "rerunNote", "askCounts"}
+
+// CleanupWorkflowGraphJSON 把一份图 JSON 里退休的节点键与边的 when 删掉，返回
+// 新 JSON 与是否改动过。解析失败返回 (nil, false)。不认识的键原样留着。
+func CleanupWorkflowGraphJSON(raw []byte) ([]byte, bool) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+		return nil, false
+	}
+	changed := false
+	if nodesRaw, ok := top["nodes"]; ok {
+		if items, ok := rawObjectList(nodesRaw); ok {
+			ch := false
+			for _, item := range items {
+				for _, k := range retiredWorkflowNodeKeys {
+					if _, has := item[k]; has {
+						delete(item, k)
+						ch = true
+					}
+				}
+			}
+			if ch {
+				if b, err := json.Marshal(items); err == nil {
+					top["nodes"] = b
+					changed = true
+				}
+			}
+		}
+	}
+	if edgesRaw, ok := top["edges"]; ok {
+		if items, ok := rawObjectList(edgesRaw); ok {
+			ch := false
+			for _, item := range items {
+				if _, has := item["when"]; has {
+					delete(item, "when")
+					ch = true
+				}
+			}
+			if ch {
+				if b, err := json.Marshal(items); err == nil {
+					top["edges"] = b
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// rawObjectList 把一段 JSON 数组解成逐项对象（不是数组 / 有项不是对象返回 false）。
+func rawObjectList(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, false
+	}
+	return items, true
+}
+
+// MigrateWorkflowGraphCleanup 是工作流状态模型重做（节点只有待开始 / 执行中 /
+// 已暂停 / 已完成 / 已跳过，没有失败、没有重跑）的一次性数据清洗：
+//
+//   - workflows.graph_json 与 workflow_runs.snapshot_json：节点删退休键、边删 when；
+//   - workflow_runs.status / workflow_run_nodes.status：waiting_input / failed /
+//     interrupted 一律改成 paused；
+//   - workflow_runs.state_json：删 rerun / rerunWave / rerunNote / askCounts。
+//
+// 幂等：洗过之后没有可改的行。解析不了的行跳过并告警（不硬失败，免得整库起不来）。
+func MigrateWorkflowGraphCleanup() bool {
+	ok := true
+	ok = cleanupWorkflowJSONTable("workflows", "graph_json", "id") && ok
+	ok = cleanupWorkflowJSONTable("workflow_runs", "snapshot_json", "id") && ok
+	ok = cleanupWorkflowStateJSON() && ok
+	if _, err := store.WriteExec(
+		`UPDATE workflow_runs SET status = 'paused' WHERE status IN ('waiting_input','failed','interrupted')`,
+	); err != nil {
+		slog.Error("workflow graph cleanup: normalize run status failed", "err", err)
+		ok = false
+	}
+	if _, err := store.WriteExec(
+		`UPDATE workflow_run_nodes SET status = 'paused' WHERE status IN ('waiting_input','failed','interrupted')`,
+	); err != nil {
+		slog.Error("workflow graph cleanup: normalize node status failed", "err", err)
+		ok = false
+	}
+	return ok
+}
+
+// cleanupWorkflowJSONTable 清洗一张表里某列的图 JSON。
+func cleanupWorkflowJSONTable(table, column, idColumn string) bool {
+	rows, err := store.ReadDB().Query(`SELECT ` + idColumn + `, ` + column + ` FROM ` + table)
+	if err != nil {
+		slog.Error("workflow graph cleanup: read failed", "table", table, "err", err)
+		return false
+	}
+	type upd struct{ id, raw string }
+	var updates []upd
+	for rows.Next() {
+		var id, raw string
+		if serr := rows.Scan(&id, &raw); serr != nil {
+			_ = rows.Close()
+			slog.Error("workflow graph cleanup: scan failed", "table", table, "err", serr)
+			return false
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		out, changed := CleanupWorkflowGraphJSON([]byte(raw))
+		if !changed {
+			continue
+		}
+		if out == nil {
+			slog.Warn("workflow graph cleanup: unparsable graph skipped", "table", table, "id", id)
+			continue
+		}
+		updates = append(updates, upd{id: id, raw: string(out)})
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		slog.Error("workflow graph cleanup: iterate failed", "table", table, "err", err)
+		return false
+	}
+	for _, u := range updates {
+		if _, werr := store.WriteExec(`UPDATE `+table+` SET `+column+` = ? WHERE `+idColumn+` = ?`, u.raw, u.id); werr != nil {
+			slog.Error("workflow graph cleanup: update failed", "table", table, "id", u.id, "err", werr)
+			return false
+		}
+	}
+	return true
+}
+
+// cleanupWorkflowStateJSON 删 state_json 账本里的退休键。
+func cleanupWorkflowStateJSON() bool {
+	rows, err := store.ReadDB().Query(`SELECT id, state_json FROM workflow_runs`)
+	if err != nil {
+		slog.Error("workflow graph cleanup: read state failed", "err", err)
+		return false
+	}
+	type upd struct{ id, raw string }
+	var updates []upd
+	for rows.Next() {
+		var id, raw string
+		if serr := rows.Scan(&id, &raw); serr != nil {
+			_ = rows.Close()
+			slog.Error("workflow graph cleanup: scan state failed", "err", serr)
+			return false
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var m map[string]json.RawMessage
+		if jerr := json.Unmarshal([]byte(raw), &m); jerr != nil || m == nil {
+			slog.Warn("workflow graph cleanup: unparsable state skipped", "id", id)
+			continue
+		}
+		changed := false
+		for _, k := range retiredWorkflowStateKeys {
+			if _, has := m[k]; has {
+				delete(m, k)
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		b, merr := json.Marshal(m)
+		if merr != nil {
+			continue
+		}
+		updates = append(updates, upd{id: id, raw: string(b)})
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		slog.Error("workflow graph cleanup: iterate state failed", "err", err)
+		return false
+	}
+	for _, u := range updates {
+		if _, werr := store.WriteExec(`UPDATE workflow_runs SET state_json = ? WHERE id = ?`, u.raw, u.id); werr != nil {
+			slog.Error("workflow graph cleanup: update state failed", "id", u.id, "err", werr)
+			return false
+		}
+	}
+	return true
+}

@@ -267,10 +267,10 @@ UNIQUE：`(message_id)`
 | workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
 | project_id | INTEGER | NOT NULL | `0` | 所属项目 |
 | snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
-| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer`（回答了提问）/ `chat`（对交接内容接着聊）/ `restart`（服务重启后继续）） |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer`（回答了提问）/ `chat`（对交接内容接着聊）/ `restart`（服务重启后继续）） |
 | input | TEXT | NOT NULL | `''` | 本次运行的初始输入（节点里 `{{input}}` 的来源）：手动运行在运行会话的输入框里填（`POST /api/workflow-runs/{id}/start`；不填就点「不填，直接开始」），定时任务用任务里写的提示词 |
-| status | TEXT | NOT NULL | — | pending（手动运行刚建好、还没填初始输入）/ running / waiting_input / succeeded / failed / cancelled / interrupted / paused |
-| wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
+| status | TEXT | NOT NULL | — | pending（手动运行刚建好、还没填初始输入）/ running / paused（已暂停，wait_reason 区分 manual / restart / node）/ succeeded / cancelled |
+| wait_reason | TEXT | NOT NULL | `''` | 运行 `paused` 的来源（展示用）：`manual` 用户点了暂停 / `restart` 服务重启打断 / `node` 某个节点停住等你处理 |
 | unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（开着「交接前问我」的节点写出交接卡后停在「等你回答」，等用户点「提交到下一步」；没开则自动提交）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
 | trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
@@ -280,7 +280,7 @@ UNIQUE：`(message_id)`
 | skipped_nodes | INTEGER | NOT NULL | `0` | 其中跳过的节点数 |
 | current_node | TEXT | NOT NULL | `''` | 当前执行/等待的节点名 |
 | round | INTEGER | NOT NULL | `0` | 循环轮次 |
-| error | TEXT | NOT NULL | `''` | 失败原因 |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
 | started_at | DATETIME | | CURRENT_TIMESTAMP | |
 | finished_at | TEXT | NOT NULL | `''` | 终态时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
@@ -301,17 +301,15 @@ UNIQUE：`(message_id)`
 | agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
 | model | TEXT | NOT NULL | `''` | 模型覆盖 |
 | iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |
-| attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
 | exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
-| status | TEXT | NOT NULL | — | pending / running / waiting_input / succeeded / failed / skipped / stale / interrupted |
-| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「不点交接卡、在会话里接着聊」「服务重启后继续」这三种同一次执行的延续沿用上一条，首次、循环回边、手动重跑、自动失败重试都新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、运行级提问），总览读的是跨会话聚合；交接卡与提问卡是模型写在回复里的 `card` 块，随这条节点会话的消息落库 |
+| status | TEXT | NOT NULL | — | pending / running / paused / succeeded / skipped |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行）。**一次执行一条**：只有「回答提问后续跑」「不点交接卡、在会话里接着聊」「暂停 / 服务重启后继续」这三种同一次执行的延续沿用上一条，首次与循环回边新开一条并重拼完整任务书。这条会话**承载它自己那次执行的全部消息**（一条普通会话，有自己的 `chat_history` 行）；`message_id` 记的是这次执行那条助手消息的 id。运行会话只放跨节点的东西（系统行、运行级提问），总览读的是跨会话聚合；交接卡与提问卡是模型写在回复里的 `card` 块，随这条节点会话的消息落库 |
 | message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
 | input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
 | output | TEXT | NOT NULL | `''` | 节点产出 = **交接卡里的交接内容**（下游 `{{prev}}` / `{{step:id}}` 取它） |
-| error | TEXT | NOT NULL | `''` | 失败原因 |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
 | started_at | DATETIME | NOT NULL | `''` | |
 | finished_at | DATETIME | NOT NULL | `''` | |
-| origin | TEXT | NOT NULL | `''` | 这一行的来历：空 = 引擎正常执行；`rerun` = 用户点交接卡「从节点重跑」时引擎手工补的那一行（时间线靠它认出重跑的起点，不靠图结构猜） |
 
 索引：`idx_wf_run_nodes_run(run_id, node_id, iteration)`、`idx_wf_run_nodes_session(session_id)`
 
@@ -483,7 +481,7 @@ UNIQUE：`(message_id)`
 | question | TEXT | NOT NULL | — | 问题 |
 | answer | TEXT | NOT NULL | `''` | 回答 |
 | model | TEXT | NOT NULL | `''` | 使用的模型 |
-| error | TEXT | NOT NULL | `''` | 失败原因 |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_btw_questions_session(session_id, anchor_message_id, id)`
@@ -497,7 +495,7 @@ UNIQUE：`(message_id)`
 | proposed | INTEGER | NOT NULL | `0` | 这一趟为这个会话提出几条（记忆 + 技能） |
 | last_message_id | INTEGER | NOT NULL | `0` | 喂给模型的最高 chat_history id；之后有新消息还能再被挑中 |
 | ok | INTEGER | NOT NULL | `1` | `0` 表示这一趟失败，下次重试 |
-| error | TEXT | NOT NULL | `''` | 失败原因 |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
 | improved_at | DATETIME | | CURRENT_TIMESTAMP | 整理时间 |
 
 索引：`idx_self_improve_sessions_at(improved_at)`
@@ -1435,7 +1433,7 @@ CREATE VIRTUAL TABLE rag_vec USING vec0(
 | size_bytes | INTEGER | NOT NULL | `0` | 副本大小 |
 | content_hash | TEXT | NOT NULL | `''` | SHA-256，用于库内去重 |
 | status | TEXT | NOT NULL | `'pending'` | pending / extracting / ready / failed |
-| error | TEXT | NOT NULL | `''` | 失败原因 |
+| error | TEXT | NOT NULL | `''` | 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…） |
 | warning | TEXT | NOT NULL | `''` | 截断等非致命提示 |
 | chunk_count | INTEGER | NOT NULL | `0` | 片段数 |
 | fts_ready | INTEGER | NOT NULL | `0` | 关键词索引就绪 |

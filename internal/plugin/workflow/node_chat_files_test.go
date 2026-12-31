@@ -147,7 +147,7 @@ func TestDeliverScheduledToNodeSession(t *testing.T) {
 	}
 	require.NoError(t, insertRun(running))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: running.ID, NodeID: "b", NodeName: "b", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: running.ID, NodeID: "b", NodeName: "b", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_waiting", AgentID: "ghost-agent",
 	}))
 	require.Equal(t, "", deliverScheduledToNodeSession("node_waiting", "继续", nil))

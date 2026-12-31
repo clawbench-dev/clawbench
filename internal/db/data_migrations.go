@@ -73,6 +73,14 @@ var dataMigrations = []namedDataMigration{
 	// 'workflow_cron'：每次定时跑完不该在会话列表里多一行（它是从任务详情点进来
 	// 的那条执行会话）。新运行建出来就是 workflow_cron，这条只修历史数据。
 	{migWorkflowCronSessions, MigrateWorkflowCronSessions},
+	// 工作流状态模型重做（节点只有 待开始 / 执行中 / 已暂停 / 已完成 / 已跳过，
+	// 没有失败、没有重跑）：graph_json / snapshot_json 删退休节点键与边的 when，
+	// 旧状态值（waiting_input / failed / interrupted）归一成 paused，state_json
+	// 删 rerun / rerunWave / rerunNote / askCounts。**必须排在 dropRetiredColumns
+	// 之前**：workflow_run_nodes 的 failure_kind / attempt / origin 三列由它后面的
+	// dropRetiredColumns 删掉，这里只改状态值、不再读那三列。洗完之后严格解码才能
+	// 打开老图（edgeKeys 已不含 when、retiredNodeKeys 已删）。
+	{migWorkflowGraphCleanup, MigrateWorkflowGraphCleanup},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

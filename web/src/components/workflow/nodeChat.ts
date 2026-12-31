@@ -14,7 +14,6 @@ export interface NodeExecution {
   sessionId: string
   status: NodeStatus
   iteration: number
-  attempt: number
   execSeq: number
   output: string
   error: string
@@ -35,7 +34,6 @@ export function nodeExecutions(run: WorkflowRun | null | undefined, nodeId: stri
       sessionId: n.sessionId,
       status: n.status,
       iteration: n.iteration,
-      attempt: n.attempt,
       execSeq: n.execSeq,
       output: n.output,
       error: n.error,
@@ -171,8 +169,8 @@ export function advanceNodeFollow(
   // 只有「刚才还在跑 / 等你回答」→ 成功才算刚交接走。
   // 起点为空（详情晚到，点进来时还没拿到状态）时看运行本身是否还在跑：
   // 运行已结束 = 在回看历史节点，不跟随。
-  const armed = prev === 'running' || prev === 'waiting_input'
-  const lateArrival = prev === '' && (run.status === 'running' || run.status === 'waiting_input')
+  const armed = prev === 'running' || prev === 'paused'
+  const lateArrival = prev === '' && (run.status === 'running' || run.status === 'paused')
   if (!armed && !lateArrival) {
     return { next: null, state: { armedExecId: '', lastStatus: exec.status } }
   }

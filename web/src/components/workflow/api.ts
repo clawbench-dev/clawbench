@@ -11,7 +11,6 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 // ───────────────────────────── 图 ─────────────────────────────
 
 export type NodeType = 'agent'
-export type EdgeWhen = 'success' | 'failure' | 'always'
 export type ConditionType = 'none' | 'prompt'
 
 export interface WorkflowNode {
@@ -32,13 +31,7 @@ export interface WorkflowNode {
   allowQuestion?: boolean
   /** 节点级「交接前问我」开关（缺省 = 关）。开着：交互式下 AI 写出交接卡后停下来等你点「提交到下一步」；无人值守不问。 */
   confirmBeforeHandoff?: boolean
-  // 旧的 clarify / confirm / confirmBeforeNext 已删除（现在叫 confirmBeforeHandoff）：老图里多出来的
-  // 键读进来忽略、保存时不再写，后端解码同样忽略它们。
-  // 脚本节点也整个删了（节点只有专家一种）：老图里的 scriptLanguage / script
-  // 读进来忽略、保存时不再写。
   // ── 通用 ──
-  maxRetries?: number
-  retryDelaySec?: number
   timeoutSec?: number
 }
 
@@ -52,7 +45,6 @@ export interface WorkflowEdge {
   id: string
   from: string
   to: string
-  when?: EdgeWhen
   condition: WorkflowCondition
   default?: boolean
   label?: string
@@ -72,22 +64,16 @@ export interface WorkflowGraph {
 export type RunStatus =
   | 'pending'
   | 'running'
-  | 'waiting_input'
-  | 'succeeded'
-  | 'failed'
-  | 'cancelled'
-  | 'interrupted'
   | 'paused'
+  | 'succeeded'
+  | 'cancelled'
 
 export type NodeStatus =
   | 'pending'
   | 'running'
-  | 'waiting_input'
+  | 'paused'
   | 'succeeded'
-  | 'failed'
   | 'skipped'
-  | 'stale'
-  | 'interrupted'
 
 export interface RunNode {
   id: string
@@ -98,20 +84,16 @@ export interface RunNode {
   agentId: string
   model: string
   iteration: number
-  attempt: number
   execSeq: number
   status: NodeStatus
   sessionId: string
   messageId: number
   inputPrompt: string
   output: string
+  /** 节点暂停时的原因（已暂停（你点的）/ 超时 / 还没写出交接卡 / 交接卡格式不对：…）。 */
   error: string
-  /** 失败分类：'business' 业务执行失败 / 'protocol' 模型或适配器异常结束 / 'handoff_parse' 交接卡解析失败。 */
-  failureKind?: string
   startedAt: string
   finishedAt: string
-  /** 这一行的来历：空 = 引擎正常执行；'rerun' = 用户点交接卡「从节点重跑」补的那一行。 */
-  origin?: string
 }
 
 export interface WorkflowProgress {
@@ -125,8 +107,8 @@ export interface WorkflowProgress {
 /** 服务端 `runDetail.counts`（按快照节点状态计数）。 */
 export interface RunCounts {
   succeeded?: number
-  failed?: number
   skipped?: number
+  paused?: number
   pending?: number
   running?: number
 }
@@ -138,6 +120,7 @@ export interface WorkflowRun {
   projectId: number
   input: string
   status: RunStatus
+  /** 暂停来源：manual（用户点了暂停）/ restart（服务重启打断）/ node（某个节点停住等你处理）。 */
   waitReason: string
   trigger: string
   /** 这次运行是无人值守（审批自动通过、提问跳过、流转不确认）。定时触发默认 true。 */
@@ -149,6 +132,8 @@ export interface WorkflowRun {
   currentNode: string
   round: number
   error: string
+  /** 运行详情才有：停在「已暂停、等你处理」的节点数（运行并行时仍是 running）。 */
+  pausedCount?: number
   startedAt: string
   finishedAt: string
   updatedAt?: string
@@ -212,8 +197,8 @@ export interface CheckIssue {
   nodeId?: string
   edgeId?: string
   message: string
-  /** `structure`（保存时拦）或 `config`（运行前拦）。 */
-  kind?: 'structure' | 'config'
+  /** `structure`（保存时拦）/ `config`（运行前拦）/ `hint`（只是提醒，不拦）。 */
+  kind?: 'structure' | 'config' | 'hint'
 }
 
 /** 快照下面挂的一条运行（快照列表里展开后看到的行）。 */
@@ -471,10 +456,26 @@ export async function answerQuestion(runId: string, nodeId: string, answer: stri
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/answer`, { nodeId, answer })
 }
 
-/** 交接卡解析失败后重新生成交接卡：复用当前节点会话，只让模型补交合法交接卡。 */
-export async function retryHandoff(runId: string, nodeId: string, execId = ''): Promise<void> {
+/** 单节点暂停（节点视图的终止按钮）：中断这条节点会话当前轮，记成「已暂停（你点的）」。 */
+export async function stopNode(runId: string, nodeId: string, execId = ''): Promise<void> {
   await apiPost(
-    `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/handoff-retry`,
+    `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/stop`,
+    execId ? { execId } : {},
+  )
+}
+
+/** 单节点继续：按暂停原因发续跑 / 催卡那一句，跑在原会话上。 */
+export async function resumeNode(runId: string, nodeId: string, execId = ''): Promise<void> {
+  await apiPost(
+    `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/resume`,
+    execId ? { execId } : {},
+  )
+}
+
+/** 启动交接：在这条节点会话里发一句催卡提示跑一轮；出卡就走边，没出卡留已暂停并写原因。 */
+export async function startHandoff(runId: string, nodeId: string, execId = ''): Promise<void> {
+  await apiPost(
+    `/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/handoff`,
     execId ? { execId } : {},
   )
 }
@@ -488,48 +489,35 @@ export function runStatusKey(status: RunStatus | NodeStatus | string): string {
       return 'pending'
     case 'running':
       return 'running'
-    case 'waiting_input':
-      return 'waitingInput'
-    case 'succeeded':
-      return 'succeeded'
-    case 'failed':
-      return 'failed'
-    case 'cancelled':
-      return 'cancelled'
-    case 'interrupted':
-      return 'interrupted'
     case 'paused':
       return 'paused'
+    case 'succeeded':
+      return 'succeeded'
+    case 'cancelled':
+      return 'cancelled'
     case 'skipped':
       return 'skipped'
-    case 'stale':
-      return 'stale'
     default:
       return 'pending'
   }
 }
 
-/** 状态色档：`running` / `waiting` / `ok` / `bad` / `muted`。 */
-export function runStatusTone(status: RunStatus | NodeStatus | string): 'running' | 'waiting' | 'ok' | 'bad' | 'muted' {
+/** 状态色档：`running` / `waiting` / `ok` / `muted`（没有「失败」档了）。 */
+export function runStatusTone(status: RunStatus | NodeStatus | string): 'running' | 'waiting' | 'ok' | 'muted' {
   switch (status) {
     case 'running':
       return 'running'
-    case 'waiting_input':
+    case 'paused':
       return 'waiting'
     case 'succeeded':
       return 'ok'
-    case 'failed':
-      return 'bad'
-    case 'interrupted':
-    case 'paused':
-      return 'waiting'
     default:
       return 'muted'
   }
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'paused'
+  return status === 'pending' || status === 'running' || status === 'paused'
 }
 
 
@@ -540,10 +528,10 @@ export function computeProgress(run: WorkflowRun): WorkflowProgress {
   if (run.counts) {
     const succeeded = run.counts.succeeded ?? 0
     const skipped = run.counts.skipped ?? 0
-    const failed = run.counts.failed ?? 0
+    const paused = run.counts.paused ?? 0
     const pending = (run.counts.pending ?? 0) + (run.counts.running ?? 0)
-    // 规格 10.1：分子 = 成功 + 跳过 + 失败，只增不减。
-    return { total, done: succeeded + skipped + failed, skipped, failed, pending }
+    // 分子 = 成功 + 跳过（已暂停不是终态，不计入进度分子）。
+    return { total, done: succeeded + skipped, skipped, failed: 0, pending: pending + paused }
   }
   const latest = new Map<string, RunNode>()
   for (const n of run.nodes ?? []) {
@@ -555,17 +543,15 @@ export function computeProgress(run: WorkflowRun): WorkflowProgress {
   }
   let succeeded = 0
   let skipped = 0
-  let failed = 0
   for (const n of latest.values()) {
     if (n.status === 'succeeded') succeeded++
     else if (n.status === 'skipped') skipped++
-    else if (n.status === 'failed') failed++
   }
   return {
     total: total || latest.size,
-    done: succeeded + skipped + failed,
+    done: succeeded + skipped,
     skipped,
-    failed,
-    pending: Math.max(0, (total || latest.size) - succeeded - skipped - failed),
+    failed: 0,
+    pending: Math.max(0, (total || latest.size) - succeeded - skipped),
   }
 }

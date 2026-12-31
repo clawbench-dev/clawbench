@@ -7,47 +7,31 @@ import (
 	"clawbench/internal/model"
 )
 
-// cards.go 是节点停在等待态时的落点：把节点与运行置成「等你回答」、写记录
-// 状态。确认卡（WorkflowConfirm）已删除——交接由 AI 写的 handoff 卡片完成
+// cards.go 是节点停在「已暂停」时的落点：把节点与运行置成 paused、写原因。
+// 确认卡（WorkflowConfirm）已删除——交接由 AI 写的 handoff 卡片完成
 // （见 handoff.go），状态机在 service.go 的 AnswerQuestion / SubmitHandoff。
 
-// enterAskCard 把节点停进「等回答」（规格 9.5）。
+// enterPaused 把节点停进「已暂停」（原因写 error 列），并让运行进入暂停态。
 //
-// 允许提问的节点可以连续多轮问答：每回答一次就续跑，直到模型不再提问。
-// 不再限制最多一次或固定轮数——聊多久由用户和智能体自己决定。
-func (e *engine) enterAskCard(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome) runResult {
-	state.AskCounts[n.ID]++
-	state.NodeStatuses[n.ID] = NodeWaitingInput
+// 一个落点覆盖所有「没交出交接卡」的情况：模型提问（等你回答）、交接卡写好后
+// 等用户点「提交到下一步」（等你确认交接）、交互式下没写交接卡、卡写坏、走向
+// 没命中任何连线。原因决定界面显示什么、点「继续」时引擎发哪句话。
+func (e *engine) enterPaused(run *Run, state *runState, n Node, row *RunNode, reason string) runResult {
+	state.NodeStatuses[n.ID] = NodePaused
 	enterWait(state, clockNow())
-	run.Status = RunWaitingInput
-	if err := writeExec1(
-		`UPDATE workflow_run_nodes SET status = 'waiting_input', message_id = ? WHERE id = ? AND exec_seq = ?`,
-		out.MsgID, row.ID, row.ExecSeq,
-	); err != nil {
-		slog.Warn("workflow: mark node waiting_input failed", "node_row", row.ID, "err", err)
+	run.Status = RunPaused
+	if row != nil {
+		if err := writeExec1(
+			`UPDATE workflow_run_nodes SET status = 'paused', error = ? WHERE id = ? AND exec_seq = ?`,
+			reason, row.ID, row.ExecSeq,
+		); err != nil {
+			slog.Warn("workflow: mark node paused failed", "node_row", row.ID, "err", err)
+		}
 	}
-	// 先把节点行写成 waiting_input 再广播（persistProgress 里会广播）：
-	// 反过来的话前端收到事件立刻重拉，拿到的还是 running 的旧快照。
+	// 先把节点行写成 paused 再广播（persistProgress 里会广播）：反过来的话前端
+	// 收到事件立刻重拉，拿到的还是 running 的旧快照。
 	e.persistProgress(run, state)
-	return runResult{status: RunWaitingInput}
-}
-
-// enterHandoffWait 把节点停在交接卡上等用户点「提交到下一步」（规格 9.5）。
-//
-// 节点与运行都进 waiting_input（与「等你回答」同一个等待态）：用户可以接着
-// 在会话里聊，AI 再出一张新交接卡时会被重新接手。
-func (e *engine) enterHandoffWait(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome) runResult {
-	state.NodeStatuses[n.ID] = NodeWaitingInput
-	enterWait(state, clockNow())
-	run.Status = RunWaitingInput
-	if err := writeExec1(
-		`UPDATE workflow_run_nodes SET status = 'waiting_input', message_id = ? WHERE id = ? AND exec_seq = ?`,
-		out.MsgID, row.ID, row.ExecSeq,
-	); err != nil {
-		slog.Warn("workflow: mark node waiting_input failed", "node_row", row.ID, "err", err)
-	}
-	e.persistProgress(run, state)
-	return runResult{status: RunWaitingInput}
+	return runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: reason}
 }
 
 // writeExec1 是 store.WriteExec 的薄包装（cards.go 里只写一行）。

@@ -131,7 +131,25 @@
       <span v-if="metaText" class="wf-stage-meta">{{ metaText }}</span>
     </div>
 
-    <div v-if="hint" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">{{ hint }}</div>
+    <div v-if="hint || canStartHandoff || canResumeNode" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">
+      <span v-if="hint" class="wf-stage-hint-text">{{ hint }}</span>
+      <button
+        v-if="canResumeNode"
+        type="button"
+        class="wf-stage-action-btn"
+        data-action="workflow-resume-node"
+        :disabled="nodeActionBusy"
+        @click="onResumeNode"
+      >{{ nodeActionBusy ? t('workflow.run.stageContinueRunning') : t('workflow.run.continueNode') }}</button>
+      <button
+        v-if="canStartHandoff"
+        type="button"
+        class="wf-stage-action-btn"
+        data-action="workflow-start-handoff"
+        :disabled="nodeActionBusy"
+        @click="onStartHandoff"
+      >{{ nodeActionBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
+    </div>
   </div>
 </template>
 
@@ -156,7 +174,9 @@ import { ArrowLeft, ChevronDown } from 'lucide-vue-next'
 import { useAgents } from '@/composables/useAgents'
 import { formatDuration } from '@/utils/format'
 import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
-import { runStatusKey, type NodeStatus, type WorkflowRun } from './api'
+import { resumeNode, runStatusKey, startHandoff, type NodeStatus, type WorkflowRun } from './api'
+import { useToast } from '@/composables/useToast'
+import { appLog } from '@/utils/appLog'
 
 const props = defineProps<{
   run: WorkflowRun
@@ -171,6 +191,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { getAgent, getAgentName } = useAgents()
+const toast = useToast()
+const TAG = 'WorkflowStageHeader'
+const nodeActionBusy = ref(false)
 
 const stages = computed(() => buildRunStages(props.run))
 const viewedLayer = computed(() => stages.value.layerOf[props.viewed.nodeId] ?? 0)
@@ -194,7 +217,7 @@ const viewedStatus = computed<NodeStatus>(() => {
 const currentNowId = computed(() => {
   const statuses = props.run.nodeStatuses ?? {}
   for (const [id, s] of Object.entries(statuses)) {
-    if (s === 'running' || s === 'waiting_input') return id
+    if (s === 'running' || s === 'paused') return id
   }
   return ''
 })
@@ -208,12 +231,11 @@ const currentNowName = computed(() => {
 const tone = computed(() => {
   switch (viewedStatus.value) {
     case 'running':
-    case 'waiting_input':
       return 'running'
+    case 'paused':
+      return 'waiting'
     case 'succeeded':
       return 'ok'
-    case 'failed':
-      return 'bad'
     default:
       return 'idle'
   }
@@ -223,10 +245,8 @@ const badgeText = computed(() => {
   switch (viewedStatus.value) {
     case 'running':
       return t('workflow.run.stageBadgeRunning')
-    case 'waiting_input':
+    case 'paused':
       return t('workflow.run.stageBadgeWaiting')
-    case 'failed':
-      return t('workflow.run.stageBadgeFailed')
     case 'succeeded':
       return t('workflow.run.stageBadgeSucceeded')
     case 'skipped':
@@ -265,10 +285,9 @@ function loopText(l: StageLoop): string {
 }
 
 const hint = computed(() => {
-  if (viewedStatus.value === 'waiting_input') return t('workflow.run.stageWaitingHint')
-  if (viewedStatus.value === 'failed') {
+  if (viewedStatus.value === 'paused') {
     const err = (viewedExec.value?.error ?? '').replace(/\s+/g, ' ').trim()
-    return err.length > 120 ? err.slice(0, 120) + '…' : err
+    return err || t('workflow.run.stageWaitingHint')
   }
   if (currentNowId.value && currentNowId.value !== props.viewed.nodeId) {
     return t('workflow.run.stageViewingOther', { node: currentNowName.value })
@@ -276,10 +295,48 @@ const hint = computed(() => {
   return ''
 })
 const hintTone = computed(() => {
-  if (viewedStatus.value === 'waiting_input') return 'waiting'
-  if (viewedStatus.value === 'failed') return 'bad'
+  if (viewedStatus.value === 'paused') return 'waiting'
   return 'accent'
 })
+
+/** 这一看的那次执行是「已暂停」且运行没在跑：给「启动交接」/「继续」。 */
+const canStartHandoff = computed(
+  () => viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
+)
+const canResumeNode = computed(
+  () => viewedStatus.value === 'paused' && props.run.status === 'paused' && !!viewedExec.value,
+)
+
+async function onStartHandoff() {
+  const r = props.run
+  const exec = viewedExec.value
+  if (!r || !exec || nodeActionBusy.value) return
+  nodeActionBusy.value = true
+  try {
+    await startHandoff(r.id, props.viewed.nodeId, exec.id || '')
+    toast.show(t('workflow.run.startHandoff'))
+  } catch (err) {
+    appLog.w(TAG, 'start handoff failed', err)
+    toast.show(t('workflow.run.startHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    nodeActionBusy.value = false
+  }
+}
+
+async function onResumeNode() {
+  const r = props.run
+  const exec = viewedExec.value
+  if (!r || !exec || nodeActionBusy.value) return
+  nodeActionBusy.value = true
+  try {
+    await resumeNode(r.id, props.viewed.nodeId, exec.id || '')
+  } catch (err) {
+    appLog.w(TAG, 'resume node failed', err)
+    toast.show(t('workflow.run.stageContinueFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    nodeActionBusy.value = false
+  }
+}
 
 /** 这个节点有没有可进入的会话（有执行记录且带节点会话 id）。 */
 function clickable(nodeId: string): boolean {
@@ -496,11 +553,11 @@ button.wf-stage-chip:hover {
 .wf-stage-chip[data-status='succeeded'] .wf-stage-dot {
   background: var(--color-success, #2f9e44);
 }
-.wf-stage-chip[data-status='failed'] {
-  color: var(--color-danger, #d33);
+.wf-stage-chip[data-status='paused'] {
+  color: var(--color-warning, #e08a00);
 }
-.wf-stage-chip[data-status='failed'] .wf-stage-dot {
-  background: var(--color-danger, #d33);
+.wf-stage-chip[data-status='paused'] .wf-stage-dot {
+  background: var(--color-warning, #e08a00);
 }
 .wf-stage-chip[data-status='pending'] {
   opacity: 0.55;
@@ -522,17 +579,33 @@ button.wf-stage-chip:hover {
   box-sizing: border-box;
 }
 .wf-stage-chip[data-status='running'],
-.wf-stage-chip[data-status='waiting_input'] {
+.wf-stage-chip[data-status='paused'] {
   color: var(--color-warning, #e08a00);
   font-weight: var(--font-weight-medium);
   background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-primary));
 }
 .wf-stage-chip[data-status='running'] .wf-stage-dot,
-.wf-stage-chip[data-status='waiting_input'] .wf-stage-dot {
+.wf-stage-chip[data-status='paused'] .wf-stage-dot {
   background: var(--color-warning, #e08a00);
 }
 .wf-stage-chip[data-status='running'] .wf-stage-dot {
   animation: wf-stage-pulse 1.2s ease-in-out infinite;
+}
+/* 「正在执行」的那一格整格呼吸（底色 + 边框一起明暗）：只闪 6px 小圆点，
+   一眼扫过去和「已完成」分不出来。与画布节点/结构视图同口径，不 opt-out
+   prefers-reduced-motion——这是「在跑」唯一的动感通道。 */
+.wf-stage-chip[data-status='running'] {
+  animation: wf-stage-breathe 1.6s ease-in-out infinite;
+}
+@keyframes wf-stage-breathe {
+  0%, 100% {
+    background-color: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-primary));
+    border-color: transparent;
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--color-warning, #e08a00) 32%, var(--bg-primary));
+    border-color: color-mix(in srgb, var(--color-warning, #e08a00) 60%, transparent);
+  }
 }
 
 /* 「你正在看的这一格」：强调色外圈（和状态色是两回事）。 */
@@ -552,7 +625,7 @@ button.wf-stage-chip:hover {
   color: var(--text-muted);
 }
 .wf-stage-chip[data-status='running'] .wf-stage-tag,
-.wf-stage-chip[data-status='waiting_input'] .wf-stage-tag {
+.wf-stage-chip[data-status='paused'] .wf-stage-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
 }
@@ -581,11 +654,6 @@ button.wf-stage-chip:hover {
 @keyframes wf-stage-pulse {
   50% {
     opacity: 0.3;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wf-stage-chip[data-status='running'] .wf-stage-dot {
-    animation: none;
   }
 }
 
@@ -625,11 +693,6 @@ button.wf-stage-chip:hover {
 }
 .wf-stage-head[data-tone='running'] .wf-stage-pulse {
   animation: wf-stage-pulse 1.2s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .wf-stage-head[data-tone='running'] .wf-stage-pulse {
-    animation: none;
-  }
 }
 
 .wf-stage-name {
@@ -679,6 +742,25 @@ button.wf-stage-chip:hover {
 .wf-stage-hint[data-tone='accent'] {
   color: var(--accent-color);
   font-weight: var(--font-weight-medium);
+}
+.wf-stage-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wf-stage-action-btn {
+  padding: 2px 10px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.wf-stage-action-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ── 窄栏（手机 / 分屏窄窗格 / 三栏布局的聊天列） ──

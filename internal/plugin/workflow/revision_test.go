@@ -16,8 +16,8 @@ func TestPromptCondition_InjectsAndMatchesEdgeID(t *testing.T) {
 		{ID: "c", Type: NodeTypeAgent, Name: "发布"},
 	}}
 	g.Edges = []Edge{
-		{ID: "e_mod", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "检查后发现需要修改时走这条"}},
-		{ID: "e_ok", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "检查通过、不需要修改时走这条"}},
+		{ID: "e_mod", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "检查后发现需要修改时走这条"}},
+		{ID: "e_ok", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "检查通过、不需要修改时走这条"}},
 	}
 	g = g.normalized()
 	require.Empty(t, validateGraph(g), "条件提示词非空应通过校验")
@@ -33,13 +33,13 @@ func TestPromptCondition_InjectsAndMatchesEdgeID(t *testing.T) {
 	require.Contains(t, prompt, `"card":"handoff"`)
 
 	// 模型命中 e_mod → 只走 e_mod。
-	taken, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"e_mod"}})
+	taken, gerr := evaluateEdges(idx, "a", edgeSignal{routes: []string{"e_mod"}})
 	require.Nil(t, gerr)
 	require.Len(t, taken, 1)
 	require.Equal(t, "e_mod", taken[0].ID)
 
 	// 都不命中且没有默认边 → 报错里点出带条件提示词的出边。
-	_, gerr = evaluateEdges(idx, "a", edgeSignal{success: true})
+	_, gerr = evaluateEdges(idx, "a", edgeSignal{})
 	require.NotNil(t, gerr)
 	require.Contains(t, gerr.Msg, "e_mod")
 }
@@ -52,20 +52,19 @@ func TestValidateEdge_PromptConditionRequiresText(t *testing.T) {
 	require.Contains(t, issues[0].Message, "条件提示词不能为空")
 }
 
-// 旧的 clarify / confirm 字段已从节点上删除：老图的 graph_json 里还存着它们，
-// 解码时忽略（不要因为多一个键就打不开），保存时自然不再写。
-// allowQuestion 已经重新启用（节点级「允许提问」开关），不再是被忽略的旧键。
-func TestGraphParse_RetiredNodeKeysIgnored(t *testing.T) {
-	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true,"confirm":{"enabled":true}}],"edges":[]}`)
-	g, err := parseGraph(raw)
-	require.NoError(t, err)
-	require.Len(t, g.Nodes, 1)
-	require.Equal(t, "a", g.Nodes[0].ID)
+// 旧的 clarify / confirm 等节点键已整块删掉（不再解码忽略）：库里残留这些键
+// 由启动迁移 MigrateWorkflowGraphCleanup 洗净，严格解码遇到它们必须报错
+// （= 迁移没跑）。
+func TestGraphParse_RetiredNodeKeysRejected(t *testing.T) {
+	raw := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"澄清","x":0,"y":0,"prompt":"先问清楚","clarify":true}],"edges":[]}`)
+	_, err := parseGraph(raw)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown field")
 }
 
 func TestGraphParse_PromptConditionAndNodeOptions(t *testing.T) {
 	// 条件提示词字段与思考深度/模式字段能被严格解析。
-	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan"}],"edges":[{"id":"e1","from":"a","to":"a","when":"success","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
+	raw2 := []byte(`{"version":1,"nodes":[{"id":"a","type":"agent","name":"a","x":0,"y":0,"agentId":"x","model":"m","thinkingEffort":"high","modeId":"plan"}],"edges":[{"id":"e1","from":"a","to":"a","condition":{"type":"prompt","prompt":"条件"},"maxLoops":3}]}`)
 	g2, err := parseGraph(raw2)
 	require.NoError(t, err)
 	require.Equal(t, "high", g2.Nodes[0].ThinkingEffort)
@@ -79,8 +78,8 @@ func TestPauseRun_FromWaitingAndCancel(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 	g := lineGraph("a", "b").normalized()
-	run := &Run{ID: "r_pause", WorkflowID: "wf", WorkflowName: "暂停", Snapshot: g, Status: RunWaitingInput, TotalNodes: 2}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r_pause", WorkflowID: "wf", WorkflowName: "暂停", Snapshot: g, Status: RunPaused, TotalNodes: 2}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 
 	require.NoError(t, PauseRun(run.ID))
@@ -103,7 +102,7 @@ func TestCancelRunsForWorkflow_StopsActiveRuns(t *testing.T) {
 		id     string
 		status RunStatus
 	}{
-		{"r_active", RunWaitingInput},
+		{"r_active", RunPaused},
 		{"r_done", RunSucceeded},
 	} {
 		run := &Run{ID: tc.id, WorkflowID: "wf_del", WorkflowName: "删除", Snapshot: g, Status: tc.status, TotalNodes: 1}
@@ -159,8 +158,8 @@ func TestPauseResume_WaitingStaysWaiting(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 	g := lineGraph("a", "b").normalized()
-	run := &Run{ID: "r_pause_wait", WorkflowID: "wf", WorkflowName: "等待暂停", Snapshot: g, Status: RunWaitingInput, TotalNodes: 2}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r_pause_wait", WorkflowID: "wf", WorkflowName: "等待暂停", Snapshot: g, Status: RunPaused, TotalNodes: 2}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, PauseRun(run.ID))
 	got, err := getRun(run.ID)
@@ -169,22 +168,7 @@ func TestPauseResume_WaitingStaysWaiting(t *testing.T) {
 
 	res, err := ResumeRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, res.Status)
-	got, err = getRun(run.ID)
-	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, got.Status)
-	require.Equal(t, NodeWaitingInput, got.State.NodeStatuses["a"])
-}
-
-// 「无人值守时提问自动跳过」不在判定这一层做：模式决定的是 Interactive
-// （是否把 ask 卡识别成等待）。判定本身只看执行结局——模型提了问就停，
-// 不再有节点级开关。
-func TestNodeAsked_ReadsOutcome(t *testing.T) {
-	n := Node{ID: "c"}
-	out := nodeOutcome{Status: NodeSucceeded, Asked: true}
-	require.True(t, nodeAsked(n, &Run{}, out))
-	require.True(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeWaitingInput}), "已经停在等回答")
-	require.False(t, nodeAsked(n, &Run{}, nodeOutcome{Status: NodeSucceeded}))
+	require.Equal(t, RunRunning, res.Status)
 }
 
 // 流程级「自动同意审批」随快照传给每个节点的执行入口。

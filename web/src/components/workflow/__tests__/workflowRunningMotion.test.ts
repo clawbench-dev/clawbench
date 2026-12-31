@@ -35,7 +35,6 @@ function runWith(status: string) {
         agentId: 'ag',
         status,
         iteration: 0,
-        attempt: 0,
         durationMs: 0,
         output: '',
         error: '',
@@ -61,7 +60,7 @@ describe('workflow run structure row motion', () => {
   })
 
   it('leaves other statuses motion-free', () => {
-    for (const status of ['pending', 'succeeded', 'failed']) {
+    for (const status of ['pending', 'succeeded', 'skipped']) {
       const wrapper = mountStructure(status)
       const row = wrapper.find('.wf-structure-row')
       expect(row.classes(), status).not.toContain('wf-running-surface')
@@ -70,7 +69,7 @@ describe('workflow run structure row motion', () => {
   })
 
   it('breathes the row that is waiting for the user, without the running sheen', () => {
-    for (const status of ['waiting_input']) {
+    for (const status of ['paused']) {
       const wrapper = mountStructure(status)
       const row = wrapper.find('.wf-structure-row')
       expect(row.classes(), status).toContain('wf-waiting-surface')
@@ -91,7 +90,7 @@ describe('workflow canvas node waiting motion', () => {
       },
       global: { stubs: { Handle: true } },
     })
-    for (const status of ['waiting_input']) {
+    for (const status of ['paused']) {
       const node = mountNode(status)
       expect(node.find('.wf-node').classes(), status).toContain('wf-waiting-surface')
       expect(node.find('.wf-node').classes(), status).not.toContain('wf-running-surface')

@@ -44,8 +44,6 @@ type workflowNodeInput struct {
 	ModeID               string  `json:"modeId,omitempty" jsonschema:"agent 节点可选：模式 id（不填用该专家默认）"`
 	AllowQuestion        *bool   `json:"allowQuestion,omitempty" jsonschema:"agent 节点可选：这个步骤允不允许向用户提问（缺省 true）。只在交互式运行下生效；无人值守运行一律不许提问"`
 	ConfirmBeforeHandoff *bool   `json:"confirmBeforeHandoff,omitempty" jsonschema:"agent 节点可选：交接前要不要先问用户（缺省 false）。开着：交互式运行下 AI 写出交接卡后停下来等用户点「提交到下一步」；无人值守运行一律不问"`
-	MaxRetries           int     `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
-	RetryDelaySec        int     `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
 	TimeoutSec           int     `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
 }
 
@@ -54,7 +52,6 @@ type workflowEdgeInput struct {
 	ID        string                  `json:"id" jsonschema:"边 id，图内唯一（如 e1）"`
 	From      string                  `json:"from" jsonschema:"起点节点 id"`
 	To        string                  `json:"to" jsonschema:"终点节点 id"`
-	When      string                  `json:"when,omitempty" jsonschema:"何时走这条边：success（默认）/ failure / always"`
 	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（条件提示词）；不填等于无条件"`
 	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何出边时走这条（同源最多一条）"`
 	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`

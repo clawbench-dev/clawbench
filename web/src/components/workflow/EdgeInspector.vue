@@ -21,23 +21,6 @@
     </div>
 
     <div class="wf-field">
-      <label class="wf-label">{{ t('workflow.edge.when') }}</label>
-      <!-- 设置页那套分段控件（.seg/.seg-btn）：选中实心主题色 + 白字，按文字宽收紧，
-           不被 column 布局拉满整行。 -->
-      <div class="seg wf-seg">
-        <button
-          v-for="opt in whenOptions"
-          :key="opt.value"
-          type="button"
-          class="seg-btn"
-          :class="{ active: (edge.when || 'success') === opt.value }"
-          data-action="workflow-edge-when"
-          @click="setWhen(opt.value as EdgeWhen)"
-        >{{ opt.label }}</button>
-      </div>
-    </div>
-
-    <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
@@ -77,7 +60,7 @@ import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
 import FieldHelp from './FieldHelp.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
-import type { EdgeWhen, WorkflowEdge } from './api'
+import type { WorkflowEdge } from './api'
 import '@/assets/form-controls.css'
 import '@/assets/workflow-inspector.css'
 
@@ -95,18 +78,6 @@ const emit = defineEmits<{ delete: []; change: [] }>()
 const { t } = useI18n()
 
 const edge = computed(() => props.edge)
-
-const whenOptions = computed<Array<{ value: EdgeWhen; label: string }>>(() => [
-  { value: 'success', label: t('workflow.edge.whenSuccess') },
-  { value: 'failure', label: t('workflow.edge.whenFailure') },
-  { value: 'always', label: t('workflow.edge.whenAlways') },
-])
-
-function setWhen(value: EdgeWhen) {
-  if ((props.edge.when || 'success') === value) return
-  props.edge.when = value
-  emit('change')
-}
 
 /** 文本框留空 = 无条件；填了文字 = 条件提示词。 */
 function onConditionPromptInput(v: string) {

@@ -15,7 +15,6 @@
       </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
         <CheckCircle2 v-if="status === 'succeeded'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
-        <XCircle v-else-if="status === 'failed'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
         <CircleMinus v-else-if="status === 'skipped'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
         {{ t(`workflow.status.${runStatusKey(status)}`) }}
       </span>
@@ -46,7 +45,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { Bot, CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
+import { Bot, CheckCircle2, CircleMinus } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
@@ -66,8 +65,8 @@ const { getAgent, getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
 // 状态/错误也挂在 data 上（Vue Flow 只透传 data/type/selected 等固定 props）。
 const status = computed(() => props.runStatus || ((props.data as FlowNodeData & { runStatus?: string })?.runStatus ?? ''))
-/** 「等你回答」：整张节点卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
-const isWaiting = computed(() => status.value === 'waiting_input')
+/** 「已暂停」：整张节点卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+const isWaiting = computed(() => status.value === 'paused')
 const errorMessage = computed(() => props.errorText || ((props.data as FlowNodeData & { errorText?: string })?.errorText ?? ''))
 const hasError = computed(() => !!errorMessage.value)
 function backendOf(id: string) {

@@ -113,12 +113,6 @@
                     :data-tone="runStatusTone(row.status)"
                     :size="12"
                   />
-                  <XCircle
-                    v-else-if="row.status === 'failed'"
-                    class="wf-status-icon"
-                    :data-tone="runStatusTone(row.status)"
-                    :size="12"
-                  />
                   <CircleMinus
                     v-else-if="row.status === 'skipped'"
                     class="wf-status-icon"
@@ -129,17 +123,13 @@
                 </span>
                 <div class="wf-structure-row-actions">
                   <button
-                    v-if="canRetryHandoff(row)"
+                    v-if="row.status === 'paused'"
                     type="button"
-                    class="wf-retry-handoff-btn"
-                    data-action="workflow-retry-handoff"
-                    :title="t('workflow.run.retryHandoff')"
-                    :aria-label="t('workflow.run.retryHandoff')"
-                    @click.stop="retryHandoff(row)"
-                  >
-                    <RefreshCw :size="12" />
-                    <span>{{ t('workflow.run.retryHandoff') }}</span>
-                  </button>
+                    class="wf-go-handle-btn"
+                    data-action="workflow-go-handle"
+                    :title="t('workflow.run.goHandle')"
+                    @click.stop="openNode(row)"
+                  >{{ t('workflow.run.goHandle') }}</button>
                   <button
                     v-if="row.sessionId"
                     type="button"
@@ -158,7 +148,6 @@
                 <div class="wf-structure-row-meta">
                   <span v-if="row.agentId">{{ row.agentId }}</span>
                   <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
-                  <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
                 </div>
                 <div v-if="row.output" class="wf-structure-row-output">
                   <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
@@ -271,8 +260,6 @@ import {
   CircleMinus,
   Eye,
   MessageSquareText,
-  RefreshCw,
-  XCircle,
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
@@ -297,8 +284,6 @@ const emit = defineEmits<{
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 打开这次运行冻结的工作流快照（只读画布页）。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
-  /** 交接卡解析失败后，让引擎复用当前节点会话重新生成交接卡。 */
-  'retry-handoff': [payload: { nodeId: string; execId: string }]
 }>()
 
 const { t } = useI18n()
@@ -313,11 +298,9 @@ interface Row {
   agentId: string
   status: NodeStatus
   iteration: number
-  attempt: number
   durationMs: number
   output: string
   error: string
-  failureKind: string
   sessionId: string
   /** 这个节点在本运行里跑了不止一次：行上带「第 N 轮」帮人认出是第几次。 */
   showRound: boolean
@@ -360,11 +343,9 @@ const rows = computed<Row[]>(() => {
     agentId: n.agentId || graphAgent.get(n.nodeId) || '',
     status: n.status,
     iteration: n.iteration,
-    attempt: n.attempt,
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
     error: n.error || '',
-    failureKind: n.failureKind || '',
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
     link,
@@ -593,38 +574,9 @@ const isInputCollapsed = computed(() => isLongOutput(props.run.input ?? '') && !
 /** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */
 function linkText(link: TimelineLink): string {
   if (link.label) return link.label
-  if (link.kind === 'reject') return t('workflow.run.linkReject')
   if (link.kind === 'loop') return t('workflow.run.linkLoop')
-  if (link.kind === 'rerun') return t('workflow.run.linkRerun', { name: link.nodeName || '' })
-  if (link.kind === 'next') {
-    return link.tone === 'bad'
-      ? t('workflow.run.linkAfterFail')
-      : t('workflow.run.linkNext')
-  }
-  return link.tone === 'bad'
-    ? t('workflow.run.linkFail')
-    : t('workflow.run.linkOk')
-}
-
-/** 这一步是不是「交接卡解析失败」、且整条运行正停在这个失败上：可重新生成交接卡。 */
-function isLatestRowOfNode(row: Row): boolean {
-  const same = rows.value.filter((r) => r.nodeId === row.nodeId)
-  return same.length === 0 || same[same.length - 1].key === row.key
-}
-
-function canRetryHandoff(row: Row): boolean {
-  return (
-    row.status === 'failed' &&
-    row.failureKind === 'handoff_parse' &&
-    props.run.status === 'failed' &&
-    !props.run.unattended &&
-    isLatestRowOfNode(row)
-  )
-}
-
-/** 重新生成交接卡（交给父组件调接口并刷新运行详情）。 */
-function retryHandoff(row: Row) {
-  emit('retry-handoff', { nodeId: row.nodeId, execId: row.execId })
+  if (link.kind === 'next') return t('workflow.run.linkNext')
+  return t('workflow.run.linkOk')
 }
 
 /** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
@@ -633,9 +585,9 @@ function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: n.execId || '' })
 }
 
-/** 「等你回答」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+/** 「已暂停」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
 function isWaiting(status: NodeStatus): boolean {
-  return status === 'waiting_input'
+  return status === 'paused'
 }
 
 // ── 节点产出：Markdown 渲染 + 长文折叠 ──
@@ -668,8 +620,7 @@ const expandedOutputs = ref(new Set<string>())
 
 /** 这一行有没有可折叠的长正文（输出或错误）。短内容不显示底部折叠条。 */
 function isFoldable(row: Row): boolean {
-  // 交接卡解析失败时原始回复里可能带一大段 cb-card 源码：默认折叠，点开再看。
-  if (row.failureKind === 'handoff_parse') return true
+  // 已暂停时行内的 error 就是原因：不折叠（除非过长），别让「为什么暂停」藏起来。
   return isLongOutput(row.output) || isLongOutput(row.error)
 }
 
@@ -807,30 +758,28 @@ function toggleOutput(key: string) {
   border-color: var(--text-muted);
 }
 
-.wf-retry-handoff-btn {
-  height: calc(28 * var(--dp));
-  padding: 0 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-primary);
-  color: var(--accent-color);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
+.wf-go-handle-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  white-space: nowrap;
-  transition: background var(--duration-base), border-color var(--duration-base);
+  padding: 2px 8px;
+  border: 1px solid var(--color-warning, #e08a00);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-warning, #e08a00);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
 }
 
 @media (hover: hover) {
-  .wf-retry-handoff-btn:hover {
+  .wf-go-handle-btn:hover {
     border-color: var(--accent-color);
     background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-primary));
   }
 }
 
-.wf-retry-handoff-btn:focus-visible {
+.wf-go-handle-btn:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: 1px;
 }
@@ -1176,10 +1125,6 @@ function toggleOutput(key: string) {
 
 .wf-structure-row[data-status='skipped'] {
   opacity: 0.65;
-}
-
-.wf-structure-row[data-status='stale'] {
-  opacity: 0.5;
 }
 
 /* 减少动画时的跳转高亮：全局 .line-flash 的 reduced-motion 规则只给

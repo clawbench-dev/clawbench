@@ -38,9 +38,9 @@ func workflowDefinitionText(wf *Workflow) string {
 		for _, e := range wf.Graph.Edges {
 			from := nodeByName(wf.Graph, e.From)
 			to := nodeByName(wf.Graph, e.To)
-			desc := string(e.When)
+			desc := ""
 			if e.Condition.Type == ConditionPrompt && strings.TrimSpace(e.Condition.Prompt) != "" {
-				desc += "，条件：" + strings.TrimSpace(e.Condition.Prompt)
+				desc = "条件：" + strings.TrimSpace(e.Condition.Prompt)
 			}
 			if e.Label != "" {
 				desc += "，名称：" + e.Label

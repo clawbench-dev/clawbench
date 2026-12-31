@@ -42,12 +42,10 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 CREATE TABLE IF NOT EXISTS workflow_run_nodes (
 	id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, node_name TEXT NOT NULL DEFAULT '',
 	node_type TEXT NOT NULL DEFAULT 'agent', agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-	iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, exec_seq INTEGER NOT NULL DEFAULT 0,
+	iteration INTEGER NOT NULL DEFAULT 0, exec_seq INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
 	input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
-	failure_kind TEXT NOT NULL DEFAULT '',
-	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '',
-	origin TEXT NOT NULL DEFAULT ''
+	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT ''
 );
 `
 
@@ -113,12 +111,12 @@ func TestStore_NodeWriteBackFencesStaleExecution(t *testing.T) {
 	require.NoError(t, insertRunNode(row))
 
 	// 正常写回。
-	ok, err := writeBackNode(row.ID, 0, NodeSucceeded, "out", "", "", 11)
+	ok, err := writeBackNode(row.ID, 0, NodeSucceeded, "out", "", 11)
 	require.NoError(t, err)
 	require.True(t, ok)
 
 	// 同一 exec_seq 再写：状态已不是执行中，被条件 UPDATE 拦住。
-	ok, err = writeBackNode(row.ID, 0, NodeFailed, "late", "late", FailureKindBusiness, 12)
+	ok, err = writeBackNode(row.ID, 0, NodePaused, "late", "late", 12)
 	require.NoError(t, err)
 	require.False(t, ok, "已完成节点的晚到结果必须被丢弃")
 
@@ -130,7 +128,7 @@ func TestStore_NodeWriteBackFencesStaleExecution(t *testing.T) {
 	// exec_seq 不匹配（新执行已开）也丢弃。
 	next := &RunNode{RunID: "r1", NodeID: "a", ExecSeq: 1, Status: NodeRunning}
 	require.NoError(t, insertRunNode(next))
-	ok, _ = writeBackNode(row.ID, 0, NodeFailed, "stale", "stale", FailureKindBusiness, 0)
+	ok, _ = writeBackNode(row.ID, 0, NodePaused, "stale", "stale", 0)
 	require.False(t, ok, "旧 exec_seq 的结果必须被丢弃")
 }
 
@@ -158,7 +156,7 @@ func TestStore_SetRunStatusIf(t *testing.T) {
 	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
 	require.NoError(t, insertRun(run))
 
-	ok, err := setRunStatusIf("r1", []RunStatus{RunRunning}, RunWaitingInput, runUpdate{})
+	ok, err := setRunStatusIf("r1", []RunStatus{RunRunning}, RunPaused, runUpdate{})
 	require.NoError(t, err)
 	require.True(t, ok)
 
@@ -167,7 +165,7 @@ func TestStore_SetRunStatusIf(t *testing.T) {
 	require.False(t, ok, "状态机不允许 running→succeeded 越过 waiting")
 
 	got, _ := getRun("r1")
-	require.Equal(t, RunWaitingInput, got.Status)
+	require.Equal(t, RunPaused, got.Status)
 }
 
 func TestStore_ActiveRunForTask(t *testing.T) {
@@ -213,10 +211,14 @@ func (f *fakeExec) run(_ context.Context, st nodeStart) nodeOutcome {
 	}
 	f.mu.Unlock()
 	if !ok {
-		return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
+		res = nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
 	}
 	if res.Output == "" && res.Status == NodeSucceeded {
 		res.Output = "out-" + st.Node.ID
+	}
+	// 成功 = 交出交接卡（新模型）：测试里写「成功」的结局默认带一张卡。
+	if res.Status == NodeSucceeded && res.Handoff == nil {
+		res.Handoff = &handoffInfo{Content: res.Output}
 	}
 	return res
 }
@@ -300,11 +302,11 @@ func TestEngine_LinearRunSucceeds(t *testing.T) {
 func TestEngine_BranchSkipsOtherPath(t *testing.T) {
 	useFixtureDB(t)
 
-	// a 成功；两条出边：ok（when=success）→ b；fail（when=failure）→ c。
+	// a 成功；两条出边：ok（无条件）→ b；cond（条件提示词，这轮没命中）→ c。
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
-		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
-		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+		{ID: "ok", From: "a", To: "b"},
+		{ID: "cond", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "要走 c 时"}},
 	}
 	g = g.normalized()
 	run := &Run{ID: "r2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
@@ -320,39 +322,48 @@ func TestEngine_BranchSkipsOtherPath(t *testing.T) {
 	require.Equal(t, 3, run.DoneNodes, "跳过也计入分子")
 }
 
-func TestEngine_NoMatchingEdgeFailsWhenNoFailureBranch(t *testing.T) {
+// 没交出交接卡（没写卡 / 卡坏 / 走向没命中）：节点落 paused 写原因，下游不启动、
+// 也不被判跳过（paused 的上游不算结束），运行落 paused（等你处理）。
+func TestEngine_NoHandoffPausesRunAndKeepsDownstream(t *testing.T) {
 	useFixtureDB(t)
 
-	// a 失败，唯一出边是 success 边 ⇒ 没有可走的失败分支：运行失败。
 	run := &Run{ID: "r3", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning, TotalNodes: 2}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeFailed, Error: "boom"}}}
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodePaused, Error: "boom"}}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "没有可走的失败分支")
-	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"], "失败节点保持 failed")
-	require.Contains(t, nodeError(t, "a"), "没有命中")
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
+	require.Equal(t, "boom", res.errMsg)
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
+	require.Equal(t, NodePending, run.State.NodeStatuses["b"], "paused 的上游不算结束，下游不能跳过")
+	require.Equal(t, []string{"a"}, exec.called())
+	require.Equal(t, "boom", nodeError(t, "a"))
 }
 
-func TestEngine_FailureBranchTaken(t *testing.T) {
+// 条件边的走向一条都没命中（又没有默认边）：节点落 paused 写「交出的走向没有
+// 命中任何连线」，下游不启动。
+func TestEngine_NoEdgeHitPausesWithReason(t *testing.T) {
 	useFixtureDB(t)
 
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
-		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
-		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "走 b 时"}},
+		{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "走 c 时"}},
 	}
 	g = g.normalized()
 	run := &Run{ID: "r4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeFailed, Error: "boom"}}}
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunSucceeded, res.status, "失败分支跑完，整体算成功")
-	require.Equal(t, []string{"a", "c"}, exec.called())
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
+	require.Equal(t, reasonNoEdge, nodeError(t, "a"))
+	require.Equal(t, []string{"a"}, exec.called())
 }
 
 func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
@@ -368,7 +379,7 @@ func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
+	require.Equal(t, RunPaused, res.status)
 	require.Contains(t, res.errMsg, "循环上限")
 	// a, b, a, b … 直到超限。
 	require.GreaterOrEqual(t, len(exec.called()), 4)
@@ -396,7 +407,7 @@ func TestEngine_BackEdgeMaxLoopsAppliesToClosingEdgeOnly(t *testing.T) {
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
+	require.Equal(t, RunPaused, res.status)
 	require.Contains(t, res.errMsg, "eca", "超限的是收口边 eca（MaxLoops=10），不是前进边")
 	require.NotContains(t, res.errMsg, "eab")
 	// 收口边被走了 11 次才撞上 MaxLoops=10（第 11 次超过上限）。
@@ -431,13 +442,13 @@ func TestEngine_WaitingInputStopsWithoutAdvancing(t *testing.T) {
 
 	run := &Run{ID: "r7", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning, TotalNodes: 2}
 	require.NoError(t, insertRun(run))
-	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeWaitingInput}}}
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodePaused}}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingInput, res.status)
+	require.Equal(t, RunPaused, res.status)
 	require.Equal(t, []string{"a"}, exec.called(), "停在提问上时不推进下游")
-	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
 }
 
 func TestEngine_CancelStopsScheduling(t *testing.T) {
@@ -458,11 +469,11 @@ func TestEngine_CancelStopsScheduling(t *testing.T) {
 func TestEngine_SkipPropagatesDownstream(t *testing.T) {
 	useFixtureDB(t)
 
-	// a 成功但只走了 ok→b；c 只能从 fail→c 来 ⇒ c 跳过；c→d ⇒ d 也跳过。
+	// a 成功但只走了 ok→b；c 只能从 cond（条件提示词，没命中）→c 来 ⇒ c 跳过；c→d ⇒ d 也跳过。
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 	g.Edges = []Edge{
-		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
-		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+		{ID: "ok", From: "a", To: "b"},
+		{ID: "cond", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "要走 c 时"}},
 		edge("e3", "c", "d"),
 	}
 	g = g.normalized()
@@ -493,10 +504,10 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 		edge("e1", "s", "draft"),
 		edge("e2", "draft", "review"),
 		{
-			ID: "e_rewrite", From: "review", To: "draft", When: WhenSuccess,
+			ID: "e_rewrite", From: "review", To: "draft",
 			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3,
 		},
-		{ID: "e_pass", From: "review", To: "final", When: WhenSuccess, Default: true, MaxLoops: 3},
+		{ID: "e_pass", From: "review", To: "final", Default: true, MaxLoops: 3},
 	}
 	g = g.normalized()
 	run := &Run{ID: "r_reenter", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
@@ -506,8 +517,8 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 		results: map[string]nodeOutcome{},
 		seq: map[string][]nodeOutcome{
 			"review": {
-				{Status: NodeSucceeded, Output: "需要改进", Routes: []string{"e_rewrite"}},
-				{Status: NodeSucceeded, Output: "通过"},
+				{Status: NodeSucceeded, Output: "需要改进", Routes: []string{"e_rewrite"}, Handoff: &handoffInfo{Content: "需要改进", Routes: []string{"e_rewrite"}}},
+				{Status: NodeSucceeded, Output: "通过", Handoff: &handoffInfo{Content: "通过"}},
 			},
 		},
 	}
@@ -670,7 +681,11 @@ func indexFrom(s, sub string, from int) int {
 // nodeError 取某节点最新记录的 error 列（断言「没有命中出边」这类细节）。
 func nodeError(t *testing.T, nodeID string) string {
 	t.Helper()
-	n, err := latestRunNode("r3", nodeID, 0)
+	var runID string
+	require.NoError(t, readDB().QueryRow(
+		`SELECT run_id FROM workflow_run_nodes WHERE node_id = ? ORDER BY rowid DESC LIMIT 1`, nodeID,
+	).Scan(&runID))
+	n, err := latestRunNode(runID, nodeID, 0)
 	require.NoError(t, err)
 	require.NotNil(t, n)
 	return n.Error
@@ -716,4 +731,29 @@ func TestBuildPrompt_NowRoundTriggerWired(t *testing.T) {
 	require.Contains(t, prompt, "定时触发")
 	require.Contains(t, prompt, "2026-12-20 10:30")
 	require.Contains(t, prompt, "/tmp/proj")
+}
+
+// 节点一开始执行就要把 running 写进账本（state_json）并广播：只插节点行不够，
+// 前端阶段条 / 画布节点读的是 nodeStatuses，不落库的话这一步一直显示成灰色的
+// pending 圆点，看起来「正在跑的那个节点没有任何呼吸」。
+func TestLaunch_PersistsRunningStatusBeforeExecuting(t *testing.T) {
+	useFixtureDB(t)
+	quietStreams(t)
+
+	g := lineGraph("a").normalized()
+	run := &Run{ID: "r_launch_persist", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	run.State.ensure()
+	e := newEngine(run, "/tmp/proj", "sess")
+	e.execute = func(_ context.Context, _ nodeStart) nodeOutcome {
+		return nodeOutcome{Status: NodeSucceeded, Output: "out-a"}
+	}
+
+	e.launch(context.Background(), run, &run.State, "a")
+	got, err := getRun(run.ID)
+	require.NoError(t, err)
+	require.Equal(t, NodeRunning, got.State.NodeStatuses["a"], "节点刚开始跑，账本里就得是 running")
+	require.Equal(t, "a", got.CurrentNode, "当前节点名也要跟着落库")
+	// 收掉执行协程塞回的结果，别让它挂在 channel 上。
+	<-e.jobs
 }

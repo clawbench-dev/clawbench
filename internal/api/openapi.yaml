@@ -4077,6 +4077,13 @@ paths:
             删除专家会把它的会话交给默认专家（不再让会话悬空），本字段记录被删除者的
             名字，供客户端渲染「由 X 接管」徽标；服务端也据它判断下一轮能否 resume 原生的
             外部会话。
+
+            工作流运行会话（`sessionType` 为 `workflow` / `workflow_cron`）还带
+            `workflowRun`：`{id, workflowId, status, round, nodes?}`，其中 `nodes` 只列
+            正在执行 / 已暂停（`running` / `paused`）的节点
+            `{id, nodeId, nodeName, status, agentId, sessionId?}`，供会话列表行渲染运行态与
+            节点子行。本项目列表与全局列表（`GET /api/ai/sessions/global`）都带该字段，
+            两个列表读同一份数据；非工作流会话省略该键。
     post:
       tags: [Sessions]
       summary: 新建会话
@@ -16399,7 +16406,7 @@ paths:
   /api/workflow-runs/{id}/resume:
     post:
       tags: [Workflows]
-      summary: 中断后继续
+      summary: 暂停后继续
       operationId: workflowRunsResume
       responses:
         "200":
@@ -16457,15 +16464,14 @@ paths:
       responses:
         "200":
           description: 已回答
-  /api/workflow-runs/{id}/nodes/{nodeId}/handoff-retry:
+  /api/workflow-runs/{id}/nodes/{nodeId}/stop:
     post:
       tags: [Workflows]
-      summary: 交接卡解析失败后重新生成交接卡
+      summary: 单节点暂停（节点视图的终止按钮）
       description: >-
-        仅交互式运行因交接卡解析失败而失败时可用。复用当前节点会话发一条短提示，
-        只要求模型基于已有结果补交合法交接卡，不重跑任务；成功则继续往下走，
-        仍失败则保持失败并更新原因。
-      operationId: workflowRunsRetryHandoff
+        中断这条节点会话当前那一轮，引擎把这次收尾记成「已暂停 · 已暂停（你点的）」；
+        别的节点 / 分支不受影响。运行状态与节点状态都是 paused，可再「继续」。
+      operationId: workflowRunsStopNode
       requestBody:
         required: false
         content:
@@ -16475,12 +16481,58 @@ paths:
               properties:
                 execId:
                   type: string
-                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次失败执行；不给回落该节点最新一次执行
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次执行；不给回落该节点最新一次执行
       responses:
         "200":
-          description: 已重新开始生成交接卡
+          description: 已暂停
         "409":
-          description: 运行状态或节点状态不允许重试
+          description: 这一步不在执行中
+  /api/workflow-runs/{id}/nodes/{nodeId}/resume:
+    post:
+      tags: [Workflows]
+      summary: 单节点继续（暂停后接着跑）
+      description: >-
+        按该节点暂停的原因选续跑短提示词（被打断：用户叫停 / 超时 / 进程退出 / 服务重启）
+        或催卡提示（没写卡 / 卡写坏 / 走向没命中 / 等你回答 / 等你确认），跑在原会话上。
+      operationId: workflowRunsResumeNode
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）
+      responses:
+        "200":
+          description: 已继续
+        "409":
+          description: 运行还在跑 / 这一步不在暂停状态
+  /api/workflow-runs/{id}/nodes/{nodeId}/handoff:
+    post:
+      tags: [Workflows]
+      summary: 启动交接（催模型写交接卡跑一轮）
+      description: >-
+        在暂停的节点会话里发一句催卡提示跑一轮：出卡就走提交路径（节点成功、按走向往下走）；
+        没出卡留在已暂停并写原因（还没写出交接卡 / 交接卡格式不对：…），可以再点。
+      operationId: workflowRunsStartHandoff
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）
+      responses:
+        "200":
+          description: 已跑完一轮
+        "409":
+          description: 运行已结束 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
     post:
       tags: [Workflows]

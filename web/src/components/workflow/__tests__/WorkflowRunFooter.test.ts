@@ -122,7 +122,7 @@ describe('WorkflowRunFooter (command bar)', () => {
   // 底栏只放命令：查看快照在时间轴顶部、交互式/无人值守在状态条、待开始的
   // 输入在时间轴顶部卡片，都不在这里。
   it('only carries run commands — snapshot / mode / start live elsewhere', () => {
-    for (const status of ['pending', 'running', 'waiting_input', 'paused', 'interrupted', 'succeeded', 'failed', 'cancelled']) {
+    for (const status of ['pending', 'running', 'paused', 'succeeded', 'cancelled']) {
       const src = mountFooter({ run: { ...runningRun, status } })
       expect(src.find('[data-action="workflow-view-snapshot"]').exists(), status).toBe(false)
       expect(src.find('[data-action="workflow-unattended"]').exists(), status).toBe(false)
@@ -141,7 +141,7 @@ describe('WorkflowRunFooter (command bar)', () => {
   })
 
   it('keeps only the session-list entry once the run is terminal (no commands left)', () => {
-    for (const status of ['succeeded', 'failed', 'cancelled']) {
+    for (const status of ['succeeded', 'cancelled']) {
       const wrapper = mountFooter({ run: { ...runningRun, status } })
       expect(wrapper.find('[data-role="workflow-run-footer"]').exists(), status).toBe(true)
       expect(wrapper.find('[data-action="session"]').exists(), status).toBe(true)

@@ -179,14 +179,6 @@
           <label class="wf-label">{{ t('workflow.node.timeoutSec') }}</label>
           <input v-model.number="node.timeoutSec" type="number" class="form-input wf-input" min="60" max="7200" :disabled="readonly" />
         </div>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.maxRetries') }}</label>
-          <input v-model.number="node.maxRetries" type="number" class="form-input wf-input" min="0" max="5" :disabled="readonly" />
-        </div>
-        <div class="wf-field">
-          <label class="wf-label">{{ t('workflow.node.retryDelaySec') }}</label>
-          <input v-model.number="node.retryDelaySec" type="number" class="form-input wf-input" min="0" max="60" :disabled="readonly" />
-        </div>
       </div>
     </template>
 

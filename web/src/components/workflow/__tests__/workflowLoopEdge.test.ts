@@ -304,7 +304,7 @@ describe('canvas wiring for loop edges', () => {
     // 回边不再用橙色：同一条颜色（未走时灰、走过/选中主题色），靠虚线 + 绕行辨认。
     expect(edgeSfc).not.toContain('--color-orange')
     expect(edgeSfc).not.toMatch(/'is-loop'/)
-    expect(edgeSfc).toMatch(/props\.data\?\.when === 'failure' \|\| isBackEdge\.value \? '5 4' : undefined/)
+    expect(edgeSfc).toMatch(/strokeDasharray: isBackEdge\.value \? '5 4' : undefined/)
     expect(edgeSfc).toContain('const labelX = computed(() => pathInfo.value.labelX)')
   })
 

@@ -99,12 +99,12 @@ func TestNotify_UpdateRunBroadcasts(t *testing.T) {
 
 	// 条件状态迁移：真的更新了一行才广播。
 	*frames = nil
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunFailed, runUpdate{})
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunPaused, runUpdate{})
 	require.NoError(t, err)
 	require.False(t, ok, "状态不匹配时不该更新")
 	require.Empty(t, *frames)
 
-	ok, err = setRunStatusIf(run.ID, []RunStatus{RunSucceeded}, RunFailed, runUpdate{})
+	ok, err = setRunStatusIf(run.ID, []RunStatus{RunSucceeded}, RunPaused, runUpdate{})
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
@@ -120,14 +120,14 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	require.NoError(t, insertRunNode(row))
 
 	*frames = nil
-	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", "", 1)
+	ok, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, "out", "", 1)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 
 	// 写回被条件拦住（旧执行晚到）时不广播。
 	*frames = nil
-	ok, err = writeBackNode(row.ID, row.ExecSeq, NodeFailed, "", "late", FailureKindBusiness, 2)
+	ok, err = writeBackNode(row.ID, row.ExecSeq, NodePaused, "", "late", 2)
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.Empty(t, *frames)
@@ -137,8 +137,8 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	require.NoError(t, setRunNodeSession(row.ID, row.ExecSeq, "ns1", 0))
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 
-	// 续跑：把记录改回 waiting_input 后 resumeRunNode 才算改了一行。
-	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'waiting_input' WHERE id = ?`, row.ID)
+	// 续跑：把记录改回 paused 后 resumeRunNode 才算改了一行。
+	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'paused' WHERE id = ?`, row.ID)
 	require.NoError(t, err)
 	*frames = nil
 	ok, err = resumeRunNode(row.ID, row.ExecSeq)
@@ -152,8 +152,8 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 
 	*frames = nil
-	// 已不是 running / waiting_input：markRunningNodesFailed 改 0 行，不广播。
-	markRunningNodesFailed(run.ID, "已取消")
+	// 已不是 running / paused：markRunningNodesPaused 改 0 行，不广播。
+	markRunningNodesPaused(run.ID, "已取消")
 	require.Empty(t, *frames)
 
 	*frames = nil
@@ -164,6 +164,6 @@ func TestNotify_NodeStatusWritesBroadcast(t *testing.T) {
 	_, err = writeExec(`UPDATE workflow_run_nodes SET status = 'running' WHERE id = ?`, row.ID)
 	require.NoError(t, err)
 	*frames = nil
-	markRunningNodesFailed(run.ID, "已取消")
+	markRunningNodesPaused(run.ID, "已取消")
 	require.Equal(t, []string{run.ID}, runIDsOf(*frames))
 }
