@@ -1665,21 +1665,25 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 	// Latest run per session: ORDER BY started_at ASC, so the last row seen
 	// for a session wins. A session normally has exactly one run.
 	rows, err := store.ReadDB().Query(
-		"SELECT id, session_id, workflow_id, status, round FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
+		"SELECT id, session_id, workflow_id, status, round, state_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
 		args...,
 	)
 	if err != nil {
 		return out
 	}
 	runIDs := make([]string, 0, len(sessionIDs))
+	ledgers := map[string]map[string]string{}
 	for rows.Next() {
-		var id, sid, wfID, status string
+		var id, sid, wfID, status, stateJSON string
 		var round int
-		if err := rows.Scan(&id, &sid, &wfID, &status, &round); err != nil {
+		if err := rows.Scan(&id, &sid, &wfID, &status, &round, &stateJSON); err != nil {
 			continue
 		}
 		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Round: round}
 		runIDs = append(runIDs, id)
+		if m := workflowLedgerNodeStatuses(stateJSON); m != nil {
+			ledgers[id] = m
+		}
 	}
 	_ = rows.Err()
 	rows.Close()
@@ -1710,15 +1714,43 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 		if err := nodeRows.Scan(&n.ID, &runID, &n.NodeID, &n.NodeName, &n.Status, &n.AgentID, &n.Error, &n.SessionID); err != nil {
 			continue
 		}
-		if b := byRunID[runID]; b != nil {
-			b.Nodes = append(b.Nodes, n)
-			if n.Status == "paused" {
-				b.PausedCount++
+		b := byRunID[runID]
+		if b == nil {
+			continue
+		}
+		// 节点行是历史（同一步每次执行一行）：同一步被后续轮次跑成功后，早先那条
+		// paused 的记录还留着。以账本 nodeStatuses 为准，只有账本说这一步现在停在
+		// paused 才算「等你处理」（老数据没账本时退回看行自己的状态）。
+		if ledger := ledgers[runID]; ledger != nil {
+			if st, has := ledger[n.NodeID]; has && st != "paused" {
+				continue
 			}
+		}
+		b.Nodes = append(b.Nodes, n)
+		if n.Status == "paused" {
+			b.PausedCount++
 		}
 	}
 	_ = nodeRows.Err()
 	return out
+}
+
+// workflowLedgerNodeStatuses 解析运行账本 state_json 里的 nodeStatuses
+// （节点 id → 状态）。解析不了 / 没有这个键返回 nil。
+//
+// 账本才是「每个节点现在什么状态」的权威：workflow_run_nodes 是历史记录，
+// 同一步每次执行一行，早先那条 paused 的行不会因为后续轮次成功而改掉。
+func workflowLedgerNodeStatuses(stateJSON string) map[string]string {
+	if strings.TrimSpace(stateJSON) == "" {
+		return nil
+	}
+	var state struct {
+		NodeStatuses map[string]string `json:"nodeStatuses"`
+	}
+	if err := json.Unmarshal([]byte(stateJSON), &state); err != nil || state.NodeStatuses == nil {
+		return nil
+	}
+	return state.NodeStatuses
 }
 
 // FilterSessionsByTag narrows an in-memory session slice to those carrying a

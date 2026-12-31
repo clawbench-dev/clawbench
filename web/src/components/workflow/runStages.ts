@@ -119,6 +119,21 @@ export function latestExecOf(run: WorkflowRun | null | undefined, nodeId: string
   return latest
 }
 
+/**
+ * 某一步现在是不是停在「已暂停、等你处理」上——**以账本 `nodeStatuses` 为准**。
+ *
+ * 引擎推进状态改的是账本；`run.nodes` 是执行记录的历史（同一步的每次执行一行）。
+ * 同一步被后续轮次跑成功后，早先那条 `paused` 的执行记录还留在 `nodes` 里，
+ * 只看记录会把历史当成「现在在等你」（状态条写「等你处理：X：…」、给出
+ * 「去处理」「现在交接」，点了又被后端以「这一步不在暂停状态」拒绝）。
+ * 没有账本（老数据）时才退回看执行记录自己的状态。
+ */
+export function isWaitingNode(run: WorkflowRun | null | undefined, nodeId: string): boolean {
+  const ledger = run?.nodeStatuses
+  if (ledger && Object.prototype.hasOwnProperty.call(ledger, nodeId)) return ledger[nodeId] === 'paused'
+  return (run?.nodes ?? []).some((n) => n.nodeId === nodeId && n.status === 'paused')
+}
+
 /** 把一次运行拆成「阶段列 + 相邻列之间的连线 + 回边」。 */
 export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
   const graphNodes = run?.graph?.nodes ?? []

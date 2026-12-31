@@ -462,4 +462,35 @@ describe('RunStructure paused row', () => {
     run.nodes[0].error = 'handoff_parse:bad_attribute'
     expect(mount(RunStructure, { props: { run } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
   })
+
+  // 同一步的历史 paused 行（后来跑成功了）不能挂「去处理」、也不能呼吸闪烁：
+  // 只有账本 nodeStatuses 说它还在 paused 的那一次最新执行才算「现在停在这」。
+  it('does not offer "go handle" on a stale paused row the ledger moved past', () => {
+    const run = runWith('succeeded') as any
+    run.nodeStatuses = { a: 'succeeded' }
+    run.nodes = [
+      { ...run.nodes[0], id: 'exec-0', iteration: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
+      { ...run.nodes[0], id: 'exec-1', iteration: 1, status: 'succeeded', error: '' },
+    ]
+    const wrapper = mount(RunStructure, { props: { run } })
+    expect(wrapper.find('[data-action="workflow-go-handle"]').exists()).toBe(false)
+    expect(wrapper.find('.wf-waiting-surface').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // 账本说在 paused：只有它最新那次执行挂「去处理」，历史行不挂。
+  it('marks only the latest execution of a waiting node as waiting', () => {
+    const run = runWith('paused') as any
+    run.nodeStatuses = { a: 'paused' }
+    run.nodes = [
+      { ...run.nodes[0], id: 'exec-0', iteration: 0, status: 'succeeded', error: '' },
+      { ...run.nodes[0], id: 'exec-1', iteration: 1, status: 'paused', error: 'no_handoff' },
+    ]
+    const wrapper = mount(RunStructure, { props: { run } })
+    const btns = wrapper.findAll('[data-action="workflow-go-handle"]')
+    expect(btns).toHaveLength(1)
+    expect(wrapper.find('.wf-structure-row[data-exec-id="exec-1"]').classes()).toContain('wf-waiting-surface')
+    expect(wrapper.find('.wf-structure-row[data-exec-id="exec-0"]').classes()).not.toContain('wf-waiting-surface')
+    wrapper.unmount()
+  })
 })

@@ -94,7 +94,7 @@
             </div>
             <div
               class="wf-structure-row"
-              :class="{ 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
+              :class="{ 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row) }"
               :data-status="row.status"
               :data-node-id="row.nodeId"
               :data-exec-id="row.execId"
@@ -123,7 +123,7 @@
                 </span>
                 <div class="wf-structure-row-actions">
                   <button
-                    v-if="row.status === 'paused'"
+                    v-if="row.waiting"
                     type="button"
                     class="wf-go-handle-btn"
                     data-action="workflow-go-handle"
@@ -269,10 +269,12 @@ import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
 import { flashElement } from '@/utils/domFlash'
 import { SCROLL_STOP_MS } from '@/utils/scrollState'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
+import { isWaitingNode } from './runStages'
 import {
   runStatusKey,
   runStatusTone,
   type NodeStatus,
+  type RunNode,
   type WorkflowRun,
 } from './api'
 
@@ -298,6 +300,8 @@ interface Row {
   name: string
   agentId: string
   status: NodeStatus
+  /** 这一步现在是不是停在「等你处理」（账本 nodeStatuses 说它是 paused）。 */
+  waiting: boolean
   iteration: number
   durationMs: number
   output: string
@@ -336,6 +340,20 @@ const rows = computed<Row[]>(() => {
   const graphName = new Map(graphNodes.map((gn) => [gn.id, gn.name || gn.id]))
   const graphAgent = new Map(graphNodes.map((gn) => [gn.id, gn.agentId || '']))
 
+  // 账本说在等你处理的那一步，只有它**最新**的那次执行才算「现在停在这」；
+  // 它早先的执行行（同一步复用会话时的上一轮）是历史，不能也挂「去处理」。
+  const latestExecOfNode = new Map<string, RunNode>()
+  for (const n of props.run.nodes ?? []) {
+    const prev = latestExecOfNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      latestExecOfNode.set(n.nodeId, n)
+    }
+  }
+  const waitingExec = new Set<string>()
+  for (const [nodeId, exec] of latestExecOfNode) {
+    if (isWaitingNode(props.run, nodeId)) waitingExec.add(exec.id)
+  }
+
   return buildRunTimeline(props.run).map(({ exec: n, link }, i, all) => ({
     key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
     nodeId: n.nodeId,
@@ -343,6 +361,7 @@ const rows = computed<Row[]>(() => {
     name: n.nodeName || graphName.get(n.nodeId) || n.nodeId,
     agentId: n.agentId || graphAgent.get(n.nodeId) || '',
     status: n.status,
+    waiting: waitingExec.has(n.id),
     iteration: n.iteration,
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
@@ -587,8 +606,8 @@ function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?
 }
 
 /** 「已暂停」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
-function isWaiting(status: NodeStatus): boolean {
-  return status === 'paused'
+function isWaiting(row: Row): boolean {
+  return row.waiting
 }
 
 // ── 节点产出：Markdown 渲染 + 长文折叠 ──

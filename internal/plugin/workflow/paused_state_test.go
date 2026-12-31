@@ -435,9 +435,22 @@ func TestService_StartHandoff(t *testing.T) {
 	require.NoError(t, writeExecNodeStatus(run2.ID, "a", NodeSucceeded))
 	require.Error(t, StartHandoff(run2.ID, "a", ""))
 
+	// 历史行还是 paused、账本说这一步已经 succeeded（同一步被后续轮次跑成功）：
+	// 也要拒绝——否则会白跑一轮催卡、还被 SubmitHandoff 拒掉。
+	require.NoError(t, writeExecNodeStatus(run2.ID, "a", NodePaused))
+	st := run.State
+	st.NodeStatuses["a"] = NodeSucceeded
+	require.NoError(t, updateRun(run2.ID, runUpdate{State: &st}))
+	require.Error(t, StartHandoff(run2.ID, "a", ""), "账本说不在暂停状态就拒绝")
+	row, err = latestRunNode(run2.ID, "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodePaused, row.Status, "拒绝时不动节点记录")
+	require.Equal(t, reasonNoHandoff, row.Error, "拒绝时不能冲掉原暂停原因")
+
 	// 运行还在跑（并行别的分支）：与 ResumeNode 一样 409 拦掉，不能冲掉暂停原因。
+	st.NodeStatuses["a"] = NodePaused
 	running := RunRunning
-	require.NoError(t, updateRun(run2.ID, runUpdate{State: &run.State, Status: &running}))
+	require.NoError(t, updateRun(run2.ID, runUpdate{State: &st, Status: &running}))
 	require.NoError(t, writeExecNodeStatus(run2.ID, "a", NodePaused))
 	err = StartHandoff(run2.ID, "a", "")
 	var ge *GraphError

@@ -193,7 +193,14 @@ const viewedExec = computed(() => {
 })
 
 const viewedStatus = computed<NodeStatus>(() => {
-  return viewedExec.value?.status ?? props.run.nodeStatuses?.[props.viewed.nodeId] ?? 'pending'
+  // 账本 nodeStatuses 才是「这一步现在什么状态」的权威（见 runStages.isWaitingNode）。
+  // 同一步被后续轮次跑成功后，早先那条 paused 的执行记录还在 nodes 里——只看
+  // 记录会让历史轮次显示成「已暂停」并给出「现在交接」（点了必被后端拒绝）。
+  const ledger = props.run.nodeStatuses
+  if (ledger && Object.prototype.hasOwnProperty.call(ledger, props.viewed.nodeId)) {
+    return ledger[props.viewed.nodeId]
+  }
+  return viewedExec.value?.status ?? 'pending'
 })
 
 /** 引擎现在停在哪一步（运行中 / 等你回答）。 */

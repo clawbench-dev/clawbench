@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunStages, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
+import { buildRunStages, isWaitingNode, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
 import type { NodeStatus, RunNode, WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 
 function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
@@ -193,6 +193,31 @@ describe('latestExecOf', () => {
     })
     expect(latestExecOf(r, 'a')?.execSeq).toBe(1)
     expect(latestExecOf(r, 'missing')).toBeUndefined()
+  })
+})
+
+// 账本 nodeStatuses 才是「这一步现在是不是停在等你处理」的权威：同一步被后续
+// 轮次跑成功后，早先那条 paused 的执行记录还在 nodes 里（历史行）。只看记录
+// 会把历史当现状——界面写「等你处理：X：…」并给「现在交接」，点了必被后端拒。
+describe('isWaitingNode', () => {
+  it('follows the ledger, not a stale paused execution row', () => {
+    const r = run({
+      nodeStatuses: { a: 'succeeded', b: 'paused' },
+      nodes: [
+        exec({ nodeId: 'a', iteration: 0, status: 'paused' }), // 历史行：后来跑成功了
+        exec({ nodeId: 'b', iteration: 0, status: 'paused' }),
+      ],
+    })
+    expect(isWaitingNode(r, 'a')).toBe(false)
+    expect(isWaitingNode(r, 'b')).toBe(true)
+  })
+
+  it('falls back to the execution rows when there is no ledger (old data)', () => {
+    const r = run({
+      nodes: [exec({ nodeId: 'a', status: 'paused' }), exec({ nodeId: 'b', status: 'succeeded' })],
+    })
+    expect(isWaitingNode(r, 'a')).toBe(true)
+    expect(isWaitingNode(r, 'b')).toBe(false)
   })
 })
 

@@ -1313,6 +1313,12 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	if row.Status != NodePaused {
 		return errRunError("这一步不在暂停状态，不能启动交接", nodeID)
 	}
+	// 账本（state_json.nodeStatuses）才是「这一步现在停没停」的权威：同一步被后续
+	// 轮次跑成功后，早先那条 paused 的执行记录还留在表里（历史行）。只按记录行判
+	// 会放行一次注定被 SubmitHandoff 拒绝的催卡轮（白跑一轮、还冲掉原暂停原因）。
+	if run.State.NodeStatuses[nodeID] != NodePaused {
+		return errRunError("这一步不在暂停状态，不能启动交接", nodeID)
+	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {
 		return errRunError("专家不存在："+row.AgentID, nodeID)
@@ -1384,10 +1390,13 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 		case h != nil:
 			// 出卡了：走与「提交到下一步」同一条路（节点成功、判出边、往下走）。
 			if reason := SubmitHandoff(nodeSess, h.CardID); reason != "" {
-				failReason = reason
-			} else {
+				// 提交被拒（运行状态已经变了等）：这不是这一轮的暂停原因，不能写进
+				// error 列——那会把原来那句暂停原因冲掉，界面就把它当成「为什么
+				// 暂停」显示。只留一句系统说明，原暂停原因保持不动。
+				emitSystem(runProjectPath(run), run.SessionID, "没能提交交接卡："+reason)
 				return nil
 			}
+			return nil
 		case pf != nil:
 			failReason = handoffParseReason(pf.Code)
 		default:

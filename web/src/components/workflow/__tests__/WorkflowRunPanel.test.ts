@@ -328,4 +328,26 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  // 同一步的历史 paused 行不能当成「现在在等你」：账本说这一步已经 succeeded，
+  // 就不该在状态条写「等你处理：X：…」（那句原因可能还是上次被拒留下的）。
+  it('ignores a paused execution row that the ledger already moved past', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 0,
+      totalNodes: 2, doneNodes: 1, skippedNodes: 0, round: 0,
+      nodeStatuses: { n1: 'succeeded', n2: 'pending' },
+      nodes: [
+        { id: 'exec-0', nodeId: 'n1', nodeName: '实施', iteration: 0, execSeq: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
+        { id: 'exec-1', nodeId: 'n1', nodeName: '实施', iteration: 1, execSeq: 0, status: 'succeeded', error: '' },
+      ],
+    })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const hint = wrapper.find('[data-role="workflow-run-hint"]')
+    expect(hint.text()).not.toContain('等你处理')
+    expect(wrapper.vm.waitingAnswerTarget()).toBeNull()
+    wrapper.unmount()
+  })
 })

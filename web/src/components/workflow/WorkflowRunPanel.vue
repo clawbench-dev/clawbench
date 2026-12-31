@@ -122,12 +122,14 @@ import WorkflowModeChip from './WorkflowModeChip.vue'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
+import { isWaitingNode } from './runStages'
 import {
   computeProgress,
   getRunBySession,
   runStatusKey,
   runStatusTone,
   setRunUnattended,
+  type RunNode,
   type WorkflowRun,
 } from './api'
 
@@ -284,7 +286,7 @@ const waitingHint = computed(() => {
   const r = run.value
   if (!r) return ''
   if (r.status === 'paused') {
-    const paused = (r.nodes ?? []).filter((n) => n.status === 'paused')
+    const paused = waitingNodes(r)
     if (paused.length > 0) {
       const parts = paused.map((n) => {
         const name = n.nodeName || n.nodeId
@@ -300,7 +302,7 @@ const waitingHint = computed(() => {
   }
   if (r.status === 'pending') return t('workflow.run.pendingHint')
   if ((r.pausedCount ?? 0) > 0) {
-    const paused = (r.nodes ?? []).filter((n) => n.status === 'paused')
+    const paused = waitingNodes(r)
     if (paused.length > 0) {
       const parts = paused.map((n) => {
         const name = n.nodeName || n.nodeId
@@ -312,6 +314,25 @@ const waitingHint = computed(() => {
   }
   return ''
 })
+
+/**
+ * 现在真的停在「等你处理」的那些执行行。
+ *
+ * 以账本 `nodeStatuses` 为准（见 runStages.isWaitingNode）：同一步被后续轮次跑
+ * 成功后，早先那条 paused 的执行记录还留在 nodes 里，只看记录会把历史当现状。
+ */
+function waitingNodes(r: WorkflowRun): RunNode[] {
+  // 同一步只取最新那一次执行（一个节点在账本里只有一个状态）。
+  const byNode = new Map<string, RunNode>()
+  for (const n of r.nodes ?? []) {
+    if (!isWaitingNode(r, n.nodeId)) continue
+    const prev = byNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      byNode.set(n.nodeId, n)
+    }
+  }
+  return [...byNode.values()]
+}
 
 const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, paused: 0, pending: 0 }))
@@ -344,12 +365,12 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
  * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
  * （iteration / execSeq 最大），与 ChatPanelContent 的 `workflowWaitingRow`
  * 同一口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
+ * 哪些节点算「停在等你处理」以账本 nodeStatuses 为准（见 waitingNodes）。
  */
 function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
   const r = run.value
   if (!r || r.status !== 'paused') return null
-  const waiting = (r.nodes ?? [])
-    .filter((n) => n.status === 'paused')
+  const waiting = waitingNodes(r)
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
   if (!waiting) return null
   return { runId: r.id, nodeId: waiting.nodeId }

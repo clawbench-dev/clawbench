@@ -567,6 +567,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
+import { isWaitingNode } from '@/components/workflow/runStages'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { answerQuestion, chatWithNode, stopNode } from '@/components/workflow/api'
@@ -1241,8 +1242,17 @@ watch(
 const workflowWaitingRow = computed(() => {
   const run = workflowRun.value
   if (!run || run.status !== 'paused') return null
-  return (run.nodes ?? [])
-    .filter((n) => n.status === 'paused')
+  // 以账本 nodeStatuses 为准（见 runStages.isWaitingNode）：只看 nodes 里的历史
+  // paused 记录会把已经被后续轮次取代的那一步当成「现在在等你」。
+  const byNode = new Map()
+  for (const n of run.nodes ?? []) {
+    if (!isWaitingNode(run, n.nodeId)) continue
+    const prev = byNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      byNode.set(n.nodeId, n)
+    }
+  }
+  return [...byNode.values()]
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
 })
 
