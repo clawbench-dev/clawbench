@@ -851,6 +851,24 @@ describe('HostAppFrame 被闲置回收后的恢复', () => {
     wrapper.unmount()
   })
 
+  it('过了一段冷却时间后再次被回收，允许再自动拉起一次', async () => {
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'running' }, error: null })
+    const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'running' } })
+    await flush()
+
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    hostBridge().notRunning?.()
+    await flush()
+    expect(startMock).toHaveBeenCalledTimes(1)
+
+    now.mockReturnValue(1_000_000 + 31_000)
+    hostBridge().notRunning?.()
+    await flush()
+    expect(startMock).toHaveBeenCalledTimes(2)
+    now.mockRestore()
+    wrapper.unmount()
+  })
+
   it('启动失败时把原因摆在失败页上，不自己循环重试', async () => {
     startMock.mockResolvedValue({
       runtime: { appId: 'demo', state: 'failed', lastError: 'port busy' },
