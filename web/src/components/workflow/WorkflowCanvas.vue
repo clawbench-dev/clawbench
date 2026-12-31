@@ -54,6 +54,7 @@ import {
   getRun,
   getWorkflow,
   issuesFromError,
+  layoutWorkflow,
   saveWorkflow,
   startRun,
   type CheckIssue,
@@ -74,7 +75,6 @@ import {
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
-import { autoLayoutVertical } from './autoLayout'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
@@ -158,6 +158,7 @@ const description = ref('')
 const nodes = ref<Node<FlowNodeData>[]>([])
 const edges = ref<Edge[]>([])
 const loading = ref(true)
+const relayoutBusy = ref(false)
 const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
@@ -900,19 +901,27 @@ async function refreshCanvas() {
 }
 
 /**
- * 「自动重排」：按竖向排版（autoLayout.ts）把当前图的节点重新摆一遍。
- * 只动坐标，不改结构；算未保存修改（保存后才落库），可以撤销。
+ * 「自动重排」：按服务端的竖向排版（internal/plugin/workflow/layout.go）把当前
+ * 图的节点重新摆一遍。只动坐标，不改结构；算未保存修改（保存后才落库），可以撤销。
+ * 排版算法只有服务端一份，这里只负责发当前图、把坐标摆上去。
  */
-function relayoutVertical() {
-  if (locked.value) return
-  const g = currentGraph.value
-  const pos = autoLayoutVertical(g.nodes, g.edges)
-  for (const n of nodes.value) {
-    const p = pos[n.id]
-    if (p) n.position = { x: p.x, y: p.y }
+async function relayoutVertical() {
+  if (locked.value || relayoutBusy.value) return
+  relayoutBusy.value = true
+  try {
+    const pos = await layoutWorkflow(props.workflowId, currentGraph.value)
+    for (const n of nodes.value) {
+      const p = pos[n.id]
+      if (p) n.position = { x: p.x, y: p.y }
+    }
+    markDirty()
+    void nextTick(() => fitView({ padding: 0.2 }))
+  } catch (err) {
+    appLog.w(TAG, 'relayout workflow failed', err)
+    toast.show(t('workflow.canvas.relayoutFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    relayoutBusy.value = false
   }
-  markDirty()
-  void nextTick(() => fitView({ padding: 0.2 }))
 }
 
 // ── Leave guard ──
@@ -1018,7 +1027,7 @@ defineExpose({ requestBack, confirmLeave })
             type="button"
             class="header-btn"
             data-action="workflow-relayout"
-            :disabled="locked"
+            :disabled="locked || relayoutBusy"
             :title="t('workflow.canvas.relayout')"
             :aria-label="t('workflow.canvas.relayout')"
             @click="relayoutVertical"

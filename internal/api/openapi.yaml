@@ -16289,6 +16289,20 @@ paths:
       responses:
         "200":
           description: 运行已创建（runId + sessionId）
+  /api/workflows/{id}/layout:
+    post:
+      tags: [Workflows]
+      summary: 自动排版（只算坐标，不落库）
+      operationId: workflowsLayout
+      description: |
+        画布「自动重排」用：请求体带当前图（可以是还没保存的修改），按竖向排版
+        返回每个节点的坐标（id → {x, y}）。只算坐标、不改结构、不写库。
+        新建/保存时若所有节点坐标都是 0，服务端也会用同一套算法自动排好。
+      responses:
+        "200":
+          description: 坐标表（positions）
+        "400":
+          description: 缺少图
   /api/workflows/{id}/generate-name:
     post:
       tags: [Workflows]

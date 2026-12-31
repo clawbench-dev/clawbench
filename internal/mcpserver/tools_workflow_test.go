@@ -73,7 +73,7 @@ func TestGetWorkflowReturnsGraph(t *testing.T) {
 	require.Equal(t, "a1", out.Graph.Nodes[0].AgentID)
 }
 
-func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
+func TestCreateWorkflowBodyAndLeavesLayoutToServer(t *testing.T) {
 	main := &taskFakeMain{route: func(method, _ string, _ map[string]any) (int, string) {
 		require.Equal(t, http.MethodPost, method)
 		return 0, `{"id":"wf9","name":"发布流程","description":"","graph":{"version":1,"nodes":[],"edges":[]},"nodeCount":0}`
@@ -108,12 +108,12 @@ func TestCreateWorkflowBodyAndAutoLayout(t *testing.T) {
 	nodes, ok := graph["nodes"].([]any)
 	require.True(t, ok)
 	require.Len(t, nodes, 3)
-	// 没给坐标 → 按层次竖向自动排：n1 在 (60,40)，n2 在 (60,180)，n3 在 (60,320)。
-	wantY := []float64{40, 180, 320}
+	// 工具不自己算坐标：没给就留空，服务端保存流程时按竖向排版统一排好
+	// （internal/plugin/workflow 的 applyAutoLayoutIfBlank）。
 	for i, raw := range nodes {
 		n := raw.(map[string]any)
-		require.Equal(t, float64(60), n["x"], "节点 %d 的 x", i)
-		require.Equal(t, wantY[i], n["y"], "节点 %d 的 y", i)
+		require.NotContains(t, n, "x", "节点 %d 不该带 x", i)
+		require.NotContains(t, n, "y", "节点 %d 不该带 y", i)
 	}
 	// 显式字段原样带过去。
 	first := nodes[0].(map[string]any)
@@ -145,7 +145,7 @@ func TestCreateWorkflowKeepsGivenCoordinates(t *testing.T) {
 
 	graph := main.last(t).Body["graph"].(map[string]any)
 	nodes := graph["nodes"].([]any)
-	// 只要有一个节点带了坐标就不重排（用户/AI 摆好的位置不能被覆盖）。
+	// 给了坐标就原样带过去，工具不覆盖（服务端见到有坐标也不会重排）。
 	require.Equal(t, float64(11), nodes[0].(map[string]any)["x"])
 	require.Equal(t, float64(22), nodes[0].(map[string]any)["y"])
 }
@@ -247,22 +247,6 @@ func TestWorkflowToolsRejectSuspiciousID(t *testing.T) {
 		require.Contains(t, text, "非法字符")
 	}
 	require.Empty(t, main.requests, "非法 id 不应发出请求")
-}
-
-func TestAutoLayoutBranchAndCycle(t *testing.T) {
-	nodes := []workflowNodeInput{
-		{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"},
-	}
-	edges := []workflowEdgeInput{
-		{From: "a", To: "b"}, {From: "a", To: "c"}, {From: "b", To: "d"}, {From: "d", To: "b"},
-	}
-	applyAutoLayout(nodes, edges)
-	// 竖向：入口在最上，同层（b、c）左右并排、整层居中；d 在下一层；回边 d→b 不能让 b 重排。
-	require.Equal(t, float64(40), nodes[0].Y)
-	require.Equal(t, float64(180), nodes[1].Y)
-	require.Equal(t, float64(180), nodes[2].Y)
-	require.NotEqual(t, nodes[1].X, nodes[2].X, "同层节点不能叠在一起")
-	require.Equal(t, float64(320), nodes[3].Y)
 }
 
 func TestWorkflowToolsExposeSchema(t *testing.T) {

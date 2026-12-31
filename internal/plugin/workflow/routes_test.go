@@ -496,3 +496,76 @@ func TestRoutes_WorkflowSnapshotsGroupedByContent(t *testing.T) {
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/snapshots", project, map[string]any{}))
 	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
+
+func TestRoutes_CreateFillsBlankCoordinates(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 模板新建时前端不再算坐标（全 0 提交），服务端保存时统一排版。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name":  "模板建的",
+		"graph": lineGraph("a", "b"),
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.Equal(t, layoutOriginY, created.Graph.Nodes[0].Y)
+	require.Equal(t, layoutOriginY+layoutLayerGap, created.Graph.Nodes[1].Y)
+
+	// 带了坐标（手动摆过 / 老流程保存）就原样保留，不重排。
+	g := lineGraph("a", "b")
+	g.Nodes[0].X, g.Nodes[0].Y = 500, 700
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name":  "手摆的",
+		"graph": g,
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var kept workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &kept))
+	require.Equal(t, float64(500), kept.Graph.Nodes[0].X)
+	require.Equal(t, float64(700), kept.Graph.Nodes[0].Y)
+}
+
+func TestRoutes_RelayoutEndpointComputesWithoutSaving(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 先建一个流程，再把「画布上拖乱了的图」发给排版接口。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name":  "排版",
+		"graph": lineGraph("a", "b"),
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+
+	scrambled := lineGraph("a", "b")
+	scrambled.Nodes[0].X, scrambled.Nodes[0].Y = 900, 900
+	scrambled.Nodes[1].X, scrambled.Nodes[1].Y = 100, 100
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/layout", project, map[string]any{
+		"graph": scrambled,
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out struct {
+		Positions map[string]layoutPoint `json:"positions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Equal(t, layoutPoint{X: layoutOriginX, Y: layoutOriginY}, out.Positions["a"])
+	require.Equal(t, layoutPoint{X: layoutOriginX, Y: layoutOriginY + layoutLayerGap}, out.Positions["b"])
+
+	// 只算坐标不落库：存着的还是原来的图。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var detail workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+	require.NotEqual(t, 900, detail.Graph.Nodes[0].X)
+	require.NotEqual(t, float64(100), detail.Graph.Nodes[1].Y)
+
+	// 缺图 → 400。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/layout", project, map[string]any{}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}

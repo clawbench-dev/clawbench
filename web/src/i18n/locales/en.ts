@@ -8383,6 +8383,7 @@ export default {
       fixFirst: 'Fix {n} issue(s) first',
       refresh: 'Refresh',
       relayout: 'Auto-arrange',
+      relayoutFailed: 'Auto-arrange failed',
       autoApprove: 'Auto-approve',
       autoApproveHint: 'When on, agents in this flow auto-approve permission requests instead of waiting',
       duplicateEdge: 'These two nodes are already linked in this direction — click that connection to edit it',
