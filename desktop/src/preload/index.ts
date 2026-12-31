@@ -447,6 +447,7 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   writeClipboardImage: (base64Png: string) => invoke('native:write-clipboard-image', base64Png),
   shareFile: (path: string, mime: string) => invoke('native:share-file', path, mime),
   shareFiles: (paths: string, mimes: string) => invoke('native:share-files', paths, mimes),
+  dragFilesOut: (pathsJson: string) => invoke('native:drag-files-out', pathsJson),
   openExternalUrl: (url: string) => invoke('native:open-external-url', url),
   nativeNotify: (title: string, body: string, nav?: unknown) => invoke('native:notify', title, body, nav),
   dismissEventNotification: (taskId: string, sessionId: string) => invoke('native:dismiss-notification', taskId, sessionId),

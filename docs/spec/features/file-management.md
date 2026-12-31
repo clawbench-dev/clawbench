@@ -129,6 +129,7 @@ PDF 预览的搜索条内嵌在预览器底部：页面上只有画布像素，�
 - **文件夹上传**：支持拖放文件夹上传，保持嵌套目录结构（包括空目录），使用 webkitGetAsEntry 递归遍历。也支持通过文件夹选择器上传
 - **目录树下载**：使用 File System Access API（FileSystemDirectoryHandle）将整个目录下载到本地，保持完整目录结构。后端提供 `ServeListTree` 端点递归列出文件
 - **拖放移动**：文件管理器内拖放文件/目录到目标目录，实现文件移动
+- **拖到桌面上**：**同一次拖拽**既是应用内的附加 / 移动，也是拖到系统桌面的下载——不需要额外手势。靠非标准的 `DownloadURL` 拖拽类型（值 `mime:filename:url`，Chromium 只保留单条，所以多选拖出会改走 `GET /api/file/archive?path=…` 得到 zip，单文件用 `/api/fs/raw/...?download=1`），`effectAllowed` 设为 `copyMove` 让桌面接受落点。**Chromium 只在 Windows / macOS 接 `DownloadURL`**（`web_contents_view_aura.cc` 的 `PrepareDragForDownload` 整块在 `IS_WIN` 里，macOS 另有实现），浏览器和桌面客户端是同一份引擎代码，所以规则一致。**只有 Linux 桌面客户端**例外（Linux 上 `DownloadURL` 是空操作）：按住 Alt 拖改走 `native:drag-files-out`——主进程把文件流到临时目录再调 `webContents.startDrag` 起真正的系统文件拖拽（Electron 自己的通道，Linux 也能用）。目录不支持拖出；Firefox、Safari 无此能力
 - **面包屑拖拽到聊天**：宽屏模式下，面包屑的每个段（含 Home 图标）可拖拽到聊天区域附加目录路径作为上下文——与文件管理器的拖拽附件使用相同的管道，Home 图标拖拽路径为 `/`
 - **多选拖拽到聊天**：多选状态下把已选条目一次性拖到聊天输入区，全部附加为附件（此前只附加光标下的那一个）；拖拽幽灵显示「已选 N 项」，放下后保留多选以便继续批量操作。拖拽载荷区分「目录」与「文件」走同一套元数据判定，陈旧路径不会被误判成文件
 - **粘贴上传**：Ctrl+V 粘贴剪贴板图片上传到当前目录

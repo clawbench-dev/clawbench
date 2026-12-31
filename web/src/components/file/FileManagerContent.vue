@@ -898,8 +898,9 @@ import { useFeatureFlags, useShareKindAllowed, notifyFeatureDisabled } from '@/c
 import { useFileUpload } from '@/composables/useFileUpload.ts'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
-import { usePlatformDetect } from '@/composables/usePlatformDetect'
+import { usePlatformDetect, isLinuxDesktopUA } from '@/composables/usePlatformDetect'
 import { startAttachDrag, hasAttachDragData, cleanupDragGhost } from '@/utils/attachDrag'
+import { buildDragOutUrl, setDownloadUrlDragData, dragOutMode } from '@/utils/dragOut'
 import { downloadFileByPath, postForBlobWithProgress } from '@/utils/download.ts'
 import { apiPost } from '@/utils/api'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -927,7 +928,7 @@ import { isArchiveVirtualPath, isInsideArchive } from '@/utils/archivePreview'
 
 const toast = inject('toast', null)
 // Host axis (which shell) + input axis (touch vs mouse). See usePlatformDetect.
-const { isAndroidApp, isNativeApp, isTouchPrimary } = usePlatformDetect()
+const { isAndroidApp, isNativeApp, isElectron, isTouchPrimary } = usePlatformDetect()
 const { t, locale } = useI18n()
 const TAG = 'FileManager'
 
@@ -1086,12 +1087,37 @@ function onItemDragStart(entry, e) {
     if (!isWideScreen.value) return
     const path = pathOf(entry)
     const paths = collectDraggedPaths(entry, path)
+    const isDir = entry.type === 'dir'
+    // Multi-selection: carry the whole set so dropping on the chat column
+    // attaches all of it. isDir resolves through metaForPath (not
+    // entryByPath) because the selection may outlive the current listing —
+    // a stale path must not be silently downgraded to a file.
+    const entries = paths.map(p => ({ path: p, isDir: metaForPath(p).type === 'dir' }))
+    const mode = dragOutMode({ isElectron: isElectron.value, isLinux: isLinuxDesktopUA, altKey: e.altKey })
+    // Linux desktop shell: Alt+drag asks the main process for a native file drag
+    // (the only way out there — `DownloadURL` is a no-op on Linux). Directories
+    // are not draggable out, so Alt+drag on one cancels instead of falling into
+    // attach/move.
+    if (mode === 'native') {
+        e.preventDefault()
+        dragSourcePaths.value = null
+        if (!entries.some(en => en.isDir)) {
+            const native = getNative()
+            if (native?.dragFilesOut) void native.dragFilesOut(JSON.stringify(paths))
+        }
+        return
+    }
     // Moving search results around the directory tree is ambiguous (the listing
     // no longer represents the current directory), so an internal MOVE drag is
     // only armed in browse mode. Attaching to chat stays available either way —
     // a search hit carries its own project-relative path.
     dragSourcePaths.value = searchHasQuery.value ? null : paths
-    const isDir = entry.type === 'dir'
+    // One drag does both: the attach payload serves the in-app drop, and the
+    // DownloadURL makes the same drag download the file when it lands on the OS
+    // desktop (one file = raw URL, several = one zip). No separate gesture.
+    const dragOut = mode === 'downloadurl'
+        ? buildDragOutUrl(entries.map(en => ({ path: en.path, name: en.path.split('/').pop() || en.path, isDir: en.isDir })))
+        : null
     // One helper for every attach drag source: it writes the payload (single,
     // ranged or multi-selection), sets effectAllowed and installs the ghost.
     // A search hit can only be attached to chat (copy); browse rows can also be
@@ -1099,13 +1125,12 @@ function onItemDragStart(entry, e) {
     startAttachDrag(e, path, {
         name: paths.length > 1 ? t('file.multiSelect.selectedCount', { n: paths.length }) : entry.name,
         isDir,
-        // Multi-selection: carry the whole set so dropping on the chat column
-        // attaches all of it. isDir resolves through metaForPath (not
-        // entryByPath) because the selection may outlive the current listing —
-        // a stale path must not be silently downgraded to a file.
-        entries: paths.map(p => ({ path: p, isDir: metaForPath(p).type === 'dir' })),
-        effectAllowed: searchHasQuery.value ? 'copy' : 'move',
+        entries,
+        // Browser drag-out needs `copy` in the allowed set so the OS desktop
+        // accepts the drop; browse rows keep `move` for the folder drop.
+        effectAllowed: searchHasQuery.value ? 'copy' : (dragOut ? 'copyMove' : 'move'),
     })
+    if (dragOut) setDownloadUrlDragData(e.dataTransfer, dragOut)
 }
 
 // ── Clipboard paste handler ──

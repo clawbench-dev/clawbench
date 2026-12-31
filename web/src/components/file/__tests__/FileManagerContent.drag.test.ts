@@ -291,7 +291,125 @@ describe('FileManagerContent — dragstart attach payload', () => {
     await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
 
     expect(wrapper.vm.dragSourcePaths).toEqual(['test.ts'])
+    // copyMove: the same drag may also be dropped on the OS desktop (browser
+    // DownloadURL) — copy lets the desktop accept the download, move keeps the
+    // internal folder drop working.
+    expect(dt.effectAllowed).toBe('copyMove')
+  })
+
+  // ── Drag OUT to the OS desktop (browser: DownloadURL) ──
+
+  it('writes a DownloadURL for a single file (browser)', async () => {
+    const wrapper = mountContent()
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    const value = dt.getData('DownloadURL')
+    expect(value).toMatch(/^[^:]+:test\.ts:http.+\/api\/fs\/raw\/test\.ts\?download=1$/)
+    // The attach payload is still there — the same drag can land on chat.
+    expect(dt.getData('application/x-clawbench-attach')).toBeTruthy()
+  })
+
+  it('writes a zip archive DownloadURL for a multi-selection', async () => {
+    mocks.mockIsTouchPrimary.value = false
+    const wrapper = mountContent()
+    await nextTick()
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('click', { ctrlKey: true })
+    await wrapper.find('.file-item[data-path="readme.md"]').trigger('click', { ctrlKey: true })
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    const value = dt.getData('DownloadURL')
+    expect(value).toMatch(/^application\/zip:clawbench-2-files\.zip:http.+\/api\/file\/archive\?path=/)
+  })
+
+  it('writes no DownloadURL when the drag includes a directory', async () => {
+    mocks.mockIsTouchPrimary.value = false
+    const wrapper = mountContent()
+    await nextTick()
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('click', { ctrlKey: true })
+    await wrapper.find('.dir-item').trigger('click', { ctrlKey: true })
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    expect(dt.getData('DownloadURL')).toBe('')
+  })
+
+  // One drag does both: the attach payload serves the in-app drop and the
+  // DownloadURL makes the same drag download when it lands on the OS desktop.
+  // Chromium honours DownloadURL on Windows/macOS only — in the browser AND in
+  // the Electron shell (same engine code), so the shell is no different.
+
+  it('writes a DownloadURL on the Electron desktop shell too (Windows/macOS)', async () => {
+    mocks.mockIsDesktopApp.value = true
+    const wrapper = mountContent()
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    expect(dt.getData('DownloadURL')).toMatch(/^[^:]+:test\.ts:http.+\/api\/fs\/raw\/test\.ts\?download=1$/)
+    expect(dt.getData('application/x-clawbench-attach')).toBeTruthy()
+    mocks.mockIsDesktopApp.value = false
+  })
+
+  it('Linux desktop shell: plain drag is attach/move only, no DownloadURL', async () => {
+    mocks.mockIsDesktopApp.value = true
+    mocks.mockIsLinuxDesktop.value = true
+    const wrapper = mountContent()
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    expect(dt.getData('DownloadURL')).toBe('')
+    expect(dt.getData('application/x-clawbench-attach')).toBeTruthy()
+    expect(wrapper.vm.dragSourcePaths).toEqual(['test.ts'])
     expect(dt.effectAllowed).toBe('move')
+    mocks.mockIsLinuxDesktop.value = false
+    mocks.mockIsDesktopApp.value = false
+  })
+
+  it('Linux desktop shell: Alt+drag asks the main process to drag files out', async () => {
+    mocks.mockIsDesktopApp.value = true
+    mocks.mockIsLinuxDesktop.value = true
+    const dragFilesOut = vi.fn(async () => {})
+    const orig = (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+    ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = { dragFilesOut }
+    try {
+      const wrapper = mountContent()
+      await nextTick()
+      const dt = makeDT()
+
+      await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt, altKey: true })
+
+      expect(dragFilesOut).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(dragFilesOut.mock.calls[0][0] as string)).toEqual(['test.ts'])
+      // A native drag-out does not also arm an internal move drag.
+      expect(wrapper.vm.dragSourcePaths).toBeNull()
+    } finally {
+      ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = orig
+      mocks.mockIsLinuxDesktop.value = false
+      mocks.mockIsDesktopApp.value = false
+    }
+  })
+
+  it('browser on Linux still writes a DownloadURL (Chromium just ignores it)', async () => {
+    mocks.mockIsLinuxDesktop.value = true
+    const wrapper = mountContent()
+    await nextTick()
+    const dt = makeDT()
+
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('dragstart', { dataTransfer: dt })
+
+    expect(dt.getData('DownloadURL')).not.toBe('')
+    mocks.mockIsLinuxDesktop.value = false
   })
 })
 
