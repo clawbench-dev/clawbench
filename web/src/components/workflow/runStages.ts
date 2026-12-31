@@ -134,6 +134,25 @@ export function isWaitingNode(run: WorkflowRun | null | undefined, nodeId: strin
   return (run?.nodes ?? []).some((n) => n.nodeId === nodeId && n.status === 'paused')
 }
 
+/**
+ * 现在真的停在「等你处理」的那些执行行（同一步只取最新那一次）。
+ *
+ * 以账本 `nodeStatuses` 为准（见 runStages.isWaitingNode）：同一步被后续轮次跑
+ * 成功后，早先那条 paused 的执行记录还留在 nodes 里，只看记录会把历史当现状。
+ */
+export function waitingNodes(r: WorkflowRun | null | undefined): RunNode[] {
+  // 同一步只取最新那一次执行（一个节点在账本里只有一个状态；rows 按时间升序）。
+  const byNode = new Map<string, RunNode>()
+  for (const n of r?.nodes ?? []) {
+    if (!isWaitingNode(r, n.nodeId)) continue
+    const prev = byNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      byNode.set(n.nodeId, n)
+    }
+  }
+  return [...byNode.values()]
+}
+
 /** 把一次运行拆成「阶段列 + 相邻列之间的连线 + 回边」。 */
 export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
   const graphNodes = run?.graph?.nodes ?? []

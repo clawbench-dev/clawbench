@@ -25,6 +25,7 @@
             :scope="form.project_only ? 'project' : 'global'"
             :hint="form.project_only ? t('chat.quickSend.scopeProjectHint') : t('chat.quickSend.scopeGlobalHint')"
             interactive
+            size="md"
             @click="form.project_only = !form.project_only"
           />
         </div>

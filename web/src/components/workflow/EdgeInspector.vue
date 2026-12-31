@@ -33,13 +33,15 @@
     </div>
 
     <div class="wf-switch-row">
+      <span class="wf-switch-label">
+        {{ t('workflow.edge.isDefault') }}
+        <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
+      </span>
       <SwitchControl
         :model-value="edge.default"
         :disabled="readonly"
         @update:model-value="(v) => { edge.default = v; emit('change') }"
       />
-      <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
-      <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
     </div>
 
     <div v-if="isBackEdge" class="wf-field">
@@ -109,42 +111,8 @@ function onConditionPromptInput(v: string) {
 </script>
 
 <style scoped>
-.wf-inspector {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  overflow-y: auto;
-  height: 100%;
-}
-
-.wf-inspector-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wf-inspector-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.wf-inspector-delete {
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.wf-inspector-delete:hover {
-  color: var(--color-danger, #d33);
-}
-
-/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
+/* .wf-inspector / -head / -title / -delete / .wf-hint / .wf-switch-row / .wf-field /
+   .wf-label live in assets/workflow-inspector.css (global). */
 
 /* 分段控件按文字宽收紧，不被 .wf-field 的 column 布局拉满整行. */
 .wf-seg {
@@ -162,30 +130,4 @@ function onConditionPromptInput(v: string) {
 /* .wf-input / .wf-condition-prompt 的外观归全局 form-controls.css
    （.form-input / .form-textarea），这里不留任何外观声明。 */
 
-/* 与 NodeInspector 同一套：下拉框和输入框同高同圆角 */
-.wf-inspector :deep(.menu-select) {
-  min-height: calc(36 * var(--dp));
-  border-radius: var(--radius-sm);
-}
-
-.wf-switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-switch-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-primary);
-}
-
-.wf-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
-}
-
-.wf-hint-warn {
-  color: var(--color-warning, #e08a00);
-}
 </style>

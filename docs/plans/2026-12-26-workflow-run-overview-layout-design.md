@@ -1,7 +1,7 @@
 # 工作流运行概览：输入框与操作按钮的重新编排
 
 > 日期：2026-12-26
-> 状态：**已实施**（2026-12-26）
+> 状态：**已实施**（2026-12-26）；其中「底部命令栏只留命令、查看快照/无人值守同排」一节已被 `2026-12-31-workflow-unified-header-design.md` 推翻（命令搬进统一头部、底栏只留会话列表/查看快照/无人值守）
 > 原型：`docs/plans/2026-12-26-workflow-run-overview-layout-demo.html`
 > 相关规格：`docs/spec/features/workflow.md`
 

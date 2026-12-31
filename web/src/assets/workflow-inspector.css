@@ -25,3 +25,104 @@
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
 }
+
+/* ── 侧栏面板的外壳（NodeInspector / EdgeInspector / FlowSettingsPanel 共用） ──
+   以前每个面板在自己的 scoped 块里各抄一份；FlowSettingsPanel 引入时没抄，
+   整个面板就没了内边距、开关行和提示字号——所以收到这里一份。 */
+
+.wf-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow-y: auto;
+  height: 100%;
+}
+
+.wf-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wf-inspector-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.wf-inspector-delete {
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.wf-inspector-delete:hover {
+  color: var(--color-danger, #d33);
+}
+
+/* 面板标题栏右上的关闭钮：与窄屏覆盖层那颗（WorkflowCanvas 的
+   .wf-inspector-overlay-close）同一个方形描边样式。 */
+.wf-inspector-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.wf-inspector-close:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+/* 下拉框与输入框同高同圆角（MenuSelect 默认是直角、高度随文字浮动），
+   否则同一个面板里并排的两个控件不像一套。 */
+.wf-inspector .menu-select {
+  min-height: calc(36 * var(--dp));
+  border-radius: var(--radius-sm);
+}
+
+/* 字段里的下拉框永远是全宽，和输入框、文本域对齐成一条线。 */
+.wf-field > .menu-select {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* 开关 / 作用域行：标签（+ 问号）在前，控件紧跟在标签后面（靠左），
+   不把控件推到最右——不然跟上面「标签在上、控件在下」的字段行放一起会散。 */
+.wf-switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.wf-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.wf-hint {
+  margin: 0;
+  font-size: calc(10 * var(--dp));
+  color: var(--text-muted);
+}
+
+.wf-hint-warn {
+  color: var(--color-warning, #e08a00);
+}

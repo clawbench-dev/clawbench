@@ -555,10 +555,10 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 |---|---|
 | `v-tip`（挂容器） | 指针下最近的那个带 `title` 的后代 |
 | `v-tip="text"` | 显式文案（元素自己的 `title` 被寄存，避免系统气泡同时出现） |
-| `v-tip="{ text, placement, delay }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
+| `v-tip="{ text, placement, delay, tap }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
 
 - 方位不固定（top 默认，放不下翻对面，交叉轴夹进视口）；`title` 写短名、长解释写 `data-tip`。
-- 手势：悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手 `preventDefault`）。
+- 手势：悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手 `preventDefault`）；**问号帮助图标（`FieldHelp`）用 `tap: true`**——触屏点一下就弹、再点一下或点别处收起（没有别的手势可用，长按没人会想到）。
 - 配色：`color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))` + `--border-color` 描边 + `--shadow-md`；**不要用 `--bg-elevated`/`--bg-tertiary`**（红线 4）。
 - 守卫：`directives/__tests__/tip.test.ts`、`utils/__tests__/tooltipPosition.test.ts`、`assets/__tests__/tooltip.css.test.ts`。
 

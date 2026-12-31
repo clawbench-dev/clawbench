@@ -9,6 +9,9 @@
  *   - keyboard focus, immediately (Tab is already deliberate)
  *   - touch: LONG_PRESS_MS hold, and the touchend is default-prevented so
  *     releasing after a hold does NOT also click the button underneath
+ *   - touch with `tap: true` (v-tip="{ text, tap: true }"): a plain tap reveals
+ *     the chip immediately and keeps it up until the next tap elsewhere — for
+ *     the little "?" help icons, which have no other gesture of their own
  *
  * Placement is preferred, not fixed: the chip flips to the opposite side when
  * the preferred one has no room, and clamps to the viewport on its cross axis
@@ -52,6 +55,8 @@ export interface TipValue {
   text?: string
   placement?: TipPlacement
   delay?: number
+  /** Touch: reveal on a plain tap (not only on a long press). */
+  tap?: boolean
 }
 
 interface TipState {
@@ -63,6 +68,10 @@ interface TipState {
   pressTimer: number | null
   /** A long press was recognised: the next click must not reach the element. */
   pressed: boolean
+  /** Touch: a plain tap reveals the chip (see `tap` in TipValue). */
+  tap: boolean
+  /** What this touch started, in tap mode: 'show' / 'hide' / null. */
+  tapped: 'show' | 'hide' | null
   startX: number
   startY: number
   /** The element the chip currently describes (null while hidden). */
@@ -240,23 +249,25 @@ function readBinding(binding: DirectiveBinding<TipValue | string>): {
   text: string | null
   placement: TipPlacement
   delay: number
+  tap: boolean
 } {
   const arg = binding.arg as TipPlacement | undefined
   const placement: TipPlacement =
     arg === 'top' || arg === 'bottom' || arg === 'left' || arg === 'right' ? arg : 'top'
   const value = binding.value
   if (typeof value === 'string') {
-    return { text: value, placement, delay: HOVER_DELAY_MS }
+    return { text: value, placement, delay: HOVER_DELAY_MS, tap: false }
   }
   if (value && typeof value === 'object') {
     return {
       text: typeof value.text === 'string' ? value.text : null,
       placement: value.placement ?? placement,
       delay: value.delay ?? HOVER_DELAY_MS,
+      tap: value.tap === true,
     }
   }
   // No value at all: read the element's own `title`.
-  return { text: null, placement, delay: HOVER_DELAY_MS }
+  return { text: null, placement, delay: HOVER_DELAY_MS, tap: false }
 }
 
 function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>): void {
@@ -268,6 +279,8 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
     hoverTimer: null,
     pressTimer: null,
     pressed: false,
+    tap: parsed.tap,
+    tapped: null,
     startX: 0,
     startY: 0,
     anchor: null,
@@ -353,6 +366,18 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
     const host = hostFor(el, e.target, state)
     clearPress()
     if (!host) return
+    if (state.tap) {
+      // 点一下（不是长按）就弹；再点一下收起。问号这类元素没有别的手势，
+      // 手机上长按 450ms 是没人会想到的。
+      state.pressed = true
+      if (state.showing && state.anchor === host.el) {
+        state.tapped = 'hide'
+      } else {
+        reveal(host)
+        state.tapped = 'show'
+      }
+      return
+    }
     state.pressTimer = window.setTimeout(() => {
       state.pressTimer = null
       state.pressed = true
@@ -361,19 +386,41 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
   }
 
   function onTouchMove(e: TouchEvent) {
-    if (state.pressTimer === null) return
     const touch = e.touches[0]
     if (!touch) return
-    if (
+    const moved =
       Math.abs(touch.clientX - state.startX) > MOVE_THRESHOLD_PX
       || Math.abs(touch.clientY - state.startY) > MOVE_THRESHOLD_PX
-    ) {
+    if (state.tap) {
+      // 点着屏幕滑动 = 在滚页面，不是点问号。
+      if (moved && state.tapped) {
+        state.tapped = null
+        state.pressed = false
+        if (state.showing || state.anchor) dismiss()
+      }
+      return
+    }
+    if (state.pressTimer === null) return
+    if (moved) {
       clearPress()
       if (state.showing || state.anchor) dismiss()
     }
   }
 
   function onTouchEnd(e: TouchEvent) {
+    if (state.tap) {
+      const action = state.tapped
+      state.tapped = null
+      state.pressed = false
+      clearPress()
+      if (action) {
+        // Swallow the synthetic click so a tap that reveals the chip does not
+        // also count as a click (which would dismiss it again).
+        e.preventDefault()
+        if (action === 'hide') dismiss()
+      }
+      return
+    }
     const held = state.pressTimer === null && state.pressed
     clearPress()
     if (held) {
@@ -388,7 +435,16 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
   function onTouchCancel() {
     clearPress()
     state.pressed = false
+    state.tapped = null
     if (state.showing || state.anchor) dismiss()
+  }
+
+  /** Tap mode: a tap anywhere outside this element hides the chip. */
+  function onDocTouchStart(e: TouchEvent) {
+    if (!state.tap || !state.showing) return
+    const target = e.target
+    if (target instanceof Node && (target === el || el.contains(target))) return
+    dismiss()
   }
 
   function onContextMenu(e: Event) {
@@ -407,6 +463,7 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
   el.addEventListener('touchend', onTouchEnd, { passive: false })
   el.addEventListener('touchcancel', onTouchCancel, { passive: true })
   el.addEventListener('contextmenu', onContextMenu, { passive: false })
+  if (state.tap) document.addEventListener('touchstart', onDocTouchStart, { passive: true, capture: true })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ;(el as any)._tipState = state
@@ -424,6 +481,7 @@ function mounted(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
     el.removeEventListener('touchend', onTouchEnd)
     el.removeEventListener('touchcancel', onTouchCancel)
     el.removeEventListener('contextmenu', onContextMenu)
+    if (state.tap) document.removeEventListener('touchstart', onDocTouchStart, { capture: true })
     if (state.showing || state.anchor) dismiss()
   }
 }
@@ -436,6 +494,7 @@ function updated(el: HTMLElement, binding: DirectiveBinding<TipValue | string>):
   state.explicitText = parsed.text
   state.placement = parsed.placement
   state.delay = parsed.delay
+  state.tap = parsed.tap
   // A chip that is already on screen has to follow a language switch / a
   // toggle that changes its own wording, not wait for the next hover.
   if (state.showing && state.anchor === el && state.explicitText !== null) {

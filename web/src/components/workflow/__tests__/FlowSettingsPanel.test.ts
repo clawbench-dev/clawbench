@@ -14,9 +14,9 @@ vi.mock('@/composables/useSettingsConfig', () => ({
   }),
 }))
 
-function mountPanel(init: WorkflowGraphSettings = {}) {
+function mountPanel(init: WorkflowGraphSettings = {}, scope: 'project' | 'global' = 'project') {
   const settings = reactive<WorkflowGraphSettings>({ ...init })
-  const wrapper = mount(FlowSettingsPanel, { props: { settings, readonly: false } })
+  const wrapper = mount(FlowSettingsPanel, { props: { settings, readonly: false, scope } })
   return { wrapper, settings }
 }
 
@@ -58,6 +58,18 @@ describe('FlowSettingsPanel', () => {
     const { wrapper, settings } = mountPanel({ runTimeoutMin: 240 })
     await wrapper.findAll('input[type="number"]')[0].setValue('')
     expect(settings.runTimeoutMin).toBe(0)
+  })
+
+  // 作用域原在画布标题栏的胶囊，搬进了这个面板：点一下 emit toggle-scope，
+  // 项目级 / 全局级两态都照 ScopeBadge 的同一枚形状展示。
+  it('carries the project/global scope badge and emits toggle-scope', async () => {
+    const { wrapper } = mountPanel({}, 'global')
+    const badge = wrapper.find('[data-role="workflow-scope-toggle"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.classes()).toContain('is-global')
+    await badge.trigger('click')
+    expect(wrapper.emitted('toggle-scope')).toHaveLength(1)
+    wrapper.unmount()
   })
 
   it('shows the saved values and toggles auto-approve', async () => {

@@ -28,6 +28,7 @@
       @open-node="openWorkflowNode"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
+      @refresh-run="onWorkflowFooterRefresh"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -339,9 +340,10 @@
       @node-session-config="patchNodeSessionSettings"
     />
 
-    <!-- 工作流运行概览的底部命令栏：整块面板的最底部（节点会话的输入栏在上面）。
-         左边是会话列表入口 + 查看快照 / 交互式·无人值守两颗描边轻按钮，右边是命令
-         ——暂停 / 继续 / 取消运行；待开始的输入在时间轴顶部卡片。 -->
+    <!-- 工作流运行概览的底部条：整块面板的最底部（节点会话的输入栏在上面）。
+         左边是会话列表入口 + 查看快照，右边是交互式·无人值守；对整条运行的命令
+         （继续 / 暂停 / 取消运行）在头部 WorkflowStageHeader 的命令组里；待开始的
+         输入在时间轴顶部卡片。 -->
     <WorkflowRunFooter
       v-if="isWorkflowSession && !isReadOnlySession"
       :run="workflowRun"
@@ -4089,7 +4091,7 @@ function onWorkflowRunStatusChanged() {
     if (nodeViewActive.value) void loadNodeHistory()
 }
 
-/** 底部命令栏点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次轮询）。 */
+/** 头部命令组点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次推送）。 */
 function onWorkflowFooterRefresh() {
     void runPanelRef.value?.reload?.(true)
     onWorkflowRunStatusChanged()

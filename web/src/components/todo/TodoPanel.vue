@@ -155,6 +155,7 @@
             :scope="form.scope"
             :hint="form.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
             interactive
+            size="md"
             @click="form.scope = form.scope === 'global' ? 'project' : 'global'"
           />
         </div>

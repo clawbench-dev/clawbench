@@ -26,7 +26,6 @@ import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -1024,15 +1023,6 @@ defineExpose({ requestBack, confirmLeave })
         {{ t('workflow.snapshot.badge', { time: formatRelativeTime(snapshotRun.startedAt) }) }}
       </span>
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
-      <ScopeBadge
-        v-if="!appOwned && !snapshotMode"
-        data-role="workflow-scope-toggle"
-        :scope="scope"
-        :hint="scope === 'global' ? t('workflow.list.scopeGlobalHint') : t('workflow.list.scopeProjectHint')"
-        interactive
-        :disabled="locked"
-        @click="toggleScope"
-      />
 
       <div class="wf-header-toolbar">
         <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
@@ -1235,7 +1225,7 @@ defineExpose({ requestBack, confirmLeave })
         :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
       >
         <button
-          v-if="!wide.isWideScreen.value"
+          v-if="!wide.isWideScreen.value && !showFlowSettings"
           class="wf-inspector-overlay-close"
           :title="t('common.close')"
           @click="clearSelection"
@@ -1246,7 +1236,9 @@ defineExpose({ requestBack, confirmLeave })
           v-if="showFlowSettings"
           :settings="flowSettings"
           :readonly="locked"
+          :scope="scope"
           @change="markDirty"
+          @toggle-scope="toggleScope"
           @close="showFlowSettings = false"
         />
         <EdgeInspector

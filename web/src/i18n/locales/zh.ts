@@ -8455,6 +8455,8 @@ export default {
       defaultMaxLoopsHint: '回边没填循环上限就用这个值。',
       leaveBlankGlobal: '留空 = 跟随全局：{v}',
       leaveBlankDefault: '留空 = 默认：{v}',
+      scope: '归属',
+      scopeHint: '项目级只有当前项目能看到和使用；全局级所有项目都能看到和使用。',
     },
     check: {
       button: '检查',

@@ -34,6 +34,7 @@
             :scope="form.project_only ? 'project' : 'global'"
             :hint="form.project_only ? t('terminal.commandScopeProjectHint') : t('terminal.commandScopeGlobalHint')"
             interactive
+            size="md"
             @click="form.project_only = !form.project_only"
           />
         </div>

@@ -309,6 +309,58 @@ describe('TipDirective', () => {
     })
   })
 
+  // tap: true — 问号这类没有别的手势的元素：手机上点一下就弹，不用长按 450ms。
+  describe('tap mode (v-tip="{ text, tap: true }")', () => {
+    it('reveals on a plain tap instead of waiting for a hold', () => {
+      const el = mountTip({ text: 'Explanation', tap: true })
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      expect(chipVisible()).toBe(true)
+      expect(chipText()).toBe('Explanation')
+      // 松手时吞掉合成的 click（否则 click 会立刻把它收起来），气泡保持可见。
+      const end = makeTouch('touchend', 10, 10)
+      el.dispatchEvent(end)
+      expect(end.defaultPrevented).toBe(true)
+      expect(chipVisible()).toBe(true)
+    })
+
+    it('hides on the next tap on the same anchor', () => {
+      const el = mountTip({ text: 'Explanation', tap: true })
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      el.dispatchEvent(makeTouch('touchend', 10, 10))
+      expect(chipVisible()).toBe(true)
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      el.dispatchEvent(makeTouch('touchend', 10, 10))
+      expect(chipVisible()).toBe(false)
+    })
+
+    it('hides when the finger moves (a scroll, not a tap)', () => {
+      const el = mountTip({ text: 'Explanation', tap: true })
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      expect(chipVisible()).toBe(true)
+      el.dispatchEvent(makeTouch('touchmove', 10, 40))
+      expect(chipVisible()).toBe(false)
+    })
+
+    it('hides on a tap somewhere else on the page', () => {
+      const el = mountTip({ text: 'Explanation', tap: true })
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      el.dispatchEvent(makeTouch('touchend', 10, 10))
+      expect(chipVisible()).toBe(true)
+      const other = document.createElement('div')
+      document.body.appendChild(other)
+      other.dispatchEvent(makeTouch('touchstart', 1, 1))
+      expect(chipVisible()).toBe(false)
+    })
+
+    it('keeps the hold gesture working for elements that did not opt in', () => {
+      const el = mountTip('Label')
+      el.dispatchEvent(makeTouch('touchstart', 10, 10))
+      expect(chipVisible()).toBe(false)
+      vi.advanceTimersByTime(450)
+      expect(chipVisible()).toBe(true)
+    })
+  })
+
   describe('placement', () => {
     function stubRect(el: HTMLElement, rect: { left: number; top: number; width: number; height: number }) {
       el.getBoundingClientRect = () => ({

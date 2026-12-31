@@ -1,7 +1,24 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
+
+const { mockPauseRun, mockResumeRun, mockCancelRun, mockStartHandoff } = vi.hoisted(() => ({
+  mockPauseRun: vi.fn(),
+  mockResumeRun: vi.fn(),
+  mockCancelRun: vi.fn(),
+  mockStartHandoff: vi.fn(),
+}))
+vi.mock('@/components/workflow/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/workflow/api')>()
+  return {
+    ...actual,
+    pauseRun: mockPauseRun,
+    resumeRun: mockResumeRun,
+    cancelRun: mockCancelRun,
+    startHandoff: mockStartHandoff,
+  }
+})
 
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
@@ -59,6 +76,14 @@ function mountHeader(run: WorkflowRun, viewed = { nodeId: 'n2', name: '评审·�
 }
 
 describe('WorkflowStageHeader', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockPauseRun.mockResolvedValue(undefined)
+    mockResumeRun.mockResolvedValue(undefined)
+    mockCancelRun.mockResolvedValue(undefined)
+    mockStartHandoff.mockResolvedValue(undefined)
+  })
+
   // 一列 = 一个阶段：并行节点同列，列数 = 图的分层数。
   it('renders one column per stage with parallel nodes in the same column', () => {
     const w = mountHeader(makeRun())
@@ -125,7 +150,7 @@ describe('WorkflowStageHeader', () => {
   })
 
   // 暂停时只有一个「现在交接」按钮（「继续」已删：想接着聊直接在下面输入框说），
-  // 信息区是一条带图标的横幅，按钮带 v-tip 说明。
+  // 信息区是一条带图标的横幅，按钮带 v-tip 说明；按钮在头部右侧的命令组里。
   it('shows one handoff button with a tooltip and an info banner on pause', () => {
     const w = mountHeader(
       makeRun({ status: 'paused' }),
@@ -136,10 +161,67 @@ describe('WorkflowStageHeader', () => {
     expect(banner.exists()).toBe(true)
     expect(banner.find('.wf-stage-hint-icon').exists()).toBe(true)
     expect(banner.find('.wf-stage-hint-text').text()).toBe('workflow.run.stageWaitingHint')
-    expect(hint.find('[data-action="workflow-resume-node"]').exists()).toBe(false)
-    const btn = hint.find('[data-action="workflow-start-handoff"]')
+    expect(w.find('[data-action="workflow-resume-node"]').exists()).toBe(false)
+    const commands = w.find('[data-role="workflow-run-commands"]')
+    const btn = commands.find('[data-action="workflow-start-handoff"]')
     expect(btn.exists()).toBe(true)
     expect(btn.attributes('title')).toBe('workflow.run.startHandoffTip')
+    w.unmount()
+  })
+
+
+  // ── 概览视图（viewed 为空）：同一个头部，概览页没有返回按钮 ──
+  it('renders the overview header without a back button and highlights the node the engine is on', () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
+    expect(w.find('[data-action="workflow-node-back"]').exists()).toBe(false)
+    // 概览高亮引擎现在停的那一步（n2 running）。
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
+    expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('puts the run-level commands (pause / cancel) in the header command group for the overview', async () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
+    const commands = w.find('[data-role="workflow-run-commands"]')
+    expect(commands.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
+    expect(commands.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
+    expect(commands.find('[data-action="workflow-start-handoff"]').exists()).toBe(false)
+    await commands.find('[data-action="workflow-run-pause"]').trigger('click')
+    await flushPromises()
+    expect(mockPauseRun).toHaveBeenCalledWith('r1')
+    expect(w.emitted('refresh')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('offers resume (not pause) while paused, and no commands once terminal', () => {
+    const paused = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
+    expect(paused.find('[data-action="workflow-run-resume"]').exists()).toBe(true)
+    expect(paused.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    paused.unmount()
+
+    const done = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'succeeded' }), viewed: null } })
+    expect(done.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
+    done.unmount()
+  })
+
+  // 概览视图的提示（暂停原因 / 待开始提示）与节点视图的提示共用同一条横幅。
+  it('shows the paused-node hint banner in the overview', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: {
+        run: makeRun({
+          status: 'paused',
+          pausedCount: 1,
+          nodes: [
+            { id: 'x3', runId: 'r1', nodeId: 'n3', nodeName: '评审·文风', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'paused', sessionId: 's-n3', messageId: 0, inputPrompt: '', output: '', error: 'no_handoff', startedAt: '', finishedAt: '' },
+          ],
+          nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n3: 'paused', n4: 'pending' },
+        }),
+        viewed: null,
+      },
+    })
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.attributes('data-tone')).toBe('waiting')
     w.unmount()
   })
 

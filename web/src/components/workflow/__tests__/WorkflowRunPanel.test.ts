@@ -71,13 +71,29 @@ describe('WorkflowRunPanel', () => {
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the status bar for a run session (the command bar is its own component)', () => {
+  it('shows the unified header (stage strip + status + commands) once the run is loaded', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'running', unattended: false,
+      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0, nodes: [],
+    })
     const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    // 概览视图与节点视图共用同一个头部（WorkflowStageHeader）。
+    expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
-    // 底部命令栏拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
+    // 概览视图没有返回按钮。
+    expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(false)
+    // 命令（暂停 / 取消运行）在头部命令组里，不在面板里另起一条。
+    const commands = wrapper.find('[data-role="workflow-run-commands"]')
+    expect(commands.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
+    expect(commands.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
+    // 底部条拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
     // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
+    wrapper.unmount()
   })
 
   // 概览页的会话列表入口已经搬到底部命令栏（WorkflowRunFooter），跟聊天输入栏
@@ -225,14 +241,16 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.find('[data-role="workflow-run-hint"]').text()).toBe('workflow.run.pendingHint')
+    expect(wrapper.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.pendingHint')
     const card = wrapper.find('[data-role="workflow-start-card"]')
     expect(card.exists()).toBe(true)
     expect(card.find('[data-action="workflow-run-start"]').exists()).toBe(true)
-    // 状态条上不再有动作按钮。
+    // 状态行只读：开始 / 暂停不在状态行上（开始归输入卡片，暂停不适用于待开始）；
+    // 待开始只有头部命令组里的「取消运行」。
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('[data-action="workflow-run-start"]').exists()).toBe(false)
     expect(bar.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-commands"] [data-action="workflow-run-cancel"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -294,7 +312,7 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const hint = wrapper.find('[data-role="workflow-run-hint"]')
+    const hint = wrapper.find('[data-role="workflow-stage-hint"]')
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toContain('已暂停 · 等你处理：起草：还没写出交接卡')
     expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(true)
@@ -317,7 +335,7 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const hint = wrapper.find('[data-role="workflow-run-hint"]')
+    const hint = wrapper.find('[data-role="workflow-stage-hint"]')
     expect(hint.text()).not.toContain('等你处理')
     expect(wrapper.vm.waitingAnswerTarget()).toBeNull()
     wrapper.unmount()

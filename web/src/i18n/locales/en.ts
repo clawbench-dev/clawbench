@@ -8440,6 +8440,8 @@ export default {
       defaultMaxLoopsHint: 'Used when a back edge leaves its loop limit blank.',
       leaveBlankGlobal: 'Blank = global default: {v}',
       leaveBlankDefault: 'Blank = default: {v}',
+      scope: 'Scope',
+      scopeHint: 'Project: only this project can see and use it. Global: every project can.',
     },
     check: {
       button: 'Check',
