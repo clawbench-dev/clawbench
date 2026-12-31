@@ -21,6 +21,9 @@ type SessionSortSpec = sessionsort.SessionSortSpec
 // sessionEmptyExpr is 1 when the session row `s` has never had a message.
 const sessionEmptyExpr = sessionsort.SessionEmptyExpr
 
+// sessionHideEmptyFilter is the WHERE fragment that drops message-less sessions.
+const sessionHideEmptyFilter = sessionsort.SessionHideEmptyFilter
+
 // NormalizeSessionSortMode maps an unknown / empty mode to recent.
 func NormalizeSessionSortMode(mode string) string {
 	return sessionsort.NormalizeSessionSortMode(mode)

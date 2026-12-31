@@ -25,6 +25,7 @@ import {
   minimizeMainWindow, toggleMaximizeMainWindow, closeMainWindow, isMainWindowMaximized,
 } from './window'
 import { downloadFileByPath, downloadFileByPathTo, downloadByUrl, downloadBlob, cancelDownload } from './download'
+import { startFileDragOut } from './dragOut'
 import { installIntegratedUpdate } from './integratedUpdate'
 import { listLanInterfaces, scanLan } from './lanScan'
 import { pairDevice, deviceStatus, unpairDevice, initDeviceChannel, onServerChanged as onDeviceServerChanged, restart as restartDeviceChannel } from './deviceChannel'
@@ -542,6 +543,14 @@ export function registerBridge(): void {
       } catch { /* skip unshareable */ }
     }
     shell.openPath(tmpDir)
+  })
+  // Drag files out to the OS desktop (Alt+drag in the file manager). The files
+  // are streamed to a temp dir first, then handed to Chromium's native drag.
+  ipcMain.handle('native:drag-files-out', async (e, pathsJson: string) => {
+    const paths: string[] = JSON.parse(pathsJson || '[]')
+    const wc = e.sender
+    if (!wc || typeof wc.startDrag !== 'function') return
+    await startFileDragOut(wc, paths)
   })
   ipcMain.handle('native:start-log-capture', () => {
     const w = getMainWindow()

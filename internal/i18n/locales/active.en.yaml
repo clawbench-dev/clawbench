@@ -139,6 +139,8 @@ InvalidAppID: Invalid app id
 MissingCapability: Missing capability
 InvalidJSON: Invalid JSON body
 InvalidLineRange: Invalid line range
+InvalidEncoding: Unsupported encoding
+EncodingEncodeFailed: The text contains characters this encoding cannot represent; save as UTF-8 instead
 InvalidURLAttachment: URL attachments must be an http(s) address
 EmptyItemAttachment: The app item is empty (no title, text or image)
 FileTooLargeOrInvalid: File too large or invalid form

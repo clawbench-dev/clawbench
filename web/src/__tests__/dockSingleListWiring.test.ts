@@ -34,8 +34,8 @@ describe('dock renders a single ordered list', () => {
     )
     // The wide rail now splits the same ordered list by available HEIGHT, so the
     // loop runs over the inline slice — still one loop, still the same order.
-    expect(wide).toContain('v-for="entry in wideInlineEntries"')
-    expect(wide.match(/v-for="entry in/g) ?? []).toHaveLength(1)
+    expect(wide).toContain('v-for="tab in wideInlineTabs"')
+    expect(wide.match(/v-for="tab in/g) ?? []).toHaveLength(1)
     expect(wide).not.toContain('v-for="tab in visibleDockTabs"')
   })
 
@@ -53,11 +53,11 @@ describe('dock renders a single ordered list', () => {
     const body = app.slice(start, start + 900)
     expect(body).toContain('visibleDockTabs.value')
     expect(body).toContain('primaryCount: 1')
-    // The overflow row renders the same ids, resolved through the host-app map
-    // so a runtime app gets its own button instead of a generic tab.
-    expect(template).toContain('v-for="entry in inlineOverflowEntries"')
-    expect(template).toContain('<HostAppTabButton')
+    // The overflow row renders the same ids through the ONE button: plugins and
+    // runtime apps are the same kind of entry now (`resolveDockEntry`).
+    expect(template).toContain('v-for="tab in inlineOverflowTabs"')
     expect(template).toContain('<DockTabButton')
+    expect(template).not.toContain('<HostAppTabButton')
   })
 
   it('positions both active indicators from the rendered order', () => {
@@ -84,7 +84,7 @@ describe('dock renders a single ordered list', () => {
   })
 
   it('registers runtime app ids so the wide dock can switch to them', () => {
-    // The wide dock renders HostAppTabButton next to the plugin tabs, but those
+    // The wide dock renders app entries next to the plugin tabs, but those
     // ids (`app:<id>`) are not in the plugin registry. Without `isKnownTab`,
     // switchLeftTab logs "ignored unknown tab" and the click does nothing.
     const start = app.indexOf('registerWideScreenCallbacks({')
@@ -100,8 +100,9 @@ describe('dock renders a single ordered list', () => {
     // plugin click hook + switchTab (guards, navigation origin, runtime apps).
     // The wide dock used to call switchLeftTab directly and skipped all of it.
     const clicks = app.match(/@click="activateDockTab\(/g) ?? []
-    // narrow inline row (app + plugin), single-direct item (app + plugin), popup
-    expect(clicks.length).toBeGreaterThanOrEqual(4)
+    // narrow inline row + single-direct item. Plugins and runtime apps are the
+    // same button now, so one template site covers both.
+    expect(clicks.length).toBeGreaterThanOrEqual(2)
 
     const start = app.indexOf('function handleWideDockTabClick')
     expect(start, 'wide dock click handler not found').toBeGreaterThan(-1)
@@ -118,9 +119,9 @@ describe('dock renders a single ordered list', () => {
     const start = app.indexOf('function applyProjectPanel')
     expect(start, 'applyProjectPanel not found').toBeGreaterThan(-1)
     const body = app.slice(start, start + 900)
-    expect(body).toContain('hostAppByTabId(remembered')
+    expect(body).toContain('dockHostAppByTabId(remembered')
     // The app test must run BEFORE resolvePanelTab, not after it.
-    expect(body.indexOf('hostAppByTabId(remembered')).toBeLessThan(
+    expect(body.indexOf('dockHostAppByTabId(remembered')).toBeLessThan(
       body.indexOf('resolvePanelTab('),
     )
   })
@@ -132,7 +133,7 @@ describe('dock renders a single ordered list', () => {
     const start = app.indexOf('function applyPanelTab')
     expect(start, 'applyPanelTab not found').toBeGreaterThan(-1)
     const body = app.slice(start, start + 500)
-    expect(body).toContain('isDockTabId(tab) || hostAppByTabId(tab)')
+    expect(body).toContain('isDockTabId(tab) || dockHostAppByTabId(tab)')
   })
 
   it('has the app list when the remembered panel is restored', () => {
@@ -144,8 +145,7 @@ describe('dock renders a single ordered list', () => {
     // restore has to await the fetch instead of only firing it.
     const switchStart = app.indexOf('const appList = loadHostApps()')
     expect(switchStart, 'project switch no longer keeps the app-list promise').toBeGreaterThan(-1)
-    // The window has to reach the landing call, which now sits ~4k chars in
-    // (the re-entrancy guard and the comments around it grew).
+    // 这段从取清单一直走到落地面板，中间隔着会话初始化与工作区还原。
     const switchBody = app.slice(switchStart, switchStart + 6000)
     const applyAt = switchBody.indexOf('applyProjectPanel(resolvedProjectPath)')
     expect(applyAt, 'applyProjectPanel call not found after app-list fetch').toBeGreaterThan(-1)

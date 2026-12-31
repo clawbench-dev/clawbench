@@ -72,6 +72,21 @@ describe('workflow canvas header', () => {
     expect(decls).not.toMatch(/flex:\s*0 1 calc\(/)
   })
 
+  it('grows with the header so folding is reversible', () => {
+    // `flex: 0 1 auto` 时栏不跟着变宽：拉窄折叠后内容缩到「一个按钮+更多」，
+    // 再拉宽栏也不长回去，ActionBar 量到的可用宽度没变，按钮永远回不来。
+    const decls = rule(canvasSfc, 'wf-header-toolbar')
+    expect(decls).toMatch(/flex:\s*1 1 auto/)
+    expect(decls).toMatch(/min-width:\s*0/)
+  })
+
+  it('keeps the readonly banner inside the ActionBar so it hugs the buttons', () => {
+    const bar = canvasSfc.slice(canvasSfc.indexOf('<ActionBar class="wf-header-actions"'))
+    const toolbar = canvasSfc.slice(canvasSfc.indexOf('class="wf-header-toolbar"'), canvasSfc.indexOf('<ActionBar class="wf-header-actions"'))
+    expect(toolbar).not.toContain('wf-run-banner')
+    expect(bar.slice(0, bar.indexOf('</ActionBar>'))).toContain('wf-run-banner')
+  })
+
   it('separates the title from the action block visually', () => {
     const decls = rule(canvasSfc, 'wf-header-toolbar')
     expect(decls, '.wf-header-toolbar rule must exist').not.toBe('')

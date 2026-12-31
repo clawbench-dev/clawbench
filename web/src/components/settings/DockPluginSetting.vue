@@ -42,9 +42,19 @@
         @end="onDragEnd"
       >
         <template v-for="row in localRows" :key="row.id">
+          <!-- Both sources draw the SAME row: a plugin tab and an installed app
+               differ in where they come from (compile-time / data) and in what
+               their gear opens (own settings page / own detail page), not in
+               how the row looks or works. Installed apps are orderable, so
+               they sit inside the draggable list with a real grip; `order`
+               stores them as `app:<id>`. -->
           <DockFeatureRow
             v-if="row.kind === 'tab'"
-            :plugin="row.plugin"
+            :id="row.id"
+            :name="tabName(row.plugin)"
+            :description="t(row.plugin.descriptionKey)"
+            :icon="tabIcon(row.plugin)"
+            :group-label="t(`settings.dockPlugins.groups.${row.plugin.group}`)"
             :draggable="!searchActive"
             :busy="isSaving(row.id)"
             :enabled="isEnabled(row.plugin)"
@@ -52,65 +62,31 @@
             :switch-title="switchLabel(row.plugin)"
             :reason="blockedReason(row.plugin)"
             :show-gear="!!row.plugin.settingsCategory && isEnabled(row.plugin)"
+            :settings-target="tabSettingsTarget(row.plugin)"
             @toggle="togglePlugin(row.plugin)"
             @open-settings="openSettings"
           />
-          <!-- Installed apps are runtime rows, not part of the plugin registry.
-               They are orderable now, so they sit inside the draggable list
-               with a real grip; `order` stores them as `app:<id>`. -->
-          <div
+          <DockFeatureRow
             v-else
-            class="plugin-row"
-            :class="{ 'is-hidden': isAppHidden(row.app.id) }"
-            :data-dock-plugin="row.id"
-            :data-settings-key="row.id"
-          >
-            <span
-              v-if="!searchActive"
-              class="plugin-drag-handle"
-              :title="t('settings.dockPlugins.dragHandle')"
-              aria-hidden="true"
-            ><GripVertical :size="16" /></span>
-            <span v-else class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
-
-            <div class="plugin-row__main">
-              <div class="plugin-row__text">
-                <div class="plugin-row__title-line">
-                  <img
-                    v-if="row.app.icon"
-                    class="plugin-row__app-icon"
-                    :src="row.app.icon"
-                    alt=""
-                    aria-hidden="true"
-                  />
-                  <Boxes v-else :size="16" class="plugin-row__icon" />
-                  <span class="plugin-row__name">{{ row.app.name }}</span>
-                  <span class="plugin-chip plugin-chip--app-chip" data-dock-surface="app">
-                    {{ t('settings.dockPlugins.surfaceApp') }}
-                  </span>
-                </div>
-                <div class="plugin-row__desc">{{ appDesc(row.app) }}</div>
-              </div>
-            </div>
-
-            <div class="plugin-row__actions">
-              <button
-                type="button"
-                class="icon-btn"
-                :title="t('settings.dockPlugins.openAppCenter')"
-                :aria-label="t('settings.dockPlugins.openAppCenter')"
-                @click="openSettings('appcenter')"
-              >
-                <SettingsIcon :size="16" />
-              </button>
-              <SwitchControl
-                class="plugin-switch"
-                :title="t('settings.dockPlugins.switchVisible')"
-                :model-value="!isAppHidden(row.app.id)"
-                @update:model-value="toggleApp(row.app.id)"
-              />
-            </div>
-          </div>
+            :id="row.id"
+            :name="row.app.name"
+            :description="appDesc(row.app)"
+            :icon="appRowIcon(row.app)"
+            :image="row.app.icon"
+            surface="app"
+            :surface-label="t('settings.dockPlugins.surfaceApp')"
+            :draggable="!searchActive"
+            :busy="false"
+            :enabled="!isAppHidden(row.app.id)"
+            :has-switch="true"
+            :switch-title="t('settings.dockPlugins.switchVisible')"
+            :reason="appReason(row.app)"
+            :show-gear="true"
+            :settings-target="appSettingsTarget(row.app)"
+            :gear-title="t('settings.dockPlugins.openAppDetail')"
+            @toggle="toggleApp(row.app.id)"
+            @open-settings="openSettings"
+          />
         </template>
       </VueDraggable>
 
@@ -142,7 +118,13 @@
         <DockFeatureRow
           v-for="plugin in backendRows"
           :key="plugin.id"
-          :plugin="plugin"
+          :id="plugin.id"
+          :name="tabName(plugin)"
+          :description="t(plugin.descriptionKey)"
+          :icon="tabIcon(plugin)"
+          :group-label="t(`settings.dockPlugins.groups.${plugin.group}`)"
+          surface="backend"
+          :surface-label="t(plugin.feature ? 'settings.dockPlugins.surfaceBackend' : 'settings.dockPlugins.surfaceSettingsOnly')"
           :draggable="false"
           :busy="isSaving(plugin.id)"
           :enabled="isEnabled(plugin)"
@@ -150,6 +132,7 @@
           :switch-title="switchLabel(plugin)"
           :reason="blockedReason(plugin)"
           :show-gear="!!plugin.settingsCategory && isEnabled(plugin)"
+          :settings-target="tabSettingsTarget(plugin)"
           @toggle="togglePlugin(plugin)"
           @open-settings="openSettings"
         />
@@ -161,18 +144,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  Boxes,
-  Briefcase,
-  CodeXml,
-  Feather,
-  GripVertical,
-  Settings as SettingsIcon,
-} from 'lucide-vue-next'
+import { Boxes, Briefcase, CodeXml, Feather } from 'lucide-vue-next'
 import { VueDraggable } from 'vue-draggable-plus'
 import SettingsCard from './SettingsCard.vue'
 import DockFeatureRow from './DockFeatureRow.vue'
-import { DOCK_BACKEND_ONLY_TABS, DOCK_TAB_BY_ID, dockUnavailableReasonKey, isDockPluginAvailable } from '@/composables/dockPluginRuntime'
+import {
+  DOCK_BACKEND_ONLY_TABS,
+  DOCK_TAB_BY_ID,
+  dockUnavailableReasonKey,
+  isDockPluginAvailable,
+} from '@/composables/dockPluginRuntime'
+import { hostAppBadReason, resolveDockEntry } from '@/composables/dockEntries'
 import { mergeDockOrder, type DockTabDescriptor, type DockTabId, type DockFeature } from '@/composables/dockTabs'
 import {
   APPLICABLE_DOCK_PRESETS,
@@ -191,7 +173,6 @@ import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/dock-plugin-rows.css'
-import SwitchControl from '@/components/common/SwitchControl.vue'
 
 const TAG = 'DockPluginSetting'
 
@@ -238,22 +219,61 @@ const { setServerValue, patchConfig } = useSettingsConfig()
 // the dock deliberately keeps the tab so its panel can explain why. The switch
 // must not claim the feature works there, though.
 const { platformSupported } = useTerminalStatus()
-const { apps: hostApps, isHidden: isAppHidden, setHidden: setAppHidden } = useHostApps()
+const { apps: hostApps, broken: brokenHostApps, isHidden: isAppHidden, setHidden: setAppHidden } = useHostApps()
 
 /**
- * Installed apps, in the list order the server gave (broken ones excluded: a
- * broken app has nothing to show in the left column anyway).
+ * Installed apps, good ones first and broken ones after — the SAME list the
+ * left column and the settings search index (App.vue's `hostAppEntries`).
+ *
+ * A broken app still owns a left-column entry (its panel shows why it broke), so
+ * it must have a row here too: otherwise a search hit on it would land on an
+ * empty page and its "why" could not be reached.
  *
  * Runtime data, but orderable: their `app:<id>` entries share the stored order
  * with the plugin tabs, so the draggable list and `mergeDockOrder` treat both
  * alike. `appIds` is what the merge needs to give them slots.
  */
-const appRows = computed<HostApp[]>(() => hostApps.value)
+const appRows = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
 const appIds = computed(() => appRows.value.map((app) => hostAppTabId(app.id)))
 
 function appDesc(app: HostApp): string {
+  if (app.broken) return t('settings.dockPlugins.appDesc')
   const kind = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
   return `${kind} · ${t('settings.dockPlugins.appDesc')}`
+}
+
+/** 应用行齿轮的去处：它自己的详情页（和插件齿轮去自己的设置页同一条规则）。 */
+function appSettingsTarget(app: HostApp): string {
+  return `appcenter:${app.id}`
+}
+
+/** 应用打不开的原因（坏了 / 起不来）；与左栏按钮上那枚红点的 tooltip 同源。 */
+function appReason(app: HostApp): string {
+  return hostAppBadReason(app)
+}
+
+/** 应用行的默认图标（没配图片图标时）也走解析器，与左栏按钮同一个字形。 */
+function appRowIcon(app: HostApp): Component {
+  return resolveDockEntry(hostAppTabId(app.id))?.icon ?? Boxes
+}
+
+/**
+ * 插件行的名字、图标与齿轮去处都走与左栏按钮同一个解析器 `resolveDockEntry`
+ * —— 含运行期动态标题 / 图标（代码托管集成绑了 GitLab 时左栏显示 GitLab 的
+ * 字形，这一页也必须一样，否则同一个功能在三个地方是三个样子）。
+ */
+function tabName(plugin: DockTabDescriptor): string {
+  const entry = resolveDockEntry(plugin.id)
+  if (entry?.title) return entry.title
+  return t(entry?.titleKey ?? plugin.titleKey)
+}
+
+function tabIcon(plugin: DockTabDescriptor): Component {
+  return resolveDockEntry(plugin.id)?.icon ?? Boxes
+}
+
+function tabSettingsTarget(plugin: DockTabDescriptor): string | undefined {
+  return resolveDockEntry(plugin.id)?.settingsTarget ?? plugin.settingsCategory
 }
 
 /** 一个应用的显示开关：只改这台设备上的左栏可见性，不卸载、不删文件。 */
@@ -296,8 +316,8 @@ const searchKeySet = computed<ReadonlySet<string> | null>(() =>
  * action lie about what it cleaned up. They render in their own card below.
  *
  * While a settings search is narrowing the page, only the hit rows survive —
- * and apps never do, because the search index is built from the compile-time
- * registry and an app row has no hit that could select it.
+ * plugins and installed apps alike (the search index indexes both, see
+ * `settingsSearch.ts`).
  */
 const orderedRows = computed<ManagerRow[]>(() => {
   const apps = new Map(appRows.value.map((app) => [hostAppTabId(app.id), app]))
@@ -313,7 +333,7 @@ const orderedRows = computed<ManagerRow[]>(() => {
   }
   const wanted = searchKeySet.value
   if (!wanted) return rows
-  return rows.filter((row) => row.kind === 'tab' && wanted.has(row.id))
+  return rows.filter((row) => wanted.has(row.id))
 })
 
 /** The non-orderable group: features without a left-column tab. */
@@ -325,7 +345,7 @@ const backendRows = computed<DockTabDescriptor[]>(() => {
 /**
  * Ids that are in the stored order but have no plugin definition in this build.
  *
- * `orderedPlugins` drops them silently (there is no descriptor to render a row
+ * `orderedRows` drops them silently (there is no descriptor to render a row
  * from) and the merged `order` has already lost any id that is not a known dock
  * id at all — so the check has to read the STORED order. Without an entry here
  * the row simply vanishes from the manager while the dashboard still draws the
@@ -334,9 +354,15 @@ const backendRows = computed<DockTabDescriptor[]>(() => {
 const unknownTabIds = computed<string[]>(() =>
   [
     ...new Set(
-      storedOrder.value.filter(
-        (id) => !DOCK_TAB_BY_ID.has(id as DockTabId) && hostAppIdFromTabId(id) === null,
-      ),
+      storedOrder.value.filter((id) => {
+        if (DOCK_TAB_BY_ID.has(id as DockTabId)) return false
+        const appId = hostAppIdFromTabId(id)
+        // An `app:<id>` whose app is no longer installed is an orphan too: it
+        // has no row, so nothing else could ever clear it (a preset keeps
+        // app ids, so it would survive every preset forever).
+        if (appId !== null) return !appRows.value.some((a) => a.id === appId)
+        return true
+      }),
     ),
   ],
 )
@@ -573,7 +599,7 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
   try {
     await applyPreset(next, async (changes) => {
       await patchConfig(dockFeatureChangesToConfig(changes))
-    })
+    }, appIds.value)
     toast.show(t('settings.dockPlugins.presetApplied', {
       name: t(`settings.dockPlugins.presets.${next}.name`),
     }), { icon: 'success', type: 'success' })

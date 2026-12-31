@@ -161,6 +161,10 @@ const available = ref<string[]>([])
 const windowDraft = ref<Record<string, string>>({})
 /** Context windows the endpoint reported (from the probe), shown as a hint. */
 const reportedWindows = ref<Record<string, number>>({})
+/** Default windows from the models.dev catalog consensus (every provider
+ *  publishing the same id): shown as the placeholder when neither the user nor
+ *  the endpoint gave a number. */
+const catalogWindows = ref<Record<string, number>>({})
 /** Per-million-token prices keyed by model id (issue #643). Ids the catalog does
  *  not know are absent, and their row shows no tag. */
 const prices = ref<Record<string, ModelPrice>>({})
@@ -211,6 +215,7 @@ async function load() {
       models?: string[]
       prices?: Record<string, ModelPrice>
       modelWindows?: Record<string, number>
+      catalogWindows?: Record<string, number>
       source?: 'live' | 'catalog'
       error?: string
     }>(`/api/providers/${props.providerId}/models`)
@@ -218,6 +223,7 @@ async function load() {
     available.value = data.models ?? []
     prices.value = data.prices ?? {}
     reportedWindows.value = data.modelWindows ?? {}
+    catalogWindows.value = data.catalogWindows ?? {}
     source.value = data.source ?? ''
     loadError.value = clipError(data.error ?? '')
   } catch (err) {
@@ -226,6 +232,7 @@ async function load() {
     available.value = []
     prices.value = {}
     reportedWindows.value = {}
+    catalogWindows.value = {}
     source.value = ''
     loadError.value = clipError(err instanceof Error ? err.message : String(err))
   } finally {
@@ -310,11 +317,13 @@ function clearAll() {
 }
 
 /** What the input shows when nothing is configured: the endpoint's reported
- *  window as a placeholder, so the number is discoverable without being
- *  mistaken for a saved value. */
+ *  window, else the catalog consensus for the id, as a placeholder so the
+ *  number is discoverable without being mistaken for a saved value. */
 function windowPlaceholder(id: string): string {
   const reported = reportedWindows.value[id]
   if (reported && reported > 0) return String(reported)
+  const consensus = catalogWindows.value[id]
+  if (consensus && consensus > 0) return String(consensus)
   return t('settings.items.providerModelContextWindowPlaceholder')
 }
 
@@ -323,6 +332,10 @@ function windowTitle(id: string): string {
   const hint = t('settings.items.providerModelContextWindowHint')
   if (reported && reported > 0) {
     return `${hint}\n${t('settings.items.providerModelContextWindowReported', { value: reported })}`
+  }
+  const consensus = catalogWindows.value[id]
+  if (consensus && consensus > 0) {
+    return `${hint}\n${t('settings.items.providerModelContextWindowCatalog', { value: consensus })}`
   }
   return hint
 }

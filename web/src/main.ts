@@ -29,9 +29,11 @@ import { registerPwaServiceWorker } from './utils/pwaServiceWorker.ts'
 import { createSingleTabGuard } from './composables/useSingleTab.ts'
 import SingleTabBlocked from './components/common/SingleTabBlocked.vue'
 import { installLocalMediaFallback } from './utils/localMediaFallback.ts'
+import { installWebviewBoldCompensation } from './utils/webviewBoldCompensation.ts'
 import { installMediaFullscreenGuard } from './utils/mediaFullscreenGuard.ts'
 import { installInlineZoom } from './utils/inlineZoom.ts'
 import { installSvgMediaAutoFit } from './utils/svgMediaFit.ts'
+import { installHtmlPreviewHeightListener } from './utils/htmlPreviewBlock.ts'
 import { installChunkLoadRecovery } from './utils/chunkLoadRecovery.ts'
 import { installJankMonitor } from './utils/jankMonitor.ts'
 import { renderCrashRecovery } from './utils/renderCrashRecovery.ts'
@@ -79,6 +81,11 @@ installAuthRedirectInterceptor()
 // unexplained gap (issue #501). Document-level capture listener, installed once.
 installLocalMediaFallback()
 
+// Android WebView 的 600/700 字重看起来比浏览器细：给所有计算字重 ≥600 的元素标上
+// data-wv-bold，css/base.css 在 [data-webview-mode] 下描一圈极细的 currentColor。
+// 没有该属性（web / 桌面 / 鸿蒙）时什么都不做。
+installWebviewBoldCompensation()
+
 // A media element that fails to load while it holds HTML5 fullscreen would be
 // hidden but stay the fullscreen element, leaving the top-layer <html>
 // swallowing every pointer event (the UI looks closed but is unclickable).
@@ -89,6 +96,9 @@ installInlineZoom()
 // figure↔media sizing cycle), so they have to be re-measured when the space
 // available changes — window resize, or a side panel collapsing.
 installSvgMediaAutoFit()
+// An inline html-preview iframe reports its document height via postMessage
+// (the sandbox is an opaque origin, so the host cannot measure it itself).
+installHtmlPreviewHeightListener()
 
 // A page left open across a rebuild references chunk hashes that no longer
 // exist, so every later lazy import 404s. Without this hook those failures are

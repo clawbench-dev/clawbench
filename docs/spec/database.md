@@ -385,6 +385,7 @@ UNIQUE：`(message_id)`
 | acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
 | acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
 | tool_budgets | TEXT | NOT NULL | `'{}'` | 每轮工具预算 JSON（`model.ToolBudgets`：maxRounds / maxToolCalls / maxSubagents / maxParallelSubagents / bashTimeoutSec；同一框架下所有专家共用） |
+| base_prompt | TEXT | NOT NULL | `''` | 内置智能体基础提示词的覆盖（写死那段 `builtinRulesTemplate`）；`''` = 用内置默认。同一框架下所有内置专家共用，运行时重算系统提示词 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
@@ -1038,8 +1039,9 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | port | INTEGER | NOT NULL | — | 目标端口；`serial` 目标没有 TCP 端口，固定 0 |
 | host | TEXT | NOT NULL | `''` | 目标主机（空 = 127.0.0.1）；serial 目标为空串 |
 | name | TEXT | NOT NULL | `''` | 映射显示名 |
-| protocol | TEXT | NOT NULL | `'http'` | `http` / `https` / `ssh` / `serial` |
+| protocol | TEXT | NOT NULL | `'http'` | 目标类型：`tcp`（普通 TCP 端点；旧的 http/https/ssh 与未知值都归一成 tcp）/ `serial` |
 | direction | TEXT | NOT NULL | `'forward'` | `forward`（服务端拨号，ssh -L）/ `reverse`（服务端监听、对端拨号，ssh -R） |
+| source | TEXT | NOT NULL | `'manual'` | manual（用户创建，常驻）/ auto（自动补建，空闲 30 分钟回收）。老行一律 manual |
 | target_kind | TEXT | NOT NULL | `'local'` | 反向映射对端：`local`（本机客户端）/ `bridge`（某台桥接器，服务端监听并经设备通道直推） |
 | device_id | TEXT | NOT NULL | `''` | `target_kind=bridge` 时的桥接器稳定设备 id（逻辑关联 `connection_devices.id`） |
 | serial_spec | TEXT | NOT NULL | `''` | `protocol=serial` 时的串口规格 JSON（`port` / `usb{vid,pid,serial}` / `baud` / `dataBits` / `parity` / `stopBits` / `flow` / `keepSecs`） |
@@ -1114,8 +1116,8 @@ UNIQUE：`(type, key_id)`
 | base_url | TEXT | NOT NULL | `''` | 端点；空表示只注入密钥 |
 | api_key | TEXT | NOT NULL | `''` | 凭据，永不回显 |
 | auth_mode | TEXT | NOT NULL | `auto` | `auto` / `x-api-key` / `bearer` |
-| context_windows | TEXT | NOT NULL | `'{}'` | 用户为每个模型自己填的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高：本列 > 端点上报（`model_windows`）> models.dev 该提供商条目 > 未知（＝不自动压缩） |
-| model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：`context_windows` > 本列 > models.dev 目录按该提供商查得 > 未知（不自动压缩，也不再跨提供商取最小值） |
+| context_windows | TEXT | NOT NULL | `'{}'` | 用户为每个模型自己填的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高：本列 > 端点上报（`model_windows`）> models.dev 该提供商条目 > models.dev 全目录该模型 id 众数（默认值，并列取较小）> 未知（＝不自动压缩） |
+| model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：`context_windows` > 本列 > models.dev 目录按该提供商查得 > 全目录该模型 id 众数（默认值）> 未知（不自动压缩，也不再跨提供商取最小值） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
@@ -1926,6 +1928,7 @@ erDiagram
         TEXT name
         TEXT protocol
         TEXT direction
+        TEXT source
         TEXT target_kind
         TEXT device_id
         TEXT serial_spec

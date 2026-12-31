@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,8 @@ func TestExecuteStream_CallsAnMCPTool(t *testing.T) {
 	defer mcpSrv.Close()
 
 	const askForTheTool = `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"m1","function":{"name":"mcp__fake__lookup","arguments":"{\"q\":\"react\"}"}}]}}]}`
+	const askForSearch = `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"m0","function":{"name":"tool_search","arguments":"{\"query\":\"lookup\"}"}}]}}]}`
+	var modelRound atomic.Int32
 	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -153,8 +156,14 @@ func TestExecuteStream_CallsAnMCPTool(t *testing.T) {
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The wiki says: answer from the wiki.\"}}]}\n\ndata: [DONE]\n\n")
 			return
 		}
+		// MCP tools are declared on demand: the model has to load the tool's
+		// declaration with tool_search before it may call it.
+		call := askForSearch
+		if modelRound.Add(1) > 1 {
+			call = askForTheTool
+		}
 		for _, f := range []string{
-			askForTheTool,
+			call,
 			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
 			`[DONE]`,
 		} {
@@ -187,6 +196,14 @@ func TestExecuteStream_CallsAnMCPTool(t *testing.T) {
 		case "tool_use":
 			if ev.Tool == nil {
 				t.Fatalf("a tool_use frame must carry the call")
+			}
+			if ev.Tool.Name != "mcp__fake__lookup" {
+				// tool_search (the on-demand declaration loader) runs first;
+				// this test is about the MCP call that follows it.
+				if ev.Tool.Done && ev.Tool.Status != "success" {
+					t.Fatalf("tool_search must succeed, got %q (%q)", ev.Tool.Status, ev.Tool.Output)
+				}
+				continue
 			}
 			seenName = ev.Tool.Name
 			if !ev.Tool.Done {

@@ -46,6 +46,9 @@
     <string name="browser_log_clear">清空</string>
     <string name="browser_tunnel_waiting">正在等待隧道连接…</string>
     <string name="browser_tunnel_failed">隧道连接失败，请检查网络</string>
+    <string name="browser_loopback_offer_title">%1$s 默认是这台设备上的地址，要建一条端口映射到服务端吗？</string>
+    <string name="browser_loopback_offer_create">建立映射</string>
+    <string name="browser_loopback_offer_dismiss">不用</string>
     <string name="browser_new_tab">新建标签</string>
     <string name="browser_tab_close">关闭标签</string>
     <string name="browser_tab_untitled">新标签页</string>
@@ -202,4 +205,5 @@
     <string name="device_pair_rejected">配对码无效或已过期（HTTP %1$d）</string>
     <string name="device_pair_failed">配对失败</string>
     <string name="lan_scan_busy">已有局域网扫描正在进行，请稍后再试</string>
+    <string name="port_mapping_browser_tab">浏览器页签</string>
 </resources>

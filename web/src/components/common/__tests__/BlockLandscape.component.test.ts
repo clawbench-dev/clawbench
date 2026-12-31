@@ -463,6 +463,20 @@ describe('BlockLandscape', () => {
     expect(overlayEl().classList.contains('is-rotated')).toBe(true)
   })
 
+  it('keeps an html preview upright on a touch device held in portrait', async () => {
+    touchPrimary.value = true
+    setViewport(390, 844)
+    await mountOverlay()
+    const figure = document.createElement('div')
+    figure.className = 'html-preview-figure'
+    figure.innerHTML = '<div class="html-preview-header"></div><iframe class="html-preview-frame"></iframe>'
+    document.body.appendChild(figure)
+    openBlockLandscape(figure)
+    await flushPromises()
+
+    expect(overlayEl().classList.contains('is-rotated')).toBe(false)
+  })
+
   it('keeps the table upright in a narrow desktop window', async () => {
     setViewport(400, 900)
     await mountOverlay()

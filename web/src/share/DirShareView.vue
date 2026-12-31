@@ -534,5 +534,10 @@ onBeforeUnmount(() => {
   background: var(--bg-tertiary, #eaeef2);
 }
 
-.dir-skeleton { padding-top: var(--space-2); }
+.dir-skeleton {
+  padding-top: var(--space-2);
+  /* 真实行（.dir-row）左右内边距 --space-3（6dp），外层 .dir-share-content 的
+     12dp 两边都有，不用重复。 */
+  --panel-skeleton-inset: var(--space-3);
+}
 </style>

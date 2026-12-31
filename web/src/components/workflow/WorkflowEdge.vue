@@ -93,6 +93,18 @@ const pathInfo = computed(() => {
     const th = tn.dimensions?.height ?? 0
     const tw = tn.dimensions?.width ?? 0
     if (sw > 0 && sh > 0 && th > 0 && tw > 0) {
+      // 竖向通道要避开源/目标纵向区间里、比它们更靠右的其它节点，否则分支图
+      // 右边的节点会被竖段压住。
+      const top = Math.min(s.computedPosition.y, tn.computedPosition.y)
+      const bottom = Math.max(s.computedPosition.y + sh, tn.computedPosition.y + th)
+      let avoidRight = 0
+      for (const n of getNodes.value ?? []) {
+        if (n.id === props.source || n.id === props.target) continue
+        const ny = n.computedPosition?.y ?? 0
+        const nh = n.dimensions?.height ?? 0
+        if (ny + nh < top || ny > bottom) continue
+        avoidRight = Math.max(avoidRight, (n.computedPosition?.x ?? 0) + (n.dimensions?.width ?? 0))
+      }
       return loopPath({
         // 竖向布局：回边从源节点底部中点出发，绕到目标节点正上方进入顶部句柄。
         sourceX: s.computedPosition.x + sw / 2,
@@ -104,6 +116,7 @@ const pathInfo = computed(() => {
         targetTop: tn.computedPosition.y,
         targetRight: tn.computedPosition.x + tw,
         laneIndex: laneIndex.value,
+        avoidRight,
       })
     }
   }

@@ -38,6 +38,10 @@ export interface HarnessRecord {
   /** Per-turn tool budget set for the built-in backend (shared by every
    *  expert on this harness). */
   toolBudgets?: ToolBudgets
+  /** Override for the built-in agent's base prompt (empty = built-in default). */
+  basePrompt?: string
+  /** The built-in default base prompt (shown as the field's placeholder). */
+  basePromptDefault?: string
 }
 
 /** Per-turn tool budget set for the built-in backend (see model.ToolBudgets). */
@@ -90,12 +94,13 @@ async function createHarness(payload: { name: string; acp_command: string }): Pr
   return data
 }
 
-/** Patch a harness instance (name / command / tool budgets). */
-async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand' | 'toolBudgets'>>): Promise<HarnessRecord> {
+/** Patch a harness instance (name / command / tool budgets / base prompt). */
+async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand' | 'toolBudgets' | 'basePrompt'>>): Promise<HarnessRecord> {
   const body: Record<string, unknown> = { id }
   if (patch.name !== undefined) body.name = patch.name
   if (patch.acpCommand !== undefined) body.acp_command = patch.acpCommand
   if (patch.toolBudgets !== undefined) body.tool_budgets = patch.toolBudgets
+  if (patch.basePrompt !== undefined) body.base_prompt = patch.basePrompt
   const data = await apiPatch<{ harness: HarnessRecord }>('/api/harnesses', body)
   await loadHarnesses(true)
   return data.harness

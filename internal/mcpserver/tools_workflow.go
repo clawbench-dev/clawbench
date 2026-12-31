@@ -180,104 +180,16 @@ func workflowIDPath(id string) (string, error) {
 	return "/api/workflows/" + id, nil
 }
 
-// graphBody 把输入图转成后端要的 JSON：补 version、做自动排版（仅当所有节点
-// 都没给坐标时——AI 一般不会算像素，全零就按层次摆好；只要有一个带了坐标
-// 就尊重原样，避免把用户手动摆过的图重排）。
+// graphBody 把输入图转成后端要的 JSON：补 version。坐标不在这里算——节点都
+// 没给坐标时，服务端保存流程时会按竖向排版填好（internal/plugin/workflow 的
+// applyAutoLayoutIfBlank）；给了坐标就尊重原样。
 func graphBody(g workflowGraphInput) map[string]any {
-	applyAutoLayout(g.Nodes, g.Edges)
 	return map[string]any{
 		"version": 1,
 		"nodes":   g.Nodes,
 		"edges":   g.Edges,
 	}
 }
-
-// applyAutoLayout 按拓扑层次给节点填坐标（竖向：入口在上，每往下一层往下 140）。
-//
-// 同层节点左右并排、整层居中；间距与前端 `autoLayout.ts` 的常量一致，所以 AI 建的
-// 流程与模板新建的流程打开后长得一样。成环的节点（Kahn 排不到）顺次排在最后。
-func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
-	if len(nodes) == 0 {
-		return
-	}
-	for _, n := range nodes {
-		if n.X != 0 || n.Y != 0 {
-			return
-		}
-	}
-	idx := make(map[string]int, len(nodes))
-	for i, n := range nodes {
-		idx[n.ID] = i
-	}
-	adj := make([][]int, len(nodes))
-	indeg := make([]int, len(nodes))
-	for _, e := range edges {
-		from, ok1 := idx[e.From]
-		to, ok2 := idx[e.To]
-		if !ok1 || !ok2 || from == to {
-			continue
-		}
-		adj[from] = append(adj[from], to)
-		indeg[to]++
-	}
-	layer := make([]int, len(nodes))
-	for i := range layer {
-		layer[i] = -1
-	}
-	queue := make([]int, 0, len(nodes))
-	for i, d := range indeg {
-		if d == 0 {
-			layer[i] = 0
-			queue = append(queue, i)
-		}
-	}
-	maxLayer := 0
-	for len(queue) > 0 {
-		u := queue[0]
-		queue = queue[1:]
-		if layer[u] > maxLayer {
-			maxLayer = layer[u]
-		}
-		for _, v := range adj[u] {
-			if layer[v] == -1 {
-				layer[v] = layer[u] + 1
-				queue = append(queue, v)
-			}
-		}
-	}
-	for i := range layer {
-		if layer[i] == -1 {
-			maxLayer++
-			layer[i] = maxLayer
-		}
-	}
-	counts := make([]int, maxLayer+1)
-	for i := range nodes {
-		counts[layer[i]]++
-	}
-	widest := 0
-	for _, c := range counts {
-		if c > widest {
-			widest = c
-		}
-	}
-	row := map[int]int{}
-	for i := range nodes {
-		l := layer[i]
-		shift := float64(widest-counts[l]) * autoLayoutRowGap / 2
-		nodes[i].X = autoLayoutOriginX + shift + float64(row[l])*autoLayoutRowGap
-		nodes[i].Y = autoLayoutOriginY + float64(l)*autoLayoutLayerGap
-		row[l]++
-	}
-}
-
-// 竖向排版的间距（与前端 web/src/components/workflow/autoLayout.ts 一致）。
-const (
-	autoLayoutOriginX  = 60.0
-	autoLayoutOriginY  = 40.0
-	autoLayoutRowGap   = 260.0
-	autoLayoutLayerGap = 140.0
-)
 
 // ---------- 注册 ----------
 

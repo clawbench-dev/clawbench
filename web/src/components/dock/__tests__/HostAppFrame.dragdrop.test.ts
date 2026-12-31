@@ -6,6 +6,7 @@ vi.mock('@/composables/useHostApps', () => ({
   hostAppURL: (app: { id: string; kind: string }) => app.kind === 'frontend' ? `/api/apps/${app.id}/ui/` : `/api/apps/${app.id}/`,
   isHostAppOpenable: () => true,
   startHostApp: vi.fn(),
+  loadHostApps: vi.fn(async () => {}),
 }))
 
 import HostAppFrame from '../HostAppFrame.vue'

@@ -80,6 +80,9 @@
         @open-snapshot="(p) => emit('open-snapshot', p)"
         @retry-handoff="onRetryHandoff"
       />
+      <div v-else-if="overviewLoading" class="wf-run-loading">
+        <PanelSkeleton variant="list" :leading="false" :rows="4" :meta="true" :label="t('workflow.run.loading')" />
+      </div>
       <div v-else class="wf-run-overview-empty">{{ resolveError ? t('workflow.run.loadFailed') : t('workflow.run.loading') }}</div>
     </template>
     <div v-else class="wf-run-main">
@@ -112,6 +115,7 @@ import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { useToast } from '@/composables/useToast'
 import { store } from '@/stores/app'
+import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
@@ -183,18 +187,24 @@ const TAG = 'WorkflowRunPanel'
 
 const runId = ref<string | null>(null)
 const resolveError = ref(false)
+/** 正在按会话查运行 id：这段还没进轮询的 loading，概览页也要显示骨架屏。 */
+const resolving = ref(false)
 
 /** 先用 sessionId 换 runId；换到后交给轮询按 runId 拉详情。 */
 async function resolveRun(sessionId: string) {
   runId.value = null
   resolveError.value = false
+  resolving.value = false
   if (!props.enabled || !sessionId) return
+  resolving.value = true
   try {
     const found = await getRunBySession(sessionId)
     runId.value = found?.id ?? null
   } catch (err) {
     appLog.w(TAG, 'resolve run by session failed', err)
     resolveError.value = true
+  } finally {
+    resolving.value = false
   }
 }
 
@@ -209,6 +219,8 @@ watch(
 // 轮询只在「面板可见 + 拿到 runId」时跑；结构视图也要它，所以不按视图切换 gate。
 const pollEnabled = computed(() => props.active !== false && !!runId.value)
 const { run, loading, reload } = useRunPolling(runId, pollEnabled)
+/** 概览页首屏：运行详情还没到（查 id 或拉详情）时显示骨架屏，不显示一行文字。 */
+const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
 
 /** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
 const waitingInput = computed(() => run.value?.status === 'waiting_input')
@@ -442,6 +454,15 @@ defineExpose({ run, reload, waitingAnswerTarget })
 .wf-run-structure {
   flex: 1;
   min-height: 0;
+}
+
+.wf-run-loading {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-4);
+  /* 骨架行文字对齐时间轴卡片里的文字：容器 8 + 轴线 14 + gap 6 + 卡片内边距 6。 */
+  --panel-skeleton-inset: calc(14 * var(--dp) + var(--space-3) + var(--space-3));
 }
 
 .wf-run-overview-empty {

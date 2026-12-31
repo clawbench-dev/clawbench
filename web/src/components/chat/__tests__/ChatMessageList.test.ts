@@ -351,7 +351,7 @@ describe('ChatMessageList — stream-follow persistence', () => {
     // non-force pin is refused, so a stuck flag stops the streaming follow.
     expect(source).toContain("window.addEventListener('blur', releaseMouseDrag)")
     expect(source).toContain("document.addEventListener('visibilitychange', onDocumentVisibilityChange)")
-    expect(source).toMatch(/function onDocumentVisibilityChange\(\) \{\s*if \(document\.visibilityState === 'hidden'\) releaseMouseDrag\(\)/)
+    expect(source).toMatch(/function onDocumentVisibilityChange\(\) \{\s*if \(document\.visibilityState === 'hidden'\) \{[\s\S]*?releaseMouseDrag\(\)[\s\S]*?saveCurrentPosition\(props\.currentSessionId\)/)
     // …and the extra listeners are torn down with the component.
     expect(source).toContain("window.removeEventListener('blur', releaseMouseDrag)")
     expect(source).toContain("document.removeEventListener('visibilitychange', onDocumentVisibilityChange)")

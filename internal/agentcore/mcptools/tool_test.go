@@ -12,6 +12,7 @@ import (
 
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/mcp"
+	"clawbench/internal/model"
 )
 
 type fakeServer struct {
@@ -106,6 +107,34 @@ func TestBuild_FairShareAcrossServers(t *testing.T) {
 	require.Len(t, notes, 1)
 	assert.Contains(t, notes[0], "big")
 	assert.NotContains(t, notes[0], "small")
+}
+
+// TestBuild_BuiltinServerDoesNotUseSlots pins the carve-out for the built-in
+// clawbench server: its tools are all attached even when external servers
+// already fill the cap, so a late tool (update_todo) never disappears just
+// because third-party servers were added.
+func TestBuild_BuiltinServerDoesNotUseSlots(t *testing.T) {
+	ext := make([]mcp.ToolDef, maxTools*2)
+	for i := range ext {
+		ext[i] = mcp.ToolDef{Name: "e" + strings.Repeat("x", i)}
+	}
+	builtin := make([]mcp.ToolDef, 5)
+	for i := range builtin {
+		builtin[i] = mcp.ToolDef{Name: "b" + string(rune('a'+i))}
+	}
+	got, notes := Build([]Server{
+		&fakeServer{name: "external", tools: ext},
+		&fakeServer{name: model.BuiltinMCPServerName, tools: builtin},
+	}, true)
+
+	names := toolNamesOf(got)
+	for _, d := range builtin {
+		assert.Contains(t, names, "mcp__clawbench__"+d.Name, "every built-in tool must be attached")
+	}
+	assert.Len(t, got, maxTools+len(builtin))
+	require.Len(t, notes, 1)
+	assert.Contains(t, notes[0], "external")
+	assert.NotContains(t, notes[0], "clawbench")
 }
 
 func toolNamesOf(list []tools.Tool) []string {
@@ -310,4 +339,21 @@ func TestRun_NoCallerContextLeavesArgsAlone(t *testing.T) {
 	orig := json.RawMessage(`{"device":"d"}`)
 	got[0].Run(tools.Env{Ctx: context.Background()}, orig)
 	assert.Equal(t, string(orig), string(seen))
+}
+
+// TestBuild_AllMCPToolsAreDeferred pins that both external and built-in
+// clawbench tools load on demand: every declaration rides every model call, so
+// the whole MCP surface is deferred behind tool_search.
+func TestBuild_AllMCPToolsAreDeferred(t *testing.T) {
+	got, _ := Build([]Server{
+		&fakeServer{name: "playwright", tools: []mcp.ToolDef{{Name: "browser_click"}}},
+		&fakeServer{name: model.BuiltinMCPServerName, tools: []mcp.ToolDef{{Name: "list_todos"}}},
+	}, true)
+
+	for _, tl := range got {
+		d, ok := tl.(tools.Deferred)
+		if !ok || !d.Deferred() {
+			t.Fatalf("%s must be deferred", tl.Name())
+		}
+	}
 }

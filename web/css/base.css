@@ -426,3 +426,22 @@ html.wallpaper-active .drilldown-item:active {
 /* Scrollbar styling lives in css/scrollbar.css (imported at the top of this
    file) — the single definition shared with the OpenAPI iframe and the markdown
    export. Do not re-add a copy here. */
+
+/* ── Android WebView 加粗补偿（全局） ──
+   WebView 里 600/700 字重是靠加粗轮廓模拟的，看起来比浏览器细；所以凡是被
+   utils/webviewBoldCompensation.ts 标了 data-wv-bold 的元素（计算字重 ≥600）
+   都描一圈极细的 currentColor，和 markdown-common.css 里 strong 的补偿同一档。
+   只在 Android WebView（[data-webview-mode]）下生效：桌面 Chromium 有真正的
+   bold 字形，描边会把字叠得更黑。属性是继承的，所以标在祖先上、子元素不用
+   重复标；用户气泡里的 strong 在 markdown-common.css 里另有更细的一档（0.1px），
+   那条选择器特异性更高，会盖过这里。 */
+[data-webview-mode] [data-wv-bold] {
+    -webkit-text-stroke: 0.12px currentColor;
+}
+
+/* 描边是继承属性：加粗元素里嵌套的普通字重子元素（如标题里的行内 code）不该
+   跟着变粗，所以把它们重置回去；嵌套的加粗子元素自己有 [data-wv-bold]，会
+   重新拿到描边。这条必须排在上面那条之后（同特异性）。 */
+[data-webview-mode] [data-wv-bold] :not([data-wv-bold]) {
+    -webkit-text-stroke: 0;
+}

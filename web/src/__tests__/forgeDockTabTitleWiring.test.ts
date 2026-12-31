@@ -55,8 +55,11 @@ describe('App.vue consumes the forge runtime', () => {
   it('routes title and icon through the shared resolvers', () => {
     // The dock entries are rendered by one component, which resolves the label
     // and the glyph through the runtime; App.vue itself never names forge.
-    expect(button).toContain('resolveDockTitle(props.tab)')
-    expect(button).toContain('resolveDockIcon(props.tab)')
+    // Title and icon come from the shared entry resolver, which itself reads
+    // resolveDockTitle / resolveDockIcon — plugins and apps alike.
+    expect(button).toContain('resolveDockEntry(props.tab)')
+    expect(readWebFile('src/composables/dockEntries.ts')).toContain('resolveDockTitle(tab)')
+    expect(readWebFile('src/composables/dockEntries.ts')).toContain('resolveDockIcon(tab)')
     expect(app).not.toContain("if (tab === 'forge') return t(forgeTabTitleKey")
     expect(app).not.toContain('function wideDockTabTitle')
   })

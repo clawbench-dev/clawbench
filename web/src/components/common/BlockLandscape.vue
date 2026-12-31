@@ -116,6 +116,7 @@ const rotated = computed(() => shouldRotateBlockLandscape({
   isTouchPrimary: isTouchPrimary.value,
   width: viewport.value.width,
   height: viewport.value.height,
+  isHtmlPreview: state.value?.source.classList.contains('html-preview-figure') ?? false,
 }))
 
 let restoreFocusTo: HTMLElement | null = null

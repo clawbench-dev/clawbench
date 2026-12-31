@@ -106,6 +106,12 @@ export interface FileContentResponse {
   windowStart?: number
   windowEnd?: number
   windowTruncated?: boolean
+  /**
+   * Canonical text encoding the content was decoded with (e.g. "UTF-8",
+   * "GBK"). Absent on binary responses. Sent back on save so edits are
+   * written in the file's original charset.
+   */
+  encoding?: string
 }
 
 export interface CachedFileContent extends FileContentResponse {
@@ -622,7 +628,11 @@ export function nextLoadWindow(
  * whole file. The query params are appended after the path so both the
  * absolute-path and project-relative forms carry them.
  */
-export function buildPreviewUrl(path: string, window?: FetchWindow | null): string {
+export function buildPreviewUrl(
+  path: string,
+  window?: FetchWindow | null,
+  encoding?: string | null,
+): string {
   const normalized = normalizeSlashes(path)
   let url: string
   if (isAbsolutePath(normalized)) {
@@ -631,9 +641,14 @@ export function buildPreviewUrl(path: string, window?: FetchWindow | null): stri
     const cleanPath = normalized.replace(/^\/+/, '')
     url = `/api/fs/file/${encodeURIComponent(cleanPath)}`
   }
-  if (!window) return url
+  const params: string[] = []
+  if (window) params.push(`lineStart=${window.start}&lineEnd=${window.end}`)
+  // "auto" (or absent) is the server's default — only an explicit pick is sent,
+  // so the ordinary request URL stays byte-identical to before.
+  if (encoding && encoding !== 'auto') params.push(`encoding=${encodeURIComponent(encoding)}`)
+  if (params.length === 0) return url
   const sep = url.includes('?') ? '&' : '?'
-  return `${url}${sep}lineStart=${window.start}&lineEnd=${window.end}`
+  return `${url}${sep}${params.join('&')}`
 }
 
 export const DEFAULT_SAFE_AREA_TOP = 36
@@ -850,11 +865,19 @@ export class CodeLinkPreviewCache {
     public readonly largeFileThreshold = LARGE_FILE_THRESHOLD_BYTES
   ) {}
 
-  public buildKey(projectRoot: string, normalizedPath: string, window?: FetchWindow | null): string {
+  public buildKey(
+    projectRoot: string,
+    normalizedPath: string,
+    window?: FetchWindow | null,
+    encoding?: string | null,
+  ): string {
     const base = `${normalizeSlashes(projectRoot)}::${normalizeSlashes(normalizedPath)}`
     // Windowed responses hold only a slice of the file, so two windows of the
     // same path are different cache entries.
-    return window ? `${base}::${window.start}-${window.end}` : base
+    const key = window ? `${base}::${window.start}-${window.end}` : base
+    // A different encoding decodes to different text — never serve one
+    // encoding's cached bytes for another. "auto"/absent keeps the old key.
+    return encoding && encoding !== 'auto' ? `${key}::enc=${encoding}` : key
   }
 
   public get(key: string, now = Date.now()): CachedFileContent | undefined {

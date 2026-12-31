@@ -12,6 +12,7 @@ vi.mock('@/utils/api', () => ({
 
 import {
   deleteHostApp,
+  ensureHostAppRunning,
   hostAppIdFromTabId,
   hostAppTabId,
   hostAppStatusLabel,
@@ -229,5 +230,50 @@ describe('useHostApps', () => {
     // 编译期页签 id 必须还原成 null，否则会被当成应用去查清单。
     expect(hostAppIdFromTabId('stats')).toBeNull()
     expect(hostAppIdFromTabId('chat')).toBeNull()
+  })
+})
+describe('ensureHostAppRunning', () => {
+  beforeEach(() => {
+    apiGet.mockReset()
+    apiPost.mockReset()
+    resetHostApps()
+  })
+
+  it('清单里写着 running 但服务端实际已停：拉起它', async () => {
+    apiGet.mockResolvedValueOnce({ apps: [app({ runtime: { appId: 'demo', state: 'running' } })] })
+    await loadHostApps()
+
+    apiGet.mockResolvedValueOnce({ appId: 'demo', state: 'stopped' })
+    apiPost.mockResolvedValueOnce({ appId: 'demo', state: 'running' })
+
+    const res = await ensureHostAppRunning('demo')
+
+    expect(apiGet).toHaveBeenLastCalledWith('/api/apps/demo/status')
+    expect(apiPost).toHaveBeenCalledWith('/api/apps/demo/start', {})
+    expect(res.runtime?.state).toBe('running')
+    expect(useHostApps().apps.value[0].runtime.state).toBe('running')
+  })
+
+  it('服务端说还在跑就不再重复启动', async () => {
+    apiGet.mockResolvedValueOnce({ apps: [app({ runtime: { appId: 'demo', state: 'running' } })] })
+    await loadHostApps()
+
+    apiGet.mockResolvedValueOnce({ appId: 'demo', state: 'running' })
+    const res = await ensureHostAppRunning('demo')
+
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(res.runtime?.state).toBe('running')
+  })
+
+  it('纯前端应用没有进程，不做任何请求', async () => {
+    apiGet.mockResolvedValueOnce({ apps: [app({ kind: 'frontend' })] })
+    await loadHostApps()
+    apiGet.mockClear()
+
+    const res = await ensureHostAppRunning('demo')
+
+    expect(apiGet).not.toHaveBeenCalled()
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(res.runtime).toBeNull()
   })
 })

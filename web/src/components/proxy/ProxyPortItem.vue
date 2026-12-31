@@ -12,6 +12,11 @@
         :aria-label="statusText"
       ></span>
       <span class="port-name" :class="{ 'is-placeholder': !name }">{{ name || t('proxy.unnamedMapping') }}</span>
+      <span
+        v-if="isAuto"
+        class="port-source"
+        :title="t('proxy.autoCreatedHint')"
+      >{{ t('proxy.autoCreated') }}</span>
       <SwitchControl
         class="toggle-switch"
         :model-value="enabled"
@@ -134,7 +139,7 @@ import { useI18n } from 'vue-i18n'
 import CopyButton from '@/components/common/CopyButton.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
-import { buildServerAddress } from '@/utils/portForwardUtils.ts'
+import { buildServerAddress, isAutoPort } from '@/utils/portForwardUtils.ts'
 
 const { t } = useI18n()
 
@@ -149,6 +154,8 @@ const props = defineProps({
   detectedProtocol: { type: String, default: '' },
   /** 'forward' (ssh -L) or 'reverse' (server listens, dials the peer). */
   direction: { type: String, default: 'forward' },
+  /** 'manual' (stays until deleted) or 'auto' (reclaimed after 30 min idle). */
+  source: { type: String, default: 'manual' },
   /** 'local' (this client / server loopback) or 'bridge' (a registered bridge). */
   targetKind: { type: String, default: 'local' },
   deviceId: { type: String, default: '' },
@@ -174,6 +181,9 @@ defineEmits(['open', 'reconnect', 'edit', 'remove', 'toggleEnabled', 'test'])
 
 const isSerial = computed(() => props.protocol === 'serial')
 const isReverse = computed(() => props.direction === 'reverse')
+// Shared predicate so the badge and any future consumer agree on what "auto"
+// means (an absent source is manual — the side that is never reclaimed).
+const isAuto = computed(() => isAutoPort({ source: props.source }))
 /**
  * What the target speaks: 'http' / 'https' / 'ssh', or empty when never probed
  * / unrecognized — then it is shown as a plain TCP port. `detectedProtocol`
@@ -353,6 +363,19 @@ const statusText = computed(() => {
 .port-name.is-placeholder {
   color: var(--text-muted, #999);
   font-weight: 400;
+}
+
+/* Auto-created mappings are reclaimed after 30 minutes idle — the badge says so
+   so a row disappearing later is not a mystery. */
+.port-source {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  padding: var(--space-1) var(--space-3);
+  border-radius: 0;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  line-height: 1;
 }
 
 .port-status {

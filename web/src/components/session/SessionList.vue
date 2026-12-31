@@ -726,7 +726,6 @@ const pager = usePagedSessionList({
           cursor: cursor.cursor,
           cursor_id: cursor.cursorId,
           ...(cursor.cursorPinned !== null ? { cursor_pinned: String(cursor.cursorPinned) } : {}),
-          ...(cursor.cursorEmpty !== null ? { cursor_empty: String(cursor.cursorEmpty) } : {}),
           ...(cursor.cursorSortOrder !== null ? { cursor_sort_order: String(cursor.cursorSortOrder) } : {}),
         }
       : {}
@@ -738,7 +737,6 @@ const pager = usePagedSessionList({
       nextCursor: String(data.nextCursor ?? ''),
       nextCursorId: String(data.nextCursorId ?? ''),
       nextCursorPinned: typeof data.nextCursorPinned === 'number' ? data.nextCursorPinned : null,
-      nextCursorEmpty: typeof data.nextCursorEmpty === 'number' ? data.nextCursorEmpty : null,
       nextCursorSortOrder: typeof data.nextCursorSortOrder === 'number' ? data.nextCursorSortOrder : null,
     }
   },
@@ -954,6 +952,9 @@ async function onDragEnd(evt) {
 
 function addSessionLocally(session) {
   if (!session) return
+  // With 「隐藏空会话」 on, a brand-new (message-less) session is not listed —
+  // adding it here would show a row the next reload drops again.
+  if (sort.hideEmpty.value) return
   if (sessions.value.some(s => s.id === session.id)) return
   sessions.value = [session, ...sessions.value]
 }
@@ -1101,7 +1102,7 @@ watch(() => store.state.sessionListVersion, async () => {
 
 // The footer's sort menu changed: re-fetch from page 1 (the server owns the
 // order, so the old page's cursor is no longer valid).
-watch([() => sort.mode.value, () => sort.emptyLast.value], () => {
+watch([() => sort.mode.value, () => sort.hideEmpty.value], () => {
   reload()
 })
 

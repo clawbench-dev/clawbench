@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 
 /**
  * The browser panel's rendering contract: tab strip on top, one toolbar row,
@@ -47,6 +47,21 @@ vi.mock('@/components/common/ModalDialog.vue', () => ({
   },
 }))
 
+// 本机地址横幅：端口映射那串依赖用替身，只验「弹横幅 → 建立映射 → 改写地址」。
+const pfPorts = ref<Array<{ port: number; localPort: number; host: string; direction: string; enabled: boolean; protocol: string }>>([])
+const pfLoadPorts = vi.fn().mockResolvedValue(undefined)
+const pfEnsurePortRegistered = vi.fn()
+const pfEnsureLocalListener = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/usePortForward', () => ({
+  usePortForward: () => ({
+    isAppMode: { value: true },
+    ports: pfPorts,
+    loadPorts: pfLoadPorts,
+    ensurePortRegistered: pfEnsurePortRegistered,
+    ensureLocalListener: pfEnsureLocalListener,
+  }),
+}))
+
 // 清浏览数据的确认走全站的 useDialog().confirm()：只验怎么问的、按答案怎么走。
 const dialogConfirm = vi.fn()
 vi.mock('@/composables/useDialog', () => ({
@@ -54,6 +69,7 @@ vi.mock('@/composables/useDialog', () => ({
 }))
 
 import BrowserPanel from '@/components/browser/BrowserPanel.vue'
+import { _resetLoopbackDeclinedForTest } from '@/composables/useBrowserLoopback'
 import { _resetBrowserPanelForTesting, useBrowserPanel } from '@/composables/useBrowserPanel'
 import {
   _resetBrowserChromeForTest,
@@ -125,6 +141,10 @@ const i18n = createI18n({
         suggestSearch: 'Search: {text}',
         retry: 'Retry',
         tabLimit: 'Tab limit reached ({max}), close one first',
+        loopbackOfferTitle: '{address} is on this device by default',
+        loopbackOfferDesc: 'Create a port mapping?',
+        loopbackOfferCreate: 'Create mapping',
+        loopbackOfferDismiss: 'No, open as-is',
         empty: { title: 'No page open yet', desc: 'Type a URL above.' },
         loadError: {
           nameNotResolved: 'the site was not found',
@@ -166,11 +186,17 @@ function mountPanel() {
 beforeEach(() => {
   _resetBrowserPanelForTesting()
   _resetBrowserOpenForTest()
+  _resetLoopbackDeclinedForTest()
   resetBrowserStorage()
   _resetBrowserChromeForTest()
   toastShow.mockReset()
   dialogConfirm.mockReset()
   dialogConfirm.mockResolvedValue(true)
+  pfPorts.value = []
+  pfLoadPorts.mockReset().mockResolvedValue(undefined)
+  pfEnsurePortRegistered.mockReset().mockResolvedValue(3000)
+  pfEnsureLocalListener.mockReset().mockResolvedValue(true)
+  delete (window as any).ClawBenchNative
   handlers.length = 0
   apiPost.mockReset()
   apiPost.mockResolvedValue({ ok: true })
@@ -538,9 +564,8 @@ describe('the address bar', () => {
 })
 
 describe('a loopback address typed into the address bar', () => {
-  // 浏览器跑在客户端里，127.0.0.1 指的是用户那台电脑；现在的约定是地址原样
-  // 打开，不自动创建端口映射（需要映射时由用户在端口映射面板手动创建）。
-  it('opens a loopback address as typed (no port mapping is created)', async () => {
+  // 测试里没装原生桥：isAppMode 为 false，本机地址原样打开、不弹横幅。
+  it('opens a loopback address as typed when not in app mode', async () => {
     const wrapper = mountPanel()
     await nextTick()
     const input = wrapper.find('[data-role="browser-address"]')
@@ -550,6 +575,7 @@ describe('a loopback address typed into the address bar', () => {
       expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
         .toBe('http://127.0.0.1:3000/a?x=1')
     })
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
   })
 
   it('leaves an ordinary address alone too', async () => {
@@ -560,6 +586,112 @@ describe('a loopback address typed into the address bar', () => {
     await input.trigger('keydown.enter')
     await nextTick()
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
+  })
+})
+
+describe('the loopback port-mapping banner (app mode)', () => {
+  const originalLocation = window.location
+
+  // 装一个最小原生桥让 useAppMode 认出 App 模式（桌面壳）。
+  beforeEach(() => {
+    ;(window as any).ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      getCapabilities: () => ({ tunnel: true }),
+    }
+    // jsdom 的默认 origin 是 http://localhost:3000 —— 那看起来像「页面本身
+    // 从本机地址加载」（服务端与客户端同机），判定会直接放行不弹横幅。这里把
+    // 页面钉在一个远端 origin 上，模拟「浏览器在客户端、服务端在另一台机器」。
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { origin: 'https://clawbench.example', protocol: 'https:', hostname: 'clawbench.example' },
+    })
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+  })
+
+  it('opens the address as-is and shows a closable banner when no mapping covers the port', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/a?x=1')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(true)
+    })
+    // 默认不映射：原地址先打开。
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('http://127.0.0.1:3000/a?x=1')
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').text()).toContain('127.0.0.1:3000')
+  })
+
+  it('creates an auto mapping and rewrites the address when the user confirms', async () => {
+    pfEnsurePortRegistered.mockResolvedValue(4000)
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/a?x=1')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(true)
+    })
+    await wrapper.find('[data-action="loopback-offer-create"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
+        .toBe('http://localhost:4000/a?x=1')
+    })
+    expect(pfEnsurePortRegistered).toHaveBeenCalledWith(3000, 'http')
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
+  })
+
+  it('dismissing the banner does not create a mapping and stops asking for that port', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(true)
+    })
+    await wrapper.find('[data-action="loopback-offer-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
+    expect(pfEnsurePortRegistered).not.toHaveBeenCalled()
+    // 同一个端口再打开不再问。
+    await input.setValue('localhost:3000/again')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
+  })
+
+  it('rewrites straight to an existing mapping without asking', async () => {
+    pfPorts.value = [{ port: 3000, localPort: 4000, host: '', direction: 'forward', enabled: true, protocol: 'tcp' }]
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/a?x=1')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
+        .toBe('http://localhost:4000/a?x=1')
+    })
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
+  })
+
+  it('hides the banner when the user navigates somewhere else', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(true)
+    })
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-loopback-offer"]').exists()).toBe(false)
   })
 })
 

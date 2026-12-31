@@ -300,3 +300,47 @@ describe('desktop SHA256SUMS', () => {
     expect(go).not.toContain('gh-proxy')
   })
 })
+
+describe('bridges are published on their own, never inside a server package', () => {
+  // 桥接器（cmd/bridge）是独立产品：release 里只作为原始资产发布
+  // （clawbench-bridge-<platform>-<tag>[.exe]），五个服务端 zip 与 Docker 镜像
+  // 只带服务端二进制。回归点：曾经五个 server zip 把五个平台的桥接器都塞进去，
+  // 下载服务端的人会拿到一堆无关的二进制。
+  const SERVER_JOBS = [
+    'build-linux',
+    'build-linux-arm64',
+    'build-windows',
+    'build-macos-arm64',
+    'build-macos-amd64',
+  ]
+
+  it('no server job downloads, copies or needs the bridge build', () => {
+    const js = jobs(releaseYml())
+    for (const name of SERVER_JOBS) {
+      const job = js[name]
+      expect(job, `missing job ${name}`).toBeTruthy()
+      expect(job, `${name} still downloads bridge binaries`).not.toContain('bridge-binaries')
+      expect(job, `${name} still copies bridge binaries`).not.toContain('clawbench-bridge')
+      expect(job, `${name} still needs build-bridges`).not.toContain('build-bridges')
+    }
+  })
+
+  it('the Docker image only carries the server binary', () => {
+    const dockerfile = readFileSync(repoPath('Dockerfile'), 'utf8')
+    expect(dockerfile).not.toContain('clawbench-bridge')
+  })
+
+  it('build-bridges still publishes all five versioned raw assets', () => {
+    const job = jobs(releaseYml())['build-bridges']
+    expect(job, 'missing build-bridges job').toBeTruthy()
+    for (const asset of [
+      'clawbench-bridge-windows-amd64-${{ env.RELEASE_TAG }}.exe',
+      'clawbench-bridge-darwin-amd64-${{ env.RELEASE_TAG }}',
+      'clawbench-bridge-darwin-arm64-${{ env.RELEASE_TAG }}',
+      'clawbench-bridge-linux-amd64-${{ env.RELEASE_TAG }}',
+      'clawbench-bridge-linux-arm64-${{ env.RELEASE_TAG }}',
+    ]) {
+      expect(job, `bridge asset no longer uploaded: ${asset}`).toContain(asset)
+    }
+  })
+})

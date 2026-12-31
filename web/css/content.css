@@ -146,6 +146,94 @@
     height: auto;
 }
 
+/* Inline HTML preview (```html-preview fence): a sandboxed iframe the model
+   wrote for the user to browse. Same shell as a code block / table block — a
+   header bar with label + copy menu + fullscreen, then the frame. The frame
+   reports its own document height via postMessage (see utils/htmlPreviewBlock.ts),
+   so the initial height is only a placeholder until that arrives. Chat bubbles
+   do NOT sit inside a `.markdown-body`, so this rule is unscoped. */
+.html-preview-figure {
+    margin: 0.4em 0;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    max-width: 100%;
+    background: var(--bg-secondary);
+}
+
+.html-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-1) var(--space-4);
+    background: var(--code-bg);
+    border-bottom: 1px solid var(--border-color);
+    font-size: var(--font-size-xs);
+    line-height: var(--line-height-snug);
+    user-select: none;
+    min-height: calc(22 * var(--dp));
+}
+
+.html-preview-label {
+    color: var(--text-muted);
+    font-weight: var(--font-weight-medium);
+    text-transform: lowercase;
+    font-family: var(--font-mono);
+}
+
+.html-preview-header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.html-preview-copy-btn,
+.html-preview-landscape-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: calc(22 * var(--dp));
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0 calc(3 * var(--dp));
+    opacity: var(--opacity-muted);
+    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
+    outline: none;
+    box-shadow: none;
+}
+
+.html-preview-landscape-btn {
+    width: calc(22 * var(--dp));
+    padding: 0;
+}
+
+.html-preview-copy-btn {
+    gap: 1px;
+}
+
+.html-preview-copy-btn:hover,
+.html-preview-landscape-btn:hover {
+    opacity: 1;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+}
+
+.html-preview-copy-btn[aria-expanded="true"] {
+    opacity: 1;
+    color: var(--accent-color);
+    background: var(--bg-tertiary);
+}
+
+.html-preview-frame {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent;
+}
+
 /* KaTeX display math 样式
  * 【注意】需要同时覆盖 .markdown-body（MarkdownPreview）和 .chat-message（ChatPanel），
  * 因为 KaTeX 的渲染结果 <span class="katex-display"> 会被 v-html 插入到这两种容器中 */

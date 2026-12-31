@@ -8,6 +8,15 @@ package tools
 // cannot start racing on the filesystem or the turn budget by accident.
 type ParallelSafe interface{ ParallelSafe() bool }
 
+// Deferred marks a tool whose full declaration is withheld from the model
+// until the built-in tool_search loads it. The prompt still lists it by name
+// and one-line snippet, so the model knows it exists; the schema (which is the
+// expensive part, paid on every model call) is only sent once it is loaded.
+//
+// Only tools that supply this interface can opt in; everything else is
+// declared up front, which is the safe default.
+type Deferred interface{ Deferred() bool }
+
 // The read-only tools declare it true. They take no locks and write nothing,
 // so two of them in one batch cannot interfere.
 func (ReadTool) ParallelSafe() bool { return true }

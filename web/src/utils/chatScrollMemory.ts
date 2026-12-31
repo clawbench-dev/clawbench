@@ -13,8 +13,11 @@
  *   partially loaded history can still land in the right place).
  * - Only a STILL session is restored. A running one still lands at the bottom:
  *   its output is the point, and restoring mid-list would hide it.
- * - Memory is in-memory only (page lifetime, not across reloads), matching the
- *   file-preview scroll cache (`fileScrollCache.ts`).
+ * - The memory is persisted to localStorage so it survives a page reload /
+ *   WebView recreation (issue #877: Android returning from the background may
+ *   reload the page, which used to lose the in-memory map and drop the reader
+ *   back at the newest message). Storage failures (quota, private mode) fall
+ *   back to the in-memory map.
  */
 export interface ChatScrollEntry {
   /** Raw scroll offset when the user left. */
@@ -36,22 +39,79 @@ export interface ChatScrollEntry {
   tailId?: string
 }
 
+const STORAGE_KEY = 'clawbenchChatScrollMemory'
+
 const memory = new Map<string, ChatScrollEntry>()
 
 /** Maximum entries to keep (oldest evicted first) — prevents unbounded growth. */
 const MAX_ENTRIES = 100
 
+function getStorage(): Storage | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    return localStorage
+  } catch {
+    return null
+  }
+}
+
+function persist(): void {
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify([...memory.entries()]))
+  } catch {
+    // Quota exceeded / storage disabled — the in-memory map still works for
+    // the current page lifetime.
+  }
+}
+
+function loadFromStorage(): void {
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    const raw = storage.getItem(STORAGE_KEY)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return
+    for (const item of parsed) {
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || !item[1] || typeof item[1] !== 'object') continue
+      const entry = item[1] as Partial<ChatScrollEntry>
+      const valid =
+        typeof entry.scrollTop === 'number' && Number.isFinite(entry.scrollTop) &&
+        typeof entry.anchorKey === 'string' &&
+        typeof entry.anchorOffset === 'number' && Number.isFinite(entry.anchorOffset) &&
+        typeof entry.ratio === 'number' && Number.isFinite(entry.ratio) &&
+        (entry.tailId === undefined || typeof entry.tailId === 'string')
+      if (!valid) continue
+      memory.set(item[0], entry as ChatScrollEntry)
+      if (memory.size > MAX_ENTRIES) {
+        const oldest = memory.keys().next().value
+        if (oldest !== undefined) memory.delete(oldest)
+      }
+    }
+  } catch {
+    // Corrupt payload — start with an empty memory instead of breaking the page.
+  }
+}
+
+loadFromStorage()
+
 export function saveChatScrollPosition(sessionId: string, entry: ChatScrollEntry): void {
   if (!sessionId) return
+  // Re-insert so the Map order tracks recency for the FIFO cap.
+  memory.delete(sessionId)
   memory.set(sessionId, entry)
   if (memory.size > MAX_ENTRIES) {
     const oldest = memory.keys().next().value
     if (oldest !== undefined) memory.delete(oldest)
   }
+  persist()
 }
 
 export function clearChatScrollPosition(sessionId: string): void {
-  memory.delete(sessionId)
+  if (!memory.delete(sessionId)) return
+  persist()
 }
 
 export function getChatScrollPosition(sessionId: string): ChatScrollEntry | undefined {
@@ -77,4 +137,18 @@ export function shouldRestoreChatScroll(hasMemory: boolean, isRunning: boolean):
 /** @internal Reset all state — for tests only. */
 export function _resetChatScrollMemory(): void {
   memory.clear()
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    if (storage.getItem(STORAGE_KEY) !== null) storage.removeItem(STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+/** @internal Simulate a page reload: drop the in-memory cache and re-read the
+ *  persisted entries — for tests only. */
+export function _reloadChatScrollMemory(): void {
+  memory.clear()
+  loadFromStorage()
 }

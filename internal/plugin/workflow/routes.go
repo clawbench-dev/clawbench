@@ -254,6 +254,7 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 		writeWorkflowError(w, r, errInvalidGraph(issues...))
 		return
 	}
+	applyAutoLayoutIfBlank(&g)
 	projectID, err := store.ProjectIDForPath(project)
 	if err != nil {
 		writeWorkflowError(w, r, err)
@@ -365,6 +366,14 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 			return
 		}
 		generateWorkflowNameRoute(w, r, wf)
+	case "layout":
+		// 画布「自动重排」：只算坐标、不落库，结构不改。请求体是一张图（前端
+		// 当前的未保存图），返回 id → 坐标。
+		if r.Method != http.MethodPost {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		relayoutWorkflowRoute(w, r)
 	default:
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
 	}
@@ -405,6 +414,7 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 			writeWorkflowError(w, r, errInvalidGraph(issues...))
 			return
 		}
+		applyAutoLayoutIfBlank(&g)
 	} else if replaceGraph {
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
 		g = wf.Graph

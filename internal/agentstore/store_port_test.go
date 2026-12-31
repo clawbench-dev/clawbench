@@ -1014,7 +1014,7 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 
 	// The stale copy is gone and the current shared prompt is used exactly once.
 	got := model.Agents["pi"].RuntimeSystemPrompt
-	assert.Equal(t, 1, strings.Count(got, "## User Interaction (Highest Priority)"),
+	assert.Equal(t, 1, strings.Count(got, "## User Interaction\n"),
 		"the shared prompt must appear exactly once")
 	assert.Contains(t, got, "ONE fenced code block whose language is", "the current shared prompt must be used")
 	assert.NotContains(t, got, "OLD XML FORMAT", "the stale copy must be gone")

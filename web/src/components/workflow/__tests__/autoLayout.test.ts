@@ -1,79 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import {
-  LAYOUT_LAYER_GAP,
-  LAYOUT_ORIGIN_X,
-  LAYOUT_ORIGIN_Y,
-  LAYOUT_ROW_GAP,
-  autoLayoutVertical,
-} from '@/components/workflow/autoLayout'
 import { buildTemplateGraph } from '@/components/workflow/templates'
 
 /**
- * 竖向默认排版：入口在上，每往下一层往下排，同层节点左右并排、整层居中。
+ * 排版算法只有服务端一份（internal/plugin/workflow/layout.go）：前端模板
+ * 不再自己算坐标，节点坐标一律留 0，新建流程时由服务端自动排好。
+ * 这里的测试钉住「前端不再自带排版、坐标留空交给服务端」。
  */
-describe('autoLayoutVertical', () => {
-  it('lays a linear chain out top to bottom in one column', () => {
-    const pos = autoLayoutVertical(
-      [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
-      [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }],
-    )
-    expect(pos.a).toEqual({ x: LAYOUT_ORIGIN_X, y: LAYOUT_ORIGIN_Y })
-    expect(pos.b).toEqual({ x: LAYOUT_ORIGIN_X, y: LAYOUT_ORIGIN_Y + LAYOUT_LAYER_GAP })
-    expect(pos.c).toEqual({ x: LAYOUT_ORIGIN_X, y: LAYOUT_ORIGIN_Y + LAYOUT_LAYER_GAP * 2 })
+describe('templates leave coordinates to the server layout', () => {
+  it('every template node ships with zero coordinates', () => {
+    for (const id of ['makerReviewer', 'parallelReview', 'blank'] as const) {
+      const g = buildTemplateGraph(id)
+      expect(g.nodes.length).toBeGreaterThan(0)
+      for (const n of g.nodes) {
+        expect(n.x).toBe(0)
+        expect(n.y).toBe(0)
+      }
+    }
   })
 
-  it('puts parallel branches side by side on the same row and centers the whole layer', () => {
-    const pos = autoLayoutVertical(
-      [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }],
-      [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: 'b', to: 'd' }, { from: 'c', to: 'd' }],
-    )
-    // 分支 b、c 同一行、左右并排
-    expect(pos.b.y).toBe(pos.c.y)
-    expect(Math.abs(pos.b.x - pos.c.x)).toBe(LAYOUT_ROW_GAP)
-    // 分支那行有两个节点、比单节点那两行宽 → 单节点居中对齐分支行的中点
-    expect(pos.a.x).toBeGreaterThan(pos.b.x)
-    expect(pos.a.x).toBeLessThan(pos.c.x)
-    // 汇聚在下一层
-    expect(pos.d.y).toBe(pos.a.y + LAYOUT_LAYER_GAP * 2)
-  })
-
-  it('ignores back edges when computing layers so a loop does not collapse the chain', () => {
-    const pos = autoLayoutVertical(
-      [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
-      [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'a' }],
-    )
-    expect(pos.a.y).toBeLessThan(pos.b.y)
-    expect(pos.b.y).toBeLessThan(pos.c.y)
-  })
-
-  it('returns an empty map for an empty graph', () => {
-    expect(autoLayoutVertical([], [])).toEqual({})
-  })
-})
-
-describe('templates use the vertical layout', () => {
-  it('makerReviewer stacks its three steps vertically', () => {
-    const g = buildTemplateGraph('makerReviewer')
-    const ys = g.nodes.map((n) => n.y)
-    expect(ys[0]).toBeLessThan(ys[1])
-    expect(ys[1]).toBeLessThan(ys[2])
-    expect(new Set(g.nodes.map((n) => n.x)).size).toBe(1)
-  })
-
-  it('parallelReview puts the three reviewers on one row below the prep step', () => {
+  it('keeps the template structure intact (edges still connect the nodes)', () => {
     const g = buildTemplateGraph('parallelReview')
-    const byName = new Map(g.nodes.map((n) => [n.name, n]))
-    const prep = byName.get('准备')!
-    const reviewers = g.nodes.filter((n) => n.name.startsWith('评审'))
-    expect(reviewers).toHaveLength(3)
-    for (const r of reviewers) expect(r.y).toBeGreaterThan(prep.y)
-    expect(new Set(reviewers.map((r) => r.y)).size).toBe(1)
-    expect(new Set(reviewers.map((r) => r.x)).size).toBe(3)
+    const ids = new Set(g.nodes.map((n) => n.id))
+    expect(g.edges.length).toBe(7)
+    for (const e of g.edges) {
+      expect(ids.has(e.from)).toBe(true)
+      expect(ids.has(e.to)).toBe(true)
+    }
   })
 })
 
 describe('canvas relayout button', () => {
-  it('adds an icon-only header action that re-runs the vertical layout', async () => {
+  it('calls the server layout endpoint instead of a local layout module', async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     let sfc = ''
@@ -88,7 +45,8 @@ describe('canvas relayout button', () => {
     expect(sfc).toContain('data-action="workflow-relayout"')
     expect(sfc).toMatch(/data-action="workflow-relayout"[\s\S]{0,400}?<Wand2 :size="14" \/>/)
     expect(sfc).toMatch(/data-action="workflow-relayout"[\s\S]{0,400}?:title="[^"]+"/)
-    expect(sfc).toContain("import { autoLayoutVertical } from './autoLayout'")
-    expect(sfc).toMatch(/function relayoutVertical\(\)[\s\S]{0,600}autoLayoutVertical\(/)
+    expect(sfc).toContain('layoutWorkflow')
+    expect(sfc).not.toContain('autoLayoutVertical')
+    expect(sfc).toMatch(/function relayoutVertical\(\)[\s\S]{0,600}layoutWorkflow\(/)
   })
 })

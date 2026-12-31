@@ -28,7 +28,14 @@ describe('usePagedSessionList', () => {
     await pager.loadMore()
     expect(pager.items.value.map(r => r.id)).toEqual(['a', 'b'])
     expect(pager.hasMore.value).toBe(false)
-    expect(fetchPage).toHaveBeenLastCalledWith({ cursor: 't1', cursorId: 'a', cursorPinned: 0, cursorEmpty: null, cursorSortOrder: null })
+    expect(fetchPage).toHaveBeenLastCalledWith({
+      cursor: 't1',
+      cursorId: 'a',
+      cursorPinned: 0,
+      cursorSortOrder: null,
+      cursorProjectId: null,
+      cursorProjectOrder: '',
+    })
   })
 
   it('coalesces concurrent first-page loads into at most two requests', async () => {

@@ -11,10 +11,11 @@ export interface PagedCursor {
   cursor: string
   cursorId: string
   cursorPinned: number | null
-  /** Whether the last row of the page was an empty session (empty_last rule). */
-  cursorEmpty: number | null
   /** The last row's manual sort order (manual sort). */
   cursorSortOrder: number | null
+  /** Grouped global list: the last row's project id + the frozen project ranking. */
+  cursorProjectId?: number | null
+  cursorProjectOrder?: string
 }
 
 export interface PagedPage<T> {
@@ -23,8 +24,9 @@ export interface PagedPage<T> {
   nextCursor: string
   nextCursorId: string
   nextCursorPinned: number | null
-  nextCursorEmpty?: number | null
   nextCursorSortOrder?: number | null
+  nextCursorProjectId?: number | null
+  nextCursorProjectOrder?: string
 }
 
 export interface UsePagedSessionListOptions<T> {
@@ -49,8 +51,9 @@ export function usePagedSessionList<T>(options: UsePagedSessionListOptions<T>) {
   let cursor = ''
   let cursorId = ''
   let cursorPinned: number | null = null
-  let cursorEmpty: number | null = null
   let cursorSortOrder: number | null = null
+  let cursorProjectId: number | null = null
+  let cursorProjectOrder = ''
   let inFlightFirst: Promise<void> | null = null
   let rerunRequested = false
 
@@ -58,8 +61,9 @@ export function usePagedSessionList<T>(options: UsePagedSessionListOptions<T>) {
     cursor = page.nextCursor || ''
     cursorId = page.nextCursorId || ''
     cursorPinned = page.nextCursorPinned
-    cursorEmpty = typeof page.nextCursorEmpty === 'number' ? page.nextCursorEmpty : null
     cursorSortOrder = typeof page.nextCursorSortOrder === 'number' ? page.nextCursorSortOrder : null
+    cursorProjectId = typeof page.nextCursorProjectId === 'number' ? page.nextCursorProjectId : null
+    cursorProjectOrder = page.nextCursorProjectOrder || ''
     hasMore.value = page.hasMore
   }
 
@@ -87,8 +91,9 @@ export function usePagedSessionList<T>(options: UsePagedSessionListOptions<T>) {
               cursor = ''
               cursorId = ''
               cursorPinned = null
-              cursorEmpty = null
               cursorSortOrder = null
+              cursorProjectId = null
+              cursorProjectOrder = ''
               options.onPage?.(items.value, true)
             }
           } finally {
@@ -106,7 +111,14 @@ export function usePagedSessionList<T>(options: UsePagedSessionListOptions<T>) {
     if (loadingMore.value || !hasMore.value || !cursor || !cursorId) return
     loadingMore.value = true
     try {
-      const page = await options.fetchPage({ cursor, cursorId, cursorPinned, cursorEmpty, cursorSortOrder })
+      const page = await options.fetchPage({
+        cursor,
+        cursorId,
+        cursorPinned,
+        cursorSortOrder,
+        cursorProjectId,
+        cursorProjectOrder,
+      })
       const seen = new Set(items.value.map(options.keyOf))
       const appended = page.rows.filter((row) => {
         const key = options.keyOf(row)
@@ -130,8 +142,9 @@ export function usePagedSessionList<T>(options: UsePagedSessionListOptions<T>) {
     cursor = ''
     cursorId = ''
     cursorPinned = null
-    cursorEmpty = null
     cursorSortOrder = null
+    cursorProjectId = null
+    cursorProjectOrder = ''
     items.value = []
     loading.value = false
     loadingMore.value = false

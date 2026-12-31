@@ -351,7 +351,7 @@
               </div>
 
               <div class="kb-docs">
-                <PanelSkeleton v-if="loadingDocuments && documents.length === 0" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
+                <PanelSkeleton v-if="loadingDocuments && documents.length === 0" class="kb-docs-skeleton" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
 
                 <EmptyState
                   v-else-if="documents.length === 0"
@@ -2211,6 +2211,11 @@ defineExpose({
   min-height: 0;
   overflow-y: auto;
   padding: var(--panel-body-pad);
+}
+
+/* 真实文档行（.kb-doc）左右内边距 --space-2（4dp），骨架默认 8dp 会多缩进。 */
+.kb-docs-skeleton {
+  --panel-skeleton-inset: var(--space-2);
 }
 
 .kb-results-head {

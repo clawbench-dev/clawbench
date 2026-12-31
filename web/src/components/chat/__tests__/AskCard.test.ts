@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AskCard from '@/components/chat/AskCard.vue'
-import { applyCardUpdate, cardLiveStateOf, resetCardLiveStates } from '@/utils/cardLiveState'
+import { applyCardUpdate, cardLiveStateOf, clearSessionCardLiveStates, resetCardLiveStates } from '@/utils/cardLiveState'
 
 const i18n = createI18n({
   legacy: false,
@@ -274,5 +274,14 @@ describe('cardLiveState', () => {
     applyCardUpdate({ state: 'settled' })
     applyCardUpdate({ card_id: 'card-3' })
     expect(cardLiveStateOf('card-3')).toBeUndefined()
+  })
+
+  it('drops a session live entries on rewind without touching other sessions', () => {
+    resetCardLiveStates()
+    applyCardUpdate({ session_id: 's1', card_id: 'card-1', state: 'settled' })
+    applyCardUpdate({ session_id: 's2', card_id: 'card-2', state: 'settled' })
+    clearSessionCardLiveStates('s1')
+    expect(cardLiveStateOf('card-1')).toBeUndefined()
+    expect(cardLiveStateOf('card-2')?.state).toBe('settled')
   })
 })

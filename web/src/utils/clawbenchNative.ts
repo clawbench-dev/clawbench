@@ -651,6 +651,14 @@ export interface ClawBenchNative {
   cancelDownload?(id: number): Promise<void> | void
   downloadUrl(url: string, fileName: string): Promise<void>
   downloadBlob(base64: string, fileName: string): Promise<void>
+  /**
+   * Desktop only: stream project files into a temp dir and start a native OS
+   * file drag (`webContents.startDrag`), so they can be dropped on the desktop
+   * or into another app. `pathsJson` is a JSON array of project paths.
+   * Optional — older shells lack it and the UI falls back to the browser
+   * `DownloadURL` path.
+   */
+  dragFilesOut?(pathsJson: string): Promise<void>
   openInBrowser(port: number, protocol: string, host: string, path: string): Promise<void>
   openInSandbox(port: number, protocol: string, host: string, path: string): Promise<void>
   /**

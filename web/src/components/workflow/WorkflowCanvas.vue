@@ -54,6 +54,7 @@ import {
   getRun,
   getWorkflow,
   issuesFromError,
+  layoutWorkflow,
   saveWorkflow,
   startRun,
   type CheckIssue,
@@ -74,7 +75,6 @@ import {
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
-import { autoLayoutVertical } from './autoLayout'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
@@ -158,6 +158,7 @@ const description = ref('')
 const nodes = ref<Node<FlowNodeData>[]>([])
 const edges = ref<Edge[]>([])
 const loading = ref(true)
+const relayoutBusy = ref(false)
 const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
@@ -900,19 +901,27 @@ async function refreshCanvas() {
 }
 
 /**
- * 「自动重排」：按竖向排版（autoLayout.ts）把当前图的节点重新摆一遍。
- * 只动坐标，不改结构；算未保存修改（保存后才落库），可以撤销。
+ * 「自动重排」：按服务端的竖向排版（internal/plugin/workflow/layout.go）把当前
+ * 图的节点重新摆一遍。只动坐标，不改结构；算未保存修改（保存后才落库），可以撤销。
+ * 排版算法只有服务端一份，这里只负责发当前图、把坐标摆上去。
  */
-function relayoutVertical() {
-  if (locked.value) return
-  const g = currentGraph.value
-  const pos = autoLayoutVertical(g.nodes, g.edges)
-  for (const n of nodes.value) {
-    const p = pos[n.id]
-    if (p) n.position = { x: p.x, y: p.y }
+async function relayoutVertical() {
+  if (locked.value || relayoutBusy.value) return
+  relayoutBusy.value = true
+  try {
+    const pos = await layoutWorkflow(props.workflowId, currentGraph.value)
+    for (const n of nodes.value) {
+      const p = pos[n.id]
+      if (p) n.position = { x: p.x, y: p.y }
+    }
+    markDirty()
+    void nextTick(() => fitView({ padding: 0.2 }))
+  } catch (err) {
+    appLog.w(TAG, 'relayout workflow failed', err)
+    toast.show(t('workflow.canvas.relayoutFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    relayoutBusy.value = false
   }
-  markDirty()
-  void nextTick(() => fitView({ padding: 0.2 }))
 }
 
 // ── Leave guard ──
@@ -996,9 +1005,12 @@ defineExpose({ requestBack, confirmLeave })
       />
 
       <div class="wf-header-toolbar">
-        <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
-        <span v-if="snapshotMode" class="wf-run-banner" :title="t('workflow.snapshot.readonlyHint')">{{ t('workflow.snapshot.readonly') }}</span>
         <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
+          <!-- 只读横幅是 ActionBar 的「非按钮子元素」：放在栏里而不是栏外，
+             这样它永远紧贴着按钮（栏右侧对齐），不会在栏变宽后漂到左边。
+             ActionBar 量宽时会把非按钮子元素钉在原宽并从可用宽度里扣掉。 -->
+          <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+          <span v-if="snapshotMode" class="wf-run-banner" :title="t('workflow.snapshot.readonlyHint')">{{ t('workflow.snapshot.readonly') }}</span>
           <button
             v-if="!snapshotMode"
             type="button"
@@ -1015,7 +1027,7 @@ defineExpose({ requestBack, confirmLeave })
             type="button"
             class="header-btn"
             data-action="workflow-relayout"
-            :disabled="locked"
+            :disabled="locked || relayoutBusy"
             :title="t('workflow.canvas.relayout')"
             :aria-label="t('workflow.canvas.relayout')"
             @click="relayoutVertical"
@@ -1350,13 +1362,18 @@ defineExpose({ requestBack, confirmLeave })
 }
 
 /* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。
-   `align-self: stretch` 让这条线撑满整条 header 的高度。 */
+   `align-self: stretch` 让这条线撑满整条 header 的高度。
+
+   `flex: 1 1 auto`（不是 `0 1 auto`）：工具栏必须跟着容器一起变宽。
+   写成 `0 1 auto` 时，拉窄 → ActionBar 折叠 → 工具栏的内容宽度缩到只剩
+   「一个按钮 + 更多」→ 工具栏自己也缩到那么宽；再拉宽时它不长回去，
+   ActionBar 永远量到折叠后的那点宽度，按钮就再也回不来了。 */
 .wf-header-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
   padding-left: var(--space-3);

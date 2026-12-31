@@ -481,7 +481,7 @@ else:
     # Get changed lines from git diff
     diff_result = subprocess.run(
         ["git", "diff", "--unified=0", merge_base, "--", "web/src/"],
-        capture_output=True, text=True
+        capture_output=True, text=True, errors="replace"
     )
     diff_output = diff_result.stdout
 

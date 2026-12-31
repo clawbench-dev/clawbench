@@ -104,6 +104,7 @@
         <!-- Action rows are usually pure navigation, but a picker-style action
              shows its current value here (e.g. the summary model). -->
         <span v-if="modelValue !== undefined && modelValue !== ''" class="settings-item__value">{{ displayValue }}</span>
+        <CopyButton v-if="copyValue" :text="copyValue" class="settings-item__copy-btn" @click.stop />
       </template>
       <template v-else-if="type === 'info'">
         <!-- info value shown in description area below, nothing on the right -->
@@ -386,6 +387,7 @@
 <script setup lang="ts">
 import DateTimeField from '@/components/common/DateTimeField.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
+import CopyButton from '@/components/common/CopyButton.vue'
 import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 // Shared pill button language (.fbtn) used by the row's confirm/retry buttons.
@@ -490,6 +492,12 @@ interface Props {
    * panel says does not apply would be a setting with no effect.
    */
   searchForced?: boolean
+  /**
+   * A value the row shows as copyable (e.g. a repository URL). Renders a copy
+   * button on the right; clicking it copies without triggering the row's own
+   * click action. Absent means no copy button.
+   */
+  copyValue?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -511,6 +519,7 @@ const props = withDefaults(defineProps<Props>(), {
   defaultValue: undefined,
   summaryModelStatus: undefined,
   revealOnSelect: false,
+  copyValue: '',
 })
 
 const emit = defineEmits<{
@@ -1270,6 +1279,21 @@ function confirmEdit() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Copy action on rows that expose a literal value (repository URL). Kept a
+   square icon target so the row height does not change when it is present. */
+.settings-item__copy-btn {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border-radius: calc(6 * var(--dp));
+  color: var(--text-muted);
+}
+@media (hover: hover) {
+  .settings-item__copy-btn:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
 }
 
 /* Info-type: detail row with quantity text and action icons */

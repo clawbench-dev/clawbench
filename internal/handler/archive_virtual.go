@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -594,7 +595,8 @@ func writeArchiveVirtualDirError(w http.ResponseWriter, r *http.Request, err err
 }
 
 // writeArchiveVirtualFileResponse answers GetFile for a file inside an archive.
-func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m fileResponseMeta) {
+// encodingName is the canonical label from ResolveEncoding ("" = detect).
+func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m fileResponseMeta, encodingName string) {
 	stream, err := filex.OpenArchiveEntryByName(m.virtualArchive, m.virtualInner)
 	if err != nil {
 		writeArchiveReadError(w, r, err)
@@ -631,10 +633,18 @@ func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m f
 	if isBinary || !model.IsTextFile(name) {
 		data, sanitizeTruncated = filex.SanitizeTextContent(data)
 		truncated = truncated || sanitizeTruncated
-	} else {
-		data = []byte(strings.ToValidUTF8(string(data), "\uFFFD"))
 	}
-	content := string(data)
+	// Decode the entry's bytes with the requested/detected encoding. A binary
+	// entry forced to text has no charset to guess, so it reads as UTF-8.
+	requested := encodingName
+	if forceText && requested == "" {
+		requested = "UTF-8"
+	}
+	content, usedEncoding, decErr := filex.DecodeText(data, requested)
+	if decErr != nil {
+		model.WriteError(w, model.Internal(fmt.Errorf("cannot decode file")))
+		return
+	}
 	subtype := model.DetectSubtype(name, content)
 	var specJSON string
 	if subtype == model.SubtypeOpenAPI && isYAMLSpec(name) {
@@ -649,6 +659,7 @@ func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m f
 		Truncated: truncated,
 		Subtype:   subtype,
 		SpecJSON:  specJSON,
+		Encoding:  usedEncoding,
 	})
 }
 

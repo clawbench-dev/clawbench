@@ -32,6 +32,8 @@ ClawBench 判定「专家没提供过这个模型」遂不切换，每轮发出�
 | `api_key` | 凭据，默认**不回显**（列表与写回执只返回 `hasKey`）；只有显式 `GET /api/providers/{id}?reveal=1` 才返回明文，供设置页「查看密钥」使用 |
 | `auth_mode` | `auto` / `x-api-key` / `bearer` |
 | `wire_api` | `responses`（默认）/ `chat`；openai 协议下调用哪条端点：`responses` = `/v1/responses`，`chat` = `/v1/chat/completions`。三个读者：codex 托管配置块、内置专家的模型客户端、提供商的「测试连接」探针。只支持其中一条的网关，选错会直接 404 |
+| `context_windows` | 用户为每个模型**手填**的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高 |
+| `model_windows` | 端点自己在模型列表里**上报**的上下文窗口（探测 `/models` 时解析 `context_length` / `context_window` / `max_model_len` / `inputTokenLimit` 等，JSON 对象 `id → tokens`）；端点变更或换预设时清空 |
 
 `agents.provider_id INTEGER DEFAULT NULL`：NULL = 使用 CLI 自身配置，不注入。
 
@@ -171,6 +173,12 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 - **没有跨专家冲突检查**：每个专家一个目录，两个专家指向不同提供商是正常用法。
 - 解绑 / 删除专家 / 启动对账都会清掉对应目录；agent 已不存在的孤儿目录由 `pruneOrphanConfigDirs` 清掉，
   避免删了专家还留一份密钥在磁盘上。
+
+## 模型上下文窗口
+
+内置智能体的自动压缩预算按**所选模型的上下文窗口**计算。取值顺序（对齐 pi）：**用户为该模型手填（`providers.context_windows`）→ 端点 `/models` 自报（`providers.model_windows`）→ models.dev 该提供商条目 → models.dev 全目录里该模型 id 的众数（默认值，`CatalogConsensusContextWindow`，并列取较小）→ 未知**。最后一级是给 models.dev 认不出的自建/第三方端点兜底的：用户手填的值仍优先，随时可覆盖；**仍未知才不自动压缩、不猜默认值**，历史也不再按本地预算截断，直到服务商报超长为止。`ModelTokenWindowForProvider` 按**所选提供商**查（不再跨提供商取最小值——某家第三方把模型标成 750k 会让 1M 窗口的会话在 75% 处反复压缩），端点上报值按 `models/` 前缀归一、单条怪值宽松解码不拖垮整个模型列表、超过 16M 视为未上报。
+
+设置页模型选择器里每个已选模型旁有「上下文窗口」输入框（端点上报值作 placeholder，没有则显示目录众数并悬停说明来源）；表单与 PUT/POST 透传 `contextWindows`，值未变不重写、不触发重载。`GET /api/providers/{id}/models` 返回 `catalogWindows`（`id → tokens`，该提供商目录条目优先、否则取目录众数，与压缩实际取值同一条链）供 placeholder 用。
 
 ## 提供商自带模型清单
 

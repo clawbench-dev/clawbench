@@ -125,6 +125,11 @@ func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	encodingName, encodingOK := filex.ResolveEncoding(r.URL.Query().Get("encoding"))
+	if !encodingOK {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidEncoding")
+		return
+	}
 	idx, err := strconv.Atoi(r.URL.Query().Get("index"))
 	if err != nil || idx < 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
@@ -153,15 +158,22 @@ func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	isBinary := filex.HasBinaryContent(data)
 	content := ""
+	usedEncoding := ""
 	if !isBinary {
-		if model.IsTextFile(stream.Name) {
-			data = []byte(strings.ToValidUTF8(string(data), "\uFFFD"))
-		} else {
+		if !model.IsTextFile(stream.Name) {
 			var sanitizeTruncated bool
 			data, sanitizeTruncated = filex.SanitizeTextContent(data)
 			truncated = truncated || sanitizeTruncated
 		}
-		content = string(data)
+		// Same decode rules as GET /api/fs/file (filex is the single
+		// implementation): auto-detect unless the caller picked one.
+		decoded, enc, decErr := filex.DecodeText(data, encodingName)
+		if decErr != nil {
+			model.WriteError(w, model.Internal(fmt.Errorf("cannot decode file")))
+			return
+		}
+		content = decoded
+		usedEncoding = enc
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Name      string `json:"name"`
@@ -171,6 +183,7 @@ func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
 		Content   string `json:"content"`
 		IsBinary  bool   `json:"isBinary"`
 		Truncated bool   `json:"truncated"`
+		Encoding  string `json:"encoding,omitempty"`
 	}{
 		Name:      stream.Name,
 		Path:      filex.ResponsePath(absPath, projectPath, isExternal),
@@ -179,6 +192,7 @@ func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
 		Content:   content,
 		IsBinary:  isBinary,
 		Truncated: truncated,
+		Encoding:  usedEncoding,
 	})
 }
 

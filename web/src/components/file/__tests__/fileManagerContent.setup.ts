@@ -152,6 +152,10 @@ const mockPostForBlob = vi.hoisted(() => vi.fn(async () => ({ blob: null })))
 vi.mock('@/utils/download', () => ({
   downloadFileByPath: mockDownloadFileByPath,
   postForBlobWithProgress: mockPostForBlob,
+  // dragOut.ts builds the DownloadURL from this — keep a real-ish shape so the
+  // dragstart handler does not throw when a browser drag arms a drag-out.
+  buildLocalFileUrl: (path: string, opts?: { download?: boolean }) =>
+    `/api/fs/raw/${path}${opts?.download ? '?download=1' : ''}`,
 }))
 
 // "Send by email" stages the path and opens the mail panel's composer; the
@@ -174,6 +178,7 @@ const mockIsTouchPrimary = ref(true)
 // Android-gated branches (keyboard shortcuts, folder upload) read isAndroidApp,
 // and the real composable computes it as `isAppMode && !isDesktopApp`. A frozen
 // `ref(false)` would make every Android test take the desktop path.
+const mockIsLinuxDesktop = ref(false)
 vi.mock('@/composables/usePlatformDetect', () => ({
   usePlatformDetect: () => ({
     isAndroidApp: computed(() => mockIsAppMode.value && !mockIsDesktopApp.value),
@@ -182,6 +187,8 @@ vi.mock('@/composables/usePlatformDetect', () => ({
     isElectron: computed(() => mockIsDesktopApp.value),
     isTouchPrimary: mockIsTouchPrimary,
   }),
+  // Read at access time so a test can flip the OS it pretends to run on.
+  get isLinuxDesktopUA() { return mockIsLinuxDesktop.value },
 }))
 
 const mockHandleFileSelectToDir = vi.fn()
@@ -669,6 +676,7 @@ beforeEach(() => {
   mockIsTouchPrimary.value = true
   mockIsAppMode.value = false
   mockIsDesktopApp.value = false
+  mockIsLinuxDesktop.value = false
   mockIsRefreshing.value = false
   mockDirUploading.value = false
   mockDirUploadProgress.value = 0
@@ -774,6 +782,7 @@ export const mocks = {
   mockHandleFolderSelect,
   mockIsAppMode,
   mockIsDesktopApp,
+  mockIsLinuxDesktop,
   mockIsTouchPrimary,
   mockNavigateToDir,
   mockOpenFilePath,

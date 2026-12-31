@@ -15,6 +15,7 @@ const TAG = 'ChatSession'
 import { updateAvailableModes, updateCommandState, updateAvailableThinkingEfforts, setConfigOptions, clearUsageStateById, updateUsageState, currentAgentId as _currentAgentId, clearSessionIdentity, reconcileRunningSessions, reconcileThinkingEffort, currentSessionArchived, currentSessionTask } from '@/composables/useSessionIdentity.ts'
 import { getRecentSession, clearRecentSession, registerSkipRecentSessionSource } from '@/composables/useRecentSession'
 import { clearPlanState, updatePlanEntries } from '@/composables/usePlanProgress'
+import { clearSessionCardLiveStates } from '@/utils/cardLiveState'
 import { discardPendingMessageNavigation } from '@/composables/useMessageNavigation'
 import { clearTeamState, updateTeamState } from '@/composables/useTeamState'
 import { useAgents, restoreACPModelView, getAgentThinkingEffortLevels, populateACPStateFromCache, updateACPModelList, applyResolvedModelList } from '@/composables/useAgents'
@@ -1696,6 +1697,14 @@ export function useChatSession(options: UseChatSessionOptions) {
       // when the truncation happened, so its plan is stale in exactly the same
       // way, and buffered events replay in order (any plan_update that follows
       // re-populates the panel afterwards).
+      if (data.status === 'rewound' && sid) {
+        // Rewind deletes the settlements of the cards at/after the anchor
+        // server-side, so the live "settled" overlay must go too — otherwise a
+        // surviving card block still reads as answered and cannot be clicked
+        // again until the page is reloaded. Scoped to the rewound session, so
+        // it is safe to run even when another session is on screen.
+        clearSessionCardLiveStates(sid)
+      }
       if (data.status === 'rewound' && sid === currentSessionId.value) {
         clearPlanState()
         clearTeamState()
@@ -2196,6 +2205,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       // the reload does report (not possible today, but cheap insurance) wins.
       clearPlanState()
       clearTeamState()
+      clearSessionCardLiveStates(sessionId)
       // Reload the message list in place (skipIfUnchanged=false forces an
       // authoritative refresh that rebuilds from the truncated DB snapshot).
       // Unlike switchSession this keeps the identity, cookie, WS subscription
