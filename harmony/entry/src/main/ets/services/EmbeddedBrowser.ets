@@ -36,7 +36,13 @@ async function encodeImage(pixels: image.PixelMap, format: string): Promise<stri
   }
 }
 
-async function evaluate(view: webview.WebviewController, script: string): Promise<{ ok: boolean; value?: unknown; error?: string }> {
+interface BrowserEvaluation {
+  ok: boolean;
+  value?: Object | null;
+  error?: string;
+}
+
+async function evaluate(view: webview.WebviewController, script: string): Promise<BrowserEvaluation> {
   let raw: string;
   try {
     raw = await view.runJavaScript(script);
@@ -45,7 +51,7 @@ async function evaluate(view: webview.WebviewController, script: string): Promis
   }
   if (raw === undefined || raw === 'undefined') return { ok: true, value: null };
   try {
-    return { ok: true, value: JSON.parse(raw) };
+    return { ok: true, value: JSON.parse(raw) as Object | null };
   } catch (_) {
     // ArkWeb may resolve with an unquoted plain string; pass it through as the value.
     return { ok: true, value: raw };

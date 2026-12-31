@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 /**
  * 鸿蒙端「把本机登记为设备」这一块的静态守卫。
@@ -37,7 +40,7 @@ test('设备通道只处理 probe、scan 与 list_interfaces（外加 tcp_stream
   assert.ok(service.includes("'unsupported command'"));
   // The stream data plane: only `tcp_stream` (TCP dial to a registered service);
   // HarmonyOS does NOT declare `serial` (design §7), so a serial open is refused.
-  assert.ok(service.includes("parsed.type.startsWith('stream_')"));
+  assert.ok(service.includes("cmd.type.startsWith('stream_')"));
   assert.ok(service.includes("f.protocol === 'serial'"));
   assert.ok(service.includes("'unsupported'"));
   assert.ok(!/exec\(|spawn\(|child_process/.test(service));
@@ -113,4 +116,100 @@ test('isConnected 用真实连接标志，不靠 socket 非空', () => {
   assert.ok(service.includes('private connected: boolean = false;'));
   assert.ok(service.includes('return this.connected && !this.stopped;'));
   assert.ok(service.includes('this.connected = true;'));
+});
+
+test('原生 WebSocket 握手的 Origin 带端口，否则非默认端口的服务器一律 403', () => {
+  // The system sends its own Origin first; one set in `header` is only appended.
+  const events = readFileSync(new URL('../entry/src/main/ets/services/NativeEventService.ets', import.meta.url), 'utf8');
+  for (const source of [service, events]) {
+    const calls = source.split('socket.connect(').slice(1);
+    assert.ok(calls.length > 0);
+    for (const call of calls) assert.ok(call.slice(0, call.indexOf('.catch(')).includes('supportOriginPort: true'));
+  }
+});
+
+// Run the production stream code with fake sockets.
+function streamFixture() {
+  const code = stripTypeScriptTypes(service.replace(/^import .*;\r?\n/gm, '')
+    .replaceAll('export class ', 'class ').replaceAll('export function ', 'function ')
+    .replaceAll('export const ', 'const '), { mode: 'strip' }) + '\n({ DeviceChannelService });';
+  const handlers = {};
+  const tcp = {
+    closes: 0,
+    on(name, handler) { handlers[name] = handler; },
+    connect: async () => {},
+    send: async () => {},
+    close() { this.closes++; }
+  };
+  const { DeviceChannelService } = runInNewContext(code, {
+    LanScanService: class {}, tcpSocket: { constructTCPSocketInstance: () => tcp },
+    setTimeout: () => assert.fail('credit must resume the stream, not a timer'), clearTimeout() {}
+  });
+  const frames = [];
+  const socket = { send: async text => { frames.push(JSON.parse(text)); } };
+  const channel = new DeviceChannelService();
+  const command = frame => channel.handleCommand(socket, JSON.stringify(frame));
+  const receive = text => handlers.message({ message: new TextEncoder().encode(text).buffer });
+  const data = () => Buffer.concat(frames.filter(f => f.type === 'stream_data')
+    .map(f => Buffer.from(f.data, 'base64'))).toString();
+  return { command, receive, frames, data, handlers, tcp };
+}
+const WINDOW = 256 * 1024;
+
+test('额度耗尽后恢复时，先到的字节先发，后到的不插队', async () => {
+  const h = streamFixture();
+  await h.command({ type: 'stream_open', stream_id: 's', protocol: 'tcp', host: '10.0.0.2', port: 80 });
+  h.receive('x'.repeat(WINDOW));
+  h.receive('first,');
+  h.receive('second,');
+  assert.equal(h.data().length, WINDOW, 'nothing beyond the window may be sent');
+  await h.command({ type: 'stream_credit', stream_id: 's', bytes: WINDOW });
+  h.receive('third');
+  assert.equal(h.data().slice(WINDOW), 'first,second,third');
+});
+
+test('目标端关闭时，等额度的尾部字节发完才关流', async () => {
+  const h = streamFixture();
+  await h.command({ type: 'stream_open', stream_id: 's', protocol: 'tcp', host: '10.0.0.2', port: 80 });
+  h.receive('x'.repeat(WINDOW));
+  h.receive('tail');
+  h.handlers.close();
+  assert.ok(!h.frames.some(f => f.type === 'stream_close'));
+  await h.command({ type: 'stream_credit', stream_id: 's', bytes: WINDOW });
+  assert.equal(h.data().slice(WINDOW), 'tail');
+  assert.equal(h.frames.at(-1).type, 'stream_close');
+  assert.equal(h.frames.filter(f => f.type === 'stream_close').length, 1);
+});
+
+test('服务端关流后丢弃剩余字节，不再回帧', async () => {
+  const h = streamFixture();
+  await h.command({ type: 'stream_open', stream_id: 's', protocol: 'tcp', host: '10.0.0.2', port: 80 });
+  h.receive('x'.repeat(WINDOW));
+  h.receive('tail');
+  await h.command({ type: 'stream_close', stream_id: 's' });
+  assert.equal(h.tcp.closes, 1);
+  const count = h.frames.length;
+  h.handlers.close();
+  await h.command({ type: 'stream_credit', stream_id: 's', bytes: WINDOW });
+  assert.equal(h.frames.length, count);
+});
+
+test('服务层不使用 ArkTS 编译器拒绝的类型写法', () => {
+  // CI 不编译 ArkTS；Node 会直接擦掉类型，所以这里单独检查最常见的两类。
+  const directory = new URL('../entry/src/main/ets/services/', import.meta.url);
+  const problems = [];
+  for (const name of readdirSync(directory).filter(file => file.endsWith('.ets'))) {
+    const file = ts.createSourceFile(name + '.ts', readFileSync(new URL(name, directory), 'utf8'),
+      ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const visit = node => {
+      if (ts.isTypeLiteralNode(node) || node.kind === ts.SyntaxKind.AnyKeyword ||
+          node.kind === ts.SyntaxKind.UnknownKeyword) {
+        const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+        problems.push(`${name}:${line + 1} ${node.getText()}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  assert.deepEqual(problems, []);
 });

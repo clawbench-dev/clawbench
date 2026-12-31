@@ -170,7 +170,7 @@ clawbench-source code/          # 上游参考源码，忽略
 
 远程工作台通过 `ClawBenchHarmony` 提供同步宿主 / 外观快照和异步消息端口。原生层不向远程页面提供已保存密码，`getPassword()` 返回空字符串，登录在原生层完成，网页使用 ArkWeb Cookie。凭据过期后的重新认证完整流程仍需继续验收。
 
-上游 `v0.156.0` 浏览器插件直接检查 `window.ClawBenchNative`。0.2.17 在可信顶层工作台缺少该名称时注册只读兼容对象，仅提供 `isNativeApp`、`isDesktopApp`、`getHostPlatform` 和 `browserShow`。共享前端的 `getNative()` 仍优先读取完整的 `ClawBenchHarmony`。子框架、文件预览、浏览器标签页和端口沙箱均不注入这两个工作台对象。
+上游 `v0.156.0` 浏览器插件直接检查 `window.ClawBenchNative`。0.2.17 在可信顶层工作台缺少该名称时注册只读兼容对象，仅提供 `isNativeApp`、`isDesktopApp`、`getHostPlatform` 和 `browserShow`。v0.157.0 和 v0.158.0 的插件会把非桌面宿主当成安卓，因此 0.2.19 起该对象的 `isDesktopApp` 固定返回 `true`，只影响直接读取这个名称的旧插件。共享前端的 `getNative()` 仍优先读取完整的 `ClawBenchHarmony`。子框架、文件预览、浏览器标签页和端口沙箱均不注入这两个工作台对象。
 
 0.2.3 补齐共享接口要求的 `setSSHPassword(password): Promise<void>`。真实 bootstrap 发出 RPC，原生在校验当前文档和连接后立即更新会话内隧道密码并注册日志脱敏，再按调用时捕获的服务器地址串行保存安全凭据。已接收的写入不会因页面关闭而丢弃，也不会改写新服务器；保存、删除和后续登录共用写入队列，重新打开登录页先等待在途写入完成。存储失败通过错误应答和用户提示报告，不退回已失效的旧隧道密码。现有网页调用可能不等待 Promise，因此 bootstrap 另行观察拒绝并发出 `clawbench-native-error`，同时保留调用方 `await` 时的失败语义。
 
@@ -259,8 +259,9 @@ Web 媒体请求需要同时满足页面来源条件和系统权限。HTTP 下�
 | `NativeCookies.ts` | 从真实登录 Set-Cookie 记录会话作用域，只附带匹配的会话、项目与聊天 Cookie，不按公网端口猜 Cookie 名 |
 | `MediaPermissionService.ets`、`ScreenCaptureService.ets` | 同时校验可信页面与系统授权；录屏经 ArkWeb `getDisplayMedia` / `onScreenCaptureRequest`，不伪造 Android JPEG / PCM 拉帧接口 |
 | `FilePickerService.ets` | 文档、照片 / 视频与拍摄选择；取消回传空列表，离页释放临时拍摄文件 |
-| `ClipboardService.ets` | 原生读写剪贴板，读取时请求权限并检查当前文档；权限拒绝不会报告复制成功 |
+| `ClipboardService.ets` | 原生读写剪贴板文字与图片，图片以 base64 PNG 经消息通道传递；读取时请求权限并检查当前文档；权限拒绝不会报告复制成功 |
 | `NativeEventService.ets` | 原生事件订阅、补拉、去重、已读撤销和通知点击；授权与服务器推送偏好分开，后台仅限进程仍被系统允许运行 |
+| `DeviceChannelService.ets` | 用登录会话 Cookie 连接设备通道，处理探测、扫描和 TCP 流；系统 WebSocket 的 `Origin` 默认不含端口，新增原生 WebSocket 连接时必须启用 `supportOriginPort` |
 | `NativeLogService.ets` | 默认关闭，启用后限量回传脱敏诊断日志；停止或离页销毁请求和缓存 |
 | `TunnelService.ets`、`TunnelPolicy.ts` | NAPI 异步 SSH / HTTP2、正反向映射、端口冲突、单次在途恢复、按服务器保存配置及 SSH 主机密钥确认；系统浏览器打开前等待监听就绪 |
 

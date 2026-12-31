@@ -553,8 +553,10 @@ export class NativeEventService {
         throw new Error('Authentication is unavailable');
       }
       const url = record.origin.replace(/^http/, 'ws') + '/api/ai/events/ws?client_id=' + encodeURIComponent(this.clientId);
-      socket.connect(url, { header: { Cookie: cookie, Origin: record.origin }, pingInterval: 30, pongTimeout: 15 })
-        .catch(() => this.reconnect(socket, generation));
+      // supportOriginPort: see DeviceChannelService. The system's Origin omits the port otherwise.
+      socket.connect(url, {
+        header: { Cookie: cookie, Origin: record.origin }, supportOriginPort: true, pingInterval: 30, pongTimeout: 15
+      }).catch(() => this.reconnect(socket, generation));
     } catch (_) {
       this.reconnect(socket, generation);
     }

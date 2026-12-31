@@ -108,7 +108,7 @@
         queue.delete(id);
         reject(new Error('HarmonyOS bridge timed out: ' + method));
       }, ['downloadBlob', 'shareFile', 'shareFiles', 'shareText', 'readClipboardText',
-        'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
+        'readClipboardImage', 'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
         'addForwardedPort', 'addReverseForwardedPort', 'openExternalUrl', 'openInBrowser',
         'openInSandbox', 'scanLanDevices', 'devicePair'].includes(method) ? 300000 : 20000);
       pending.set(id, { resolve, reject, timer });
@@ -193,6 +193,8 @@
       lanScan: true,
       backgroundDelivery: 'while-process-running'
     }),
+    // The workbench reads this synchronously when it claims the browser for this device.
+    getDeviceName: () => config.deviceName || '',
     getLanguage: () => config.language,
     getTheme: () => config.theme,
     setSystemBarAppearance: (top, bottom) => invoke('setSystemBarAppearance', top, bottom),
@@ -280,6 +282,7 @@
     'setKeepScreenOn', 'reloadApp', 'getPendingNavigation',
     'getNativePushStatus', 'cancelDownload', 'downloadFile', 'downloadUrl', 'downloadBlob',
     'shareText', 'shareFile', 'shareFiles', 'readClipboardText', 'writeClipboardText',
+    'readClipboardImage', 'writeClipboardImage',
     'openInBrowser', 'openInSandbox', 'startLogCapture', 'stopLogCapture',
     'getForwardedPorts', 'isTunnelConnected', 'testPortReachable', 'getTunnelError', 'getTunnelErrorType',
     'getTunnelTransport', 'getActiveTunnelTransport', 'getTunnelTransportH2Enabled',
@@ -314,13 +317,16 @@
     port?.close();
   }, { once: true });
   Object.defineProperty(window, 'ClawBenchHarmony', { value: bridge, configurable: false });
-  // The v0.156.0 browser plugin checks this name directly, even though the
-  // panel itself uses getNative(). Keep server management on the real bridge.
+  // Released browser plugins check this name directly, even though the panel
+  // itself uses getNative(). v0.156.0 needs it to offer the browser at all;
+  // v0.157.0 and v0.158.0 take any mobile host found here for Android and swap
+  // the tab for a native page HarmonyOS does not have. Answering "desktop" on
+  // this probe alone satisfies all of them. Keep everything else on the real bridge.
   if (!('ClawBenchNative' in window)) {
     Object.defineProperty(window, 'ClawBenchNative', {
       value: Object.freeze({
         isNativeApp: bridge.isNativeApp,
-        isDesktopApp: bridge.isDesktopApp,
+        isDesktopApp: () => true,
         getHostPlatform: bridge.getHostPlatform,
         browserShow: bridge.browserShow
       })

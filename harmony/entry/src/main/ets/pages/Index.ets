@@ -29,7 +29,7 @@ import { FilePickerService } from '../services/FilePickerService';
 import { ShareImportService } from '../services/ShareImportService';
 import { TunnelService } from '../services/TunnelService';
 import { LanScanService } from '../services/LanScanService';
-import { DeviceChannelService } from '../services/DeviceChannelService';
+import { DeviceChannelService, deviceDisplayName } from '../services/DeviceChannelService';
 
 interface BridgeRequest {
   id: number;
@@ -482,7 +482,7 @@ struct Index {
       this.bootstrapScript = new util.TextDecoder().decodeWithStream(scripts[0]).replace('__HARMONY_CONFIG__',
         JSON.stringify({
           origin: address, channel: this.channelId, language: this.store.language,
-          theme: this.store.theme, version: APP_VERSION
+          theme: this.store.theme, version: APP_VERSION, deviceName: deviceDisplayName()
         })) + '\n' + scripts.slice(1).map((script: Uint8Array) =>
           new util.TextDecoder().decodeWithStream(script)).join('\n');
       this.activeUrl = address;
@@ -712,7 +712,8 @@ struct Index {
       id = request.id;
       method = request.method;
       if (!Number.isSafeInteger(id) || id <= 0 || !Array.isArray(request.args) || request.args.length > 5 ||
-          (message.length > 131072 && request.method !== 'downloadBlob') ||
+          (message.length > 131072 && request.method !== 'downloadBlob' &&
+            request.method !== 'writeClipboardImage') ||
           !request.args.every((arg: string) => typeof arg === 'string')) {
         return;
       }
@@ -960,6 +961,11 @@ struct Index {
       case 'writeClipboardText':
         await this.clipboard!.write(arg(0));
         break;
+      case 'readClipboardImage':
+        return JSON.stringify(await this.clipboard!.readImage(current));
+      case 'writeClipboardImage':
+        await this.clipboard!.writeImage(arg(0));
+        return 'true';
       case 'enableSelectionTranslation':
         this.selectionTranslationEnabled = true;
         return 'null';

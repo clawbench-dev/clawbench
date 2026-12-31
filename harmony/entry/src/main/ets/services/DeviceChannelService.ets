@@ -151,10 +151,7 @@ export class DeviceChannelService {
       if (response.responseCode !== 201) {
         throw new Error('pairing code is invalid or expired (HTTP ' + response.responseCode + ')');
       }
-      const parsed = JSON.parse(String(response.result)) as {
-        device?: { id?: string };
-        credential?: string;
-      };
+      const parsed = JSON.parse(String(response.result)) as DevicePairResponse;
       const deviceId = parsed.device?.id || '';
       const credential = parsed.credential || '';
       if (!deviceId || !credential) throw new Error('incomplete pairing response from the server');
@@ -277,6 +274,10 @@ export class DeviceChannelService {
     try {
       socket.connect(wsUrl, {
         header: { Cookie: cookie },
+        // NetworkKit writes its own Origin and leaves the port out, so a server
+        // on a non-default port refuses the handshake with 403. An Origin set in
+        // `header` is only appended after it. Needs API 26; ignored below that.
+        supportOriginPort: true,
         pingInterval: 30,
         pongTimeout: 15
       }).catch(() => this.scheduleReconnect(generation));
@@ -316,7 +317,10 @@ export class DeviceChannelService {
       this.closeStream(id);
     } else if (f.type === 'stream_credit') {
       const slot = this.streams.get(id);
-      if (slot && f.bytes && f.bytes > 0) slot.credit += f.bytes;
+      if (slot && f.bytes && f.bytes > 0) {
+        slot.credit += f.bytes;
+        this.flushStream(socket, id, slot);
+      }
     }
   }
 
@@ -335,30 +339,17 @@ export class DeviceChannelService {
       return;
     }
     const tcp = tcpSocket.constructTCPSocketInstance();
-    const slot: HarmonyStreamSlot = { tcp, credit: STREAM_CREDIT_INITIAL, closed: false };
+    const slot: HarmonyStreamSlot = { tcp, credit: STREAM_CREDIT_INITIAL, closed: false, ended: false, pending: [] };
     this.streams.set(id, slot);
-    tcp.on('message', (value: { message: ArrayBuffer }) => {
+    tcp.on('message', (value: tcpSocket.SocketMessageInfo) => {
       if (slot.closed) return;
-      const bytes = new Uint8Array(value.message);
-      const b64 = base64Encode(bytes);
-      // Credit gate: wait for the server to grant room before sending.
-      const send = (): void => {
-        if (slot.closed) return;
-        if (slot.credit <= 0) {
-          setTimeout(send, 20);
-          return;
-        }
-        this.sendStream(socket, { type: 'stream_data', stream_id: id, data: b64 });
-        slot.credit -= bytes.length;
-      };
-      send();
+      slot.pending.push(new Uint8Array(value.message));
+      this.flushStream(socket, id, slot);
     });
     tcp.on('close', () => {
-      if (this.streams.get(id) === slot) {
-        this.streams.delete(id);
-        slot.closed = true;
-        this.sendStream(socket, { type: 'stream_close', stream_id: id });
-      }
+      // Bytes still waiting for credit are part of the reply: close after them.
+      slot.ended = true;
+      this.flushStream(socket, id, slot);
     });
     tcp.connect({ address: { address: f.host, port: f.port, family: 1 }, timeout: 5000 })
       .then(() => {
@@ -370,9 +361,27 @@ export class DeviceChannelService {
       });
   }
 
+  /**
+   * Send queued bytes while the server has granted room. One queue per stream
+   * keeps the bytes in order: a chunk arriving right after a grant must not
+   * overtake the chunks that were waiting for it.
+   */
+  private flushStream(socket: webSocket.WebSocket, id: string, slot: HarmonyStreamSlot): void {
+    while (!slot.closed && slot.credit > 0 && slot.pending.length > 0) {
+      const bytes = slot.pending.shift() as Uint8Array;
+      slot.credit -= bytes.length;
+      this.sendStream(socket, { type: 'stream_data', stream_id: id, data: base64Encode(bytes) });
+    }
+    if (slot.ended && !slot.closed && slot.pending.length === 0 && this.streams.get(id) === slot) {
+      this.streams.delete(id);
+      slot.closed = true;
+      this.sendStream(socket, { type: 'stream_close', stream_id: id });
+    }
+  }
+
   private writeStreamData(socket: webSocket.WebSocket, id: string, f: HarmonyStreamFrame): void {
     const slot = this.streams.get(id);
-    if (!slot || slot.closed || !f.data) return;
+    if (!slot || slot.closed || slot.ended || !f.data) return;
     try {
       const bytes = base64Decode(f.data);
       slot.tcp.send({ data: bytes.buffer as ArrayBuffer })
@@ -403,14 +412,13 @@ export class DeviceChannelService {
   private async handleCommand(socket: webSocket.WebSocket, text: string): Promise<void> {
     let reply: string | null = null;
     try {
-      const parsed = JSON.parse(text) as { type?: string };
+      const cmd = JSON.parse(text) as DeviceCommand;
       // A stream frame carries a `stream_` type (disjoint from probe/scan) and
       // is never answered with a command Reply.
-      if (typeof parsed.type === 'string' && parsed.type.startsWith('stream_')) {
+      if (typeof cmd.type === 'string' && cmd.type.startsWith('stream_')) {
         this.handleStreamFrame(socket, text);
         return;
       }
-      const cmd = JSON.parse(text) as { type?: string; id?: string; host?: string; port?: number; cidr?: string };
       const id = cmd.id || '';
       if (!id) return;
       if (cmd.type === 'scan') {
@@ -459,11 +467,33 @@ interface HarmonyStreamFrame {
   error?: string;
 }
 
+/** A command from the server; stream frames share only the `type` field. */
+interface DeviceCommand {
+  type?: string;
+  id?: string;
+  host?: string;
+  port?: number;
+  cidr?: string;
+}
+
+interface PairedDevice {
+  id?: string;
+}
+
+interface DevicePairResponse {
+  device?: PairedDevice;
+  credential?: string;
+}
+
 /** One open TCP stream on this device. */
 interface HarmonyStreamSlot {
   tcp: tcpSocket.TCPSocket;
   credit: number;
   closed: boolean;
+  /** The target closed its side; the stream closes once `pending` is sent. */
+  ended: boolean;
+  /** Bytes read from the target that still wait for credit, oldest first. */
+  pending: Uint8Array[];
 }
 
 /** Base64 helpers: the stream frames carry bytes as base64 inside JSON. */
@@ -474,10 +504,10 @@ function base64Encode(bytes: Uint8Array): string {
     const b0 = bytes[i];
     const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
     const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    out += alphabet[b0 >> 2];
-    out += alphabet[((b0 & 3) << 4) | (b1 >> 4)];
-    out += i + 1 < bytes.length ? alphabet[((b1 & 15) << 2) | (b2 >> 6)] : '=';
-    out += i + 2 < bytes.length ? alphabet[b2 & 63] : '=';
+    out += alphabet.charAt(b0 >> 2);
+    out += alphabet.charAt(((b0 & 3) << 4) | (b1 >> 4));
+    out += i + 1 < bytes.length ? alphabet.charAt(((b1 & 15) << 2) | (b2 >> 6)) : '=';
+    out += i + 2 < bytes.length ? alphabet.charAt(b2 & 63) : '=';
   }
   return out;
 }
