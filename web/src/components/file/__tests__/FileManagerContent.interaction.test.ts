@@ -2391,6 +2391,58 @@ describe('FileManagerContent — multi-select action bar', () => {
     expect(wrapper.vm.multiSelectState.active).toBe(false)
   })
 
+  it('offers only batch actions in the context menu while a multi-selection exists', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('readme.md')
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'test.ts', path: 'test.ts' }
+    await nextTick()
+
+    const items = wrapper.findAll('.context-menu-item').map(el => el.text())
+    // Batch-capable actions are there
+    expect(wrapper.find('[data-menu-item="batch-copy"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-cut"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-archive"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-delete"]').exists()).toBe(true)
+    // Per-entry actions of the row under the cursor are not
+    expect(wrapper.find('[data-menu-item="copy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-menu-item="share-link"]').exists()).toBe(false)
+    expect(wrapper.find('[data-menu-item="paste"]').exists()).toBe(false)
+    expect(items.some(t => t.includes('重命名'))).toBe(false)
+    expect(items.some(t => t.includes('拷贝路径'))).toBe(false)
+    expect(items.some(t => t.includes('打开为项目'))).toBe(false)
+    expect(items.some(t => t.includes('在此打开终端'))).toBe(false)
+  })
+
+  it('keeps the full single-entry context menu when multi-select is active but nothing is selected', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'src', path: 'src' }
+    await nextTick()
+
+    const items = wrapper.findAll('.context-menu-item').map(el => el.text())
+    expect(items.some(t => t.includes('重命名'))).toBe(true)
+    expect(items.some(t => t.includes('打开为项目'))).toBe(true)
+  })
+
+  it('batch context menu copy/cut act on the whole selection', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('readme.md')
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'test.ts', path: 'test.ts' }
+    await nextTick()
+
+    await wrapper.find('[data-menu-item="batch-copy"]').trigger('click')
+    await nextTick()
+    expect(wrapper.vm.clipboard.entries).toHaveLength(2)
+    expect(wrapper.vm.ctxMenu.visible).toBe(false)
+  })
+
   it('toggleSelectAll selects all visible entries', async () => {
     const wrapper = mountContent()
     wrapper.vm.multiSelectState.active = true

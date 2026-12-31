@@ -708,8 +708,42 @@
     <!-- Context menu -->
     <Teleport to="body">
       <div v-if="ctxMenu.visible" class="context-menu visible" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
+        <!-- Multi-select: the selection is the operand of every action, so the
+             menu offers only the batch-capable actions — not the actions of
+             the row under the cursor. -->
+        <template v-if="ctxMenuIsBatch">
+          <div class="context-menu-item" data-menu-item="batch-copy" @click.stop="closeCtxMenu(); doBatchCopy()">
+            <Copy :size="14" />
+            {{ t('file.context.copy') }}
+          </div>
+          <div class="context-menu-item" data-menu-item="batch-cut" @click.stop="closeCtxMenu(); doBatchCut()">
+            <Scissors :size="14" />
+            {{ t('file.context.cut') }}
+          </div>
+          <div class="context-menu-divider" />
+          <div class="context-menu-item" data-menu-item="batch-archive" @click.stop="closeCtxMenu(); doBatchArchive()">
+            <Package :size="14" />
+            {{ t('file.multiSelect.archive') }}
+          </div>
+          <div v-if="isNativeApp && allSelectedAreFiles" class="context-menu-item" data-menu-item="batch-share" @click.stop="closeCtxMenu(); doBatchShare()">
+            <Share2 :size="14" />
+            {{ t('file.multiSelect.share') }}
+          </div>
+          <div class="context-menu-item" @click.stop="doAttachToChat">
+            <Paperclip :size="14" />
+            {{ t('chat.actions.attachToChat') }}
+          </div>
+          <div class="context-menu-item" v-if="kbEnabled" data-menu-item="batch-add-kb" @click.stop="doAddToKB">
+            <BookOpen :size="14" />
+            {{ t('file.context.addToKB') }}
+          </div>
+          <div class="context-menu-item danger" data-menu-item="batch-delete" @click.stop="closeCtxMenu(); doBatchDelete()">
+            <Trash2 :size="14" />
+            {{ t('common.delete') }}
+          </div>
+        </template>
         <!-- Group 1: Clipboard operations -->
-        <template v-if="ctxMenu.entry">
+        <template v-if="ctxMenu.entry && !ctxMenuIsBatch">
           <div class="context-menu-item" v-if="!ctxMenu.entry.virtual" data-menu-item="copy" @click.stop="doCopy">
             <Copy :size="14" />
             {{ t('file.context.copy') }}
@@ -736,13 +770,13 @@
               : t(ctxMenu.entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add') }}
           </div>
         </template>
-        <div v-if="!ctxMenu.entry?.virtual && !inArchiveDir" class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
+        <div v-if="!ctxMenu.entry?.virtual && !inArchiveDir && !ctxMenuIsBatch" class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
           <ClipboardPaste :size="14" />
           <span class="ctx-paste-label">{{ pasteMenuLabel }}</span>
         </div>
         <!-- New file/folder when no entry selected (empty area) — only in
              directory browsing; the search results view has no "current directory" -->
-        <template v-if="!ctxMenu.entry && !searchHasQuery && !inArchiveDir">
+        <template v-if="!ctxMenu.entry && !ctxMenuIsBatch && !searchHasQuery && !inArchiveDir">
           <div class="context-menu-divider" />
           <div class="context-menu-item" @click.stop="doNewFile">
             <FilePlus :size="14" />
@@ -754,7 +788,7 @@
           </div>
         </template>
         <!-- Group 2: Entry actions -->
-        <template v-if="ctxMenu.entry">
+        <template v-if="ctxMenu.entry && !ctxMenuIsBatch">
           <div class="context-menu-divider" />
           <div class="context-menu-item" v-if="!ctxMenu.entry.virtual" @click.stop="doRename">
             <Pencil :size="14" />
@@ -812,7 +846,7 @@
           </div>
         </template>
         <!-- Group 4: Terminal -->
-        <template v-if="!isTerminalDisabled">
+        <template v-if="!isTerminalDisabled && !ctxMenuIsBatch">
           <div class="context-menu-divider" />
           <div class="context-menu-item" @click.stop="doOpenTerminal">
             <TerminalIcon :size="14" />
@@ -2800,6 +2834,13 @@ function closeCtxMenu() {
     ctxMenu.visible = false
     ctxMenu.entry = null
 }
+
+/**
+ * While a multi-selection exists the context menu offers the batch actions
+ * only: the selection is the operand, and the row under the cursor is just
+ * where the menu was opened.
+ */
+const ctxMenuIsBatch = computed(() => multiSelect.active && multiSelect.selected.size > 0)
 
 // ── Unified context menu trigger (right-click + long-press) ──
 
