@@ -124,6 +124,25 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 暂停时只有一个「现在交接」按钮（「继续」已删：想接着聊直接在下面输入框说），
+  // 信息区是一条带图标的横幅，按钮带 v-tip 说明。
+  it('shows one handoff button with a tooltip and an info banner on pause', () => {
+    const w = mountHeader(
+      makeRun({ status: 'paused' }),
+      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
+    )
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    const banner = hint.find('.wf-stage-hint-banner')
+    expect(banner.exists()).toBe(true)
+    expect(banner.find('.wf-stage-hint-icon').exists()).toBe(true)
+    expect(banner.find('.wf-stage-hint-text').text()).toBe('workflow.run.stageWaitingHint')
+    expect(hint.find('[data-action="workflow-resume-node"]').exists()).toBe(false)
+    const btn = hint.find('[data-action="workflow-start-handoff"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('title')).toBe('workflow.run.startHandoffTip')
+    w.unmount()
+  })
+
   // 点阶段条里另一个已执行过的节点 → 打开它的会话（带上那次执行的 execId）。
   it('emits open-node when another executed step is clicked', async () => {
     const w = mountHeader(makeRun())

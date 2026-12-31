@@ -119,22 +119,19 @@
       </div>
     </div>
 
-    <div v-if="hint || canStartHandoff || canResumeNode" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">
-      <span v-if="hint" class="wf-stage-hint-text">{{ hint }}</span>
-      <button
-        v-if="canResumeNode"
-        type="button"
-        class="wf-stage-action-btn"
-        data-action="workflow-resume-node"
-        :disabled="nodeActionBusy"
-        @click="onResumeNode"
-      >{{ nodeActionBusy ? t('workflow.run.stageContinueRunning') : t('workflow.run.continueNode') }}</button>
+    <div v-if="hint || canStartHandoff" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">
+      <div v-if="hint" class="wf-stage-hint-banner" role="note">
+        <Info :size="14" class="wf-stage-hint-icon" aria-hidden="true" />
+        <span class="wf-stage-hint-text">{{ hint }}</span>
+      </div>
       <button
         v-if="canStartHandoff"
         type="button"
         class="wf-stage-action-btn"
         data-action="workflow-start-handoff"
         :disabled="nodeActionBusy"
+        :title="t('workflow.run.startHandoffTip')"
+        v-tip
         @click="onStartHandoff"
       >{{ nodeActionBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
     </div>
@@ -158,9 +155,9 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ChevronDown } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, Info } from 'lucide-vue-next'
 import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
-import { resumeNode, runStatusKey, startHandoff, type NodeStatus, type WorkflowRun } from './api'
+import { runStatusKey, startHandoff, type NodeStatus, type WorkflowRun } from './api'
 import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
 
@@ -257,12 +254,9 @@ const hintTone = computed(() => {
   return 'accent'
 })
 
-/** 这一看的那次执行是「已暂停」且运行没在跑：给「启动交接」/「继续」。 */
+/** 这一看的那次执行是「已暂停」且运行没在跑：给「现在交接」。 */
 const canStartHandoff = computed(
   () => viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
-)
-const canResumeNode = computed(
-  () => viewedStatus.value === 'paused' && props.run.status === 'paused' && !!viewedExec.value,
 )
 
 async function onStartHandoff() {
@@ -276,21 +270,6 @@ async function onStartHandoff() {
   } catch (err) {
     appLog.w(TAG, 'start handoff failed', err)
     toast.show(t('workflow.run.startHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
-  } finally {
-    nodeActionBusy.value = false
-  }
-}
-
-async function onResumeNode() {
-  const r = props.run
-  const exec = viewedExec.value
-  if (!r || !exec || nodeActionBusy.value) return
-  nodeActionBusy.value = true
-  try {
-    await resumeNode(r.id, props.viewed.nodeId, exec.id || '')
-  } catch (err) {
-    appLog.w(TAG, 'resume node failed', err)
-    toast.show(t('workflow.run.stageContinueFailed'), { type: 'error', icon: 'error', duration: 3000 })
   } finally {
     nodeActionBusy.value = false
   }
@@ -643,32 +622,57 @@ button.wf-stage-chip:hover {
 }
 
 .wf-stage-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   padding-left: calc(34 * var(--dp));
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
-.wf-stage-hint[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
-  font-weight: var(--font-weight-medium);
-}
-.wf-stage-hint[data-tone='accent'] {
-  color: var(--accent-color);
-  font-weight: var(--font-weight-medium);
-}
-.wf-stage-hint {
+/* 信息区：一条横幅（图标 + 文字），同 NodeInspector 的 .wf-info-banner 口径。 */
+.wf-stage-hint-banner {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f5f5f5);
+  color: var(--text-secondary, #666);
+  line-height: 1.5;
 }
+.wf-stage-hint-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-color, #0066cc);
+}
+.wf-stage-hint[data-tone='waiting'] .wf-stage-hint-banner {
+  background: color-mix(in srgb, var(--color-warning, #e08a00) 10%, var(--bg-primary));
+  color: var(--text-primary);
+}
+.wf-stage-hint[data-tone='waiting'] .wf-stage-hint-icon {
+  color: var(--color-warning, #e08a00);
+}
+.wf-stage-hint-text {
+  min-width: 0;
+  word-break: break-word;
+}
+/* 按钮靠右，左侧整条留给信息横幅。 */
 .wf-stage-action-btn {
-  padding: 2px 10px;
-  border: 1px solid currentColor;
+  flex: none;
+  margin-left: auto;
+  padding: 3px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-color, #0066cc) 72%, black);
   border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
+  background: var(--accent-color, #0066cc);
+  color: #fff;
   font: inherit;
+  font-size: var(--font-size-sm);
   cursor: pointer;
+}
+.wf-stage-action-btn:hover {
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 85%, black);
 }
 .wf-stage-action-btn:disabled {
   opacity: 0.5;
