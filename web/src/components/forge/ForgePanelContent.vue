@@ -24,7 +24,7 @@
         :fill="false"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" @click="emit('request-project')">
+          <button class="fbtn fbtn--lg fbtn-primary" @click="emit('request-project')">
             {{ t('forge.empty.chooseProject') }}
           </button>
         </template>
@@ -44,7 +44,7 @@
         :fill="false"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" @click="openBindDialog">
+          <button class="fbtn fbtn--lg fbtn-primary" @click="openBindDialog">
             {{ t('forge.empty.bindRepo') }}
           </button>
         </template>
@@ -453,8 +453,8 @@
         </div>
       </div>
       <template #footer>
-        <button class="fbtn" @click="bindDialogOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" :disabled="!manualUrl" @click="bindFromUrl">
+        <button class="fbtn fbtn--lg" @click="bindDialogOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="!manualUrl" @click="bindFromUrl">
           {{ t('forge.bind.submit') }}
         </button>
       </template>

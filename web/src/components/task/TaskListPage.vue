@@ -51,7 +51,7 @@
         :desc="t('task.noTasksDesc')"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" data-action="task-empty-create" @click="onCreate">
+          <button class="fbtn fbtn--lg fbtn-primary" data-action="task-empty-create" @click="onCreate">
             <Plus :size="14" />
             <span>{{ t('task.form.createTitle') }}</span>
           </button>

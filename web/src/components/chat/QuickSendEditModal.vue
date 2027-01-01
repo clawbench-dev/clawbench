@@ -34,8 +34,8 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" :disabled="saving" @click="saveItem"><LoadingIndicator v-if="saving" size="sm" inline /><span v-else>{{ t('common.save') }}</span></button>
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" :disabled="saving" @click="saveItem"><LoadingIndicator v-if="saving" size="sm" inline /><span v-else>{{ t('common.save') }}</span></button>
     </template>
   </ModalDialog>
 </template>

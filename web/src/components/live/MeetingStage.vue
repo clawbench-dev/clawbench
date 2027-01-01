@@ -429,7 +429,7 @@
          in — a host who is presenting should not have to open a setup tab to
          draw on the picture. -->
     <div v-if="share.state.value === 'publishing'" class="meeting-footer" data-role="stage-footer">
-      <button class="fbtn fbtn-danger" type="button" data-action="panel-end" @click="onStop">
+      <button class="fbtn fbtn--lg fbtn-danger" type="button" data-action="panel-end" @click="onStop">
         <PhoneOff :size="14" />{{ t('meeting.stage.end') }}
       </button>
       <span class="live-panel__spacer" />
@@ -439,7 +439,7 @@
            grab and the button could only upload a blank frame. -->
       <button
         v-if="shotsOn && shotSourceReady"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         type="button"
         data-action="shot-now"
         @click="captureShot"
@@ -451,7 +451,7 @@
            current capture rather than a type chosen at creation. -->
       <button
         v-if="hasScreen"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         :class="{ 'fbtn-primary': isAnnotating }"
         type="button"
         data-action="annotate"
@@ -467,7 +467,7 @@
            filled dot and the elapsed time while it runs. -->
       <button
         v-if="canRecord"
-        class="fbtn live-rec-btn"
+        class="fbtn fbtn--lg live-rec-btn"
         :class="{ 'fbtn-primary': recording }"
         type="button"
         data-action="record"

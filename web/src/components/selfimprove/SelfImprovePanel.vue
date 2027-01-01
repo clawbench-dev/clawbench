@@ -613,9 +613,9 @@
         <p class="si-rundlg__estimate" data-run-estimate>{{ estimateText }}</p>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="closeRunDialog">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg" type="button" @click="closeRunDialog">{{ t('common.cancel') }}</button>
         <button
-          class="fbtn fbtn-primary"
+          class="fbtn fbtn--lg fbtn-primary"
           type="button"
           :disabled="!runLimitValid"
           data-action="confirm-run"

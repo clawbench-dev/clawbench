@@ -184,8 +184,8 @@
         <div v-if="addError" class="form-error">{{ addError }}</div>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
+        <button class="fbtn fbtn--lg" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
           {{ t('settings.items.harnessAddConfirm') }}
         </button>
       </template>

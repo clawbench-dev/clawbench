@@ -135,10 +135,10 @@
 
         <!-- Actions -->
         <div class="ug-footer">
-          <button v-if="hasUpgrade && !isInProgress && !isCompleted && !installingIntegrated" class="fbtn fbtn-primary ug-start" @click="startUpgrade">
+          <button v-if="hasUpgrade && !isInProgress && !isCompleted && !installingIntegrated" class="fbtn fbtn--lg fbtn-primary ug-start" @click="startUpgrade">
             {{ isFailed ? t('upgrade.retry') : t('upgrade.start') }}
           </button>
-          <button v-if="canClose" class="fbtn ug-cancel" @click="close">
+          <button v-if="canClose" class="fbtn fbtn--lg ug-cancel" @click="close">
             {{ isCompleted ? t('upgrade.close') : t('upgrade.cancel') }}
           </button>
         </div>

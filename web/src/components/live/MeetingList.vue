@@ -202,7 +202,7 @@
     <div class="meeting-footer">
       <button
         v-if="liveToken"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-resume"
         @click="emit('resume')"
@@ -211,7 +211,7 @@
       </button>
       <button
         v-else-if="runningToken"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-join-live"
         @click="emit('joinLive', runningToken)"
@@ -220,7 +220,7 @@
       </button>
       <template v-else>
         <button
-          class="fbtn"
+          class="fbtn fbtn--lg"
           type="button"
           data-action="meeting-import"
           :disabled="importing !== null"
@@ -229,10 +229,10 @@
         >
           <Upload :size="14" />{{ t('meeting.list.import') }}
         </button>
-        <button class="fbtn" type="button" data-action="meeting-join" @click="emit('join')">
+        <button class="fbtn fbtn--lg" type="button" data-action="meeting-join" @click="emit('join')">
           <LinkIcon :size="14" />{{ t('meeting.list.join') }}
         </button>
-        <button class="fbtn fbtn-primary" type="button" data-action="meeting-create" @click="emit('create')">
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="meeting-create" @click="emit('create')">
           <Plus :size="14" />{{ t('meeting.list.create') }}
         </button>
       </template>

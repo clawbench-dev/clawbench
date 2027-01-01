@@ -86,7 +86,7 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn fbtn-primary" data-action="proxy-examples-close" @click="handleClose">
+      <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="proxy-examples-close" @click="handleClose">
         {{ t('common.close') }}
       </button>
     </template>

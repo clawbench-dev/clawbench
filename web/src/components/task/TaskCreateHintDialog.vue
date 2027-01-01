@@ -31,10 +31,10 @@
       <!-- Pushed to the left edge: "never show this again" is a dismissal, not
            an action, and sitting next to the primary button would make it read
            as an equal-weight choice. -->
-      <button class="fbtn tch-dont-show" type="button" @click="dontShowAgain">
+      <button class="fbtn fbtn--lg tch-dont-show" type="button" @click="dontShowAgain">
         {{ t('task.createHint.dontShowAgain') }}
       </button>
-      <button class="fbtn fbtn-primary" type="button" @click="$emit('manual')">
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="$emit('manual')">
         {{ t('task.createHint.manual') }}
       </button>
     </template>

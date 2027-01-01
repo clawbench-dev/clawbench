@@ -108,14 +108,14 @@
     </div>
 
     <template #footer>
-      <button class="fbtn avatar-picker__clear" @click="clear">
+      <button class="fbtn fbtn--lg avatar-picker__clear" @click="clear">
         {{ t('settings.items.agentAvatarClear') }}
       </button>
-      <button class="fbtn" @click="handleClose">
+      <button class="fbtn fbtn--lg" @click="handleClose">
         {{ t('common.cancel') }}
       </button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         :disabled="loading || !!loadError || !canSave"
         @click="save"
       >

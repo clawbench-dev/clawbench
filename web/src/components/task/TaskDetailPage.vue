@@ -33,7 +33,7 @@
     </div>
     <!-- Fixed bottom action bar (moved up from TaskOverviewTab) -->
     <div class="detail-actions">
-      <button class="fbtn" @click="$emit('edit')" :title="t('common.edit')">
+      <button class="fbtn fbtn--lg" @click="$emit('edit')" :title="t('common.edit')">
         <Pencil :size="14" />
         <span class="action-text">{{ t('common.edit') }}</span>
       </button>
@@ -48,7 +48,7 @@
              terminate button too. Gated on isTaskRunning (not runningCount) so
              the pre-AI script phase — which runningCount excludes — also gets a
              terminate button instead of a Run button that only 409s. -->
-        <button v-if="isTaskRunning" class="fbtn fbtn-danger" :disabled="actionLoading" @click="stopTask" :title="t('task.stop')">
+        <button v-if="isTaskRunning" class="fbtn fbtn--lg fbtn-danger" :disabled="actionLoading" @click="stopTask" :title="t('task.stop')">
           <Square :size="14" />
           <span class="action-text">{{ t('task.stop') }}</span>
         </button>
@@ -56,15 +56,15 @@
              {{TITLE}}/{{URL}} placeholders would go unsubstituted. The backend
              rejects such a trigger (409); hide the button rather than offer an
              action that can only fail. -->
-        <button v-else-if="!isEventTriggered" class="fbtn fbtn-primary" :disabled="actionLoading" @click="triggerTask" :title="t('task.run')">
+        <button v-else-if="!isEventTriggered" class="fbtn fbtn--lg fbtn-primary" :disabled="actionLoading" @click="triggerTask" :title="t('task.run')">
           <Zap :size="14" />
           <span class="action-text">{{ t('task.run') }}</span>
         </button>
-        <button class="fbtn fbtn-warn" :disabled="actionLoading" @click="pauseTask" :title="t('task.pause')">
+        <button class="fbtn fbtn--lg fbtn-warn" :disabled="actionLoading" @click="pauseTask" :title="t('task.pause')">
           <Pause :size="14" />
           <span class="action-text">{{ t('task.pause') }}</span>
         </button>
-        <button class="fbtn fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
+        <button class="fbtn fbtn--lg fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
           <Trash2 :size="14" />
           <span class="action-text">{{ t('task.delete') }}</span>
         </button>
@@ -72,25 +72,25 @@
       <template v-else-if="taskStatus === 'paused'">
         <!-- A task can be paused while a run is still in flight, so the
              terminate button applies here too. -->
-        <button v-if="isTaskRunning" class="fbtn fbtn-danger" :disabled="actionLoading" @click="stopTask" :title="t('task.stop')">
+        <button v-if="isTaskRunning" class="fbtn fbtn--lg fbtn-danger" :disabled="actionLoading" @click="stopTask" :title="t('task.stop')">
           <Square :size="14" />
           <span class="action-text">{{ t('task.stop') }}</span>
         </button>
-        <button v-else-if="!isEventTriggered" class="fbtn fbtn-primary" :disabled="actionLoading" @click="triggerTask" :title="t('task.run')">
+        <button v-else-if="!isEventTriggered" class="fbtn fbtn--lg fbtn-primary" :disabled="actionLoading" @click="triggerTask" :title="t('task.run')">
           <Zap :size="14" />
           <span class="action-text">{{ t('task.run') }}</span>
         </button>
-        <button class="fbtn fbtn-success" :disabled="actionLoading" @click="resumeTask" :title="t('task.resume')">
+        <button class="fbtn fbtn--lg fbtn-success" :disabled="actionLoading" @click="resumeTask" :title="t('task.resume')">
           <Power :size="14" />
           <span class="action-text">{{ t('task.resume') }}</span>
         </button>
-        <button class="fbtn fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
+        <button class="fbtn fbtn--lg fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
           <Trash2 :size="14" />
           <span class="action-text">{{ t('task.delete') }}</span>
         </button>
       </template>
       <template v-else-if="taskStatus === 'completed'">
-        <button class="fbtn fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
+        <button class="fbtn fbtn--lg fbtn-danger" :disabled="actionLoading" @click="deleteTask" :title="t('task.delete')">
           <Trash2 :size="14" />
           <span class="action-text">{{ t('task.delete') }}</span>
         </button>

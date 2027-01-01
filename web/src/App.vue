@@ -268,7 +268,7 @@
                           :desc="t('appHeader.noRecentFilesDesc')"
                         >
                           <template #action>
-                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                            <button class="fbtn fbtn--lg fbtn-primary" @click="switchTab('browse')">
                               <FolderOpen :size="16" />
                               <span>{{ t('nav.fileManager') }}</span>
                             </button>
@@ -302,7 +302,7 @@
                           data-role="view-favorites-empty"
                         >
                           <template #action>
-                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                            <button class="fbtn fbtn--lg fbtn-primary" @click="switchTab('browse')">
                               <FolderOpen :size="16" />
                               <span>{{ t('nav.fileManager') }}</span>
                             </button>

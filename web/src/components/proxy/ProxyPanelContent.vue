@@ -253,7 +253,7 @@
             :desc="t('proxy.bridgesAutoHint')"
           >
             <template #action>
-              <button class="fbtn fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
+              <button class="fbtn fbtn--lg fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
                 <Plus :size="14" />
                 <span>{{ t('proxy.addBridge') }}</span>
               </button>
@@ -270,20 +270,20 @@
       <div v-if="activeTab === 'maps'" class="proxy-footer">
         <button
           type="button"
-          class="fbtn fbtn-danger"
+          class="fbtn fbtn--lg fbtn-danger"
           data-action="maps-clear-all"
           :disabled="clearingAll || ports.length === 0"
           @click="handleClearAll"
         >{{ t('proxy.clearAll') }}</button>
-        <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="maps-add" @click="openAddForm">
           {{ t('proxy.addMapping') }}
         </button>
       </div>
       <div v-else-if="activeTab === 'bridges'" class="proxy-footer">
-        <button type="button" class="fbtn" data-action="bridge-download" @click="openBridgeDownloadPage">
+        <button type="button" class="fbtn fbtn--lg" data-action="bridge-download" @click="openBridgeDownloadPage">
           {{ t('proxy.bridgeDownloadPage') }}
         </button>
-        <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="bridge-add" @click="openPairModal">
           {{ t('proxy.addBridge') }}
         </button>
       </div>

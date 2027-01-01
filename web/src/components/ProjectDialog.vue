@@ -60,8 +60,8 @@
     <JumpDirDialog :open="jumpOpen" :placeholder="t('jump.placeholderBrowse')" @close="jumpOpen = false" @confirm="handleJumpConfirm" />
 
     <template #footer>
-      <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" @click="confirm">
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" @click="confirm">
         <span>{{ t('common.confirm') }}</span>
       </button>
     </template>

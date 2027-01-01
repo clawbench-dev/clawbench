@@ -222,10 +222,10 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" :disabled="saving" @click="handleClose">{{ t('common.cancel') }}</button>
+      <button type="button" class="fbtn fbtn--lg" :disabled="saving" @click="handleClose">{{ t('common.cancel') }}</button>
       <button
         type="button"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         data-action="proxy-save"
         :disabled="saving || !canSubmit"
         @click="submit"

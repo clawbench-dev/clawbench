@@ -4,18 +4,25 @@
        宽屏且会话侧栏已展开时隐藏（列表已经在屏幕上，按钮不该指向自己）；
        窄屏没有侧栏（用抽屉），按钮一直在。
        文字标签跟聊天输入栏同一口径：桌面上显示，触摸屏（`pointer: coarse`）
-       收起；底栏空间够的地方（工作流运行概览）传 `show-label` 强制保留。 -->
+       收起；底栏空间够的地方（工作流运行概览）传 `show-label` 强制保留。
+       尺寸两档：`md`（默认，聊天输入栏那一排的 22dp 胶囊）/ `lg`（底栏里跟
+       `.fbtn--lg` 并排时的 28dp，几何与它逐项相同，填充仍是自己的中性款）。 -->
   <button
     v-if="!sessionListPinned"
     type="button"
     class="chat-action-btn chat-primary-pill"
-    :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning, 'chat-primary-pill--labeled': showLabel }"
+    :class="{
+      'has-unread': chatUnreadCount > 0,
+      'has-running': chatRunning,
+      'chat-primary-pill--labeled': showLabel,
+      'chat-primary-pill--lg': size === 'lg',
+    }"
     data-action="session"
     :title="t('chat.actions.actionSession')"
     :aria-label="t('chat.actions.actionSession')"
     @click="emit('open')"
   >
-    <List :size="14" />
+    <List :size="size === 'lg' ? 12 : 14" />
     <span class="chat-primary-pill-label">{{ t('chat.actions.actionSession') }}</span>
   </button>
 </template>
@@ -46,8 +53,11 @@ withDefaults(
     chatRunning?: boolean
     /** 触摸屏上也保留文字标签（桌面端的样式）：底栏这类空间够的地方用。 */
     showLabel?: boolean
+    /** 尺寸档位：`md` = 聊天输入栏那一排的 22dp 胶囊；`lg` = 与 `.fbtn--lg`
+     *  并排的底栏用（28dp、13dp 字，几何逐项照 `fbtn--lg`）。 */
+    size?: 'md' | 'lg'
   }>(),
-  { chatUnreadCount: 0, chatRunning: false, showLabel: false },
+  { chatUnreadCount: 0, chatRunning: false, showLabel: false, size: 'md' },
 )
 
 const emit = defineEmits<{
@@ -136,6 +146,17 @@ const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.op
   .chat-primary-pill--labeled .chat-primary-pill-label {
     display: inline;
   }
+}
+
+/* 大档：与 `.fbtn--lg` 并排的底栏用（工作流运行概览、只读会话底栏），几何逐项
+   照它——28dp 高、13dp 字、12dp 左右内边距，图标 12px（模板里按 size 切）——
+   只有填充仍是自己的中性款：风格不变、尺寸对齐。写在粗指针块之后、选择器多带
+   一个类，才压得过上面 `.chat-primary-pill` 的窄屏内边距。 */
+.chat-action-btn.chat-primary-pill--lg {
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-6);
+  font-size: var(--font-size-md);
+  gap: var(--space-3);
 }
 
 /* 未读：静态主题色小圆点（不闪）。与 has-running 扫光可叠加：圆点 = 未读，

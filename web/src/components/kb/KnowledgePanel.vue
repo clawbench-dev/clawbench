@@ -104,7 +104,7 @@
               :desc="t('kb.emptyCollectionsDesc')"
             >
               <template #action>
-                <button class="fbtn fbtn-primary" type="button" @click="openCreate">
+                <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openCreate">
                   <Plus :size="15" />
                   <span>{{ t('kb.newCollection') }}</span>
                 </button>
@@ -358,7 +358,7 @@
                   :desc="t('kb.emptyDocumentsDesc')"
                 >
                   <template #action>
-                    <button class="fbtn fbtn-primary" type="button" @click="openAdd">
+                    <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openAdd">
                       <Plus :size="15" />
                       <span>{{ t('kb.addFile') }}</span>
                     </button>
@@ -510,8 +510,8 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" type="button" @click="formOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" :disabled="formSaving" @click="submitForm">
+        <button class="fbtn fbtn--lg" type="button" @click="formOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="formSaving" @click="submitForm">
           {{ formSaving ? t('common.loading') : formMode === 'create' ? t('kb.create') : t('kb.save') }}
         </button>
       </template>
@@ -549,8 +549,8 @@
         <div v-if="textError" class="form-error kb-form-error" role="alert">{{ textError }}</div>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="textOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" :disabled="textSaving" @click="submitText">
+        <button class="fbtn fbtn--lg" type="button" @click="textOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="textSaving" @click="submitText">
           {{ textSaving ? t('common.loading') : t('kb.pasteConfirm') }}
         </button>
       </template>

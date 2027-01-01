@@ -51,7 +51,7 @@
         :desc="t('workflow.list.emptyDesc')"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" type="button" @click="openTemplatePicker">
+          <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openTemplatePicker">
             <Plus :size="14" />
             <span>{{ t('workflow.list.new') }}</span>
           </button>

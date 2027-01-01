@@ -194,10 +194,10 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
       <button
         v-if="hostKeyMismatch"
-        class="fbtn fbtn-danger"
+        class="fbtn fbtn--lg fbtn-danger"
         data-action="ssh-accept-host-key"
         :disabled="busy"
         @click="acceptNewHostKey"
@@ -206,14 +206,14 @@
       </button>
       <button
         v-else-if="!selectedId"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         data-action="ssh-test"
         :disabled="busy"
         @click="testConnection"
       >
         {{ t('terminal.sshTest') }}
       </button>
-      <button v-if="!hostKeyMismatch" class="fbtn fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
+      <button v-if="!hostKeyMismatch" class="fbtn fbtn--lg fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
         <LoadingIndicator v-if="busy" size="sm" inline />
         <span v-else>{{ t('terminal.sshConnect') }}</span>
       </button>

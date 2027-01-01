@@ -206,8 +206,8 @@
           </div>
         </div>
         <template #footer>
-          <button class="fbtn" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
-          <button class="fbtn fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
+          <button class="fbtn fbtn--lg" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
+          <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
             {{ t('settings.items.harnessSave') }}
           </button>
         </template>

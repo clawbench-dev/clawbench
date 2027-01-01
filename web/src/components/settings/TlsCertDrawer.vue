@@ -43,7 +43,7 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" data-action="tls-drawer-done" @click="emit('close')">
+      <button type="button" class="fbtn fbtn--lg" data-action="tls-drawer-done" @click="emit('close')">
         {{ t('common.close') }}
       </button>
     </template>

@@ -127,7 +127,7 @@
         <button
           v-if="canApply"
           type="button"
-          class="fbtn"
+          class="fbtn fbtn--lg"
           data-action="account-apply"
           :disabled="saving"
           @click="applyToAgents"
@@ -135,12 +135,12 @@
           {{ t('settings.items.accountApplyButton') }}
         </button>
         <span class="ot-spacer" />
-        <button type="button" class="fbtn" data-action="account-cancel" @click="close">
+        <button type="button" class="fbtn fbtn--lg" data-action="account-cancel" @click="close">
           {{ t('settings.items.providerCancel') }}
         </button>
         <button
           type="button"
-          class="fbtn fbtn-primary"
+          class="fbtn fbtn--lg fbtn-primary"
           data-action="account-save"
           :disabled="!canSave || saving"
           @click="save"
@@ -151,7 +151,7 @@
       </template>
       <template v-else>
         <span class="ot-spacer" />
-        <button type="button" class="fbtn" data-action="account-cancel" @click="close">
+        <button type="button" class="fbtn fbtn--lg" data-action="account-cancel" @click="close">
           {{ t('settings.items.providerCancel') }}
         </button>
       </template>

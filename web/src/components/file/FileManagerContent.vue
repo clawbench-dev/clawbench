@@ -318,7 +318,7 @@
               <button
                 v-for="option in widerSearches"
                 :key="option.key"
-                class="fbtn fbtn-primary"
+                class="fbtn fbtn--lg fbtn-primary"
                 :data-action="`widen-${option.key}`"
                 @click="option.run()"
               >
@@ -350,11 +350,11 @@
         >
           <template #action v-if="!inArchiveDir">
             <div class="fs-empty-actions">
-              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+              <button class="fbtn fbtn--lg fbtn-primary" @click="createFileInCurrentDir">
                 <FilePlus :size="14" />
                 <span>{{ t('file.context.newFile') }}</span>
               </button>
-              <button class="fbtn" @click="createFolderInCurrentDir">
+              <button class="fbtn fbtn--lg" @click="createFolderInCurrentDir">
                 <FolderPlus :size="14" />
                 <span>{{ t('actionLabels.newFolder') }}</span>
               </button>
@@ -466,7 +466,7 @@
               <button
                 v-for="option in widerSearches"
                 :key="option.key"
-                class="fbtn fbtn-primary"
+                class="fbtn fbtn--lg fbtn-primary"
                 :data-action="`widen-${option.key}`"
                 @click="option.run()"
               >
@@ -494,11 +494,11 @@
         >
           <template #action v-if="!inArchiveDir">
             <div class="fs-empty-actions">
-              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+              <button class="fbtn fbtn--lg fbtn-primary" @click="createFileInCurrentDir">
                 <FilePlus :size="14" />
                 <span>{{ t('file.context.newFile') }}</span>
               </button>
-              <button class="fbtn" @click="createFolderInCurrentDir">
+              <button class="fbtn fbtn--lg" @click="createFolderInCurrentDir">
                 <FolderPlus :size="14" />
                 <span>{{ t('actionLabels.newFolder') }}</span>
               </button>
@@ -697,11 +697,11 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" data-menu-item="fav-toggle" @click="toggleCurrentFavorite">
+        <button class="fbtn fbtn--lg" data-menu-item="fav-toggle" @click="toggleCurrentFavorite">
           <Star :size="14" :fill="currentDirStarred ? 'currentColor' : 'none'" />
           {{ currentDirStarred ? t('file.favorite.removeCurrent') : t('file.favorite.addCurrent') }}
         </button>
-        <button class="fbtn fbtn-primary" @click="favoritesOpen = false">{{ t('file.favorite.close') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" @click="favoritesOpen = false">{{ t('file.favorite.close') }}</button>
       </template>
     </ModalDialog>
 

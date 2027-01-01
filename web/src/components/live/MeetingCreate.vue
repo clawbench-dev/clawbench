@@ -346,9 +346,9 @@
     </div>
 
     <div class="meeting-footer">
-      <button class="fbtn" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-start"
         :disabled="!canStart"

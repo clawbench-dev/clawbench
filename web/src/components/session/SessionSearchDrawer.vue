@@ -338,19 +338,19 @@
       <div class="detail-footer-row">
         <!-- 归档会话：主按钮是「查看」（进只读壳，不恢复），「恢复会话」是次按钮。
              以前只有「恢复会话」——要看得先恢复，恢复又会占一个会话名额。 -->
-        <button v-if="selectedSession.archived" class="fbtn fbtn-primary detail-view-btn" data-action="session-search-view-archived" @click="emit('open', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg fbtn-primary detail-view-btn" data-action="session-search-view-archived" @click="emit('open', selectedSession)">
           <MessageSquare :size="14" />
           {{ t('sessionSearch.viewArchived') }}
         </button>
-        <button v-else class="fbtn fbtn-primary detail-resume-btn" @click="emit('open', selectedSession)">
+        <button v-else class="fbtn fbtn--lg fbtn-primary detail-resume-btn" @click="emit('open', selectedSession)">
           <MessageSquare :size="14" />
           {{ t('sessionSearch.openSession') }}
         </button>
-        <button v-if="selectedSession.archived" class="fbtn detail-resume-btn" data-action="session-search-resume" @click="emit('resume', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg detail-resume-btn" data-action="session-search-resume" @click="emit('resume', selectedSession)">
           <RotateCcw :size="14" />
           {{ t('sessionSearch.resume') }}
         </button>
-        <button v-if="selectedSession.archived" class="fbtn fbtn-danger detail-destroy-btn" @click="emit('destroy', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg fbtn-danger detail-destroy-btn" @click="emit('destroy', selectedSession)">
           <Trash2 :size="14" />
           {{ t('sessionSearch.destroy') }}
         </button>

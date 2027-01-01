@@ -51,7 +51,7 @@
         :desc="t('todo.emptyOpen')"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
+          <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
             <Plus :size="14" />
             <span>{{ t('todo.new') }}</span>
           </button>
@@ -161,8 +161,8 @@
         </div>
       </div>
       <template #footer>
-        <button type="button" class="fbtn" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
-        <button type="button" class="fbtn fbtn-primary" data-action="todo-save" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
+        <button type="button" class="fbtn fbtn--lg" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="todo-save" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
       </template>
     </BottomSheet>
   </div>

@@ -19,12 +19,13 @@
         :chat-unread-count="chatUnreadCount"
         :chat-running="chatRunning"
         show-label
+        size="lg"
         @open="emit('open-session-list')"
       />
       <button
         v-if="showSnapshot"
         type="button"
-        class="fbtn fbtn-ghost"
+        class="fbtn fbtn--lg"
         data-action="workflow-view-snapshot"
         @click="emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })"
       >
@@ -35,7 +36,7 @@
     <button
       v-if="props.run"
       type="button"
-      class="fbtn fbtn-ghost wf-run-footer-mode"
+      class="fbtn fbtn--lg wf-run-footer-mode"
       :class="{ 'is-on': unattended }"
       data-action="workflow-unattended"
       :aria-pressed="unattended"
@@ -155,7 +156,7 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   display: none;
 }
 
-/* 左侧一组：会话列表胶囊 + 「查看快照」描边幽灵按钮（等高）。 */
+/* 左侧一组：会话列表胶囊 + 「查看快照」次按钮（等高）。 */
 .wf-run-footer-left {
   display: inline-flex;
   align-items: center;
@@ -165,7 +166,7 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
 }
 
 /* 开着无人值守时模式 chip 点亮成警示色（与单聊那颗 chip 同一套语义）。 */
-.wf-run-footer .fbtn-ghost.is-on {
+.wf-run-footer .fbtn.is-on {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
 }

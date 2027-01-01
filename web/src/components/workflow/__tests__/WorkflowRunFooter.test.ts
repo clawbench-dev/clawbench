@@ -64,6 +64,13 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
+  it('asks for the large pill so it lines up with the .fbtn--lg commands beside it', () => {
+    const wrapper = mountFooter({ run: runningRun })
+    const pill = wrapper.find('[data-action="session"]')
+    expect(pill.classes()).toContain('chat-primary-pill--lg')
+    wrapper.unmount()
+  })
+
   it('forwards the unread / running state to the session-list pill (same as the composer)', async () => {
     const wrapper = mountFooter({ run: runningRun, chatUnreadCount: 3, chatRunning: true })
     const pill = wrapper.find('[data-action="session"]')
@@ -81,7 +88,8 @@ describe('WorkflowRunFooter (bottom bar)', () => {
       const src = mountFooter({ run: { ...runningRun, status } })
       const snap = src.find('[data-action="workflow-view-snapshot"]')
       expect(snap.exists(), status).toBe(true)
-      expect(snap.classes()).toContain('fbtn-ghost')
+      expect(snap.classes()).toContain('fbtn')
+      expect(snap.classes()).toContain('fbtn--lg')
       expect(src.find('[data-action="workflow-unattended"]').exists(), status).toBe(true)
       expect(src.find('[data-action="workflow-run-start"]').exists(), status).toBe(false)
       expect(src.find('[data-action="workflow-run-pause"]').exists(), status).toBe(false)

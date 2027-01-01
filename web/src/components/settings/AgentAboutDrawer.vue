@@ -162,7 +162,7 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" data-action="about-done" @click="emit('close')">
+      <button type="button" class="fbtn fbtn--lg" data-action="about-done" @click="emit('close')">
         {{ t('common.close') }}
       </button>
     </template>

@@ -21,7 +21,7 @@
       :desc="t('mail.empty.desc')"
     >
       <template #action>
-        <button class="fbtn fbtn-primary" data-action="mail-empty-settings" @click="emit('open-settings')">
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="mail-empty-settings" @click="emit('open-settings')">
           {{ t('mail.empty.action') }}
         </button>
       </template>

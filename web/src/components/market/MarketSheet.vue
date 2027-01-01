@@ -21,7 +21,7 @@
         <div v-if="!enabledSources.length" class="market-sheet__centered">
           <EmptyState :icon="Store" :title="t('settings.items.marketNoSourcesTitle')" :desc="noSourcesDesc" :fill="false">
             <template #action>
-              <button type="button" class="fbtn fbtn-primary" data-market-sources-empty @click="view = 'sources'">
+              <button type="button" class="fbtn fbtn--lg fbtn-primary" data-market-sources-empty @click="view = 'sources'">
                 {{ t('settings.items.marketAddSource') }}
               </button>
             </template>

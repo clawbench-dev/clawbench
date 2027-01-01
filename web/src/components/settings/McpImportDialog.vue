@@ -65,8 +65,8 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="handleClose">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" :disabled="selectedCount === 0 || busy" @click="submit">
+      <button class="fbtn fbtn--lg" @click="handleClose">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" :disabled="selectedCount === 0 || busy" @click="submit">
         {{ t('settings.items.mcpImportConfirm', { count: selectedCount }) }}
       </button>
     </template>

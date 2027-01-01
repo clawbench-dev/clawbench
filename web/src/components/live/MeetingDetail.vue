@@ -221,7 +221,7 @@
               data-role="transcript-filter-empty"
             >
               <template #action>
-                <button class="fbtn" type="button" data-role="transcript-filter-clear" @click="speakerFilter = ''">
+                <button class="fbtn fbtn--lg" type="button" data-role="transcript-filter-clear" @click="speakerFilter = ''">
                   {{ t('meeting.detail.transcriptAllSpeakers') }}
                 </button>
               </template>
@@ -347,14 +347,14 @@
       </div>
 
       <div class="meeting-footer">
-        <button class="fbtn fbtn-danger" type="button" data-action="meeting-delete" @click="askDelete">
+        <button class="fbtn fbtn--lg fbtn-danger" type="button" data-action="meeting-delete" @click="askDelete">
           <Trash2 :size="14" />{{ t('meeting.detail.delete') }}
         </button>
         <span class="meeting-header__spacer" />
-        <button v-if="activeTab !== 'chat'" class="fbtn" type="button" :disabled="!canOpen" @click="openFile">
+        <button v-if="activeTab !== 'chat'" class="fbtn fbtn--lg" type="button" :disabled="!canOpen" @click="openFile">
           <ExternalLink :size="14" />{{ openLabel }}
         </button>
-        <button v-if="activeTab !== 'resources'" class="fbtn" type="button" :disabled="!copyText" @click="copy(copyText)">
+        <button v-if="activeTab !== 'resources'" class="fbtn fbtn--lg" type="button" :disabled="!copyText" @click="copy(copyText)">
           <Copy :size="14" />{{ copyLabel }}
         </button>
       </div>

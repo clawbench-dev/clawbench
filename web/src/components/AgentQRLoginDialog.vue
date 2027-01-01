@@ -40,12 +40,12 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="close">
+      <button class="fbtn fbtn--lg" @click="close">
         {{ state === 'success' ? t('common.close') : t('common.cancel') }}
       </button>
       <button
         v-if="state === 'expired' || state === 'failed' || !!error"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         :disabled="starting"
         @click="start"
       >

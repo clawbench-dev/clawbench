@@ -34,8 +34,8 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" type="button" :disabled="busy || loading || !canConfirm" @click="confirm">
+      <button class="fbtn fbtn--lg" type="button" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="busy || loading || !canConfirm" @click="confirm">
         {{ busy ? t('common.loading') : t('kb.pickConfirm') }}
       </button>
     </template>

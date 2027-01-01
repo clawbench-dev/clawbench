@@ -54,11 +54,11 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" :disabled="loading" @click="load(true)">
+      <button class="fbtn fbtn--lg" type="button" :disabled="loading" @click="load(true)">
         <RefreshCw :size="14" :class="{ 'stt-enh__spin': loading }" />
         {{ t('settings.sttEnhanceRefresh') }}
       </button>
-      <button class="fbtn fbtn-primary" type="button" @click="emit('close')">
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="emit('close')">
         {{ t('common.close') }}
       </button>
     </template>

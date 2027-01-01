@@ -88,11 +88,11 @@
       <span class="mcp-tools__footer-count">
         {{ t('settings.items.mcpToolsSelected', { count: selectedCount }) }}
       </span>
-      <button type="button" class="fbtn" :disabled="busy" @click="emit('close')">
+      <button type="button" class="fbtn fbtn--lg" :disabled="busy" @click="emit('close')">
         {{ t('common.cancel') }}
       </button>
       <!-- 加载失败时禁保存：此时草稿可能不对应服务端状态，整份替换会误清空配置 -->
-      <button type="button" class="fbtn fbtn-primary" :disabled="busy || loading || !!loadError" @click="save">
+      <button type="button" class="fbtn fbtn--lg fbtn-primary" :disabled="busy || loading || !!loadError" @click="save">
         {{ t('common.save') }}
       </button>
     </template>

@@ -36,11 +36,11 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" @click="emit('close')">{{ t('common.cancel') }}</button>
+      <button type="button" class="fbtn fbtn--lg" @click="emit('close')">{{ t('common.cancel') }}</button>
       <button
         v-if="!managed"
         type="button"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         data-action="system-prompt-save"
         :disabled="saving || !dirty"
         @click="save"

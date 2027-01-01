@@ -215,10 +215,10 @@
           </div>
         </div>
         <div class="ad-footer-actions">
-          <button type="button" class="fbtn" data-action="attach-cancel" @click="handleCancel">{{ t('common.cancel') }}</button>
+          <button type="button" class="fbtn fbtn--lg" data-action="attach-cancel" @click="handleCancel">{{ t('common.cancel') }}</button>
           <button
             type="button"
-            class="fbtn fbtn-primary"
+            class="fbtn fbtn--lg fbtn-primary"
             data-action="attach-ok"
             :disabled="busy || (selectionOnly && draft.length === 0)"
             @click="handleConfirm"

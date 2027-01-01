@@ -277,7 +277,7 @@
         <button
           v-if="provider"
           type="button"
-          class="fbtn provider-test-conn"
+          class="fbtn fbtn--lg provider-test-conn"
           data-action="provider-test-conn"
           :disabled="testingConn"
           @click="testConnection"
@@ -286,17 +286,17 @@
           {{ testingConn ? t('settings.items.providerTestingConn') : t('settings.items.providerTestConn') }}
         </button>
         <span class="provider-footer-spacer" />
-        <button class="fbtn" data-action="provider-cancel" @click="close">
+        <button class="fbtn fbtn--lg" data-action="provider-cancel" @click="close">
           {{ justCreated ? t('common.close') : t('settings.items.providerCancel') }}
         </button>
-        <button class="fbtn fbtn-primary" data-action="provider-save" :disabled="!canSave || saving" @click="submit">
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="provider-save" :disabled="!canSave || saving" @click="submit">
           {{ provider ? t('settings.items.providerSave') : t('settings.items.providerAdd') }}
         </button>
       </template>
       <template v-else>
-        <button class="fbtn" @click="view = 'form'">{{ t('common.back') }}</button>
+        <button class="fbtn fbtn--lg" @click="view = 'form'">{{ t('common.back') }}</button>
         <span class="provider-footer-spacer" />
-        <button v-if="view === 'models'" class="fbtn fbtn-primary" data-action="provider-models-done" @click="view = 'form'">
+        <button v-if="view === 'models'" class="fbtn fbtn--lg fbtn-primary" data-action="provider-models-done" @click="view = 'form'">
           {{ t('settings.items.providerModelsDone') }}
         </button>
       </template>

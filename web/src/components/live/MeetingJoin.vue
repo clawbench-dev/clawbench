@@ -33,8 +33,8 @@
     </div>
 
     <div class="meeting-footer">
-      <button class="fbtn" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" type="button" data-action="meeting-join-submit" :disabled="!canJoin" @click="join">
+      <button class="fbtn fbtn--lg" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="meeting-join-submit" :disabled="!canJoin" @click="join">
         {{ t('meeting.join.action') }}
       </button>
     </div>
