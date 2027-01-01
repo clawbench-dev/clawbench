@@ -45,7 +45,6 @@ const i18n = createI18n({
           marketSourceLabel: '市场源',
           marketSourceNone: '还没有接市场',
           marketAddSource: '添加市场',
-          marketAddAppSource: '添加应用市场',
           marketCheckUpdates: '检查更新',
           marketCheckUpdatesHint: '检查更新',
           marketChecking: '检查中…',
@@ -97,24 +96,31 @@ describe('MarketSection', () => {
 
     await wrapper.find('[data-market-open]').trigger('click')
     expect(wrapper.find('.sheet-stub').attributes('data-open')).toBe('true')
-    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('browse')
   })
 
-  it('leaves the door to the page when footerButton is off', async () => {
-    const wrapper = mount(MarketSection, {
-      props: { kind: 'mcp', installedNames: [], footerButton: false },
-      global: { plugins: [i18n], stubs: { MarketSheet: true } },
-    })
-    expect(wrapper.find('[data-market-open]').exists()).toBe(false)
-    ;(wrapper.vm as unknown as { openMarket: () => void }).openMarket()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findComponent({ name: 'MarketSheet' }).props('open')).toBe(true)
-  })
-
-  it('opens straight on the source manager when the bar asks to manage', async () => {
+  it('puts the door and the update check in one footer row, with no manage chip above', async () => {
     const wrapper = mountSection()
-    await wrapper.find('[data-market-add]').trigger('click')
-    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('sources')
+    expect(wrapper.find('[data-market-check-updates]').exists()).toBe(true)
+    expect(wrapper.findAll('.market-section__actions [data-market-open]')).toHaveLength(1)
+    expect(wrapper.find('[data-market-add]').exists()).toBe(false)
+    expect(wrapper.find('[data-market-check-updates]').element.closest('.market-section__actions')).toBeTruthy()
+  })
+
+  it('shows the update result beside the check button only after a successful check', async () => {
+    const wrapper = mountSection()
+    expect(wrapper.find('[data-market-up-to-date]').exists()).toBe(false)
+
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'mcp', local_key: 'github', name: 'github', source_id: 's', item_id: 'a', current_version: '1', latest_version: '2' },
+    ])
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-market-update-count]').text()).toContain('1')
+
+    mockCheckUpdates.mockRejectedValueOnce(new Error('source timeout'))
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.market-section__error').attributes('title')).toBe('source timeout')
   })
 
   it('reports only the flagged entries of its own kind', async () => {

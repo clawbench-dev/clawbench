@@ -6384,7 +6384,6 @@ export default {
       marketSourceNone: 'No market source yet',
       marketSourceOff: 'disabled',
       marketAddSource: 'Add source',
-      marketAddAppSource: 'Add app market',
       marketSourceAdded: 'Market source added',
       marketCheckUpdates: 'Check for updates',
       marketCheckUpdatesHint: 'Asks the enabled sources whether installed items have a newer version. Marks them only — nothing updates automatically.',

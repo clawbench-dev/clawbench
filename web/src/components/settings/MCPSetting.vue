@@ -8,7 +8,6 @@
       ref="market"
       kind="mcp"
       :installed-names="installedNames"
-      :footer-button="false"
       @installed="onMarketInstalled"
     />
 
@@ -143,21 +142,11 @@
       <span>{{ error }}</span>
     </div>
 
-    <!-- 三个入口都落在设置页的常驻底栏（Teleport）：从市场添加 · 从 JSON 导入
-         · 手动添加，与其它设置页的底部动作行同一个位置、同一个大号尺寸。
+    <!-- 本页自己的两个入口落在设置页的常驻底栏（Teleport）：从 JSON 导入 ·
+         手动添加；「从市场添加」与「检查更新」由 MarketSection 放进同一条栏。
          抽屉/单测里没有页脚槽，就地渲染。 -->
     <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
       <div class="mcp-footer-actions">
-        <button
-          type="button"
-          class="fbtn fbtn--lg mcp-footer-btn"
-          :disabled="saving"
-          data-mcp-market-add
-          @click="market?.openMarket()"
-        >
-          <Store :size="14" />
-          {{ t('settings.items.marketOpen') }}
-        </button>
         <button
           type="button"
           class="fbtn fbtn--lg mcp-footer-btn"
@@ -257,7 +246,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Store, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'

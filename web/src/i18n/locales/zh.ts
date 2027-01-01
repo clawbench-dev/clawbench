@@ -6404,7 +6404,6 @@ export default {
       marketSourceNone: '还没有接市场',
       marketSourceOff: '已停用',
       marketAddSource: '添加市场',
-      marketAddAppSource: '添加应用市场',
       marketSourceAdded: '已添加市场源',
       marketCheckUpdates: '检查更新',
       marketCheckUpdatesHint: '向已启用的市场源查一遍已装条目有没有新版本；只标记，不会自动升级',

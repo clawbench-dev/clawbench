@@ -166,14 +166,14 @@ describe('MCPSetting', () => {
 
   // 三个入口（从市场添加 · 从 JSON 导入 · 手动添加）都在页面底部那条常驻动作行里，
   // 搜索框留在正文里；页面顶部不再堆一排按钮。
-  it('puts the three add entries in one footer row, in order', () => {
+  it('puts the add entries in the footer row, in order', () => {
     const wrapper = mountSetting([])
     const labels = wrapper.findAll('.mcp-footer-actions button').map((b) => b.text())
-    expect(labels).toEqual(['从市场添加', '从 JSON 导入', '手动添加'])
+    expect(labels).toEqual(['从 JSON 导入', '手动添加'])
     expect(wrapper.find('.mcp-toolbar').findAll('button')).toHaveLength(0)
-    // 市场组件的「从市场添加」按钮已让位给底栏这一行，不能出现两个。
-    expect(wrapper.findAll('[data-market-open]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-mcp-market-add]')).toHaveLength(1)
+    // 「从市场添加」与「检查更新」由 MarketSection 放进同一条底栏（Teleport
+    // 在单测里被 stub，故这里只看本页自己那一行不再重复放市场按钮）。
+    expect(wrapper.findAll('[data-mcp-market-add]')).toHaveLength(0)
   })
 
   // The global list had no search box while the per-agent drawer did, so
