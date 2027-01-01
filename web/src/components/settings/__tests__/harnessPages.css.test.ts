@@ -132,3 +132,36 @@ describe('Harness pages use the shared pill variants', () => {
     expect(source('HarnessDetailPage.vue')).toMatch(/fbtn fbtn-danger[\s\S]*data-action="harness-delete"/)
   })
 })
+
+describe('Harness rows: name + usage share line 1, actions on line 2', () => {
+  const css = styleBlock(source('SettingsHarnessesIndex.vue'))
+  const tpl = source('SettingsHarnessesIndex.vue').match(/<template>([\s\S]*?)<\/template>/)![1]
+
+  it('the group title reads 已扫描到 (reusing harnessDetected), not 智能体运行框架', () => {
+    expect(source('SettingsHarnessesIndex.vue'))
+      .toMatch(/listTitle = computed\(\(\) => `\$\{t\('settings\.items\.harnessDetected'\)\} · \$\{filteredHarnesses\.value\.length\}`\)/)
+  })
+
+  it('drops the per-row 已扫描到 label and the internal vendor name', () => {
+    const row = tpl.slice(tpl.indexOf('settings-harnesses-index__row'))
+    expect(row).not.toContain('harnessDetected')
+    expect(row).not.toMatch(/__vendor/)
+  })
+
+  it('keeps the 未找到 CLI warning for undetected rows', () => {
+    expect(tpl).toContain('harnessNotDetected')
+  })
+
+  it('puts the usage count inside the top line, not the actions row', () => {
+    const top = tpl.slice(tpl.indexOf('settings-harnesses-index__top'), tpl.indexOf('settings-harnesses-index__actions-row'))
+    expect(top).toContain('harnessAgentCount')
+  })
+
+  it('the actions row only holds the two buttons and is right-aligned', () => {
+    const actions = tpl.slice(tpl.indexOf('settings-harnesses-index__actions-row'))
+    expect(actions).toContain('data-install-harness')
+    expect(actions).toContain('data-create-agent')
+    expect(actions).not.toContain('harnessAgentCount')
+    expect(css).toMatch(/\.settings-harnesses-index__actions-row\s*\{[^}]*justify-content:\s*flex-end/)
+  })
+})
