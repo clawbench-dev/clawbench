@@ -44,7 +44,7 @@
         <h3 class="card-title is-collapsible" @click="promptCollapsed = !promptCollapsed">
           <MessageSquare class="card-icon" :size="14" />
           <span class="card-title-text">{{ t('task.form.prompt') }}</span>
-          <button class="card-toggle-btn" :title="promptCollapsed ? t('task.overview.showPrompt') : t('task.overview.hidePrompt')">
+          <button class="icon-btn card-toggle-btn" :title="promptCollapsed ? t('task.overview.showPrompt') : t('task.overview.hidePrompt')">
             <ChevronDown :size="14" :class="{ 'is-collapsed': promptCollapsed }" class="card-chevron" />
           </button>
         </h3>

@@ -145,13 +145,13 @@ describe('FileSearchDock — appearance contract', () => {
     expect(focused![1]).not.toMatch(/--accent-color/)
   })
 
-  it('keeps the dock compact — one 26px band for field and toggles', () => {
+  it('keeps the dock one band: the row centres field and toggles, and the toggles use the shared .icon-btn', () => {
     const row = src.match(/\.fs-input-row\s*\{([^}]*)\}/)
     expect(row).toBeTruthy()
     expect(row![1]).toMatch(/align-items:\s*center/)
-    const toggle = src.match(/\.fs-toggle-btn\s*\{([^}]*)\}/)
-    expect(toggle).toBeTruthy()
-    expect(toggle![1]).toMatch(/width:\s*calc\(\s*26\s*\*\s*var\(--dp\)\s*\)/)
-    expect(toggle![1]).toMatch(/height:\s*calc\(\s*26\s*\*\s*var\(--dp\)\s*\)/)
+    // Size / hover / active tint come from the shared 24dp `.icon-btn`; the
+    // local rule must not restate any geometry (a scoped width would fork it).
+    expect(src).toContain('class="icon-btn fs-toggle-btn"')
+    expect(src).not.toMatch(/\.fs-toggle-btn\s*\{[^}]*width:/)
   })
 })

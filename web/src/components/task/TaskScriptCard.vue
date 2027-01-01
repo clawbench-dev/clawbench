@@ -3,7 +3,7 @@
     <h3 class="card-title is-collapsible" @click="collapsed = !collapsed">
       <Terminal class="card-icon" :size="14" />
       <span class="card-title-text">{{ t('task.form.script') }}</span>
-      <button class="card-toggle-btn" :title="collapsed ? t('task.overview.showScript') : t('task.overview.hideScript')">
+      <button class="icon-btn card-toggle-btn" :title="collapsed ? t('task.overview.showScript') : t('task.overview.hideScript')">
         <ChevronDown :size="14" :class="{ 'is-collapsed': collapsed }" class="card-chevron" />
       </button>
     </h3>

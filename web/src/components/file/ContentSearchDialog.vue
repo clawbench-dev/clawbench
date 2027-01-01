@@ -31,7 +31,7 @@
           @up="moveSelection(-1)"
         />
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: search.state.caseSensitive }"
           :title="t('file.contentSearch.caseSensitive')"
           :aria-pressed="search.state.caseSensitive"
@@ -40,7 +40,7 @@
           <CaseSensitive :size="15" />
         </button>
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: search.state.wholeWord }"
           :title="t('file.contentSearch.wholeWord')"
           :aria-pressed="search.state.wholeWord"
@@ -49,7 +49,7 @@
           <WholeWord :size="15" />
         </button>
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: search.state.regex }"
           :title="t('file.contentSearch.regex')"
           :aria-pressed="search.state.regex"
@@ -58,7 +58,7 @@
           <Regex :size="15" />
         </button>
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: isRecursiveEffective }"
           :disabled="isGlobalScope"
           :title="t('file.search.recursive')"
@@ -68,7 +68,7 @@
           <FolderTree :size="15" />
         </button>
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: isGlobalScope }"
           :title="t('file.search.scopeGlobal')"
           :aria-pressed="isGlobalScope"
@@ -77,7 +77,7 @@
           <Globe :size="15" />
         </button>
         <button
-          class="cs-toggle-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ active: filtersOpen }"
           :title="t('file.contentSearch.filters')"
           :aria-expanded="filtersOpen"
@@ -506,38 +506,6 @@ defineExpose({
 .cs-input-row :deep(.search-pill) {
   flex: 1;
   min-width: 0;
-}
-
-.cs-toggle-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-  padding: 0;
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .cs-toggle-btn:hover:not(:disabled) {
-    background: var(--bg-hover, rgba(0, 0, 0, 0.06));
-  }
-}
-
-.cs-toggle-btn.active {
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-}
-
-.cs-toggle-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: default;
 }
 
 /* ── Include / exclude ── */

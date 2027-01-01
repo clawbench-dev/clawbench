@@ -48,7 +48,7 @@
         <div class="sshconn-row-actions">
           <button
             type="button"
-            class="sshconn-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="sshconn-test"
             :title="t('settings.items.sshConnTest')"
             :aria-label="t('settings.items.sshConnTest')"
@@ -59,7 +59,7 @@
           </button>
           <button
             type="button"
-            class="sshconn-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="sshconn-edit"
             :title="t('common.edit')"
             :aria-label="t('common.edit')"
@@ -69,7 +69,7 @@
           </button>
           <button
             type="button"
-            class="sshconn-icon-btn sshconn-icon-btn--danger"
+            class="icon-btn icon-btn--lg icon-btn--danger"
             data-action="sshconn-delete"
             :title="t('common.delete')"
             :aria-label="t('common.delete')"
@@ -660,22 +660,6 @@ onMounted(load)
   gap: 2px;
   flex-shrink: 0;
 }
-
-.sshconn-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.sshconn-icon-btn:hover { background: var(--bg-tertiary, rgba(0, 0, 0, 0.06)); }
-.sshconn-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
-.sshconn-icon-btn--danger:hover { color: #e53e3e; }
 
 .sshconn-row-result {
   flex-basis: 100%;

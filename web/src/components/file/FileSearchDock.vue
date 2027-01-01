@@ -18,7 +18,7 @@
         @up="emit('up')"
       />
       <button
-        class="fs-toggle-btn"
+        class="icon-btn fs-toggle-btn"
         :class="{ active: exact }"
         :title="t('file.search.exact')"
         @click="emit('toggle-exact')"
@@ -28,7 +28,7 @@
       <!-- Recursive + global are paired: global implies recursive, so they sit
            together (recursive to the left of global). -->
       <button
-        class="fs-toggle-btn"
+        class="icon-btn fs-toggle-btn"
         :class="{ active: recursiveActive }"
         :disabled="recursiveDisabled"
         :title="t('file.search.recursive')"
@@ -37,7 +37,7 @@
         <FolderTree :size="15" />
       </button>
       <button
-        class="fs-toggle-btn"
+        class="icon-btn fs-toggle-btn"
         :class="{ active: globalActive }"
         :title="t('file.search.scopeGlobal')"
         @click="emit('toggle-global')"
@@ -139,41 +139,10 @@ defineExpose({ focus })
   background: transparent;
 }
 
-.fs-toggle-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-base), color var(--duration-base);
-  padding: 0;
-}
-
-@media (hover: hover) {
-  .fs-toggle-btn:hover {
-    background: var(--bg-hover, rgba(0, 0, 0, 0.06));
-  }
-}
-
-.fs-toggle-btn.active {
-  color: var(--accent-color, #4a90d9);
-  background: color-mix(in srgb, var(--accent-color, #4a90d9) 8%, transparent);
-}
-
-/* Forced-on (global scope implies recursive) — stays visibly active but is not
-   user-operable. */
+/* Shape, hover tint and the toggled-on tint come from the shared `.icon-btn` /
+   `.icon-btn.active`; this class stays as the test / call-site hook. A toggle
+   forced on by the global scope is shown active but is not operable. */
 .fs-toggle-btn:disabled {
   cursor: default;
-  opacity: var(--opacity-muted);
-}
-
-.fs-toggle-btn:disabled:hover {
-  background: color-mix(in srgb, var(--accent-color, #4a90d9) 8%, transparent);
 }
 </style>

@@ -29,7 +29,6 @@ const SHARED_SELECTORS = [
   '.card-title',
   '.card-icon',
   '.card-title-text',
-  '.card-toggle-btn',
   '.card-chevron',
   // The label/value rows were copied into four cards (TaskEventCard,
   // TaskMailCard, TaskScheduleCard, TaskOverviewTab); they live in the shared

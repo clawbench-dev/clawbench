@@ -58,30 +58,8 @@
   user-select: none;
 }
 
-/* Collapse chevron button: a bare 22px hit target, no chrome of its own. */
-.card-toggle-btn {
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  padding: 0;
-  transition: background var(--duration-slow), color var(--duration-slow);
-}
-
-@media (hover: hover) {
-  .card-toggle-btn:hover {
-    background: var(--bg-tertiary, #eef1f4);
-    color: var(--text-primary, #1a1a1a);
-  }
-}
-
+/* Collapse chevron button. Shape / hover come from the shared `.icon-btn`
+   (24dp); only the press feedback and the chevron rotation are local. */
 .card-toggle-btn:active {
   transform: scale(0.92);
 }
